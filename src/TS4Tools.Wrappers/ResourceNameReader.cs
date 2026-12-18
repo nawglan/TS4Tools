@@ -10,6 +10,10 @@ using TS4Tools.Extensions;
 namespace TS4Tools.Wrappers;
 
 /// <summary>The kind of resource that <see cref="ResourceNameReader"/> can read a name from.</summary>
+/// <remarks>
+/// A later version can add members, for new kinds of resources that hold a name. A caller treats a value that it does
+/// not know like <see cref="None"/>.
+/// </remarks>
 public enum ResourceNameSource
 {
     /// <summary>The type holds no name that the reader knows.</summary>

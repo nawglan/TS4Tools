@@ -836,15 +836,20 @@ public sealed class DbpfPackage : IMutablePackage
             throw new PackageFormatException(
                 $"Resource uncompressed size ({rie.MemorySize:N0}) exceeds maximum ({PackageLimits.MaxResourceSize:N0}).");
 
-        byte[] stored = new byte[rie.FileSize];
+        byte[] stored;
         await _streamLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            // Verify resource doesn't extend beyond file
+            // Verify resource doesn't extend beyond file. The check comes before the buffer is allocated: an index
+            // entry of a damaged file can claim up to MaxResourceSize bytes, and the zero-filled buffer for data that
+            // is not there cost that much memory and time for nothing, on the thread of the caller (issue 268: the
+            // application reads names in the background and met such entries with no action of the user). The
+            // check is under the lock, because a save can change the length of the stream.
             if ((ulong)rie.ChunkOffset + rie.FileSize > (ulong)_stream.Length)
                 throw new PackageFormatException(
                     $"Resource at 0x{rie.ChunkOffset:X8} extends beyond end of file.");
 
+            stored = new byte[rie.FileSize];
             _stream.Position = rie.ChunkOffset;
             await ReadExactlyAsync(_stream, stored, $"resource at offset 0x{rie.ChunkOffset:X8}", cancellationToken)
                 .ConfigureAwait(false);

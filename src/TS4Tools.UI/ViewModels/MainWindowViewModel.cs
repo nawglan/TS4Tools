@@ -1620,7 +1620,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         SetPackageDirty(true);
 
         // The committed data can hold another name (issue #268).
-        UpdateRowName(_loadedResourceItem, reread: true);
+        UpdateRowNames([_loadedResourceItem], reread: true);
         return CommitResult.Committed;
     }
 

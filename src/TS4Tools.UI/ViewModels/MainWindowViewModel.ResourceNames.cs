@@ -20,17 +20,23 @@ namespace TS4Tools.UI.ViewModels;
 /// UI thread of the application); without one (a test with no context) no name is read.</para>
 /// <para>Names. A name belongs to the instance, as in a name map. Each row has its own name (the result of the read
 /// of its data, or none) and shows it; a row with no own name shows the name of the instance. The name of the instance
-/// is the own name of the first row of the instance, in list order, that has one and is not marked deleted. An index
-/// from the instance to its rows (<see cref="_rowsByInstance"/>) keeps this current: a read of new data overwrites the
-/// own name (also with none), and a delete, an undelete, a replace and a key change move the row and update both
-/// instances.</para>
-/// <para>The read. One <see cref="NameRead"/> object holds the state of a read: its cancellation, its queues, its loop,
-/// the data read and the parse that run, and its phase. A request adds to the live object in every phase. A stop
+/// is the own name of the row that comes first in the list, of the rows of the instance that have one and are not
+/// marked deleted. The list is in the order of the package index, and a row that is added later comes after the others;
+/// a key change does not move a row in the list. Each instance keeps its name and the row that gives it
+/// (<see cref="InstanceNames"/>), so a row gets the name in constant time. The rows of an instance are visited only
+/// when its name changes, or when the row that gives it loses its name or is deleted, and then once for a batch of
+/// changes. A read of new data overwrites the own name (also with none), and a delete, an undelete, a replace, a
+/// commit and a key change move the row and update both instances.</para>
+/// <para>The read. One <see cref="NameRead"/> object holds the state of a read: its cancellation, its queues, the data
+/// read and the parse that run, and its phase. A request adds to the live object in every phase. A stop
 /// cancels it and waits for its data read and its parse before the package is disposed.</para>
 /// <list type="bullet">
 /// <item>Only the types that can hold a name are read. Tuning, clip headers and state machines go first. A clip is
-/// read only if its instance has no name yet (its clip header gives the same name, and a clip is large). A resource
-/// larger than <see cref="MaxNameReadSize"/> is not read.</item>
+/// read only if no other row of its instance gives a name (its clip header gives the same name, and a clip is large).
+/// A resource whose stored or decompressed size is larger than <see cref="MaxNameReadSize"/> is not read.</item>
+/// <item>The read lets the window handle input every <see cref="NameReadSlice"/>. The continuations of an await run
+/// at the priority of the synchronization context of Avalonia (Default), which is above Input, so the read yields at
+/// Background priority, as the batches do (YieldIfDueAsync in MainWindowViewModel.Busy.cs).</item>
 /// <item>The whole resource is decompressed for a name in its first bytes. A read of a prefix (an API of DbpfPackage
 /// that does not exist yet) is a later step.</item>
 /// <item>The read waits while an operation holds the busy state (a batch, a save). A read that a change of the package
@@ -40,7 +46,8 @@ namespace TS4Tools.UI.ViewModels;
 /// count of such resources goes to the debug output.</item>
 /// <item>The rows are not sorted or filtered again for each name: rows that move under the pointer while the user
 /// works would be worse than a late order. When the queues are empty and a name changed, the list is built again
-/// once, if it is sorted by the Name column or filtered by it.</item>
+/// once, if it is sorted by the Name column or filtered by it. A name that an edit changes when no read runs starts a
+/// read with no work for that, so the list is built again once after the edit.</item>
 /// <item>Save As builds the rows again, so it reads every name again.</item>
 /// </list>
 /// </remarks>
@@ -52,11 +59,14 @@ public partial class MainWindowViewModel
     /// <summary>The most resources in one chunk of the read.</summary>
     private const int NameChunkCount = 256;
 
-    /// <summary>The most data, in bytes after decompression, in one chunk of the read (at least one resource).</summary>
+    /// <summary>The most data, in bytes (stored or decompressed, the larger), in one chunk of the read (at least one resource).</summary>
     private const long NameChunkBytes = 16L * 1024 * 1024;
 
-    /// <summary>The longest time the read keeps the UI thread before it lets the window handle input.</summary>
-    private static readonly TimeSpan NameReadSlice = TimeSpan.FromMilliseconds(15);
+    /// <summary>
+    /// The longest time the read keeps the UI thread before it lets the window handle input. Internal and settable for
+    /// tests (zero: a yield after each resource).
+    /// </summary>
+    internal TimeSpan NameReadSlice { get; set; } = TimeSpan.FromMilliseconds(15);
 
     /// <summary>The phase of a <see cref="NameRead"/>.</summary>
     internal enum NameReadPhase
@@ -76,6 +86,8 @@ public partial class MainWindowViewModel
     {
         public DbpfPackage Package { get; } = package;
         public int Session { get; } = session;
+
+        /// <summary>The cancellation of the read. The loop disposes it when it ends (<see cref="Ended"/>).</summary>
         public CancellationTokenSource Cts { get; } = new();
 
         /// <summary>Rows of tuning, clip headers and state machines to read.</summary>
@@ -85,15 +97,17 @@ public partial class MainWindowViewModel
         public Queue<ResourceItemViewModel> Clips { get; } = new();
 
         public NameReadPhase Phase { get; set; } = NameReadPhase.Reading;
-        public Task Loop { get; set; } = Task.CompletedTask;
 
-        /// <summary>The data read that runs or ran last. It never faults. The loop runs one at a time.</summary>
+        /// <summary>Whether the loop ended. Its data read and parse are complete then, and <see cref="Cts"/> is disposed.</summary>
+        public bool Ended { get; set; }
+
+        /// <summary>The data read that runs or ran last. The loop observes its result; a stop awaits it.</summary>
         public Task LastRead { get; set; } = Task.CompletedTask;
 
-        /// <summary>The parse on the thread pool that runs or ran last. It never faults.</summary>
+        /// <summary>The parse on the thread pool that runs or ran last. The loop observes its result; a stop awaits it.</summary>
         public Task LastParse { get; set; } = Task.CompletedTask;
 
-        /// <summary>Whether a name changed since the last build of the list.</summary>
+        /// <summary>Whether a name that a row shows changed since the last build of the list.</summary>
         public bool Changed { get; set; }
 
         public int Reads { get; set; }
@@ -104,10 +118,15 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>What the read knows about a row.</summary>
-    private sealed class RowName(ulong instance)
+    private sealed class RowName(ResourceItemViewModel row, long order)
     {
-        /// <summary>The instance under which the row is in <see cref="_rowsByInstance"/>.</summary>
-        public ulong Instance { get; set; } = instance;
+        public ResourceItemViewModel Row { get; } = row;
+
+        /// <summary>The place of the row in the list: rows are tracked in list order, and a later row comes after.</summary>
+        public long Order { get; } = order;
+
+        /// <summary>The instance whose rows hold this row.</summary>
+        public InstanceNames Instance { get; set; } = null!;
 
         /// <summary>The name that the data of the row gave, or null.</summary>
         public string? Own { get; set; }
@@ -115,15 +134,44 @@ public partial class MainWindowViewModel
         /// <summary>Whether the data of the row was read (a clip whose instance has a name is not read).</summary>
         public bool Read { get; set; }
 
-        /// <summary>Whether the row is in a queue of the live read.</summary>
-        public bool Queued { get; set; }
+        /// <summary>The read in whose queue the row is, or null.</summary>
+        public NameRead? QueuedIn { get; set; }
+
+        /// <summary>Whether the row can give the name of its instance.</summary>
+        public bool GivesName => Own is not null && !Row.IsDeleted;
+    }
+
+    /// <summary>The rows of one instance and the name that it gives to its rows with no name of their own.</summary>
+    private sealed class InstanceNames(ulong instance)
+    {
+        public ulong Instance { get; } = instance;
+        public HashSet<RowName> Rows { get; } = [];
+
+        /// <summary>The row that gives the name. Valid unless <see cref="NeedsScan"/>.</summary>
+        public RowName? Naming { get; set; }
+
+        /// <summary>Whether <see cref="Naming"/> lost its name or left, so that the rows must be searched.</summary>
+        public bool NeedsScan { get; set; }
+
+        /// <summary>The name that the rows with no own name show.</summary>
+        public string? Shown { get; set; }
+
+        /// <summary>Whether the instance is in <see cref="_dirtyInstances"/>.</summary>
+        public bool Dirty { get; set; }
     }
 
     /// <summary>One resource of a chunk, as it was when the chunk was taken.</summary>
     private readonly record struct NameJob(ResourceItemViewModel Row, IResourceIndexEntry Entry, ResourceKey Key);
 
     private readonly Dictionary<ResourceItemViewModel, RowName> _rowNames = new(ReferenceEqualityComparer.Instance);
-    private readonly Dictionary<ulong, List<ResourceItemViewModel>> _rowsByInstance = [];
+    private readonly Dictionary<ulong, InstanceNames> _instanceNames = [];
+    private long _nextRowOrder;
+
+    /// <summary>Instances whose name must be brought up to date by <see cref="FlushRowNames"/>.</summary>
+    private readonly List<InstanceNames> _dirtyInstances = [];
+
+    /// <summary>Rows whose shown name must be brought up to date by <see cref="FlushRowNames"/>.</summary>
+    private readonly List<RowName> _touchedRows = [];
 
     /// <summary>The live read, or null.</summary>
     private NameRead? _nameRead;
@@ -142,6 +190,9 @@ public partial class MainWindowViewModel
     /// <summary>Test seam: awaited inside each data read, before the package is read. A test holds a read open here.</summary>
     internal Func<ResourceItemViewModel, Task>? NameDataReadHeldForTesting { get; set; }
 
+    /// <summary>Test seam: awaited on the UI thread while the parse of a chunk runs, before its result is used.</summary>
+    internal Func<Task>? NameParseHeldForTesting { get; set; }
+
     /// <summary>Test seam: awaited when a read enters <see cref="NameReadPhase.WaitingToRebuild"/>.</summary>
     internal Func<Task>? BeforeNameRebuildForTesting { get; set; }
 
@@ -153,6 +204,12 @@ public partial class MainWindowViewModel
 
     /// <summary>The resources whose read failed, over all reads. For tests.</summary>
     internal int NameReadFailuresForTesting { get; private set; }
+
+    /// <summary>How often the read asked the package for the data of a resource. For tests.</summary>
+    internal int NamePackageReadsForTesting { get; private set; }
+
+    /// <summary>How many rows the bookkeeping of the names visited. For tests: it bounds the work for many rows.</summary>
+    internal long NameStepsForTesting { get; private set; }
 
     /// <summary>
     /// Stops the read of the names, forgets every name read from resources and starts a new read for
@@ -169,14 +226,19 @@ public partial class MainWindowViewModel
     {
         if (_nameRead is { } read)
         {
-            read.Cts.Cancel();
+            if (!read.Ended)
+            {
+                read.Cts.Cancel();
+                _stoppedNameReads.Add(read);
+            }
             read.Phase = NameReadPhase.Done;
-            _stoppedNameReads.Add(read);
             _nameRead = null;
         }
-        _stoppedNameReads.RemoveAll(r => r.LastRead.IsCompleted && r.LastParse.IsCompleted);
+        _stoppedNameReads.RemoveAll(r => r.Ended);
         _rowNames.Clear();
-        _rowsByInstance.Clear();
+        _instanceNames.Clear();
+        _dirtyInstances.Clear();
+        _touchedRows.Clear();
     }
 
     /// <summary>
@@ -188,151 +250,268 @@ public partial class MainWindowViewModel
     private async Task StopResourceNameReadAsync()
     {
         StopResourceNameRead();
-        var running = _stoppedNameReads.SelectMany(r => new[] { r.LastRead, r.LastParse }).ToList();
-        await Task.WhenAll(running);
-        _stoppedNameReads.RemoveAll(r => r.LastRead.IsCompleted && r.LastParse.IsCompleted);
+        foreach (var read in _stoppedNameReads.ToList())
+        {
+            // The loop observes the results; here only the end counts.
+            await read.LastRead.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
+            await read.LastParse.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
+        }
+        _stoppedNameReads.RemoveAll(r => r.Ended || (r.LastRead.IsCompleted && r.LastParse.IsCompleted));
     }
 
     /// <summary>
-    /// Asks for the names of <paramref name="rows"/>: a row of a type that holds a name is read (again), and any other
-    /// row takes the name of its instance. Starts a read if none is live. Internal for tests.
+    /// Asks for the names of <paramref name="rows"/>: a row of a type that holds a name forgets its own name and is read
+    /// (again), and any other row takes the name of its instance. Starts a read if none is live. Internal for tests.
     /// </summary>
     internal void RequestResourceNames(IEnumerable<ResourceItemViewModel> rows)
     {
         if (_package is null || SynchronizationContext.Current is null) return;
 
-        foreach (var row in rows)
+        foreach (var row in rows) RequestRowName(TrackRow(row));
+        FlushRowNames();
+    }
+
+    private void RequestRowName(RowName info)
+    {
+        var row = info.Row;
+        SetOwn(info, null);
+        if (ResourceNameReader.SourceOf(row.Key.ResourceType) == ResourceNameSource.None)
         {
-            var info = TrackRow(row);
-            if (ResourceNameReader.SourceOf(row.Key.ResourceType) == ResourceNameSource.None)
-            {
-                info.Own = null;
-                info.Read = true;
-                Recompute(info.Instance);
-            }
-            else
-            {
-                info.Read = false;
-                Enqueue(row, info);
-            }
+            info.Read = true;
+        }
+        else
+        {
+            info.Read = false;
+            Enqueue(info);
         }
     }
 
     /// <summary>
-    /// Brings the name of a row up to date after its entry changed: a new key moves it to another instance, a delete or
-    /// an undelete changes which row gives the name of the instance, and new data (<paramref name="reread"/>) is read.
+    /// Brings the names of rows up to date after their entries changed: a new key moves a row to another instance and
+    /// reads it again, a delete or an undelete changes which row gives the name of the instance, and new data
+    /// (<paramref name="reread"/>) is read again.
     /// </summary>
-    private void UpdateRowName(ResourceItemViewModel row, bool reread)
+    private void UpdateRowNames(IReadOnlyCollection<ResourceItemViewModel> rows, bool reread)
     {
-        if (!_rowNames.TryGetValue(row, out var info))
-        {
-            RequestResourceNames([row]);
-            return;
-        }
+        if (_package is null || SynchronizationContext.Current is null) return;
 
-        var instance = row.Key.Instance;
-        if (info.Instance != instance)
+        foreach (var row in rows)
         {
-            var old = info.Instance;
-            RemoveFromInstance(row, old);
-            info.Instance = instance;
-            AddToInstance(row, instance);
-            Recompute(old);
-            reread = true;
-        }
+            if (!_rowNames.TryGetValue(row, out var info))
+            {
+                RequestRowName(TrackRow(row));
+                continue;
+            }
 
-        if (reread)
-        {
-            RequestResourceNames([row]);
-            return;
+            var moved = info.Instance.Instance != row.Key.Instance;
+            if (moved)
+            {
+                LeaveInstance(info);
+                JoinInstance(info, row.Key.Instance);
+            }
+
+            if (reread || moved) RequestRowName(info);
+            else Touch(info);   // the deleted mark can have changed
         }
-        Recompute(instance);
+        FlushRowNames();
     }
 
-    /// <summary>Forgets a row that left the list (a save removes the rows of deleted resources).</summary>
-    private void ForgetRowName(ResourceItemViewModel row)
+    /// <summary>Forgets rows that left the list (a save removes the rows of deleted resources).</summary>
+    private void ForgetRowNames(IEnumerable<ResourceItemViewModel> rows)
     {
-        if (!_rowNames.Remove(row, out var info)) return;
-        RemoveFromInstance(row, info.Instance);
-        Recompute(info.Instance);
+        foreach (var row in rows)
+        {
+            if (_rowNames.Remove(row, out var info)) LeaveInstance(info);
+        }
+        FlushRowNames();
     }
 
     private RowName TrackRow(ResourceItemViewModel row)
     {
         if (_rowNames.TryGetValue(row, out var info)) return info;
-        info = new RowName(row.Key.Instance);
+        info = new RowName(row, _nextRowOrder++);
         _rowNames.Add(row, info);
-        AddToInstance(row, info.Instance);
+        JoinInstance(info, row.Key.Instance);
         return info;
     }
 
-    private void AddToInstance(ResourceItemViewModel row, ulong instance)
+    private void JoinInstance(RowName info, ulong instance)
     {
-        if (!_rowsByInstance.TryGetValue(instance, out var rows)) _rowsByInstance[instance] = rows = [];
-        rows.Add(row);
+        if (!_instanceNames.TryGetValue(instance, out var names)) _instanceNames[instance] = names = new InstanceNames(instance);
+        names.Rows.Add(info);
+        info.Instance = names;
+        Touch(info);
     }
 
-    private void RemoveFromInstance(ResourceItemViewModel row, ulong instance)
+    private void LeaveInstance(RowName info)
     {
-        if (!_rowsByInstance.TryGetValue(instance, out var rows)) return;
-        rows.Remove(row);
-        if (rows.Count == 0) _rowsByInstance.Remove(instance);
+        var names = info.Instance;
+        names.Rows.Remove(info);
+        if (ReferenceEquals(names.Naming, info)) names.NeedsScan = true;
+        MarkDirty(names);
+    }
+
+    private void SetOwn(RowName info, string? own)
+    {
+        info.Own = own;
+        Touch(info);
     }
 
     /// <summary>
-    /// Shows the names of the rows of an instance: its own name for a row that has one, else the name of the instance.
-    /// When the instance has no name, its clips that were not read are queued.
+    /// Records that the own name, the deleted mark or the instance of a row changed. The row that gives the name of the
+    /// instance follows in constant time, unless that row lost its name: then the rows are searched at the flush.
     /// </summary>
-    private void Recompute(ulong instance)
+    private void Touch(RowName info)
     {
-        if (!_rowsByInstance.TryGetValue(instance, out var rows)) return;
-
-        string? name = null;
-        foreach (var row in rows)
+        var names = info.Instance;
+        if (info.GivesName)
         {
-            if (!row.IsDeleted && _rowNames[row].Own is { } own)
+            if (!names.NeedsScan && (names.Naming is null || info.Order <= names.Naming.Order)) names.Naming = info;
+        }
+        else if (ReferenceEquals(names.Naming, info))
+        {
+            names.NeedsScan = true;
+        }
+        MarkDirty(names);
+        _touchedRows.Add(info);
+    }
+
+    private void MarkDirty(InstanceNames names)
+    {
+        if (names.Dirty) return;
+        names.Dirty = true;
+        _dirtyInstances.Add(names);
+    }
+
+    /// <summary>The row that gives the name of an instance, after a search if that row lost its name.</summary>
+    private RowName? NamingRow(InstanceNames names)
+    {
+        if (names.NeedsScan)
+        {
+            RowName? naming = null;
+            foreach (var info in names.Rows)
             {
-                name = own;
-                break;
+                NameStepsForTesting++;
+                if (info.GivesName && (naming is null || info.Order < naming.Order)) naming = info;
+            }
+            names.Naming = naming;
+            names.NeedsScan = false;
+        }
+        return names.Naming;
+    }
+
+    /// <summary>
+    /// Shows the names that the changes since the last flush give: each instance whose name changed gives it to its
+    /// rows with no own name (once for the batch), and each changed row shows its own name or that of its instance.
+    /// When an instance loses its name, its clips that were not read are queued.
+    /// </summary>
+    private void FlushRowNames()
+    {
+        // The list can grow while it is walked: Enqueue does not touch it, and nothing else here does.
+        foreach (var names in _dirtyInstances)
+        {
+            names.Dirty = false;
+            var name = NamingRow(names)?.Own;
+            if (names.Rows.Count == 0)
+            {
+                if (_instanceNames.TryGetValue(names.Instance, out var known) && ReferenceEquals(known, names))
+                    _instanceNames.Remove(names.Instance);
+                continue;
+            }
+            if (name == names.Shown) continue;
+
+            names.Shown = name;
+            foreach (var info in names.Rows)
+            {
+                NameStepsForTesting++;
+                Show(info);
+                if (name is null && !info.Read
+                    && ResourceNameReader.SourceOf(info.Row.Key.ResourceType) == ResourceNameSource.Clip)
+                {
+                    Enqueue(info);
+                }
             }
         }
+        _dirtyInstances.Clear();
 
-        foreach (var row in rows)
+        foreach (var info in _touchedRows)
         {
-            var info = _rowNames[row];
-            var shown = info.Own ?? name;
-            if (row.ResourceName != shown)
-            {
-                row.ResourceName = shown;
-                if (_nameRead is { } read) read.Changed = true;
-            }
-            if (name is null && !info.Read && ResourceNameReader.SourceOf(row.Key.ResourceType) == ResourceNameSource.Clip)
-                Enqueue(row, info);
+            NameStepsForTesting++;
+            if (_rowNames.TryGetValue(info.Row, out var current) && ReferenceEquals(current, info)) Show(info);
+        }
+        _touchedRows.Clear();
+    }
+
+    private void Show(RowName info)
+    {
+        var shown = info.Own ?? info.Instance.Shown;
+        if (info.Row.ResourceName == shown) return;
+        info.Row.ResourceName = shown;
+        NoteShownNameChanged();
+    }
+
+    /// <summary>
+    /// Records that a shown name changed. A live read builds the list again when it ends. With no live read, a read
+    /// with no work starts for that, if the names order or filter the list.
+    /// </summary>
+    private void NoteShownNameChanged()
+    {
+        if (_nameRead is { Phase: not NameReadPhase.Done } live)
+        {
+            live.Changed = true;
+        }
+        else if (NamesOrderOrFilterTheList() && LiveNameRead() is { } read)
+        {
+            read.Changed = true;
         }
     }
 
-    /// <summary>Queues a row in the live read, and starts a read if none is live.</summary>
-    private void Enqueue(ResourceItemViewModel row, RowName info)
+    /// <summary>The live read; a new one if none is live. Null when there is no package or no UI thread.</summary>
+    private NameRead? LiveNameRead()
     {
-        if (_package is not { } package || SynchronizationContext.Current is null) return;
+        if (_package is not { } package || SynchronizationContext.Current is null) return null;
 
         var read = _nameRead;
         if (read is null || read.Phase == NameReadPhase.Done)
         {
             read = new NameRead(package, _packageSession);
             _nameRead = read;
-            foreach (var other in _rowNames.Values) other.Queued = false;
-            read.Loop = _lastNameLoop = RunNameReadAsync(read);
+            _lastNameLoop = RunNameReadAsync(read);
         }
+        return read;
+    }
 
-        if (info.Queued) return;
-        info.Queued = true;
-        (ResourceNameReader.SourceOf(row.Key.ResourceType) == ResourceNameSource.Clip ? read.Clips : read.First).Enqueue(row);
+    /// <summary>Queues a row in the live read, and starts a read if none is live.</summary>
+    private void Enqueue(RowName info)
+    {
+        if (LiveNameRead() is not { } read || ReferenceEquals(info.QueuedIn, read)) return;
+        info.QueuedIn = read;
+        (ResourceNameReader.SourceOf(info.Row.Key.ResourceType) == ResourceNameSource.Clip ? read.Clips : read.First)
+            .Enqueue(info.Row);
     }
 
     private bool IsReadGone(NameRead read) =>
         read.Cts.IsCancellationRequested || !ReferenceEquals(_nameRead, read)
         || IsPackageGone(read.Session) || !ReferenceEquals(_package, read.Package);
+
+    /// <summary>
+    /// Lets the window handle the input and the repaints that wait. The continuation of an await runs at the priority
+    /// of the synchronization context of Avalonia (Default), above Input, so a plain yield lets no input run; a job at
+    /// Background priority runs after them (as YieldIfDueAsync in MainWindowViewModel.Busy.cs). With no dispatcher
+    /// (view model tests) a plain yield lets the other work of the context run.
+    /// </summary>
+    private static async Task YieldToInputAsync()
+    {
+        if (SynchronizationContext.Current is Avalonia.Threading.AvaloniaSynchronizationContext)
+        {
+            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(static () => { },
+                Avalonia.Threading.DispatcherPriority.Background);
+        }
+        else
+        {
+            await Task.Yield();
+        }
+    }
 
     /// <summary>
     /// The loop of a read, on the UI thread: takes a chunk, reads its data, parses it on the thread pool and puts the
@@ -345,8 +524,8 @@ public partial class MainWindowViewModel
         var watch = Stopwatch.StartNew();
         try
         {
-            // The caller (which fills the list) ends first.
-            await Task.Yield();
+            // The caller (which fills the list, or makes a batch of edits) ends first.
+            await YieldToInputAsync();
             while (true)
             {
                 if (IsReadGone(read)) return;
@@ -399,8 +578,8 @@ public partial class MainWindowViewModel
                     }
                     return names;
                 }, token);
-                read.LastParse = parse.ContinueWith(static _ => { }, CancellationToken.None,
-                    TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+                read.LastParse = parse;
+                if (NameParseHeldForTesting is { } hold) await hold();
                 var found = await parse;
                 if (IsReadGone(read)) return;
                 ApplyNames(read, part, found);
@@ -418,7 +597,10 @@ public partial class MainWindowViewModel
         }
         finally
         {
+            // Every data read and parse of the loop was awaited, so none runs: the cancellation can go.
             read.Phase = NameReadPhase.Done;
+            read.Ended = true;
+            read.Cts.Dispose();
             Debug.WriteLine($"[ResourceNames] {read.Reads} read, {read.Named} named, {read.Failures} failed, {watch.ElapsedMilliseconds} ms");
         }
     }
@@ -442,8 +624,7 @@ public partial class MainWindowViewModel
 
             var marks = PackageMarks();
             var task = ReadNameDataAsync(read.Package, job, token);
-            read.LastRead = task.ContinueWith(static _ => { }, CancellationToken.None,
-                TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            read.LastRead = task;
             try
             {
                 data[i] = await task;
@@ -471,7 +652,7 @@ public partial class MainWindowViewModel
 
             if (slice.Elapsed > NameReadSlice)
             {
-                await Task.Yield();
+                await YieldToInputAsync();
                 slice.Restart();
             }
         }
@@ -481,13 +662,18 @@ public partial class MainWindowViewModel
     /// <summary>The data read of one resource (with the test seam inside, so that a stop waits for a held read).</summary>
     private async Task<ReadOnlyMemory<byte>> ReadNameDataAsync(DbpfPackage package, NameJob job, CancellationToken token)
     {
-        if (NameDataReadHeldForTesting is { } hold) await hold(job.Row);
+        if (NameDataReadHeldForTesting is { } hold)
+        {
+            await hold(job.Row);
+            token.ThrowIfCancellationRequested();
+        }
+        NamePackageReadsForTesting++;
         return await package.GetResourceDataAsync(job.Entry, token);
     }
 
     /// <summary>
     /// Takes the next chunk from the queues of the read; empty when they are empty. A clip whose instance has a name
-    /// already is not read. The clips start in a chunk of their own, after the names of their headers are in.
+    /// from another row is not read. The clips start in a chunk of their own, after the names of their headers are in.
     /// </summary>
     private List<NameJob> TakeNameChunk(NameRead read)
     {
@@ -511,22 +697,30 @@ public partial class MainWindowViewModel
                 break;
             }
 
-            // A row that left the list, or that a stop forgot, is not read.
-            if (!_rowNames.TryGetValue(row, out var info)) continue;
-            info.Queued = false;
-            if (ResourceNameReader.SourceOf(row.Key.ResourceType) == ResourceNameSource.Clip && row.ResourceName is not null)
-                continue;   // the instance has a name (its clip header): the clip shows it
+            // A row that left the list, that a stop forgot, or that is queued again elsewhere is not read here.
+            if (!_rowNames.TryGetValue(row, out var info) || !ReferenceEquals(info.QueuedIn, read)) continue;
+            info.QueuedIn = null;
 
-            if (row.Entry is not { } entry || entry.MemorySize > MaxNameReadSize)
+            var source = ResourceNameReader.SourceOf(row.Key.ResourceType);
+            if (source == ResourceNameSource.None) continue;   // the type changed after the request: nothing to read
+
+            // The clip header (or another row) of the instance gives the name: the clip shows it and is not read. It
+            // stays unread, so that it is queued again if the instance loses that name.
+            if (source == ResourceNameSource.Clip && NamingRow(info.Instance) is { } naming && !ReferenceEquals(naming, info))
+                continue;
+
+            // An entry that is gone, or that claims more data than a name needs (stored or decompressed), is not read.
+            // The stored size counts too: the package allocates it before it reads.
+            if (row.Entry is not { } entry || entry.FileSize > MaxNameReadSize || entry.MemorySize > MaxNameReadSize)
             {
-                info.Own = null;
+                SetOwn(info, null);
                 info.Read = true;
-                Recompute(info.Instance);
                 continue;
             }
             chunk.Add(new NameJob(row, entry, entry.Key));
-            bytes += entry.MemorySize;
+            bytes += Math.Max(entry.FileSize, entry.MemorySize);
         }
+        FlushRowNames();
         return chunk;
     }
 
@@ -539,8 +733,8 @@ public partial class MainWindowViewModel
         read.Clips.Clear();
         foreach (var job in jobs)
         {
-            if (!_rowNames.TryGetValue(job.Row, out var info) || info.Queued) continue;
-            info.Queued = true;
+            if (!_rowNames.TryGetValue(job.Row, out var info) || ReferenceEquals(info.QueuedIn, read)) continue;
+            info.QueuedIn = read;
             (ResourceNameReader.SourceOf(job.Row.Key.ResourceType) == ResourceNameSource.Clip ? read.Clips : read.First)
                 .Enqueue(job.Row);
         }
@@ -549,23 +743,28 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>
-    /// Puts the names of a chunk into the rows. A row whose entry or key changed since the chunk was taken is skipped:
-    /// the change requested a new read.
+    /// Puts the names of a chunk into the rows. A row that was queued again since the chunk was taken is skipped: the
+    /// new read gives its name. A row whose entry or key changed without a new request (a save gives every row a new
+    /// entry) is queued again: its data is read again from the new entry.
     /// </summary>
     private void ApplyNames(NameRead read, List<NameJob> jobs, string?[] names)
     {
-        var instances = new HashSet<ulong>();
+        var changed = new List<NameJob>();
         for (int i = 0; i < jobs.Count; i++)
         {
             var job = jobs[i];
-            if (!_rowNames.TryGetValue(job.Row, out var info) || info.Queued) continue;
-            if (!ReferenceEquals(job.Row.Entry, job.Entry) || job.Row.Key != job.Key) continue;
-            info.Own = names[i];
+            if (!_rowNames.TryGetValue(job.Row, out var info) || ReferenceEquals(info.QueuedIn, read)) continue;
+            if (!ReferenceEquals(job.Row.Entry, job.Entry) || job.Row.Key != job.Key)
+            {
+                changed.Add(job);
+                continue;
+            }
+            SetOwn(info, names[i]);
             info.Read = true;
             if (names[i] is not null) read.Named++;
-            instances.Add(info.Instance);
         }
-        foreach (var instance in instances) Recompute(instance);
+        if (changed.Count > 0) Requeue(read, changed);
+        FlushRowNames();
     }
 
     /// <summary>Whether the list is sorted by the Name column or filtered by it, so that new names change it.</summary>

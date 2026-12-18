@@ -25,7 +25,8 @@ Resource list of the application, Name column (issue #268):
 
 - `ResourceNameReader.ReadName(type, data)` gives the name that a tuning, a clip, a clip header or a state machine holds
   in its data, or null. It never throws for damaged data. `ResourceNameReader.SourceOf(type)` gives the kind of name
-  that a type can hold, as a `ResourceNameSource`.
+  that a type can hold, as a `ResourceNameSource`. A later version can add members to `ResourceNameSource`, so treat a
+  value that you do not know like `None`.
 
 ## 0.6.0
 

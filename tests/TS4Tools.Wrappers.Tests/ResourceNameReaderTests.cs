@@ -211,4 +211,33 @@ public class ResourceNameReaderTests
         root.Attributes().Select(a => $"{a.Name}={a.Value}").Should().Equal("name=n", "dcc=sage");
         root.HasElements.Should().BeFalse();
     }
+
+    [Fact]
+    public void PackedXml_DecodeRoot_ManyAttributesWithOneLongString_DecodesTheStringOnce()
+    {
+        // Review of issue 268: a decode for each use gave a new copy of the string for each attribute.
+        var value = new string('v', 20_000);
+        var attributes = string.Concat(Enumerable.Range(0, 200).Select(i => $" a{i}=\"{value}\""));
+        var data = PackedXmlFixture.Encode($"<ASM name=\"big\"{attributes}><State name=\"entry\" /></ASM>");
+
+        var root = PackedXml.DecodeRoot(data);
+
+        root.Attributes().Should().HaveCount(201);
+        root.Attributes().Skip(1).Select(a => a.Value).Distinct(ReferenceEqualityComparer.Instance).Should().ContainSingle(
+            "every attribute holds the same string object");
+        ResourceNameReader.ReadName(TextResourceFactory.JazzTuningType, data).Should().Be("big");
+    }
+
+    [Fact]
+    public void PackedXml_DecodeRoot_RootWithMoreStringCharactersThanTheLimit_IsRefused()
+    {
+        var attributes = string.Concat(Enumerable.Range(0, 5).Select(i => $" a{i}=\"{new string((char)('a' + i), 20_000)}\""));
+        var data = PackedXmlFixture.Encode($"<ASM name=\"big\"{attributes} />");
+
+        var act = () => PackedXml.DecodeRoot(data);
+
+        act.Should().Throw<ResourceFormatException>().WithMessage("*longer than*");
+        ResourceNameReader.ReadName(TextResourceFactory.JazzTuningType, data).Should().BeNull();
+        PackedXml.Decode(data).Attributes().Should().HaveCount(6, "the full decode has no such limit");
+    }
 }

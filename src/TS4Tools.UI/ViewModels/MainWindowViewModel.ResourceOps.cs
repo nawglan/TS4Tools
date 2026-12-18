@@ -392,16 +392,18 @@ public partial class MainWindowViewModel
 
     private void RefreshItemsFor(IResourceIndexEntry entry)
     {
+        var refreshed = new List<ResourceItemViewModel>();
         foreach (var item in Resources)
         {
             if (ReferenceEquals(item.Entry, entry))
             {
                 item.Refresh();
-
-                // The data can be new, and the entry can be marked deleted now: read its name again (issue #268).
-                UpdateRowName(item, reread: true);
+                refreshed.Add(item);
             }
         }
+
+        // The data can be new, and the entry can be marked deleted now: read the names again (issue #268).
+        UpdateRowNames(refreshed, reread: true);
         OnSelectionStateChanged();
     }
 
@@ -487,8 +489,8 @@ public partial class MainWindowViewModel
             SelectedResources.Remove(item);
             Resources.Remove(item);
             FilteredResources.Remove(item);
-            ForgetRowName(item);
         }
+        ForgetRowNames(removed);
 
         if (shownResourceRemoved)
         {
@@ -1291,12 +1293,13 @@ public partial class MainWindowViewModel
             entry.IsDeleted = target;
             item.Refresh();
 
-            // A deleted row no longer gives the name of its instance to the other rows (issue #268).
-            UpdateRowName(item, reread: false);
-
             // Edits of the loaded resource that were made while it was superseded become a change (issue #254 point 3).
             if (markChanged) EndSuperseded(entry);
         }
+
+        // A deleted row no longer gives the name of its instance to the other rows (issue #268). One batch, so that
+        // the rows of an instance are visited once.
+        UpdateRowNames(items, reread: false);
 
         SetPackageDirty(true);
         OnSelectionStateChanged();
@@ -1376,7 +1379,7 @@ public partial class MainWindowViewModel
             row.Refresh();
 
             // A new key moves the row to another instance, and a new type can hold a name: read it again (issue #268).
-            UpdateRowName(row, reread: true);
+            UpdateRowNames([row], reread: true);
 
             // Marked changed with the change, before the merge: the merge can show a dialog (a name map that cannot
             // be read), and the window is not blocked then. A command that runs meanwhile (an Open whose file picker

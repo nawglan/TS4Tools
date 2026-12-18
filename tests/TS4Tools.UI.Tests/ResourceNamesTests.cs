@@ -400,7 +400,7 @@ public sealed class ResourceNamesTests : IDisposable
 
         vm.HasOpenPackage.Should().BeFalse();
         rows.Should().OnlyContain(r => r.ResourceName == null);
-        vm.NameReadFailuresForTesting.Should().Be(0, "nothing read the disposed package");
+        vm.NamePackageReadsForTesting.Should().Be(0, "the held read did not go on to read the package after the close");
     });
 
     [Fact]
@@ -432,5 +432,243 @@ public sealed class ResourceNamesTests : IDisposable
         NameOf(vm, added).Should().Be("added");
         vm.NameRebuildsForTesting.Should().Be(1);
         vm.FilteredResources.Select(r => r.NameText).Should().BeInAscendingOrder(StringComparer.OrdinalIgnoreCase);
+    });
+
+    // Review round 2 of #294.
+
+    [Fact]
+    public Task ReplacedClipWithNoHeader_ShowsTheNameOfTheNewData() => _ui.RunAsync(async () =>
+    {
+        // Point 1 (a): the clip kept its old name, because a clip that showed a name was not read again.
+        var (vm, files, ops) = await OpenModPackageAsync();
+        await using var _ = vm;
+        NameOf(vm, ClipAlone).Should().Be("c_mod_wave_x");
+
+        await ReplaceAsync(vm, files, ops, ClipAlone, ClipPrefix(18, "c_mod_jump_x"));
+
+        NameOf(vm, ClipAlone).Should().Be("c_mod_jump_x");
+    });
+
+    [Fact]
+    public Task ClipMovedAwayFromItsHeader_ShowsItsOwnName_OrTheNameOfTheHeaderOfItsNewInstance() => _ui.RunAsync(async () =>
+    {
+        // Point 1 (b): the clip kept the name of the header of the instance that it left.
+        var package = ModPackage();
+        var otherHeader = new ResourceKey(ClipHeaderResource.TypeId, 0, 0x9009);
+        package.AddResource(otherHeader, ClipPrefix(14, "b_other_x"));
+        var ops = new FakeResourceOpsDialogService();
+        await using var vm = CreateViewModel(ops);
+        await vm.AttachPackageAsync(package, "");
+        await vm.ResourceNamesTask;
+        NameOf(vm, ClipWithHeader).Should().Be("a_mod_dance_x");
+
+        var alone = new ResourceKey(ClipResource.TypeId, 0, 0xC001);
+        await SelectAsync(vm, ClipWithHeader);
+        ops.OnResourceDetails = details => { details.SetKey(alone); return true; };
+        await vm.ResourceDetailsCommand.ExecuteAsync(null);
+        await vm.ResourceNamesTask;
+        NameOf(vm, alone).Should().Be("not_read_x", "no other row names the new instance, so the clip is read");
+        NameOf(vm, ClipHeader).Should().Be("a_mod_dance_x");
+
+        var underOtherHeader = new ResourceKey(ClipResource.TypeId, 0, otherHeader.Instance);
+        await SelectAsync(vm, alone);
+        ops.OnResourceDetails = details => { details.SetKey(underOtherHeader); return true; };
+        await vm.ResourceDetailsCommand.ExecuteAsync(null);
+        await vm.ResourceNamesTask;
+        NameOf(vm, underOtherHeader).Should().Be("b_other_x", "the header of the new instance names it");
+    });
+
+    [Fact]
+    public Task TuningChangedIntoAClipType_LosesTheTuningName() => _ui.RunAsync(async () =>
+    {
+        // Point 1 (c): a row that turned into a clip kept its tuning name, and gave it to its instance.
+        var (vm, _, ops) = await OpenModPackageAsync();
+        await using var _vm = vm;
+
+        var asClip = new ResourceKey(ClipResource.TypeId, 0, Tuning.Instance);
+        await SelectAsync(vm, Tuning);
+        ops.OnResourceDetails = details => { details.SetKey(asClip); return true; };
+        await vm.ResourceDetailsCommand.ExecuteAsync(null);
+        await vm.ResourceNamesTask;
+
+        NameOf(vm, asClip).Should().BeEmpty("XML is no clip, so the data gives no clip name");
+        NameOf(vm, SimData).Should().BeEmpty();
+    });
+
+    [Fact]
+    public Task SaveWhileAParseRuns_TheRowsAreReadAgainFromTheirNewEntries() => _ui.RunAsync(async () =>
+    {
+        // Point 2: a save gives each row a new entry. The names of a parse that ran across the save were dropped and
+        // never read again.
+        var first = new ResourceKey(TuningType, 0, 0xA001);
+        var second = new ResourceKey(TuningType, 0, 0xA002);
+        var dropped = new ResourceKey(TuningType, 0, 0xA003);
+        var source = DbpfPackage.CreateNew();
+        source.AddResource(first, "<I n=\"first\" />"u8.ToArray());
+        source.AddResource(second, "<I n=\"second\" />"u8.ToArray());
+        source.AddResource(dropped, "<I n=\"dropped\" />"u8.ToArray());
+        var path = await WritePackageFileAsync(source);
+
+        await using var vm = CreateViewModel();
+        var held = false;
+        vm.NameParseHeldForTesting = async () =>
+        {
+            if (held) return;
+            held = true;
+            await SelectAsync(vm, dropped);
+            vm.ToggleDeletedCommand.Execute(null);
+            vm.SelectedResource = null;
+            await vm.PendingSelectionTask;
+            await vm.SaveCommand.ExecuteAsync(null);
+        };
+        await vm.AttachPackageAsync(await DbpfPackage.OpenAsync(path, readWrite: true), path);
+        await vm.ResourceNamesTask;
+
+        held.Should().BeTrue();
+        vm.Resources.Select(r => r.Key).Should().Equal(first, second);
+        NameOf(vm, first).Should().Be("first");
+        NameOf(vm, second).Should().Be("second");
+    });
+
+    [Fact]
+    public Task EntryThatClaimsMoreStoredDataThanTheLimit_IsNotRead() => _ui.RunAsync(async () =>
+    {
+        // Point 3: the package allocates the stored size before it reads, so a damaged entry that claims 90 MiB cost
+        // that much at each open, with no action of the user.
+        Directory.CreateDirectory(_tempDir);
+        var big = new ResourceKey(TuningType, 0, 0xB001);
+        var path = Path.Combine(_tempDir, "big.package");
+        using (var created = DbpfPackage.CreateNew())
+        {
+            created.AddResource(big, "<I n=\"big\" />"u8.ToArray());
+            await created.SaveAsAsync(path);
+        }
+        var bytes = await File.ReadAllBytesAsync(path);
+        int indexPosition;
+        await using (var opened = await DbpfPackage.OpenAsync(path)) indexPosition = opened.HeaderIndexPosition;
+        uint flags = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(indexPosition));
+        int inHeader = (int)((flags & 1) + ((flags >> 1) & 1) + ((flags >> 2) & 1));
+        int fileSizeAt = indexPosition + 4 + inHeader * 4 + (3 - inHeader) * 4 + 8;
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(fileSizeAt), 0x80000000u | (90u * 1024 * 1024));
+
+        await using var vm = CreateViewModel();
+        await vm.AttachPackageAsync(await DbpfPackage.OpenAsync(new MemoryStream(bytes)), "");
+        Row(vm, big).Entry!.FileSize.Should().Be(90u * 1024 * 1024);
+        await vm.ResourceNamesTask;
+
+        vm.NamePackageReadsForTesting.Should().Be(0);
+        NameOf(vm, big).Should().BeEmpty();
+    });
+
+    [Fact]
+    public Task ReadOnTheDispatcher_LetsInputRunBetweenResources() => HeadlessSession.RunAsync<HeadlessSession.PlainApp>(async () =>
+    {
+        // Point 4: the continuations of the read run at the priority of the synchronization context of Avalonia
+        // (Default), above Input. A plain Task.Yield let no input run until the chunk was read.
+        var package = DbpfPackage.CreateNew();
+        for (uint i = 0; i < 50; i++) package.AddResource(new ResourceKey(TuningType, 0, 0xD000 + i), Encoding.UTF8.GetBytes($"<I n=\"t{i}\" />"));
+        await using var vm = CreateViewModel();
+        vm.NameReadSlice = TimeSpan.Zero;
+        int? readsWhenInputRan = null;
+        var posted = false;
+        vm.NameDataReadHeldForTesting = _ =>
+        {
+            if (!posted)
+            {
+                posted = true;
+                Avalonia.Threading.Dispatcher.UIThread.Post(() => readsWhenInputRan = vm.NamePackageReadsForTesting,
+                    Avalonia.Threading.DispatcherPriority.Input);
+            }
+            return Task.CompletedTask;
+        };
+
+        await vm.AttachPackageAsync(package, "");
+        await vm.ResourceNamesTask;
+
+        vm.NamePackageReadsForTesting.Should().Be(50);
+        readsWhenInputRan.Should().NotBeNull().And.BeLessThan(5, "the input ran at the first yield, not after the chunk");
+        NameOf(vm, new ResourceKey(TuningType, 0, 0xD031)).Should().Be("t49");
+    });
+
+    [Fact]
+    public Task ManyRowsOfOneInstance_TheWorkGrowsWithTheRowsAndNotWithTheirSquare() => _ui.RunAsync(async () =>
+    {
+        // Point 5: each row of a type with no name walked every row of its instance, so a package with many rows
+        // under one instance cost the square of their count on the UI thread.
+        const int count = 5000;
+        var package = DbpfPackage.CreateNew();
+        var tuning = new ResourceKey(TuningType, 0, 0xE001);
+        package.AddResource(tuning, "<I n=\"shared\" />"u8.ToArray());
+        for (uint i = 0; i < count; i++) package.AddResource(new ResourceKey(0x12345678, i, 0xE001), "DATA"u8.ToArray());
+        await using var vm = CreateViewModel();
+
+        await vm.AttachPackageAsync(package, "");
+        await vm.ResourceNamesTask;
+        vm.Resources.Should().OnlyContain(r => r.NameText == "shared");
+        vm.NameStepsForTesting.Should().BeLessThan(10L * count);
+
+        // A delete of every row, the naming row first, is one batch: one search of the instance.
+        var before = vm.NameStepsForTesting;
+        vm.SelectedResource = vm.Resources[0];
+        await vm.PendingSelectionTask;
+        vm.SelectedResources.Clear();
+        foreach (var row in vm.Resources) vm.SelectedResources.Add(row);
+        vm.ToggleDeletedCommand.Execute(null);
+        vm.Resources.Where(r => r.Key != tuning).Should().OnlyContain(r => r.NameText == string.Empty);
+        (vm.NameStepsForTesting - before).Should().BeLessThan(10L * count);
+    });
+
+    [Fact]
+    public Task NameChangedWhenNoReadRuns_TheListFilteredByNameIsBuiltAgain() => _ui.RunAsync(async () =>
+    {
+        // Point 7: a delete changed the name of the SimData row, and the row stayed in a list filtered by that name.
+        await using var vm = CreateViewModel();
+        var field = vm.Filter[BrowserColumns.Name];
+        field.IsChecked = true;
+        field.EntryText = "Buff_Happy";
+        vm.Filter.Set();
+        vm.Filter.IsEnabled = true;
+        await vm.AttachPackageAsync(ModPackage(), "");
+        await vm.ResourceNamesTask;
+        vm.FilteredResources.Select(r => r.Key).Should().BeEquivalentTo([Tuning, SimData]);
+        var rebuilds = vm.NameRebuildsForTesting;
+
+        await SelectAsync(vm, Tuning);
+        vm.ToggleDeletedCommand.Execute(null);
+        await vm.ResourceNamesTask;
+
+        vm.FilteredResources.Select(r => r.Key).Should().Equal(Tuning);
+        vm.NameRebuildsForTesting.Should().Be(rebuilds + 1);
+    });
+
+    [Fact]
+    public Task TwoNamedRowsOfOneInstance_TheRowThatComesFirstInTheListGivesTheName() => _ui.RunAsync(async () =>
+    {
+        // Point 12: the rule is the order of the list, also after a key change moves a row out and back.
+        var one = new ResourceKey(TuningType, 0, 0xF001);
+        var two = new ResourceKey(TuningType, 1, 0xF001);
+        var data = new ResourceKey(SimDataType, 0, 0xF001);
+        var package = DbpfPackage.CreateNew();
+        package.AddResource(one, "<I n=\"one\" />"u8.ToArray());
+        package.AddResource(two, "<I n=\"two\" />"u8.ToArray());
+        package.AddResource(data, "DATA"u8.ToArray());
+        var ops = new FakeResourceOpsDialogService();
+        await using var vm = CreateViewModel(ops);
+        await vm.AttachPackageAsync(package, "");
+        await vm.ResourceNamesTask;
+        NameOf(vm, data).Should().Be("one");
+
+        var away = new ResourceKey(TuningType, 0, 0xF00F);
+        await SelectAsync(vm, one);
+        ops.OnResourceDetails = details => { details.SetKey(away); return true; };
+        await vm.ResourceDetailsCommand.ExecuteAsync(null);
+        await vm.ResourceNamesTask;
+        NameOf(vm, data).Should().Be("two");
+
+        await SelectAsync(vm, away);
+        ops.OnResourceDetails = details => { details.SetKey(one); return true; };
+        await vm.ResourceDetailsCommand.ExecuteAsync(null);
+        await vm.ResourceNamesTask;
+        NameOf(vm, data).Should().Be("one", "the row comes first in the list, so it gives the name again");
     });
 }

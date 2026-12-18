@@ -53,7 +53,14 @@ public static class PackedXml
     /// whose children are missing is no document for other callers.
     /// </summary>
     /// <exception cref="ResourceFormatException">See <see cref="Decode"/>, for the parts of the data that it reads.</exception>
+    /// <remarks>
+    /// The strings that the root uses may have at most <see cref="MaxRootCharacters"/> characters in all, so that a
+    /// crafted root cannot make a small resource allocate much memory. The name of a state machine is far shorter.
+    /// </remarks>
     internal static XElement DecodeRoot(ReadOnlyMemory<byte> data) => new Reader(data, rootOnly: true).ReadDocument();
+
+    /// <summary>The most characters of strings that <see cref="DecodeRoot"/> decodes for the root.</summary>
+    internal const int MaxRootCharacters = 64 * 1024;
 
     /// <summary>
     /// The document as XML text in the layout of the game's XML state machines: a declaration, CRLF line ends, two
@@ -136,6 +143,8 @@ public static class PackedXml
         private readonly bool _rootOnly = rootOnly;
         private string[] _strings = [];
         private int _stringList, _stringCount;
+        private readonly Dictionary<int, string> _decoded = [];
+        private long _rootCharacters;
         private int _textOffset, _attrsOffset, _childrenOffset, _nodeSize;
         private int _attrNameOffset, _attrValueOffset, _attrSize;
         private int _firstElement;
@@ -351,18 +360,34 @@ public static class PackedXml
         {
             if (index >= (uint)_stringCount)
                 throw new ResourceFormatException($"packed XML string index {index} is outside the string table");
-            // In the root-only mode a string is decoded when it is used (see DecodeRoot).
-            return _rootOnly ? CString(Pointer(_stringList + (int)index * 4, "string")) : _strings[index];
+            // In the root-only mode a string is decoded when it is used (see DecodeRoot), at most once for each place
+            // in the data, and the root may use at most MaxRootCharacters characters of strings.
+            return _rootOnly ? CString(Pointer(_stringList + (int)index * 4, "string"), countForRoot: true) : _strings[index];
         }
 
-        private string CString(int offset)
+        private string CString(int offset, bool countForRoot = false)
         {
+            // Each place in the data is decoded once. Many attributes (or many entries of the string table) can point
+            // at one long string; a decode for each of them gave a new copy for each, a memory amplification that a
+            // small crafted resource could use (review of issue 268).
+            if (_decoded.TryGetValue(offset, out var known))
+                return known;
+
             int length = Data[offset..].IndexOf((byte)0);
             if (length < 0)
                 throw new ResourceFormatException("packed XML string has no end");
+            if (countForRoot)
+            {
+                // A UTF-8 string has at most as many characters as bytes, so the bound holds before the decode.
+                _rootCharacters += length;
+                if (_rootCharacters > MaxRootCharacters)
+                    throw new ResourceFormatException($"the strings of the packed XML root are longer than {MaxRootCharacters} characters");
+            }
             try
             {
-                return new UTF8Encoding(false, true).GetString(Data.Slice(offset, length));
+                var value = new UTF8Encoding(false, true).GetString(Data.Slice(offset, length));
+                _decoded[offset] = value;
+                return value;
             }
             catch (DecoderFallbackException ex)
             {
