@@ -33,4 +33,15 @@
     <InternalsVisibleTo Include="ts4tools" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- The name of a temporary file beside an output (TS4Tools.Core), compiled into this project: an
+         InternalsVisibleTo grant of Core would give this project every internal member of Core. -->
+    <Compile Include="..\TS4Tools.Core\IO\TemporaryFile.cs" Link="IO\TemporaryFile.cs" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <!-- The namespace of the linked TemporaryFile.cs in this project. -->
+    <DefineConstants>$(DefineConstants);TS4TOOLS_TEMPORARYFILE_BLENDER</DefineConstants>
+  </PropertyGroup>
+
 </Project>

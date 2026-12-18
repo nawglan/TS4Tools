@@ -2,7 +2,7 @@
 // Legacy has no counterpart for this file: it writes the override package of the state machine editor.
 
 using TS4Tools.FileTable;
-using TS4Tools.IO;
+using TS4Tools.UI.IO;
 using TS4Tools.Package;
 
 namespace TS4Tools.UI.Services;

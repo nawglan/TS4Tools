@@ -83,11 +83,18 @@ internal static class ResourceCommands
                 await given.WriteAsync(data, context.CancellationToken).ConfigureAwait(false);
                 await given.FlushAsync(context.CancellationToken).ConfigureAwait(false);
             }
-            else
+            else if (OperatingSystem.IsWindows() || StandardOutputCanSeek())
             {
-                await using var stdout = OpenStandardOutput();
+                // A file, /dev/full or /dev/null: the console stream writes at the offset that stdout shares with
+                // stderr, so that "2>&1" keeps the data and the lines in order, and it reports a failed write.
+                await using var stdout = Console.OpenStandardOutput();
                 await stdout.WriteAsync(data, context.CancellationToken).ConfigureAwait(false);
                 await stdout.FlushAsync(context.CancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                // A pipe, a FIFO, a socket or a terminal, which can be non-blocking (StandardOutputWriter).
+                StandardOutputWriter.Write(data.Span, context.CancellationToken);
             }
         }
         else
@@ -108,23 +115,25 @@ internal static class ResourceCommands
     }
 
     /// <summary>
-    /// The standard output of the process as a byte stream that reports every write error. For a pipe, a socket or a
-    /// terminal on Linux and macOS it is a stream over handle 1 that does not own the handle: the console stream of
-    /// .NET ignores EPIPE, so a reader that closed the pipe (<c>| head -c 4</c>) gave exit 0 and "Extracted", where
-    /// 0.5.0 gave an error. For a handle that can seek (a file, <c>/dev/full</c>) it is the console stream: a file
-    /// stream writes at its own position (pwrite) and does not move the offset that stdout shares with stderr under
-    /// <c>2&gt;&amp;1</c>, so the lines of stderr would overwrite the data. EPIPE cannot happen there, and the console
-    /// stream reports other errors (ENOSPC). On Windows it is the console stream.
+    /// True when handle 1 can seek (a file, <c>/dev/full</c>, <c>/dev/null</c>). Those go through the console stream: a
+    /// file stream writes at its own position (pwrite) and does not move the offset that stdout shares with stderr
+    /// under <c>2&gt;&amp;1</c>, so the lines of stderr would overwrite the data. A pipe, a FIFO, a socket or a terminal
+    /// cannot seek; the console stream of .NET ignores EPIPE there, so StandardOutputWriter writes to them.
     /// </summary>
-    private static Stream OpenStandardOutput()
+    /// <exception cref="CliException">Handle 1 is closed (<c>&gt;&amp;-</c>).</exception>
+    [UnsupportedOSPlatform("windows")]
+    private static bool StandardOutputCanSeek()
     {
-        if (OperatingSystem.IsWindows())
-            return Console.OpenStandardOutput();
-        var stream = new FileStream(new SafeFileHandle(1, ownsHandle: false), FileAccess.Write, 1);
-        if (!stream.CanSeek)
-            return stream;
-        stream.Dispose();
-        return Console.OpenStandardOutput();
+        try
+        {
+            using var probe = new FileStream(new SafeFileHandle(1, ownsHandle: false), FileAccess.Write, 1);
+            return probe.CanSeek;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            // The handle is not open: fstat fails with EBADF, which .NET reports as "Access to the path is denied".
+            throw new CliException("the standard output is closed");
+        }
     }
 
     /// <summary>The paths of the standard output of the process on Linux and macOS.</summary>

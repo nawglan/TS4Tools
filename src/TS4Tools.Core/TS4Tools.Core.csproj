@@ -42,10 +42,6 @@
          no other internals. Its tests use the same members. -->
     <InternalsVisibleTo Include="ts4tools" />
     <InternalsVisibleTo Include="TS4Tools.Cli.Tests" />
-    <!-- The Blender exchange and the application use TS4Tools.IO.TemporaryFile only: the name of the temporary file
-         beside an output that they write and rename. -->
-    <InternalsVisibleTo Include="TS4Tools.Blender" />
-    <InternalsVisibleTo Include="TS4Tools.UI" />
   </ItemGroup>
 
   <ItemGroup>

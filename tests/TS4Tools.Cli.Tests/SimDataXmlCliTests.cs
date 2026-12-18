@@ -354,6 +354,80 @@ public class SimDataXmlCliTests
         run.Err.Should().StartWith("error: ").And.NotContain("Extracted");
     }
 
+    /// <summary>
+    /// Starts the tool with a pipe as its standard output whose end is non-blocking (O_NONBLOCK), as a parent on libuv
+    /// (Node.js) gives it, reads nothing for 1.5 s and then reads slowly to the end. Python 3 is on the Linux and macOS
+    /// runners of CI; the test skips where it is not.
+    /// </summary>
+    private const string NonBlockingPipeReader = """
+        import os, subprocess, sys, time
+        r, w = os.pipe()
+        os.set_blocking(w, False)
+        child = subprocess.Popen(sys.argv[1:-1], stdout=w)
+        os.close(w)
+        time.sleep(1.5)
+        parts = []
+        while True:
+            part = os.read(r, 65536)
+            if not part:
+                break
+            parts.append(part)
+            time.sleep(0.001)
+        with open(sys.argv[-1], "wb") as out:
+            out.write(b"".join(parts))
+        sys.exit(child.wait())
+        """;
+
+    [Fact]
+    public async Task Extract_ToDevStdout_ANonBlockingPipeWithASlowReader_GetsEveryByte()
+    {
+        // A write to a full non-blocking pipe fails with EAGAIN. A file stream of .NET threw there, and the tool gave
+        // exit 1 with "The process cannot access the file because it is being used by another process" after 64 KiB.
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "O_NONBLOCK on a pipe");
+        string python = PythonOrSkip();
+        using var scratch = new Scratch();
+        var data = new byte[6 << 20];
+        new Random(6).NextBytes(data);
+        string package = await TestPackages.CreateAsync(scratch.PathOf("big.package"), [new TestResource(SimDataKey, data, Compression: 0)]);
+        string received = scratch.PathOf("received.bin");
+
+        var run = await ChildProcess.RunAsync(python,
+            ["-c", NonBlockingPipeReader, ChildProcess.Host, ChildProcess.Tool, "extract", package, KeyText, "/dev/stdout", received]);
+
+        run.ExitCode.Should().Be(0, run.Err);
+        run.Err.Should().StartWith("Extracted ");
+        (await File.ReadAllBytesAsync(received, TestContext.Current.CancellationToken)).AsSpan().SequenceEqual(data)
+            .Should().BeTrue("every byte arrives, in order");
+    }
+
+    [Fact]
+    public async Task Extract_ToDevStdout_AClosedStandardOutput_SaysSo()
+    {
+        // With handle 1 closed (">&-") the error was "Access to the path is denied.", which does not name the cause.
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "a redirect of sh");
+        using var scratch = new Scratch();
+        string package = await SamplePackageAsync(scratch);
+
+        var run = await ChildProcess.RunAsync("sh",
+            ["-c", "exec \"$0\" \"$1\" extract \"$2\" \"$3\" /dev/stdout >&-", ChildProcess.Host, ChildProcess.Tool, package, KeyText]);
+
+        run.ExitCode.Should().Be(1, run.Err);
+        run.Err.Should().Be("error: the standard output is closed" + Environment.NewLine);
+    }
+
+    /// <summary>The path of <c>python3</c> on PATH; the test skips when there is none.</summary>
+    private static string PythonOrSkip()
+    {
+        foreach (var folder in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+        {
+            string candidate = Path.Combine(folder, "python3");
+            if (File.Exists(candidate))
+                return candidate;
+        }
+        Assert.Skip("python3 is not on PATH");
+        return "";
+    }
+
     [Theory]
     [InlineData(">")]
     [InlineData(">>")]

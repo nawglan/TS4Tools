@@ -2,7 +2,16 @@
 //   the system temp folder and copies back). TS4Tools writes beside the output under "<output>.tmp-xxxxxxxx", as
 //   release 0.5.0 did. Legacy has no counterpart for the cut of a long name.
 
+// TS4Tools.Blender and TS4Tools.UI compile this file too (a linked file, so that they need no InternalsVisibleTo grant
+// of Core). Each copy has a namespace of its own: the CLI sees the internals of Core and of Blender, and two types
+// with one full name would be ambiguous there (CS0433).
+#if TS4TOOLS_TEMPORARYFILE_BLENDER
+namespace TS4Tools.Blender.IO;
+#elif TS4TOOLS_TEMPORARYFILE_UI
+namespace TS4Tools.UI.IO;
+#else
 namespace TS4Tools.IO;
+#endif
 
 /// <summary>
 /// The name of a temporary file beside an output: <c>&lt;output file name&gt;.tmp-xxxxxxxx</c> (8 random hex digits).

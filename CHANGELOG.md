@@ -509,7 +509,9 @@ Command-line tool (`ts4tools`) and package writer (`DbpfPackage`), output files:
 - `extract` writes the resource to its own standard output when `<file>` is `/dev/stdout`, `/dev/fd/1`,
   `/proc/self/fd/1` or a symbolic link to one of them, and writes the line "Extracted ..." to stderr. 0.5.0 opened the
   path again and wrote the line to stdout. So with stdout redirected to a file, the line overwrote the start of the
-  data, `>>` lost the earlier content of the file, and with `2>&1` the lines of stderr overwrote the data.
+  data, `>>` lost the earlier content of the file, and with `2>&1` the lines of stderr overwrote the data. A pipe, a
+  socket or a terminal gets every byte, also when it is non-blocking, as in 0.5.0. A closed standard output (`>&-`)
+  gives `error: the standard output is closed`.
 
 ### Additions
 

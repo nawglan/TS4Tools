@@ -3,7 +3,7 @@
 // exchange carries) and S3CLIP/Frame.cs lines 173-180 (the Sims 3 Unpack/Pack of frame values). This file moves
 // rigs and animations between TS4Tools and a .blend file through the script mode of Scripts/ts4tools_blender.py.
 
-using TS4Tools.IO;
+using TS4Tools.Blender.IO;
 using TS4Tools.Wrappers;
 
 namespace TS4Tools.Blender;
