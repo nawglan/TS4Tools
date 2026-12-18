@@ -70,6 +70,10 @@ Packed XML (`PackedXml`, the binary form of a state machine):
   all than the document has bytes. A valid document stays far below this limit, because its strings lie in the data
   and do not overlap: of the 17,022 binary state machines of the game, the largest uses 0.48 characters for each
   byte. 0.6.0 decoded such a crafted document, and its memory grew with the square of the size of the document.
+- `PackedXml.Decode` and `DecodeToText` also throw `ResourceFormatException` for a document whose XML text would have
+  more than 64 characters for each byte of data plus 16 Mi characters (each use of a string counts, with its escapes),
+  for a known structure that is there twice, and for one with more than 64 fields. The largest state machine of the
+  game gives 1.4 million characters, and each structure of the game is there once with at most 4 fields.
 
 Resource list of the application, Name column (issue #268):
 

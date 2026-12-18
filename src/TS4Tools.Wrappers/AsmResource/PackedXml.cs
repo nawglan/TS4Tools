@@ -70,6 +70,30 @@ public static class PackedXml
     /// </summary>
     internal static long MaxDecodedCharacters(int dataLength) => dataLength;
 
+    /// <summary>
+    /// The most fields that one of the known structures may have. The structures of the game have 2 to 4 fields
+    /// (17,022 binary state machines of the game install, December 2026, each with 3 structures).
+    /// </summary>
+    internal const int MaxFields = 64;
+
+    /// <summary>
+    /// The most characters that the tree of a document of <paramref name="dataLength"/> bytes may give as text (see
+    /// <see cref="Reader"/>, OutputCost). The tree can use one string at many nodes, so a small document could give a
+    /// very large tree and text; the strings budget counts each string once. Real documents share parts of the tree a
+    /// lot, so the floor is large: of the 17,022 binary state machines of the game install (December 2026), the largest
+    /// gives 1,385,951 characters (the floor is 12 times that), the largest ratio is 68.9 characters for each byte (a
+    /// document of 9,586 bytes, which the floor covers), and of the documents over 64 KiB the largest ratio is 5.9
+    /// (<see cref="OutputPerByte"/> is 10 times that). The text of DecodeToText is never longer than the count.
+    /// </summary>
+    internal static long MaxOutputCharacters(int dataLength) => OutputPerByte * (long)dataLength + OutputFloor;
+
+    /// <summary>Characters of output allowed for each byte of data.</summary>
+    internal const long OutputPerByte = 64;
+
+    /// <summary>Characters of output allowed for any document, on top of <see cref="OutputPerByte"/>.</summary>
+    internal const long OutputFloor = 16 * 1024 * 1024;
+
+
 
     /// <summary>
     /// The document as XML text in the layout of the game's XML state machines: a declaration, CRLF line ends, two
@@ -155,6 +179,8 @@ public static class PackedXml
         private readonly Dictionary<int, string> _decoded = [];
         private long _rootCharacters;
         private long _decodedCharacters;
+        private long _outputCost;
+        private readonly Dictionary<string, int> _escapedLength = new(ReferenceEqualityComparer.Instance);
         private int _textOffset, _attrsOffset, _childrenOffset, _nodeSize;
         private int _attrNameOffset, _attrValueOffset, _attrSize;
         private int _firstElement;
@@ -173,6 +199,7 @@ public static class PackedXml
 
             int documentSchema = -1, documentSize = 0;
             int firstOffset = -1, topOffset = -1, countOffset = -1, stringsOffset = -1;
+            var seen = new HashSet<string>(StringComparer.Ordinal);
             for (int i = 0; i < schemaCount; i++)
             {
                 int schema = schemas + i * SchemaSize;
@@ -185,6 +212,12 @@ public static class PackedXml
                     : null;
                 if (name is null)
                     continue;
+
+                // Each known structure may appear once. Many entries with one known name that share one large field
+                // table made the field walk run once for each entry: work that grows with the square of the data
+                // (review of issue 268). Every binary state machine of the game has each of them once.
+                if (!seen.Add(name))
+                    throw new ResourceFormatException($"packed XML has the structure {name} more than once");
                 int size = checked((int)Math.Min(U32(schema + 12), int.MaxValue));
                 var columns = Columns(schema);
                 switch (name)
@@ -245,6 +278,7 @@ public static class PackedXml
             if (top < _firstElement)
                 throw new ResourceFormatException("the top node of the packed XML document is a text node");
             _ = U32(document + countOffset); // element_count: the rows from first_element on; not needed to read the tree.
+            Charge(64);   // the declaration and the line ends around the root
             return ReadElement(top, 1);
         }
 
@@ -259,7 +293,10 @@ public static class PackedXml
             XElement element;
             try
             {
-                element = new XElement(String(U32(node + _textOffset)));
+                string elementName = String(U32(node + _textOffset));
+                // The start and end tags, their indent and line ends (DecodeToText writes depth * 2 spaces of indent).
+                Charge(2L * Escaped(elementName) + 4L * depth + 16);
+                element = new XElement(elementName);
                 if (U32(node + _attrsOffset) != NullOffset)
                 {
                     for (int entry = Pointer(node + _attrsOffset, "attribute list"); ; entry += 4)
@@ -274,7 +311,9 @@ public static class PackedXml
                         string name = String(U32(attribute + _attrNameOffset));
                         if (element.Attribute(name) is not null)
                             throw new ResourceFormatException($"packed XML element '{element.Name.LocalName}' has the attribute '{name}' more than once");
-                        element.Add(new XAttribute(name, String(U32(attribute + _attrValueOffset))));
+                        string value = String(U32(attribute + _attrValueOffset));
+                        Charge(Escaped(name) + Escaped(value) + 4L);
+                        element.Add(new XAttribute(name, value));
                     }
                 }
             }
@@ -305,7 +344,9 @@ public static class PackedXml
                             throw new ResourceFormatException($"packed XML has more than {MaxNodes} nodes");
                         try
                         {
-                            element.Add(new XText(XmlConvert.VerifyXmlChars(String(U32(child + _textOffset)))));
+                            string text = String(U32(child + _textOffset));
+                            Charge(Escaped(text) + 2L * depth + 4);
+                            element.Add(new XText(XmlConvert.VerifyXmlChars(text)));
                         }
                         catch (XmlException ex)
                         {
@@ -321,6 +362,45 @@ public static class PackedXml
             return element;
         }
 
+        /// <summary>
+        /// Adds the characters that one use of a string (or the tags of an element) gives in the text of
+        /// <see cref="DecodeToText"/>, and refuses the document when the total passes
+        /// <see cref="MaxOutputCharacters"/>. Each string counts at each use, with escapes, so the check bounds the
+        /// size of the tree and of its text (review of issue 268).
+        /// </summary>
+        private void Charge(long characters)
+        {
+            _outputCost += characters;
+            if (_outputCost > MaxOutputCharacters(Data.Length))
+                throw new ResourceFormatException(
+                    $"packed XML gives more than {MaxOutputCharacters(Data.Length)} characters of XML for {Data.Length} bytes of data");
+        }
+
+        /// <summary>
+        /// The length of a string as DecodeToText writes it, escapes included (the longer escape of an attribute or a
+        /// text for each character). Kept for each string object: a string is decoded once for each place.
+        /// </summary>
+        private int Escaped(string value)
+        {
+            if (_escapedLength.TryGetValue(value, out int known))
+                return known;
+            long length = 0;
+            foreach (char c in value)
+            {
+                length += c switch
+                {
+                    '&' => 5,
+                    '<' or '>' => 4,
+                    '"' => 6,
+                    '\n' or '\r' or '\t' => 5,
+                    _ => 1,
+                };
+            }
+            int result = (int)Math.Min(length, int.MaxValue);
+            _escapedLength[value] = result;
+            return result;
+        }
+
         private Dictionary<string, int> Columns(int schema)
         {
             var columns = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -328,6 +408,8 @@ public static class PackedXml
                 return columns;
             int list = Pointer(schema + 16, "field table");
             int count = Count(schema + 20, ColumnSize, list, "field");
+            if (count > MaxFields)
+                throw new ResourceFormatException($"packed XML structure has {count} fields, more than {MaxFields}");
             for (int i = 0; i < count; i++)
             {
                 int column = list + i * ColumnSize;
