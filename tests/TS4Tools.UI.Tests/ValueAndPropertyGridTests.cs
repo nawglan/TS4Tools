@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using TS4Tools.Package;
+using TS4Tools.Privacy;
 using TS4Tools.UI.Services;
 using TS4Tools.UI.Tests.Mocks;
 using TS4Tools.UI.ViewModels;
@@ -677,6 +678,111 @@ public sealed class ValueAndPropertyGridTests
         }
     }
 
+    /// <summary>
+    /// A text that does not parse as the type of the row is a refused write: the row and each row above it report it,
+    /// and a later write that is written ends it on both (issue #282).
+    /// </summary>
+    [Fact]
+    public void Grid_ATextThatDoesNotParse_SetsTheErrorOnTheRowAndAbove_AndAWrittenOneClearsIt()
+    {
+        using var grid = new PropertyGridViewModel();
+        var target = new NestedHolder();
+        grid.LoadResource(target);
+        var normal = grid.StatusMessage;
+        var top = grid.Properties.Single(p => p.Name == nameof(NestedHolder.Child));
+        var free = top.Children.Single(c => c.Name == nameof(RefusingHolder.Free));
+        var edits = 0;
+        void OnEdit(object? sender, EventArgs e) => edits++;
+        grid.PropertyValueChanged += OnEdit;
+        try
+        {
+            free.Value = "zz";
+
+            free.WriteError.Should().Be("Free: \"zz\" is not a value of type int.");
+            top.WriteError.Should().Be(free.WriteError);
+            grid.StatusMessage.Should().Be("Not changed: Free: \"zz\" is not a value of type int.");
+            target.Child.Free.Should().Be(1);
+            edits.Should().Be(0, "a text that does not parse is no edit");
+
+            free.Value = "2";
+
+            free.WriteError.Should().BeNull();
+            top.WriteError.Should().BeNull();
+            grid.StatusMessage.Should().Be(normal);
+            target.Child.Free.Should().Be(2);
+        }
+        finally
+        {
+            grid.PropertyValueChanged -= OnEdit;
+        }
+    }
+
+    /// <summary>The message quotes a long or multi-line text on one line and cut, and names the type of a nullable row.</summary>
+    [Fact]
+    public void Grid_ATextThatDoesNotParse_IsQuotedOnOneLineAndCut()
+    {
+        using var grid = new PropertyGridViewModel();
+        grid.LoadResource(new NullableHolder());
+        var row = grid.Properties.Single(p => p.Name == nameof(NullableHolder.Number));
+
+        row.Value = "a\r\nb\tc";
+        row.WriteError.Should().Be("Number: \"a  b c\" is not a value of type uint.");
+
+        row.Value = "a\u2028b\u2029c";
+        row.WriteError.Should().Be("Number: \"a b c\" is not a value of type uint.", "a line separator breaks the status line");
+
+        row.Value = "a\u202Eb\u2066c";
+        row.WriteError.Should().Be("Number: \"a b c\" is not a value of type uint.",
+            "a direction control would reorder the rest of the message");
+
+        row.Value = new string('x', 100);
+        row.WriteError.Should().Be($"Number: \"{new string('x', PropertyItem.MaxQuotedTextLength)}...\" is not a value of type uint.");
+    }
+
+    /// <summary>A pasted path that holds the profile folder shows it as the token of the report.</summary>
+    [Fact]
+    public void Grid_ATextThatDoesNotParse_HidesTheProfileFolder()
+    {
+        var profile = Path.Combine(Path.GetTempPath(), "ts4t-profile-" + Guid.NewGuid().ToString("N")[..12]);
+        Directory.CreateDirectory(profile);
+        try
+        {
+            var redactor = new PathRedactor(profile, null, PathRules.Current);
+            using var grid = new PropertyGridViewModel();
+            grid.LoadResource(new NullableHolder());
+            var row = grid.Properties.Single(p => p.Name == nameof(NullableHolder.Number));
+            var pasted = Path.Combine(profile, "a");
+
+            using (ErrorText.UseRedactor(redactor))
+            {
+                row.Value = pasted;
+            }
+
+            row.WriteError.Should().NotContain(profile);
+            row.WriteError.Should().Contain(redactor.Redact(pasted));
+
+            // A long pasted text is cut, and a folder that starts before the cut and ends after it is still hidden
+            // as a whole: the redactor sees past the cut.
+            var padding = new string('z', 50) + " ";
+            var longText = padding + Path.Combine(profile, "Documents") + new string('y', 5000);
+            using (ErrorText.UseRedactor(redactor))
+            {
+                row.Value = longText;
+            }
+
+            (padding.Length + profile.Length).Should().BeGreaterThan(PropertyItem.MaxQuotedTextLength,
+                "the test needs a folder that the cut would split");
+            var expected = redactor.Redact(padding + Path.Combine(profile, "Documents") + new string('y', 100));
+            row.WriteError.Should().Be(
+                $"Number: \"{expected[..PropertyItem.MaxQuotedTextLength]}...\" is not a value of type uint.");
+            row.WriteError.Should().NotContain(Path.GetFileName(profile));
+        }
+        finally
+        {
+            Directory.Delete(profile);
+        }
+    }
+
     /// <summary>A list command that the list refuses is reported like a refused value.</summary>
     [Fact]
     public void Grid_AListCommandThatTheListRefuses_ShowsTheError()
@@ -719,6 +825,11 @@ public sealed class ValueAndPropertyGridTests
         source.Text = "<b/>";
 
         grid.StatusMessage.Should().Be(normal);
+    }
+
+    private sealed class NullableHolder
+    {
+        public uint? Number { get; set; } = 1;
     }
 
     private sealed class NestedHolder
