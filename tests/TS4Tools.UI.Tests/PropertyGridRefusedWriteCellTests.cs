@@ -343,13 +343,19 @@ public sealed class PropertyGridRefusedWriteCellTests
                 "the binding writes the text when the menu takes the focus; this class cannot stop that write");
 
             menu.Hide();
-            text.Focus();
-            text.Text = "0x1F";
+            Dispatcher.UIThread.RunJobs();
+            text.IsKeyboardFocusWithin.Should().BeTrue("closing the menu gives the focus back to the box");
+            text.Text.Should().Be("0x");
+
+            // The text still does not parse, and the row keeps its value, so no change signal gives the box the value
+            // of the row. The binding compares the text with the value that it read last, not with the text that it
+            // wrote, so it writes "0x" again. Both the reset of that refusal and the reset of the loss of the focus give
+            // the box the value of the row; each one alone is enough.
             other.Focus();
             Dispatcher.UIThread.RunJobs();
 
-            target.Free.Should().Be(0x1Fu);
-            text.Text.Should().Be("0x0000001F", "the next real loss of the focus resets the box");
+            target.Free.Should().Be(1u);
+            text.Text.Should().Be("0x00000001", "the next real loss of the focus resets the box");
         }
         finally
         {

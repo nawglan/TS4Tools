@@ -761,14 +761,18 @@ public sealed class ValueAndPropertyGridTests
             row.WriteError.Should().NotContain(profile);
             row.WriteError.Should().Contain(redactor.Redact(pasted));
 
-            // A long pasted text is cut, and a folder near its start is still hidden as a whole.
-            var longText = "x " + Path.Combine(profile, "Documents") + new string('y', 5000);
+            // A long pasted text is cut, and a folder that starts before the cut and ends after it is still hidden
+            // as a whole: the redactor sees past the cut.
+            var padding = new string('z', 50) + " ";
+            var longText = padding + Path.Combine(profile, "Documents") + new string('y', 5000);
             using (ErrorText.UseRedactor(redactor))
             {
                 row.Value = longText;
             }
 
-            var expected = redactor.Redact("x " + Path.Combine(profile, "Documents") + new string('y', 100));
+            (padding.Length + profile.Length).Should().BeGreaterThan(PropertyItem.MaxQuotedTextLength,
+                "the test needs a folder that the cut would split");
+            var expected = redactor.Redact(padding + Path.Combine(profile, "Documents") + new string('y', 100));
             row.WriteError.Should().Be(
                 $"Number: \"{expected[..PropertyItem.MaxQuotedTextLength]}...\" is not a value of type uint.");
             row.WriteError.Should().NotContain(Path.GetFileName(profile));
