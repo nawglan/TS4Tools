@@ -24,6 +24,16 @@ internal static class SimDataDecoder
     /// </summary>
     public const int MaxXmlBytes = PackageLimits.MaxResourceSize;
 
+    /// <summary>
+    /// The longest name of a schema, a column or a table, in bytes. The longest name of the SimData of the game of
+    /// December 2026 and of the checked mods (330,302 SimData) has 104 bytes, so the limit has a margin of almost 40.
+    /// </summary>
+    /// <remarks>
+    /// Many entries can share one name, and the XML repeats a column name for each value. Without a limit a name of
+    /// 1 MB made each column cost 1 MB.
+    /// </remarks>
+    public const int MaxNameBytes = 4 * 1024;
+
     private const uint NullOffset = 0x80000000;
     private const int HeaderSize = 32;
     private const int TableEntrySize = 28;
@@ -54,6 +64,8 @@ internal static class SimDataDecoder
     public static byte[] DecodeExact(ReadOnlyMemory<byte> data) => new Reader(data, exact: true).Read();
 
     private static ResourceFormatException Error(string message) => new(message);
+
+    private static string Cut(string text) => SimDataEncoder.Cut(text);
 
     private sealed class Column(string name, SimDataType type, ushort flags, int offset)
     {
@@ -97,6 +109,7 @@ internal static class SimDataDecoder
     {
         private readonly ReadOnlyMemory<byte> _memory = memory;
         private readonly Dictionary<int, string> _names = [];
+        private readonly Dictionary<int, string> _texts = [];
         private readonly Output _output = new(exact ? SimDataXml.MaxExactXmlBytes(memory.Length) : MaxXmlBytes);
 
         // In the exact mode: the bytes of the rows and texts that the XML holds already.
@@ -109,6 +122,14 @@ internal static class SimDataDecoder
 
         private int _values;
         private long _scanned;
+
+        // The bytes of all names read. Names at different positions do not overlap in real data, so they cannot hold
+        // more bytes than the data. Names that overlap (each a later start in one long name) could otherwise make each
+        // entry read a long name.
+        private long _nameBytes;
+
+        // The most bytes of text that the reader reads: the XML holds each of them at least once.
+        private readonly long _maxScanned = exact ? SimDataXml.MaxExactXmlBytes(memory.Length) : MaxXmlBytes;
 
         private ReadOnlySpan<byte> Data => _memory.Span;
 
@@ -216,7 +237,7 @@ internal static class SimDataDecoder
 
                 if (rowSize > int.MaxValue)
                 {
-                    throw Error($"The schema '{name}' has the row size {rowSize.ToString(CultureInfo.InvariantCulture)}, "
+                    throw Error($"The schema '{Cut(name)}' has the row size {rowSize.ToString(CultureInfo.InvariantCulture)}, "
                         + "which is too large.");
                 }
 
@@ -228,10 +249,15 @@ internal static class SimDataDecoder
                     var code = BinaryPrimitives.ReadUInt16LittleEndian(Data[(columnEntry + 8)..]);
                     var flags = BinaryPrimitives.ReadUInt16LittleEndian(Data[(columnEntry + 10)..]);
                     var offset = UInt32(columnEntry + 12);
-                    var type = Type(code, $"column '{columnName}' of the schema '{name}'");
+                    if (!TryType(code, out var type))
+                    {
+                        throw Error($"The column '{Cut(columnName)}' of the schema '{Cut(name)}' has the unknown type "
+                            + $"{code.ToString(CultureInfo.InvariantCulture)}.");
+                    }
+
                     if (offset + (long)SimDataTypes.Size(type) > rowSize)
                     {
-                        throw Error($"The column '{columnName}' of the schema '{name}' does not fit in a row of "
+                        throw Error($"The column '{Cut(columnName)}' of the schema '{Cut(name)}' does not fit in a row of "
                             + $"{rowSize.ToString(CultureInfo.InvariantCulture)} bytes.");
                     }
 
@@ -246,10 +272,15 @@ internal static class SimDataDecoder
             return schemas;
         }
 
-        private static SimDataType Type(uint code, string what) =>
-            code <= (uint)SimDataType.Variant
-                ? (SimDataType)code
-                : throw Error($"The {what} has the unknown type {code.ToString(CultureInfo.InvariantCulture)}.");
+        /// <summary>
+        /// The type of <paramref name="code"/>. The caller builds the message of an unknown type: a message built
+        /// before the check would cost its text for each column, also when nothing is wrong.
+        /// </summary>
+        private static bool TryType(uint code, out SimDataType type)
+        {
+            type = (SimDataType)code;
+            return code <= (uint)SimDataType.Variant;
+        }
 
         private void ReadTables(Dictionary<int, Schema> schemas)
         {
@@ -263,7 +294,13 @@ internal static class SimDataDecoder
                 var entry = list + (TableEntrySize * i);
                 var namePosition = Offset(entry, "table name offset");
                 var schemaPosition = Offset(entry + 8, "table schema offset");
-                var type = Type(UInt32(entry + 12), $"table {i.ToString(CultureInfo.InvariantCulture)}");
+                var code = UInt32(entry + 12);
+                if (!TryType(code, out var type))
+                {
+                    throw Error($"The table {i.ToString(CultureInfo.InvariantCulture)} has the unknown type "
+                        + $"{code.ToString(CultureInfo.InvariantCulture)}.");
+                }
+
                 var rowSize = UInt32(entry + 16);
                 var start = RequiredOffset(entry + 20, "table row offset");
                 var rowCount = UInt32(entry + 24);
@@ -279,7 +316,7 @@ internal static class SimDataDecoder
 
                     if (rowSize != schema.RowSize)
                     {
-                        throw Error($"The table at 0x{Hex(entry)} has another row size than its schema '{schema.Name}'.");
+                        throw Error($"The table at 0x{Hex(entry)} has another row size than its schema '{Cut(schema.Name)}'.");
                     }
                 }
                 else if (schemaPosition >= 0 || rowSize != SimDataTypes.Size(type))
@@ -350,17 +387,21 @@ internal static class SimDataDecoder
 
         /// <summary>
         /// Reads the text at <paramref name="position"/>, which ends with a zero byte. Each byte that is read counts
-        /// against <see cref="MaxXmlBytes"/>, so that many references to long texts cannot take much time.
+        /// against the limit of the XML (<see cref="MaxXmlBytes"/>, or the exact limit in the exact mode), so that many
+        /// references to long texts cannot take much time. A text of more than <paramref name="maxLength"/> bytes is
+        /// an error.
         /// </summary>
-        private string Text(int position, string what)
+        private string Text(int position, string what, int maxLength = int.MaxValue)
         {
             var available = Data[position..];
-            var limit = (int)Math.Min(available.Length, MaxXmlBytes - _scanned + 1);
+            var limit = (int)Math.Min(Math.Min(available.Length, _maxScanned - _scanned + 1), maxLength + 1L);
             var length = available[..limit].IndexOf((byte)0);
             if (length < 0)
             {
-                throw limit < available.Length
-                    ? Error($"The SimData has more text than the limit of {MaxXmlBytes.ToString("N0", CultureInfo.InvariantCulture)} bytes.")
+                throw limit == maxLength + 1L
+                    ? Error($"The {what} at 0x{Hex(position)} is longer than the limit of {maxLength.ToString("N0", CultureInfo.InvariantCulture)} bytes.")
+                    : limit < available.Length
+                    ? Error($"The SimData has more text than the limit of {_maxScanned.ToString("N0", CultureInfo.InvariantCulture)} bytes.")
                     : Error($"The {what} at 0x{Hex(position)} has no zero byte at its end.");
             }
 
@@ -374,12 +415,42 @@ internal static class SimDataDecoder
             return Encoding.UTF8.GetString(bytes);
         }
 
+        /// <summary>
+        /// Reads the text of a value. Many values can point to one text: it is read and decoded once, and each value
+        /// counts its bytes against the limit, as the XML holds them each time.
+        /// </summary>
+        private string Value(int position)
+        {
+            if (!_texts.TryGetValue(position, out var text))
+            {
+                text = Text(position, "text");
+                _texts.Add(position, text);
+                return text;
+            }
+
+            var length = Encoding.UTF8.GetByteCount(text) + 1L;
+            if (length > _maxScanned - _scanned)
+            {
+                throw Error($"The SimData has more text than the limit of {_maxScanned.ToString("N0", CultureInfo.InvariantCulture)} bytes.");
+            }
+
+            _scanned += length;
+            return text;
+        }
+
         /// <summary>Reads a name. An equal position gives the same string, and is read once.</summary>
         private string Name(int position)
         {
             if (!_names.TryGetValue(position, out var name))
             {
-                name = Text(position, "name");
+                name = Text(position, "name", MaxNameBytes);
+                _nameBytes += Encoding.UTF8.GetByteCount(name) + 1;
+                if (_nameBytes > Data.Length)
+                {
+                    throw Error("The names of the SimData have more bytes than the data. Names that overlap are not "
+                        + "valid.");
+                }
+
                 _names.Add(position, name);
             }
 
@@ -551,7 +622,7 @@ internal static class SimDataDecoder
                         throw Error($"The text offset at 0x{Hex(position)} is null. The XML form has no null text.");
                     }
 
-                    var text = Text(target, "text");
+                    var text = Value(target);
                     Reach(target, Encoding.UTF8.GetByteCount(text) + 1L, "text");
                     if (text.Length == 0)
                     {

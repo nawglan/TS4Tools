@@ -521,7 +521,9 @@ Command-line tool (`ts4tools`), Sims 4 Studio (S4S) file names:
   or edited, and a file that the manifest marks as converted by `unpack`. Both write a `note:` line with the count.
   XML that cannot be converted stops the command before it writes a package, and the error names the file and the line.
   The XML must have the structure that S4S writes (one `<Instances>` and one `<Schemas>` below `<SimData>`, and at
-  least one column in each schema). An unknown or second block is an error and is not ignored.
+  least one column in each schema). An unknown or second block is an error and is not ignored. So is an attribute
+  that S4S does not write for that element (for example a misspelled `schema`), and a decimal that does not fit in a
+  float.
   `pack` stores a file that is not edited and that the package held as XML text already as it is. A file that the
   manifest marks as converted must hold SimData XML or binary SimData (it starts with `DATA`); anything else, an empty
   file included, stops `pack` with an error that names the file.

@@ -64,43 +64,90 @@ internal static class SimDataEncoder
     }
 
     /// <summary>
-    /// The line of the first character of <paramref name="text"/> that is not white space, for a text that starts on
-    /// <paramref name="line"/>.
-    /// </summary>
-    internal static int FirstTextLine(int line, string text)
-    {
-        foreach (var c in text)
-        {
-            if (!char.IsWhiteSpace(c))
-            {
-                break;
-            }
-
-            if (c == '\n')
-            {
-                line++;
-            }
-        }
-
-        return line;
-    }
-
-    /// <summary>
     /// Refuses text that is not white space in an element that takes child elements: only a <c>&lt;T&gt;</c> holds
     /// text. Other text would be dropped with no message (<c>&lt;L&gt;1 2 3&lt;/L&gt;</c> is an empty vector). A CDATA
     /// section is text too.
     /// </summary>
+    /// <remarks>
+    /// The message names the line where the text starts. The line of its first character that is not white space is
+    /// not known: the text holds a character reference like <c>&amp;#10;</c> as a line break that the file does not
+    /// have. The loop walks the nodes with no enumerator, because it runs for each element.
+    /// </remarks>
     private static void CheckNoText(XElement element)
     {
-        foreach (var node in element.Nodes())
+        for (var node = element.FirstNode; node is not null; node = node.NextNode)
         {
             if (node is XText text && !string.IsNullOrWhiteSpace(text.Value))
             {
-                throw Error($"The element <{Cut(element.Name)}> on line {Line(element)} holds the text on line "
-                    + $"{FirstTextLine(Line(text), text.Value)}. Only a <T> element holds text.");
+                throw Error($"The element <{Cut(element.Name)}> on line {Line(element)} holds the text that starts on "
+                    + $"line {Line(text)}. Only a <T> element holds text.");
             }
         }
     }
+
+    /// <summary>The name of an attribute as the file writes it: <c>xmlns:x</c> and <c>xml:space</c> with prefix.</summary>
+    private static string AttributeName(XAttribute attribute)
+    {
+        if (attribute.IsNamespaceDeclaration)
+        {
+            return attribute.Name.Namespace == XNamespace.None ? "xmlns" : "xmlns:" + attribute.Name.LocalName;
+        }
+
+        if (attribute.Name.Namespace == XNamespace.Xml)
+        {
+            return "xml:" + attribute.Name.LocalName;
+        }
+
+        return attribute.Name.Namespace == XNamespace.None
+            ? attribute.Name.LocalName
+            : (attribute.Parent?.GetPrefixOfNamespace(attribute.Name.Namespace) ?? "?") + ":" + attribute.Name.LocalName;
+    }
+
+    /// <summary>
+    /// Refuses an attribute that SimData XML does not have on <paramref name="element"/> at its place. The encoder
+    /// ignored such an attribute, so a misspelled one (<c>shcema</c> on a variant) changed the result with no message.
+    /// Namespace declarations (<c>xmlns</c>) and <c>xml:</c> attributes are refused too: Sims 4 Studio writes none,
+    /// and no SimData XML needs one.
+    /// </summary>
+    /// <remarks>
+    /// The lists are the attributes of the 83,399 files that Sims 4 Studio exported from the game of December 2026,
+    /// which are also the attributes that the decoder writes.
+    /// </remarks>
+    private static void CheckAttributes(XElement element, string[] allowed)
+    {
+        for (var attribute = element.FirstAttribute; attribute is not null; attribute = attribute.NextAttribute)
+        {
+            if (attribute.Name.Namespace != XNamespace.None || Array.IndexOf(allowed, attribute.Name.LocalName) < 0)
+            {
+                throw Error($"The element <{Cut(element.Name)}> on line {Line(element)} has the attribute "
+                    + $"'{Cut(AttributeName(attribute))}', which SimData XML does not have there. It can have "
+                    + (allowed.Length == 0 ? "no attribute." : $"{string.Join(", ", allowed)}."));
+            }
+        }
+    }
+
+    private static readonly string[] NoAttributes = [];
+    private static readonly string[] RootAttributes = ["version", "u"];
+    private static readonly string[] InstanceAttributes = ["name", "schema", "type"];
+    private static readonly string[] SchemaAttributes = ["name", "schema_hash"];
+    private static readonly string[] ColumnAttributes = ["name", "type", "flags"];
+    private static readonly string[] ColumnValueAttributes = ["name"];
+    private static readonly string[] ColumnObjectAttributes = ["name", "schema"];
+    private static readonly string[] ColumnVariantAttributes = ["name", "variant", "schema"];
+    private static readonly string[] ItemAttributes = ["type"];
+    private static readonly string[] ItemObjectAttributes = ["type", "schema"];
+    private static readonly string[] ItemVariantAttributes = ["type", "variant", "schema"];
+
+    /// <summary>The attributes of a value: of a column (with a name), or of an item of a vector or a variant.</summary>
+    private static string[] ValueAttributes(SimDataType type, bool item) => (type, item) switch
+    {
+        (SimDataType.Object, false) => ColumnObjectAttributes,
+        (SimDataType.Object, true) => ItemObjectAttributes,
+        (SimDataType.Variant, false) => ColumnVariantAttributes,
+        (SimDataType.Variant, true) => ItemVariantAttributes,
+        (_, false) => ColumnValueAttributes,
+        (_, true) => ItemAttributes,
+    };
 
     private static ResourceFormatException Error(string message) => new(message);
 
@@ -278,10 +325,12 @@ internal static class SimDataEncoder
             }
 
             CheckNoText(root);
+            CheckAttributes(root, RootAttributes);
             ReadSchemas(RequiredChild(root, "Schemas"));
 
             var instances = RequiredChild(root, "Instances");
             CheckNoText(instances);
+            CheckAttributes(instances, NoAttributes);
             foreach (var instance in instances.Elements())
             {
                 AddInstance(instance);
@@ -293,10 +342,12 @@ internal static class SimDataEncoder
         private void ReadSchemas(XElement schemas)
         {
             CheckNoText(schemas);
+            CheckAttributes(schemas, NoAttributes);
             foreach (var element in schemas.Elements())
             {
                 CheckName(element, "Schema");
                 CheckNoText(element);
+                CheckAttributes(element, SchemaAttributes);
                 var schema = new Schema(RequiredAttribute(element, "name"), HexAttribute(element, "schema_hash"));
                 if (!_schemas.TryAdd(schema.Name, schema))
                 {
@@ -310,10 +361,12 @@ internal static class SimDataEncoder
                 var alignment = 1;
                 var columns = RequiredChild(element, "Columns");
                 CheckNoText(columns);
+                CheckAttributes(columns, NoAttributes);
                 foreach (var columnElement in columns.Elements())
                 {
                     CheckName(columnElement, "Column");
                     CheckNoText(columnElement);
+                    CheckAttributes(columnElement, ColumnAttributes);
                     var name = RequiredAttribute(columnElement, "name");
                     var typeName = RequiredAttribute(columnElement, "type");
                     if (!SimDataTypes.TryParse(typeName, out var type))
@@ -363,6 +416,7 @@ internal static class SimDataEncoder
         private void AddInstance(XElement instance)
         {
             CheckName(instance, "I");
+            CheckAttributes(instance, InstanceAttributes);
             var name = RequiredAttribute(instance, "name");
             var type = instance.Attribute("type")?.Value;
             if (type is not (null or "Object"))
@@ -517,7 +571,7 @@ internal static class SimDataEncoder
                         + $"'{Cut(column.Name)}' of the schema '{Cut(schema.Name)}'.");
                 }
 
-                FillValue(column.Type, value, table, position + column.Offset, depth + 1);
+                FillValue(column.Type, value, table, position + column.Offset, depth + 1, item: false);
             }
         }
 
@@ -528,19 +582,31 @@ internal static class SimDataEncoder
         {
             if (type != SimDataType.Object)
             {
-                FillValue(type, element, table, position, depth);
+                FillValue(type, element, table, position, depth, item: true);
                 return;
             }
 
             CountValue(element, depth);
             CheckName(element, "U");
+            CheckAttributes(element, ItemObjectAttributes);
             FillObject(element, table, position, depth);
         }
 
-        /// <summary>Fills the value of one column at <paramref name="position"/> of a row.</summary>
-        private void FillValue(SimDataType type, XElement element, Table table, int position, int depth)
+        /// <summary>
+        /// Fills the value of one column at <paramref name="position"/> of a row. <paramref name="item"/> is true for an
+        /// item of a vector or the value of a variant, which has a type and no name.
+        /// </summary>
+        private void FillValue(SimDataType type, XElement element, Table table, int position, int depth, bool item)
         {
             CountValue(element, depth);
+            CheckName(element, type switch
+            {
+                SimDataType.Object => "U",
+                SimDataType.Vector => "L",
+                SimDataType.Variant => "V",
+                _ => "T",
+            });
+            CheckAttributes(element, ValueAttributes(type, item));
             switch (type)
             {
                 case SimDataType.Object:
@@ -822,12 +888,48 @@ internal static class SimDataEncoder
 
             for (var i = 0; i < count; i++)
             {
-                if (!float.TryParse(parts[i], NumberStyles.Float, CultureInfo.InvariantCulture, out var value))
+                if (!float.TryParse(parts[i], NumberStyles.Float, CultureInfo.InvariantCulture, out var value)
+                    || !FitsInAFloat(parts[i].Trim(), value))
                 {
                     return false;
                 }
 
                 BinaryPrimitives.WriteSingleLittleEndian(slot[(4 * i)..], value);
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// False for a number that does not fit in a float: <c>float.TryParse</c> gives infinity for <c>1e39</c> and 0
+        /// for <c>1e-50</c>, and the file would hold another value than the text. The words that the decoder writes for
+        /// these values (<c>Infinity</c>, <c>-Infinity</c>, <c>NaN</c>) are valid. The SimData of Sims 4 Studio holds
+        /// none of them.
+        /// </summary>
+        private static bool FitsInAFloat(string text, float value)
+        {
+            if (float.IsInfinity(value) || float.IsNaN(value))
+            {
+                return text is "Infinity" or "-Infinity" or "NaN";
+            }
+
+            if (value != 0)
+            {
+                return true;
+            }
+
+            // The value is 0. The text must be a zero: no digit from 1 to 9 before the exponent.
+            foreach (var c in text)
+            {
+                if (c is 'e' or 'E')
+                {
+                    break;
+                }
+
+                if (c is >= '1' and <= '9')
+                {
+                    return false;
+                }
             }
 
             return true;

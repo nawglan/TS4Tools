@@ -1133,7 +1133,7 @@ public class SimDataXmlTests
         { "<V>", TextDocument("<L name=\"l\"/>", "<V name=\"v\" variant=\"0x00000001\">42</V>", "<V name=\"w\" variant=\"0x00000001\"/>", "<U name=\"u\" schema=\"O\"><T name=\"x\">1</T></U>"), 5 },
         { "<V>", TextDocument("<L name=\"l\"/>", "<V name=\"v\" variant=\"0x00000001\"/>", "<V name=\"w\" variant=\"0x00000001\" schema=\"O\"><![CDATA[7]]><T name=\"x\">1</T></V>", "<U name=\"u\" schema=\"O\"><T name=\"x\">1</T></U>"), 6 },
         { "<U>", TextDocument("<L name=\"l\"/>", "<V name=\"v\" variant=\"0x00000001\"/>", "<V name=\"w\" variant=\"0x00000001\"/>", "<U name=\"u\" schema=\"O\"><T name=\"x\">1</T>junk</U>"), 7 },
-        { "<I>", TextDocument("<L name=\"l\"/>", "<V name=\"v\" variant=\"0x00000001\"/>", "<V name=\"w\" variant=\"0x00000001\"/>", "<U name=\"u\" schema=\"O\"><T name=\"x\">1</T></U>", iText: "\n\n  junk"), 5 },
+        { "<I>", TextDocument("<L name=\"l\"/>", "<V name=\"v\" variant=\"0x00000001\"/>", "<V name=\"w\" variant=\"0x00000001\"/>", "<U name=\"u\" schema=\"O\"><T name=\"x\">1</T></U>", iText: "\n\n  junk"), 3 },
         { "<Instances>", "<SimData version=\"0x00000101\" u=\"0x00000000\">\n  <Instances>junk</Instances>\n" + TextSchemas, 2 },
     };
 
@@ -1146,15 +1146,20 @@ public class SimDataXmlTests
         var fromXml = () => ToBinary(xml);
         var encode = () => SimDataEncoder.Encode(XDocument.Parse(xml, LoadOptions.SetLineInfo | LoadOptions.PreserveWhitespace));
 
-        // Only <T> holds text. Both the check before the tree and the encoder refuse it.
-        fromXml.Should().Throw<ResourceFormatException>().WithMessage($"*{element}*line {line}*");
-        encode.Should().Throw<ResourceFormatException>().WithMessage($"*{element}*line {line}*");
+        // Only <T> holds text. Both the check before the tree and the encoder refuse it. The words "a <T> holds no
+        // elements" are only in the message of the check before the tree, so FromXml must stop there.
+        fromXml.Should().Throw<ResourceFormatException>()
+            .WithMessage($"The element {element} on line * holds the text that starts on line {line}. Only a <T> element holds text, and a <T> holds no elements.");
+        encode.Should().Throw<ResourceFormatException>()
+            .WithMessage($"The element {element} on line * holds the text that starts on line {line}. Only a <T> element holds text.");
     }
 
     [Fact]
-    public void FromXml_TextAfterAChild_NamesTheLineOfTheText()
+    public void FromXml_TextAfterAChild_NamesTheLineWhereTheTextStarts()
     {
-        // The text node starts after </T> on line 5, but its first character that is not white space is on line 6.
+        // The text node starts after </T> on line 5. Its first character that is not white space is on line 6, but a
+        // character reference like &#10; is a line break in the text and not in the file, so the message names the
+        // line where the text starts.
         var xml = """
             <SimData version="0x00000101" u="0x00000000">
               <Instances>
@@ -1172,7 +1177,7 @@ public class SimDataXmlTests
 
         var act = () => ToBinary(xml.ReplaceLineEndings("\n"));
 
-        act.Should().Throw<ResourceFormatException>().WithMessage("*text on line 6*");
+        act.Should().Throw<ResourceFormatException>().WithMessage("*text that starts on line 5.*");
     }
 
     [Fact]
@@ -1196,5 +1201,230 @@ public class SimDataXmlTests
         encode.Should().Throw<ResourceFormatException>().Which.Message.Length.Should().BeLessThan(400);
         SimDataEncoder.Cut(new string('a', 64)).Should().Be(new string('a', 64));
         SimDataEncoder.Cut(new string('a', 65)).Should().Be(new string('a', 64) + "…");
+    }
+
+    [Fact]
+    public void FromXml_LineBreaksAsCharacterReferences_DoNotMoveTheLine()
+    {
+        var xml = TextDocument("<L name=\"l\">&#10;&#10;&#10;x</L>", "<V name=\"v\" variant=\"0x00000001\"/>",
+            "<V name=\"w\" variant=\"0x00000001\"/>", "<U name=\"u\" schema=\"O\"><T name=\"x\">1</T></U>").ReplaceLineEndings("\n");
+
+        var fromXml = () => ToBinary(xml);
+        var encode = () => SimDataEncoder.Encode(XDocument.Parse(xml, LoadOptions.SetLineInfo | LoadOptions.PreserveWhitespace));
+
+        fromXml.Should().Throw<ResourceFormatException>().WithMessage("*text that starts on line 4.*");
+        encode.Should().Throw<ResourceFormatException>().WithMessage("*text that starts on line 4.*");
+    }
+
+    [Fact]
+    public void FromXml_TextAndThenAnElementInT_IsRefusedBeforeTheTree()
+    {
+        var xml = Sample.Replace("<T name=\"size\">0.1</T>", "<T name=\"size\">0.1\n<T name=\"x\">1</T></T>", StringComparison.Ordinal);
+
+        var act = () => ToBinary(xml);
+
+        act.Should().Throw<ResourceFormatException>()
+            .WithMessage("The element <T> on line 15 holds text and the element <T> on line 16. A <T> holds only text.");
+    }
+
+    [Fact]
+    public void FromXml_NotXml_MessageIsShortAndNamesTheLine()
+    {
+        var name = new string('n', 1_000_000);
+        var xml = $"<SimData version=\"0x00000101\" u=\"0x00000000\">\n</{name}>";
+
+        var act = () => ToBinary(xml);
+
+        var message = act.Should().Throw<ResourceFormatException>().Which.Message;
+        message.Length.Should().BeLessThan(700);
+        message.Should().MatchRegex(@" Line 2, position \d+\.$");
+    }
+
+    // ---- J1: no message text on the success path, and names with a limit ----
+
+    /// <summary>
+    /// SimData with <paramref name="schemaCount"/> schemas that all have the name of <paramref name="schemaNameLength"/>
+    /// bytes and one list of <paramref name="columnCount"/> Int32 columns that all have the name of
+    /// <paramref name="columnNameLength"/> bytes. It has no tables.
+    /// </summary>
+    internal static byte[] SharedNames(int schemaCount, int columnCount, int schemaNameLength, int columnNameLength)
+    {
+        var schemaList = 32;
+        var columnList = schemaList + (24 * schemaCount);
+        var schemaName = columnList + (20 * columnCount);
+        var columnName = schemaName + schemaNameLength + 1;
+        var data = new byte[columnName + columnNameLength + 1];
+        "DATA"u8.CopyTo(data);
+        BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(4), 0x101);
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(8), 32 - 8);
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(12), 0);
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(16), schemaList - 16);
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(20), schemaCount);
+        for (var i = 0; i < schemaCount; i++)
+        {
+            var entry = schemaList + (24 * i);
+            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(entry), schemaName - entry);
+            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(entry + 12), 4);
+            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(entry + 16), columnList - (entry + 16));
+            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(entry + 20), columnCount);
+        }
+
+        for (var i = 0; i < columnCount; i++)
+        {
+            var entry = columnList + (20 * i);
+            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(entry), columnName - entry);
+            BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(entry + 8), (ushort)SimDataType.Int32);
+            BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(entry + 16), 0x80000000);
+        }
+
+        data.AsSpan(schemaName, schemaNameLength).Fill((byte)'s');
+        data.AsSpan(columnName, columnNameLength).Fill((byte)'c');
+        return data;
+    }
+
+    [Theory]
+    [InlineData(1, 25_000, 8, 500_000)]
+    [InlineData(1, 50_000, 1_000_000, 8)]
+    [InlineData(20_000, 1, 500_000, 8)]
+    [InlineData(1, 50_000, 8, 4_000)]
+    [InlineData(1, 50_000, 4_000, 8)]
+    public void Decode_SharedNames_TakeTimeAndMemoryInProportionToTheData(int schemas, int columns, int schemaName, int columnName)
+    {
+        // Each column used to build a message with the names of its schema and itself, before any check: 1 MB of such
+        // data took 13 s and 40 GB. A name longer than the limit is refused at once.
+        var data = SharedNames(schemas, columns, schemaName, columnName);
+
+        var allocated = GC.GetAllocatedBytesForCurrentThread();
+        var watch = Stopwatch.StartNew();
+        SimDataXml.TryToExactXml(data, out _).Should().BeFalse();
+        var exactAllocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
+        var exactTime = watch.Elapsed;
+
+        allocated = GC.GetAllocatedBytesForCurrentThread();
+        try
+        {
+            SimDataXml.ToXml(data);
+        }
+        catch (ResourceFormatException)
+        {
+            // A name longer than the limit, or XML longer than its limit.
+        }
+
+        var toXmlAllocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
+
+        // Valid data of this shape gives XML of about 3 bytes for each byte of data, and its check reads that XML.
+        exactAllocated.Should().BeLessThan((64L * data.Length) + (16 * 1024 * 1024));
+        exactTime.Should().BeLessThan(TimeSpan.FromSeconds(5));
+        toXmlAllocated.Should().BeLessThan((16L * data.Length) + (3L * SimDataDecoder.MaxXmlBytes));
+    }
+
+    [Fact]
+    public void Decode_NameLongerThanTheLimit_IsRefused()
+    {
+        var data = SharedNames(1, 1, SimDataDecoder.MaxNameBytes + 1, 1);
+
+        var act = () => SimDataXml.ToXml(data);
+
+        act.Should().Throw<ResourceFormatException>().WithMessage("*name*longer than*4,096 bytes*");
+        SimDataXml.ToXml(SharedNames(1, 1, SimDataDecoder.MaxNameBytes, 1)).Should().NotBeEmpty();
+    }
+
+    [Fact]
+    public void Decode_NamesThatOverlap_AreReadOnceAtMostInAll()
+    {
+        // 2,000 columns whose names start at 2,000 places in one name of 4,000 bytes: each name ends at the same zero.
+        var data = SharedNames(1, 2_000, 8, 4_000);
+        var columnList = 32 + 24;
+        var nameStart = data.Length - 4_001;
+        for (var i = 0; i < 2_000; i++)
+        {
+            var entry = columnList + (20 * i);
+            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(entry), nameStart + (2 * i) - entry);
+        }
+
+        var act = () => SimDataXml.ToXml(data);
+
+        act.Should().Throw<ResourceFormatException>().WithMessage("*names*more bytes than the data*");
+    }
+
+    [Fact]
+    public void Decode_MessagesCutNamesFromTheData()
+    {
+        // A column of an unknown type, with a name of 4,000 bytes.
+        var data = SharedNames(1, 1, 4_000, 4_000);
+        BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(32 + 24 + 8), 99);
+
+        var act = () => SimDataXml.ToXml(data);
+
+        var message = act.Should().Throw<ResourceFormatException>().Which.Message;
+        message.Should().Contain("unknown type 99").And.Contain("…");
+        message.Length.Should().BeLessThan(300);
+    }
+
+    // ---- Item 1: decimals that do not fit in a float ----
+
+    [Theory]
+    [InlineData("1e39", false)]
+    [InlineData("-1e39", false)]
+    [InlineData("1e-50", false)]
+    [InlineData("0.0000000000000000000000000000000000000000000000001", false)]
+    [InlineData("Infinity", true)]
+    [InlineData("-Infinity", true)]
+    [InlineData("NaN", true)]
+    [InlineData("0", true)]
+    [InlineData("-0", true)]
+    [InlineData("0.0", true)]
+    [InlineData("0e10", true)]
+    [InlineData("1E-45", true)]
+    [InlineData("3.4028235E+38", true)]
+    public void FromXml_Single_RefusesAValueThatDoesNotFit(string text, bool valid)
+    {
+        var xml = Sample.Replace(">0.1<", $">{text}<", StringComparison.Ordinal);
+
+        var act = () => ToBinary(xml);
+
+        if (valid)
+            act.Should().NotThrow();
+        else
+            act.Should().Throw<ResourceFormatException>().WithMessage($"*'{text}'*line 15*");
+    }
+
+    [Fact]
+    public void ToXml_InfinityAndNaN_ComeBack()
+    {
+        foreach (var value in new[] { float.PositiveInfinity, float.NegativeInfinity, float.NaN })
+        {
+            var data = SampleData;
+            var position = data.AsSpan().IndexOf(Convert.FromHexString("CDCCCC3D"));
+            BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(position), value);
+
+            SimDataXml.TryToExactXml(data, out var xml).Should().BeTrue(value.ToString(CultureInfo.InvariantCulture));
+            SimDataXml.FromXml(xml).Should().Equal(data);
+        }
+    }
+
+    // ---- Item 2: only the attributes of SimData XML ----
+
+    [Theory]
+    [InlineData("<SimData version=\"0x00000101\" u=\"0x00000000\">", "<SimData version=\"0x00000101\" u=\"0x00000000\" x=\"1\">", 2, "x")]
+    [InlineData("<Instances>", "<Instances a=\"1\">", 3, "a")]
+    [InlineData("<I name=\"sample\" schema=\"Sample\" type=\"Object\">", "<I name=\"sample\" schema=\"Sample\" typ=\"Object\">", 4, "typ")]
+    [InlineData("<T name=\"label\">", "<T name=\"label\" type=\"String\">", 5, "type")]
+    [InlineData("<L name=\"numbers\">", "<L name=\"numbers\" schema=\"Flags\">", 6, "schema")]
+    [InlineData("<T type=\"Int64\">5</T>", "<T type=\"Int64\" name=\"n\">5</T>", 7, "name")]
+    [InlineData("<V name=\"pick\" variant=\"0x00000010\" schema=\"Flags\">", "<V name=\"pick\" variant=\"0x00000010\" shcema=\"Flags\">", 10, "shcema")]
+    [InlineData("<Schema name=\"Flags\" schema_hash=\"0x22222222\">", "<Schema name=\"Flags\" schema_hash=\"0x22222222\" xmlns:x=\"urn:x\">", 27, "xmlns:x")]
+    [InlineData("<Columns>\n        <Column name=\"a\"", "<Columns xml:space=\"preserve\">\n        <Column name=\"a\"", 28, "xml:space")]
+    [InlineData("<Column name=\"a\" type=\"Boolean\" flags=\"0x00000000\"/>", "<Column name=\"a\" type=\"Boolean\" flag=\"0x00000000\"/>", 29, "flag")]
+    public void FromXml_AttributeThatSimDataDoesNotHaveThere_IsRefusedWithItsLine(string oldText, string newText, int line, string attribute)
+    {
+        Sample.Split(oldText).Should().HaveCount(2, "the text to replace must occur once");
+        var xml = Sample.Replace(oldText, newText, StringComparison.Ordinal);
+
+        var act = () => ToBinary(xml);
+        var encode = () => SimDataEncoder.Encode(XDocument.Parse(xml, LoadOptions.SetLineInfo | LoadOptions.PreserveWhitespace));
+
+        act.Should().Throw<ResourceFormatException>().WithMessage($"*line {line} has the attribute '{attribute}'*");
+        encode.Should().Throw<ResourceFormatException>().WithMessage($"*line {line} has the attribute '{attribute}'*");
     }
 }

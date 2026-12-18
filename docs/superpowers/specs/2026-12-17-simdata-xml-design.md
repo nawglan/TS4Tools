@@ -1,6 +1,6 @@
 # Design: SimData converts between the game's binary form and the XML form of Sims 4 Studio
 
-Status: approved by the user on 2026-12-17. Nothing is built.
+Status: approved by the user on 2026-12-17. Built on the branch `feat/simdata-xml`.
 
 The game stores SimData (type `0x545AC67A`) in a binary form. Sims 4 Studio (S4S) exports it as XML text. `ts4tools`
 gets a converter for both directions, so that a user can edit SimData as text and can pack a folder that S4S exported.
@@ -24,7 +24,7 @@ Throwaway scripts checked the rules below on 2026-12-17.
 
 ## Behavior
 
-- `pack` and `replace` convert SimData XML to binary. They refuse it today.
+- `pack` and `replace` convert SimData XML to binary. Before this design they refused it.
 - `unpack --use-s4s-filenames` writes SimData as `<T>!<G>!<I>[.<n>][.<name>].SimData.xml`. If the XML would not give back
   the same bytes, or if it would be larger than the limit of "Decided by the builder", the file keeps the binary data and the name `.SimData.data`. So an unpack and a pack change no
   resource that the user did not edit. One `note:` line on stderr counts the SimData that stayed binary.
@@ -122,8 +122,21 @@ The text of a value is decimal, `0x%08X` for a LocalizationKey, `TTTTTTTT-GGGGGG
   `<Schemas>` and nothing else. `<Schemas>` holds only `<Schema>`, each with one `<Columns>` of `<Column>` elements.
   No element is nested more than 64 levels below its instance or has more than 3 attributes. Only `<T>` holds text
   that is not white space (CDATA included), and a `<T>` holds no elements: the text of `<L>`, `<V>` or another element
-  would be lost with no message. A message repeats at most 64 characters of a name or a value. All elements, comments and other nodes (not white space or text) together are at
+  would be lost with no message. All elements, comments and other nodes (not white space or text) together are at
   most 4,000,000. The message of each refusal names the line.
+- Each element has only the attributes that S4S writes for it at its place: `SimData` version and u; `I` name, schema
+  and type; `Schema` name and schema_hash; `Column` name, type and flags; a column value name (plus schema on `U`,
+  variant and schema on `V`); an item of a vector or the value of a variant type (plus the same on `U` and `V`); none
+  on `Instances`, `Schemas` and `Columns`. Another attribute is an error, so a misspelled one does not change the
+  result with no message. Namespace declarations (`xmlns`) and `xml:` attributes are errors too, because S4S writes
+  none and SimData XML needs none. The 83,399 files of the S4S export use exactly these attributes.
+- A decimal that does not fit in a float (`1e39`, or `1e-50`, which is not zero) is an error. `Infinity`, `-Infinity`
+  and `NaN`, the words that the decoder writes, are valid.
+- A message repeats at most 64 characters of a name or a value from the file, and at most 512 characters of the text
+  of an XML error, followed by its line and position.
+- In the binary form a name of a schema, a column or a table has at most 4 KiB (the longest name of the game and the
+  mods has 104 bytes), and all names together have no more bytes than the data. The decoder builds no message text
+  before a check fails, so its time and memory grow in proportion to the data.
 - A schema with no columns is an error in the XML, and a table whose rows have no bytes is an error in the binary
   form. Such rows cannot be told apart. No SimData of the game, of the checked mods or of the S4S export has one.
 - For a manifest entry with `"form": "simdata-xml"`, `pack` refuses a file that is neither SimData XML nor binary

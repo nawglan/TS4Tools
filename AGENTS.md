@@ -178,7 +178,8 @@ overwrite a file.
 a file that is new or edited, and for a file that the manifest marks `"form": "simdata-xml"` (one that `unpack` converted).
 Such a file must hold SimData XML or binary SimData (it starts with `DATA`); anything else stops `pack` with an error.
 Both write a `note:` line with the count. XML that cannot be converted stops the command before it writes a package,
-and the error names the file and the line. The XML that S4S exports has rounded decimals, so a package built from an S4S
+and the error names the file and the line. The XML must keep the elements and attributes that S4S writes, and
+each decimal must fit in a float. The XML that S4S exports has rounded decimals, so a package built from an S4S
 export can differ from the game in the last digits. The XML of `unpack` keeps every digit. The library has
 `SimDataXml.FromXml`, `ToXml` and `TryToExactXml` in `TS4Tools.Wrappers`.
 

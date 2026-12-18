@@ -84,7 +84,15 @@ public static class SimDataXml
         }
         catch (XmlException ex)
         {
-            throw new ResourceFormatException($"The SimData file is not valid XML. {SimDataEncoder.Cut(ex.Message, 512)}", ex);
+            // The text of the exception can repeat a name of any length, and it ends with the line and the position.
+            // A cut text loses them, so they are added again.
+            var message = SimDataEncoder.Cut(ex.Message, 512);
+            if (message.Length < ex.Message.Length)
+            {
+                message += string.Create(CultureInfo.InvariantCulture, $" Line {ex.LineNumber}, position {ex.LinePosition}.");
+            }
+
+            throw new ResourceFormatException($"The SimData file is not valid XML. {message}", ex);
         }
 
         return SimDataEncoder.Encode(document);
@@ -148,7 +156,7 @@ public static class SimDataXml
                         var value = reader.Value;
                         if (!string.IsNullOrWhiteSpace(value))
                         {
-                            throw StructureError($"The element <{SimDataEncoder.Cut(parent.Name)}> on line {parent.Line} holds the text on line {SimDataEncoder.FirstTextLine(line, value)}. Only a <T> element holds text, and a <T> holds no elements.");
+                            throw StructureError($"The element <{SimDataEncoder.Cut(parent.Name)}> on line {parent.Line} holds the text that starts on line {line}. Only a <T> element holds text, and a <T> holds no elements.");
                         }
                     }
                     else if (parent.TextLine == 0)
@@ -189,6 +197,23 @@ public static class SimDataXml
                         throw StructureError($"The element <{SimDataEncoder.Cut(name)}> on line {line} has {reader.AttributeCount} attributes. An element of SimData XML has at most {MaxAttributes}.");
                     }
 
+                    // The encoder checks the attributes of each place. This check knows only the element name, so it
+                    // allows the attributes of all places of that element.
+                    if (reader.MoveToFirstAttribute())
+                    {
+                        var allowed = AllowedAttributes(name);
+                        do
+                        {
+                            if (reader.Prefix.Length > 0 || reader.Name == "xmlns" || Array.IndexOf(allowed, reader.LocalName) < 0)
+                            {
+                                throw StructureError($"The element <{SimDataEncoder.Cut(name)}> on line {line} has the attribute '{SimDataEncoder.Cut(reader.Name)}', which SimData XML does not have there.");
+                            }
+                        }
+                        while (reader.MoveToNextAttribute());
+
+                        reader.MoveToElement();
+                    }
+
                     if (!reader.IsEmptyElement)
                     {
                         open.Add((name, line, false, 0));
@@ -204,6 +229,28 @@ public static class SimDataXml
             }
         }
     }
+
+    private static readonly string[] NoAttributes = [];
+    private static readonly string[] RootAttributes = ["version", "u"];
+    private static readonly string[] InstanceAttributes = ["name", "schema", "type"];
+    private static readonly string[] SchemaAttributes = ["name", "schema_hash"];
+    private static readonly string[] ColumnAttributes = ["name", "type", "flags"];
+    private static readonly string[] TextAttributes = ["name", "type"];
+    private static readonly string[] ObjectAttributes = ["name", "type", "schema"];
+    private static readonly string[] VariantAttributes = ["name", "type", "variant", "schema"];
+
+    /// <summary>The attributes that an element of this name has at any place.</summary>
+    private static string[] AllowedAttributes(string name) => name switch
+    {
+        "SimData" => RootAttributes,
+        "I" => InstanceAttributes,
+        "Schema" => SchemaAttributes,
+        "Column" => ColumnAttributes,
+        "T" or "L" => TextAttributes,
+        "U" => ObjectAttributes,
+        "V" => VariantAttributes,
+        _ => NoAttributes,
+    };
 
     /// <summary>Refuses an element at a place where SimData XML has no such element.</summary>
     private static void CheckPlace(List<(string Name, int Line, bool HasChildren, int TextLine)> open, string name,
