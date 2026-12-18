@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.Data;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using AwesomeAssertions;
@@ -27,10 +28,19 @@ public sealed class PropertyGridRefusedWriteCellTests
         grid.LoadResource(target);
         var view = new PropertyGridEditorView { DataContext = grid };
         var window = new Window { Width = 800, Height = 600, Content = view };
-        window.Show();
-        window.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
-        return (window, view, grid);
+        try
+        {
+            window.Show();
+            window.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
+            return (window, view, grid);
+        }
+        catch
+        {
+            window.Close();
+            grid.Dispose();
+            throw;
+        }
     }
 
     private static T Cell<T>(Control view, string row) where T : Control =>
@@ -147,23 +157,151 @@ public sealed class PropertyGridRefusedWriteCellTests
     });
 
     /// <summary>
-    /// The handler of a cell is on its row only while the cell is in the visual tree, so a cell that left the grid
-    /// does not keep its row alive and is not reset.
+    /// The handler of a cell is on its row only while the cell is in the visual tree, so a cell that left the tree
+    /// does not keep its row alive and is not reset. When it is attached again, it listens again.
+    /// </summary>
+    /// <remarks>
+    /// The tree view of the grid builds new cells when it is attached again, so this test moves a cell of its own, set
+    /// up as the template of the grid sets up the check box.
+    /// </remarks>
+    [Fact]
+    public Task Cell_ThatLeavesTheVisualTree_StopsListening_AndListensAgainWhenItIsBack() =>
+        HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(() =>
+    {
+        using var grid = new PropertyGridViewModel();
+        grid.LoadResource(new RefusingCells());
+        var row = grid.Properties.Single(p => p.Name == nameof(RefusingCells.Flag));
+        var box = new CheckBox { DataContext = row };
+        box.Bind(CheckBox.IsCheckedProperty, new ReflectionBinding(nameof(PropertyItem.BoolValue)) { Mode = BindingMode.TwoWay });
+        RefusedWriteReset.SetIsEnabled(box, true);
+        var panel = new StackPanel();
+        var window = new Window { Width = 400, Height = 300, Content = panel };
+        window.Show();
+        try
+        {
+            RefusedWriteReset.ListenedRow(box).Should().BeNull("the cell is not in the tree yet");
+
+            panel.Children.Add(box);
+            Dispatcher.UIThread.RunJobs();
+            RefusedWriteReset.ListenedRow(box).Should().BeSameAs(row);
+
+            panel.Children.Remove(box);
+            Dispatcher.UIThread.RunJobs();
+            RefusedWriteReset.ListenedRow(box).Should().BeNull();
+
+            panel.Children.Add(box);
+            Dispatcher.UIThread.RunJobs();
+            RefusedWriteReset.ListenedRow(box).Should().BeSameAs(row);
+
+            box.IsChecked = true;
+            Dispatcher.UIThread.RunJobs();
+            row.WriteError.Should().NotBeNull();
+            box.IsChecked.Should().BeFalse("the cell is reset again after it came back");
+
+            RefusedWriteReset.SetIsEnabled(box, false);
+            RefusedWriteReset.ListenedRow(box).Should().BeNull("a cell that turns it off stops listening");
+        }
+        finally
+        {
+            window.Close();
+        }
+    });
+
+    /// <summary>
+    /// A cell whose row changes listens to the new row only. A reset that was posted for the old row does nothing: the
+    /// cell shows the value of the new row.
     /// </summary>
     [Fact]
-    public Task Cell_ThatLeavesTheVisualTree_NoLongerListensToItsRow() => HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(() =>
+    public Task Cell_WhoseRowChanges_ListensToTheNewRow_AndIgnoresAResetOfTheOldRow() =>
+        HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(() =>
     {
         var target = new RefusingCells();
         var (window, view, grid) = Show(target);
         try
         {
             var box = Cell<CheckBox>(view, nameof(RefusingCells.Flag));
-            RefusedWriteReset.IsListening(box).Should().BeTrue();
+            var oldRow = (PropertyItem)box.DataContext!;
+            var newRow = grid.Properties.Single(p => p.Name == nameof(RefusingCells.FreeFlag));
 
-            window.Content = null;
+            oldRow.BoolValue = true;          // refused: posts a reset for the old row
+            box.DataContext = newRow;
             Dispatcher.UIThread.RunJobs();
 
-            RefusedWriteReset.IsListening(box).Should().BeFalse();
+            RefusedWriteReset.ListenedRow(box).Should().BeSameAs(newRow);
+            box.IsChecked.Should().BeTrue("the cell shows the value of its new row");
+            oldRow.WriteError.Should().NotBeNull();
+        }
+        finally
+        {
+            window.Close();
+            grid.Dispose();
+        }
+    });
+
+    /// <summary>
+    /// A flag of a [Flags] row is a child row with a check box. When the setter of the row refuses the flag, the check
+    /// box of the flag shows the value again, and the error climbs to the row. The text box of that row keeps text that
+    /// the user typed and did not commit yet.
+    /// </summary>
+    [Fact]
+    public Task ChildRow_ThatRefuses_ResetsItsCell_AndKeepsUncommittedTextOfTheParentCell() =>
+        HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(() =>
+    {
+        var target = new RefusingCells();
+        var (window, view, grid) = Show(target);
+        try
+        {
+            var parent = grid.Properties.Single(p => p.Name == nameof(RefusingCells.Options));
+            parent.IsExpanded = true;
+            window.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
+            var flagBox = Cell<CheckBox>(view, nameof(CellOptions.B));
+            var parentText = Cell<TextBox>(view, nameof(RefusingCells.Options));
+            var shownText = parentText.Text;
+
+            flagBox.IsChecked = true;
+            Dispatcher.UIThread.RunJobs();
+
+            target.Options.Should().Be(CellOptions.A);
+            grid.StatusMessage.Should().Be("Not changed: B: The value cannot change.");
+            flagBox.IsChecked.Should().BeFalse("the flag cell shows the value of the flag");
+            parentText.Text.Should().Be(shownText);
+
+            // The user types in the cell of the row and has not left it. A refusal of the flag must keep that text.
+            parentText.Focus();
+            parentText.Text = "typed";
+            ((PropertyItem)flagBox.DataContext!).BoolValue = true;
+            Dispatcher.UIThread.RunJobs();
+
+            parentText.IsKeyboardFocusWithin.Should().BeTrue();
+            parentText.Text.Should().Be("typed", "a reset must not replace text that the user did not commit");
+        }
+        finally
+        {
+            window.Close();
+            grid.Dispose();
+        }
+    });
+
+    /// <summary>
+    /// A text that the row takes but shows in another form: the value does not change, so no change signal gives the
+    /// text back. The box shows the form of the grid when it loses the focus.
+    /// </summary>
+    [Fact]
+    public Task TextBox_ATextOfTheSameValue_ShowsTheFormOfTheGrid() => HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(() =>
+    {
+        var target = new RefusingCells();
+        var (window, view, grid) = Show(target);
+        try
+        {
+            var text = Cell<TextBox>(view, nameof(RefusingCells.Free));
+            var other = Cell<TextBox>(view, nameof(RefusingCells.Number));
+
+            Commit(text, other, "1");
+
+            target.Free.Should().Be(1u);
+            text.Text.Should().Be("0x00000001");
+            grid.StatusMessage.Should().NotStartWith("Not changed");
         }
         finally
         {
@@ -181,6 +319,14 @@ public sealed class PropertyGridRefusedWriteCellTests
         Dispatcher.UIThread.RunJobs();
     }
 
+    [Flags]
+    public enum CellOptions
+    {
+        None = 0,
+        A = 1,
+        B = 2,
+    }
+
     public enum CellKind
     {
         First,
@@ -192,6 +338,7 @@ public sealed class PropertyGridRefusedWriteCellTests
         private bool _flag;
         private uint _number = 1;
         private CellKind _kind;
+        private CellOptions _options = CellOptions.A;
 
         public bool Flag
         {
@@ -212,5 +359,13 @@ public sealed class PropertyGridRefusedWriteCellTests
         }
 
         public uint Free { get; set; } = 1;
+
+        public bool FreeFlag { get; set; } = true;
+
+        public CellOptions Options
+        {
+            get => _options;
+            set => _options = value == _options ? value : throw new InvalidOperationException("The value cannot change.");
+        }
     }
 }

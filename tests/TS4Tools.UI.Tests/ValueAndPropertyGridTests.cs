@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using TS4Tools.Package;
+using TS4Tools.Privacy;
 using TS4Tools.UI.Services;
 using TS4Tools.UI.Tests.Mocks;
 using TS4Tools.UI.ViewModels;
@@ -677,6 +678,117 @@ public sealed class ValueAndPropertyGridTests
         }
     }
 
+    /// <summary>
+    /// A text that does not parse as the type of the row is a refused write: the row and each row above it report it,
+    /// and a later write that is written ends it on both (issue #282).
+    /// </summary>
+    [Fact]
+    public void Grid_ATextThatDoesNotParse_SetsTheErrorOnTheRowAndAbove_AndAWrittenOneClearsIt()
+    {
+        using var grid = new PropertyGridViewModel();
+        var target = new NestedHolder();
+        grid.LoadResource(target);
+        var normal = grid.StatusMessage;
+        var top = grid.Properties.Single(p => p.Name == nameof(NestedHolder.Child));
+        var free = top.Children.Single(c => c.Name == nameof(RefusingHolder.Free));
+        var edits = 0;
+        void OnEdit(object? sender, EventArgs e) => edits++;
+        grid.PropertyValueChanged += OnEdit;
+        try
+        {
+            free.Value = "zz";
+
+            free.WriteError.Should().Be("Free: \"zz\" is not a value of type int.");
+            top.WriteError.Should().Be(free.WriteError);
+            grid.StatusMessage.Should().Be("Not changed: Free: \"zz\" is not a value of type int.");
+            target.Child.Free.Should().Be(1);
+            edits.Should().Be(0, "a text that does not parse is no edit");
+
+            free.Value = "2";
+
+            free.WriteError.Should().BeNull();
+            top.WriteError.Should().BeNull();
+            grid.StatusMessage.Should().Be(normal);
+            target.Child.Free.Should().Be(2);
+        }
+        finally
+        {
+            grid.PropertyValueChanged -= OnEdit;
+        }
+    }
+
+    /// <summary>
+    /// A click into a text cell and out of it writes the shown text back. That is no edit, also when the shown text
+    /// does not parse (the text of a getter that throws), so it raises nothing.
+    /// </summary>
+    [Fact]
+    public void Grid_TheShownTextThatDoesNotParse_WrittenBack_RaisesNothing()
+    {
+        using var grid = new PropertyGridViewModel();
+        grid.LoadResource(new ThrowingGetterHolder());
+        var normal = grid.StatusMessage;
+        var row = grid.Properties.Single(p => p.Name == nameof(ThrowingGetterHolder.Broken));
+        row.Value.Should().StartWith("(error: ");
+        var raised = new List<string?>();
+        void OnChanged(object? sender, PropertyChangedEventArgs e) => raised.Add(e.PropertyName);
+        row.PropertyChanged += OnChanged;
+        try
+        {
+            row.Value = row.Value;
+
+            raised.Should().BeEmpty();
+            row.WriteError.Should().BeNull();
+            grid.StatusMessage.Should().Be(normal);
+        }
+        finally
+        {
+            row.PropertyChanged -= OnChanged;
+        }
+    }
+
+    /// <summary>The message quotes a long or multi-line text on one line and cut, and names the type of a nullable row.</summary>
+    [Fact]
+    public void Grid_ATextThatDoesNotParse_IsQuotedOnOneLineAndCut()
+    {
+        using var grid = new PropertyGridViewModel();
+        grid.LoadResource(new NullableHolder());
+        var row = grid.Properties.Single(p => p.Name == nameof(NullableHolder.Number));
+
+        row.Value = "a\r\nb\tc";
+        row.WriteError.Should().Be("Number: \"a  b c\" is not a value of type uint.");
+
+        row.Value = new string('x', 100);
+        row.WriteError.Should().Be($"Number: \"{new string('x', PropertyItem.MaxQuotedTextLength)}...\" is not a value of type uint.");
+    }
+
+    /// <summary>A pasted path that holds the profile folder shows it as the token of the report.</summary>
+    [Fact]
+    public void Grid_ATextThatDoesNotParse_HidesTheProfileFolder()
+    {
+        var profile = Path.Combine(Path.GetTempPath(), "ts4t-profile-" + Guid.NewGuid().ToString("N")[..12]);
+        Directory.CreateDirectory(profile);
+        try
+        {
+            var redactor = new PathRedactor(profile, null, PathRules.Current);
+            using var grid = new PropertyGridViewModel();
+            grid.LoadResource(new NullableHolder());
+            var row = grid.Properties.Single(p => p.Name == nameof(NullableHolder.Number));
+            var pasted = Path.Combine(profile, "a");
+
+            using (ErrorText.UseRedactor(redactor))
+            {
+                row.Value = pasted;
+            }
+
+            row.WriteError.Should().NotContain(profile);
+            row.WriteError.Should().Contain(redactor.Redact(pasted));
+        }
+        finally
+        {
+            Directory.Delete(profile);
+        }
+    }
+
     /// <summary>A list command that the list refuses is reported like a refused value.</summary>
     [Fact]
     public void Grid_AListCommandThatTheListRefuses_ShowsTheError()
@@ -719,6 +831,22 @@ public sealed class ValueAndPropertyGridTests
         source.Text = "<b/>";
 
         grid.StatusMessage.Should().Be(normal);
+    }
+
+    private sealed class ThrowingGetterHolder
+    {
+        public int Written { get; private set; }
+
+        public int Broken
+        {
+            get => throw new InvalidOperationException("The value cannot be read.");
+            set => Written = value;
+        }
+    }
+
+    private sealed class NullableHolder
+    {
+        public uint? Number { get; set; } = 1;
     }
 
     private sealed class NestedHolder

@@ -3,6 +3,23 @@
 This file lists the changes that can break code or scripts that use TS4Tools. The GitHub Releases page lists every
 pull request of a release.
 
+## Unreleased
+
+### Changes in behavior
+
+These changes compile without an edit, but the same input can give a different result than in 0.6.0.
+
+Application (`TS4Tools.UI`), the property grid:
+
+- After the setter of a property refuses a value, the check box, the text box or the enum box of the row shows the
+  value of the property again. 0.6.0 kept the refused value in the cell, so a second click on a check box did nothing
+  (#282).
+- A text box shows the value in the form of the grid after a write that the row takes. 0.6.0 kept the typed text
+  when the value did not change, for example `1` in a uint cell that shows `0x00000001`.
+- A text that does not parse as the type of the row sets `PropertyItem.WriteError`, and the status line of the grid
+  says "Not changed: <row>: "<text>" is not a value of type <type>." The text is cut after 60 characters. 0.6.0
+  said nothing. A text that is the text that the row shows now is no edit and sets no error.
+
 ## 0.6.0
 
 ### Changes in behavior

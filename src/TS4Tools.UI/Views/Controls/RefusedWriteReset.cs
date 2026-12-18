@@ -5,7 +5,9 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Data;
+using Avalonia.Input;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 
 namespace TS4Tools.UI.Views.Controls;
 
@@ -27,11 +29,23 @@ namespace TS4Tools.UI.Views.Controls;
 /// When to call it: a refused write raises no change of the value of the row (the grid would report it as an edit), but
 /// it raises <see cref="PropertyItem.WriteError"/>, and so does a text that does not parse. The row raises it inside
 /// the write of the binding, while the control still sets its own property, so the reset is posted to the dispatcher.
-/// A row above a refusing row raises the error too, and its cell is reset then: that reads the value that it already
-/// shows, so it changes nothing.
+/// A row above a refusing row raises the error too, and its cell is reset then: that reads the value of its row again.
+/// </para>
+/// <para>
+/// A text box is also reset each time it loses the focus, after its binding wrote the text (the binding writes on
+/// LostFocus). That covers a text that the row takes but shows in another form: a uint cell that shows
+/// <c>0x00000001</c> takes <c>1</c>, its value does not change, so the binding does not give the shown text back and
+/// the box would keep <c>1</c>. A text box that has the keyboard focus is never reset: it can hold text that the user
+/// typed and did not commit yet, and an error that climbs from a row below, a refused list command or a late
+/// asynchronous write must not replace it. Its own refused write comes after LostFocus, so that one still resets it.
 /// </para>
 /// <para>
 /// The handler is on the row only while the control is in the visual tree (<see cref="RowChangeSubscription"/>).
+/// </para>
+/// <para>
+/// The other cell templates of the grid do not use it: the read-only <see cref="TextBlock"/> writes nothing, and
+/// <see cref="TgiBlockSelectorControl"/> and <see cref="BinaryPropertyEditorControl"/> are not bound two-way to the
+/// row; they listen to the row themselves and read its value again on each change.
 /// </para>
 /// </remarks>
 public sealed class RefusedWriteReset
@@ -63,8 +77,8 @@ public sealed class RefusedWriteReset
 
     public static void SetIsEnabled(Control control, bool value) => control.SetValue(IsEnabledProperty, value);
 
-    /// <summary>Whether the handler of <paramref name="control"/> is on its row now (for tests).</summary>
-    internal static bool IsListening(Control control) => control.GetValue(StateProperty)?._subscription.SubscribedRow != null;
+    /// <summary>The row that has the handler of <paramref name="control"/> now, or null (for tests).</summary>
+    internal static PropertyItem? ListenedRow(Control control) => control.GetValue(StateProperty)?._subscription.SubscribedRow;
 
     /// <summary>The property of <paramref name="control"/> that shows the value of the row.</summary>
     private static AvaloniaProperty? ValuePropertyOf(Control control) => control switch
@@ -92,8 +106,9 @@ public sealed class RefusedWriteReset
         _control.AttachedToVisualTree += OnAttachedToVisualTree;
         _control.DetachedFromVisualTree += OnDetachedFromVisualTree;
         _control.DataContextChanged += OnDataContextChanged;
+        if (_control is TextBox) _control.LostFocus += OnLostFocus;
         _subscription.SetRow(_control.DataContext as PropertyItem);
-        _subscription.SetAttached(TopLevel.GetTopLevel(_control) != null);
+        _subscription.SetAttached(_control.IsAttachedToVisualTree());
     }
 
     private void Stop()
@@ -101,6 +116,7 @@ public sealed class RefusedWriteReset
         _control.AttachedToVisualTree -= OnAttachedToVisualTree;
         _control.DetachedFromVisualTree -= OnDetachedFromVisualTree;
         _control.DataContextChanged -= OnDataContextChanged;
+        if (_control is TextBox) _control.LostFocus -= OnLostFocus;
         _subscription.SetAttached(false);
         _subscription.SetRow(null);
     }
@@ -110,6 +126,11 @@ public sealed class RefusedWriteReset
     private void OnDetachedFromVisualTree(object? sender, VisualTreeAttachmentEventArgs e) => _subscription.SetAttached(false);
 
     private void OnDataContextChanged(object? sender, EventArgs e) => _subscription.SetRow(_control.DataContext as PropertyItem);
+
+    private void OnLostFocus(object? sender, FocusChangedEventArgs e)
+    {
+        if (_subscription.SubscribedRow is { } row) Dispatcher.UIThread.Post(() => Reset(row));
+    }
 
     private void OnRowChanged(object? sender, PropertyChangedEventArgs e)
     {
@@ -121,6 +142,8 @@ public sealed class RefusedWriteReset
     {
         // The cell may show another row by now, or none: then its binding is right already.
         if (!ReferenceEquals(_subscription.SubscribedRow, row)) return;
+        // Text that the user typed and did not commit yet stays.
+        if (_control is TextBox && _control.IsKeyboardFocusWithin) return;
         BindingOperations.GetBindingExpressionBase(_control, _valueProperty)?.UpdateTarget();
     }
 }

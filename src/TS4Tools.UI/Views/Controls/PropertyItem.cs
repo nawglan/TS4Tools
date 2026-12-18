@@ -1127,14 +1127,39 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
 
     private void SetValueFromString(string value)
     {
-        if (!CanWrite || value == null) return;
+        if (!CanWrite || value == null || _disposed) return;
         if (TryParse(value, ValueType, out var converted))
+        {
             TrySetRawValue(converted);
-        else
-            // A text that does not parse is a refused write too: the grid says why, and the cell shows the value of
-            // the property again (RefusedWriteReset, issue #282). Before, the grid said nothing and the cell kept the
-            // text.
-            SetWriteError($"{Name}: \"{value}\" is not a value of type {GetSimpleTypeName(ValueType)}.");
+            return;
+        }
+        // A click into a cell and out of it writes the shown text back (the text box commits on LostFocus). That is
+        // no edit, also when the shown text does not parse, for example "(error: ...)" of a getter that throws.
+        if (value == GetValueString()) return;
+        // A text that does not parse is a refused write too: the grid says why, and the cell shows the value of the
+        // property again (RefusedWriteReset, issue #282). Before, the grid said nothing and the cell kept the text.
+        // ValueType is the underlying type of a nullable type, so the message says "uint", not "Nullable<uint>".
+        SetWriteError($"{Name}: \"{ShortText(value)}\" is not a value of type {GetSimpleTypeName(ValueType)}.");
+    }
+
+    /// <summary>The longest typed text that a message of a row quotes, before it is cut.</summary>
+    internal const int MaxQuotedTextLength = 60;
+
+    /// <summary>
+    /// The typed text as a message quotes it: on one line (a line break or another control character becomes a
+    /// space), cut after <see cref="MaxQuotedTextLength"/> characters with "...", and with the profile folder hidden
+    /// (a pasted path can hold it).
+    /// </summary>
+    private static string ShortText(string text)
+    {
+        var builder = new StringBuilder(text.Length);
+        foreach (var c in text)
+            builder.Append(char.IsControl(c) ? ' ' : c);
+        // Hidden before the cut, so that a cut cannot leave a part of the profile folder that no rule matches.
+        var line = ErrorText.Redact(builder.ToString());
+        if (line.Length <= MaxQuotedTextLength) return line;
+        var length = char.IsHighSurrogate(line[MaxQuotedTextLength - 1]) ? MaxQuotedTextLength - 1 : MaxQuotedTextLength;
+        return line[..length] + "...";
     }
 
     /// <summary>
