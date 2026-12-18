@@ -1523,6 +1523,91 @@ public class SimDataXmlTests
         act.Should().Throw<ResourceFormatException>().WithMessage($"*which SimData XML does not have there. {allowed}");
     }
 
+    // ---- Control characters from the data stay out of messages ----
+
+    private static bool HasControl(string text) =>
+        text.Any(c => char.IsControl(c) || c is '\u2028' or '\u2029' || char.IsSurrogate(c));
+
+    /// <summary>
+    /// The sample with the name "label" replaced by <paramref name="name"/> (5 characters) and the type of its
+    /// column set to the unknown 99, so that the decoder refuses it with the name in its message.
+    /// </summary>
+    internal static byte[] SampleWithBadColumn(string name)
+    {
+        var data = SampleData;
+        var position = data.AsSpan().IndexOf("label\0"u8);
+        Encoding.Latin1.GetBytes(name).CopyTo(data, position);
+        for (var entry = 0; entry + 20 <= data.Length; entry += 4)
+        {
+            if (BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(entry)) + entry == position)
+            {
+                BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(entry + 8), 99);
+                return data;
+            }
+        }
+
+        throw new InvalidOperationException("The column entry of 'label' is not in the sample.");
+    }
+
+    [Fact]
+    public void ToXml_ControlCharactersOfAName_AreEscapedInTheMessage()
+    {
+        var data = SampleWithBadColumn("\u001B\r\nab");
+
+        var act = () => SimDataXml.ToXml(data);
+
+        var message = act.Should().Throw<ResourceFormatException>().Which.Message;
+        message.Should().Be("The column '\\u001B\\r\\nab' of the schema 'Sample' has the unknown type 99.");
+        SimDataXml.TryToExactXmlWithReason(data, out _, out var reason).Should().BeFalse();
+        reason.Should().Be(message);
+    }
+
+    [Fact]
+    public void FromXml_ControlCharactersOfAValue_AreEscapedInTheMessage()
+    {
+        var act = () => ToBinary(Sample.Replace(">0.1<", ">1&#xD;&#xA;error:&#x85;&#x2028;x<", StringComparison.Ordinal));
+
+        var message = act.Should().Throw<ResourceFormatException>().Which.Message;
+        message.Should().Be("The value '1\\r\\nerror:\\u0085\\u2028x' on line 15 is not a valid Single.");
+    }
+
+    [Fact]
+    public void FromXml_NotXml_MessageHasNoControlCharacter()
+    {
+        // XML 1.0 has no character U+0001, and the text of the exception repeats it.
+        var act = () => ToBinary(Sample.Replace(">0.1<", ">&#x1;<", StringComparison.Ordinal));
+
+        var message = act.Should().Throw<ResourceFormatException>().Which.Message;
+        HasControl(message).Should().BeFalse(message);
+        message.Should().Contain("Line 15", "the text of the exception names the line").And.StartWith("The SimData file is not valid XML.");
+    }
+
+    [Theory]
+    [InlineData("label", "label")]
+    [InlineData("a\tb", "a\\tb")]
+    [InlineData("\u0085", "\\u0085")]
+    [InlineData("\uD83D\uDE00", "\uD83D\uDE00")]
+    public void Cut_EscapesControlCharacters_AndKeepsOtherText(string text, string expected)
+    {
+        SimDataEncoder.Cut(text).Should().Be(expected);
+    }
+
+    [Fact]
+    public void Cut_LoneSurrogates_AreEscaped()
+    {
+        // Not in InlineData: an attribute cannot hold half a pair, the compiler stores U+FFFD.
+        SimDataEncoder.Cut("\uD800x").Should().Be("\\uD800x");
+        SimDataEncoder.Cut("x\uDC00").Should().Be("x\\uDC00");
+    }
+
+    [Fact]
+    public void Cut_LongTextOfControlCharacters_StaysShort()
+    {
+        var cut = SimDataEncoder.Cut(new string('\u001B', 1_000));
+
+        cut.Should().Be(string.Concat(Enumerable.Repeat("\\u001B", 64)) + "\u2026");
+    }
+
     [Fact]
     public void ToXml_InfinityAndNaN_ComeBack()
     {

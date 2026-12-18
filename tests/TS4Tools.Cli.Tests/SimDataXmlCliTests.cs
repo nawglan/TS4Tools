@@ -194,6 +194,29 @@ public class SimDataXmlCliTests
     }
 
     [Fact]
+    public async Task Unpack_ControlCharactersOfAName_GiveOneLineWithNoControlCharacter()
+    {
+        using var scratch = new Scratch();
+        // The column name "label" becomes ESC, CR, LF, "ab", and its type the unknown 99.
+        byte[] data = SampleData;
+        int position = data.AsSpan().IndexOf("label\0"u8);
+        "\u001B\r\nab"u8.CopyTo(data.AsSpan(position));
+        for (int entry = 0; entry + 20 <= data.Length; entry += 4)
+        {
+            if (BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(entry)) + entry == position)
+                BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(entry + 8), 99);
+        }
+        string dir = scratch.PathOf("out");
+        var run = await CliRunner.RunAsync("unpack", await SamplePackageAsync(scratch, data), dir, "--use-s4s-filenames");
+        run.ExitCode.Should().Be(0, run.Err);
+
+        string text = await File.ReadAllTextAsync(Path.Combine(dir, UnpackCommand.BinarySimDataFileName));
+        text.TrimEnd('\n').Should().NotContain("\n").And.NotContain("\r").And.NotContain("\u001B");
+        text.Should().Contain("The column '\\u001B\\r\\nab' of the schema 'Sample' has the unknown type 99.");
+        run.Err.Should().NotContain("\u001B");
+    }
+
+    [Fact]
     public async Task Unpack_WithoutS4sNames_WritesNoList()
     {
         using var scratch = new Scratch();

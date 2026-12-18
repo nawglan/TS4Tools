@@ -138,7 +138,9 @@ The text of a value is decimal, `0x%08X` for a LocalizationKey, `TTTTTTTT-GGGGGG
 - A name of a schema, a column or an instance has at most 4,096 UTF-8 bytes in the XML too, so that `ToXml` can read
   the result.
 - A message repeats at most 64 characters of a name or a value from the file, and at most 512 characters of the text
-  of an XML error, followed by its line and position.
+  of an XML error, followed by its line and position. A control character, U+2028, U+2029 or half a surrogate pair in that text
+  shows as an escape (`\r`, `\n`, `\t`, `\u001B`), so that a hostile file cannot change what a terminal shows or
+  start a second line of a message or of `binary-simdata.txt`.
 - In the binary form a name of a schema, a column or a table has at most 4 KiB (the longest name of the game and the
   mods has 104 bytes), and all names together have no more bytes than the data. The decoder builds no message text
   before a check fails, so its time and memory grow in proportion to the data.

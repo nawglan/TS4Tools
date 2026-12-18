@@ -84,10 +84,10 @@ public static class SimDataXml
         }
         catch (XmlException ex)
         {
-            // The text of the exception can repeat a name of any length, and it ends with the line and the position.
-            // A cut text loses them, so they are added again.
+            // The text of the exception can repeat a name of any length, or a character that XML cannot hold, and it
+            // ends with the line and the position. A cut text loses them, so they are added again.
             var message = SimDataEncoder.Cut(ex.Message, 512);
-            if (message.Length < ex.Message.Length)
+            if (ex.Message.Length > 512)
             {
                 message += string.Create(CultureInfo.InvariantCulture, $" Line {ex.LineNumber}, position {ex.LinePosition}.");
             }
@@ -354,7 +354,9 @@ public static class SimDataXml
         {
             // Bad data, or data with no exact XML form. Both decoder and encoder report every such case with this
             // exception, so other exceptions are programming errors and are not caught.
-            reason = ex.Message;
+            // The names in the message are cut and escaped. The whole text is escaped again, so that no text of the
+            // data can start a new line in the list file of unpack.
+            reason = SimDataEncoder.Printable(ex.Message);
             return false;
         }
 
@@ -365,7 +367,9 @@ public static class SimDataXml
         }
         catch (ResourceFormatException ex)
         {
-            reason = "the XML does not convert back: " + ex.Message;
+            // The line of the message is in the XML of the conversion, which is not written: the reason says so.
+            reason = "the XML does not convert back (a line in this message is in that XML, which is not written): "
+                + SimDataEncoder.Printable(ex.Message);
             return false;
         }
 

@@ -49,18 +49,57 @@ internal static class SimDataEncoder
 
     /// <summary>
     /// A name or value for a message, cut to <see cref="MaxQuoteLength"/> characters with "…" at the end. A file can
-    /// hold a name of millions of characters, and the message must stay short.
+    /// hold a name of millions of characters, and the message must stay short. Each control character, U+2028, U+2029
+    /// and each surrogate that is not part of a pair then shows as an escape (<c>\r</c>, <c>\n</c>, <c>\t</c>,
+    /// <c>\u001B</c>), as in the messages of <c>ts4tools hash</c>: a name of a hostile file could otherwise change what a
+    /// terminal shows, or start a second line of a message or of a list file. Only a message calls it, so it costs
+    /// nothing when the data is good.
     /// </summary>
     internal static string Cut(object? value, int maxLength = MaxQuoteLength)
     {
         var text = value?.ToString() ?? "";
-        if (text.Length <= maxLength)
+        var cut = text.Length > maxLength;
+        if (cut)
         {
-            return text;
+            text = text[..(char.IsHighSurrogate(text[maxLength - 1]) ? maxLength - 1 : maxLength)];
         }
 
-        var length = char.IsHighSurrogate(text[maxLength - 1]) ? maxLength - 1 : maxLength;
-        return string.Concat(text.AsSpan(0, length), "\u2026");
+        text = Printable(text);
+        return cut ? text + "\u2026" : text;
+    }
+
+    /// <summary><paramref name="text"/> with each character that <see cref="Cut"/> escapes as an escape.</summary>
+    internal static string Printable(string text)
+    {
+        StringBuilder? builder = null;
+        for (var i = 0; i < text.Length; i++)
+        {
+            var c = text[i];
+            var pair = char.IsHighSurrogate(c) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]);
+            if (pair)
+            {
+                builder?.Append(c).Append(text[i + 1]);
+                i++;
+                continue;
+            }
+
+            if (!char.IsControl(c) && c is not ('\u2028' or '\u2029') && !char.IsSurrogate(c))
+            {
+                builder?.Append(c);
+                continue;
+            }
+
+            builder ??= new StringBuilder(text.Length + 16).Append(text, 0, i);
+            builder.Append(c switch
+            {
+                '\r' => @"\r",
+                '\n' => @"\n",
+                '\t' => @"\t",
+                _ => string.Create(CultureInfo.InvariantCulture, $@"\u{(int)c:X4}"),
+            });
+        }
+
+        return builder?.ToString() ?? text;
     }
 
     /// <summary>
