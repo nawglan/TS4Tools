@@ -2,6 +2,7 @@
 // Legacy has no counterpart for this file: it writes the override package of the state machine editor.
 
 using TS4Tools.FileTable;
+using TS4Tools.IO;
 using TS4Tools.Package;
 
 namespace TS4Tools.UI.Services;
@@ -64,7 +65,8 @@ public static class AsmOverrideWriter
             return AsmOverrideOutcome.RefusedGameFolder;
 
         bool exists = File.Exists(target);
-        string temp = target + ".tmp-" + Guid.NewGuid().ToString("N")[..8];
+        // A short name beside the target, so that a long file name still fits.
+        string temp = TemporaryFile.Beside(target);
         try
         {
             // The package is open for writing only so that it can be changed in memory: the file is never written

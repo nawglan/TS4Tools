@@ -327,8 +327,8 @@ How the packages relate:
   and a warning says so. If that other clip has a clip header and the new clip has none, the output does not hold
   that header, and a second warning says so. If the new name gives the key of the clip itself (the same name in
   another letter case), the clip is replaced.
-- The output is written under a temporary name beside it (`<output>.tmp-xxxxxxxx`) and renamed. A failed run removes
-  that file. If the tool is killed, a file with such a name can stay: delete it.
+- The output is written under a temporary name in its folder (`.ts4tools-xxxxxxxx.tmp`) and renamed. A failed run
+  removes that file. If the tool is killed, a file with such a name can stay: delete it.
 
 What `import` does:
 

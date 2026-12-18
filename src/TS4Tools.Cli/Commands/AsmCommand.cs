@@ -3,6 +3,7 @@
 // The model, the rules and the edits are in TS4Tools.Wrappers (AsmDocument, AsmValidator, AsmTuningReference,
 // AsmTuningFile).
 
+using TS4Tools.IO;
 using TS4Tools.Package;
 using TS4Tools.Privacy;
 using TS4Tools.Wrappers;
@@ -1466,7 +1467,8 @@ internal static class AsmCommand
     private static async Task WriteFileAsync(string path, byte[] data, CancellationToken ct)
     {
         // A temporary file next to the target, then a rename: a failure leaves the target as it was.
-        string temp = path + ".tmp-" + Guid.NewGuid().ToString("N");
+        // A short name beside the target, so that a long file name still fits.
+        string temp = TemporaryFile.Beside(path);
         try
         {
             await File.WriteAllBytesAsync(temp, data, ct).ConfigureAwait(false);

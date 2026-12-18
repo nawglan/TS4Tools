@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using TS4Tools.IO;
 using TS4Tools.Wrappers;
 using Xunit;
 
@@ -1151,5 +1152,20 @@ public class AsmCommandTests
         text.Should().Contain("clip=a_wave_x,").And.Contain("clip=a_new_x,");
         wrongOption.ExitCode.Should().Be(2);
         wrongOption.Err.Should().Contain("option --state is not used by 'asm connect'");
+    }
+
+    [Fact]
+    public async Task Edit_OfAFileWithANameOf255Bytes_Works()
+    {
+        // 0.5.0 wrote the edit under "<file>.tmp-" and 32 digits, 37 bytes longer, which failed from 219 bytes.
+        using var scratch = new Scratch();
+        string file = scratch.PathOf(new string('m', 250) + ".jazz");
+        File.WriteAllBytes(file, Bytes(Machine));
+
+        var run = await CliRunner.RunAsync("asm", "rename-state", file, "Wave", "Greet", "--no-tuning");
+
+        run.ExitCode.Should().Be(0, run.Out + run.Err);
+        Encoding.UTF8.GetString(File.ReadAllBytes(file)).Should().Contain("<State name=\"Greet\"");
+        Directory.GetFiles(scratch.Root, TemporaryFile.SearchPattern).Should().BeEmpty();
     }
 }

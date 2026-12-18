@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using TS4Tools.IO;
 using TS4Tools.Blender;
 using TS4Tools.Blender.Tests;
 using TS4Tools.Cli.Commands;
@@ -424,7 +425,7 @@ public class BlenderCommandTests
             .And.Contain("  working on it", "the last lines of Blender show where it was")
             .And.Contain("  use --timeout <seconds> for a longer limit (1 to 86400)");
         File.Exists(output).Should().BeFalse();
-        Directory.GetFiles(scratch.Root, "*.tmp-*").Should().BeEmpty();
+        Directory.GetFiles(scratch.Root, TemporaryFile.SearchPattern).Should().BeEmpty();
     }
 
     [Fact]
@@ -763,15 +764,44 @@ public class BlenderCommandTests
         (await ReadClipAsync(output, taken)).CodecData.NumTicks.Should().Be(166, "the new clip is in the place of the old one");
     }
 
+    [Theory]
+    [InlineData("export")]
+    [InlineData("export-rig")]
+    [InlineData("import")]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public async Task OutputNameOf255Bytes_PassesTheCheckOfTheOutput(string action)
+    {
+        // The temporary name is short and does not grow with the output name, so the longest name of a file is a
+        // valid output. 0.5.0 refused a name from 243 bytes (from 229 for import). The run then stops at the missing
+        // Blender, which comes after the check of the output.
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the limit of a file name is the one of Linux and macOS");
+        using var scratch = new Scratch();
+        var package = await ClipPackageAsync(scratch.PathOf("clip.package"), "a_test", withRig: true);
+        string output = scratch.PathOf(new string('n', 249) + ".blend");
+        File.WriteAllBytes(scratch.PathOf("in.blend"), [1]);
+
+        var run = action switch
+        {
+            "export" => await CliRunner.RunAsync("blender", "export", package, "a_test", output, "--blender", "/no/such/blender"),
+            "export-rig" => await CliRunner.RunAsync("blender", "export-rig", "auRig", output, "--rigs", package, "--blender", "/no/such/blender"),
+            _ => await CliRunner.RunAsync("blender", "import", scratch.PathOf("in.blend"), package, "a_test", "--output", output,
+                "--blender", "/no/such/blender"),
+        };
+
+        run.ExitCode.Should().Be(ExitCodes.Failure);
+        run.Err.Should().NotContain("too long").And.NotContain("cannot be written").And.Contain("/no/such/blender");
+        Directory.GetFiles(scratch.Root, TemporaryFile.SearchPattern).Should().BeEmpty();
+        File.Exists(output).Should().BeFalse();
+    }
+
     [Fact]
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
-    public async Task Export_OutputNameTooLongForItsTemporaryName_SaysSo()
+    public async Task Export_OutputNameLongerThanAFileName_SaysSoBeforeBlender()
     {
         Assert.SkipWhen(OperatingSystem.IsWindows(), "the limit of a file name is the one of Linux and macOS");
         using var scratch = new Scratch();
         var package = await ClipPackageAsync(scratch.PathOf("clip.package"), "a_test", withRig: true);
-        // 250 bytes fit a file name (255 at most), but the temporary name beside it has 13 more.
-        string name = new string('n', 244) + ".blend";
+        string name = new string('n', 250) + ".blend";
 
         var run = await CliRunner.RunAsync("blender", "export", package, "a_test", scratch.PathOf(name),
             "--blender", "/no/such/blender");
@@ -779,27 +809,7 @@ public class BlenderCommandTests
         run.ExitCode.Should().Be(ExitCodes.Failure);
         run.Err.Should().StartWith("error: the name of the output is too long: ").And.NotContain("cannot be written")
             .And.NotContain("Blender");
-    }
-
-    [Fact]
-    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
-    public async Task Import_OutputNameTooLongForItsTwoTemporaryNames_SaysSoBeforeBlender()
-    {
-        // Import writes a copy of <package> beside the output, and the save of that copy writes a second temporary
-        // file beside it: the name grows by 26 characters. A name of 235 bytes takes one temporary name (248) and
-        // not two (261, above the 255 of a file name). Without the check, the run of Blender was lost at the save.
-        Assert.SkipWhen(OperatingSystem.IsWindows(), "the limit of a file name is the one of Linux and macOS");
-        using var scratch = new Scratch();
-        var package = await ClipPackageAsync(scratch.PathOf("clip.package"), "a_test", withRig: true);
-        string name = new string('n', 227) + ".package";
-
-        var run = await CliRunner.RunAsync("blender", "import", scratch.PathOf("in.blend"), package, "a_test",
-            "--output", scratch.PathOf(name), "--blender", "/no/such/blender");
-
-        run.ExitCode.Should().Be(ExitCodes.Failure);
-        run.Err.Should().StartWith("error: the name of the output is too long: ").And.Contain("with 26 more characters")
-            .And.NotContain("Blender");
-        Directory.GetFiles(scratch.Root, "*.tmp-*").Should().BeEmpty();
+        Directory.GetFiles(scratch.Root, TemporaryFile.SearchPattern).Should().BeEmpty();
     }
 
     [Fact]

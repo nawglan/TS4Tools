@@ -498,6 +498,13 @@ Wrappers (`TS4Tools.Wrappers`), the SimData writer and text resources whose byte
   showed nothing. The next edit that the grid writes, and a change of the resource from outside the grid, show the
   row count again.
 
+- `replace --output`, the `asm` edits, `blender export`, `blender export-rig`, `blender import`, and a save of a package
+  (`DbpfPackage.SaveAsync`, `SaveAsAsync`, and the application) write to a temporary file named
+  `.ts4tools-xxxxxxxx.tmp` in the folder of the output, and rename it. 0.5.0 named it `<output>.tmp-xxxxxxxx` (the
+  `asm` edits with 32 digits), so an output name of 243 to 255 bytes (from 219 bytes for `asm`) failed with an
+  error. A run that is killed can leave a file with the new name: delete it. `blender` no longer refuses an output
+  name because its temporary name would be too long.
+
 ### Additions
 
 Command-line tool (`ts4tools`), Sims 4 Studio (S4S) file names:

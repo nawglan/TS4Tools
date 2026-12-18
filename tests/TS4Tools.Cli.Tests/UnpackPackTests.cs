@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using TS4Tools.IO;
 using TS4Tools.Package;
 using Xunit;
 
@@ -396,7 +397,7 @@ public class UnpackPackTests
         lines[0].Should().StartWith("220557DA 80000000 0123456789ABCDEF STBL 4000 0x5A42");
     }
 
-    private static string[] TempFilesIn(string dir) => Directory.GetFiles(dir, "*.tmp-*");
+    private static string[] TempFilesIn(string dir) => Directory.GetFiles(dir, TemporaryFile.SearchPattern);
 
     [Fact]
     public async Task Replace_Output_Force_OverwritesExistingOutput_AndLeavesNoTempFile()
@@ -614,5 +615,38 @@ public class UnpackPackTests
             File.SetAttributes(path, File.GetAttributes(path) & ~FileAttributes.ReadOnly);
         else
             File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+    }
+
+    [Fact]
+    public async Task Replace_ToAnOutputNameOf255Bytes_Works()
+    {
+        // 0.5.0 wrote the copy under "<output>.tmp-xxxxxxxx", 13 bytes longer, which failed from 243 bytes.
+        using var scratch = new Scratch();
+        string original = await TestPackages.CreateAsync(scratch.PathOf("p.package"), SampleResources(), SampleHeader);
+        string replacement = scratch.PathOf("new.bin");
+        await File.WriteAllBytesAsync(replacement, [7, 8, 9], TestContext.Current.CancellationToken);
+        string output = scratch.PathOf(new string('o', 247) + ".package");
+
+        var run = await CliRunner.RunAsync("replace", original, "220557DA:80000000:0123456789ABCDEF", replacement, "--output", output);
+
+        run.ExitCode.Should().Be(0, run.Err);
+        await using (var p = await DbpfPackage.OpenAsync(output, cancellationToken: TestContext.Current.CancellationToken))
+            (await p.GetResourceDataAsync(p.Find(StblKey)!, TestContext.Current.CancellationToken)).ToArray().Should().Equal(7, 8, 9);
+        TempFilesIn(scratch.Root).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task WriteEditedCopy_FailedEdit_LeavesNoTemporaryFileAndNoOutput()
+    {
+        using var scratch = new Scratch();
+        string original = await TestPackages.CreateAsync(scratch.PathOf("p.package"), SampleResources(), SampleHeader);
+        string output = scratch.PathOf(new string('o', 247) + ".package");
+
+        var write = () => TS4Tools.Cli.Commands.PackageFiles.WriteEditedCopyAsync(original, output,
+            (_, _) => throw new IOException("simulated failure"), TestContext.Current.CancellationToken);
+
+        await write.Should().ThrowAsync<IOException>().WithMessage("simulated failure");
+        TempFilesIn(scratch.Root).Should().BeEmpty();
+        File.Exists(output).Should().BeFalse();
     }
 }

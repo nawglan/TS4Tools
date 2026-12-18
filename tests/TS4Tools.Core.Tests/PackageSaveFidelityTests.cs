@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using TS4Tools.IO;
 using TS4Tools.Compression;
 using TS4Tools.Package;
 using Xunit;
@@ -416,7 +417,7 @@ public sealed class PackageSaveFidelityTests : IDisposable
         var failure = (await save.Should().ThrowAsync<IOException>()).Which;
         failure.Message.Should().Contain("simulated disk failure");
 
-        string recovery = Directory.GetFiles(_tempDir, Path.GetFileName(path) + ".tmp-*").Should().ContainSingle().Subject;
+        string recovery = Directory.GetFiles(_tempDir, TemporaryFile.SearchPattern).Should().ContainSingle().Subject;
         failure.Message.Should().Contain(recovery);
 
         // The kept file is the complete saved package.

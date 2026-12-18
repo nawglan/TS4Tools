@@ -1,6 +1,7 @@
 // Source: legacy_references/Sims4Tools/s4pi/Package/Package.cs lines 263-338 (header fields shown)
 // Source: legacy_references/Sims4Tools/s4pe/PackageInfo/PackageInfoWidget.cs (s4pe "Package info" panel, the GUI equivalent)
 
+using TS4Tools.IO;
 using TS4Tools.Package;
 
 namespace TS4Tools.Cli.Commands;
@@ -99,7 +100,8 @@ internal static class PackageFiles
         Func<string, CancellationToken, Task> edit, CancellationToken cancellationToken)
     {
         string fullOutput = Path.GetFullPath(output);
-        string temp = fullOutput + ".tmp-" + Guid.NewGuid().ToString("N")[..8];
+        // A short name beside the output, so that a long output name still fits.
+        string temp = TemporaryFile.Beside(fullOutput);
         try
         {
             File.Copy(source, temp);

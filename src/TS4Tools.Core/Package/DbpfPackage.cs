@@ -1,4 +1,5 @@
 using TS4Tools.Compression;
+using TS4Tools.IO;
 using TS4Tools.Resources;
 
 namespace TS4Tools.Package;
@@ -1094,7 +1095,8 @@ public sealed class DbpfPackage : IMutablePackage
         // Write to a temp file first, then copy back
         // Source: s4pi/Package/Package.cs lines 64-79
         string fullPath = Path.GetFullPath(FilePath);
-        string tmpFile = fullPath + ".tmp-" + Guid.NewGuid().ToString("N")[..8];
+        // A short name beside the package, so that a long package name still fits (TemporaryFile).
+        string tmpFile = TemporaryFile.Beside(fullPath);
         FileStream? fs = _stream as FileStream;
         bool locked = false;
         bool streamLocked = false;
@@ -1253,7 +1255,8 @@ public sealed class DbpfPackage : IMutablePackage
 
         // Write next to the target and move into place, so a failure or cancel never destroys an existing file
         // (legacy Package.cs lines 155-160 truncates the target first).
-        string tmpFile = fullPath + ".tmp-" + Guid.NewGuid().ToString("N")[..8];
+        // A short name beside the package, so that a long package name still fits (TemporaryFile).
+        string tmpFile = TemporaryFile.Beside(fullPath);
         FileStream tempStream;
         try
         {

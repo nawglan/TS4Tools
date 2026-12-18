@@ -1115,8 +1115,8 @@ channel whose keys all lie there keeps the value of its first key, at tick 0. A 
 not read. `FromClip` refuses a rig that is not in the clear format. `BlendContent` has named properties, as the
 options and the result of `ApplyTo` have.
 `BuildAsync` throws `ArgumentException` for an animation whose tick is not 1/30 second, and `InvalidDataException` for
-a value that the exchange file cannot hold. It copies the built file to a temporary name beside the target and renames
-it, so a failed run or a failed copy leaves an existing file as it was. A `BlenderScriptException` has `TimedOut` set
+a value that the exchange file cannot hold. It copies the built file to a temporary name beside the target
+(`.ts4tools-xxxxxxxx.tmp`) and renames it, so a failed run or a failed copy leaves an existing file as it was. A `BlenderScriptException` has `TimedOut` set
 when Blender did not finish within the time limit.
 
 #### Rules of the exchange
