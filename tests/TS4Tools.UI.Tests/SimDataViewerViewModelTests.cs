@@ -415,7 +415,10 @@ public class SimDataViewerViewModelTests
         { SimDataFieldType.Float3, "1,0.5,0.25", Bytes(1f, 0.5f, 0.25f) },
         { SimDataFieldType.Float4, " 1, 2, 3, 4 ", Bytes(1f, 2f, 3f, 4f) },
         { SimDataFieldType.TableSetReference, "0x0123456789ABCDEF", BitConverter.GetBytes(0x0123456789ABCDEFul) },
-        { SimDataFieldType.TableSetReference, "ff", BitConverter.GetBytes(0xFFul) },
+        // Without the prefix 0x the number is decimal, as the SimData XML form writes a TableSetReference.
+        { SimDataFieldType.TableSetReference, "12345", BitConverter.GetBytes(12345ul) },
+        { SimDataFieldType.LocalizationKey, "255", BitConverter.GetBytes(255u) },
+        { SimDataFieldType.Single, "-Infinity", Bytes(float.NegativeInfinity) },
         { SimDataFieldType.LocalizationKey, "0xDEADBEEF", BitConverter.GetBytes(0xDEADBEEFu) },
         {
             SimDataFieldType.ResourceKey,
@@ -458,6 +461,11 @@ public class SimDataViewerViewModelTests
     [InlineData(SimDataFieldType.Float3, "1, 2, 3, 4")]
     [InlineData(SimDataFieldType.LocalizationKey, "0x1FFFFFFFF")]
     [InlineData(SimDataFieldType.TableSetReference, "xyz")]
+    [InlineData(SimDataFieldType.TableSetReference, "ff")] // hexadecimal needs the prefix 0x
+    [InlineData(SimDataFieldType.LocalizationKey, "4294967296")]
+    [InlineData(SimDataFieldType.Single, "1e39")] // too large for a float: it would be stored as infinity
+    [InlineData(SimDataFieldType.Float3, "1, -1e39, 3")]
+    [InlineData(SimDataFieldType.Boolean, "yes")]
     [InlineData(SimDataFieldType.ResourceKey, "0x545AC67A")]
     public void Cell_ATextThatIsNoValueOfTheType_IsRefused_AndTheDataDoesNotChange(SimDataFieldType type, string text)
     {

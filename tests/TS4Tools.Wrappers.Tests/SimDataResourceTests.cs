@@ -309,8 +309,11 @@ public class SimDataResourceTests
             Enum.IsDefined(publicType).Should().BeTrue();
         }
 
-        // Each name of the public enum has the code of a type of the game: an obsolete name is a second name.
-        Enum.GetValues<SimDataFieldType>().Should().OnlyContain(t => SimDataFieldTypeExtensions.IsKnownType((uint)t));
+        // One name for each code: with two names for a code, ToString gives either one, and the property grid of the
+        // application shows it (the legacy names RGBColor and Unknown1 showed for Float3 and UInt32).
+        Enum.GetNames<SimDataFieldType>().Should().HaveCount(Enum.GetValues<SimDataType>().Length);
+        Enum.GetValues<SimDataFieldType>().Should().OnlyHaveUniqueItems();
+        SimDataFieldType.Float3.ToString().Should().Be("Float3");
     }
 
     [Fact]
@@ -753,6 +756,44 @@ public class SimDataResourceTests
     }
 
     [Fact]
+    public void Getters_OnAColumnOfAnotherSize_Throw()
+    {
+        // A 32-bit integer with the value 70000. Until issue #289 GetInt16 read its low 16 bits (4464), and
+        // GetUInt64 gave 0.
+        var rawData = new byte[16];
+        BinaryPrimitives.WriteInt32LittleEndian(rawData, 70000);
+        var int32 = CreateTableWithField(SimDataFieldType.Int32, 16, rawData);
+        var field = int32.Schema!.Fields[0];
+
+        int32.GetUInt32(0, field).Should().Be(70000u);
+        FluentActions.Invoking(() => int32.GetInt16(0, field)).Should().Throw<InvalidOperationException>()
+            .WithMessage("*'TestField'*Int32*4 bytes*2 bytes*");
+        FluentActions.Invoking(() => int32.GetBoolean(0, field)).Should().Throw<InvalidOperationException>();
+        FluentActions.Invoking(() => int32.GetUInt64(0, field)).Should().Throw<InvalidOperationException>();
+        FluentActions.Invoking(() => int32.GetUInt32(1, field)).Should().Throw<ArgumentOutOfRangeException>();
+
+        // A Boolean has 1 byte. With the legacy size of 4, GetUInt32 read it with the 3 bytes after it.
+        var boolean = CreateTableWithField(SimDataFieldType.Boolean, 16, [1, 0xAA, 0xBB, 0xCC]);
+        boolean.GetBoolean(0, boolean.Schema!.Fields[0]).Should().BeTrue();
+        FluentActions.Invoking(() => boolean.GetUInt32(0, boolean.Schema!.Fields[0])).Should().Throw<InvalidOperationException>();
+        FluentActions.Invoking(() => boolean.GetFloat(0, boolean.Schema!.Fields[0])).Should().Throw<InvalidOperationException>();
+    }
+
+    [Fact]
+    public void AWriteToAColumnOfAnUnknownType_NamesTheTypeOfTheField()
+    {
+        // Type and TypeValue are two properties. The size comes from Type, so the message names Type.
+        var field = new SimDataField { Index = 0, Name = "f", Type = (SimDataFieldType)22, DataOffset = 0 };
+        var schema = new SimDataSchema { Index = 0, Name = "s", Size = 4, FieldCount = 1 };
+        schema.AddField(field);
+        var table = new SimDataTable { Index = 0, Name = "t", Schema = schema, RowCount = 1 };
+        table.SetRawData(new byte[4]);
+
+        FluentActions.Invoking(() => table.SetUInt32(0, field, 1)).Should().Throw<InvalidOperationException>()
+            .WithMessage("*the type 22,*");
+    }
+
+    [Fact]
     public void SetFieldBytes_WritesTheWholeCell_AndRaisesDataChanged()
     {
         var rawData = new byte[13];
@@ -899,7 +940,7 @@ public class SimDataResourceTests
         // Without a schema there is no backing row data: nothing is written, no change is signalled,
         // and reading back yields the default value rather than the value we tried to set.
         changeCount.Should().Be(0, "no data was modified");
-        table.GetUInt32(0, field).Should().Be(0u);
+        FluentActions.Invoking(() => table.GetUInt32(0, field)).Should().Throw<InvalidOperationException>().WithMessage("*no schema*");
         table.GetFieldBytes(0, field).IsEmpty.Should().BeTrue();
         table.Schema.Should().BeNull();
     }
@@ -907,7 +948,7 @@ public class SimDataResourceTests
     #endregion
 
     /// <summary>
-    /// One table (1 row of a 4-byte schema with one FloatValue field at offset 0) laid out as
+    /// One table (1 row of a 4-byte schema with one Single field at offset 0) laid out as
     /// header (0x00) | data entry (0x18) | row data (0x34) | structure entry (0x38) | field entry (0x50).
     /// Offsets are relative to the position they are read from (legacy DataResource.cs).
     /// </summary>

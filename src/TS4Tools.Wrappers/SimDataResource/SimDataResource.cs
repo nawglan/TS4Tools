@@ -619,54 +619,38 @@ public sealed class SimDataTable
             : ReadOnlySpan<byte>.Empty;
 
     /// <summary>
-    /// Reads the first 4 bytes of a field value as a uint32, or 0 for a value of less than 4 bytes.
+    /// Reads the value of a field of 4 bytes as a uint32.
     /// </summary>
-    public uint GetUInt32(int rowIndex, SimDataField field)
-    {
-        var bytes = GetFieldBytes(rowIndex, field);
-        if (bytes.Length < 4)
-            return 0;
-        return BinaryPrimitives.ReadUInt32LittleEndian(bytes);
-    }
+    /// <inheritdoc cref="SetFieldBytes" path="/exception"/>
+    public uint GetUInt32(int rowIndex, SimDataField field) =>
+        BinaryPrimitives.ReadUInt32LittleEndian(Cell(rowIndex, field, sizeof(uint)));
 
     /// <summary>
-    /// Reads the first 4 bytes of a field value as a float, or 0 for a value of less than 4 bytes.
+    /// Reads the value of a field of 4 bytes as a float.
     /// </summary>
-    public float GetFloat(int rowIndex, SimDataField field)
-    {
-        var bytes = GetFieldBytes(rowIndex, field);
-        if (bytes.Length < 4)
-            return 0;
-        return BinaryPrimitives.ReadSingleLittleEndian(bytes);
-    }
+    /// <inheritdoc cref="SetFieldBytes" path="/exception"/>
+    public float GetFloat(int rowIndex, SimDataField field) =>
+        BinaryPrimitives.ReadSingleLittleEndian(Cell(rowIndex, field, sizeof(float)));
 
     /// <summary>
-    /// Reads a boolean field value: true if a byte of the value is not 0.
+    /// Reads the value of a field of 1 byte as a boolean: true if the byte is not 0.
     /// </summary>
-    public bool GetBoolean(int rowIndex, SimDataField field) =>
-        GetFieldBytes(rowIndex, field).ContainsAnyExcept((byte)0);
+    /// <inheritdoc cref="SetFieldBytes" path="/exception"/>
+    public bool GetBoolean(int rowIndex, SimDataField field) => Cell(rowIndex, field, sizeof(byte))[0] != 0;
 
     /// <summary>
-    /// Reads the first 2 bytes of a field value as an int16, or 0 for a value of 1 byte.
+    /// Reads the value of a field of 2 bytes as an int16.
     /// </summary>
-    public short GetInt16(int rowIndex, SimDataField field)
-    {
-        var bytes = GetFieldBytes(rowIndex, field);
-        if (bytes.Length < 2)
-            return 0;
-        return BinaryPrimitives.ReadInt16LittleEndian(bytes);
-    }
+    /// <inheritdoc cref="SetFieldBytes" path="/exception"/>
+    public short GetInt16(int rowIndex, SimDataField field) =>
+        BinaryPrimitives.ReadInt16LittleEndian(Cell(rowIndex, field, sizeof(short)));
 
     /// <summary>
-    /// Reads the first 8 bytes of a field value as a uint64, or 0 for a value of less than 8 bytes.
+    /// Reads the value of a field of 8 bytes as a uint64.
     /// </summary>
-    public ulong GetUInt64(int rowIndex, SimDataField field)
-    {
-        var bytes = GetFieldBytes(rowIndex, field);
-        if (bytes.Length < 8)
-            return 0;
-        return BinaryPrimitives.ReadUInt64LittleEndian(bytes);
-    }
+    /// <inheritdoc cref="SetFieldBytes" path="/exception"/>
+    public ulong GetUInt64(int rowIndex, SimDataField field) =>
+        BinaryPrimitives.ReadUInt64LittleEndian(Cell(rowIndex, field, sizeof(ulong)));
 
     /// <summary>
     /// Event raised when data is modified.
@@ -674,14 +658,16 @@ public sealed class SimDataTable
     public event EventHandler? DataChanged;
 
     /// <summary>
-    /// Gets the bytes of a cell for a write of <paramref name="valueSize"/> bytes, or refuses the write.
+    /// Gets the bytes of a cell for a typed read or write of <paramref name="valueSize"/> bytes, or throws.
     /// </summary>
     /// <remarks>
-    /// A setter writes the whole cell or throws. Until issue #289 a setter wrote the first bytes of a longer cell,
-    /// wrote nothing into a shorter cell or a row that the table does not have, and reported neither. A caller then
-    /// showed a value that the data did not hold.
+    /// A typed getter reads the whole cell and a setter writes the whole cell, or they throw. Until issue #289 a
+    /// setter wrote the first bytes of a longer cell, wrote nothing into a shorter cell or a row that the table does
+    /// not have, and reported neither. A getter read the first bytes of a longer cell (the low 16 bits of a 32-bit
+    /// integer) and gave 0 for a shorter cell or a row that the table does not have. A caller then showed a value
+    /// that the data did not hold. <see cref="GetFieldBytes"/> stays the read that does not throw.
     /// </remarks>
-    private Span<byte> CellForWrite(int rowIndex, SimDataField field, int valueSize)
+    private Span<byte> Cell(int rowIndex, SimDataField field, int valueSize)
     {
         ArgumentNullException.ThrowIfNull(field);
         if (Schema == null)
@@ -695,7 +681,7 @@ public sealed class SimDataTable
         if (!TryFindCell(rowIndex, field, out int offset, out int size))
         {
             throw new InvalidOperationException(size == 0
-                ? $"The column '{field.Name}' has the type {field.TypeValue.ToString(CultureInfo.InvariantCulture)}, which is not a SimData type."
+                ? $"The column '{field.Name}' has the type {((uint)field.Type).ToString(CultureInfo.InvariantCulture)}, which is not a SimData type."
                 : $"The value of the column '{field.Name}' does not lie inside the row or the row data of the table '{Name}'.");
         }
 
@@ -719,7 +705,7 @@ public sealed class SimDataTable
     /// </exception>
     public void SetFieldBytes(int rowIndex, SimDataField field, ReadOnlySpan<byte> value)
     {
-        value.CopyTo(CellForWrite(rowIndex, field, value.Length));
+        value.CopyTo(Cell(rowIndex, field, value.Length));
         DataChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -729,7 +715,7 @@ public sealed class SimDataTable
     /// <inheritdoc cref="SetFieldBytes" path="/exception"/>
     public void SetUInt32(int rowIndex, SimDataField field, uint value)
     {
-        BinaryPrimitives.WriteUInt32LittleEndian(CellForWrite(rowIndex, field, sizeof(uint)), value);
+        BinaryPrimitives.WriteUInt32LittleEndian(Cell(rowIndex, field, sizeof(uint)), value);
         DataChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -739,7 +725,7 @@ public sealed class SimDataTable
     /// <inheritdoc cref="SetFieldBytes" path="/exception"/>
     public void SetFloat(int rowIndex, SimDataField field, float value)
     {
-        BinaryPrimitives.WriteSingleLittleEndian(CellForWrite(rowIndex, field, sizeof(float)), value);
+        BinaryPrimitives.WriteSingleLittleEndian(Cell(rowIndex, field, sizeof(float)), value);
         DataChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -749,7 +735,7 @@ public sealed class SimDataTable
     /// <inheritdoc cref="SetFieldBytes" path="/exception"/>
     public void SetBoolean(int rowIndex, SimDataField field, bool value)
     {
-        CellForWrite(rowIndex, field, sizeof(byte))[0] = value ? (byte)1 : (byte)0;
+        Cell(rowIndex, field, sizeof(byte))[0] = value ? (byte)1 : (byte)0;
         DataChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -759,7 +745,7 @@ public sealed class SimDataTable
     /// <inheritdoc cref="SetFieldBytes" path="/exception"/>
     public void SetInt16(int rowIndex, SimDataField field, short value)
     {
-        BinaryPrimitives.WriteInt16LittleEndian(CellForWrite(rowIndex, field, sizeof(short)), value);
+        BinaryPrimitives.WriteInt16LittleEndian(Cell(rowIndex, field, sizeof(short)), value);
         DataChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -769,7 +755,7 @@ public sealed class SimDataTable
     /// <inheritdoc cref="SetFieldBytes" path="/exception"/>
     public void SetUInt64(int rowIndex, SimDataField field, ulong value)
     {
-        BinaryPrimitives.WriteUInt64LittleEndian(CellForWrite(rowIndex, field, sizeof(ulong)), value);
+        BinaryPrimitives.WriteUInt64LittleEndian(Cell(rowIndex, field, sizeof(ulong)), value);
         DataChanged?.Invoke(this, EventArgs.Empty);
     }
 }

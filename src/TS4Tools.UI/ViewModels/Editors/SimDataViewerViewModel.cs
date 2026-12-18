@@ -573,8 +573,14 @@ public sealed partial class SimDataCellViewModel : ViewModelBase
                     return false;
                 for (int i = 0; i < count; i++)
                 {
-                    if (!float.TryParse(text[parts[i]].Trim(), NumberStyles.Float, invariant, out float single))
+                    var part = text[parts[i]].Trim();
+                    if (!float.TryParse(part, NumberStyles.Float, invariant, out float single))
                         return false;
+                    // A number that is too large for a float parses as infinity ("1e39", a slip of "1e9"). Only the
+                    // text "Infinity" gives infinity.
+                    if (float.IsInfinity(single) && !part.Contains("inf", StringComparison.OrdinalIgnoreCase) && !part.Contains('∞'))
+                        return false;
+
                     BinaryPrimitives.WriteSingleLittleEndian(value[(sizeof(float) * i)..], single);
                 }
 
@@ -582,13 +588,13 @@ public sealed partial class SimDataCellViewModel : ViewModelBase
             }
 
             case SimDataFieldType.TableSetReference:
-                if (!TryParseHex(text, out ulong instance))
+                if (!TryParseKey(text, out ulong instance))
                     return false;
                 BinaryPrimitives.WriteUInt64LittleEndian(value, instance);
                 return true;
 
             case SimDataFieldType.LocalizationKey:
-                if (!TryParseHex(text, out ulong key) || key > uint.MaxValue)
+                if (!TryParseKey(text, out ulong key) || key > uint.MaxValue)
                     return false;
                 BinaryPrimitives.WriteUInt32LittleEndian(value, (uint)key);
                 return true;
@@ -607,12 +613,15 @@ public sealed partial class SimDataCellViewModel : ViewModelBase
         }
     }
 
-    private static bool TryParseHex(ReadOnlySpan<char> text, out ulong value)
-    {
-        if (text.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
-            text = text[2..];
-        return ulong.TryParse(text, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out value);
-    }
+    /// <summary>
+    /// Reads an instance or a key: hexadecimal with the prefix <c>0x</c>, as the cell shows it, or decimal without a
+    /// prefix, as the SimData XML form writes a <c>TableSetReference</c>. Until issue #289 digits without a prefix
+    /// were hexadecimal, so a number that was copied from the XML form gave another value with no sign.
+    /// </summary>
+    private static bool TryParseKey(ReadOnlySpan<char> text, out ulong value) =>
+        text.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+            ? ulong.TryParse(text[2..], NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out value)
+            : ulong.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out value);
 
     private string ReadFormattedValue()
     {

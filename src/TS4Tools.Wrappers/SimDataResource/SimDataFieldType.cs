@@ -12,8 +12,14 @@ namespace TS4Tools.Wrappers;
 /// The type of a column in a SimData resource, with the code that the game stores.
 /// </summary>
 /// <remarks>
-/// The names are the names of the XML form of Sims 4 Studio. The names of the legacy table stay as obsolete names for
-/// the same codes, so that code that uses them still compiles.
+/// <para>The names are the names of the XML form of Sims 4 Studio.</para>
+/// <para>The legacy names are gone: <c>Integer16</c> is <see cref="Int32"/>, <c>Unknown1</c> is <see cref="UInt32"/>,
+/// <c>Unknown2</c> is <see cref="Int64"/>, <c>FloatValue</c> is <see cref="Single"/>, <c>VFX</c> is
+/// <see cref="String"/>, <c>Unknown3</c> is <see cref="Vector"/>, <c>RGBColor</c> is <see cref="Float3"/>,
+/// <c>ARGBColor</c> is <see cref="Float4"/>, <c>DataInstance</c> is <see cref="TableSetReference"/>,
+/// <c>ImageInstance</c> is <see cref="ResourceKey"/> and <c>StringInstance</c> is <see cref="LocalizationKey"/>. They
+/// did not stay as second names for the same codes: code such as <c>case Integer16: SetInt16(...)</c> would compile and
+/// then fail when it runs, and <c>ToString</c> of an enum with two names for a code gives either name.</para>
 /// </remarks>
 [SuppressMessage("Naming", "CA1720:Identifier contains type name",
     Justification = "The names are the type names of the SimData XML form of Sims 4 Studio, which a user sees in an exported file.")]
@@ -84,50 +90,6 @@ public enum SimDataFieldType : uint
 
     /// <summary>A value of a type that the row names: 8 bytes, the offset of the value and the hash of the type.</summary>
     Variant = 21,
-
-    /// <summary>The legacy name of <see cref="Int32"/>. The value has 4 bytes, not 2.</summary>
-    [Obsolete("Type 6 is a 32-bit integer. Use Int32.")]
-    Integer16 = Int32,
-
-    /// <summary>The legacy name of <see cref="UInt32"/>.</summary>
-    [Obsolete("Use UInt32.")]
-    Unknown1 = UInt32,
-
-    /// <summary>The legacy name of <see cref="Int64"/>.</summary>
-    [Obsolete("Use Int64.")]
-    Unknown2 = Int64,
-
-    /// <summary>The legacy name of <see cref="Single"/>.</summary>
-    [Obsolete("Use Single.")]
-    FloatValue = Single,
-
-    /// <summary>The legacy name of <see cref="String"/>. The value is the offset of a text, in 4 bytes.</summary>
-    [Obsolete("Type 11 is a text. Use String.")]
-    VFX = String,
-
-    /// <summary>The legacy name of <see cref="Vector"/>.</summary>
-    [Obsolete("Use Vector.")]
-    Unknown3 = Vector,
-
-    /// <summary>The legacy name of <see cref="Float3"/>. The value is three floating point numbers.</summary>
-    [Obsolete("Type 16 is three floating point numbers. Use Float3.")]
-    RGBColor = Float3,
-
-    /// <summary>The legacy name of <see cref="Float4"/>. The value is four floating point numbers.</summary>
-    [Obsolete("Type 17 is four floating point numbers. Use Float4.")]
-    ARGBColor = Float4,
-
-    /// <summary>The legacy name of <see cref="TableSetReference"/>.</summary>
-    [Obsolete("Use TableSetReference.")]
-    DataInstance = TableSetReference,
-
-    /// <summary>The legacy name of <see cref="ResourceKey"/>. The key can name a resource of any type.</summary>
-    [Obsolete("Use ResourceKey.")]
-    ImageInstance = ResourceKey,
-
-    /// <summary>The legacy name of <see cref="LocalizationKey"/>.</summary>
-    [Obsolete("Use LocalizationKey.")]
-    StringInstance = LocalizationKey,
 }
 
 /// <summary>
@@ -146,9 +108,6 @@ public static class SimDataFieldTypeExtensions
     /// Gets the name of the type, as the XML form of Sims 4 Studio writes it (for example <c>Int32</c>), or
     /// <c>Unknown (0x16)</c> for a type that the game does not have.
     /// </summary>
-    /// <remarks>
-    /// <c>ToString</c> of the enum can give an obsolete name, because an obsolete name has the code of its new name.
-    /// </remarks>
     public static string GetName(this SimDataFieldType type) =>
         IsKnownType((uint)type) ? ((SimDataType)type).ToString() : $"Unknown (0x{(uint)type:X2})";
 

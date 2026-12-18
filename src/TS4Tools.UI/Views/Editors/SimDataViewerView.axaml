@@ -12,11 +12,15 @@
     </Design.DataContext>
 
     <UserControl.Styles>
+        <!-- Border and margin are 3 pixels in both states, so a cell keeps its size when its text is refused
+             while the user types. -->
         <Style Selector="Border.cell">
+            <Setter Property="Margin" Value="2" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="BorderBrush" Value="{DynamicResource SystemControlForegroundBaseMediumLowBrush}" />
         </Style>
         <Style Selector="Border.cell.refused">
+            <Setter Property="Margin" Value="1" />
             <Setter Property="BorderThickness" Value="2" />
             <Setter Property="BorderBrush" Value="Red" />
         </Style>
@@ -145,7 +149,9 @@
                 <!-- Row List with Values -->
                 <!-- The rows get two thirds of the height and never less than 120. Until issue #283 the preview
                      was in an Auto row and took the height of its text, so a short window showed no row. -->
-                <Grid>
+                <!-- ClipToBounds: in a pane that is shorter than the two minimum heights, the preview must not draw
+                     over what is below the editor. -->
+                <Grid ClipToBounds="True">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="2*" MinHeight="120" />
                         <RowDefinition Height="4" />
@@ -177,7 +183,7 @@
                                                      data holds another value than the box shows (issue #289). -->
                                                 <Border Classes="cell" Classes.refused="{Binding HasEditError}"
                                                         ToolTip.Tip="{Binding EditError}"
-                                                        Margin="2" Padding="4,2"
+                                                        Padding="4,2"
                                                         CornerRadius="3">
                                                     <StackPanel Orientation="Vertical" Spacing="2">
                                                         <TextBlock Text="{Binding FieldName}"
