@@ -189,7 +189,8 @@ export can differ from the game in the last digits. The XML of `unpack` keeps ev
 | Dump a package | `$T info p.package`, `$T list p.package [--json]`, then `$T unpack p.package work/` for every resource as a file |
 | Read one resource | `$T extract p.package <key> out.bin` |
 | Edit a text resource (tuning XML, ...) | `unpack`, edit the file as text (keep UTF-8 and line endings), `pack`; or `extract`, edit, `replace --output` |
-| Edit a binary resource (STBL, SimData, CASP, images, ...) | through the library, see "Typed edits" below; the CLI only moves raw bytes |
+| Edit SimData as XML text | `$T unpack p.package work/ --use-s4s-filenames`, edit `work/resources/*.SimData.xml` as text, `$T pack work/ out.package`: `pack` converts the XML to binary. A SimData whose XML would not give back the same bytes stays binary (`.SimData.data`) |
+| Edit a binary resource (STBL, CASP, images, ...) | through the library, see "Typed edits" below; the CLI only moves raw bytes |
 | Replace one resource with a file | `$T replace p.package <key> new.bin --output out.package` |
 | Add resources | `unpack`, drop files named `<T>_<G>_<I>.<ext>` (8/8/16 hex digits, any extension) or an S4S name (`<T>!<G>!<I>[.<n>][.<name>][.<factory>].<ext>`) directly into `work/resources/` (`pack` does not read subfolders, and an S4S export has one for each type), `pack`. Added entries go after the manifest's entries and are ZLIB-compressed unless `--no-compress-new` |
 | Remove resources | `unpack`, delete the files from `work/resources/`, `pack` (warns `file missing, entry ... dropped`) |

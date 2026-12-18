@@ -21,8 +21,10 @@ internal static class UnpackCommand
     /// (SimData of many small values; 18 times for larger values). Below this size the XML has at most
     /// 32 x 16 KiB + 64 KiB = 576 KiB, so a conversion costs at most 24 x 576 KiB = 13.5 MiB, and the 16 conversions of
     /// the default parallel degree at most 216 MiB. One conversion above this size costs at most 24 x 8 MiB = 192 MiB.
-    /// Together that is about 410 MiB, below the 500 MB that unpack may use for conversions. In the game of December
-    /// 2026 most SimData are smaller than this. The gate is for the whole process, so that two unpacks in one process
+    /// Together that is about 410 MiB of memory that the conversions hold at one time. The process uses more, because
+    /// the garbage collector does not free the memory of a conversion at once: 3,000 SimData just below this size
+    /// peaked at 3.26 GB of resident memory. The gate limits what the conversions hold, not the peak of the process.
+    /// In the game of December 2026 most SimData are smaller than this. The gate is for the whole process, so that two unpacks in one process
     /// cannot add their costs. The library has no gate: a caller decides how many conversions run at once.
     /// </remarks>
     internal const int LargeSimDataBytes = 16 * 1024;

@@ -84,7 +84,7 @@ public static class SimDataXml
         }
         catch (XmlException ex)
         {
-            throw new ResourceFormatException($"The SimData file is not valid XML. {ex.Message}", ex);
+            throw new ResourceFormatException($"The SimData file is not valid XML. {SimDataEncoder.Cut(ex.Message, 512)}", ex);
         }
 
         return SimDataEncoder.Encode(document);
@@ -103,8 +103,8 @@ public static class SimDataXml
     /// The rules: the root is <c>&lt;SimData&gt;</c> with one <c>&lt;Instances&gt;</c> and one <c>&lt;Schemas&gt;</c>
     /// and no other element. <c>&lt;Schemas&gt;</c> holds <c>&lt;Schema&gt;</c> elements, each with one
     /// <c>&lt;Columns&gt;</c> of <c>&lt;Column&gt;</c> elements with no children. No element is deeper than
-    /// <see cref="MaxElementDepth"/> or has more than <see cref="MaxAttributes"/> attributes, and an element with
-    /// children holds no text but white space. Each element, and each other node that is not white space or text,
+    /// <see cref="MaxElementDepth"/> or has more than <see cref="MaxAttributes"/> attributes. Only a
+    /// <c>&lt;T&gt;</c> holds text that is not white space, and a <c>&lt;T&gt;</c> holds no elements. Each element, and each other node that is not white space or text,
     /// counts against <see cref="SimDataEncoder.MaxValues"/>. The 83,399 SimData files that Sims 4 Studio exported
     /// from the game of December 2026 keep these rules: they hold an XML declaration, elements, text and white space.
     /// A comment is allowed.
@@ -139,14 +139,19 @@ public static class SimDataXml
                 case XmlNodeType.CDATA:
                 {
                     // Text outside the root is an XmlException of the reader. A CDATA section is text, but it is a
-                    // node of its own in the tree, so it also counts below.
+                    // node of its own in the tree, so it also counts below. Only a <T> holds text: the encoder would
+                    // drop the text of another element. The reader gives a Text node only for text that is not all
+                    // white space; a CDATA section can be white space only.
                     var parent = open[^1];
-                    if (parent.HasChildren)
+                    if (parent.Name != "T" || parent.HasChildren)
                     {
-                        throw MixedText(parent.Name, parent.Line, line);
+                        var value = reader.Value;
+                        if (!string.IsNullOrWhiteSpace(value))
+                        {
+                            throw StructureError($"The element <{SimDataEncoder.Cut(parent.Name)}> on line {parent.Line} holds the text on line {SimDataEncoder.FirstTextLine(line, value)}. Only a <T> element holds text, and a <T> holds no elements.");
+                        }
                     }
-
-                    if (parent.TextLine == 0)
+                    else if (parent.TextLine == 0)
                     {
                         open[^1] = parent with { TextLine = line };
                     }
@@ -167,7 +172,7 @@ public static class SimDataXml
                         var parent = open[^1];
                         if (parent.TextLine > 0)
                         {
-                            throw MixedText(parent.Name, parent.Line, parent.TextLine);
+                            throw StructureError($"The element <{SimDataEncoder.Cut(parent.Name)}> on line {parent.Line} holds text and the element <{SimDataEncoder.Cut(name)}> on line {line}. A <T> holds only text.");
                         }
 
                         open[^1] = parent with { HasChildren = true };
@@ -176,12 +181,12 @@ public static class SimDataXml
                     CheckPlace(open, name, line, ref instances, ref schemas, ref columns);
                     if (reader.Depth > MaxElementDepth)
                     {
-                        throw StructureError($"The element <{name}> on line {line} is nested more than {SimDataEncoder.MaxDepth} levels deep below its instance.");
+                        throw StructureError($"The element <{SimDataEncoder.Cut(name)}> on line {line} is nested more than {SimDataEncoder.MaxDepth} levels deep below its instance.");
                     }
 
                     if (reader.AttributeCount > MaxAttributes)
                     {
-                        throw StructureError($"The element <{name}> on line {line} has {reader.AttributeCount} attributes. An element of SimData XML has at most {MaxAttributes}.");
+                        throw StructureError($"The element <{SimDataEncoder.Cut(name)}> on line {line} has {reader.AttributeCount} attributes. An element of SimData XML has at most {MaxAttributes}.");
                     }
 
                     if (!reader.IsEmptyElement)
@@ -200,9 +205,6 @@ public static class SimDataXml
         }
     }
 
-    private static ResourceFormatException MixedText(string name, int line, int textLine) =>
-        StructureError($"The element <{name}> on line {line} holds child elements and the text on line {textLine}. An element with children can hold only white space.");
-
     /// <summary>Refuses an element at a place where SimData XML has no such element.</summary>
     private static void CheckPlace(List<(string Name, int Line, bool HasChildren, int TextLine)> open, string name,
         int line, ref bool instances, ref bool schemas, ref bool columns)
@@ -212,20 +214,20 @@ public static class SimDataXml
             case 0:
                 if (name != "SimData")
                 {
-                    throw StructureError($"The root element on line {line} is <{name}>. It must be <SimData>.");
+                    throw StructureError($"The root element on line {line} is <{SimDataEncoder.Cut(name)}>. It must be <SimData>.");
                 }
 
                 return;
             case 1:
                 if (name is not ("Instances" or "Schemas"))
                 {
-                    throw StructureError($"The element <{name}> on line {line} cannot be in <SimData>. <SimData> holds one <Instances> and one <Schemas>.");
+                    throw StructureError($"The element <{SimDataEncoder.Cut(name)}> on line {line} cannot be in <SimData>. <SimData> holds one <Instances> and one <Schemas>.");
                 }
 
                 ref var seen = ref name == "Instances" ? ref instances : ref schemas;
                 if (seen)
                 {
-                    throw StructureError($"The element <{name}> on line {line} is there two times. <SimData> holds one <Instances> and one <Schemas>.");
+                    throw StructureError($"The element <{SimDataEncoder.Cut(name)}> on line {line} is there two times. <SimData> holds one <Instances> and one <Schemas>.");
                 }
 
                 seen = true;
@@ -240,7 +242,7 @@ public static class SimDataXml
         var expected = open.Count switch { 2 => "Schema", 3 => "Columns", 4 => "Column", _ => null };
         if (name != expected)
         {
-            throw StructureError($"The element <{name}> on line {line} cannot be in <{open[^1].Name}>. <Schemas> holds <Schema> elements, each <Schema> one <Columns>, and <Columns> holds <Column> elements with no children.");
+            throw StructureError($"The element <{SimDataEncoder.Cut(name)}> on line {line} cannot be in <{SimDataEncoder.Cut(open[^1].Name)}>. <Schemas> holds <Schema> elements, each <Schema> one <Columns>, and <Columns> holds <Column> elements with no children.");
         }
 
         if (name == "Schema")

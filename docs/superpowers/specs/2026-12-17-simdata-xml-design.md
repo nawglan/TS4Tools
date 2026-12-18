@@ -17,7 +17,7 @@ Throwaway scripts checked the rules below on 2026-12-17.
 
 | Check | Files | Result |
 |---|---|---|
-| S4S XML to binary, compared with the game file (`Data/Simulation/SimulationDeltaBuild0.package`) | 21,871 | 21,604 identical. 267 differ only in decimals that S4S rounds, by 6 units in the last place at most |
+| S4S XML to binary, compared with the game file (`Data/Simulation/SimulationDeltaBuild0.package`) | 21,871 | 21,604 identical. 267 differ only in decimals that S4S rounds, by 6 units in the last place at most (the test accepts 8) |
 | Binary to XML to binary, the same package | 21,945 | All identical |
 | Binary to XML to binary, the other packages of the game install | 95,678 | All identical except 2, which keep their values and get another byte layout: `009BC58E:000000000002DF45` in `EP06/SimulationFullBuild0.package` and `00224F51:00000000000528AD` in `EP14/SimulationFullBuild0.package` (group and instance) |
 | Binary to XML to binary, 185 mod packages | 7,079 | All identical |
@@ -115,11 +115,14 @@ The text of a value is decimal, `0x%08X` for a LocalizationKey, `TTTTTTTT-GGGGGG
   64 KiB, or more than 8 MiB. Of the game and mod SimData, the largest XML has 3,219,556 bytes and the largest ratio is
   15.5 bytes of XML for each byte of binary, so each keeps at least a factor of 2. It also keeps SimData binary when
   two values share a row or a text, because the XML would hold them two times and give other bytes.
-- `unpack` converts a SimData larger than 16 KiB only one at a time, so that its conversions use about 500 MB at most.
+- `unpack` converts a SimData larger than 16 KiB only one at a time, so that its conversions hold about 410 MiB at one
+  time. The process can use more, because the garbage collector does not free that memory at once (3,000 SimData
+  just below 16 KiB peaked at 3.26 GB).
 - `FromXml` checks the structure before it builds the tree. The root is `<SimData>` with one `<Instances>` and one
   `<Schemas>` and nothing else. `<Schemas>` holds only `<Schema>`, each with one `<Columns>` of `<Column>` elements.
-  No element is nested more than 64 levels below its instance or has more than 3 attributes. An element with children
-  holds no text but white space. All elements, comments and other nodes (not white space or text) together are at
+  No element is nested more than 64 levels below its instance or has more than 3 attributes. Only `<T>` holds text
+  that is not white space (CDATA included), and a `<T>` holds no elements: the text of `<L>`, `<V>` or another element
+  would be lost with no message. A message repeats at most 64 characters of a name or a value. All elements, comments and other nodes (not white space or text) together are at
   most 4,000,000. The message of each refusal names the line.
 - A schema with no columns is an error in the XML, and a table whose rows have no bytes is an error in the binary
   form. Such rows cannot be told apart. No SimData of the game, of the checked mods or of the S4S export has one.

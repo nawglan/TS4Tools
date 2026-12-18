@@ -192,7 +192,7 @@ public class SimDataXmlCliTests
             UnpackCommand.LargeSimDataGate.Release();
         }
 
-        var result = await run;
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
         result.ExitCode.Should().Be(0, result.Err);
         Directory.GetFiles(Path.Combine(dir, "resources")).Should().ContainSingle()
             .Which.Should().EndWith(".SimData.data");

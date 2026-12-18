@@ -44,17 +44,75 @@ internal static class SimDataEncoder
 
     private static int Line(IXmlLineInfo item) => item.LineNumber;
 
+    /// <summary>The most characters of a name or a value that a message repeats.</summary>
+    private const int MaxQuoteLength = 64;
+
+    /// <summary>
+    /// A name or value for a message, cut to <see cref="MaxQuoteLength"/> characters with "…" at the end. A file can
+    /// hold a name of millions of characters, and the message must stay short.
+    /// </summary>
+    internal static string Cut(object? value, int maxLength = MaxQuoteLength)
+    {
+        var text = value?.ToString() ?? "";
+        if (text.Length <= maxLength)
+        {
+            return text;
+        }
+
+        var length = char.IsHighSurrogate(text[maxLength - 1]) ? maxLength - 1 : maxLength;
+        return string.Concat(text.AsSpan(0, length), "\u2026");
+    }
+
+    /// <summary>
+    /// The line of the first character of <paramref name="text"/> that is not white space, for a text that starts on
+    /// <paramref name="line"/>.
+    /// </summary>
+    internal static int FirstTextLine(int line, string text)
+    {
+        foreach (var c in text)
+        {
+            if (!char.IsWhiteSpace(c))
+            {
+                break;
+            }
+
+            if (c == '\n')
+            {
+                line++;
+            }
+        }
+
+        return line;
+    }
+
+    /// <summary>
+    /// Refuses text that is not white space in an element that takes child elements: only a <c>&lt;T&gt;</c> holds
+    /// text. Other text would be dropped with no message (<c>&lt;L&gt;1 2 3&lt;/L&gt;</c> is an empty vector). A CDATA
+    /// section is text too.
+    /// </summary>
+    private static void CheckNoText(XElement element)
+    {
+        foreach (var node in element.Nodes())
+        {
+            if (node is XText text && !string.IsNullOrWhiteSpace(text.Value))
+            {
+                throw Error($"The element <{Cut(element.Name)}> on line {Line(element)} holds the text on line "
+                    + $"{FirstTextLine(Line(text), text.Value)}. Only a <T> element holds text.");
+            }
+        }
+    }
+
     private static ResourceFormatException Error(string message) => new(message);
 
     private static long AlignUp(long value, int alignment) => (value + alignment - 1) / alignment * alignment;
 
     private static string RequiredAttribute(XElement element, string name) =>
         element.Attribute(name)?.Value
-        ?? throw Error($"The element <{element.Name}> on line {Line(element)} has no '{name}' attribute.");
+        ?? throw Error($"The element <{Cut(element.Name)}> on line {Line(element)} has no '{Cut(name)}' attribute.");
 
     private static XElement RequiredChild(XElement element, string name) =>
         element.Element(name)
-        ?? throw Error($"The element <{element.Name}> on line {Line(element)} has no <{name}> element.");
+        ?? throw Error($"The element <{Cut(element.Name)}> on line {Line(element)} has no <{Cut(name)}> element.");
 
     private static uint HexAttribute(XElement element, string name)
     {
@@ -62,7 +120,7 @@ internal static class SimDataEncoder
         if (!text.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
             || !uint.TryParse(text.AsSpan(2), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var value))
         {
-            throw Error($"The attribute '{name}' on line {Line(element)} is '{text}'. It must be a hexadecimal number "
+            throw Error($"The attribute '{Cut(name)}' on line {Line(element)} is '{Cut(text)}'. It must be a hexadecimal number "
                 + "like 0x0000001F.");
         }
 
@@ -73,7 +131,7 @@ internal static class SimDataEncoder
     {
         if (element.Name != name)
         {
-            throw Error($"The element <{element.Name}> on line {Line(element)} must be <{name}>.");
+            throw Error($"The element <{Cut(element.Name)}> on line {Line(element)} must be <{Cut(name)}>.");
         }
     }
 
@@ -186,7 +244,7 @@ internal static class SimDataEncoder
             var root = document.Root ?? throw Error("The SimData XML has no root element.");
             if (root.Name != "SimData")
             {
-                throw Error($"The root element on line {Line(root)} is <{root.Name}>. It must be <SimData>.");
+                throw Error($"The root element on line {Line(root)} is <{Cut(root.Name)}>. It must be <SimData>.");
             }
 
             var version = HexAttribute(root, "version");
@@ -208,20 +266,23 @@ internal static class SimDataEncoder
             {
                 if (child.Name != "Instances" && child.Name != "Schemas")
                 {
-                    throw Error($"The element <{child.Name}> on line {Line(child)} cannot be in <SimData>. <SimData> "
+                    throw Error($"The element <{Cut(child.Name)}> on line {Line(child)} cannot be in <SimData>. <SimData> "
                         + "holds one <Instances> and one <Schemas>.");
                 }
 
                 if (!seen.Add(child.Name))
                 {
-                    throw Error($"The element <{child.Name}> on line {Line(child)} is there two times. <SimData> holds "
+                    throw Error($"The element <{Cut(child.Name)}> on line {Line(child)} is there two times. <SimData> holds "
                         + "one <Instances> and one <Schemas>.");
                 }
             }
 
+            CheckNoText(root);
             ReadSchemas(RequiredChild(root, "Schemas"));
 
-            foreach (var instance in RequiredChild(root, "Instances").Elements())
+            var instances = RequiredChild(root, "Instances");
+            CheckNoText(instances);
+            foreach (var instance in instances.Elements())
             {
                 AddInstance(instance);
             }
@@ -231,13 +292,15 @@ internal static class SimDataEncoder
 
         private void ReadSchemas(XElement schemas)
         {
+            CheckNoText(schemas);
             foreach (var element in schemas.Elements())
             {
                 CheckName(element, "Schema");
+                CheckNoText(element);
                 var schema = new Schema(RequiredAttribute(element, "name"), HexAttribute(element, "schema_hash"));
                 if (!_schemas.TryAdd(schema.Name, schema))
                 {
-                    throw Error($"The schema '{schema.Name}' on line {Line(element)} is there two times.");
+                    throw Error($"The schema '{Cut(schema.Name)}' on line {Line(element)} is there two times.");
                 }
 
                 _schemaOrder.Add(schema);
@@ -245,34 +308,37 @@ internal static class SimDataEncoder
                 // Each column is at its alignment. The row size is a multiple of the largest alignment.
                 var offset = 0L;
                 var alignment = 1;
-                foreach (var columnElement in RequiredChild(element, "Columns").Elements())
+                var columns = RequiredChild(element, "Columns");
+                CheckNoText(columns);
+                foreach (var columnElement in columns.Elements())
                 {
                     CheckName(columnElement, "Column");
+                    CheckNoText(columnElement);
                     var name = RequiredAttribute(columnElement, "name");
                     var typeName = RequiredAttribute(columnElement, "type");
                     if (!SimDataTypes.TryParse(typeName, out var type))
                     {
-                        throw Error($"The column '{name}' on line {Line(columnElement)} has the unknown type "
-                            + $"'{typeName}'.");
+                        throw Error($"The column '{Cut(name)}' on line {Line(columnElement)} has the unknown type "
+                            + $"'{Cut(typeName)}'.");
                     }
 
                     var flags = HexAttribute(columnElement, "flags");
                     if (flags > ushort.MaxValue)
                     {
-                        throw Error($"The flags of the column '{name}' on line {Line(columnElement)} are larger "
+                        throw Error($"The flags of the column '{Cut(name)}' on line {Line(columnElement)} are larger "
                             + "than 0x0000FFFF.");
                     }
 
                     offset = AlignUp(offset, SimDataTypes.Alignment(type));
                     if (offset > int.MaxValue - 16)
                     {
-                        throw Error($"The schema '{schema.Name}' on line {Line(element)} has too many columns.");
+                        throw Error($"The schema '{Cut(schema.Name)}' on line {Line(element)} has too many columns.");
                     }
 
                     var column = new Column(name, type, (ushort)flags, (int)offset);
                     if (!schema.ByName.TryAdd(name, column))
                     {
-                        throw Error($"The column '{name}' on line {Line(columnElement)} is there two times.");
+                        throw Error($"The column '{Cut(name)}' on line {Line(columnElement)} is there two times.");
                     }
 
                     schema.Columns.Add(column);
@@ -286,7 +352,7 @@ internal static class SimDataEncoder
                 // of Sims 4 Studio has such a schema.
                 if (schema.Columns.Count == 0)
                 {
-                    throw Error($"The schema '{schema.Name}' on line {Line(element)} has no columns. A row of such a "
+                    throw Error($"The schema '{Cut(schema.Name)}' on line {Line(element)} has no columns. A row of such a "
                         + "schema has no bytes, and the binary form cannot tell its objects apart.");
                 }
 
@@ -301,15 +367,15 @@ internal static class SimDataEncoder
             var type = instance.Attribute("type")?.Value;
             if (type is not (null or "Object"))
             {
-                throw Error($"The instance '{name}' on line {Line(instance)} has the type '{type}'. It must be "
+                throw Error($"The instance '{Cut(name)}' on line {Line(instance)} has the type '{Cut(type)}'. It must be "
                     + "'Object'.");
             }
 
             var (table, position) = AddRow(SimDataType.Object, RequiredAttribute(instance, "schema"), instance, name);
             if (table.Name is not null && table.Name != name)
             {
-                throw Error($"The instance '{name}' on line {Line(instance)} has the schema of the instance "
-                    + $"'{table.Name}'. Two instances with one schema must have the same name.");
+                throw Error($"The instance '{Cut(name)}' on line {Line(instance)} has the schema of the instance "
+                    + $"'{Cut(table.Name)}'. Two instances with one schema must have the same name.");
             }
 
             table.Name = name;
@@ -334,7 +400,7 @@ internal static class SimDataEncoder
         private Schema FindSchema(string name, XElement element) =>
             _schemas.TryGetValue(name, out var schema)
                 ? schema
-                : throw Error($"The schema '{name}' on line {Line(element)} does not exist.");
+                : throw Error($"The schema '{Cut(name)}' on line {Line(element)} does not exist.");
 
         /// <summary>
         /// Adds an empty row to the table of the type, or of the schema for an object. <paramref name="instance"/> is
@@ -363,7 +429,7 @@ internal static class SimDataEncoder
 
                 if (instance is not null && table.NestedLine > 0)
                 {
-                    throw Error($"The instance '{instance}' on line {Line(element)} has the schema '{schema.Name}' "
+                    throw Error($"The instance '{Cut(instance)}' on line {Line(element)} has the schema '{Cut(schema.Name)}' "
                         + $"of the object on line {table.NestedLine}, which is inside a value. An object inside a "
                         + "value cannot have the schema of an instance.");
                 }
@@ -372,8 +438,8 @@ internal static class SimDataEncoder
                 {
                     if (table.Name is not null)
                     {
-                        throw Error($"The object on line {Line(element)} has the schema '{schema.Name}' of the "
-                            + $"instance '{table.Name}'. An object inside a value cannot have the schema of an "
+                        throw Error($"The object on line {Line(element)} has the schema '{Cut(schema.Name)}' of the "
+                            + $"instance '{Cut(table.Name)}'. An object inside a value cannot have the schema of an "
                             + "instance.");
                     }
 
@@ -426,6 +492,7 @@ internal static class SimDataEncoder
         /// <summary>Fills the columns of an object row, in row order.</summary>
         private void FillObject(XElement element, Table table, int position, int depth)
         {
+            CheckNoText(element);
             var schema = table.Schema!;
             var values = new Dictionary<string, XElement>(StringComparer.Ordinal);
             foreach (var child in element.Elements())
@@ -433,12 +500,12 @@ internal static class SimDataEncoder
                 var name = RequiredAttribute(child, "name");
                 if (!schema.ByName.ContainsKey(name))
                 {
-                    throw Error($"The column '{name}' on line {Line(child)} is not in the schema '{schema.Name}'.");
+                    throw Error($"The column '{Cut(name)}' on line {Line(child)} is not in the schema '{Cut(schema.Name)}'.");
                 }
 
                 if (!values.TryAdd(name, child))
                 {
-                    throw Error($"The column '{name}' on line {Line(child)} has a value two times.");
+                    throw Error($"The column '{Cut(name)}' on line {Line(child)} has a value two times.");
                 }
             }
 
@@ -446,8 +513,8 @@ internal static class SimDataEncoder
             {
                 if (!values.TryGetValue(column.Name, out var value))
                 {
-                    throw Error($"The element <{element.Name}> on line {Line(element)} has no value for the column "
-                        + $"'{column.Name}' of the schema '{schema.Name}'.");
+                    throw Error($"The element <{Cut(element.Name)}> on line {Line(element)} has no value for the column "
+                        + $"'{Cut(column.Name)}' of the schema '{Cut(schema.Name)}'.");
                 }
 
                 FillValue(column.Type, value, table, position + column.Offset, depth + 1);
@@ -526,6 +593,7 @@ internal static class SimDataEncoder
 
         private void FillVector(XElement element, Table table, int position, int depth)
         {
+            CheckNoText(element);
             var items = element.Elements().ToList();
             if (items.Count == 0)
             {
@@ -579,6 +647,7 @@ internal static class SimDataEncoder
 
         private void FillVariant(XElement element, Table table, int position, int depth)
         {
+            CheckNoText(element);
             table.WriteUInt32(position, NullOffset);
             table.WriteUInt32(position + 4, HexAttribute(element, "variant"));
 
@@ -616,7 +685,7 @@ internal static class SimDataEncoder
             var name = RequiredAttribute(item, "type");
             return SimDataTypes.TryParse(name, out var type)
                 ? type
-                : throw Error($"The value on line {Line(item)} has the unknown type '{name}'.");
+                : throw Error($"The value on line {Line(item)} has the unknown type '{Cut(name)}'.");
         }
 
         private static void CheckText(XElement element)
@@ -654,7 +723,7 @@ internal static class SimDataEncoder
 
             if (!valid)
             {
-                throw Error($"The value '{text}' on line {Line(element)} is not a valid {type}.{Hint(type)}");
+                throw Error($"The value '{Cut(text)}' on line {Line(element)} is not a valid {Cut(type)}.{Hint(type)}");
             }
 
             table.Write(position, slot);

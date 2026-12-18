@@ -299,6 +299,7 @@ public class SimDataXmlTests
         SimDataXml.TryToExactXml(SampleData, out var xml).Should().BeTrue();
 
         Encoding.UTF8.GetString(xml!).Should().Be(Sample + "\n");
+        SimDataXml.FromXml(xml).Should().Equal(SampleData);
     }
 
     [Theory]
@@ -562,6 +563,9 @@ public class SimDataXmlTests
         Encoding.UTF8.GetString(SimDataXml.ToXml(data)).Should().Be(xml);
         SimDataXml.TryToExactXml(data, out var exact).Should().BeTrue();
         Encoding.UTF8.GetString(exact!).Should().Be(xml);
+
+        // TryToExactXml skips the check of the structure, but pack runs FromXml with it on the same text.
+        SimDataXml.FromXml(exact).Should().Equal(data);
     }
 
     [Fact]
@@ -1088,5 +1092,109 @@ public class SimDataXmlTests
     public void MaxExactXmlBytes_DependsOnTheDataLength(int length, int expected)
     {
         SimDataXml.MaxExactXmlBytes(length).Should().Be(expected);
+    }
+
+    private const string TextSchemas = """
+          <Schemas>
+            <Schema name="S" schema_hash="0x00000001">
+              <Columns>
+                <Column name="l" type="Vector" flags="0x00000000"/>
+                <Column name="v" type="Variant" flags="0x00000000"/>
+                <Column name="w" type="Variant" flags="0x00000000"/>
+                <Column name="u" type="Object" flags="0x00000000"/>
+              </Columns>
+            </Schema>
+            <Schema name="O" schema_hash="0x00000002">
+              <Columns>
+                <Column name="x" type="Int32" flags="0x00000000"/>
+              </Columns>
+            </Schema>
+          </Schemas>
+        </SimData>
+        """;
+
+    private static string TextDocument(string l, string v, string w, string u, string instancesText = "", string iText = "") =>
+        $"""
+        <SimData version="0x00000101" u="0x00000000">
+          <Instances>{instancesText}
+            <I name="one" schema="S" type="Object">{iText}
+              {l}
+              {v}
+              {w}
+              {u}
+            </I>
+          </Instances>
+
+        """ + TextSchemas;
+
+    public static TheoryData<string, string, int> TextInElementsThatTakeChildren() => new()
+    {
+        { "<L>", TextDocument("<L name=\"l\">1 2 3</L>", "<V name=\"v\" variant=\"0x00000001\"/>", "<V name=\"w\" variant=\"0x00000001\"/>", "<U name=\"u\" schema=\"O\"><T name=\"x\">1</T></U>"), 4 },
+        { "<V>", TextDocument("<L name=\"l\"/>", "<V name=\"v\" variant=\"0x00000001\">42</V>", "<V name=\"w\" variant=\"0x00000001\"/>", "<U name=\"u\" schema=\"O\"><T name=\"x\">1</T></U>"), 5 },
+        { "<V>", TextDocument("<L name=\"l\"/>", "<V name=\"v\" variant=\"0x00000001\"/>", "<V name=\"w\" variant=\"0x00000001\" schema=\"O\"><![CDATA[7]]><T name=\"x\">1</T></V>", "<U name=\"u\" schema=\"O\"><T name=\"x\">1</T></U>"), 6 },
+        { "<U>", TextDocument("<L name=\"l\"/>", "<V name=\"v\" variant=\"0x00000001\"/>", "<V name=\"w\" variant=\"0x00000001\"/>", "<U name=\"u\" schema=\"O\"><T name=\"x\">1</T>junk</U>"), 7 },
+        { "<I>", TextDocument("<L name=\"l\"/>", "<V name=\"v\" variant=\"0x00000001\"/>", "<V name=\"w\" variant=\"0x00000001\"/>", "<U name=\"u\" schema=\"O\"><T name=\"x\">1</T></U>", iText: "\n\n  junk"), 5 },
+        { "<Instances>", "<SimData version=\"0x00000101\" u=\"0x00000000\">\n  <Instances>junk</Instances>\n" + TextSchemas, 2 },
+    };
+
+    [Theory]
+    [MemberData(nameof(TextInElementsThatTakeChildren))]
+    public void FromXml_TextInAnElementThatTakesChildren_IsRefusedWithItsLine(string element, string xml, int line)
+    {
+        xml = xml.ReplaceLineEndings("\n");
+
+        var fromXml = () => ToBinary(xml);
+        var encode = () => SimDataEncoder.Encode(XDocument.Parse(xml, LoadOptions.SetLineInfo | LoadOptions.PreserveWhitespace));
+
+        // Only <T> holds text. Both the check before the tree and the encoder refuse it.
+        fromXml.Should().Throw<ResourceFormatException>().WithMessage($"*{element}*line {line}*");
+        encode.Should().Throw<ResourceFormatException>().WithMessage($"*{element}*line {line}*");
+    }
+
+    [Fact]
+    public void FromXml_TextAfterAChild_NamesTheLineOfTheText()
+    {
+        // The text node starts after </T> on line 5, but its first character that is not white space is on line 6.
+        var xml = """
+            <SimData version="0x00000101" u="0x00000000">
+              <Instances>
+                <I name="one" schema="S" type="Object">
+                  <L name="l">
+                    <T type="Int32">1</T>
+            x</L>
+                  <V name="v" variant="0x00000001"/>
+                  <V name="w" variant="0x00000001"/>
+                  <U name="u" schema="O"><T name="x">1</T></U>
+                </I>
+              </Instances>
+
+            """ + TextSchemas;
+
+        var act = () => ToBinary(xml.ReplaceLineEndings("\n"));
+
+        act.Should().Throw<ResourceFormatException>().WithMessage("*text on line 6*");
+    }
+
+    [Fact]
+    public void Messages_CutLongNamesAndValues()
+    {
+        // A name of 1,000,000 characters must not give a message of that size.
+        var longName = new string('n', 1_000_000);
+        var unknownRootChild = $"<SimData version=\"0x00000101\" u=\"0x00000000\"><{longName}/></SimData>";
+        var badValue = Sample.Replace(">5<", $">{new string('9', 1_000_000)}<", StringComparison.Ordinal);
+        var badInstanceType = Sample.Replace("type=\"Object\"", $"type=\"{longName}\"", StringComparison.Ordinal);
+
+        foreach (var xml in new[] { unknownRootChild, badValue, badInstanceType })
+        {
+            var act = () => ToBinary(xml);
+            var message = act.Should().Throw<ResourceFormatException>().Which.Message;
+            message.Length.Should().BeLessThan(400);
+            message.Should().Contain("…");
+        }
+
+        var encode = () => SimDataEncoder.Encode(XDocument.Parse(unknownRootChild, LoadOptions.SetLineInfo));
+        encode.Should().Throw<ResourceFormatException>().Which.Message.Length.Should().BeLessThan(400);
+        SimDataEncoder.Cut(new string('a', 64)).Should().Be(new string('a', 64));
+        SimDataEncoder.Cut(new string('a', 65)).Should().Be(new string('a', 64) + "…");
     }
 }
