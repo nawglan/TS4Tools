@@ -48,6 +48,10 @@ public sealed class SimDataViewerLayoutTests
                 (topLeft.X + box.Bounds.Width).Should().BeLessThanOrEqualTo(rows.Bounds.Width, context);
                 topLeft.Y.Should().BeGreaterThanOrEqualTo(0, context);
                 (topLeft.Y + box.Bounds.Height).Should().BeLessThanOrEqualTo(rows.Bounds.Height, context);
+
+                // The box is also inside the view: a list that starts below the pane has its height and shows nothing.
+                var inView = box.TranslatePoint(default, view)!.Value;
+                (inView.Y + box.Bounds.Height).Should().BeLessThanOrEqualTo(view.Bounds.Height, context);
             }
             finally
             {

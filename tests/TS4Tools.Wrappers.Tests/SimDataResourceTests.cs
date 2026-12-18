@@ -790,7 +790,7 @@ public class SimDataResourceTests
         table.SetRawData(new byte[4]);
 
         FluentActions.Invoking(() => table.SetUInt32(0, field, 1)).Should().Throw<InvalidOperationException>()
-            .WithMessage("*the type 22,*");
+            .WithMessage("*the type Unknown (0x16),*");
     }
 
     [Fact]
@@ -938,7 +938,7 @@ public class SimDataResourceTests
         act.Should().Throw<InvalidOperationException>().WithMessage("*no schema*");
 
         // Without a schema there is no backing row data: nothing is written, no change is signalled,
-        // and reading back yields the default value rather than the value we tried to set.
+        // and a typed read throws as the write does. The read that does not throw gives no bytes.
         changeCount.Should().Be(0, "no data was modified");
         FluentActions.Invoking(() => table.GetUInt32(0, field)).Should().Throw<InvalidOperationException>().WithMessage("*no schema*");
         table.GetFieldBytes(0, field).IsEmpty.Should().BeTrue();

@@ -417,7 +417,9 @@ public class SimDataViewerViewModelTests
         { SimDataFieldType.TableSetReference, "0x0123456789ABCDEF", BitConverter.GetBytes(0x0123456789ABCDEFul) },
         // Without the prefix 0x the number is decimal, as the SimData XML form writes a TableSetReference.
         { SimDataFieldType.TableSetReference, "12345", BitConverter.GetBytes(12345ul) },
-        { SimDataFieldType.LocalizationKey, "255", BitConverter.GetBytes(255u) },
+        // A LocalizationKey is hexadecimal with or without the prefix: no form of it is decimal.
+        { SimDataFieldType.LocalizationKey, "12345678", BitConverter.GetBytes(0x12345678u) },
+        { SimDataFieldType.LocalizationKey, "ff", BitConverter.GetBytes(0xFFu) },
         { SimDataFieldType.Single, "-Infinity", Bytes(float.NegativeInfinity) },
         { SimDataFieldType.LocalizationKey, "0xDEADBEEF", BitConverter.GetBytes(0xDEADBEEFu) },
         {
@@ -462,7 +464,9 @@ public class SimDataViewerViewModelTests
     [InlineData(SimDataFieldType.LocalizationKey, "0x1FFFFFFFF")]
     [InlineData(SimDataFieldType.TableSetReference, "xyz")]
     [InlineData(SimDataFieldType.TableSetReference, "ff")] // hexadecimal needs the prefix 0x
-    [InlineData(SimDataFieldType.LocalizationKey, "4294967296")]
+    [InlineData(SimDataFieldType.LocalizationKey, "123456789")] // 9 hexadecimal digits
+    [InlineData(SimDataFieldType.TableSetReference, "0000000000012345")] // a hexadecimal instance with no prefix
+    [InlineData(SimDataFieldType.TableSetReference, "012")]
     [InlineData(SimDataFieldType.Single, "1e39")] // too large for a float: it would be stored as infinity
     [InlineData(SimDataFieldType.Float3, "1, -1e39, 3")]
     [InlineData(SimDataFieldType.Boolean, "yes")]

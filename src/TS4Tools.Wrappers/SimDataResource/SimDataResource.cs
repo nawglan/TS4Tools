@@ -621,34 +621,59 @@ public sealed class SimDataTable
     /// <summary>
     /// Reads the value of a field of 4 bytes as a uint32.
     /// </summary>
-    /// <inheritdoc cref="SetFieldBytes" path="/exception"/>
+    /// <exception cref="ArgumentNullException"><paramref name="field"/> is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The table has no row <paramref name="rowIndex"/>.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The field does not have this number of bytes, the table has no schema, the type of the field is not a type of
+    /// the game, or the value does not lie inside the row and the row data.
+    /// </exception>
     public uint GetUInt32(int rowIndex, SimDataField field) =>
         BinaryPrimitives.ReadUInt32LittleEndian(Cell(rowIndex, field, sizeof(uint)));
 
     /// <summary>
     /// Reads the value of a field of 4 bytes as a float.
     /// </summary>
-    /// <inheritdoc cref="SetFieldBytes" path="/exception"/>
+    /// <exception cref="ArgumentNullException"><paramref name="field"/> is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The table has no row <paramref name="rowIndex"/>.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The field does not have this number of bytes, the table has no schema, the type of the field is not a type of
+    /// the game, or the value does not lie inside the row and the row data.
+    /// </exception>
     public float GetFloat(int rowIndex, SimDataField field) =>
         BinaryPrimitives.ReadSingleLittleEndian(Cell(rowIndex, field, sizeof(float)));
 
     /// <summary>
     /// Reads the value of a field of 1 byte as a boolean: true if the byte is not 0.
     /// </summary>
-    /// <inheritdoc cref="SetFieldBytes" path="/exception"/>
+    /// <exception cref="ArgumentNullException"><paramref name="field"/> is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The table has no row <paramref name="rowIndex"/>.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The field does not have this number of bytes, the table has no schema, the type of the field is not a type of
+    /// the game, or the value does not lie inside the row and the row data.
+    /// </exception>
     public bool GetBoolean(int rowIndex, SimDataField field) => Cell(rowIndex, field, sizeof(byte))[0] != 0;
 
     /// <summary>
     /// Reads the value of a field of 2 bytes as an int16.
     /// </summary>
-    /// <inheritdoc cref="SetFieldBytes" path="/exception"/>
+    /// <exception cref="ArgumentNullException"><paramref name="field"/> is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The table has no row <paramref name="rowIndex"/>.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The field does not have this number of bytes, the table has no schema, the type of the field is not a type of
+    /// the game, or the value does not lie inside the row and the row data.
+    /// </exception>
     public short GetInt16(int rowIndex, SimDataField field) =>
         BinaryPrimitives.ReadInt16LittleEndian(Cell(rowIndex, field, sizeof(short)));
 
     /// <summary>
     /// Reads the value of a field of 8 bytes as a uint64.
     /// </summary>
-    /// <inheritdoc cref="SetFieldBytes" path="/exception"/>
+    /// <exception cref="ArgumentNullException"><paramref name="field"/> is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The table has no row <paramref name="rowIndex"/>.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The field does not have this number of bytes, the table has no schema, the type of the field is not a type of
+    /// the game, or the value does not lie inside the row and the row data.
+    /// </exception>
     public ulong GetUInt64(int rowIndex, SimDataField field) =>
         BinaryPrimitives.ReadUInt64LittleEndian(Cell(rowIndex, field, sizeof(ulong)));
 
@@ -681,7 +706,7 @@ public sealed class SimDataTable
         if (!TryFindCell(rowIndex, field, out int offset, out int size))
         {
             throw new InvalidOperationException(size == 0
-                ? $"The column '{field.Name}' has the type {((uint)field.Type).ToString(CultureInfo.InvariantCulture)}, which is not a SimData type."
+                ? $"The column '{field.Name}' has the type {field.Type.GetName()}, which is not a SimData type."
                 : $"The value of the column '{field.Name}' does not lie inside the row or the row data of the table '{Name}'.");
         }
 
@@ -689,7 +714,7 @@ public sealed class SimDataTable
         {
             throw new InvalidOperationException(
                 $"The column '{field.Name}' has the type {field.Type.GetName()} with {size.ToString(CultureInfo.InvariantCulture)} bytes. "
-                + $"A value of {valueSize.ToString(CultureInfo.InvariantCulture)} bytes does not fit it.");
+                + $"A read or a write of {valueSize.ToString(CultureInfo.InvariantCulture)} bytes does not fit it.");
         }
 
         return _rawData.Span.Slice(offset, size);

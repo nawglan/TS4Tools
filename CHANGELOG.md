@@ -33,6 +33,8 @@ Wrappers (`TS4Tools.Wrappers`), the types and the cell setters of SimData (#289)
   wrote 4 bytes, which changed the next 3 bytes of the row or of the next row. `GetUInt32` on a `Boolean` column
   throws (0.6.0 read the Boolean and the 3 bytes after it). `SetInt16` and `GetInt16` on a column of the type `Int32`
   (the legacy `Integer16`) throw. In 0.6.0 they wrote and read 2 of the 4 bytes, so 70000 read as 4464.
+- `GetBoolean` on a `Boolean` column reads its 1 byte. 0.6.0 also read the 3 bytes after it, so it could return true
+  for a value that is false.
 - The new `SimDataTable.SetFieldBytes` writes a cell of any type. It takes exactly `DataSize` bytes.
   `GetFieldBytes` reads a cell of any type and does not throw: it returns no bytes for a row that the table does not
   have, for a column whose type the game does not have, and for a cell that ends after its row.
@@ -40,9 +42,10 @@ Wrappers (`TS4Tools.Wrappers`), the types and the cell setters of SimData (#289)
   `Int32` shows the 32-bit number (0.6.0 showed its low 16 bits), and a `Float3` shows three numbers (0.6.0 showed
   the first as a color). A text that is not a value of the type is refused, and the cell gets a red border. In 0.6.0
   such a text set a `Boolean` to false. A `Boolean` takes `true`, `false`, `1` and `0`, and no longer `yes`. A number
-  that is too large for a float is refused. An instance or a key without the prefix `0x` is a decimal number, as in
-  the SimData XML form (0.6.0 read it as hexadecimal). A cell of the type `String`, `HashedString`, `Object`,
-  `Vector` or `Variant` is read-only.
+  that is too large for a float is refused. The instance of a `TableSetReference` without the prefix `0x` is a
+  decimal number, as in the SimData XML form (0.6.0 read it as hexadecimal), and such a number with a zero in front
+  is refused. A `LocalizationKey` and a `ResourceKey` stay hexadecimal with or without the prefix. A cell of the type
+  `String`, `HashedString`, `Object`, `Vector` or `Variant` is read-only.
 
 ## 0.6.0
 

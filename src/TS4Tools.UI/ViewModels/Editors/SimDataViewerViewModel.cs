@@ -577,8 +577,8 @@ public sealed partial class SimDataCellViewModel : ViewModelBase
                     if (!float.TryParse(part, NumberStyles.Float, invariant, out float single))
                         return false;
                     // A number that is too large for a float parses as infinity ("1e39", a slip of "1e9"). Only the
-                    // text "Infinity" gives infinity.
-                    if (float.IsInfinity(single) && !part.Contains("inf", StringComparison.OrdinalIgnoreCase) && !part.Contains('∞'))
+                    // text "Infinity" gives infinity, and no number has the letters "inf".
+                    if (float.IsInfinity(single) && !part.Contains("inf", StringComparison.OrdinalIgnoreCase))
                         return false;
 
                     BinaryPrimitives.WriteSingleLittleEndian(value[(sizeof(float) * i)..], single);
@@ -588,15 +588,15 @@ public sealed partial class SimDataCellViewModel : ViewModelBase
             }
 
             case SimDataFieldType.TableSetReference:
-                if (!TryParseKey(text, out ulong instance))
+                if (!TryParseInstance(text, out ulong instance))
                     return false;
                 BinaryPrimitives.WriteUInt64LittleEndian(value, instance);
                 return true;
 
             case SimDataFieldType.LocalizationKey:
-                if (!TryParseKey(text, out ulong key) || key > uint.MaxValue)
+                if (!TryParseHex32(text, out uint key))
                     return false;
-                BinaryPrimitives.WriteUInt32LittleEndian(value, (uint)key);
+                BinaryPrimitives.WriteUInt32LittleEndian(value, key);
                 return true;
 
             case SimDataFieldType.ResourceKey:
@@ -614,14 +614,35 @@ public sealed partial class SimDataCellViewModel : ViewModelBase
     }
 
     /// <summary>
-    /// Reads an instance or a key: hexadecimal with the prefix <c>0x</c>, as the cell shows it, or decimal without a
-    /// prefix, as the SimData XML form writes a <c>TableSetReference</c>. Until issue #289 digits without a prefix
-    /// were hexadecimal, so a number that was copied from the XML form gave another value with no sign.
+    /// Reads the instance of a <c>TableSetReference</c>: hexadecimal with the prefix <c>0x</c>, as the cell shows it,
+    /// or decimal without a prefix, as the SimData XML form writes it.
     /// </summary>
-    private static bool TryParseKey(ReadOnlySpan<char> text, out ulong value) =>
-        text.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
-            ? ulong.TryParse(text[2..], NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out value)
-            : ulong.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out value);
+    /// <remarks>
+    /// Until issue #289 digits without a prefix were hexadecimal, so a number that was copied from the XML form gave
+    /// another value with no sign. A decimal number with a zero in front is refused: the XML form writes none, and
+    /// the tools write a hexadecimal instance with zeros in front and no prefix (<c>0000000000012345</c>), which
+    /// must not be stored as the decimal number.
+    /// </remarks>
+    private static bool TryParseInstance(ReadOnlySpan<char> text, out ulong value)
+    {
+        if (text.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+            return ulong.TryParse(text[2..], NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out value);
+
+        value = 0;
+        return !(text.Length > 1 && text[0] == '0')
+            && ulong.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out value);
+    }
+
+    /// <summary>
+    /// Reads a <c>LocalizationKey</c>: hexadecimal, with or without the prefix <c>0x</c>. The cell and the SimData
+    /// XML form show the key in hexadecimal only, so digits without a prefix are hexadecimal, as in 0.6.0.
+    /// </summary>
+    private static bool TryParseHex32(ReadOnlySpan<char> text, out uint value)
+    {
+        if (text.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+            text = text[2..];
+        return uint.TryParse(text, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out value);
+    }
 
     private string ReadFormattedValue()
     {
