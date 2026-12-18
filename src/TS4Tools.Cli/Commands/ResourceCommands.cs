@@ -83,8 +83,44 @@ internal static class ResourceCommands
             context.Warn($"{KeyFormat.Compact(key)}: damaged zlib stream, {read.Repair.Describe()}");
         if (binaryReason is not null)
             context.Err.WriteLine($"note: the SimData keeps the data of the package (.SimData.data): {binaryReason}");
-        context.Out.WriteLine($"Extracted {KeyFormat.Compact(key)} ({data.Length:N0} bytes) to {file}");
+        // When the data went to the standard output, the line goes to stderr: on stdout it would follow the data in a
+        // pipe, and when stdout is a file it would overwrite the start of the data, because the file was opened again
+        // at its start.
+        var done = NamesStandardOutput(file) ? (TextWriter)context.Err : context.Out;
+        done.WriteLine($"Extracted {KeyFormat.Compact(key)} ({data.Length:N0} bytes) to {file}");
         return ExitCodes.Success;
+    }
+
+    /// <summary>The paths of the standard output of the process on Linux and macOS.</summary>
+    private static readonly string[] StandardOutputPaths = ["/dev/stdout", "/dev/fd/1", "/proc/self/fd/1"];
+
+    /// <summary>
+    /// True when <paramref name="file"/> is the standard output of this process: its full path is <c>/dev/stdout</c>,
+    /// <c>/dev/fd/1</c> or <c>/proc/self/fd/1</c>, or a chain of symbolic links from it reaches one of them (at most
+    /// 40 links, as the system follows). A path that cannot be read is not the standard output. On Windows no path is.
+    /// </summary>
+    internal static bool NamesStandardOutput(string file)
+    {
+        if (OperatingSystem.IsWindows())
+            return false;
+        try
+        {
+            string path = Path.GetFullPath(file);
+            for (int links = 0; links <= 40; links++)
+            {
+                if (StandardOutputPaths.Contains(path, StringComparer.Ordinal))
+                    return true;
+                string? target = new FileInfo(path).LinkTarget;
+                if (target is null)
+                    return false;
+                path = Path.GetFullPath(target, Path.GetDirectoryName(path) ?? "/");
+            }
+            return false;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return false;
+        }
     }
 
     /// <summary>Writes a new file, and removes it when the write fails.</summary>

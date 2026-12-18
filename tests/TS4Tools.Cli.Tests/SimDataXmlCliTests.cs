@@ -304,40 +304,55 @@ public class SimDataXmlCliTests
 
     // ---- extract writes a <file> that the user names as the released tool does ----
 
-    /// <summary>Runs the real program in its own process, in <paramref name="workingDirectory"/>.</summary>
-    private static async Task<(int ExitCode, string Out, string Err)> RunToolAsync(string workingDirectory, params string[] args)
-    {
-        var tool = Path.Combine(AppContext.BaseDirectory, "ts4tools.dll");
-        var host = Path.GetFullPath(Path.Combine(RuntimeEnvironment.GetRuntimeDirectory(), "..", "..", "..",
-            OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet"));
-        Assert.SkipUnless(File.Exists(host), $"the dotnet host is not at {host}");
-        var start = new ProcessStartInfo(host)
-        {
-            WorkingDirectory = workingDirectory,
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-        };
-        start.ArgumentList.Add(tool);
-        foreach (var argument in args)
-            start.ArgumentList.Add(argument);
-        using var run = Process.Start(start)!;
-        var stdout = run.StandardOutput.ReadToEndAsync();
-        var stderr = run.StandardError.ReadToEndAsync();
-        await run.WaitForExitAsync();
-        return (run.ExitCode, await stdout, await stderr);
-    }
-
     [Fact]
     public async Task Extract_ToDevStdout_WritesTheDataToStandardOutput()
     {
         Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no /dev/stdout");
         using var scratch = new Scratch();
         string package = await SamplePackageAsync(scratch);
-        var (exitCode, output, err) = await RunToolAsync(scratch.Root, "extract", package, KeyText, "/dev/stdout");
+        var (exitCode, output, err) = await ChildProcess.RunToolAsync(scratch.Root, "extract", package, KeyText, "/dev/stdout");
 
         exitCode.Should().Be(0, err);
-        output.Should().StartWith("DATA").And.Contain("Extracted ");
+        output.Should().StartWith("DATA").And.NotContain("Extracted ", "the line goes to stderr, so that a pipe gets the data only");
+        err.Should().Contain("Extracted ");
+    }
+
+    [Theory]
+    [InlineData("/dev/stdout")]
+    [InlineData("/dev/fd/1")]
+    [InlineData("/proc/self/fd/1")]
+    [InlineData("link")]
+    public async Task Extract_ToTheStandardOutput_RedirectedToAFile_GivesTheDataOnly(string output)
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows() || !Directory.Exists("/proc/self/fd"), "a path of the standard output is a path of Linux");
+        using var scratch = new Scratch();
+        string package = await SamplePackageAsync(scratch);
+        if (output == "link")
+        {
+            // A symbolic link of the user to the standard output.
+            output = scratch.PathOf("to-stdout");
+            File.CreateSymbolicLink(output, "/dev/stdout");
+        }
+
+        // The shell opens out.bin as the standard output: the data must not share it with the line "Extracted".
+        string outFile = scratch.PathOf("out.bin");
+        var run = await ChildProcess.RunAsync("sh",
+            ["-c", "exec \"$0\" \"$1\" extract \"$2\" \"$3\" \"$4\" > \"$5\"", ChildProcess.Host, ChildProcess.Tool, package, KeyText, output, outFile]);
+
+        run.ExitCode.Should().Be(0, run.Err);
+        (await File.ReadAllBytesAsync(outFile, TestContext.Current.CancellationToken)).Should().Equal(SampleData);
+        run.Err.Should().Contain("Extracted ");
+    }
+
+    [Fact]
+    public async Task Extract_ToAnotherFile_WritesTheLineToStandardOutput()
+    {
+        using var scratch = new Scratch();
+        var run = await CliRunner.RunAsync("extract", await SamplePackageAsync(scratch), KeyText, scratch.PathOf("x.bin"));
+
+        run.ExitCode.Should().Be(0, run.Err);
+        run.Out.Should().StartWith("Extracted ");
+        run.Err.Should().BeEmpty();
     }
 
     [Fact]
@@ -353,24 +368,27 @@ public class SimDataXmlCliTests
             mkfifo.ExitCode.Should().Be(0);
         }
 
-        // The reader is another program, as in a shell: a reader of .NET would lock the FIFO.
+        // The reader is another program, as in a shell: a reader of .NET would lock the FIFO. The extract runs in a
+        // process of its own too: if the reader dies before it opens the FIFO, the open of the writer waits for ever,
+        // and only a process can be killed.
         using var cat = Process.Start(new ProcessStartInfo("cat", [fifo]) { RedirectStandardOutput = true, UseShellExecute = false })!;
         try
         {
             var read = new MemoryStream();
             var reader = cat.StandardOutput.BaseStream.CopyToAsync(read, TestContext.Current.CancellationToken);
-            var run = await CliRunner.RunAsync("extract", package, KeyText, fifo);
+            var run = await ChildProcess.RunToolAsync(scratch.Root, "extract", package, KeyText, fifo);
 
             run.ExitCode.Should().Be(0, run.Err);
-            await reader.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+            await reader.WaitAsync(ChildProcess.Limit, TestContext.Current.CancellationToken);
             read.ToArray().Should().Equal(SampleData);
         }
         finally
         {
             // A reader that never gets a writer would wait for ever.
             if (!cat.HasExited)
-                cat.Kill();
+                cat.Kill(entireProcessTree: true);
         }
+
         new FileInfo(fifo).Length.Should().Be(0, "the FIFO stays a FIFO and is not replaced by a file with the data");
     }
 
@@ -426,7 +444,7 @@ public class SimDataXmlCliTests
         string outDir = scratch.PathOf("out");
         Directory.CreateDirectory(outDir);
 
-        var (exitCode, _, err) = await RunToolAsync(outDir, "extract", package, "6017E896:00000000:0000000000002027", "--use-s4s-filenames");
+        var (exitCode, _, err) = await ChildProcess.RunToolAsync(outDir, "extract", package, "6017E896:00000000:0000000000002027", "--use-s4s-filenames");
 
         exitCode.Should().Be(0, err);
         string file = Directory.GetFiles(outDir).Should().ContainSingle().Subject;
@@ -607,29 +625,10 @@ public class SimDataXmlCliTests
 
         // The output goes to the working directory, which belongs to the process, and the tests run in parallel. So
         // this half runs the real program in its own process.
-        var tool = Path.Combine(AppContext.BaseDirectory, "ts4tools.dll");
-        var host = Path.GetFullPath(Path.Combine(RuntimeEnvironment.GetRuntimeDirectory(), "..", "..", "..",
-            OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet"));
-        Assert.SkipUnless(File.Exists(host), $"the dotnet host is not at {host}");
         string outDir = scratch.PathOf("out");
         Directory.CreateDirectory(outDir);
-        var start = new ProcessStartInfo(host)
-        {
-            WorkingDirectory = outDir,
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-        };
-        foreach (var argument in (string[])[tool, "extract", package, KeyText, "--use-s4s-filenames"])
-            start.ArgumentList.Add(argument);
-        using (var run = Process.Start(start)!)
-        {
-            var stdout = run.StandardOutput.ReadToEndAsync();
-            var stderr = run.StandardError.ReadToEndAsync();
-            await run.WaitForExitAsync();
-            await stdout;
-            run.ExitCode.Should().Be(0, await stderr);
-        }
+        var run = await ChildProcess.RunToolAsync(outDir, "extract", package, KeyText, "--use-s4s-filenames");
+        run.ExitCode.Should().Be(0, run.Err);
         string file = Directory.GetFiles(outDir).Should().ContainSingle().Subject;
         Path.GetFileName(file).Should().Be(XmlName);
         (await File.ReadAllTextAsync(file)).Should().Be(Sample);
@@ -640,18 +639,9 @@ public class SimDataXmlCliTests
         string other = await TestPackages.CreateAsync(scratch.PathOf("other.package"), [new TestResource(SimDataKey, [.. SampleData, 0])]);
         string otherDir = scratch.PathOf("other");
         Directory.CreateDirectory(otherDir);
-        start.WorkingDirectory = otherDir;
-        start.ArgumentList[2] = other;
-        using (var run = Process.Start(start)!)
-        {
-            var stdout = run.StandardOutput.ReadToEndAsync();
-            var stderr = run.StandardError.ReadToEndAsync();
-            await run.WaitForExitAsync();
-            await stdout;
-            string err = await stderr;
-            run.ExitCode.Should().Be(0, err);
-            err.Should().Contain("note: the SimData keeps the data of the package (.SimData.data): the XML does not give back the same bytes");
-        }
+        var binary = await ChildProcess.RunToolAsync(otherDir, "extract", other, KeyText, "--use-s4s-filenames");
+        binary.ExitCode.Should().Be(0, binary.Err);
+        binary.Err.Should().Contain("note: the SimData keeps the data of the package (.SimData.data): the XML does not give back the same bytes");
         Path.GetFileName(Directory.GetFiles(otherDir).Should().ContainSingle().Subject).Should().EndWith(".SimData.data");
     }
 }

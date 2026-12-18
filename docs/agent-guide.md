@@ -1213,7 +1213,10 @@ Blender keeps), so a file from `Write` can always be read back. The message name
   `--use-s4s-filenames` the `<file>` argument is optional. Without `<file>`, the output goes to the current directory
   under the name that `unpack --use-s4s-filenames` gives the resource, and a file that has that name already is not
   overwritten; a failed write removes the file that it made. A `<file>` that you name is written in place, as 0.5.0
-  wrote it, so `/dev/stdout`, a pipe and a symbolic link work, and an existing file keeps its mode. An existing `<file>` is overwritten. A SimData resource follows the rule of `unpack`: S4S XML when that XML gives back the same bytes, else binary with a `note:` line.
+  wrote it, so a pipe and a symbolic link work, and an existing file keeps its mode. When `<file>` is the standard
+  output (`/dev/stdout`, `/dev/fd/1`, `/proc/self/fd/1`, or a symbolic link to one of them), the line "Extracted ..."
+  goes to stderr, so that stdout holds the data only, also when it is redirected to a file. Do not give
+  `/dev/stderr`: the `warning:` and `note:` lines go there too and mix with the data. An existing `<file>` is overwritten. A SimData resource follows the rule of `unpack`: S4S XML when that XML gives back the same bytes, else binary with a `note:` line.
 - `ts4tools replace <package> <key> <file> [--output <package>]` swaps one resource's bytes for the file. A SimData file that holds XML text is converted to binary, and a `note:` line says so. Without `--output` it edits `<package>` in place. Always pass `--output` for anything that is not your own scratch copy.
 
 ### hash
@@ -1233,7 +1236,7 @@ my_mod
 - "High bit" means that the top bit of the hash is 1. Tuning XML writes an id in decimal (`s="..."`). Resource keys use hex. The file names of `unpack` use hex without `0x`.
 - `--algorithm fnv24|fnv32|fnv64` prints only the value, one line for each text. `--high-bit` sets the top bit (not for `fnv24`), and `--decimal` prints decimal. Example: `id=$(ts4tools hash my_mod --algorithm fnv64 --high-bit)`. For a file name in an unpack folder, remove the `0x`: `${id#0x}`. `pack` ignores a file that has `0x` in its name.
 - `--json` writes an array with one object for each text: `text`, then `fnv32`, `fnv32HighBit`, `fnv64`, `fnv64HighBit` and `fnv24` in hex, each followed by the same name with `Decimal` (for example `fnv64Decimal`). The values are strings, because many JSON readers lose digits of a 64-bit number.
-- Letter case does not change a hash. A text with characters that are not ASCII gives a `warning:` line, because the hash uses `?` in their place. A text with a space at its start or end, or with a line end, a tab or another control character, also gives one, because the hash includes it. The warning shows a control character, a format character (for example U+202E), U+2028, U+2029 and a backslash as an escape (`\r`, `\u202E`, `\\`). To hash several names, give each name as its own argument.
+- Letter case does not change a hash. A text with characters that are not ASCII gives a `warning:` line, because the hash uses `?` in their place. A text with a space at its start or end, or with a line end, a tab or another control character, also gives one, because the hash includes it. The warning shows a control character, a format character (for example U+202E), U+2028, U+2029 and a backslash as an escape (`\r`, `\u202E`, `\\`), and a control or format character above U+FFFF with 8 digits (`\U000E0001`). To hash several names, give each name as its own argument.
 - A text that is empty or has only spaces is a usage error (exit code 2). If a text starts with `-`, put `--` before it, and put the options before the `--`. Everything after `--` is text.
 - Which hash: `ts4tools hash --help` has the list. The reasons, with counts over 708 mod packages:
   - Interactions, buffs and the aspirations of a Sim with their objectives: FNV-64. Of 8,210 interactions, 4,374 have the FNV-64 hash of their name as the instance, 2,023 have it with the high bit, 316 have the FNV-32 hash (with or without the high bit), and 1,497 have another value.

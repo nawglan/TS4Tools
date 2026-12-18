@@ -190,10 +190,6 @@ public class S4sNameTests
         using var scratch = new Scratch();
         // The output goes to the working directory, which belongs to the process, and the tests run in parallel. So
         // this test runs the real program in its own process.
-        var tool = Path.Combine(AppContext.BaseDirectory, "ts4tools.dll");
-        var host = Path.GetFullPath(Path.Combine(RuntimeEnvironment.GetRuntimeDirectory(), "..", "..", "..",
-            OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet"));
-        Assert.SkipUnless(File.Exists(host), $"the dotnet host is not at {host}");
         string package = await TestPackages.CreateAsync(
             scratch.PathOf("in.package"), [new TestResource(BuffKey, BuffXml("buff_Object_Bathtub-Play"))]);
 
@@ -202,21 +198,8 @@ public class S4sNameTests
 
         async Task<(int ExitCode, string Err)> ExtractAsync()
         {
-            var start = new ProcessStartInfo(host)
-            {
-                WorkingDirectory = outDir,
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-            };
-            foreach (var argument in (string[])[tool, "extract", package, "6017E896!00000000!0000000000002027", "--use-s4s-filenames"])
-                start.ArgumentList.Add(argument);
-            using var run = Process.Start(start)!;
-            var stdout = run.StandardOutput.ReadToEndAsync();
-            var stderr = run.StandardError.ReadToEndAsync();
-            await run.WaitForExitAsync();
-            await stdout;
-            return (run.ExitCode, await stderr);
+            var run = await ChildProcess.RunToolAsync(outDir, "extract", package, "6017E896!00000000!0000000000002027", "--use-s4s-filenames");
+            return (run.ExitCode, run.Err);
         }
 
         var first = await ExtractAsync();

@@ -1612,6 +1612,40 @@ public class SimDataXmlTests
         SimDataEncoder.Cut(text).Should().Be(expected);
     }
 
+    [Theory]
+    [InlineData(0xE0001)]
+    [InlineData(0xE0020)]
+    [InlineData(0xE007F)]
+    [InlineData(0x1D173)]
+    [InlineData(0x1D17A)]
+    [InlineData(0x110BD)]
+    [InlineData(0x13430)]
+    [InlineData(0x1343F)]
+    public void Printable_FormatCharacterAboveTheFirstPlane_IsEscapedWithEightDigits(int codePoint)
+    {
+        var text = "a" + char.ConvertFromUtf32(codePoint) + "b";
+
+        MessageText.Printable(text).Should().Be(string.Create(CultureInfo.InvariantCulture, $"a\\U{codePoint:X8}b"));
+        SimDataEncoder.Cut(text).Should().Be(string.Create(CultureInfo.InvariantCulture, $"a\\U{codePoint:X8}b"));
+    }
+
+    [Fact]
+    public void Printable_CleanText_IsTheSameString_AndAnEmojiStays()
+    {
+        var text = "caf\u00E9 \uD83D\uDE00 \uD800\uDC00";
+
+        MessageText.Printable(text).Should().BeSameAs(text);
+    }
+
+    [Fact]
+    public void Cut_DoesNotSplitAFormatCharacterAboveTheFirstPlane()
+    {
+        // The cut at 64 units falls inside the pair of U+E0001: the pair goes, as for any pair.
+        var text = new string('x', 63) + char.ConvertFromUtf32(0xE0001) + "yyy";
+
+        SimDataEncoder.Cut(text).Should().Be(new string('x', 63) + "\u2026");
+    }
+
     [Fact]
     public void Cut_LoneSurrogates_AreEscaped()
     {

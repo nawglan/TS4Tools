@@ -15,7 +15,8 @@ internal static class MessageText
     /// <paramref name="text"/> with each character that a reader cannot see as it is written as an escape: <c>\r</c>,
     /// <c>\n</c>, <c>\t</c>, and <c>\uXXXX</c> for another control character (category Cc), a format character
     /// (category Cf, for example U+200B, U+200E, U+202E, U+2066 or U+FEFF), U+2028, U+2029 and a surrogate that is not
-    /// part of a pair. A backslash is written as <c>\\</c>, so that the two characters <c>\n</c> of a name differ from
+    /// part of a pair. A control or format code point above U+FFFF (for example the tag U+E0001) is written as
+    /// <c>\UXXXXXXXX</c>. The rule goes by code point, so a valid pair of another category stays as it is. A backslash is written as <c>\\</c>, so that the two characters <c>\n</c> of a name differ from
     /// a line end. Text with no such character comes back as the same string.
     /// </summary>
     /// <param name="text">The text.</param>
@@ -31,9 +32,19 @@ internal static class MessageText
             var c = text[i];
             if (char.IsHighSurrogate(c) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]))
             {
-                // A pair is one character. A format character outside the first plane (U+E0001 and the tags) is
-                // left as it is: no terminal acts on it.
-                builder?.Append(c).Append(text[i + 1]);
+                // A pair is one code point. A control or format code point above U+FFFF (the tags U+E0001 and
+                // U+E0020 to U+E007F, U+1D173 to U+1D17A, U+110BD, U+13430 to U+1343F) is escaped with 8 digits.
+                var rune = new Rune(c, text[i + 1]);
+                if (Rune.GetUnicodeCategory(rune) is UnicodeCategory.Control or UnicodeCategory.Format)
+                {
+                    builder ??= new StringBuilder(text.Length + 16).Append(text, 0, i);
+                    builder.Append(CultureInfo.InvariantCulture, $@"\U{rune.Value:X8}");
+                }
+                else
+                {
+                    builder?.Append(c).Append(text[i + 1]);
+                }
+
                 i++;
                 continue;
             }
