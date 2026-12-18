@@ -3,6 +3,52 @@
 This file lists the changes that can break code or scripts that use TS4Tools. The GitHub Releases page lists every
 pull request of a release.
 
+## Unreleased
+
+### Changes in behavior
+
+Wrappers (`TS4Tools.Wrappers`), the types and the cell setters of SimData (#289):
+
+- `SimDataFieldType` has the 22 column types of the game, with the names of the SimData XML form of Sims 4 Studio
+  (`Boolean`, `Int32`, `Single`, `Float3`, `ResourceKey`, ...). 0.6.0 had the 12 types of the legacy table.
+- The legacy names of `SimDataFieldType` are gone, so code that uses them does not compile. Use the new name of the
+  same code: `Integer16` is `Int32`, `Unknown1` is `UInt32`, `Unknown2` is `Int64`, `FloatValue` is `Single`, `VFX` is
+  `String`, `Unknown3` is `Vector`, `RGBColor` is `Float3`, `ARGBColor` is `Float4`, `DataInstance` is
+  `TableSetReference`, `ImageInstance` is `ResourceKey` and `StringInstance` is `LocalizationKey`. The codes do not
+  change. Look at each use before you rename it: a type has another size than its legacy name said (type 6 is a
+  32-bit integer, not 16 bits), and a typed getter or setter for the old size now throws.
+- `SimDataFieldTypeExtensions.GetSize` and `SimDataField.DataSize` give the sizes of the game. A `Boolean` has
+  1 byte (0.6.0: 4) and a `String` has 4 (0.6.0: 8). The types that 0.6.0 did not have are 1 to 8 bytes
+  (0.6.0: 4 for each). A code that the game does not have gives 0 (0.6.0: 4), and `IsKnownType` is true for the
+  codes 0 to 21. The new `GetName` gives the name of a type, or `Unknown (0x16)` for such a code.
+- `SimDataField.Type` and `SimDataField.TypeValue` are the 16-bit type of the column. The new `SimDataField.Flags`
+  holds the 16 bits after it. 0.6.0 read both as one number, so a column with flags had an unknown type.
+- A typed getter or setter of `SimDataTable` (`GetBoolean`, `GetInt16`, `GetUInt32`, `GetFloat`, `GetUInt64` and the
+  `Set` methods of the same names) reads or writes the whole cell, or throws. It throws `InvalidOperationException`
+  when the size of the column is not the size of the value, when the table has no schema, or when the cell does not
+  lie inside its row. It throws `ArgumentOutOfRangeException` for a row that the table does not have. In these cases
+  a 0.6.0 setter wrote nothing and reported nothing, or it wrote the first bytes of a longer cell. A 0.6.0 getter
+  gave 0, or it read the first bytes of a longer cell.
+- Examples of calls that now throw: `SetBoolean` and `GetBoolean` need a column of 1 byte. In 0.6.0 `SetBoolean`
+  wrote 4 bytes, which changed the next 3 bytes of the row or of the next row. `GetUInt32` on a `Boolean` column
+  throws (0.6.0 read the Boolean and the 3 bytes after it). `SetInt16` and `GetInt16` on a column of the type `Int32`
+  (the legacy `Integer16`) throw. In 0.6.0 they wrote and read 2 of the 4 bytes, so 70000 read as 4464.
+- `GetBoolean` on a `Boolean` column reads its 1 byte. 0.6.0 also read the 3 bytes after it, so it could return true
+  for a value that is false.
+- The new `SimDataTable.SetFieldBytes` writes a cell of any type. It takes exactly `DataSize` bytes.
+  `GetFieldBytes` reads a cell of any type and does not throw: it returns no bytes for a row that the table does not
+  have, for a column whose type the game does not have, and for a cell that ends after its row.
+- The SimData editor of the application shows and edits each cell as the type of the game. A column of the type
+  `Int32` shows the 32-bit number (0.6.0 showed its low 16 bits), and a `Float3` shows three numbers (0.6.0 showed
+  the first as a color). A text that is not a value of the type is refused, and the cell gets a red border. In 0.6.0
+  such a text set a `Boolean` to false. A `Boolean` takes `true`, `false`, `1` and `0`, and no longer `yes`. A number
+  that is too large for a float is refused. The instance of a `TableSetReference` without the prefix `0x` is a
+  decimal number, as in the SimData XML form (0.6.0 read it as hexadecimal), and such a number with a zero in front
+  is refused. A `LocalizationKey` stays hexadecimal with or without the prefix. A `ResourceKey` shows and takes the
+  whole key (`T:0x.. G:0x.. I:0x..` or `TTTTTTTT:GGGGGGGG:IIIIIIIIIIIIIIII`). 0.6.0 showed and took one hexadecimal
+  number, the first 8 bytes of the key. A cell of the type `String`, `HashedString`, `Object`, `Vector` or `Variant`
+  is read-only.
+
 ## 0.6.0
 
 ### Changes in behavior
