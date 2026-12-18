@@ -48,10 +48,12 @@ public static class PackedXml
 
     /// <summary>
     /// Decodes the root element with its attributes and without its children: enough to read the name of a state
-    /// machine without the cost of its whole tree.
+    /// machine (ResourceNameReader) without the cost of its whole tree. The strings of the string table are decoded
+    /// only when the root uses them, so a large document allocates only the strings of the root. Internal: an element
+    /// whose children are missing is no document for other callers.
     /// </summary>
     /// <exception cref="ResourceFormatException">See <see cref="Decode"/>, for the parts of the data that it reads.</exception>
-    public static XElement DecodeRoot(ReadOnlyMemory<byte> data) => new Reader(data, rootOnly: true).ReadDocument();
+    internal static XElement DecodeRoot(ReadOnlyMemory<byte> data) => new Reader(data, rootOnly: true).ReadDocument();
 
     /// <summary>
     /// The document as XML text in the layout of the game's XML state machines: a declaration, CRLF line ends, two
@@ -133,6 +135,7 @@ public static class PackedXml
         private readonly ReadOnlyMemory<byte> _memory = memory;
         private readonly bool _rootOnly = rootOnly;
         private string[] _strings = [];
+        private int _stringList, _stringCount;
         private int _textOffset, _attrsOffset, _childrenOffset, _nodeSize;
         private int _attrNameOffset, _attrValueOffset, _attrSize;
         private int _firstElement;
@@ -201,9 +204,14 @@ public static class PackedXml
 
             int stringList = Pointer(document + stringsOffset, "string table");
             int stringCount = Count(document + stringsOffset + 4, 4, stringList, "string");
-            _strings = new string[stringCount];
-            for (int i = 0; i < stringCount; i++)
-                _strings[i] = CString(Pointer(stringList + i * 4, "string"));
+            _stringList = stringList;
+            _stringCount = stringCount;
+            if (!_rootOnly)
+            {
+                _strings = new string[stringCount];
+                for (int i = 0; i < stringCount; i++)
+                    _strings[i] = CString(Pointer(stringList + i * 4, "string"));
+            }
 
             _firstElement = U32(document + firstOffset) == NullOffset ? int.MaxValue : Pointer(document + firstOffset, "first element");
             int top = Pointer(document + topOffset, "top element");
@@ -339,10 +347,13 @@ public static class PackedXml
                 throw new ResourceFormatException($"packed XML {what} is outside the data");
         }
 
-        private string String(uint index) =>
-            index < (uint)_strings.Length
-                ? _strings[index]
-                : throw new ResourceFormatException($"packed XML string index {index} is outside the string table");
+        private string String(uint index)
+        {
+            if (index >= (uint)_stringCount)
+                throw new ResourceFormatException($"packed XML string index {index} is outside the string table");
+            // In the root-only mode a string is decoded when it is used (see DecodeRoot).
+            return _rootOnly ? CString(Pointer(_stringList + (int)index * 4, "string")) : _strings[index];
+        }
 
         private string CString(int offset)
         {

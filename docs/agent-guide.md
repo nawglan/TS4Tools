@@ -127,6 +127,7 @@ bool ok = ResourceKey.TryParse("garbage", out _);                               
 - `registry.CreateResource(key, data, alwaysDefault)`, `CreateNewResource(key)` (empty resource of that type), `GetWrapperType(type)`, `GetFactory(type)`, `RegisteredTypes`, `TypeMap`.
 - Precedence when several factories claim a type: explicit `Register` calls, then higher `ResourceHandlerAttribute.Priority`, then attribute over type-list claims, then type name. `DisableWrapper`/`SetDisabledWrappers` turn off a wrapper and fall back to the next claim, then the default.
 - Plugins: `registry.LoadWrappersFromFolder(folder)` returns a list of `WrapperLoadError`; factories are classes implementing `IResourceFactory` and tagged `[ResourceHandler(0xTYPE)]`.
+- The name that a resource holds in its own data, with no wrapper: `ResourceNameReader.ReadName(type, data)` gives the `n` attribute of the root of a tuning file, the clip name of a clip or a clip header, or the `name` of the `ASM` root of a state machine (XML or binary), else null. It never throws for damaged data. `ResourceNameReader.SourceOf(type)` tells which kind of name a type holds (`ResourceNameSource.None` for the others). The application shows these names in its Name column when the name map has none.
 
 **Sample 4: typed read and edit of a STBL**
 

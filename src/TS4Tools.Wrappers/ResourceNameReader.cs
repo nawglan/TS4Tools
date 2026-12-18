@@ -1,9 +1,9 @@
 // Source: legacy_references/Sims4Tools/s4pe/BrowserWidget/BrowserWidget.cs lines 227-234 (ResourceName) and 742-776
 //   (CreateNameMap): legacy s4pe takes the name of a resource only from the name map resources (0x0166038C) of the
 //   package. Legacy has no counterpart for a name read from the data of the resource itself, see the planned difference
-//   below. The layout of a clip up to its name follows legacy_references/Sims4Tools/s4pi Wrappers/AnimationResources/
-//   ClipResource.cs lines 170-194 (Parse), as ClipResource.cs ports it. The name of a state machine is the name
-//   attribute of its ASM root, as AsmDocument.Name reads it; the binary form is read with PackedXml.
+//   below. The clip name is read by ClipResource.TryReadClipName, beside the port of legacy ClipResource.cs lines
+//   170-194 (Parse) that it depends on. The name of a state machine is the name attribute of its ASM root, as
+//   AsmDocument.Name reads it; the binary form is read with PackedXml.
 
 using TS4Tools.Extensions;
 
@@ -37,6 +37,12 @@ public enum ResourceNameSource
 /// column was empty for them (GitHub issue 268). The application uses this reader for a resource that the name map
 /// does not name. A name from the name map still wins.
 /// <para>
+/// Planned difference from the S4S file names of the CLI (<c>S4sName.ExtractName</c> in TS4Tools.Cli): that one is a
+/// byte heuristic (the first <c>n</c> or <c>name</c> attribute in the first 4 KB, not trimmed), kept as it is because
+/// it names files that users already have. This reader parses the root element only. On 28,311 XML resources of mods
+/// the two differ for one, by white space around the name; the remarks of <c>ExtractName</c> give the details.
+/// </para>
+/// <para>
 /// Every method validates what it reads and returns null for data that it cannot read: a damaged resource gives no
 /// name and no exception. A name is at most <see cref="MaxNameLength"/> characters and has no control characters.
 /// </para>
@@ -44,38 +50,41 @@ public enum ResourceNameSource
 public static class ResourceNameReader
 {
     /// <summary>The longest name that the reader gives. A longer value is not a name, and the reader gives null.</summary>
-    public const int MaxNameLength = 1024;
-
-    /// <summary>Animation clip.</summary>
-    public const uint ClipType = ClipResource.TypeId;
-
-    /// <summary>Animation clip header.</summary>
-    public const uint ClipHeaderType = ClipHeaderResource.TypeId;
-
-    /// <summary>Animation state machine (JAZZ), in the XML or the binary form.</summary>
-    public const uint StateMachineType = TextResourceFactory.JazzTuningType;
+    internal const int MaxNameLength = ClipResource.MaxClipNameLength;
 
     /// <summary>
-    /// Combined tuning (<c>_XML .bnry</c>): binary, and one resource of tens of megabytes in the game. It has no name,
-    /// so it is not read, though Extensions.txt tags it <c>_XML</c>.
+    /// The most characters that the XML reader reads before the root tag ends. A root tag with more (for example
+    /// millions of attributes) gives no name.
     /// </summary>
-    public const uint CombinedTuningType = 0x62E94D38;
+    internal const long MaxXmlCharacters = 1024 * 1024;
+
+    private static readonly XmlReaderSettings XmlSettings = new()
+    {
+        DtdProcessing = DtdProcessing.Prohibit,
+        XmlResolver = null,
+        IgnoreComments = true,
+        IgnoreProcessingInstructions = true,
+        IgnoreWhitespace = true,
+        MaxCharactersFromEntities = MaxNameLength,
+        MaxCharactersInDocument = MaxXmlCharacters,
+    };
 
     private static readonly Lazy<FrozenSet<uint>> TuningTypes = new(() =>
         TextResourceFactory.SupportedTypes
             .Concat(ExtList.KnownTypes.Where(t => t.Tag == "_XML").Select(t => t.ResourceType))
-            .Where(t => t is not CombinedTuningType and not StateMachineType)
+            .Where(t => t is not CombinedTuningResource.TypeId and not TextResourceFactory.JazzTuningType)
             .ToFrozenSet());
 
     /// <summary>
     /// The kind of name that a resource of <paramref name="resourceType"/> can hold. Tuning is every XML text type of
-    /// <see cref="TextResourceFactory"/> and every type that Extensions.txt tags <c>_XML</c>, except combined tuning.
+    /// <see cref="TextResourceFactory"/> and every type that Extensions.txt tags <c>_XML</c>, except combined tuning
+    /// (binary, and one resource of tens of megabytes in the game).
     /// </summary>
     public static ResourceNameSource SourceOf(uint resourceType) => resourceType switch
     {
-        ClipType => ResourceNameSource.Clip,
-        ClipHeaderType => ResourceNameSource.ClipHeader,
-        StateMachineType => ResourceNameSource.StateMachine,
+        ClipResource.TypeId => ResourceNameSource.Clip,
+        ClipHeaderResource.TypeId => ResourceNameSource.ClipHeader,
+        TextResourceFactory.JazzTuningType => ResourceNameSource.StateMachine,
         _ => TuningTypes.Value.Contains(resourceType) ? ResourceNameSource.Tuning : ResourceNameSource.None,
     };
 
@@ -98,8 +107,7 @@ public static class ResourceNameReader
             };
         }
         catch (Exception ex) when (ex is XmlException or ResourceFormatException or InvalidDataException
-            or ArgumentException or OverflowException or DecoderFallbackException or IndexOutOfRangeException
-            or EndOfStreamException)
+            or DecoderFallbackException)
         {
             // A damaged resource has no name. The caller goes on with the next resource.
             return null;
@@ -130,47 +138,26 @@ public static class ResourceNameReader
         using var stream = MemoryMarshal.TryGetArray(data, out var segment) && segment.Array is not null
             ? new MemoryStream(segment.Array, segment.Offset, segment.Count, writable: false)
             : new MemoryStream(data.ToArray(), writable: false);
-        var settings = new XmlReaderSettings
-        {
-            DtdProcessing = DtdProcessing.Prohibit,
-            XmlResolver = null,
-            IgnoreComments = true,
-            IgnoreProcessingInstructions = true,
-            IgnoreWhitespace = true,
-            MaxCharactersFromEntities = MaxNameLength,
-        };
-        using var reader = XmlReader.Create(stream, settings);
+        using var reader = XmlReader.Create(stream, XmlSettings);
         if (reader.MoveToContent() != XmlNodeType.Element) return null;
         if (rootName is not null && reader.LocalName != rootName) return null;
         return Clean(reader.GetAttribute(attribute));
     }
 
     /// <summary>
-    /// The clip name of a clip or a clip header. The two share the layout up to the codec data (see
-    /// <see cref="ClipHeaderResource"/>). From version 7 on the name follows the fixed fields; this reads only those
-    /// bytes. A clip with no name there (version 6 or older, or an empty name) has its name in the codec data, and
-    /// only then is the whole clip parsed, as <see cref="ClipAnimation"/> takes the name.
+    /// The clip name of a clip or a clip header. The fixed fields give it for the versions with a known layout
+    /// (<see cref="ClipResource.TryReadClipName"/>). An empty name there, or a version below 7, has the name in the
+    /// codec data, and only then is the whole clip parsed, as <see cref="ClipAnimation"/> takes the name. A version
+    /// with no verified layout gives no name: a guess would give a wrong name to every row of the instance.
     /// </summary>
     private static string? ReadClipName(uint resourceType, ReadOnlyMemory<byte> data)
     {
-        var span = data.Span;
-        if (span.Length < 4) return null;
-        uint version = BinaryPrimitives.ReadUInt32LittleEndian(span);
-        if (version >= 7)
-        {
-            // Source: ClipResource.cs lines 173-194: version, flags, duration (4 each), the offset quaternion (16) and
-            // vector (12), then the hashes that the version adds, then the name as a 32-bit length and ASCII bytes.
-            int offset = 4 + 4 + 4 + 16 + 12;
-            if (version >= 5) offset += 4;
-            if (version >= 10) offset += 8;
-            if (version >= 11) offset += 4;
-            if (span.Length < offset + 4) return null;
-            int length = BinaryPrimitives.ReadInt32LittleEndian(span[offset..]);
-            if (length < 0 || length > MaxNameLength || length > span.Length - offset - 4) return null;
-            if (length > 0) return Clean(Encoding.ASCII.GetString(span.Slice(offset + 4, length)));
-        }
+        if (ClipResource.TryReadClipName(data.Span, out var name) && name.Length > 0) return Clean(name);
+        if (data.Length < 4) return null;
+        uint version = BinaryPrimitives.ReadUInt32LittleEndian(data.Span);
+        if (!ClipHeaderResource.IsSupportedVersion(version) || version < 4) return null;
 
-        ClipResource clip = resourceType == ClipHeaderType
+        ClipResource clip = resourceType == ClipHeaderResource.TypeId
             ? new ClipHeaderResource(new ResourceKey(resourceType, 0, 0), data)
             : new ClipResource(new ResourceKey(resourceType, 0, 0), data);
         if (!clip.IsValid) return null;

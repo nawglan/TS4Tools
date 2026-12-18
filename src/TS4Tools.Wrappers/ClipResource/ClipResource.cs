@@ -413,6 +413,46 @@ public class ClipResource : TypedResource
         _explicitNamespaces.Clear();
     }
 
+    /// <summary>The longest clip name that <see cref="TryReadClipName"/> reads from the fixed fields.</summary>
+    internal const int MaxClipNameLength = 1024;
+
+    /// <summary>
+    /// Reads the clip name of a CLIP or a CLHD without a full parse: only the fixed fields before the name are read.
+    /// </summary>
+    /// <param name="data">The data of the clip or the clip header (the two share this layout, see
+    /// <see cref="ClipHeaderResource"/>).</param>
+    /// <param name="name">The name; empty when the fields hold an empty name.</param>
+    /// <returns>
+    /// True when the version has its name in the fixed fields (7 to 14, and the game-verified 16 to 18) and the
+    /// name fits in the data. False for a version that has no name there (below 7), a version with no verified
+    /// layout (15 and above 18, see <see cref="ClipHeaderResource.IsSupportedVersion"/>), and data that is too short
+    /// or holds a length that does not fit. The caller then parses the whole clip, or gives no name: it never guesses.
+    /// </returns>
+    /// <remarks>
+    /// Source: legacy_references/Sims4Tools/s4pi Wrappers/AnimationResources/ClipResource.cs lines 173-194, the same
+    /// fields as <see cref="Parse"/> above: version, flags, duration (4 bytes each), the offset quaternion (16) and
+    /// vector (12), the reference namespace hash (version 5+, so always here), the two surface hashes (10+), the surface
+    /// child namespace hash (11+), then the name as a 32-bit length and ASCII bytes. Legacy has no counterpart for a
+    /// read of the name alone; the Name column of the application uses it (GitHub issue 268).
+    /// </remarks>
+    internal static bool TryReadClipName(ReadOnlySpan<byte> data, [NotNullWhen(true)] out string? name)
+    {
+        name = null;
+        if (data.Length < 4) return false;
+        uint version = BinaryPrimitives.ReadUInt32LittleEndian(data);
+        if (version < 7 || !ClipHeaderResource.IsSupportedVersion(version)) return false;
+
+        int offset = 4 + 4 + 4 + 16 + 12 + 4;
+        if (version >= 10) offset += 8;
+        if (version >= 11) offset += 4;
+        if (data.Length - offset < 4) return false;
+        int length = BinaryPrimitives.ReadInt32LittleEndian(data[offset..]);
+        offset += 4;
+        if (length < 0 || length > MaxClipNameLength || length > data.Length - offset) return false;
+        name = Encoding.ASCII.GetString(data.Slice(offset, length));
+        return true;
+    }
+
     private static string ReadString32(ReadOnlySpan<byte> data, ref int offset)
     {
         int length = BinaryPrimitives.ReadInt32LittleEndian(data[offset..]);

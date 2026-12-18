@@ -106,6 +106,17 @@ internal static partial class S4sName
     /// SimData (magic "DATA"): the name of the first table with a non-empty name, which the S4S export uses.
     /// Null when no name is found; this is a heuristic, not an XML parse.
     /// </summary>
+    /// <remarks>
+    /// Planned difference from the Name column of the application, which reads names with
+    /// <see cref="ResourceNameReader"/>. The two are kept apart on purpose, because this one names files that S4S users
+    /// already have, and a change of it renames them. Where they differ: this one takes the first <c>n</c> or
+    /// <c>name</c> attribute anywhere in the first 4 KB and does not trim it; the reader takes the <c>n</c> attribute of
+    /// the root element only, trimmed, and gives null for XML that does not parse. For SimData this one takes the
+    /// first table name, as S4S does; the Name column shows the name of the tuning with the same instance. On the
+    /// mods folder of the project (December 2026, 707 packages, 28,311 XML resources of the S4S types) the two gave
+    /// the same name for all but one resource, whose name has white space around it. The game install has no separate XML
+    /// resource of these types (its tuning is combined tuning).
+    /// </remarks>
     public static string? ExtractName(ReadOnlySpan<byte> data)
     {
         if (data.Length >= 4 && BinaryPrimitives.ReadUInt32LittleEndian(data) == SimDataResource.Magic)

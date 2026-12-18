@@ -3,6 +3,30 @@
 This file lists the changes that can break code or scripts that use TS4Tools. The GitHub Releases page lists every
 pull request of a release.
 
+## Unreleased
+
+### Changes in behavior
+
+Resource list of the application, Name column (issue #268):
+
+- The Name column shows a name for a resource that the name map of the package does not name. The name comes from
+  the data of the resource: the `n` attribute of the root of a tuning file, the clip name of a clip or a clip header,
+  and the `name` of the `ASM` root of a state machine (XML or binary). A resource with no name of its own (SimData, an
+  object definition) shows the name of a resource with the same instance. 0.6.0 showed only the names of the name map,
+  so the column was empty for most mod packages. A name from the name map still wins.
+- The names are read in the background after the list is filled. A sort or a filter by the Name column uses the names
+  that are in at that time, and the list is sorted and filtered again once when the read ends.
+- The search mode "Resource Names" and the titles of viewer windows and commit prompts use the same name as the column.
+  Export file names, copied resources and the name map keep the names of the name map only, as before.
+
+### Additions
+
+`TS4Tools.Wrappers`:
+
+- `ResourceNameReader.ReadName(type, data)` gives the name that a tuning, a clip, a clip header or a state machine holds
+  in its data, or null. It never throws for damaged data. `ResourceNameReader.SourceOf(type)` gives the kind of name
+  that a type can hold, as a `ResourceNameSource`.
+
 ## 0.6.0
 
 ### Changes in behavior

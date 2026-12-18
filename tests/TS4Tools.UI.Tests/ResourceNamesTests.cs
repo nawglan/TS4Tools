@@ -3,6 +3,7 @@ using TS4Tools.Package;
 using TS4Tools.UI.Services;
 using TS4Tools.UI.Tests.Mocks;
 using TS4Tools.UI.ViewModels;
+using TS4Tools.UI.ViewModels.Editors;
 using TS4Tools.Wrappers;
 using Xunit;
 
@@ -17,8 +18,18 @@ namespace TS4Tools.UI.Tests;
 /// (legacy_references/Sims4Tools/s4pe/BrowserWidget/BrowserWidget.cs lines 227-234), so its column is empty for most
 /// mods. A name from the name map still wins. All packages are built in the tests.
 /// </remarks>
-public sealed class ResourceNamesTests
+public sealed class ResourceNamesTests : IDisposable
 {
+    /// <summary>The "UI thread": the application reads names only on a thread with a synchronization context.</summary>
+    private readonly SingleThreadSynchronizationContext _ui = new();
+    private readonly string _tempDir = Path.Combine(Path.GetTempPath(), "ts4tools-ui-names-" + Guid.NewGuid().ToString("N"));
+
+    public void Dispose()
+    {
+        _ui.Dispose();
+        try { Directory.Delete(_tempDir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+    }
+
     private const uint TuningType = 0x03B33DDF;
     private const uint SimDataType = 0x545AC67A;
     private const uint StblType = 0x220557DA;
@@ -26,13 +37,14 @@ public sealed class ResourceNamesTests
 
     private static readonly ResourceKey Tuning = new(TuningType, 0, 0x1001);
     private static readonly ResourceKey SimData = new(SimDataType, 0, 0x1001);
-    private static readonly ResourceKey ClipHeader = new(ResourceNameReader.ClipHeaderType, 0, 0x2002);
-    private static readonly ResourceKey ClipWithHeader = new(ResourceNameReader.ClipType, 0, 0x2002);
-    private static readonly ResourceKey ClipAlone = new(ResourceNameReader.ClipType, 0, 0x3003);
-    private static readonly ResourceKey AsmXml = new(ResourceNameReader.StateMachineType, 0, 0x4004);
-    private static readonly ResourceKey AsmBinary = new(ResourceNameReader.StateMachineType, 0, 0x5005);
+    private static readonly ResourceKey ClipHeader = new(ClipHeaderResource.TypeId, 0, 0x2002);
+    private static readonly ResourceKey ClipWithHeader = new(ClipResource.TypeId, 0, 0x2002);
+    private static readonly ResourceKey ClipAlone = new(ClipResource.TypeId, 0, 0x3003);
+    private static readonly ResourceKey AsmXml = new(TextResourceFactory.JazzTuningType, 0, 0x4004);
+    private static readonly ResourceKey AsmBinary = new(TextResourceFactory.JazzTuningType, 0, 0x5005);
     private static readonly ResourceKey Stbl = new(StblType, 0, 0x6006);
     private static readonly ResourceKey Damaged = new(TuningType, 0, 0x7007);
+    private static readonly ResourceKey Hidden = new(0x12345678, 0, 0x8008);   // XML in a type that holds no name
 
     private static DbpfPackage ModPackage()
     {
@@ -47,6 +59,7 @@ public sealed class ResourceNamesTests
         package.AddResource(AsmBinary, PackedXmlFixture.Encode("<ASM name=\"mod_sit\" dcc=\"sage\"><State name=\"entry\" /></ASM>"));
         package.AddResource(Stbl, new StblResource(Stbl, ReadOnlyMemory<byte>.Empty).Data);
         package.AddResource(Damaged, new byte[] { 0x3C, 0x49, 0x20, 0x6E, 0x3D, 0x22, 0xFF, 0x00, 0x01 });   // "<I n=\"" and garbage
+        package.AddResource(Hidden, "<I n=\"hidden\" />"u8.ToArray());
         return package;
     }
 
@@ -83,8 +96,26 @@ public sealed class ResourceNamesTests
 
     private static string NameOf(MainWindowViewModel vm, ResourceKey key) => vm.Resources.Single(r => r.Key == key).NameText;
 
+    private static ResourceItemViewModel Row(MainWindowViewModel vm, ResourceKey key) => vm.Resources.Single(r => r.Key == key);
+
+    private static async Task SelectAsync(MainWindowViewModel vm, ResourceKey key)
+    {
+        vm.SelectedResource = Row(vm, key);
+        await vm.PendingSelectionTask;
+        vm.SelectedResources.Clear();
+        vm.SelectedResources.Add(Row(vm, key));
+    }
+
+    private async Task<string> WritePackageFileAsync(DbpfPackage package)
+    {
+        Directory.CreateDirectory(_tempDir);
+        var path = Path.Combine(_tempDir, "names.package");
+        await using (package) await package.SaveAsAsync(path);
+        return path;
+    }
+
     [Fact]
-    public async Task PackageWithNoNameMap_NameColumnShowsTheNamesOfTuningClipsAndStateMachines()
+    public Task PackageWithNoNameMap_NameColumnShowsTheNamesOfTuningClipsAndStateMachines() => _ui.RunAsync(async () =>
     {
         var opsDialogs = new FakeResourceOpsDialogService();
         await using var vm = CreateViewModel(opsDialogs);
@@ -101,14 +132,26 @@ public sealed class ResourceNamesTests
         NameOf(vm, AsmBinary).Should().Be("mod_sit");
         NameOf(vm, Stbl).Should().BeEmpty();
         NameOf(vm, Damaged).Should().BeEmpty("a damaged resource gives no name");
+        NameOf(vm, Hidden).Should().BeEmpty("the type holds no name");
 
-        // Only the Name column uses the names: the name map name (export file names) stays empty.
+        // Only the Name column, the search and window titles use the names: the name map name stays empty.
         vm.Resources.Should().OnlyContain(r => r.InstanceName == null);
+        Row(vm, AsmXml).ShownName.Should().Be("mod_dance");
         opsDialogs.Messages.Should().BeEmpty("a damaged resource shows no dialog");
+    });
+
+    [Fact]
+    public async Task WithNoSynchronizationContext_NoNameIsRead()
+    {
+        // The read uses the package from the UI thread only. A caller with no context (no UI thread) reads nothing.
+        await using var vm = CreateViewModel();
+        await vm.AttachPackageAsync(ModPackage(), "");
+        await vm.ResourceNamesTask;
+        vm.Resources.Should().OnlyContain(r => r.NameText == string.Empty);
     }
 
     [Fact]
-    public async Task NameFromTheNameMap_WinsOverTheNameOfTheResource()
+    public Task NameFromTheNameMap_WinsOverTheNameOfTheResource() => _ui.RunAsync(async () =>
     {
         var package = ModPackage();
         var nameMapKey = new ResourceKey(NameMapType, 0, 0x9009);
@@ -122,16 +165,15 @@ public sealed class ResourceNamesTests
 
         NameOf(vm, Tuning).Should().Be("FromTheNameMap");
         NameOf(vm, SimData).Should().Be("FromTheNameMap");
-        vm.Resources.Single(r => r.Key == Tuning).ResourceName.Should().Be("mod:Buff_Happy");
+        Row(vm, Tuning).ResourceName.Should().Be("mod:Buff_Happy");
         NameOf(vm, AsmXml).Should().Be("mod_dance", "the name map does not name it");
-    }
+    });
 
     [Fact]
-    public async Task ListSortedByName_IsSortedAgainOnceWhenTheNamesArrive()
+    public Task ListSortedByName_IsSortedAgainOnceWhenTheNamesArrive() => _ui.RunAsync(async () =>
     {
         await using var vm = CreateViewModel();
         vm.SortByColumn(BrowserColumns.All.ToList().IndexOf(BrowserColumns.Name));
-        vm.SortOrder.Should().Be(BrowserSortOrder.Ascending);
 
         await vm.AttachPackageAsync(ModPackage(), "");
         await vm.ResourceNamesTask;
@@ -139,10 +181,11 @@ public sealed class ResourceNamesTests
         var names = vm.FilteredResources.Select(r => r.NameText).ToList();
         names.Should().BeInAscendingOrder(StringComparer.OrdinalIgnoreCase);
         names.Should().Contain("mod_sit");
-    }
+        vm.NameRebuildsForTesting.Should().Be(1);
+    });
 
     [Fact]
-    public async Task ListFilteredByName_ShowsTheRowsWhoseNamesArriveLater()
+    public Task ListFilteredByName_ShowsTheRowsWhoseNamesArriveLater() => _ui.RunAsync(async () =>
     {
         await using var vm = CreateViewModel();
         var field = vm.Filter[BrowserColumns.Name];
@@ -155,55 +198,239 @@ public sealed class ResourceNamesTests
         await vm.ResourceNamesTask;
 
         vm.FilteredResources.Select(r => r.Key).Should().BeEquivalentTo([AsmXml, AsmBinary, ClipHeader, ClipWithHeader, ClipAlone]);
-    }
+    });
 
     [Fact]
-    public async Task ClosingThePackage_StopsTheReadAndLeavesNoNames()
-    {
-        await using var vm = CreateViewModel();
-        await vm.AttachPackageAsync(ModPackage(), "");
-
-        await vm.ClosePackageCommand.ExecuteAsync(null);
-        await vm.ResourceNamesTask;
-
-        vm.Resources.Should().BeEmpty();
-        vm.HasOpenPackage.Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task AnotherPackage_GetsItsOwnNamesOnly()
+    public Task AnotherPackage_GetsItsOwnNamesOnly() => _ui.RunAsync(async () =>
     {
         await using var vm = CreateViewModel();
         await vm.AttachPackageAsync(ModPackage(), "");
 
         var second = DbpfPackage.CreateNew();
-        var other = new ResourceKey(TuningType, 0, 0x1001);   // the same instance as the tuning of the first package
-        second.AddResource(other, "<I n=\"second:Tuning\" />"u8.ToArray());
-        var otherSimData = new ResourceKey(SimDataType, 0, 0x1001);
-        second.AddResource(otherSimData, "DATA"u8.ToArray());
+        second.AddResource(new ResourceKey(TuningType, 0, 0x1001), "<I n=\"second:Tuning\" />"u8.ToArray());
+        second.AddResource(new ResourceKey(SimDataType, 0, 0x1001), "DATA"u8.ToArray());
         await vm.ClosePackageCommand.ExecuteAsync(null);
         await vm.AttachPackageAsync(second, "");
         await vm.ResourceNamesTask;
 
         vm.Resources.Select(r => r.NameText).Should().Equal("second:Tuning", "second:Tuning");
+    });
+
+    private static async Task<(MainWindowViewModel Vm, MockFileSystemService Files, FakeResourceOpsDialogService Ops)> OpenModPackageAsync()
+    {
+        var files = new MockFileSystemService();
+        var ops = new FakeResourceOpsDialogService();
+        var vm = CreateViewModel(ops, files);
+        await vm.AttachPackageAsync(ModPackage(), "");
+        await vm.ResourceNamesTask;
+        return (vm, files, ops);
+    }
+
+    private static async Task ReplaceAsync(MainWindowViewModel vm, MockFileSystemService files, FakeResourceOpsDialogService ops,
+        ResourceKey key, byte[] data)
+    {
+        await SelectAsync(vm, key);
+        files.SetupFile("/replacement.xml", data);
+        ops.ReplaceFiles.Enqueue("/replacement.xml");
+        await vm.ReplaceResourceCommand.ExecuteAsync(null);
+        await vm.ResourceNamesTask;
     }
 
     [Fact]
-    public async Task ReplacedResource_ItsNameIsReadAgain()
+    public Task ReplacedTuning_TheNewNameReachesEveryRowOfTheInstance() => _ui.RunAsync(async () =>
     {
-        var fileSystem = new MockFileSystemService();
-        var opsDialogs = new FakeResourceOpsDialogService();
-        await using var vm = CreateViewModel(opsDialogs, fileSystem);
-        await vm.AttachPackageAsync(ModPackage(), "");
-        await vm.ResourceNamesTask;
-        vm.SelectedResource = vm.Resources.Single(r => r.Key == AsmXml);
-        await vm.PendingSelectionTask;
+        // Review of #294, point 1 (a): the first name of an instance stayed for ever on the other rows.
+        var (vm, files, ops) = await OpenModPackageAsync();
+        await using var _ = vm;
 
-        fileSystem.SetupFile("/replacement.xml", "<ASM name=\"replaced_dance\" />"u8.ToArray());
-        opsDialogs.ReplaceFiles.Enqueue("/replacement.xml");
-        await vm.ReplaceResourceCommand.ExecuteAsync(null);
+        await ReplaceAsync(vm, files, ops, Tuning, "<I n=\"mod:Buff_Sad\" />"u8.ToArray());
+
+        NameOf(vm, Tuning).Should().Be("mod:Buff_Sad");
+        NameOf(vm, SimData).Should().Be("mod:Buff_Sad");
+    });
+
+    [Fact]
+    public Task TuningEditedInTheTextEditor_TheNewNameReachesEveryRowOfTheInstance() => _ui.RunAsync(async () =>
+    {
+        // Point 1 (a) by a commit of the text editor: the commit runs no Replace Resource.
+        var (vm, _, _) = await OpenModPackageAsync();
+        await using var _vm = vm;
+
+        await SelectAsync(vm, Tuning);
+        vm.CurrentEditorViewModel.Should().BeOfType<TextEditorViewModel>().Which.Text = "<I n=\"mod:Buff_Edited\" />";
+        vm.CommitCommand.Execute(null);
         await vm.ResourceNamesTask;
+
+        NameOf(vm, Tuning).Should().Be("mod:Buff_Edited");
+        NameOf(vm, SimData).Should().Be("mod:Buff_Edited");
+    });
+
+    [Fact]
+    public Task ReplacedTuning_WithNoName_ClearsTheNameOfEveryRowOfTheInstance() => _ui.RunAsync(async () =>
+    {
+        // Point 1 (b): a read that gives no name overwrites the old name.
+        var (vm, files, ops) = await OpenModPackageAsync();
+        await using var _ = vm;
+
+        await ReplaceAsync(vm, files, ops, Tuning, "<I s=\"1\" />"u8.ToArray());
+
+        NameOf(vm, Tuning).Should().BeEmpty();
+        NameOf(vm, SimData).Should().BeEmpty();
+    });
+
+    [Fact]
+    public Task DeletedTuning_NoLongerNamesTheOtherRowsOfTheInstance() => _ui.RunAsync(async () =>
+    {
+        // Point 1 (c).
+        var (vm, _, _) = await OpenModPackageAsync();
+        await using var _vm = vm;
+
+        await SelectAsync(vm, Tuning);
+        vm.ToggleDeletedCommand.Execute(null);
+
+        NameOf(vm, Tuning).Should().Be("mod:Buff_Happy", "the deleted row keeps the name of its own data");
+        NameOf(vm, SimData).Should().BeEmpty();
+
+        vm.ToggleDeletedCommand.Execute(null);
+        NameOf(vm, SimData).Should().Be("mod:Buff_Happy", "an undelete gives the name back");
+    });
+
+    [Fact]
+    public Task KeyChangedInResourceDetails_TheRowMovesToTheNameOfTheNewInstance() => _ui.RunAsync(async () =>
+    {
+        // Point 1 (d).
+        var (vm, _, ops) = await OpenModPackageAsync();
+        await using var _vm = vm;
+
+        // A tuning moved to another instance takes its name with it: the SimData row it leaves behind has none.
+        var movedTuning = new ResourceKey(TuningType, 0, 0xAAAA);
+        await SelectAsync(vm, Tuning);
+        ops.OnResourceDetails = details => { details.SetKey(movedTuning); return true; };
+        await vm.ResourceDetailsCommand.ExecuteAsync(null);
+        await vm.ResourceNamesTask;
+        NameOf(vm, movedTuning).Should().Be("mod:Buff_Happy");
+        NameOf(vm, SimData).Should().BeEmpty("the tuning of its instance moved away");
+
+        // A SimData row moved to the instance of a state machine takes its name.
+        var movedSimData = new ResourceKey(SimDataType, 0, AsmXml.Instance);
+        await SelectAsync(vm, SimData);
+        ops.OnResourceDetails = details => { details.SetKey(movedSimData); return true; };
+        await vm.ResourceDetailsCommand.ExecuteAsync(null);
+        await vm.ResourceNamesTask;
+        NameOf(vm, movedSimData).Should().Be("mod_dance");
+
+        // A row whose new type holds a name is read.
+        var asTuning = new ResourceKey(TuningType, 0, Hidden.Instance);
+        await SelectAsync(vm, Hidden);
+        ops.OnResourceDetails = details => { details.SetKey(asTuning); return true; };
+        await vm.ResourceDetailsCommand.ExecuteAsync(null);
+        await vm.ResourceNamesTask;
+        NameOf(vm, asTuning).Should().Be("hidden");
+    });
+
+    [Fact]
+    public Task ReplacedResource_ItsNameIsReadAgain() => _ui.RunAsync(async () =>
+    {
+        var (vm, files, ops) = await OpenModPackageAsync();
+        await using var _ = vm;
+
+        await ReplaceAsync(vm, files, ops, AsmXml, "<ASM name=\"replaced_dance\" />"u8.ToArray());
 
         NameOf(vm, AsmXml).Should().Be("replaced_dance");
-    }
+    });
+
+    [Fact]
+    public Task SaveDuringAHeldRead_TheResourceIsReadAgainAgainstTheNewEntries() => _ui.RunAsync(async () =>
+    {
+        // Point 4. The first tuning is deleted and the package saved while the read of the second is held: the save
+        // moves the second resource to the place of the first. A read with the old entry reads another place of the
+        // new file, so the read must be made again with the entry of the save.
+        var first = new ResourceKey(TuningType, 0, 0xA001);
+        var second = new ResourceKey(TuningType, 0, 0xA002);
+        var source = DbpfPackage.CreateNew();
+        // The first resource is small and the second large: the old place of the second lies inside the new file, so
+        // a read with the old entry gives other bytes, not an error.
+        source.AddResource(first, "<I n=\"first\" />"u8.ToArray());
+        source.AddResource(second, Encoding.UTF8.GetBytes($"<I n=\"second\">{new string('x', 4000)}</I>"));
+        var path = await WritePackageFileAsync(source);
+
+        await using var vm = CreateViewModel();
+        var held = false;
+        vm.NameDataReadHeldForTesting = async row =>
+        {
+            if (held || row.Key != second) return;
+            held = true;
+            await SelectAsync(vm, first);
+            vm.ToggleDeletedCommand.Execute(null);
+            vm.SelectedResource = null;
+            await vm.PendingSelectionTask;
+            await vm.SaveCommand.ExecuteAsync(null);
+        };
+        await vm.AttachPackageAsync(await DbpfPackage.OpenAsync(path, readWrite: true), path);
+        await vm.ResourceNamesTask;
+
+        held.Should().BeTrue();
+        vm.Resources.Select(r => r.Key).Should().Equal(second);
+        NameOf(vm, second).Should().Be("second");
+    });
+
+    [Fact]
+    public Task CloseDuringAHeldRead_WaitsForTheReadAndNamesNothing() => _ui.RunAsync(async () =>
+    {
+        // Point 4. The close waits for the held read before it disposes the package, and no row gets a name.
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var vm = CreateViewModel();
+        vm.NameDataReadHeldForTesting = async _ =>
+        {
+            started.TrySetResult();
+            await release.Task;
+        };
+        await vm.AttachPackageAsync(ModPackage(), "");
+        var rows = vm.Resources.ToList();
+        await started.Task;
+
+        var close = vm.ClosePackageCommand.ExecuteAsync(null);
+        await Task.Delay(200);
+        close.IsCompleted.Should().BeFalse("the close waits for the read that runs");
+
+        release.SetResult();
+        await close;
+        await vm.ResourceNamesTask;
+
+        vm.HasOpenPackage.Should().BeFalse();
+        rows.Should().OnlyContain(r => r.ResourceName == null);
+        vm.NameReadFailuresForTesting.Should().Be(0, "nothing read the disposed package");
+    });
+
+    [Fact]
+    public Task RequestDuringTheRebuildPhase_IsReadByTheSameRead_AndTheListIsBuiltOnce() => _ui.RunAsync(async () =>
+    {
+        // Point 2 (a): a request while the read waits to build the list again joins that read.
+        await using var vm = CreateViewModel();
+        vm.SortByColumn(BrowserColumns.All.ToList().IndexOf(BrowserColumns.Name));
+        var added = new ResourceKey(TuningType, 0, 0xB001);
+        var requested = false;
+        vm.BeforeNameRebuildForTesting = () =>
+        {
+            if (requested) return Task.CompletedTask;
+            requested = true;
+            vm.NameReadPhaseForTesting.Should().Be(MainWindowViewModel.NameReadPhase.WaitingToRebuild);
+            var entry = vm.CurrentPackageForTesting!.AddResource(added, "<I n=\"added\" />"u8.ToArray())!;
+            var row = new ResourceItemViewModel(entry);
+            vm.Resources.Add(row);
+            vm.RequestResourceNames([row]);
+            return Task.CompletedTask;
+        };
+        var loop = Task.CompletedTask;
+        await vm.AttachPackageAsync(ModPackage(), "");
+        loop = vm.ResourceNamesTask;
+        await loop;
+
+        requested.Should().BeTrue();
+        vm.ResourceNamesTask.Should().BeSameAs(loop, "no second read started");
+        NameOf(vm, added).Should().Be("added");
+        vm.NameRebuildsForTesting.Should().Be(1);
+        vm.FilteredResources.Select(r => r.NameText).Should().BeInAscendingOrder(StringComparer.OrdinalIgnoreCase);
+    });
 }

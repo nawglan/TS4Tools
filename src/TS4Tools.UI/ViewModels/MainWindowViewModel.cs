@@ -861,8 +861,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 2620-2626
     /// </remarks>
     private static string GetResourceDisplayName(ResourceItemViewModel item)
-        => !string.IsNullOrEmpty(item.InstanceName)
-            ? item.InstanceName
+        => !string.IsNullOrEmpty(item.ShownName)
+            ? item.ShownName
             : $"TGI {item.Key.ResourceType:X8}-{item.Key.ResourceGroup:X8}-{item.Key.Instance:X16}";
 
     /// <summary>
@@ -1618,6 +1618,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         // The entry holds the data of the wrapper now.
         EndChange();
         SetPackageDirty(true);
+
+        // The committed data can hold another name (issue #268).
+        UpdateRowName(_loadedResourceItem, reread: true);
         return CommitResult.Committed;
     }
 
@@ -4119,7 +4122,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             if (content == null) return;
 
             var window = new Views.Dialogs.FloatingPreviewWindow();
-            window.SetContent(content, SelectedResource.InstanceName ?? SelectedResource.DisplayKey, unowned);
+            window.SetContent(content, SelectedResource.ShownName ?? SelectedResource.DisplayKey, unowned);
 
             // Get the main window to set as owner
             var mainWindow = GetTopLevel();

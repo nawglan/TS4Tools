@@ -195,14 +195,16 @@ public partial class SearchWindow : Window, IDisposable
 
     private static bool MatchResourceName(ResourceItemViewModel resource, string searchText, System.Text.RegularExpressions.Regex? regex)
     {
-        if (string.IsNullOrEmpty(resource.InstanceName)) return false;
+        // The name that the Name column shows: the name map name, else the name read from the resource (issue #268).
+        var name = resource.ShownName;
+        if (string.IsNullOrEmpty(name)) return false;
 
         if (regex != null)
         {
-            return regex.IsMatch(resource.InstanceName);
+            return regex.IsMatch(name);
         }
 
-        return resource.InstanceName.Contains(searchText, StringComparison.OrdinalIgnoreCase);
+        return name.Contains(searchText, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>

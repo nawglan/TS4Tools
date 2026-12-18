@@ -124,12 +124,20 @@ public sealed partial class ResourceItemViewModel : ViewModelBase
         get => _resourceName;
         set
         {
-            if (SetProperty(ref _resourceName, value))
+            // The Name column shows it only when the name map has no name.
+            if (SetProperty(ref _resourceName, value) && InstanceName is null)
             {
                 OnPropertyChanged(nameof(NameText));
             }
         }
     }
+
+    /// <summary>
+    /// The name that the Name column shows (the name map name, else <see cref="ResourceName"/>), or null. For display
+    /// only: the search by name and window titles. Export file names, copy and the name map merge write data, and use
+    /// <see cref="InstanceName"/> alone.
+    /// </summary>
+    public string? ShownName => InstanceName ?? ResourceName;
 
     /// <summary>
     /// Whether this resource has a known instance name.

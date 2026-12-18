@@ -398,8 +398,8 @@ public partial class MainWindowViewModel
             {
                 item.Refresh();
 
-                // The data can be new: read its name again (issue #268).
-                RequestResourceNames([item]);
+                // The data can be new, and the entry can be marked deleted now: read its name again (issue #268).
+                UpdateRowName(item, reread: true);
             }
         }
         OnSelectionStateChanged();
@@ -487,6 +487,7 @@ public partial class MainWindowViewModel
             SelectedResources.Remove(item);
             Resources.Remove(item);
             FilteredResources.Remove(item);
+            ForgetRowName(item);
         }
 
         if (shownResourceRemoved)
@@ -1290,6 +1291,9 @@ public partial class MainWindowViewModel
             entry.IsDeleted = target;
             item.Refresh();
 
+            // A deleted row no longer gives the name of its instance to the other rows (issue #268).
+            UpdateRowName(item, reread: false);
+
             // Edits of the loaded resource that were made while it was superseded become a change (issue #254 point 3).
             if (markChanged) EndSuperseded(entry);
         }
@@ -1370,6 +1374,9 @@ public partial class MainWindowViewModel
             var row = Resources.FirstOrDefault(r => IsRowOf(r, item, current)) ?? item;
             row.InstanceName = _hashNameService.TryGetName(key.Instance);
             row.Refresh();
+
+            // A new key moves the row to another instance, and a new type can hold a name: read it again (issue #268).
+            UpdateRowName(row, reread: true);
 
             // Marked changed with the change, before the merge: the merge can show a dialog (a name map that cannot
             // be read), and the window is not blocked then. A command that runs meanwhile (an Open whose file picker

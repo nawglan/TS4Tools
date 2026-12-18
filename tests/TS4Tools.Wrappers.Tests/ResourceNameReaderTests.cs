@@ -44,7 +44,7 @@ public class ResourceNameReaderTests
     [InlineData(0x02D5DF13u, ResourceNameSource.StateMachine)]
     [InlineData(StblType, ResourceNameSource.None)]
     [InlineData(0x545AC67Au, ResourceNameSource.None)]   // SimData: takes the name of its tuning by instance
-    [InlineData(ResourceNameReader.CombinedTuningType, ResourceNameSource.None)]
+    [InlineData(CombinedTuningResource.TypeId, ResourceNameSource.None)]
     public void SourceOf_GivesTheKindOfName(uint type, ResourceNameSource expected) =>
         ResourceNameReader.SourceOf(type).Should().Be(expected);
 
@@ -111,19 +111,19 @@ public class ResourceNameReaderTests
     [InlineData(14u)]
     [InlineData(18u)]
     public void ReadName_Clip_GivesTheClipName(uint version) =>
-        ResourceNameReader.ReadName(ResourceNameReader.ClipType, ClipPrefix(version, "a_walk_test_x"))
+        ResourceNameReader.ReadName(ClipResource.TypeId, ClipPrefix(version, "a_walk_test_x"))
             .Should().Be("a_walk_test_x");
 
     [Fact]
     public void ReadName_ClipHeader_GivesTheClipName() =>
-        ResourceNameReader.ReadName(ResourceNameReader.ClipHeaderType, ClipPrefix(14, "c_idle_x")).Should().Be("c_idle_x");
+        ResourceNameReader.ReadName(ClipHeaderResource.TypeId, ClipPrefix(14, "c_idle_x")).Should().Be("c_idle_x");
 
     [Theory]
     [InlineData(-1)]
     [InlineData(int.MaxValue)]
     [InlineData(1000)]         // longer than the data
     public void ReadName_Clip_WithABadNameLength_GivesNull(int length) =>
-        ResourceNameReader.ReadName(ResourceNameReader.ClipType, ClipPrefix(14, "abc", length)).Should().BeNull();
+        ResourceNameReader.ReadName(ClipResource.TypeId, ClipPrefix(14, "abc", length)).Should().BeNull();
 
     [Fact]
     public void ReadName_Clip_Truncated_GivesNull()
@@ -131,24 +131,56 @@ public class ResourceNameReaderTests
         var data = ClipPrefix(14, "a_clip");
         for (int length = 0; length < 44; length++)
         {
-            ResourceNameReader.ReadName(ResourceNameReader.ClipType, data.AsMemory(0, length)).Should().BeNull($"length {length}");
+            ResourceNameReader.ReadName(ClipResource.TypeId, data.AsMemory(0, length)).Should().BeNull($"length {length}");
         }
+    }
+
+    [Theory]
+    [InlineData(15u)]       // no verified layout
+    [InlineData(19u)]       // newer than the newest verified version
+    [InlineData(0xFFFFu)]
+    public void ReadName_Clip_OfAVersionWithNoKnownLayout_GivesNull(uint version)
+    {
+        // The data holds a printable name where the known layout has it. A guess would give it to every row of the
+        // instance; the reader gives no name.
+        ResourceNameReader.ReadName(ClipResource.TypeId, ClipPrefix(version, "a_guessed_name_x")).Should().BeNull();
+        ResourceNameReader.ReadName(ClipHeaderResource.TypeId, ClipPrefix(version, "a_guessed_name_x")).Should().BeNull();
+        ClipResource.TryReadClipName(ClipPrefix(version, "a_guessed_name_x"), out _).Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(7u)]
+    [InlineData(14u)]
+    [InlineData(16u)]
+    [InlineData(18u)]
+    public void TryReadClipName_KnownVersion_GivesTheName(uint version)
+    {
+        ClipResource.TryReadClipName(ClipPrefix(version, "a_walk_x"), out var name).Should().BeTrue();
+        name.Should().Be("a_walk_x");
+    }
+
+    [Fact]
+    public void ReadName_Tuning_WithARootTagLongerThanTheLimit_GivesNull()
+    {
+        var xml = "<I " + string.Concat(Enumerable.Range(0, 120_000).Select(i => $"a{i}=\"x\" ")) + "n=\"Late\" />";
+        Encoding.UTF8.GetByteCount(xml).Should().BeGreaterThan((int)ResourceNameReader.MaxXmlCharacters);
+        ResourceNameReader.ReadName(TuningType, Encoding.UTF8.GetBytes(xml)).Should().BeNull();
     }
 
     [Fact]
     public void ReadName_Clip_WithAnEmptyNameAndNoCodecData_GivesNull() =>
         // The name is then in the codec data; this data has none, so the full parse fails and gives no name.
-        ResourceNameReader.ReadName(ResourceNameReader.ClipType, ClipPrefix(14, "")).Should().BeNull();
+        ResourceNameReader.ReadName(ClipResource.TypeId, ClipPrefix(14, "")).Should().BeNull();
 
     [Fact]
     public void ReadName_StateMachine_Xml_GivesTheNameOfTheAsmRoot() =>
-        ResourceNameReader.ReadName(ResourceNameReader.StateMachineType,
+        ResourceNameReader.ReadName(TextResourceFactory.JazzTuningType,
             "<?xml version=\"1.0\"?>\r\n<ASM name=\"sim_dance\" dcc=\"sage\"><Actor name=\"x\" type=\"Sim\" /></ASM>"u8.ToArray())
             .Should().Be("sim_dance");
 
     [Fact]
     public void ReadName_StateMachine_Binary_GivesTheNameOfTheAsmRoot() =>
-        ResourceNameReader.ReadName(ResourceNameReader.StateMachineType,
+        ResourceNameReader.ReadName(TextResourceFactory.JazzTuningType,
             PackedXmlFixture.Encode("<ASM name=\"object_sit\" dcc=\"sage\"><State name=\"entry\" /></ASM>"))
             .Should().Be("object_sit");
 
@@ -157,8 +189,8 @@ public class ResourceNameReaderTests
     [InlineData("<ASM dcc=\"sage\" />")]
     public void ReadName_StateMachine_WithNoAsmName_GivesNull(string xml)
     {
-        ResourceNameReader.ReadName(ResourceNameReader.StateMachineType, Encoding.UTF8.GetBytes(xml)).Should().BeNull();
-        ResourceNameReader.ReadName(ResourceNameReader.StateMachineType, PackedXmlFixture.Encode(xml)).Should().BeNull();
+        ResourceNameReader.ReadName(TextResourceFactory.JazzTuningType, Encoding.UTF8.GetBytes(xml)).Should().BeNull();
+        ResourceNameReader.ReadName(TextResourceFactory.JazzTuningType, PackedXmlFixture.Encode(xml)).Should().BeNull();
     }
 
     [Fact]
@@ -167,7 +199,7 @@ public class ResourceNameReaderTests
         var data = PackedXmlFixture.Encode("<ASM name=\"object_sit\"><State name=\"entry\" /></ASM>");
         for (int length = 4; length < data.Length; length += 7)
         {
-            ResourceNameReader.ReadName(ResourceNameReader.StateMachineType, data.AsMemory(0, length)).Should().BeNull($"length {length}");
+            ResourceNameReader.ReadName(TextResourceFactory.JazzTuningType, data.AsMemory(0, length)).Should().BeNull($"length {length}");
         }
     }
 

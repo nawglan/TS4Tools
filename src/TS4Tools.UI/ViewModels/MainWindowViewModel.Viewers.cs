@@ -183,7 +183,7 @@ public partial class MainWindowViewModel
         var vm = ResourceViewerFactory.CreateValueViewer(_currentResourceWrapper,
             ResourceViewerOptions.From(ShellSettings, forceHex: false));
         var window = new Views.Dialogs.FloatingPreviewWindow();
-        window.SetContent(new ValueViewerView { DataContext = vm }, SelectedResource.InstanceName ?? SelectedResource.DisplayKey);
+        window.SetContent(new ValueViewerView { DataContext = vm }, SelectedResource.ShownName ?? SelectedResource.DisplayKey);
         ShowOwned(window);
     }
 
@@ -194,7 +194,7 @@ public partial class MainWindowViewModel
     {
         if (_currentResourceWrapper is not RcolResource rcol || SelectedResource == null) return;
         var vm = new ModelViewerViewModel();
-        vm.Load(rcol, SelectedResource.InstanceName ?? SelectedResource.DisplayKey);
+        vm.Load(rcol, SelectedResource.ShownName ?? SelectedResource.DisplayKey);
         ShowOwned(new ModelViewerWindow(vm));
         StatusMessage = vm.Statistics;
     }
