@@ -17,8 +17,12 @@ Application (`TS4Tools.UI`), the property grid:
 - A text box shows the value in the form of the grid after a write that the row takes. 0.6.0 kept the typed text
   when the value did not change, for example `1` in a uint cell that shows `0x00000001`.
 - A text that does not parse as the type of the row sets `PropertyItem.WriteError`, and the status line of the grid
-  says "Not changed: <row>: "<text>" is not a value of type <type>." The text is cut after 60 characters. 0.6.0
-  said nothing. A text that is the text that the row shows now is no edit and sets no error.
+  says "Not changed: <row>: "<text>" is not a value of type <type>." The text is on one line, the profile folder is
+  hidden, and the text is cut after 60 characters. 0.6.0 said nothing.
+- A right click in a text cell opens its Cut, Copy and Paste menu. The menu takes the focus, so the binding writes
+  the text that the user typed so far, as in 0.6.0. If that text does not parse (for example `0x`), the status line
+  now shows the message above while the menu is open. The cell keeps the typed text, and the paste lands in it. The
+  cell shows the value of the row again when it loses the focus after the menu closed.
 
 ## 0.6.0
 

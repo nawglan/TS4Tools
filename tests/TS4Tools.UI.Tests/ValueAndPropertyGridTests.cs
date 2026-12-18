@@ -717,35 +717,6 @@ public sealed class ValueAndPropertyGridTests
         }
     }
 
-    /// <summary>
-    /// A click into a text cell and out of it writes the shown text back. That is no edit, also when the shown text
-    /// does not parse (the text of a getter that throws), so it raises nothing.
-    /// </summary>
-    [Fact]
-    public void Grid_TheShownTextThatDoesNotParse_WrittenBack_RaisesNothing()
-    {
-        using var grid = new PropertyGridViewModel();
-        grid.LoadResource(new ThrowingGetterHolder());
-        var normal = grid.StatusMessage;
-        var row = grid.Properties.Single(p => p.Name == nameof(ThrowingGetterHolder.Broken));
-        row.Value.Should().StartWith("(error: ");
-        var raised = new List<string?>();
-        void OnChanged(object? sender, PropertyChangedEventArgs e) => raised.Add(e.PropertyName);
-        row.PropertyChanged += OnChanged;
-        try
-        {
-            row.Value = row.Value;
-
-            raised.Should().BeEmpty();
-            row.WriteError.Should().BeNull();
-            grid.StatusMessage.Should().Be(normal);
-        }
-        finally
-        {
-            row.PropertyChanged -= OnChanged;
-        }
-    }
-
     /// <summary>The message quotes a long or multi-line text on one line and cut, and names the type of a nullable row.</summary>
     [Fact]
     public void Grid_ATextThatDoesNotParse_IsQuotedOnOneLineAndCut()
@@ -756,6 +727,13 @@ public sealed class ValueAndPropertyGridTests
 
         row.Value = "a\r\nb\tc";
         row.WriteError.Should().Be("Number: \"a  b c\" is not a value of type uint.");
+
+        row.Value = "a\u2028b\u2029c";
+        row.WriteError.Should().Be("Number: \"a b c\" is not a value of type uint.", "a line separator breaks the status line");
+
+        row.Value = "a\u202Eb\u2066c";
+        row.WriteError.Should().Be("Number: \"a b c\" is not a value of type uint.",
+            "a direction control would reorder the rest of the message");
 
         row.Value = new string('x', 100);
         row.WriteError.Should().Be($"Number: \"{new string('x', PropertyItem.MaxQuotedTextLength)}...\" is not a value of type uint.");
@@ -782,6 +760,18 @@ public sealed class ValueAndPropertyGridTests
 
             row.WriteError.Should().NotContain(profile);
             row.WriteError.Should().Contain(redactor.Redact(pasted));
+
+            // A long pasted text is cut, and a folder near its start is still hidden as a whole.
+            var longText = "x " + Path.Combine(profile, "Documents") + new string('y', 5000);
+            using (ErrorText.UseRedactor(redactor))
+            {
+                row.Value = longText;
+            }
+
+            var expected = redactor.Redact("x " + Path.Combine(profile, "Documents") + new string('y', 100));
+            row.WriteError.Should().Be(
+                $"Number: \"{expected[..PropertyItem.MaxQuotedTextLength]}...\" is not a value of type uint.");
+            row.WriteError.Should().NotContain(Path.GetFileName(profile));
         }
         finally
         {
@@ -831,17 +821,6 @@ public sealed class ValueAndPropertyGridTests
         source.Text = "<b/>";
 
         grid.StatusMessage.Should().Be(normal);
-    }
-
-    private sealed class ThrowingGetterHolder
-    {
-        public int Written { get; private set; }
-
-        public int Broken
-        {
-            get => throw new InvalidOperationException("The value cannot be read.");
-            set => Written = value;
-        }
     }
 
     private sealed class NullableHolder

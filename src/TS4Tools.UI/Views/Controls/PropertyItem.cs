@@ -1133,9 +1133,6 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
             TrySetRawValue(converted);
             return;
         }
-        // A click into a cell and out of it writes the shown text back (the text box commits on LostFocus). That is
-        // no edit, also when the shown text does not parse, for example "(error: ...)" of a getter that throws.
-        if (value == GetValueString()) return;
         // A text that does not parse is a refused write too: the grid says why, and the cell shows the value of the
         // property again (RefusedWriteReset, issue #282). Before, the grid said nothing and the cell kept the text.
         // ValueType is the underlying type of a nullable type, so the message says "uint", not "Nullable<uint>".
@@ -1146,21 +1143,41 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
     internal const int MaxQuotedTextLength = 60;
 
     /// <summary>
-    /// The typed text as a message quotes it: on one line (a line break or another control character becomes a
-    /// space), cut after <see cref="MaxQuotedTextLength"/> characters with "...", and with the profile folder hidden
-    /// (a pasted path can hold it).
+    /// How much text past <see cref="MaxQuotedTextLength"/> the redactor sees: more than the length of any folder that
+    /// it hides, so that a folder that starts in the quoted part is hidden as a whole.
     /// </summary>
+    internal const int QuotedTextRedactMargin = 1024;
+
+    /// <summary>
+    /// The typed text as a message quotes it: on one line, with the profile folder hidden (a pasted path can hold it),
+    /// and cut after <see cref="MaxQuotedTextLength"/> characters with "...".
+    /// </summary>
+    /// <remarks>
+    /// A control character, a line or paragraph separator (U+2028, U+2029) and a format character (for example the
+    /// direction controls U+202A-U+202E and U+2066-U+2069) become a space: they break the status line or reorder the
+    /// rest of the message. Only the first <see cref="MaxQuotedTextLength"/> plus
+    /// <see cref="QuotedTextRedactMargin"/> characters are read, so a long pasted text costs no more than a short one.
+    /// The folder is hidden before the cut to <see cref="MaxQuotedTextLength"/>, so that the cut cannot leave a part of
+    /// it that no rule matches.
+    /// </remarks>
     private static string ShortText(string text)
     {
-        var builder = new StringBuilder(text.Length);
-        foreach (var c in text)
-            builder.Append(char.IsControl(c) ? ' ' : c);
-        // Hidden before the cut, so that a cut cannot leave a part of the profile folder that no rule matches.
+        var head = text.Length > MaxQuotedTextLength + QuotedTextRedactMargin
+            ? text[..(MaxQuotedTextLength + QuotedTextRedactMargin)]
+            : text;
+        var builder = new StringBuilder(head.Length);
+        foreach (var c in head)
+            builder.Append(BreaksTheLine(c) ? ' ' : c);
         var line = ErrorText.Redact(builder.ToString());
-        if (line.Length <= MaxQuotedTextLength) return line;
-        var length = char.IsHighSurrogate(line[MaxQuotedTextLength - 1]) ? MaxQuotedTextLength - 1 : MaxQuotedTextLength;
+        if (line.Length <= MaxQuotedTextLength && head.Length == text.Length) return line;
+        var length = Math.Min(line.Length, MaxQuotedTextLength);
+        if (length == MaxQuotedTextLength && char.IsHighSurrogate(line[length - 1])) length--;
         return line[..length] + "...";
     }
+
+    /// <summary>Whether <paramref name="c"/> must not appear in a one-line message (see <see cref="ShortText"/>).</summary>
+    private static bool BreaksTheLine(char c) => char.GetUnicodeCategory(c) is UnicodeCategory.Control
+        or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator or UnicodeCategory.Format;
 
     /// <summary>
     /// Parses grid text into a value of <paramref name="type"/>: hex (<c>0x</c>) or decimal integers, enum names,

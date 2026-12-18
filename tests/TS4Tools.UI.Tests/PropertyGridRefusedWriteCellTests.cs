@@ -1,5 +1,8 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Data;
+using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using AwesomeAssertions;
@@ -207,12 +210,9 @@ public sealed class PropertyGridRefusedWriteCellTests
         }
     });
 
-    /// <summary>
-    /// A cell whose row changes listens to the new row only. A reset that was posted for the old row does nothing: the
-    /// cell shows the value of the new row.
-    /// </summary>
+    /// <summary>A cell whose row changes listens to the new row only, and shows the value of the new row.</summary>
     [Fact]
-    public Task Cell_WhoseRowChanges_ListensToTheNewRow_AndIgnoresAResetOfTheOldRow() =>
+    public Task Cell_WhoseRowChanges_ListensToTheNewRow_AndShowsItsValue() =>
         HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(() =>
     {
         var target = new RefusingCells();
@@ -302,6 +302,54 @@ public sealed class PropertyGridRefusedWriteCellTests
             target.Free.Should().Be(1u);
             text.Text.Should().Be("0x00000001");
             grid.StatusMessage.Should().NotStartWith("Not changed");
+        }
+        finally
+        {
+            window.Close();
+            grid.Dispose();
+        }
+    });
+
+    /// <summary>
+    /// The context menu of a text box (Cut, Copy, Paste) takes the focus, so the box loses it and its binding writes
+    /// the half-typed text. The box keeps that text while the menu is open, so that a paste lands in it. The next real
+    /// loss of the focus resets the box.
+    /// </summary>
+    [Fact]
+    public Task TextBox_WithItsContextMenuOpen_KeepsTheTypedText_AndIsResetAtTheNextLossOfFocus() =>
+        HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(() =>
+    {
+        var target = new RefusingCells();
+        var (window, view, grid) = Show(target);
+        try
+        {
+            var text = Cell<TextBox>(view, nameof(RefusingCells.Free));
+            var other = Cell<TextBox>(view, nameof(RefusingCells.Number));
+            var menu = text.ContextFlyout;
+            menu.Should().NotBeNull("the theme gives a text box its Cut, Copy and Paste menu");
+
+            text.Focus();
+            text.Text = "0x";
+            window.CaptureRenderedFrame()?.Dispose();
+            var point = text.TranslatePoint(new Point(text.Bounds.Width / 2, text.Bounds.Height / 2), window)!.Value;
+            window.MouseDown(point, MouseButton.Right);
+            window.MouseUp(point, MouseButton.Right);
+            Dispatcher.UIThread.RunJobs();
+
+            menu!.IsOpen.Should().BeTrue("a right click opens the menu of the text box");
+            text.IsKeyboardFocusWithin.Should().BeFalse("the menu has the focus, as in the application");
+            text.Text.Should().Be("0x", "the user still edits the text");
+            grid.StatusMessage.Should().Be("Not changed: Free: \"0x\" is not a value of type uint.",
+                "the binding writes the text when the menu takes the focus; this class cannot stop that write");
+
+            menu.Hide();
+            text.Focus();
+            text.Text = "0x1F";
+            other.Focus();
+            Dispatcher.UIThread.RunJobs();
+
+            target.Free.Should().Be(0x1Fu);
+            text.Text.Should().Be("0x0000001F", "the next real loss of the focus resets the box");
         }
         finally
         {

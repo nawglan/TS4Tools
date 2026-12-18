@@ -12,9 +12,11 @@ using Avalonia.VisualTree;
 namespace TS4Tools.UI.Views.Controls;
 
 /// <summary>
-/// Makes a cell control of the property grid show the value of its row again after the row refused a write
-/// (issue #282). Set <c>IsEnabled="True"</c> on a <see cref="CheckBox"/>, <see cref="TextBox"/> or
-/// <see cref="ComboBox"/> whose value property is bound two-way to a <see cref="PropertyItem"/>.
+/// Makes a cell control of the property grid show the value of its row again (issue #282). It does that at two times:
+/// after the row refused a write (each control), and each time a <see cref="TextBox"/> loses the focus, so that a text
+/// that the row took shows in the form of the grid (<c>1</c> becomes <c>0x00000001</c>). Set <c>IsEnabled="True"</c>
+/// on a <see cref="CheckBox"/>, <see cref="TextBox"/> or <see cref="ComboBox"/> whose value property is bound two-way
+/// to a <see cref="PropertyItem"/>.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -38,6 +40,9 @@ namespace TS4Tools.UI.Views.Controls;
 /// the box would keep <c>1</c>. A text box that has the keyboard focus is never reset: it can hold text that the user
 /// typed and did not commit yet, and an error that climbs from a row below, a refused list command or a late
 /// asynchronous write must not replace it. Its own refused write comes after LostFocus, so that one still resets it.
+/// An open context menu of the text box (Cut, Copy, Paste) counts as the focus: it takes the focus while the user
+/// still edits, the binding writes the text at that moment, and a reset would replace the text that the paste goes
+/// into. The next loss of the focus after the menu closed resets the box.
 /// </para>
 /// <para>
 /// The handler is on the row only while the control is in the visual tree (<see cref="RowChangeSubscription"/>).
@@ -50,7 +55,11 @@ namespace TS4Tools.UI.Views.Controls;
 /// </remarks>
 public sealed class RefusedWriteReset
 {
-    /// <summary>Whether the control is reset after a refused write of its row.</summary>
+    /// <summary>
+    /// Whether the control shows the value of its row again after the row refused a write, and, for a
+    /// <see cref="TextBox"/>, also each time it loses the focus. Without it, a cell keeps a refused value, and a text
+    /// box keeps a text that the row took in another form.
+    /// </summary>
     public static readonly AttachedProperty<bool> IsEnabledProperty =
         AvaloniaProperty.RegisterAttached<RefusedWriteReset, Control, bool>("IsEnabled");
 
@@ -140,10 +149,15 @@ public sealed class RefusedWriteReset
 
     private void Reset(PropertyItem row)
     {
-        // The cell may show another row by now, or none: then its binding is right already.
+        // The cell may show another row by now, or none, or be out of the tree: then the reset is of no use, because a
+        // change of the data context already gave the control the value of its new row. A reset then reads the value
+        // that the control already shows, so no test can see this guard. It only saves the work.
         if (!ReferenceEquals(_subscription.SubscribedRow, row)) return;
-        // Text that the user typed and did not commit yet stays.
-        if (_control is TextBox && _control.IsKeyboardFocusWithin) return;
+        // Text that the user typed and did not commit yet stays. The context menu of a text box (Cut, Copy, Paste)
+        // takes the focus while the user still edits, so an open menu counts as the focus: the test that
+        // TextBox.OnLostFocus makes. The next real loss of the focus, after the menu closed, resets the box.
+        if (_control is TextBox box && (box.IsKeyboardFocusWithin || box.ContextFlyout?.IsOpen == true
+            || box.ContextMenu?.IsOpen == true)) return;
         BindingOperations.GetBindingExpressionBase(_control, _valueProperty)?.UpdateTarget();
     }
 }
