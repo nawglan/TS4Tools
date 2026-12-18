@@ -47,8 +47,13 @@ internal static class Program
         using var onTerminate = startsAProcess ? StopRequests.Register(PosixSignal.SIGTERM, Stop) : null;
         using var onHangUp = startsAProcess ? StopRequests.Register(PosixSignal.SIGHUP, Stop) : null;
 
+        // A closed standard output (">&-") or one open for reading only ("1</dev/null") gets no write: handle 1 can
+        // then be a handle of the runtime (StandardOutputWriter.HandleProblem). The output of the run is dropped, and
+        // the end of the run reports the problem once.
+        string? stdoutProblem = OperatingSystem.IsWindows() ? null : StandardOutputWriter.HandleProblem();
+        var unwritable = stdoutProblem is null ? null : new UnwritableOutput();
         // Buffered stdout: list/scan can print hundreds of thousands of lines.
-        var stdout = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false), 1 << 16) { AutoFlush = false };
+        var stdout = new StreamWriter(unwritable ?? Console.OpenStandardOutput(), new UTF8Encoding(false), 1 << 16) { AutoFlush = false };
         // One redactor for all error text of this run (GitHub issue 176). Every line on stderr goes through it (GitHub
         // issue 191); CliApp.RunAsync uses this writer as it is. The writer owns the stream writer and disposes it.
         var redactor = PathRedactor.Default;
@@ -56,7 +61,7 @@ internal static class Program
             new StreamWriter(Console.OpenStandardError(), new UTF8Encoding(false)) { AutoFlush = true }, redactor, ownsInner: true);
         // A redactor that lost part of its work shows the account name in some paths. Say so once (issue 218).
         CliApp.WriteRedactorFallbackWarning(stderr, PathRedactor.DefaultFallback);
-        IOException? stdoutError = null;
+        Exception? stdoutError = null;
         int exitCode;
         try
         {
@@ -73,15 +78,18 @@ internal static class Program
             {
                 await stdout.FlushAsync(CancellationToken.None).ConfigureAwait(false);
             }
-            catch (IOException ex)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
+                // UnauthorizedAccessException is how .NET reports EBADF; uncaught, it aborted the process.
                 stdoutError = ex;
             }
         }
 
-        if (stdoutError != null)
+        string? outputProblem = unwritable is { Written: true } ? stdoutProblem
+            : stdoutError is not null ? redactor.RedactMessage(stdoutError) : null;
+        if (outputProblem is not null)
         {
-            try { await stderr.WriteLineAsync("error: writing output: " + redactor.RedactMessage(stdoutError)).ConfigureAwait(false); }
+            try { await stderr.WriteLineAsync("error: writing output: " + outputProblem).ConfigureAwait(false); }
             catch (IOException) { /* nowhere left to report it */ }
             exitCode = ExitCodes.Failure;
         }
@@ -90,7 +98,7 @@ internal static class Program
         {
             await stdout.DisposeAsync().ConfigureAwait(false);
         }
-        catch (IOException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // Already reported (or nothing left to flush).
         }
@@ -103,6 +111,27 @@ internal static class Program
         }
         return exitCode;
     }
+}
+
+/// <summary>
+/// The standard output when handle 1 cannot take it: it drops every byte and remembers that the run wrote some.
+/// </summary>
+internal sealed class UnwritableOutput : Stream
+{
+    /// <summary>True when the run wrote at least one byte.</summary>
+    public bool Written { get; private set; }
+
+    public override bool CanRead => false;
+    public override bool CanSeek => false;
+    public override bool CanWrite => true;
+    public override long Length => throw new NotSupportedException();
+    public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+    public override void Flush() { }
+    public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+    public override void SetLength(long value) => throw new NotSupportedException();
+    public override void Write(byte[] buffer, int offset, int count) => Written |= count > 0;
+    public override void Write(ReadOnlySpan<byte> buffer) => Written |= !buffer.IsEmpty;
 }
 
 /// <summary>The rule for a request to stop the run (Ctrl+C, Ctrl+\, SIGTERM, SIGHUP).</summary>

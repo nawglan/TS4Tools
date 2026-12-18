@@ -1220,7 +1220,8 @@ Blender keeps), so a file from `Write` can always be read back. The message name
   data only, and `>`, `>>`, a pipe, a socket and a terminal work, also when the program that starts the tool makes
   its end non-blocking (Node.js does). A reader that closes the pipe before the end (`| head -c 4`) makes the
   command fail with an `error:` line and exit 1, as in 0.5.0. A closed standard output (`>&-`) gives
-  `error: the standard output is closed`. With `2>&1` into one file, the lines of stderr (a `warning:` line and the
+  `error: the standard output is closed`, and one that is open for reading only (`1</dev/null`) gives
+  `error: the standard output is not open for writing`, with exit 1. With `2>&1` into one file, the lines of stderr (a `warning:` line and the
   "Extracted" line) follow the data. Do not give `/dev/stderr`: the `warning:` lines go there too and mix with the
   data. An existing `<file>` is overwritten. A SimData resource follows the rule of `unpack`: S4S XML when that XML gives back the same bytes, else binary with a `note:` line.
 - `ts4tools replace <package> <key> <file> [--output <package>]` swaps one resource's bytes for the file. A SimData file that holds XML text is converted to binary, and a `note:` line says so. Without `--output` it edits `<package>` in place. Always pass `--output` for anything that is not your own scratch copy.

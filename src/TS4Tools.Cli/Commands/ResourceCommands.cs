@@ -77,6 +77,8 @@ internal static class ResourceCommands
             // The data goes to the standard output stream of the process, not to a new open of the path: a new open
             // of a redirected file starts at offset 0 and truncates it, so ">>" lost the earlier content and "2>&1"
             // let the lines of stderr overwrite the data. Nothing else of this command writes to Out.
+            if (context.StandardOutput is null && !OperatingSystem.IsWindows() && StandardOutputWriter.HandleProblem() is { } problem)
+                throw new CliException(problem);
             await context.Out.FlushAsync(context.CancellationToken).ConfigureAwait(false);
             if (context.StandardOutput is { } given)
             {
@@ -118,22 +120,14 @@ internal static class ResourceCommands
     /// True when handle 1 can seek (a file, <c>/dev/full</c>, <c>/dev/null</c>). Those go through the console stream: a
     /// file stream writes at its own position (pwrite) and does not move the offset that stdout shares with stderr
     /// under <c>2&gt;&amp;1</c>, so the lines of stderr would overwrite the data. A pipe, a FIFO, a socket or a terminal
-    /// cannot seek; the console stream of .NET ignores EPIPE there, so StandardOutputWriter writes to them.
+    /// cannot seek; the console stream of .NET ignores EPIPE there, so StandardOutputWriter writes to them. The caller
+    /// checked with StandardOutputWriter.HandleProblem that handle 1 is open for writing.
     /// </summary>
-    /// <exception cref="CliException">Handle 1 is closed (<c>&gt;&amp;-</c>).</exception>
     [UnsupportedOSPlatform("windows")]
     private static bool StandardOutputCanSeek()
     {
-        try
-        {
-            using var probe = new FileStream(new SafeFileHandle(1, ownsHandle: false), FileAccess.Write, 1);
-            return probe.CanSeek;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
-        {
-            // The handle is not open: fstat fails with EBADF, which .NET reports as "Access to the path is denied".
-            throw new CliException("the standard output is closed");
-        }
+        using var probe = new FileStream(new SafeFileHandle(1, ownsHandle: false), FileAccess.Write, 1);
+        return probe.CanSeek;
     }
 
     /// <summary>The paths of the standard output of the process on Linux and macOS.</summary>

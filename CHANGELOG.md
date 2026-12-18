@@ -509,9 +509,15 @@ Command-line tool (`ts4tools`) and package writer (`DbpfPackage`), output files:
 - `extract` writes the resource to its own standard output when `<file>` is `/dev/stdout`, `/dev/fd/1`,
   `/proc/self/fd/1` or a symbolic link to one of them, and writes the line "Extracted ..." to stderr. 0.5.0 opened the
   path again and wrote the line to stdout. So with stdout redirected to a file, the line overwrote the start of the
-  data, `>>` lost the earlier content of the file, and with `2>&1` the lines of stderr overwrote the data. A pipe, a
-  socket or a terminal gets every byte, also when it is non-blocking, as in 0.5.0. A closed standard output (`>&-`)
-  gives `error: the standard output is closed`.
+  data, `>>` lost the earlier content of the file, and with `2>&1` the lines of stderr overwrote the data. A pipe or
+  a terminal gets every byte, also when it is non-blocking, as in 0.5.0. A socket gets the data too, where 0.5.0
+  failed with "No such device or address". A closed standard output (`>&-`, also with `<&-`) gives
+  `error: the standard output is closed`, and one that is open for reading only (`1</dev/null`) gives
+  `error: the standard output is not open for writing`. Both exit 1, also for a resource of 0 bytes.
+- Every other command with a closed standard output (`>&-`) or one open for reading only (`1</dev/null`) now writes
+  `error: writing output: the standard output is closed` (or `... is not open for writing`) and exits 1 when it has
+  output. 0.5.0 aborted with an unhandled exception at the end (exit 134 and a core dump), and with `<&- >&-` it
+  wrote its output into a pipe of the .NET runtime and gave exit 0.
 
 ### Additions
 

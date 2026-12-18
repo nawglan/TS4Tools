@@ -400,19 +400,47 @@ public class SimDataXmlCliTests
             .Should().BeTrue("every byte arrives, in order");
     }
 
-    [Fact]
-    public async Task Extract_ToDevStdout_AClosedStandardOutput_SaysSo()
+    [Theory]
+    [InlineData(">&-", false, "the standard output is closed")]
+    [InlineData(">&-", true, "the standard output is closed")]
+    [InlineData("<&- >&-", false, "the standard output is closed")]
+    [InlineData("1</dev/null", false, "the standard output is not open for writing")]
+    public async Task Extract_ToDevStdout_AClosedOrReadOnlyStandardOutput_SaysSo(string redirect, bool empty, string message)
     {
-        // With handle 1 closed (">&-") the error was "Access to the path is denied.", which does not name the cause.
+        // With ">&-" the runtime opens a pipe of its own under handle 1, so the tool must not trust the number: with
+        // "<&- >&-" handle 1 was the write end of that pipe, and the tool wrote the resource into it and hung. A
+        // resource of 0 bytes gave exit 0, and ">&-" gave "Access to the path is denied.".
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "a redirect of sh");
+        using var scratch = new Scratch();
+        string package = await TestPackages.CreateAsync(scratch.PathOf("in.package"),
+            [new TestResource(new ResourceKey(0x03B33DDF, 0, 1), empty ? [] : new byte[1 << 20], Compression: 0)]);
+
+        var run = await ChildProcess.RunAsync("sh",
+            ["-c", "exec \"$0\" \"$1\" extract \"$2\" 03B33DDF:00000000:0000000000000001 /dev/stdout " + redirect,
+                ChildProcess.Host, ChildProcess.Tool, package]);
+
+        run.ExitCode.Should().Be(1, run.Err);
+        run.Err.Should().Be("error: " + message + Environment.NewLine);
+    }
+
+    [Theory]
+    [InlineData(">&-")]
+    [InlineData("<&- >&-")]
+    [InlineData("1</dev/null")]
+    public async Task Info_ToAClosedStandardOutput_IsOneErrorAndExit1(string redirect)
+    {
+        // With ">&-" the final flush of the output threw UnauthorizedAccessException, which no code caught: the
+        // runtime aborted (SIGABRT, exit 134) and wrote a core dump.
         Assert.SkipWhen(OperatingSystem.IsWindows(), "a redirect of sh");
         using var scratch = new Scratch();
         string package = await SamplePackageAsync(scratch);
 
         var run = await ChildProcess.RunAsync("sh",
-            ["-c", "exec \"$0\" \"$1\" extract \"$2\" \"$3\" /dev/stdout >&-", ChildProcess.Host, ChildProcess.Tool, package, KeyText]);
+            ["-c", "exec \"$0\" \"$1\" info \"$2\" " + redirect, ChildProcess.Host, ChildProcess.Tool, package]);
 
         run.ExitCode.Should().Be(1, run.Err);
-        run.Err.Should().Be("error: the standard output is closed" + Environment.NewLine);
+        string expected = redirect == "1</dev/null" ? "the standard output is not open for writing" : "the standard output is closed";
+        run.Err.Should().Be("error: writing output: " + expected + Environment.NewLine);
     }
 
     /// <summary>The path of <c>python3</c> on PATH; the test skips when there is none.</summary>
