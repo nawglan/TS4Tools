@@ -47,10 +47,10 @@ namespace TS4Tools.UI.ViewModels;
 /// the file and is not counted; an entry whose only change is its key is read from the file and is counted.</item>
 /// <item>A row that does not fit in what is left of the budget gets no name, and the status line and the debug output
 /// say so once for each read. Each row is held against the budget as it is now (the length of the file now, less what
-/// the read took), so a row that goes back into the queue after a save is read again. A package of tuning only compresses well: of the game install and a folder of 707 mod packages,
-/// the largest need is 32.5 times the file length (a mod of 4.6 KB) and of the packages over 1 MiB 8.5 times (they
-/// also hold images and meshes). So every real package keeps all its names; its read uses at most 12 percent of the
-/// limit. A row of a package past a limit has an empty Name cell. Peak memory does not depend on the budget (a chunk
+/// the read took), so a row that goes back into the queue after a save is read again if it fits. A package of tuning
+/// only compresses well: of the game install and a folder of 707 mod packages, the largest need is 32.5 times the
+/// file length (a mod of 4.6 KB) and of the packages over 1 MiB 8.5 times (they also hold images and meshes). So
+/// every real package keeps all its names; its read uses at most 12 percent of the limit. A row of a package past a limit has an empty Name cell. Peak memory does not depend on the budget (a chunk
 /// holds at most <see cref="NameChunkBytes"/> plus one entry); the cost of a larger budget is background time. The
 /// worst parse found takes about 56 ms for each MiB (a tuning root tag of 1 MiB of distinct attributes), so a crafted
 /// file of 64 MB keeps one thread of the pool busy for about 4 minutes, while the window stays responsive and a close

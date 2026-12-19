@@ -912,8 +912,8 @@ public sealed class DbpfPackage : IMutablePackage
         // 83-86), and its RefPack decoder first allocates the size of the stream header (line 104). A RefPack stream
         // whose header gives another size than the index is refused here before the decompression, with the same
         // text, so that a few stored bytes cannot claim a large buffer (review of issue 268). The exception type is
-        // the same as before; the text can differ for a stream that is also cut short, which the decoder refused
-        // first with its own text. A size that is negative or over PackageLimits.MaxResourceSize is left to the
+        // the same as before; the text differs for any stream that the decoder also refuses (cut short, a bad
+        // back-reference), which the decoder refused first with its own text. A size that is negative or over PackageLimits.MaxResourceSize is left to the
         // decoder, which refuses it with "exceeds maximum allowed", as 0.6.0 did. A ZLIB buffer always has the index
         // size.
         if (LibrarySettings.Checking

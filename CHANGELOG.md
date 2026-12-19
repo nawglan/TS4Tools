@@ -100,9 +100,9 @@ Resource list of the application, Name column (issue #268):
   - A compressed entry that claims more than 2,048 times its stored size plus 4 KiB is not read. No compression of a
     package expands that much (ZLIB at most about 1,032 times, RefPack at most 257 times).
   - One read of the names reads at most 64 times the length of the package file plus 32 MiB. After a save to the
-    file, the limit follows the new length. Data that was added or replaced and not saved does not count. When the
-    limit is used up, the remaining rows get no name and the status line says once: "Some resource names were not
-    read: the package holds more data than the name read takes." A package of the game install and of a folder of
+    file, the limit follows the new length. Data that was added or replaced and not saved does not count. A row that
+    does not fit in what is left of the limit gets no name, and the status line says once for each read: "Some
+    resource names were not read: the package holds more data than the name read takes." A package of the game install and of a folder of
     707 mod packages uses at most 12 percent of this limit.
 
 ### Additions

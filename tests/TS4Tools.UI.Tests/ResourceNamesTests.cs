@@ -556,7 +556,7 @@ public sealed class ResourceNamesTests : IDisposable
         var package = DbpfPackage.CreateNew();
         for (uint i = 0; i < 50; i++) package.AddResource(new ResourceKey(TuningType, 0, 0xD000 + i), Encoding.UTF8.GetBytes($"<I n=\"t{i}\" />"));
         await using var vm = CreateViewModel();
-        vm.NameReadSlice = TimeSpan.Zero;
+        vm.NameReadSlice = EveryStep;
         int? readsWhenInputRan = null;
         var posted = false;
         vm.NameDataReadHeldForTesting = _ =>
@@ -723,6 +723,13 @@ public sealed class ResourceNamesTests : IDisposable
         return path;
     }
 
+    /// <summary>
+    /// A slice for <see cref="MainWindowViewModel.NameReadSlice"/> that ends at every step: the read stops after each
+    /// row of the walk and yields after each resource. A slice of zero ends only after a tick of the stopwatch, so a
+    /// fast step could take two rows.
+    /// </summary>
+    private static readonly TimeSpan EveryStep = TimeSpan.FromTicks(-1);
+
     private static readonly byte[] EmptyZlib = [0x78, 0x9C, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01];
 
     [Fact]
@@ -749,16 +756,17 @@ public sealed class ResourceNamesTests : IDisposable
     {
         // Review round 7, point 6: rows that get no name cost no read, and the walk over them ran in one stretch of
         // the UI thread (193 ms for 500,000 rows). It now stops at the end of each slice and lets the window handle
-        // input; with a slice of zero, after each row.
-        var path = await WriteAliasedPackageAsync(new ResourceKey(0x12345678, 0, 0x99), EmptyZlib, aliases: 3000,
+        // input; with a slice that always ends, after each row.
+        const int aliases = 3000;
+        var path = await WriteAliasedPackageAsync(new ResourceKey(0x12345678, 0, 0x99), EmptyZlib, aliases,
             fileSize: (uint)EmptyZlib.Length, memorySize: 32u * 1024 * 1024, compression: 0x5A42);
 
         await using var vm = CreateViewModel();
-        vm.NameReadSlice = TimeSpan.Zero;
+        vm.NameReadSlice = EveryStep;
         await vm.AttachPackageAsync(await DbpfPackage.OpenAsync(path), path);
         await vm.ResourceNamesTask;
 
-        vm.NameReadYieldsForTesting.Should().BeGreaterThan(1000);
+        vm.NameReadYieldsForTesting.Should().BeGreaterThanOrEqualTo(aliases, "each refused row ends its own call");
         vm.Resources.Where(r => r.Key.Instance >= 0xA0000).Should().OnlyContain(r => r.NameText == string.Empty);
         NameOf(vm, Tuning).Should().Be("mod:Buff_Happy");
         vm.NameReadPhaseForTesting.Should().Be(MainWindowViewModel.NameReadPhase.Done);
@@ -769,7 +777,7 @@ public sealed class ResourceNamesTests : IDisposable
     {
         // Review round 8, point 1: the budget runs out in the middle of a chunk. Round 7 stopped the walk at the end
         // of a slice only while the chunk was empty, so here every later row was marked in one stretch of the UI
-        // thread. With a slice of zero, each call now walks one row.
+        // thread. With a slice that always ends, each call now walks one row.
         var tuning = new byte[16 * 1024];
         tuning.AsSpan().Fill((byte)' ');
         "<I n=\"shared\" />"u8.CopyTo(tuning);
@@ -779,15 +787,17 @@ public sealed class ResourceNamesTests : IDisposable
 
         await using var vm = CreateViewModel();
         vm.NameBudgetFixedBytesForTesting = 0;
-        vm.NameReadSlice = TimeSpan.Zero;
+        vm.NameReadSlice = EveryStep;
         await vm.AttachPackageAsync(await DbpfPackage.OpenAsync(path), path);
         await vm.ResourceNamesTask;
 
         var aliasRows = vm.Resources.Where(r => r.Key.Instance >= 0xA0000).ToList();
         int named = aliasRows.Count(r => r.NameText == "shared");
-        named.Should().BeGreaterThan(256, "the budget runs out after the first chunk of 256 rows");
+        // The budget (64 times the file length of about 112 KB) holds about 440 of the 16 KiB rows: more than one
+        // chunk of 256 rows would hold, and far less than all of them.
+        named.Should().BeGreaterThan(256);
         named.Should().BeLessThan(aliases / 2);
-        vm.NameReadYieldsForTesting.Should().BeGreaterThan(aliases / 2, "each refused row ends a slice of zero");
+        vm.NameReadYieldsForTesting.Should().BeGreaterThanOrEqualTo(aliases - named, "each refused row ends its own call");
         vm.StatusMessage.Should().Be(MainWindowViewModel.NameBudgetMessage);
         vm.NameReadPhaseForTesting.Should().Be(MainWindowViewModel.NameReadPhase.Done);
     });
@@ -801,22 +811,25 @@ public sealed class ResourceNamesTests : IDisposable
             aliases: 3000, fileSize: 16, memorySize: 32u * 1024 * 1024, compression: 0x5A42);
 
         await using var vm = CreateViewModel();
-        vm.NameReadSlice = TimeSpan.Zero;
+        vm.NameReadSlice = EveryStep;
         await vm.AttachPackageAsync(await DbpfPackage.OpenAsync(path), path);
         await vm.ResourceNamesTask;
 
         NameOf(vm, new ResourceKey(TuningType, 0, 0x99)).Should().Be("first");
         vm.Resources.Where(r => r.Key.Instance >= 0xA0000).Should().OnlyContain(r => r.NameText == string.Empty);
-        vm.NameReadYieldsForTesting.Should().BeGreaterThan(1000);
+        vm.NameReadYieldsForTesting.Should().BeGreaterThanOrEqualTo(3000, "each refused row ends its own call");
         vm.NameReadPhaseForTesting.Should().Be(MainWindowViewModel.NameReadPhase.Done);
     });
 
     [Fact]
-    public Task AfterTheBudgetRanOut_RowsWhoseBytesCameBack_AreNamed() => _ui.RunAsync(async () =>
+    public Task AfterTheBudgetRanOut_RowsTakenAgainAfterASave_AreHeldAgainstTheBudgetOfTheNewFile() => _ui.RunAsync(async () =>
     {
-        // Review round 8, point 2: the budget runs out in the first chunk, and a save during its data read puts its
-        // rows back into the queue with their bytes given back. Round 7 kept "used up" for the rest of the read, so
-        // it refused those rows. Each row is now held against the budget as it is when it is taken.
+        // Review round 8, point 2: the budget runs out in the first chunk, and a save during its data read puts the
+        // rows of the chunk back into the queue. The save writes each alias with its own copy of the data, so the
+        // file grows from about 77 KB to about 25 MB and its budget with it. Round 7 kept "used up" for the rest of
+        // the read and refused the rows that it took again. Each row is now held against the budget of the file as
+        // it is when the row is taken. (The bytes that the rows give back are covered by
+        // RowsThatGoBackIntoTheQueue_GiveTheirBytesBack.)
         var tuning = new byte[64 * 1024];
         tuning.AsSpan().Fill((byte)' ');
         "<I n=\"shared\" />"u8.CopyTo(tuning);
@@ -827,6 +840,7 @@ public sealed class ResourceNamesTests : IDisposable
 
         await using var vm = CreateViewModel();
         vm.NameBudgetFixedBytesForTesting = 0;
+        vm.NameReadSlice = TimeSpan.MaxValue;   // the first chunk is never cut short, so the budget runs out in it
         var saved = false;
         string? statusBeforeTheSave = null;
         vm.NameDataReadHeldForTesting = async row =>
@@ -846,7 +860,7 @@ public sealed class ResourceNamesTests : IDisposable
         saved.Should().BeTrue();
         statusBeforeTheSave.Should().Be(MainWindowViewModel.NameBudgetMessage, "the budget ran out in the first chunk");
         var aliasRows = vm.Resources.Where(r => r.Key.Instance >= 0xA0000).ToList();
-        aliasRows.Count(r => r.NameText == "shared").Should().BeGreaterThan(50, "the rows of the first chunk are read again");
+        aliasRows.Count(r => r.NameText == "shared").Should().BeGreaterThan(50, "the rows taken again after the save fit in the budget of the new file");
         vm.NameReadPhaseForTesting.Should().Be(MainWindowViewModel.NameReadPhase.Done);
     });
 

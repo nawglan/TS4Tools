@@ -408,8 +408,8 @@ internal static class Decompressor
         // allocated, so that a few stored bytes cannot claim a large buffer (review of issue 268: index entries can
         // all point at one such stream, and the name read of the application reads each of them). A command copies
         // at most 1,028 bytes for its 4 bytes, so a stream cannot give more than MaxRefPackExpansion bytes for each
-        // byte after its header. Such a stream always ended short and failed after the allocation, so the exception
-        // type does not change; the text does. A size in the range of the check above that differs from the index
+        // byte after its header. Such a stream always failed after the allocation (with a size mismatch or a bad
+        // back-reference), so the exception type does not change; the text does. A size in the range of the check above that differs from the index
         // size is refused by the caller before this method runs, with the text of the check after the decompression,
         // when LibrarySettings.Checking is on (DbpfPackage.ReadResourceAsync, which reads the header with
         // TryReadRefPackHeader too). With Checking off, this method allocates the size of the header: at most
