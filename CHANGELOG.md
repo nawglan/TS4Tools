@@ -3,6 +3,51 @@
 This file lists the changes that can break code or scripts that use TS4Tools. The GitHub Releases page lists every
 pull request of a release.
 
+## Unreleased
+
+### Changes in behavior
+
+Type `0x6BF15BBE`, JSON text in mods (#185):
+
+- `TextResource` wraps the type. 0.6.1 had no wrapper for it, so code that gets the resource from the registry
+  received a `DefaultResource`. A cast to `DefaultResource` now fails. The bytes do not change: `TextResource` returns
+  the stored bytes until a caller sets the text.
+- `ExtList` (`TS4Tools.Core`) gives the tag `JSON` and the extension `.json`. 0.6.1 gave `UNKN` and `.bnry`.
+  `ExtList.IsKnown` is true for the type, and `ExtList.KnownTypes` lists it. `SpecificResource.LongName` starts with
+  `JSON-`. 0.6.1 gave `UNKN-`.
+- `ts4tools unpack` writes `.json` files for the type. `ts4tools list` shows `JSON`, also in the `tag` field of
+  `list --json`. `ts4tools pack` still packs a directory that an older build unpacked with `.bnry` names, because it
+  takes the file names from `manifest.json`. A script that looks for `*.bnry` or `UNKN` to find this type must look
+  for `*.json` or `JSON`.
+- `ts4tools scan` counts a resource of the type as `ok`, and its reports show the tag `JSON`. 0.6.1 counted it as
+  `unwrapped` with the tag `UNKN`, so a scan of a package whose only problem was this type exited 1 and now exits 0.
+- The application shows the text of the resource in the text editor when the bytes are UTF-8 text. Other bytes stay
+  in the hex view. With the default settings, 0.6.1 showed the hex view for each resource of the type. With the
+  fallback text preview on and the fallback hex preview off, it showed read-only text for bytes that look like text.
+- The application shows `JSON` and `.json` in each place that shows the tag or the extension of a type. The type
+  name in the resource list is `JSON (0x6BF15BBE)`. 0.6.1 showed `Unknown (0x6BF15BBE)`. The extension filter of the
+  Replace Resource file dialog is `*.json`. 0.6.1 used `*.bnry`.
+- The export file name of the application ends in `%%+JSON.json`. 0.6.1 wrote `%%+UNKN.bnry`. The import reads the
+  key from the first part of the name, so it still takes a file that 0.6.1 exported.
+- The s4pi layer (`TS4Tools.Compatibility`): `s4pi.Extensions.ExtList` reads the legacy list only and does not
+  change. `s4pi.WrapperDealer` changes, as for each type that a TS4Tools wrapper claims. Its resource for the type
+  now holds a `TextResource` (`TS4ToolsResource.GetNativeResource`), `WrapperDealer.TypeMap` lists the type with
+  `TextResourceFactory`, and the `"*"` handler of a legacy plugin no longer receives the type. Code that
+  calls `s4pi.WrapperDealer` and has a legacy handler for `0x6BF15BBE` itself still receives the type there.
+- Plugins in the `Wrappers` folder of the application: a recompiled s4pi plugin with a handler for `0x6BF15BBE` is
+  no longer used, because a built-in wrapper claims the type first. The application reports it as a load error:
+  "Legacy wrapper not used for 0x6BF15BBE: already handled by TS4Tools.Wrappers.TextResourceFactory." (the text
+  names the wrapper that has the type). A TS4Tools plugin that claims the type now competes with the built-in
+  wrapper, which claims it with a `[ResourceHandler]` attribute of priority 0. The plugin wins with a priority
+  above 0. At priority 0, a plugin with a `[ResourceHandler]` attribute wins only when the full name of its factory
+  type sorts before `TS4Tools.Wrappers.TextResourceFactory` (ordinal comparison), and a plugin that claims the type
+  through its type list loses. A TS4Tools plugin that loses is not used, and no load error says so. It is
+  used when the user turns off `TextResourceFactory` for the type in Manage Wrappers. That setting does not bring
+  back a recompiled s4pi plugin: the type then gets a `DefaultResource`, as in 0.6.1.
+- `ResourceHandlerRegistry.Register` for the type returns false on a registry that holds the built-in wrappers,
+  because a claim exists. 0.6.1 returned true. Use `RegisterOrReplace`, or a `[ResourceHandler]` attribute with a
+  priority above 0.
+
 ## 0.6.1
 
 ### Changes in behavior

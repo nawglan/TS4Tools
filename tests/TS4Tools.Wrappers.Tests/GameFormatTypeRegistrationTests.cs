@@ -23,6 +23,9 @@ namespace TS4Tools.Wrappers.Tests;
 ///   resource of them is a one-chunk RCOL that round-trips byte-identically (full-install scan).
 /// Payload shapes were verified against the game install (JFIF+ALFA for all sampled thumbnails, "&lt;xml&gt;" or
 /// "&lt;?xml" text, "DDS " files).
+/// - 0x6BF15BBE (JSON, GitHub issue 185) is the exception: it is in mods only, not in the game install, and it has
+///   no legacy wrapper and no Extensions.txt entry. Its payload shape comes from the 36 resources of the
+///   maintainer's mod set (see the remarks of TextResourceFactory).
 /// </summary>
 public class GameFormatTypeRegistrationTests
 {
@@ -71,6 +74,52 @@ public class GameFormatTypeRegistrationTests
         resource.Should().BeOfType<TextResource>();
         ((TextResource)resource).Text.Should().Be(text);
         resource.Data.ToArray().Should().Equal(bytes);
+    }
+
+    /// <summary>
+    /// Type 0x6BF15BBE holds JSON text in mods (GitHub issue 185): TextResource shows the text and writes the same
+    /// bytes, with CRLF and with LF line ends, as both occur. It is no tuning type, so no name is read from it.
+    /// </summary>
+    [Theory]
+    [InlineData("\r\n")]
+    [InlineData("\n")]
+    public void BatchFixRecordsJson_ResolvesToTextResource_AndKeepsItsBytes(string lineEnd)
+    {
+        const uint type = TextResourceFactory.BatchFixRecordsJsonType;
+        type.Should().Be(0x6BF15BBE);
+        Registry.GetWrapperType(type).Should().Be<TextResourceFactory>();
+        string text = """
+            {
+              "Records": [
+                {
+                  "BatchFixName": "UpdateTexturesForDX11",
+                  "BatchFixVersion": 1,
+                  "Timestamp": "7/23/2025 1:25:21 AM",
+                  "BatchFixData": "null"
+                }
+              ],
+              "Version": 2
+            }
+            """.ReplaceLineEndings(lineEnd);
+        text.Split(lineEnd).Should().HaveCount(11);
+        text.Contains('\r').Should().Be(lineEnd == "\r\n");
+        var bytes = Encoding.UTF8.GetBytes(text);
+
+        var resource = Registry.CreateResource(new ResourceKey(type, 0, 1), bytes, alwaysDefault: false);
+
+        var json = resource.Should().BeOfType<TextResource>().Subject;
+        json.Text.Should().Be(text);
+        json.HasBom.Should().BeFalse();
+        resource.Data.ToArray().Should().Equal(bytes);
+
+        // An edit writes the new text, also with no BOM.
+        string edited = text.Replace("\"Version\": 2", "\"Version\": 3", StringComparison.Ordinal);
+        edited.Should().NotBe(text);
+        json.Text = edited;
+        resource.Data.ToArray().Should().Equal(Encoding.UTF8.GetBytes(edited));
+
+        ResourceNameReader.SourceOf(type).Should().Be(ResourceNameSource.None);
+        ResourceNameReader.ReadName(type, bytes).Should().BeNull();
     }
 
     [Theory]
