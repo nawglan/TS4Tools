@@ -227,7 +227,8 @@ public class UnpackPackTests
         list.Out.Should().Contain("6BF15BBE 00000000 0000000000001234 JSON");
 
         string rebuilt = scratch.PathOf("rebuilt.package");
-        (await CliRunner.RunAsync("pack", dir, rebuilt)).ExitCode.Should().Be(0);
+        var pack = await CliRunner.RunAsync("pack", dir, rebuilt);
+        pack.ExitCode.Should().Be(0, pack.Err);
         var compare = await CliRunner.RunAsync("compare", package, rebuilt);
         compare.ExitCode.Should().Be(0, compare.Out + compare.Err);
 

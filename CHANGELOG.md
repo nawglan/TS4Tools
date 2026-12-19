@@ -15,15 +15,25 @@ Type `0x6BF15BBE`, JSON text in mods (#185):
 - `ExtList` (`TS4Tools.Core`) gives the tag `JSON` and the extension `.json`. 0.6.1 gave `UNKN` and `.bnry`.
   `ExtList.IsKnown` is true for the type, and `ExtList.KnownTypes` lists it. `SpecificResource.LongName` starts with
   `JSON-`. 0.6.1 gave `UNKN-`.
-- `ts4tools unpack` writes `.json` files for the type, and `ts4tools list` shows `JSON`. `ts4tools pack` still packs
-  a directory that an older build unpacked with `.bnry` names, because it takes the file names from `manifest.json`.
-- `ts4tools scan` counts a resource of the type as `ok`. 0.6.1 counted it as `unwrapped`, so a scan of a package
-  whose only problem was this type exited 1 and now exits 0.
-- The application shows the text of the resource in the text editor. It shows `JSON` and `.json` in each place that
-  shows the tag or the extension of a type, and the export file name ends in `%%+JSON.json`. The type name in the resource list is `JSON (0x6BF15BBE)`, and
-  the extension filter of the Replace Resource file dialog is `*.json`. 0.6.1 showed raw bytes,
-  `Unknown (0x6BF15BBE)`, `%%+UNKN.bnry` and `*.bnry`.
-- The s4pi layer (`s4pi.Extensions.ExtList`) reads the legacy list only and does not change.
+- `ts4tools unpack` writes `.json` files for the type. `ts4tools list` shows `JSON`, also in the `tag` field of
+  `list --json`. `ts4tools pack` still packs a directory that an older build unpacked with `.bnry` names, because it
+  takes the file names from `manifest.json`. A script that looks for `*.bnry` or `UNKN` to find this type must look
+  for `*.json` or `JSON`.
+- `ts4tools scan` counts a resource of the type as `ok`, and its reports show the tag `JSON`. 0.6.1 counted it as
+  `unwrapped` with the tag `UNKN`, so a scan of a package whose only problem was this type exited 1 and now exits 0.
+- The application shows the text of the resource in the text editor when the bytes are UTF-8 text. Other bytes stay
+  in the hex view. With the default settings, 0.6.1 showed the hex view for each resource of the type. With the
+  fallback text preview on, it showed read-only text.
+- The application shows `JSON` and `.json` in each place that shows the tag or the extension of a type. The type
+  name in the resource list is `JSON (0x6BF15BBE)`. 0.6.1 showed `Unknown (0x6BF15BBE)`. The extension filter of the
+  Replace Resource file dialog is `*.json`. 0.6.1 used `*.bnry`.
+- The export file name of the application ends in `%%+JSON.json`. 0.6.1 wrote `%%+UNKN.bnry`. The import reads the
+  key from the first part of the name, so it still takes a file that 0.6.1 exported.
+- The s4pi layer (`TS4Tools.Compatibility`): `s4pi.Extensions.ExtList` reads the legacy list only and does not
+  change. `s4pi.WrapperDealer` changes, as for each type that a TS4Tools wrapper claims. Its resource for the type
+  now holds a `TextResource` (`TS4ToolsResource.GetNativeResource`), `WrapperDealer.TypeMap` lists the type with
+  `TextResourceFactory`, and the `"*"` handler of a legacy plugin no longer receives the type. A plugin that
+  registers a handler for `0x6BF15BBE` itself still receives it.
 
 ## 0.6.1
 

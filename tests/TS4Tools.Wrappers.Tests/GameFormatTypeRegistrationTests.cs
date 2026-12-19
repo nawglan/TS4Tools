@@ -23,6 +23,9 @@ namespace TS4Tools.Wrappers.Tests;
 ///   resource of them is a one-chunk RCOL that round-trips byte-identically (full-install scan).
 /// Payload shapes were verified against the game install (JFIF+ALFA for all sampled thumbnails, "&lt;xml&gt;" or
 /// "&lt;?xml" text, "DDS " files).
+/// - 0x6BF15BBE (JSON, GitHub issue 185) is the exception: it is in mods only, not in the game install, and it has
+///   no legacy wrapper and no Extensions.txt entry. Its payload shape comes from the 36 resources of the
+///   maintainer's mod set (see the remarks of TextResourceFactory).
 /// </summary>
 public class GameFormatTypeRegistrationTests
 {
@@ -98,7 +101,8 @@ public class GameFormatTypeRegistrationTests
               "Version": 2
             }
             """.ReplaceLineEndings(lineEnd);
-        text.Should().Contain(lineEnd);
+        text.Split(lineEnd).Should().HaveCount(11);
+        text.Contains('\r').Should().Be(lineEnd == "\r\n");
         var bytes = Encoding.UTF8.GetBytes(text);
 
         var resource = Registry.CreateResource(new ResourceKey(type, 0, 1), bytes, alwaysDefault: false);
