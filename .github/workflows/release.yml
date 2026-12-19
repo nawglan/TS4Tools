@@ -32,7 +32,8 @@ jobs:
 
   # Waits for the app builds and for the checksums job, so packages are not pushed for a release that fails to
   # build or that cannot get its SHA256SUMS file. A package version cannot be used again, so each job that can
-  # fail before the release job must come before this one.
+  # fail before the release job must come before this one, and the release job gets no step that can fail for a
+  # reason that a dry run does not show.
   publish-nuget:
     needs: [test, build, checksums]
     if: startsWith(github.ref, 'refs/tags/v')
@@ -259,7 +260,7 @@ jobs:
         run: |
           set -euo pipefail
           cd archives
-          # One line for each archive of each entry of the build matrix, in byte order (the order of "sort").
+          # One line for each archive of each entry of the build matrix.
           expected=(
             TS4Tools-linux-x64.tar.gz
             TS4Tools-osx-arm64.tar.gz
@@ -270,10 +271,11 @@ jobs:
             ts4tools-cli-osx-x64.tar.gz
             ts4tools-cli-win-x64.zip
           )
+          wanted=$(printf '%s\n' "${expected[@]}" | LC_ALL=C sort)
           found=$(ls -A | LC_ALL=C sort)
-          if [ "$found" != "$(printf '%s\n' "${expected[@]}")" ]; then
+          if [ "$found" != "$wanted" ]; then
             echo "Expected the archives:"
-            printf '  %s\n' "${expected[@]}"
+            echo "$wanted"
             echo "Found:"
             echo "$found"
             exit 1
@@ -288,6 +290,23 @@ jobs:
           path: ${{ runner.temp }}/SHA256SUMS
           if-no-files-found: error
 
+      # The release job gets its assets with this same download: every artifact of the run in one folder. Make
+      # sure here that SHA256SUMS arrives in that folder and matches the archives after their second transfer.
+      # The release job runs only for a tag and after the packages are published, so a check there would have
+      # its first run when a failure can no longer be repaired.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: assets
+          merge-multiple: true
+
+      - name: Check the assets as the release job gets them
+        run: |
+          set -euo pipefail
+          cd assets
+          ls -l
+          test -s SHA256SUMS
+          sha256sum --check --strict SHA256SUMS
+
   release:
     needs: [test, publish-nuget, build, checksums]
     if: startsWith(github.ref, 'refs/tags/v')
@@ -300,15 +319,10 @@ jobs:
           path: artifacts
           merge-multiple: true
 
-      # The SHA256SUMS file reaches this job as one of the artifacts. Make sure that it is there and that the
-      # archives are the ones that the checksums job hashed, after their second transfer.
-      - name: List and check assets
-        run: |
-          set -euo pipefail
-          cd artifacts
-          ls -l
-          test -s SHA256SUMS
-          sha256sum --check --strict SHA256SUMS
+      # SHA256SUMS is one of the artifacts. The checksums job made sure that this download gives it and that
+      # it matches the archives.
+      - name: List assets
+        run: ls -l artifacts
 
       - uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:

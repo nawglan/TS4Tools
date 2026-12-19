@@ -103,7 +103,7 @@ T=src/TS4Tools.Cli/bin/Release/net10.0/ts4tools      # (or: dotnet .../ts4tools.
 $T <command> --help                                   # authoritative options per command
 ```
 
-No checkout, .NET SDK or .NET runtime needed: each release has the archive `ts4tools-cli-<rid>.zip`/`.tar.gz` with
+No checkout, .NET SDK or .NET runtime needed: each release after v0.6.1 has the archive `ts4tools-cli-<rid>.zip`/`.tar.gz` with
 only the self-contained single-file `ts4tools` (`ts4tools.exe` on Windows) and the licence files; set `T` to that file
 instead. The full archive (`TS4Tools-<rid>.zip`/`.tar.gz`) holds the same file next to the GUI executable.
 Prefer the released `ts4tools` to a build from source when you only need to use the tool: it is not affected by the

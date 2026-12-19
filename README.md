@@ -96,8 +96,8 @@ derives from) and `THIRD-PARTY-NOTICES.txt` (licences of the bundled .NET runtim
 Releases after v0.6.1 also have a `SHA256SUMS` file with the SHA-256 hash of each archive. To make sure that a
 download is complete, put the file beside the archive and run `sha256sum --check --ignore-missing SHA256SUMS` (on
 macOS, `shasum -a 256 --check --ignore-missing SHA256SUMS`). On Windows, run
-`(Get-FileHash TS4Tools-win-x64.zip -Algorithm SHA256).Hash` in PowerShell and compare the result with the line of
-that archive in `SHA256SUMS` (the letter case of the hash can differ). The file comes from the same page as the
+`(Get-FileHash <archive> -Algorithm SHA256).Hash` in PowerShell with the name of the archive, and compare the
+result with the line of that archive in `SHA256SUMS` (the letter case of the hash can differ). The file comes from the same page as the
 archives, so it does not prove who made them.
 
 The macOS executables are not signed with an Apple developer certificate and are not notarized. If macOS refuses to
