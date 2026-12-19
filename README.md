@@ -79,15 +79,30 @@ The original s4pe (Sims 4 Package Editor), based on the s4pi (Sims 4 Package Int
 
 ## Downloads
 
-Each tagged release on the GitHub Releases page has one archive per platform: `TS4Tools-win-x64.zip`, and
-`TS4Tools-<rid>.tar.gz` for `linux-x64`, `osx-x64` and `osx-arm64`. An archive contains two self-contained
-single-file executables that need no installed .NET runtime:
+Each tagged release on the GitHub Releases page has two archives per platform (`win-x64`, `linux-x64`, `osx-x64`
+and `osx-arm64`). The Windows archives are `.zip` files, and the others are `.tar.gz` files.
 
-- `TS4Tools.UI` (`TS4Tools.UI.exe` on Windows) - the GUI package editor
-- `ts4tools` (`ts4tools.exe` on Windows) - the headless command-line tool (see `AGENTS.md` and `docs/agent-guide.md`)
+| Archive | Contents |
+|---|---|
+| `TS4Tools-<rid>` | `TS4Tools.UI` (`TS4Tools.UI.exe` on Windows), the GUI package editor, and `ts4tools` |
+| `ts4tools-cli-<rid>` | `ts4tools` (`ts4tools.exe` on Windows) only, the headless command-line tool (see `AGENTS.md` and `docs/agent-guide.md`). Use it for scripts, CI and machines with no display. Releases after v0.6.1 have this archive |
+
+Both executables are self-contained single files that need no installed .NET runtime. The `ts4tools` file is the
+same in the two archives of a platform.
 
 From v0.2.0 each archive also contains `LICENSE` (GPLv3), `NOTICE` (attribution for the s4pi/s4pe code this project
 derives from) and `THIRD-PARTY-NOTICES.txt` (licences of the bundled .NET runtime, Avalonia and other libraries).
+
+Releases after v0.6.1 also have a `SHA256SUMS` file with the SHA-256 hash of each archive. To make sure that a
+download is complete, put the file beside the archive and run `sha256sum --check --ignore-missing SHA256SUMS` (on
+macOS, `shasum -a 256 --check --ignore-missing SHA256SUMS`). On Windows, run
+`(Get-FileHash <archive> -Algorithm SHA256).Hash` in PowerShell with the name of the archive, and compare the
+result with the line of that archive in `SHA256SUMS` (the letter case of the hash can differ). The file comes from the same page as the
+archives, so it does not prove who made them.
+
+The macOS executables are not signed with an Apple developer certificate and are not notarized. If macOS refuses to
+start a downloaded executable, remove the quarantine mark that the browser set:
+`xattr -d com.apple.quarantine ts4tools` (or `TS4Tools.UI`).
 
 Releases v0.1.3 and earlier contain only the GUI; for those, build `ts4tools` from source.
 

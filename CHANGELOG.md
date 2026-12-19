@@ -48,6 +48,15 @@ Type `0x6BF15BBE`, JSON text in mods (#185):
   because a claim exists. 0.6.1 returned true. Use `RegisterOrReplace`, or a `[ResourceHandler]` attribute with a
   priority above 0.
 
+Release downloads (#136):
+
+- Each release has more assets: the archive `ts4tools-cli-<rid>.zip` (Windows) or `ts4tools-cli-<rid>.tar.gz` for
+  each platform, with only the command-line tool, and the file `SHA256SUMS`. The archives `TS4Tools-<rid>` do not
+  change.
+- A script that selects a download with a pattern such as `*linux-x64.tar.gz` now gets two archives. Select the
+  download by its full name, for example `TS4Tools-linux-x64.tar.gz` or `ts4tools-cli-linux-x64.tar.gz`. A pattern
+  that starts with `TS4Tools-` is not enough where the comparison ignores the letter case, as in PowerShell.
+
 ## 0.6.1
 
 ### Changes in behavior
