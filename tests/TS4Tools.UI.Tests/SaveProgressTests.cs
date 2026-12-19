@@ -339,7 +339,7 @@ public sealed class SaveProgressTests : IDisposable
 
         (await vm.PrepareWindowCloseAsync()).Should().BeFalse();
         vm.StatusMessage.Should().Be("Saving test.package. Close the window after the save. "
-            + "If it hangs, close the window again after 10 seconds to exit without it.");
+            + "If it hangs, close the window again in 10 seconds to exit without it.");
 
         // The copy moves: no question, however much time passed.
         clock.PassQuietTime();
@@ -352,9 +352,10 @@ public sealed class SaveProgressTests : IDisposable
         ops.ChoiceAnswers.Enqueue(MainWindowViewModel.ExitAnywayAnswer);
         (await vm.PrepareWindowCloseAsync()).Should().BeFalse();
         var question = ops.Choices.Should().ContainSingle().Subject;
-        question.Message.Should().StartWith("Saving test.package made no progress in the last 10 seconds.")
-            .And.Contain("test.package.tmp- and 8 more characters")
-            .And.Contain("that file can hold the complete package");
+        question.Message.Should().StartWith("Saving test.package reported no progress in the last 10 seconds.")
+            .And.Contain("with a name like test.package.tmp-xxxxxxxx")
+            .And.Contain($"it is in {ErrorText.Redact(Path.GetTempPath())} with a name that starts with tmp")
+            .And.EndWith("It can hold the complete package, so look at it before you delete it.");
         exits.Should().Be(1);
 
         gate.Release();

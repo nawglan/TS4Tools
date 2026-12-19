@@ -2542,11 +2542,10 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     {
         if (_busy is { } busy && await RefuseWindowCloseWhileBusyAsync(busy)) return true;
         // The state can change while the question of the check above is open: the operation that it asked about
-        // ended, and another one holds the busy state now. That one gets a plain refusal, on purpose with no
-        // record for the exit question: its first close request only refuses.
+        // ended, and another one holds the busy state now. That one gets its first refusal, with no question.
         if (_busy is { } busyNow)
         {
-            StatusMessage = CloseRefusedMessage(busyNow, CannotStop(busyNow));
+            RefuseCloseFirstTime(busyNow);
             return true;
         }
         return RefuseWhileExternalEditPending();

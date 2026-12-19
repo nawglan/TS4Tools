@@ -101,7 +101,8 @@ public sealed class BusyStateTests : IDisposable
         return (vm, () => exits);
     }
 
-    private const string NoStopHint = "If it hangs, close the window again after 10 seconds to exit without it.";
+    private const string NoStopHint = "If it hangs, close the window again in 10 seconds to exit without it.";
+    private const string AskAgainHint = "If it hangs, close the window again to exit without it.";
 
     /// <summary>
     /// A close that is refused while Stop is disabled must not say "press Stop" (issue #170). It names a later
@@ -139,7 +140,8 @@ public sealed class BusyStateTests : IDisposable
         (await vm.PrepareWindowCloseAsync()).Should().BeFalse();
 
         _ops.Choices.Should().BeEmpty();
-        vm.StatusMessage.Should().EndWith(NoStopHint);
+        vm.StatusMessage.Should().EndWith("If it hangs, close the window again in 1 second to exit without it.",
+            "the text gives the time that is left");
 
         // The time counts from the first refusal, not from the last one.
         _clock.Advance(TimeSpan.FromMilliseconds(1));
@@ -201,13 +203,19 @@ public sealed class BusyStateTests : IDisposable
         question.Options.Should().Equal("E_xit anyway", "_Keep waiting");
         MainWindowViewModel.ExitWhileBusyOptions[MainWindowViewModel.ExitAnywayAnswer].Should().Be("E_xit anyway");
         MainWindowViewModel.ExitWhileBusyOptions[MainWindowViewModel.KeepWaitingAnswer].Should().Be("_Keep waiting");
-        question.Message.Should().StartWith("Exporting made no progress in the last 12 seconds.")
+        // "reported", not "made": a single export reports nothing while it works.
+        question.Message.Should().StartWith("Exporting reported no progress in the last 12 seconds. It can still be at work")
             .And.Contain("Exit anyway?")
             .And.Contain("incomplete or damaged").And.Contain("changes that are not saved are lost")
             .And.Contain("The window settings are not saved.")
-            .And.Contain("A temporary file can stay beside the file that it writes. Its name ends in .tmp-");
+            // The write of an export target is a package save with no active save of the window: its temporary
+            // file can be the only complete copy, so no text says that it can be deleted without a look.
+            .And.Contain("<name of the package>.tmp-xxxxxxxx")
+            .And.Contain($"it is in {ErrorText.Redact(Path.GetTempPath())} with a name that starts with tmp")
+            .And.EndWith("It can hold the complete package, so look at it before you delete it.")
+            .And.NotContain("You can delete it");
         exits().Should().Be(0, "the answer was Keep waiting");
-        vm.StatusMessage.Should().EndWith(NoStopHint);
+        vm.StatusMessage.Should().EndWith(AskAgainHint);
 
         // The next request asks again at once: nothing moved.
         _ops.ChoiceAnswers.Enqueue(MainWindowViewModel.ExitAnywayAnswer);
@@ -356,6 +364,39 @@ public sealed class BusyStateTests : IDisposable
         closes.Should().BeFalse();
         exits().Should().Be(0);
         vm.StatusMessage.Should().Be("Importing. Close the window after it ends, or press Stop.");
+        other!.Dispose();
+        await vm.DisposeAsync();
+    }
+
+    /// <summary>
+    /// The operation that takes the busy state while the question is open can have no Stop too. Its refusal names
+    /// the 10 seconds, and they count from that refusal: the next close request after them asks.
+    /// </summary>
+    [Theory]
+    [InlineData(MainWindowViewModel.ExitAnywayAnswer)]
+    [InlineData(MainWindowViewModel.KeepWaitingAnswer)]
+    public async Task CloseWindow_AnotherOperationWithNoStopStartsWhileTheExitQuestionIsOpen_ItsQuietTimeStarts(int answer)
+    {
+        var (vm, exits) = await OpenWithExitCounterAsync(await CreatePackageFileAsync(1));
+        var busy = vm.TryBeginBusy("Exporting", "resources")!;
+        busy.CanStop = false;
+        MainWindowViewModel.BusyOperation? other = null;
+
+        var closes = await CloseWithQuestionAsync(vm, answer, () =>
+        {
+            busy.Dispose();
+            other = vm.TryBeginBusy("Importing", "files")!;
+            other.CanStop = false;
+        });
+
+        closes.Should().BeFalse();
+        exits().Should().Be(0, "the answer was for the operation that ended");
+        vm.StatusMessage.Should().Be($"Importing. Close the window after it ends. {NoStopHint}");
+
+        _clock.PassQuietTime();
+        _ops.ChoiceAnswers.Enqueue(MainWindowViewModel.KeepWaitingAnswer);
+        (await vm.PrepareWindowCloseAsync()).Should().BeFalse();
+        _ops.Choices.Should().HaveCount(2, "the text of the refusal promised the question after 10 seconds");
         other!.Dispose();
         await vm.DisposeAsync();
     }
