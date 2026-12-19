@@ -74,3 +74,8 @@
 0x669499DC  _XML   .xml
 0x73CB32C2  _XML   .xml
 0x9AFE47F5  _XML   .xml
+;
+; 0x6BF15BBE: JSON text with the batch-fix records of a package ("Records", "Version"). Mods only: not a game type,
+; no legacy wrapper or entry. TextResource claims it through a [ResourceHandler] attribute on TextResourceFactory
+; (GitHub issue 185). It is not XML, so it has its own tag and is in no tuning list.
+0x6BF15BBE  JSON   .json

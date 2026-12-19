@@ -120,6 +120,20 @@ public class ExtListTests
     }
 
     [Fact]
+    public void BatchFixRecordsType_IsTaggedJson_AndKnown()
+    {
+        // GitHub issue 185: the type holds JSON text in mods, and TextResource wraps it. Its files get ".json", not
+        // ".xml" (it is no XML) and not ".bnry" (the extension of a type with no entry).
+        const uint type = TS4Tools.Wrappers.TextResourceFactory.BatchFixRecordsJsonType;
+
+        ExtList.LoadLegacy().Should().NotContainKey($"0x{type:X8}");
+        ExtList.GetTag(type).Should().Be("JSON");
+        ExtList.GetExtension(type).Should().Be(".json");
+        ExtList.IsKnown(type).Should().BeTrue();
+        ExtList.KnownTypes.Should().Contain((type, "JSON"));
+    }
+
+    [Fact]
     public void EveryTypeThatTextResourceWraps_HasATag()
     {
         // A type that TextResource wraps holds text. Without an ExtList entry it is UNKN, and unpack writes the text

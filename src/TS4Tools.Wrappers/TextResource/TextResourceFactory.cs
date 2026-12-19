@@ -25,6 +25,15 @@ namespace TS4Tools.Wrappers;
 /// here instead of editing the legacy-verbatim embedded TextResources.txt. Their tag _XML and extension .xml come
 /// from TS4ToolsExtensions.txt (TS4Tools.Core), for the same reason. Resource counts:
 /// docs/unsupported-resources.md.</para>
+/// <para>0x6BF15BBE holds JSON text, not XML. It is absent from legacy (no wrapper, not in TextResources.txt, not in
+/// Extensions.txt), from the Types enum of the game and from the game install: it occurs in mods only. Each of
+/// the 36 resources of the maintainer's mod set is UTF-8 without a BOM, with CRLF or LF line ends, and holds one
+/// object with a "Records" list and a "Version" (GitHub issue 185). The record names match the batch fixes of Sims
+/// 4 Studio, so that tool probably writes the resource as a record of the fixes that it applied to the package.
+/// That is an inference from the content. The claim gives the application the text in place of raw bytes, and
+/// TextResource returns the stored bytes until a caller sets the text, so a save writes the same bytes. Its tag
+/// JSON and extension .json come from TS4ToolsExtensions.txt. The type is not a tuning type: it has no place in
+/// the tuning lists, and <see cref="ResourceNameReader"/> reads no name from it.</para>
 /// <para>The legacy TextResources.txt stopped growing years ago, but the game added instance tuning types with each
 /// pack. The game defines them in the Types enum of sims4/resources.py (Data/Simulation/Gameplay/core.zip). The tuning
 /// types that neither the legacy list nor an attribute here claims are read from a second embedded list,
@@ -46,6 +55,7 @@ namespace TS4Tools.Wrappers;
 [ResourceHandler(CreditsXmlType)]
 [ResourceHandler(EffectXmlType)]
 [ResourceHandler(LocomotionConfigXmlType)]
+[ResourceHandler(BatchFixRecordsJsonType)]
 public sealed class TextResourceFactory : IResourceFactory, IResourceTypeProvider
 {
     /// <summary>Manifest name of the embedded legacy type list (TextResources.txt, a verbatim copy of legacy).</summary>
@@ -77,6 +87,12 @@ public sealed class TextResourceFactory : IResourceFactory, IResourceTypeProvide
 
     /// <summary>XML with a &lt;LocomotionConfig&gt; root, possibly comment-led (every non-empty game resource; no legacy wrapper).</summary>
     public const uint LocomotionConfigXmlType = 0x9AFE47F5;
+
+    /// <summary>
+    /// JSON text with the batch-fix records of a package (mods only; no legacy wrapper, not a game type). See the
+    /// remarks of the class.
+    /// </summary>
+    public const uint BatchFixRecordsJsonType = 0x6BF15BBE;
 
     private static readonly Lazy<IReadOnlyList<uint>> Types =
         new(() => ResourceTypeList.LoadEmbedded(typeof(TextResourceFactory).Assembly, TypeListResourceName));

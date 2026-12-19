@@ -73,6 +73,47 @@ public class GameFormatTypeRegistrationTests
         resource.Data.ToArray().Should().Equal(bytes);
     }
 
+    /// <summary>
+    /// Type 0x6BF15BBE holds JSON text in mods (GitHub issue 185): TextResource shows the text and writes the same
+    /// bytes, with CRLF and with LF line ends, as both occur. It is no tuning type, so no name is read from it.
+    /// </summary>
+    [Theory]
+    [InlineData("\r\n")]
+    [InlineData("\n")]
+    public void BatchFixRecordsJson_ResolvesToTextResource_AndKeepsItsBytes(string lineEnd)
+    {
+        const uint type = TextResourceFactory.BatchFixRecordsJsonType;
+        type.Should().Be(0x6BF15BBE);
+        Registry.GetWrapperType(type).Should().Be<TextResourceFactory>();
+        string text = string.Join(lineEnd,
+            "{",
+            "  \"Records\": [",
+            "    {",
+            "      \"BatchFixName\": \"UpdateTexturesForDX11\",",
+            "      \"BatchFixVersion\": 1,",
+            "      \"Timestamp\": \"7/23/2025 1:25:21 AM\",",
+            "      \"BatchFixData\": \"null\"",
+            "    }",
+            "  ],",
+            "  \"Version\": 2",
+            "}");
+        var bytes = Encoding.UTF8.GetBytes(text);
+
+        var resource = Registry.CreateResource(new ResourceKey(type, 0, 1), bytes, alwaysDefault: false);
+
+        var json = resource.Should().BeOfType<TextResource>().Subject;
+        json.Text.Should().Be(text);
+        json.HasBom.Should().BeFalse();
+        resource.Data.ToArray().Should().Equal(bytes);
+
+        // An edit writes the new text, also with no BOM.
+        json.Text = text.Replace("\"Version\": 2", "\"Version\": 3", StringComparison.Ordinal);
+        Encoding.UTF8.GetString(resource.Data.Span).Should().Be(json.Text);
+
+        ResourceNameReader.SourceOf(type).Should().Be(ResourceNameSource.None);
+        ResourceNameReader.ReadName(type, bytes).Should().BeNull();
+    }
+
     [Theory]
     [InlineData(TextResourceFactory.Utf8XmlType)]
     [InlineData(TextResourceFactory.LocomotionBuilderXmlType)]
