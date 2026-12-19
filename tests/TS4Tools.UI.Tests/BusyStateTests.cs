@@ -204,7 +204,7 @@ public sealed class BusyStateTests : IDisposable
         MainWindowViewModel.ExitWhileBusyOptions[MainWindowViewModel.ExitAnywayAnswer].Should().Be("E_xit anyway");
         MainWindowViewModel.ExitWhileBusyOptions[MainWindowViewModel.KeepWaitingAnswer].Should().Be("_Keep waiting");
         // "reported", not "made": a single export reports nothing while it works.
-        question.Message.Should().StartWith("Exporting reported no progress in the last 12 seconds. It can still be at work")
+        question.Message.Should().StartWith("Exporting reported no progress in the last 12 seconds. It can still be at work: a slow disk")
             .And.Contain("Exit anyway?")
             .And.Contain("incomplete or damaged").And.Contain("changes that are not saved are lost")
             .And.Contain("The window settings are not saved.")
@@ -426,6 +426,41 @@ public sealed class BusyStateTests : IDisposable
         vm.StatusMessage.Should().Be(stopComesBack
             ? "Exporting 1 of 4. Close the window after it ends, or press Stop."
             : $"Exporting 2 of 4. Close the window after it ends. {NoStopHint}");
+        busy.Dispose();
+        await vm.DisposeAsync();
+    }
+
+    /// <summary>
+    /// A change that was undone before the answer counts too: the holder gave up the busy state for a question of
+    /// its own and took it again, or Stop came back and went away. The program saw the operation move, so "Exit
+    /// anyway" does not end the process.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CloseWindow_OperationMovedAndCameBackWhileTheExitQuestionIsOpen_DoesNotExit(bool suspend)
+    {
+        var (vm, exits) = await OpenWithExitCounterAsync(await CreatePackageFileAsync(1));
+        var busy = vm.TryBeginBusy("Exporting", "resources")!;
+        busy.CanStop = false;
+
+        var closes = await CloseWithQuestionAsync(vm, MainWindowViewModel.ExitAnywayAnswer, () =>
+        {
+            if (suspend)
+            {
+                busy.Suspend();
+                busy.TryResume().Should().BeTrue();
+            }
+            else
+            {
+                busy.CanStop = true;
+                busy.CanStop = false;
+            }
+        });
+
+        closes.Should().BeFalse();
+        exits().Should().Be(0);
+        vm.StatusMessage.Should().Be($"Exporting. Close the window after it ends. {NoStopHint}");
         busy.Dispose();
         await vm.DisposeAsync();
     }

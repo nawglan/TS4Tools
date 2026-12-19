@@ -332,7 +332,7 @@ public partial class MainWindowViewModel
             catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or NotSupportedException)
             {
                 // The process ends in each case. FailFast is louder (a crash report), so it is the last way only.
-                Environment.FailFast("TS4Tools did not end after the user chose to exit without an operation that hangs.");
+                Environment.FailFast("TS4Tools did not end after the user chose to exit while an operation did not end.");
             }
         })
         { IsBackground = true, Name = "exit watchdog" };
@@ -427,9 +427,10 @@ public partial class MainWindowViewModel
     {
         var name = _activeSave is { } save ? save.FileName : "<name of the package>";
         var seconds = Math.Floor(quiet.TotalSeconds).ToString("N0", CultureInfo.CurrentCulture);
+        // "A file that it writes": an import of one resource holds the busy state too, and it writes no file.
         return $"{what} reported no progress in the last {seconds} seconds. It can still be at "
-            + "work: a write to a slow disk or share reports nothing for a long time."
-            + "\n\nExit anyway? The file that it writes can be left incomplete or damaged, and changes that are not "
+            + "work: a slow disk or share can report nothing for a long time."
+            + "\n\nExit anyway? A file that it writes can be left incomplete or damaged, and changes that are not "
             + "saved are lost. The window settings are not saved."
             + "\n\nIf a package is damaged after the exit: the write of a package first writes the complete new "
             + $"package to a temporary file. That file is beside the package that is written, with a name like "
@@ -457,8 +458,13 @@ public partial class MainWindowViewModel
     /// saved, and unsaved changes are lost: the question says so.
     /// </para>
     /// <para>
-    /// Limits: while another dialog of the window is open, a close request is ignored, so the question cannot be
-    /// reached then. A log-off of the system is a close request like any other.
+    /// The close of the window can itself wait for an operation: the user answers "Save" at its question, and that
+    /// save hangs. The window sends each further close request to <see cref="RefuseCloseRequestDuringCloseAsync"/>,
+    /// so the same rule applies there.
+    /// </para>
+    /// <para>
+    /// Limits: while a dialog of the window is open, a close request is ignored, so the question cannot be reached
+    /// then. A log-off of the system is a close request like any other.
     /// </para>
     /// </remarks>
     /// <returns>True if the window must stay open.</returns>
@@ -491,6 +497,7 @@ public partial class MainWindowViewModel
             defaultIndex: KeepWaitingAnswer, cancelIndex: KeepWaitingAnswer);
 
         // Everything below reads the state again: it can change while the question is open.
+        var recordStands = ReferenceEquals(_closeRefusedWithNoStop, first);
         if (!ReferenceEquals(_busy, busy))
         {
             // The operation ended, or it gave up the busy state for a question of its own (Suspend). Nothing blocks
@@ -501,11 +508,13 @@ public partial class MainWindowViewModel
             else StatusMessage = $"{what} no longer blocks the close. The window stays open.";
             return true;
         }
-        if (!CannotStop(busy) || MarkOf(busy) != mark)
+        if (!recordStands || !CannotStop(busy) || MarkOf(busy) != mark)
         {
             // Stop works again (a save phase ended), or the operation reported progress while the question was open,
-            // so it does not hang. No exit, also for "Exit anyway": the answer was for an operation with no Stop and
-            // no progress.
+            // so it does not hang. The record is gone when one of these happened and was undone before the answer:
+            // Stop came back and went away, or the holder gave up the busy state for a question of its own and took
+            // it again (ReleaseBusy and OnCanStopBusyChanged clear the record). No exit, also for "Exit anyway": the
+            // answer was for an operation with no Stop and no progress.
             RefuseCloseFirstTime(busy);
             return true;
         }
@@ -519,6 +528,26 @@ public partial class MainWindowViewModel
         // "Keep waiting": the refusal stays as it is, so the next close request asks again while nothing is reported.
         StatusMessage = CloseRefusedMessage(busy, TimeSpan.Zero);
         return true;
+    }
+
+    /// <summary>
+    /// A close request of the window that comes while an earlier close request is still at work
+    /// (<see cref="PrepareWindowCloseAsync"/> did not return yet). The window stays open in each case. When that
+    /// earlier close waits for an operation that holds the busy state, this is the check of
+    /// <see cref="RefuseWindowCloseWhileBusyAsync"/>: the status text, and after the quiet time the question to exit.
+    /// </summary>
+    /// <remarks>
+    /// The usual case of issue #170: the user closes the window with unsaved changes and answers "Save", and the
+    /// save hangs while it replaces the file, with no Stop. The window ignores a close request while its close is
+    /// at work, so without this method the user could not reach the question and had to end the process. With no
+    /// holder of the busy state (a question of the close is open, or the settings are saved) the method does
+    /// nothing.
+    /// </remarks>
+    internal async Task RefuseCloseRequestDuringCloseAsync()
+    {
+        if (_disposed || _busy is not { } busy) return;
+        // The result says if the close can go on. The close that is at work decides that for itself.
+        await RefuseWindowCloseWhileBusyAsync(busy);
     }
 
     /// <summary>Stops the operation that holds the busy state, at its next safe point (button and Escape).</summary>
