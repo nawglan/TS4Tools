@@ -15,6 +15,14 @@ internal static class ScanPaths
     private const string PackageExtension = ".package";
 
     /// <summary>The token of the hidden folder that <paramref name="fullPath"/> is, or null when it is no hidden folder.</summary>
+    /// <remarks>
+    /// The match is by text, and it includes a second name of the profile
+    /// (<see cref="PathReplacement.IsProfileAlias"/>): a root whose text is that name shows as the token, so the
+    /// name stays hidden. On Windows the full path of a root that exists never has that text, because
+    /// <see cref="Path.GetFullPath(string)"/> expands a short name (the scan builds each root with it). So the
+    /// folder of another account does not get the token on this way (GitHub issue 221). A short name that Windows
+    /// cannot expand keeps its text and shows as the token: hiding a name is the safe side of that rare case.
+    /// </remarks>
     private static string? HiddenFolderToken(PathRedactor redactor, string fullPath)
     {
         foreach (var hidden in redactor.Replacements)
@@ -65,7 +73,7 @@ internal static class ScanPaths
     /// The identity (<see cref="Identity"/>) and the token of each hidden folder of <paramref name="redactor"/>, so a
     /// root can match a hidden folder through a symbolic link. <see cref="NameRoots"/> and
     /// <see cref="ScanRootSet.Create"/> use the result. The list has each pair one time, also when two hidden
-    /// folders have one identity (the profile and its Windows short form, for example).
+    /// folders have one identity (two entries with one token that lead to one folder through a link).
     /// </summary>
     /// <remarks>
     /// The method resolves every hidden folder, also when the text of each root is its identity. The text of a hidden
@@ -77,8 +85,8 @@ internal static class ScanPaths
     /// <para>
     /// A second name of the profile (<see cref="PathReplacement.IsProfileAlias"/>, a Windows short form) gives no
     /// entry. The redactor makes such a name only together with the entry of the profile itself, and a short form of
-    /// the profile has the identity of that entry. The redactor cannot tell the short form of the profile from the short form of the
-    /// folder of another account (<c>C:\Users\AL~1</c> for the profile <c>C:\Users\bob</c>, after
+    /// the profile has the identity of that entry. The redactor cannot tell the short form of the profile from the
+    /// short form of the folder of another account (<c>C:\Users\AL~1</c> for the profile <c>C:\Users\bob</c>, after
     /// <c>runas /env</c>). The file system expands a short form, so without this rule the folder of the other account
     /// would get the profile token, and two folders would share one token (GitHub issue 221). The redactor still
     /// hides the text of the short form.

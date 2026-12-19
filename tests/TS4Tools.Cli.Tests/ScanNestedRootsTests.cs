@@ -287,7 +287,7 @@ public class ScanNestedRootsTests
     public async Task HiddenFolders_ProfileAliasThatLeadsToAnotherFolder_GivesTheProfileOnly()
     {
         using var scratch = new Scratch();
-        var (plain, _, _, _) = await ProfileBelowALinkAsync(scratch);
+        var (plain, _, _, link) = await ProfileBelowALinkAsync(scratch);
         string profile = plain.Replacements[0].Path, token = PathRules.Current.ProfileToken;
         string otherAccount = scratch.PathOf("top", "home", "OTHER_ACCOUNT");
         await TestPackages.StblPackageAsync(Path.Combine(otherAccount, "Mods", "x.package"), 1);
@@ -305,11 +305,14 @@ public class ScanNestedRootsTests
         // The first row of the table of the issue: the folder of the other account is a root with its own name.
         var root = Root(redactor, otherAccount);
         root.Name.Should().Be("OTHER_ACCOUNT");
-        // The second row: a root above both folders gives two package paths that differ.
-        string top = scratch.PathOf("top", "home");
-        var scan = Scan(redactor, top);
-        scan.Redactor.Redact(Path.Combine(top, "MARKER_ACCOUNT", "Mods", "x.package"))
-            .Should().NotBe(scan.Redactor.Redact(Path.Combine(top, "OTHER_ACCOUNT", "Mods", "x.package")));
+        // The second row: a root above both folders gives two package paths that differ. The root is the real
+        // folder, and then a link to it, as in the issue.
+        foreach (string top in new[] { scratch.PathOf("top", "home"), link })
+        {
+            var scan = Scan(redactor, top);
+            scan.Redactor.Redact(Path.Combine(top, "MARKER_ACCOUNT", "Mods", "x.package"))
+                .Should().NotBe(scan.Redactor.Redact(Path.Combine(top, "OTHER_ACCOUNT", "Mods", "x.package")), top);
+        }
     }
 
     /// <summary>A second name of the profile that leads to the profile adds no entry: the profile has it (issue 221).</summary>
@@ -336,7 +339,8 @@ public class ScanNestedRootsTests
     [Fact]
     public async Task HiddenFolders_TwoHiddenFoldersWithOneIdentity_GiveOneEntryAndOneAlias()
     {
-        // As the profile and its Windows short form: two spellings of one folder with one token.
+        // Two entries with one token that lead to one folder through a link. A Windows short form of the profile
+        // is another case: it has IsProfileAlias and gives no entry (see the two tests above).
         using var scratch = new Scratch();
         var (plain, _, _, link) = await ProfileBelowALinkAsync(scratch);
         string token = PathRules.Current.ProfileToken;

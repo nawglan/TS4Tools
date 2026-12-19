@@ -143,6 +143,9 @@ internal enum PathRedactorFallback
 /// form from an environment variable (<see cref="PathRedactor.ProfileAliases"/>). Such a name can be the short form
 /// of the folder of another account. Hiding its text is safe. Code that resolves the path through the file system
 /// must make sure that it leads to the profile folder before it gives that folder the token (GitHub issue 221).
+/// The rule is wider than the profile: each new source of a name that the redactor has only as text, with no
+/// proof of the folder that it leads to, must set this flag. The default, false, lets the scan resolve the path
+/// through the file system and give the token to the folder that it finds.
 /// </param>
 internal readonly record struct PathReplacement(string Path, string Replacement, bool IsProfileAlias = false);
 
