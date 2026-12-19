@@ -1,3 +1,5 @@
+using TS4Tools.Extensions;
+
 namespace TS4Tools.UI.Services;
 
 /// <summary>
@@ -480,38 +482,22 @@ public sealed class HelperInstance
     public bool UsesFileExport => _definition.UsesFileExport;
 
     /// <summary>
-    /// Gets the temp filename for this resource.
+    /// Makes the path of the file for one run of this helper, in the temporary folder of the system. Every call
+    /// gives a new path (see <see cref="ExternalEditFile"/>).
     /// </summary>
     /// <param name="resourceName">Optional resource name.</param>
-    /// <returns>Full path to temp file.</returns>
+    /// <returns>The full path of the file. The file does not exist yet.</returns>
     /// <remarks>
-    /// Source: legacy_references/Sims4Tools/s4pi Extras/Helpers/Helpers.cs lines 126-127
-    /// Uses TGIN format: S4_Type_Group_Instance[_Name]
+    /// Source: legacy_references/Sims4Tools/s4pi Extras/Helpers/Helpers.cs lines 126-127 (the file is in the
+    /// temporary folder and has the TGIN name) and legacy_references/Sims4Tools/s4pi Extras/Extensions/TGIN.cs
+    /// lines 160-181 (the name ends in the extension of the type, so that the helper program knows the kind of the
+    /// file). <see cref="ExternalEditFile"/> states the planned difference from legacy in the name.
     /// </remarks>
-    public string GetTempFilename(string? resourceName = null)
-    {
-        var name = $"S4_{_resourceType:X8}_{_resourceGroup:X8}_{_instance:X16}";
-        if (!string.IsNullOrEmpty(resourceName))
-        {
-            // Sanitize the name for use in filename
-            var safeName = string.Join("_", resourceName.Split(Path.GetInvalidFileNameChars()));
-            name += $"_{safeName}";
-        }
-        return Path.Combine(Path.GetTempPath(), name);
-    }
-
-    /// <summary>
-    /// The end of the name of a file for one run of an external program: the local time and a random part. A file
-    /// that holds an edit that was not applied is kept, so every run gets a file of its own and no later run
-    /// writes over that file or deletes it. The time comes first, so the newest file of a resource is the last
-    /// one by name.
-    /// </summary>
-    /// <remarks>
-    /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1215-1218 (EditOte: a new name for every run,
-    /// from the time).
-    /// </remarks>
-    internal static string NewRunSuffix() =>
-        $"{DateTime.Now:yyyyMMdd-HHmmss}_{Guid.NewGuid().ToString("N")[..8]}";
+    public string NewRunFilePath(string? resourceName = null) =>
+        Path.Combine(Path.GetTempPath(), ExternalEditFile.NewName(
+            new ResourceKey(_resourceType, _resourceGroup, _instance),
+            ExtList.GetExtension(_resourceType),
+            resourceName));
 
     /// <summary>
     /// Expands command and arguments with the actual filename and resource properties.
@@ -673,11 +659,9 @@ public sealed class HelperInstance
         IReadOnlyDictionary<string, string>? properties,
         Action? processExited)
     {
-        // Every run has a file of its own. Legacy uses one name for each key
-        // (legacy_references/Sims4Tools/s4pi Extras/Helpers/Helpers.cs line 209); it can do that because it blocks
-        // its window while the helper runs and never keeps the file. Here a file that could not be read is kept,
-        // and a later run for the same resource must not write over it or delete it.
-        var tempFile = $"{GetTempFilename(resourceName)}_{NewRunSuffix()}";
+        // Every run has a file of its own: a file that could not be read is kept, and a later run for the same
+        // resource must not write over it or delete it (see ExternalEditFile).
+        var tempFile = NewRunFilePath(resourceName);
 
         // True while the file can hold changes that were not read: from the read of the file after the helper
         // ended until that read returns. A read that fails leaves it true, and the file is then kept.

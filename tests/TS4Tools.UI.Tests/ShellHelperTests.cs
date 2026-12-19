@@ -367,7 +367,7 @@ public sealed class ShellHelperTests : IDisposable
     // The files that runs of a helper left in the temporary folder for a resource name. Every test uses a name of
     // its own, so test runs at the same time do not see the files of each other.
     private static string[] HelperFiles(HelperInstance helper, string resourceName) =>
-        Directory.GetFiles(Path.GetTempPath(), Path.GetFileName(helper.GetTempFilename(resourceName)) + "*");
+        Directory.GetFiles(Path.GetTempPath(), $"*_{resourceName}*");
 
     private static string UniqueResourceName(string purpose) => $"{purpose}-{Guid.NewGuid():N}";
 
@@ -463,12 +463,145 @@ public sealed class ShellHelperTests : IDisposable
 
         var helper = Instance("sh", "-c \"exit 3\" \"{}\"");
         var name = UniqueResourceName("failed");
+        try
+        {
+            var result = await helper.ExecuteAsync(new byte[] { 1 }, name);
 
-        var result = await helper.ExecuteAsync(new byte[] { 1 }, name);
+            result.Success.Should().BeFalse();
+            result.UnreadFile.Should().BeNull();
+            HelperFiles(helper, name).Should().BeEmpty();
+        }
+        finally
+        {
+            // A run that fails the assertions must not leave its file in the temporary folder.
+            DeleteHelperFiles(helper, name);
+        }
+    }
 
-        result.Success.Should().BeFalse();
-        result.UnreadFile.Should().BeNull();
-        HelperFiles(helper, name).Should().BeEmpty();
+    [Fact]
+    public void NewRunFilePath_IsInTheTemporaryFolder_AndEndsInTheExtensionOfTheType()
+    {
+        // Legacy gives the helper file the extension of the type (TGIN.cs lines 160-181), so that the helper
+        // program knows the kind of the file. The extension comes after the part that differs for every run.
+        var path = Instance("tool", "{}").NewRunFilePath("My Strings");
+
+        Path.GetDirectoryName(path).Should().Be(Path.GetDirectoryName(Path.Combine(Path.GetTempPath(), "x")));
+        Path.GetFileName(path).Should().MatchRegex(
+            "^S4_220557DA_00000000_0000000000000001_[0-9]{8}-[0-9]{6}Z_[0-9a-f]{8}_My Strings\\.stbl$");
+        Instance("tool", "{}").NewRunFilePath("My Strings").Should().NotBe(path, "every run has a file of its own");
+    }
+
+    [Fact]
+    public async Task FileHelper_LongResourceName_StillRuns()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+
+        // Issue #179: with a name of about 190 bytes or more, the file name was longer than the 255 bytes that a
+        // file system takes, and the write of the file threw.
+        var helper = Instance("sh", "-c \"echo y >> \\\"$0\\\"\" \"{}\"");
+        var name = UniqueResourceName("long") + new string('n', 300);
+
+        var result = await helper.ExecuteAsync(new byte[] { (byte)'x', (byte)'\n' }, name);
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        Encoding.UTF8.GetString(result.ModifiedData!).Should().Be("x\ny\n");
+    }
+
+    [Fact]
+    public async Task ProcessExited_ClipboardHelper_IsCalledOneTimeAfterTheExit_BeforeTheClipboardIsRead()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var clipboard = HelperClipboard([9]);
+        var calls = 0;
+        var readBeforeTheCall = false;
+
+        var result = await Instance("sh", "-c \"exit 0\"").ExecuteAsync(new byte[] { 1 }, clipboard: clipboard,
+            processExited: () =>
+            {
+                calls++;
+                readBeforeTheCall = clipboard.HelperDataReads > 0;
+            });
+
+        result.ModifiedData.Should().Equal(9);
+        calls.Should().Be(1);
+        readBeforeTheCall.Should().BeFalse("the caller must know that the program ended before its result is read");
+    }
+
+    [Fact]
+    public async Task ProcessExited_IsCalledAfterAnExitCodeThatIsNotZero()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var clipboardCalls = 0;
+        var fileCalls = 0;
+        var fileHelper = Instance("sh", "-c \"exit 3\" \"{}\"");
+        var name = UniqueResourceName("exit-code");
+        try
+        {
+            var clipboardResult = await Instance("sh", "-c \"exit 3\"").ExecuteAsync(
+                new byte[] { 1 }, clipboard: HelperClipboard([9]), processExited: () => clipboardCalls++);
+            var fileResult = await fileHelper.ExecuteAsync(new byte[] { 1 }, name, processExited: () => fileCalls++);
+
+            clipboardResult.Success.Should().BeFalse();
+            fileResult.Success.Should().BeFalse();
+            clipboardCalls.Should().Be(1);
+            fileCalls.Should().Be(1);
+        }
+        finally
+        {
+            DeleteHelperFiles(fileHelper, name);
+        }
+    }
+
+    [Fact]
+    public async Task ProcessExited_IsNotCalledIfTheProgramDoesNotStart()
+    {
+        // No program ran, so no result is pending: the caller must not keep its window open for one.
+        var missing = Path.Combine(_folder, "no-such-program-" + Guid.NewGuid().ToString("N"));
+        var calls = 0;
+        var fileHelper = Instance(missing, "{}");
+        var name = UniqueResourceName("no-start");
+        try
+        {
+            var clipboardResult = await Instance(missing, "-x").ExecuteAsync(
+                new byte[] { 1 }, clipboard: HelperClipboard([9]), processExited: () => calls++);
+            var fileResult = await fileHelper.ExecuteAsync(new byte[] { 1 }, name, processExited: () => calls++);
+
+            clipboardResult.Success.Should().BeFalse();
+            fileResult.Success.Should().BeFalse();
+            calls.Should().Be(0);
+            HelperFiles(fileHelper, name).Should().BeEmpty("a helper that did not start leaves no file");
+        }
+        finally
+        {
+            DeleteHelperFiles(fileHelper, name);
+        }
+    }
+
+    [Fact]
+    public async Task ProcessExited_FileHelper_IsCalledOneTimeAfterTheExit_WhileTheFileIsStillThere()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var helper = Instance("sh", "-c \"echo y >> \\\"$0\\\"\" \"{}\"");
+        var name = UniqueResourceName("exited");
+        var calls = 0;
+        string[] filesAtTheCall = [];
+        try
+        {
+            var result = await helper.ExecuteAsync(new byte[] { (byte)'x', (byte)'\n' }, name, processExited: () =>
+            {
+                calls++;
+                filesAtTheCall = HelperFiles(helper, name);
+            });
+
+            result.Success.Should().BeTrue(result.ErrorMessage);
+            calls.Should().Be(1);
+            filesAtTheCall.Should().ContainSingle("the file is read and deleted after the call");
+            File.Exists(filesAtTheCall.Single()).Should().BeFalse("the file is deleted after the read");
+        }
+        finally
+        {
+            DeleteHelperFiles(helper, name);
+        }
     }
 
     [Fact]

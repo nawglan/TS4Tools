@@ -57,6 +57,18 @@ Release downloads (#136):
   download by its full name, for example `TS4Tools-linux-x64.tar.gz` or `ts4tools-cli-linux-x64.tar.gz`. A pattern
   that starts with `TS4Tools-` is not enough where the comparison ignores the letter case, as in PowerShell.
 
+The file that a helper program works on (#179):
+
+- The name of the file is `S4_<type>_<group>_<instance>_<time>Z_<random>[_<name>]<extension>`. 0.6.1 wrote
+  `S4_<type>_<group>_<instance>[_<name>]_<time>_<random>` with no extension. The extension is the one that the
+  application uses for the type, for example `.stbl` or `.dds`, as s4pe gave it. A helper script that takes the
+  resource name or the key from a fixed position of the file name must look again at the name.
+- The time in the name is UTC, in the Gregorian calendar. 0.6.1 wrote the local time in the calendar of the current
+  culture. The files of the text editor and of the hex editor (`S4_<type>_<group>_<instance>_<time>Z_<random>.txt`
+  or `.bin`) change in the same way.
+- The resource name in the file name has at most 100 UTF-8 bytes. A longer name is cut. In 0.6.1 a name of about
+  190 bytes or more made the helper fail.
+
 ## 0.6.1
 
 ### Changes in behavior

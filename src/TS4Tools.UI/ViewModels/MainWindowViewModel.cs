@@ -2898,9 +2898,13 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         // The edit is pending from the exit of the helper: its data is then read from its file or the clipboard,
         // and from there it is only in memory until it is applied, declined or kept.
         PendingExternalEdit? pending = null;
+
+        // The data that the helper receives: data that comes back the same is no edit.
+        ReadOnlyMemory<byte>? given = null;
         try
         {
             var data = await _package.GetResourceDataAsync(entry);
+            given = data;
             var result = await helper.ExecuteAsync(
                 data,
                 item.InstanceName,
@@ -2946,7 +2950,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             // The edit stays pending until its data is kept: a close must not end the program before that.
             try
             {
-                await FinishHelperEditAsync(key, modified);
+                await FinishHelperEditAsync(key, modified, given);
             }
             finally
             {
@@ -3980,10 +3984,14 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         // FinishEditorEditAsync).
         byte[]? modifiedData = null;
         var fileContent = EditorFileContent.Original;
+
+        // The data that is written for the editor: data that comes back the same is no edit.
+        ReadOnlyMemory<byte>? written = null;
         PendingExternalEdit? pending = null;
         try
         {
             var data = await _package.GetResourceDataAsync(entry);
+            written = data;
             tempFile = _fileSystem.CombinePath(_fileSystem.GetTempPath(), ExternalEditFileName(key, ".bin"));
 
             // Write to temp file
@@ -4064,7 +4072,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             // program before its data is kept.
             try
             {
-                await FinishEditorEditAsync(key, modifiedData, tempFile, fileContent, ".bin");
+                await FinishEditorEditAsync(key, modifiedData, tempFile, fileContent, ".bin", written);
             }
             finally
             {
