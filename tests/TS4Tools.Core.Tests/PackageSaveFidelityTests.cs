@@ -413,11 +413,14 @@ public sealed class PackageSaveFidelityTests : IDisposable
         package.BeforeOverwriteForTesting = () => throw new IOException("simulated disk failure");
 
         var save = async () => await package.SaveAsync();
-        var failure = (await save.Should().ThrowAsync<IOException>()).Which;
+        // The type of its own lets the application show this failure in a dialog (issue #157).
+        var failure = (await save.Should().ThrowAsync<PackageSaveDamagedException>()).Which;
         failure.Message.Should().Contain("simulated disk failure");
 
         string recovery = Directory.GetFiles(_tempDir, Path.GetFileName(path) + ".tmp-*").Should().ContainSingle().Subject;
         failure.Message.Should().Contain(recovery);
+        failure.RecoveryPath.Should().Be(recovery);
+        failure.PackagePath.Should().Be(Path.GetFullPath(path));
 
         // The kept file is the complete saved package.
         await using (var recovered = await DbpfPackage.OpenAsync(recovery))
@@ -429,14 +432,18 @@ public sealed class PackageSaveFidelityTests : IDisposable
         package.BeforeOverwriteForTesting = null;
         // key3 is clean, so reading it would go to the (damaged) backing file.
         var read = async () => await package.GetResourceDataAsync(package.Find(key3)!);
-        (await read.Should().ThrowAsync<IOException>()).Which.Message.Should().Contain(recovery);
+        (await read.Should().ThrowAsync<PackageSaveDamagedException>()).Which.RecoveryPath.Should().Be(recovery);
         var saveAgain = async () => await package.SaveAsync();
-        (await saveAgain.Should().ThrowAsync<IOException>()).Which.Message.Should().Contain(recovery);
+        var later = (await saveAgain.Should().ThrowAsync<PackageSaveDamagedException>()).Which;
+        later.Message.Should().Contain(recovery);
+        later.RecoveryPath.Should().Be(recovery);
+        later.PackagePath.Should().Be(failure.PackagePath, "each failure of one package names the same full path");
+        later.InnerException.Should().BeNull("only the save that failed carries the failure of the write");
         var toStream = async () => await package.SaveToStreamAsync(new MemoryStream());
-        (await toStream.Should().ThrowAsync<IOException>()).Which.Message.Should().Contain(recovery);
+        (await toStream.Should().ThrowAsync<PackageSaveDamagedException>()).Which.RecoveryPath.Should().Be(recovery);
         string other = Path.Combine(_tempDir, "other.package");
         var saveAs = async () => await package.SaveAsAsync(other);
-        (await saveAs.Should().ThrowAsync<IOException>()).Which.Message.Should().Contain(recovery);
+        (await saveAs.Should().ThrowAsync<PackageSaveDamagedException>()).Which.RecoveryPath.Should().Be(recovery);
         File.Exists(other).Should().BeFalse();
         File.Exists(recovery).Should().BeTrue("the recovery file is never deleted by the package");
     }

@@ -47,8 +47,10 @@ public sealed class DbpfPackage : IMutablePackage
     private readonly Microsoft.Win32.SafeHandles.SafeFileHandle? _fileHandle;
 
     // Set when an in-place save failed after it started overwriting the backing file: the file then no longer
-    // matches the in-memory index, so reading or saving from it would produce garbage. Holds the recovery copy.
-    private string? _damagedRecoveryPath;
+    // matches the in-memory index, so reading or saving from it would produce garbage. Holds the full path of the
+    // package file and the recovery copy. One field, so that the guard (ThrowIfBackingDamaged) cannot see a half-set
+    // state.
+    private (string PackagePath, string RecoveryPath)? _damage;
 
     /// <summary>
     /// Test seam: invoked by <see cref="SaveAsync(IProgress{PackageSaveProgress}?, CancellationToken)"/> just before it starts overwriting the backing file, so tests can
@@ -1212,10 +1214,12 @@ public sealed class DbpfPackage : IMutablePackage
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
             {
                 keepTemp = true;
-                _damagedRecoveryPath = tmpFile;
-                throw new IOException(
+                _damage = (fullPath, tmpFile);
+                // A type of its own (issue #157): the application shows this failure in a dialog, because the
+                // message names the only file that holds the data of the user.
+                throw new PackageSaveDamagedException(
                     $"Saving {fullPath} failed while overwriting it ({ex.Message}); the file may be damaged. " +
-                    $"The complete saved package was kept at {tmpFile}.", ex);
+                    $"The complete saved package was kept at {tmpFile}.", fullPath, tmpFile, ex);
             }
 
             // Re-read header to sync internal state
@@ -1401,10 +1405,11 @@ public sealed class DbpfPackage : IMutablePackage
 
     private void ThrowIfBackingDamaged()
     {
-        if (_damagedRecoveryPath != null)
-            throw new IOException(
-                $"An earlier save of {FilePath} failed while overwriting it, so the file may be damaged and this " +
-                $"package can no longer read from it. Close it and recover from {_damagedRecoveryPath}.");
+        if (_damage is { } damage)
+            throw new PackageSaveDamagedException(
+                $"An earlier save of {damage.PackagePath} failed while overwriting it, so the file may be damaged " +
+                $"and this package can no longer read from it. Close it and recover from {damage.RecoveryPath}.",
+                damage.PackagePath, damage.RecoveryPath);
     }
 
     /// <inheritdoc />
@@ -1415,7 +1420,14 @@ public sealed class DbpfPackage : IMutablePackage
 
         if (_stream != null && !_leaveOpen)
         {
-            _stream.Dispose();
+            try
+            {
+                _stream.Dispose();
+            }
+            catch (IOException) when (_damage != null)
+            {
+                // See DisposeAsync.
+            }
         }
         _streamLock.Dispose();
     }
@@ -1428,7 +1440,17 @@ public sealed class DbpfPackage : IMutablePackage
 
         if (_stream != null && !_leaveOpen)
         {
-            await _stream.DisposeAsync().ConfigureAwait(false);
+            try
+            {
+                await _stream.DisposeAsync().ConfigureAwait(false);
+            }
+            catch (IOException) when (_damage != null)
+            {
+                // The save that failed while it wrote over the file can leave bytes in the buffer of the stream. The
+                // close then tries that write again and fails the same way. The save already reported the failure,
+                // and the recovery file holds the data, so the close of the package must not fail too: a caller
+                // that closes the package after the failed save would lose its own report of the recovery file.
+            }
         }
         _streamLock.Dispose();
     }

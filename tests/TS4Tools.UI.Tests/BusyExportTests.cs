@@ -250,6 +250,57 @@ public sealed class BusyExportTests : IDisposable
         await vm.DisposeAsync();
     }
 
+    /// <summary>
+    /// Export to an existing package saves that package in place. If the write over the file fails, the user gets the
+    /// dialog with the recovery file: the target is closed after the export, so nothing else can show the path again
+    /// (issue #157). The open package is not the damaged one, so its title stays as it is.
+    /// </summary>
+    [Fact]
+    public async Task ExportToPackage_SaveOfExistingTargetFailsWhileOverwriting_ShowsDialogWithRecoveryPath()
+    {
+        var path = await CreatePackageFileAsync(3);
+        var target = await CreatePackageFileAsync(1, "target.package");
+        var vm = await OpenSelectedAsync(path);
+        var title = vm.Title;
+        _ops.ExportPackages.Enqueue(target);
+        _ops.ExportDuplicatesAnswer = ExportDuplicatesPromptResult.Replace;
+        vm.ExportTargetOpenedForTesting = OverwriteFailure.Arm;
+
+        await vm.ExportToPackageCommand.ExecuteAsync(null);
+
+        var recovery = Directory.GetFiles(_tempDir, "target.package.tmp-*").Should().ContainSingle().Subject;
+        vm.StatusMessage.Should().StartWith("Export error: ").And.Contain(ErrorText.Redact(recovery));
+        _ops.MessageTitles.Should().Equal(MainWindowViewModel.SaveDamagedDialogTitle);
+        _ops.Messages.Should().ContainSingle().Which.Should().Contain(ErrorText.Redact(recovery))
+            .And.NotContain("Close the package");
+        vm.Title.Should().Be(title);
+        vm.IsBusy.Should().BeFalse();
+        await vm.DisposeAsync();
+    }
+
+    /// <summary>
+    /// After a failed save of the open package, an export fails on the read of that package with the same exception
+    /// type. The dialog then speaks about the open package, which the user must close, and not about the target.
+    /// </summary>
+    [Fact]
+    public async Task ExportToPackage_FromAPackageWithADamagedFile_ShowsTheDialogForTheOpenPackage()
+    {
+        var path = await CreatePackageFileAsync(3);
+        var vm = await OpenSelectedAsync(path);
+        OverwriteFailure.Arm(vm.CurrentPackageForTesting!);
+        await vm.SaveCommand.ExecuteAsync(null);
+        _ops.Messages.Should().ContainSingle();
+        _ops.ExportPackages.Enqueue(Path.Combine(_tempDir, "target.package"));
+
+        await vm.ExportToPackageCommand.ExecuteAsync(null);
+
+        _ops.Messages.Should().HaveCount(2);
+        _ops.Messages[1].Should().StartWith("An earlier save failed while it wrote over ").And.Contain("Close the package");
+        vm.StatusMessage.Should().StartWith("Export error: ");
+        vm.IsBusy.Should().BeFalse();
+        await vm.DisposeAsync();
+    }
+
     [Fact]
     public async Task ExportToPackage_StopBetweenTwoResources_WritesTheTargetWithTheResourcesBefore()
     {

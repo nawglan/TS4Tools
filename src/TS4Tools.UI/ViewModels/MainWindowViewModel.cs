@@ -2796,7 +2796,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         var name = string.IsNullOrEmpty(PackagePath) ? "[New Package]" : _fileSystem.GetFileName(PackagePath);
         var dirtyMarker = _isPackageDirty ? "*" : string.Empty;
         var readOnlyMarker = IsReadOnly ? " [Read Only]" : string.Empty;
-        Title = $"TS4Tools - {name}{dirtyMarker}{readOnlyMarker}";
+        Title = $"TS4Tools - {name}{dirtyMarker}{readOnlyMarker}{SaveDamageTitleMarker()}";
     }
 
     /// <summary>
@@ -3039,6 +3039,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         var package = _package;
         var fileName = _fileSystem.GetFileName(PackagePath);
         if (TryBeginSave(fileName, owner) is not { } session) return SaveNotDone();
+        PackageSaveDamagedException? damaged = null;
         try
         {
             if (SaveStartingForTesting is { } hold) await hold(session);
@@ -3056,12 +3057,12 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         }
         catch (Exception ex)
         {
-            StatusMessage = $"Save error: {ErrorText.Of(ex)}";
+            damaged = NoteSaveError(ex, package);
             return SaveNotDone();
         }
         finally
         {
-            EndSave(session);
+            await EndSaveAsync(session, damaged);
         }
     }
 
@@ -3235,6 +3236,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         // busy state itself, EndSave also releases the state, so work that waits for the save goes on while the
         // dialog is open (issue #165). An owner save (the auto-save of an import) keeps the state of its batch.
         string? savedButNotShown;
+        PackageSaveDamagedException? damaged = null;
         try
         {
             try
@@ -3250,7 +3252,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             }
             catch (Exception ex)
             {
-                StatusMessage = $"Save error: {ErrorText.Of(ex)}";
+                damaged = NoteSaveError(ex, package);
                 return Stopped();
             }
 
@@ -3258,7 +3260,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         }
         finally
         {
-            EndSave(session);
+            await EndSaveAsync(session, damaged);
         }
 
         if (savedButNotShown != null)
@@ -3437,6 +3439,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         var copyName = _fileSystem.GetFileName(copyPath);
         if (TryBeginSave(copyName) is not { } session) return;
+        PackageSaveDamagedException? damaged = null;
         try
         {
             if (SaveStartingForTesting is { } hold) await hold(session);
@@ -3450,11 +3453,11 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         }
         catch (Exception ex)
         {
-            StatusMessage = $"Save error: {ErrorText.Of(ex)}";
+            damaged = NoteSaveError(ex, package);
         }
         finally
         {
-            EndSave(session);
+            await EndSaveAsync(session, damaged);
         }
     }
 
