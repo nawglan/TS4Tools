@@ -862,7 +862,9 @@ public sealed class ResourceNamesTests : IDisposable
         saved.Should().BeTrue();
         statusBeforeTheSave.Should().Be(MainWindowViewModel.NameBudgetMessage, "the budget ran out in the first chunk");
         var aliasRows = vm.Resources.Where(r => r.Key.Instance >= 0xA0000).ToList();
-        aliasRows.Count(r => r.NameText == "shared").Should().BeGreaterThan(50, "the rows of the first chunk are read again: no used-up state stays");
+        var named = aliasRows.Count(r => r.NameText == "shared");
+        named.Should().BeGreaterThan(50, "the rows of the first chunk are read again: no used-up state stays");
+        named.Should().BeLessThan(aliases / 2, "the rows that the budget refused before the save stay without a name");
         vm.NameReadPhaseForTesting.Should().Be(MainWindowViewModel.NameReadPhase.Done);
     });
 
