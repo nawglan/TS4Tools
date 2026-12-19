@@ -774,6 +774,51 @@ public sealed class ShellEditTests
         vm.StatusMessage.Should().Be("Hex editor error: the file is gone");
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task HexEditor_TheEditorRemovedItsFile_SaysSo_AndDoesNotSayThatAnEditIsLost(bool ignoreTimestamp)
+    {
+        // Issue #179, the usual case: the file is gone when the editor ends. A missing file has another write
+        // time than the written file, so before the fix it counted as an edit, the read failed, and the status
+        // ended with "The edited data could not be kept".
+        MockFileSystemService? fs = null;
+        var launcher = new FakeLauncher((_, args) =>
+        {
+            fs!.DeleteFile(args);
+            return Task.CompletedTask;
+        });
+        var (vm, mockFs, _) = await CreateAsync(
+            new AppSettings { HexEditorCommand = "hexed", HexEditorIgnoreTimestamp = ignoreTimestamp }, launcher);
+        fs = mockFs;
+        await SelectAsync(vm, TextKey);
+
+        await vm.ExecuteHexEditorAsync();
+
+        vm.StatusMessage.Should().Be("Hex editor closed. Its file is gone, so no changes were read");
+        vm.IsPackageDirty.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task EditInTextEditor_TheEditorRemovedItsFile_SaysSo_AndDoesNotAskForACommit()
+    {
+        MockFileSystemService? fs = null;
+        var dialogs = new FakeDialogService();
+        var launcher = new FakeLauncher((_, args) =>
+        {
+            fs!.DeleteFile(args);
+            return Task.CompletedTask;
+        });
+        var (vm, mockFs, _) = await CreateAsync(new AppSettings { TextEditorCommand = "ed" }, launcher, dialogs);
+        fs = mockFs;
+        await SelectAsync(vm, TextKey);
+
+        await vm.EditInTextEditorCommand.ExecuteAsync(null);
+
+        dialogs.CommitPrompts.Should().BeEmpty();
+        vm.StatusMessage.Should().Be("Text editor closed. Its file is gone, so no changes were read");
+    }
+
     [Fact]
     public async Task HexEditor_IgnoreTimestamp_UnchangedData_EndsWithNoChanges_AndDoesNotChangeThePackage()
     {
@@ -988,8 +1033,8 @@ public sealed class ShellEditTests
     [Fact]
     public async Task ExternalEdits_TheFileNamesTakeTheTimeFromTheClockOfTheViewModel()
     {
-        // The editor file and the kept copy of helper data get their time from one clock, so that the files of a
-        // resource sort in time order.
+        // The file of an editor takes its time from the clock of the view model. The kept copy of helper data
+        // does too (BusyStateTests, HelperCommit_AnotherPackageWasOpenedWhileTheHelperRan_...).
         var clock = new ManualClock { UtcNow = new DateTimeOffset(2031, 2, 3, 4, 5, 6, 7, TimeSpan.Zero) };
         string? editorFile = null;
         var launcher = new FakeLauncher((_, args) =>
@@ -1002,8 +1047,9 @@ public sealed class ShellEditTests
 
         await vm.ExecuteHexEditorAsync();
 
-        editorFile.Should().MatchRegex(
-            "/S4_03B33DDF_00000000_0000000000003333_20310203-040506-007Z_[0-9a-f]{8}\\.bin$");
+        // The file name only: the separator before it differs between systems.
+        Path.GetFileName(editorFile).Should().MatchRegex(
+            "^S4_03B33DDF_00000000_0000000000003333_20310203-040506-007Z_[0-9a-f]{8}\\.bin$");
     }
 
     [Fact]

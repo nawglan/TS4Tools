@@ -86,6 +86,8 @@ public class ExternalEditFileTests
     [InlineData(".bin", "name_with_under_scores-and-hyphens")]
     [InlineData(".txt", null)]
     [InlineData(".xml", "20261220-041011-045Z_0123abcd")]
+    [InlineData(".stbl", "Pack%41 50%AB")]
+    [InlineData(".stbl", "a%%+b")]
     public void NewName_ReadAsAnImportFileName_GivesTheKeyAndTheResourceName_WithoutTheRunPart(
         string extension, string? resourceName)
     {
@@ -97,6 +99,17 @@ public class ExternalEditFileTests
 
         parsed.Key.Should().Be(Key);
         parsed.ResourceName.Should().Be(resourceName);
+    }
+
+    [Fact]
+    public void Parse_AnEditorFileOf061_GivesTheKeyAndNoResourceName()
+    {
+        // 0.6.1 named an editor file with the local time, no milliseconds and no "Z". Such a file can still be
+        // in the temporary folder of a user.
+        var parsed = Tgin.Parse("S4_220557DA_80000000_1122334455667788_20261219-231011_0123abcd.txt");
+
+        parsed.Key.Should().Be(Key);
+        parsed.ResourceName.Should().BeNull();
     }
 
     [Fact]

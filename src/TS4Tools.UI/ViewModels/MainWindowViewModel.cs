@@ -2887,6 +2887,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         // pending, the wrapper is still that of the row before it and is not used.
         var properties = HelperProperties.From(ReferenceEquals(_loadedResourceItem, item) ? _currentResourceWrapper : null);
 
+        // The name for the file of the helper and for a kept copy of its data, read with the row for the same reason.
+        var resourceName = item.InstanceName;
+
         StatusMessage = $"Running {helper.Label}...";
 
         // The data the helper returned, until it is committed, declined or kept. The helper has deleted its own file
@@ -2903,7 +2906,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             var data = await _package.GetResourceDataAsync(entry);
             var result = await helper.ExecuteAsync(
                 data,
-                item.InstanceName,
+                resourceName,
                 properties,
                 Clipboard,
                 processExited: () => pending ??= BeginExternalEdit(),
@@ -2949,7 +2952,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             // The edit stays pending until its data is kept: a close must not end the program before that.
             try
             {
-                await FinishHelperEditAsync(key, modified);
+                await FinishHelperEditAsync(key, resourceName, modified);
             }
             finally
             {
@@ -4006,6 +4009,15 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             // timestamp says that it does not.
             pending = BeginExternalEdit();
             fileContent = EditorFileContent.MaybeEdit;
+            if (!_fileSystem.FileExists(tempFile))
+            {
+                // The program removed or moved its file, so there is nothing to read. Without this branch the
+                // missing file counts as a changed timestamp, and the failed read ends with "The edited data
+                // could not be kept" (issue #179). The status does not say "no changes": that is not known.
+                fileContent = EditorFileContent.Original;
+                StatusMessage = "Hex editor closed. Its file is gone, so no changes were read";
+                return;
+            }
 
             // Check for modifications
             if (_fileSystem.GetLastWriteTimeUtc(tempFile) != lastWriteTime)

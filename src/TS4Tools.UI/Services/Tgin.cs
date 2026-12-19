@@ -59,7 +59,20 @@ public readonly partial record struct Tgin(uint ResourceType, uint ResourceGroup
             value = value[3..];
         }
 
-        var marker = value.IndexOf("%%+", StringComparison.Ordinal);
+        // Planned difference from legacy: the file of an external edit (ExternalEditFile) has the time and a
+        // random part between the key and the resource name. A user imports such a file when an edit was kept,
+        // and that part is no part of the name of the resource. Such a name has no "%%+" part and is not escaped,
+        // so "%" in it is the character itself. Legacy has no such files.
+        var isExternalEditFile = false;
+        string? externalEditName = null;
+        var externalParts = value.Split(['_', '-'], 4);
+        if (externalParts.Length == 4 && ExternalEditFile.TryStripRunSuffix(externalParts[3], out var rest))
+        {
+            isExternalEditFile = true;
+            if (rest.Length > 0) externalEditName = rest;
+        }
+
+        var marker = isExternalEditFile ? -1 : value.IndexOf("%%+", StringComparison.Ordinal);
         if (marker >= 0)
         {
             value = value[..marker];
@@ -88,11 +101,7 @@ public readonly partial record struct Tgin(uint ResourceType, uint ResourceGroup
 
             if (parts.Length == 4)
             {
-                // Planned difference from legacy: the file of an external edit (ExternalEditFile) has the time
-                // and a random part between the key and the resource name. A user imports such a file when an
-                // edit was kept, and that part is no part of the name of the resource. Legacy has no such files.
-                var rest = RunSuffixRegex().Replace(parts[3], string.Empty);
-                if (rest.Length > 0) name = Unescape(rest);
+                name = isExternalEditFile ? externalEditName : Unescape(parts[3]);
             }
         }
 
@@ -188,9 +197,4 @@ public readonly partial record struct Tgin(uint ResourceType, uint ResourceGroup
 
     [GeneratedRegex("0x[0-9a-f]{8}!0x[0-9a-f]{16}\\.(trayitem|blueprint|bpi|householdbinary|hhi|sgi|room|rmi)", RegexOptions.IgnoreCase)]
     private static partial Regex Ts4FileNameRegex();
-
-    // The time and the random part of the file of an external edit, at the start of the name part, with the "_"
-    // before a resource name if one follows.
-    [GeneratedRegex("^" + ExternalEditFile.RunSuffixPattern + "(_|$)")]
-    private static partial Regex RunSuffixRegex();
 }

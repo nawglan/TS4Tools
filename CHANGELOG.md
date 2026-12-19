@@ -72,11 +72,19 @@ works on, and the file that keeps an edit that was not applied:
   `.bin`. The files of the text editor and of the hex editor keep `.txt` and `.bin`.
 - The resource name in the file name has at most 100 UTF-8 bytes. A longer name is cut. In 0.6.1 a name of about
   190 bytes or more made the helper fail.
+- The file that keeps the data of a helper has the resource name too, as the file of the helper has.
 - A program that returns the data as it received it made no edit. The run ends with a "(no changes)" status. 0.6.1
-  asked for a commit (or, for the hex editor, wrote the data) when the setting to ignore the write time was on or
-  the helper used the clipboard, and the package then counted as changed.
+  asked for a commit (or, for the hex editor, wrote the data), and the package then counted as changed. That
+  occurred when the program saved the file with no change (a new write time, the same data), when the setting to
+  ignore the write time was on, and when the helper used the clipboard. The application reads the file when the
+  program that it started ends. Start an editor that hands the file to a window that is already open in the mode
+  in which it waits, as before.
+- When an editor removed or moved its file, the status says that the file is gone. 0.6.1 said that the edited data
+  could not be kept.
 - An import or a replace from such a file takes the resource name from the file name without the time and the
-  random part. 0.6.1 took them as the start of the name.
+  random part. The name can be cut, and it has `_` for each character that a file name cannot hold. An editor file
+  that 0.6.1 kept is read in the same way. A helper file that 0.6.1 kept still gives the time as a part of the
+  name.
 
 ## 0.6.1
 

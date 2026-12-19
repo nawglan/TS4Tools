@@ -74,7 +74,8 @@ public sealed class BusyStateTests : IDisposable
         var vm = new MainWindowViewModel(_fileSystem, _dialogs, _ => null)
         {
             ResourceOpsDialogs = _ops,
-            SaveSettingsAsync = MainWindowViewModel.NoSettingsSave
+            SaveSettingsAsync = MainWindowViewModel.NoSettingsSave,
+            Clock = _clock
         };
         await vm.OpenRecentFileCommand.ExecuteAsync(path);
         vm.HasOpenPackage.Should().BeTrue();
@@ -1575,6 +1576,7 @@ public sealed class BusyStateTests : IDisposable
         // resource with the same key in the second one.
         var path = await CreatePackageFileAsync(1);
         var otherPath = await CreatePackageFileAsync(1, "other.package");
+        _clock.UtcNow = new DateTimeOffset(2031, 2, 3, 4, 5, 6, 7, TimeSpan.Zero);
         var vm = await OpenAsync(path);
         var result = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
         var clipboard = new GatedHelperClipboard(result.Task);
@@ -1602,6 +1604,8 @@ public sealed class BusyStateTests : IDisposable
         var kept = _fileSystem.SingleFileWith([9, 9]);
         kept.Should().EndWith(ExtList.GetExtension(key.ResourceType),
             "the copy has the extension of the type, as the file of a helper, so that the same program opens it");
+        Path.GetFileName(kept).Should().StartWith($"{ExternalEditFile.Stem(key)}_20310203-040506-007Z_",
+            "the time in the name is that of the clock of the view model");
         vm.StatusMessage.Should().Be(
             $"Test helper changes not committed: the package is no longer open. The edited data was kept: {kept}");
         await vm.DisposeAsync();

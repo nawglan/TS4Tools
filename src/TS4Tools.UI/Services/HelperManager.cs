@@ -641,7 +641,11 @@ public sealed class HelperInstance
     /// The clock for the time in the name of the helper file, so that it is the clock of the other files of
     /// external edits; null for the clock of the system.
     /// </param>
-    /// <returns>Result containing modified data if changed.</returns>
+    /// <returns>
+    /// The result. It holds data when the helper can have changed it: the write time of its file changed, the
+    /// helper ignores the write time, or it uses the clipboard. That data can be the data that the helper
+    /// received, and the caller compares the two.
+    /// </returns>
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pi Extras/Helpers/Helpers.cs lines 176-205 (execHelper),
     /// 252-279 (Execute). With a file the change is detected by the file's write time; with the clipboard

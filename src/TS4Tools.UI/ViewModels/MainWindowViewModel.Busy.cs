@@ -306,7 +306,10 @@ public partial class MainWindowViewModel
     /// </summary>
     internal static readonly TimeSpan ExitOfferQuietTime = TimeSpan.FromSeconds(10);
 
-    /// <summary>The clock of <see cref="ExitOfferQuietTime"/>. A test replaces it.</summary>
+    /// <summary>
+    /// The clock of <see cref="ExitOfferQuietTime"/> (its timestamp), and of the time in the names of the files
+    /// of external edits (its time of day, <c>ExternalEditFile</c>). A test replaces it.
+    /// </summary>
     internal TimeProvider Clock { get; init; } = TimeProvider.System;
 
     /// <summary>

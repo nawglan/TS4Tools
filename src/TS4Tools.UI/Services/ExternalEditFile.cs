@@ -13,7 +13,7 @@ namespace TS4Tools.UI.Services;
 /// for the editors and the helpers alike (issue #179). The order holds to the millisecond: two files of one
 /// millisecond sort by their random parts. An import of such a file takes the key and the resource name from
 /// its name and leaves out the time and the random part (<see cref="Tgin.Parse"/>,
-/// <see cref="RunSuffixPattern"/>).
+/// <see cref="TryStripRunSuffix"/>).
 /// </para>
 /// <para>
 /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1215-1218 (EditOte: a new name for every run, from
@@ -28,7 +28,7 @@ namespace TS4Tools.UI.Services;
 /// has no use for the program, and the extension is what tells it the kind of the file.
 /// </para>
 /// </remarks>
-internal static class ExternalEditFile
+internal static partial class ExternalEditFile
 {
     /// <summary>
     /// The most UTF-8 bytes of a resource name that go into a file name. A longer name is cut. The key and the
@@ -42,6 +42,45 @@ internal static class ExternalEditFile
     /// A regular expression for the part of a name that <see cref="NewRunSuffix"/> makes. Keep the two in step.
     /// </summary>
     internal const string RunSuffixPattern = "[0-9]{8}-[0-9]{6}-[0-9]{3}Z_[0-9a-f]{8}";
+
+    // The time and the random part at the start of the name part, with the "_" before a resource name if one
+    // follows.
+    [GeneratedRegex("^" + RunSuffixPattern + "(?:_|$)")]
+    private static partial Regex RunSuffixAtStartRegex();
+
+    // The whole name part of an editor file of 0.6.1 and earlier: the local time with no milliseconds and no "Z",
+    // and the random part. An export name never matches: it holds "-" only as "%2d" (Tgin.Escape).
+    [GeneratedRegex("^[0-9]{8}-[0-9]{6}_[0-9a-f]{8}$")]
+    private static partial Regex OldEditorSuffixRegex();
+
+    /// <summary>
+    /// Takes the time and the random part off the part of a file name that follows the key. This is the read
+    /// side of <see cref="NewName"/>, for the import of a kept file (<see cref="Tgin.Parse"/>).
+    /// </summary>
+    /// <param name="namePart">The text after <c>S4_&lt;type&gt;_&lt;group&gt;_&lt;instance&gt;_</c>, with no extension.</param>
+    /// <param name="resourceName">
+    /// The resource name as the file name holds it, or an empty text if there is none. It is not escaped
+    /// (<see cref="NewName"/> escapes nothing), so the caller must not unescape it. It can be shorter than the
+    /// name of the resource, and its characters that a file name cannot hold are "_".
+    /// </param>
+    /// <returns>True if the name part is that of a file of an external edit.</returns>
+    /// <remarks>
+    /// The editor files of 0.6.1 and earlier, which have no resource name, are read too. The helper files of
+    /// those versions have the time after the resource name and no extension, and they are not read: their
+    /// name part can be the name of an export.
+    /// </remarks>
+    internal static bool TryStripRunSuffix(string namePart, out string resourceName)
+    {
+        var match = RunSuffixAtStartRegex().Match(namePart);
+        if (match.Success)
+        {
+            resourceName = namePart[match.Length..];
+            return true;
+        }
+
+        resourceName = string.Empty;
+        return OldEditorSuffixRegex().IsMatch(namePart);
+    }
 
     /// <summary>The most bytes of a whole file name on the file systems in use.</summary>
     private const int MaxFileNameBytes = 255;

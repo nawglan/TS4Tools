@@ -303,9 +303,19 @@ public partial class MainWindowViewModel
 
             // The edit is pending from the exit of the editor, not from the commit prompt: the read of the file
             // below is an await, and a close that ends during it would leave the edit with no package. From here
-            // the file can hold an edit, until the timestamp says that it does not.
+            // the file can hold an edit, until the timestamp or the data says that it does not.
             pending = BeginExternalEdit();
             fileContent = EditorFileContent.MaybeEdit;
+            if (!_fileSystem.FileExists(file))
+            {
+                // The program removed or moved its file, so there is nothing to read. Without this branch the
+                // missing file counts as a changed timestamp, and the failed read ends with "The edited data
+                // could not be kept" (issue #179). The status does not say "no changes": that is not known.
+                fileContent = EditorFileContent.Original;
+                StatusMessage = "Text editor closed. Its file is gone, so no changes were read";
+                return;
+            }
+
             if (_fileSystem.GetLastWriteTimeUtc(file) != writtenTime)
             {
                 fileContent = EditorFileContent.Edit;
@@ -317,16 +327,18 @@ public partial class MainWindowViewModel
                 return;
             }
 
-            modified = await _fileSystem.ReadAllBytesAsync(file);
-            if (IsUnchanged(modified, data))
+            var returned = await _fileSystem.ReadAllBytesAsync(file);
+            if (IsUnchanged(returned, data))
             {
                 // No edit, whatever the timestamp says (see IsUnchanged). The run ends here, before the commit
                 // prompt, as for a timestamp that did not change.
-                modified = null;
                 fileContent = EditorFileContent.Original;
                 StatusMessage = "Text editor closed (no changes)";
                 return;
             }
+
+            // Only data that differs is an edit to keep: the last step keeps what is in this variable.
+            modified = returned;
 
             // AfterEditAsync sets the status. The edit ends (the data is applied or declined) before the details are
             // loaded again, so a load that fails does not make the edit count as not applied (as in the hex editor).
@@ -646,8 +658,8 @@ public partial class MainWindowViewModel
             StatusMessage += KeptMessage(null);
         }
 
-        // Else the file was not known to hold an edit (the timestamp did not change), so the status does not say
-        // that an edit is lost (issue #179).
+        // Else the file was not known to hold an edit (MaybeEdit), so the status does not say that an edit is lost
+        // (issue #179).
     }
 
     /// <summary>
@@ -683,11 +695,14 @@ public partial class MainWindowViewModel
     /// <param name="key">The key of the edited resource.</param>
     /// <param name="unapplied">The data that was neither applied nor declined; null if there is none.</param>
     /// <remarks>No legacy counterpart: legacy commits right after the program exits, so nothing is left over.</remarks>
-    private async Task FinishHelperEditAsync(ResourceKey key, byte[]? unapplied)
+    private async Task FinishHelperEditAsync(ResourceKey key, string? resourceName, byte[]? unapplied)
     {
-        // The copy gets the extension of the type, as the file that the helper worked on
-        // (HelperInstance.NewRunFilePath), so that the same program opens it.
-        if (unapplied != null) await KeepCopyOfUnappliedEditAsync(key, unapplied, ExtList.GetExtension(key.ResourceType));
+        // The copy gets the extension of the type and the resource name, as the file that the helper worked on
+        // (HelperInstance.NewRunFilePath), so that the same program opens it and an import gives the name back.
+        if (unapplied != null)
+        {
+            await KeepCopyOfUnappliedEditAsync(key, unapplied, ExtList.GetExtension(key.ResourceType), resourceName);
+        }
     }
 
     /// <summary>
@@ -697,12 +712,14 @@ public partial class MainWindowViewModel
     /// <param name="key">The key of the edited resource, for the file name.</param>
     /// <param name="data">The edited data.</param>
     /// <param name="extension">The extension of the file, with its dot.</param>
-    private async Task KeepCopyOfUnappliedEditAsync(ResourceKey key, byte[] data, string extension)
+    /// <param name="resourceName">The name of the resource for the file name; null for none.</param>
+    private async Task KeepCopyOfUnappliedEditAsync(
+        ResourceKey key, byte[] data, string extension, string? resourceName = null)
     {
         // The write is an await: another operation can set the status message during it. The path then goes into
         // a message of its own, not onto the end of that other message.
         var status = StatusMessage;
-        string? path = _fileSystem.CombinePath(_fileSystem.GetTempPath(), ExternalEditFileName(key, extension));
+        string? path = _fileSystem.CombinePath(_fileSystem.GetTempPath(), ExternalEditFileName(key, extension, resourceName));
         try
         {
             await _fileSystem.WriteAllBytesAsync(path, data);
@@ -793,8 +810,9 @@ public partial class MainWindowViewModel
     /// </summary>
     /// <param name="key">The key of the edited resource.</param>
     /// <param name="extension">The extension of the file, with its dot.</param>
-    private string ExternalEditFileName(ResourceKey key, string extension) =>
-        ExternalEditFile.NewName(key, extension, clock: Clock);
+    /// <param name="resourceName">The name of the resource; null for none.</param>
+    private string ExternalEditFileName(ResourceKey key, string extension, string? resourceName = null) =>
+        ExternalEditFile.NewName(key, extension, resourceName, Clock);
 
     /// <summary>
     /// The end of a "changes not committed" status message: where the edited data was kept. The path is redacted
