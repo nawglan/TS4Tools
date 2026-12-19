@@ -822,14 +822,16 @@ public sealed class ResourceNamesTests : IDisposable
     });
 
     [Fact]
-    public Task AfterTheBudgetRanOut_RowsTakenAgainAfterASave_AreHeldAgainstTheBudgetOfTheNewFile() => _ui.RunAsync(async () =>
+    public Task AfterTheBudgetRanOut_RowsTakenAgainAfterASave_AreReadAgain() => _ui.RunAsync(async () =>
     {
         // Review round 8, point 2: the budget runs out in the first chunk, and a save during its data read puts the
-        // rows of the chunk back into the queue. The save writes each alias with its own copy of the data, so the
-        // file grows from about 77 KB to about 25 MB and its budget with it. Round 7 kept "used up" for the rest of
-        // the read and refused the rows that it took again. Each row is now held against the budget of the file as
-        // it is when the row is taken. (The bytes that the rows give back are covered by
-        // RowsThatGoBackIntoTheQueue_GiveTheirBytesBack.)
+        // rows of the chunk back into the queue with their bytes given back. Round 7 kept "used up" for the rest of
+        // the read and refused the rows that it took again. No such state stays now: each row is held against the
+        // budget as it is when the row is taken, so the rows of the first chunk are read again. The rows that the
+        // budget refused before the save stay without a name. The rows of the first chunk fit in the budget of the
+        // opened file too, so this test does not cover the budget of the new length (that is
+        // ASaveInPlaceDuringTheRead_GivesTheBudgetOfTheNewLength) or the bytes given back (that is
+        // RowsThatGoBackIntoTheQueue_GiveTheirBytesBack).
         var tuning = new byte[64 * 1024];
         tuning.AsSpan().Fill((byte)' ');
         "<I n=\"shared\" />"u8.CopyTo(tuning);
@@ -860,7 +862,7 @@ public sealed class ResourceNamesTests : IDisposable
         saved.Should().BeTrue();
         statusBeforeTheSave.Should().Be(MainWindowViewModel.NameBudgetMessage, "the budget ran out in the first chunk");
         var aliasRows = vm.Resources.Where(r => r.Key.Instance >= 0xA0000).ToList();
-        aliasRows.Count(r => r.NameText == "shared").Should().BeGreaterThan(50, "the rows taken again after the save fit in the budget of the new file");
+        aliasRows.Count(r => r.NameText == "shared").Should().BeGreaterThan(50, "the rows of the first chunk are read again: no used-up state stays");
         vm.NameReadPhaseForTesting.Should().Be(MainWindowViewModel.NameReadPhase.Done);
     });
 

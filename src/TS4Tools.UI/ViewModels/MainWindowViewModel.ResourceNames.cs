@@ -110,7 +110,9 @@ public partial class MainWindowViewModel
 
     /// <summary>
     /// The longest time the read keeps the UI thread before it lets the window handle input. Internal and settable for
-    /// tests (zero: a yield after each resource).
+    /// tests: a negative slice ends at every step (after each walked row and each read resource); zero does not do
+    /// that reliably, because it ends only after a tick of the stopwatch; <see cref="TimeSpan.MaxValue"/> never ends
+    /// a slice.
     /// </summary>
     internal TimeSpan NameReadSlice { get; set; } = TimeSpan.FromMilliseconds(15);
 
