@@ -196,4 +196,31 @@ public class CompressionTests
 
         act.Should().Throw<PackageFormatException>().WithMessage("*back-reference*");
     }
+
+    // Review round 6 of #294: a few stored bytes must not claim a large buffer. Index entries can all point at one such
+    // stream, and the name read of the application reads each of them.
+
+    [Fact]
+    public void Decompress_RefPackThatClaimsMoreThanItsBytesCanHold_IsRefusedBeforeTheBuffer()
+    {
+        // Type 0x80 (4-byte size): 100 MiB from 2 bytes of commands. A command gives at most 257 bytes for each byte.
+        byte[] data = [0x80, 0xFB, 0x06, 0x40, 0x00, 0x00, 0xFC, 0x00];
+        const int claimed = 100 * 1024 * 1024;
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var act = () => Decompressor.Decompress(data, claimed);
+        act.Should().Throw<PackageFormatException>().WithMessage("*cannot hold*");
+        (GC.GetAllocatedBytesForCurrentThread() - before).Should().BeLessThan(1024 * 1024, "the 100 MiB buffer is not allocated");
+    }
+
+    [Fact]
+    public void TryReadRefPackHeader_ReadsTheSizeAndOffsetOfBothHeaderForms()
+    {
+        Decompressor.TryReadRefPackHeader([0x10, 0xFB, 0x03, 0xD0, 0x90], out int small, out _).Should().BeTrue();
+        small.Should().Be(250_000);
+        Decompressor.TryReadRefPackHeader([0x80, 0xFB, 0x06, 0x40, 0x00, 0x00], out int large, out _).Should().BeTrue();
+        large.Should().Be(100 * 1024 * 1024);
+        Decompressor.TryReadRefPackHeader([0x78, 0x9C, 0x03, 0x00, 0x00], out _, out _).Should().BeFalse("a ZLIB stream has no such header");
+        Decompressor.TryReadRefPackHeader([0x10, 0xFB, 0x03], out _, out _).Should().BeFalse("the header is not complete");
+    }
 }

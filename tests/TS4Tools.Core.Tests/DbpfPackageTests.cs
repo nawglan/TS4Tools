@@ -415,4 +415,68 @@ public class DbpfPackageTests
         var act = () => package.IsChangedInMemory(new ForeignEntry());
         act.Should().Throw<ArgumentException>();
     }
+
+    [Fact]
+    public async Task GetResourceDataAsync_EntryBeyondTheEndOfTheFile_FailsBeforeItAllocatesTheData()
+    {
+        // A damaged index entry that claims 90 MiB of data in a small file. The read allocated the zero-filled buffer
+        // before it checked the length of the file: 90 MiB of memory and time on the thread of the caller for
+        // nothing (review of issue 268, where the application reads names in the background).
+        var key = new ResourceKey(0x03B33DDF, 0, 1);
+        var bytes = await PackageIndexPatch.WithFileSizeAsync(key, "<I n=\"x\" />"u8.ToArray(), 90u * 1024 * 1024);
+        await using var package = await DbpfPackage.OpenAsync(new MemoryStream(bytes));
+        var entry = package.Resources.Single();
+        entry.FileSize.Should().Be(90u * 1024 * 1024);
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var read = package.GetResourceDataAsync(entry).AsTask();
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        await read.Invoking(async t => await t).Should().ThrowAsync<PackageFormatException>().WithMessage("*beyond end of file*");
+        allocated.Should().BeLessThan(1024 * 1024);
+    }
+
+    [Fact]
+    public async Task OpenFileStamp_GivesTheStampOfTheOpenFile_AlsoAfterASaveInPlace()
+    {
+        // Review of issue 268: the name read of the application bounds its reads by this length.
+        using (var inMemory = DbpfPackage.CreateNew())
+            inMemory.OpenFileStamp().Should().BeNull("a package with no file has no stamp");
+
+        string dir = Path.Combine(Path.GetTempPath(), "ts4tools-tests-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var path = Path.Combine(dir, "a.package");
+            using (var created = DbpfPackage.CreateNew())
+            {
+                created.AddResource(new ResourceKey(0x03B33DDF, 0, 1), "<I n=\"x\" />"u8.ToArray());
+                await created.SaveAsAsync(path);
+            }
+            await using var package = await DbpfPackage.OpenAsync(path, readWrite: true);
+            package.OpenFileStamp()!.Value.Length.Should().Be(new FileInfo(path).Length);
+
+            package.AddResource(new ResourceKey(0x03B33DDF, 0, 2), new byte[10_000]);
+            await package.SaveAsync();
+            package.OpenFileStamp()!.Value.Length.Should().Be(new FileInfo(path).Length).And.BeGreaterThan(10_000);
+            await package.DisposeAsync();
+            package.Invoking(p => p.OpenFileStamp()).Should().Throw<ObjectDisposedException>();
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void HasDataInMemory_IsTrueOnlyForDataHeldInMemory_AndChecksItsArgument()
+    {
+        using var package = DbpfPackage.CreateNew();
+        var added = package.AddResource(new ResourceKey(0x03B33DDF, 0, 1), "<I n=\"x\" />"u8.ToArray())!;
+        package.HasDataInMemory(added).Should().BeTrue();
+        package.Invoking(p => p.HasDataInMemory(null!)).Should().Throw<ArgumentNullException>();
+        package.Invoking(p => p.HasDataInMemory(new ForeignEntry())).Should().Throw<ArgumentException>();
+        package.Dispose();
+        package.Invoking(p => p.HasDataInMemory(added)).Should().Throw<ObjectDisposedException>();
+    }
 }

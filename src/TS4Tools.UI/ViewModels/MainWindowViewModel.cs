@@ -365,7 +365,11 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         Resources.Clear();
         FilteredResources.Clear();
 
-        if (_package == null) return;
+        if (_package == null)
+        {
+            StopResourceNameRead();
+            return;
+        }
 
         foreach (var entry in _package.Resources)
         {
@@ -376,6 +380,10 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         }
 
         ApplyFilter();
+
+        // The names that the name map does not give are read from the resources, in the background
+        // (MainWindowViewModel.ResourceNames.cs, issue #268).
+        RestartResourceNameRead(Resources);
     }
 
     /// <summary>
@@ -853,8 +861,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 2620-2626
     /// </remarks>
     private static string GetResourceDisplayName(ResourceItemViewModel item)
-        => !string.IsNullOrEmpty(item.InstanceName)
-            ? item.InstanceName
+        => !string.IsNullOrEmpty(item.ShownName)
+            ? item.ShownName
             : $"TGI {item.Key.ResourceType:X8}-{item.Key.ResourceGroup:X8}-{item.Key.Instance:X16}";
 
     /// <summary>
@@ -1610,6 +1618,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         // The entry holds the data of the wrapper now.
         EndChange();
         SetPackageDirty(true);
+
+        // The committed data can hold another name (issue #268).
+        UpdateRowNames([_loadedResourceItem], reread: true);
         return CommitResult.Committed;
     }
 
@@ -3366,6 +3377,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         var old = _package;
         var session = _packageSession;
         ClearPackageView();
+        await StopResourceNameReadAsync();
         try
         {
             await AttachPackageAsync(reopened, path, readOnly: false, session);
@@ -3471,6 +3483,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         var old = _package;
         SetPackage(null);
         ClearPackageView();
+        await StopResourceNameReadAsync();
         if (old != null) await old.DisposeAsync();
     }
 
@@ -3493,6 +3506,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         _isPackageDirty = false;
         _hashNameService.Clear();
+        StopResourceNameRead();
         PackagePath = string.Empty;
         IsReadOnly = false;
         Resources.Clear();
@@ -4108,7 +4122,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             if (content == null) return;
 
             var window = new Views.Dialogs.FloatingPreviewWindow();
-            window.SetContent(content, SelectedResource.InstanceName ?? SelectedResource.DisplayKey, unowned);
+            window.SetContent(content, SelectedResource.ShownName ?? SelectedResource.DisplayKey, unowned);
 
             // Get the main window to set as owner
             var mainWindow = GetTopLevel();

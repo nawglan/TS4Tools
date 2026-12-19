@@ -81,7 +81,10 @@ public sealed class ClipCodecData
     /// <summary>
     /// Parses codec data from binary data.
     /// </summary>
-    internal static ClipCodecData Parse(ReadOnlySpan<byte> data, int length)
+    /// <param name="data">The codec data.</param>
+    /// <param name="length">Its length.</param>
+    /// <param name="structure">Whether to parse the channels and frames too; without, only the header is read.</param>
+    internal static ClipCodecData Parse(ReadOnlySpan<byte> data, int length, bool structure = true)
     {
         var codec = new ClipCodecData();
 
@@ -147,6 +150,8 @@ public sealed class ClipCodecData
                 codec.SourceAssetName = ReadNullTerminatedString(data, (int)sourceAssetNameOffset);
 
             codec.IsValid = true;
+            if (!structure)
+                return codec;
 
             // Full structure; only trusted if it re-serialises to exactly the original bytes. Real clips pad 8-bit
             // index runs either to 2 bytes or (as legacy does) to 4 bytes, so both layouts are tried.
@@ -213,6 +218,7 @@ public sealed class ClipCodecData
         if ((ulong)ChannelCount * ClipChannel.EntrySize > (ulong)(data.Length - (int)channelDataOffset))
             throw new InvalidDataException($"Invalid channel count: {ChannelCount}");
         pos = (int)channelDataOffset;
+        long frameBytes = 0;
         for (uint i = 0; i < ChannelCount; i++, pos += ClipChannel.EntrySize)
         {
             var e = data[pos..];
@@ -231,17 +237,50 @@ public sealed class ClipCodecData
             uint count = ClipChannel.GetCount(channel.ChannelType);
             if (numFrames > MaxFramesPerChannel || dataOffset > data.Length)
                 throw new InvalidDataException("Invalid channel frame data.");
+
+            // Planned difference from legacy: legacy (S3CLIP.cs lines 541-546, FrameList.Parse) reads the frames of
+            // each channel from the offset that the channel gives, with no bound on the frames of all channels. Every
+            // channel can point at the same bytes, so a small crafted clip asked for billions of frame objects: 1,000
+            // channels of 65,535 frames in 300 KB ask for about 2.6 GB, for each of the two layouts. The name read of
+            // the application parses such a clip in the background when a package opens (issue 268). This code
+            // counts the bytes that the frames of all channels read (FrameSize) and refuses the structure when they
+            // are more than the data has. The structure is kept only when it writes back the same bytes, and the
+            // writer (SerializeStructure) writes the frames of each channel on their own, one after the other, with
+            // the bytes that the reader read for each frame. So a structure that this bound refuses could never write
+            // back the same bytes: the bound changes no result, it only stops the parse early. No clip of the game is
+            // refused (a round-trip scan of ClientFullBuild0 and ClientDeltaBuild0 gives the same counts as before).
+            frameBytes += (long)numFrames * FrameSize(width, count, _legacyFramePadding);
+            if (frameBytes > data.Length)
+                throw new InvalidDataException($"The frames of the channels need {frameBytes} bytes, more than the {data.Length} bytes of codec data.");
             ParseFrames(data, (int)dataOffset, numFrames, width, count, channel.Frames, _legacyFramePadding);
             Channels.Add(channel);
         }
     }
 
+    /// <summary>
+    /// The bytes that <see cref="ParseFrames"/> reads for one frame, and that <see cref="WriteFrame"/> writes for it:
+    /// the tick and the flags, then the indices of the channel type with the padding of the layout.
+    /// </summary>
+    private static int FrameSize(uint width, uint count, bool legacyPadding) => 4 + width switch
+    {
+        1 => legacyPadding ? 4 : ((int)count + 1) & ~1,
+        2 => (int)count * 2,
+        10 => 4,
+        _ => 0,
+    };
+
     /// <summary>Source: S3CLIP.Frame.Parse, S3CLIP.cs lines 636-690.</summary>
     private static void ParseFrames(ReadOnlySpan<byte> data, int pos, int numFrames, uint width, uint count, List<ClipFrame> frames, bool legacyPadding)
     {
+        // The bytes of the indices come from FrameSize, so that the bound of ParseStructure and this read follow one
+        // rule. Width 1: legacy reads count bytes + (4 - count) padding (S3CLIP.cs lines 650-657); real Sims 4 clips
+        // pad the index bytes to 2-byte alignment instead (verified across the whole real-data corpus), so both
+        // layouts are read. Width 2: legacy adds 2 padding bytes for odd counts (S3CLIP.cs line 666); real data has
+        // none.
+        int indexBytes = FrameSize(width, count, legacyPadding) - 4;
         for (int f = 0; f < numFrames; f++)
         {
-            if (data.Length - pos < 4)
+            if (data.Length - pos < 4 + indexBytes)
                 throw new InvalidDataException("Frame data truncated.");
             var frame = new ClipFrame
             {
@@ -252,31 +291,18 @@ public sealed class ClipCodecData
             switch (width)
             {
                 case 1:
-                    // Legacy reads count bytes + (4 - count) padding (S3CLIP.cs lines 650-657). Real Sims 4 clips pad the
-                    // index bytes to 2-byte alignment instead (verified across the whole real-data corpus), so follow the data.
-                    int byteBytes = legacyPadding ? 4 : ((int)count + 1) & ~1;
-                    if (data.Length - pos < byteBytes)
-                        throw new InvalidDataException("Frame data truncated.");
                     frame.Indices = new ushort[count];
                     for (int i = 0; i < count; i++)
                         frame.Indices[i] = data[pos + i];
-                    if (!legacyPadding && byteBytes != count)
+                    if (!legacyPadding && indexBytes != count)
                         frame.Padding = data[pos + (int)count];
-                    pos += byteBytes;
                     break;
                 case 2:
-                    // Legacy adds 2 padding bytes for odd counts (S3CLIP.cs line 666); real data has none.
-                    int bytes = (int)count * 2;
-                    if (data.Length - pos < bytes)
-                        throw new InvalidDataException("Frame data truncated.");
                     frame.Indices = new ushort[count];
                     for (int i = 0; i < count; i++)
                         frame.Indices[i] = BinaryPrimitives.ReadUInt16LittleEndian(data[(pos + i * 2)..]);
-                    pos += bytes;
                     break;
                 case 10:
-                    if (data.Length - pos < 4)
-                        throw new InvalidDataException("Frame data truncated.");
                     uint packed = BinaryPrimitives.ReadUInt32LittleEndian(data[pos..]);
                     frame.Indices =
                     [
@@ -284,12 +310,12 @@ public sealed class ClipCodecData
                         (ushort)((packed << 12) >> 22),
                         (ushort)((packed << 2) >> 22),
                     ];
-                    pos += 4;
                     break;
                 default:
                     frame.Indices = [];
                     break;
             }
+            pos += indexBytes;
             frames.Add(frame);
         }
     }

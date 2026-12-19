@@ -156,4 +156,76 @@ public class ClipCodecDataTests
         codec.HasStructuredData.Should().BeFalse();
         Write(codec).Should().Equal(data);
     }
+
+    /// <summary>
+    /// Codec data whose <paramref name="channels"/> channels of <paramref name="frames"/> frames each, all of type
+    /// <paramref name="type"/>, point at one region that holds the frames of one channel
+    /// (<paramref name="frameSize"/> bytes for each frame).
+    /// </summary>
+    private static byte[] ChannelsSharingOneRegion(int channels, int frames, ClipChannelType type, int frameSize)
+    {
+        const int header = 48;
+        int region = header + channels * 20;
+        var data = new byte[region + frames * frameSize];
+        "_pilC3S_"u8.CopyTo(data);
+        void U32(int at, uint value) => System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(at), value);
+        U32(8, 2);                               // version
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(20), 16);   // ticks
+        U32(24, (uint)channels);
+        U32(28, 0);                              // palette size
+        U32(32, header);                         // channel table
+        U32(36, (uint)data.Length);              // palette (empty)
+        U32(40, (uint)data.Length);              // no name
+        U32(44, (uint)data.Length);              // no source name
+        for (int i = 0; i < channels; i++)
+        {
+            int entry = header + i * 20;
+            U32(entry, (uint)region);            // every channel points at the same frames
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(entry + 16), (ushort)frames);
+            data[entry + 18] = (byte)type;
+        }
+        return data;
+    }
+
+    private static long AllocatedByParse(byte[] data, out ClipCodecData codec)
+    {
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        codec = ClipCodecData.Parse(data, data.Length);
+        return GC.GetAllocatedBytesForCurrentThread() - before;
+    }
+
+    [Fact]
+    public void Parse_ChannelsThatShareOneRegionOfFrames_AreRefusedWithLittleMemory()
+    {
+        // Review round 4 of #294: 12 channels of 65,535 frames all point at one region of 262 KB. The code without the
+        // bound built about 800,000 frame objects for each of the two layouts (about 100 MB). The frames of all
+        // channels need more bytes than the data has, so the structure is refused and the raw bytes are kept.
+        var data = ChannelsSharingOneRegion(channels: 12, frames: ushort.MaxValue, ClipChannelType.Unknown, frameSize: 4);
+
+        long allocated = AllocatedByParse(data, out var codec);
+
+        codec.IsValid.Should().BeTrue();
+        codec.HasStructuredData.Should().BeFalse();
+        allocated.Should().BeLessThan(30L * 1024 * 1024);
+    }
+
+    [Fact]
+    public void Parse_ChannelsThatShareOneRegionOfLargeFrames_CountTheBytesOfEachFrame()
+    {
+        // Review round 5 of #294: a frame of an F4 channel reads 12 bytes (the tick, the flags and four 16-bit
+        // indices). Three channels of 65,535 such frames share one region of 786 KB. A bound of 4 bytes for each frame
+        // took all three channels (about 196,000 frame objects for each layout). The bound that counts 12 bytes refuses
+        // the second channel.
+        var data = ChannelsSharingOneRegion(channels: 3, frames: ushort.MaxValue, ClipChannelType.F4, frameSize: 12);
+        var oneChannel = ChannelsSharingOneRegion(channels: 1, frames: ushort.MaxValue, ClipChannelType.F4, frameSize: 12);
+
+        long allocated = AllocatedByParse(data, out var codec);
+        long allocatedForOne = AllocatedByParse(oneChannel, out var single);
+
+        codec.IsValid.Should().BeTrue();
+        codec.HasStructuredData.Should().BeFalse();
+        single.IsValid.Should().BeTrue();
+        allocated.Should().BeLessThan(allocatedForOne * 3 / 2,
+            "each layout stops at the second channel, so the parse builds the frames of one channel, as for one channel alone");
+    }
 }

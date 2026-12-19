@@ -53,6 +53,11 @@ public sealed class ClipHeaderResource : ClipResource
     {
     }
 
+    /// <summary>Creates a clip header for a read of its name; see the internal constructor of <see cref="ClipResource"/>.</summary>
+    internal ClipHeaderResource(ResourceKey key, ReadOnlyMemory<byte> data, bool codecStructure) : base(key, data, codecStructure)
+    {
+    }
+
     /// <summary>
     /// Whether the codec block keeps any of the clip's channels (false for the common header with no channels).
     /// </summary>

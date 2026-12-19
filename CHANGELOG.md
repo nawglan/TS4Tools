@@ -64,6 +64,64 @@ Application (`TS4Tools.UI`), the property grid:
   now shows the message above while the menu is open. The cell keeps the typed text, and the paste lands in it. The
   cell shows the value of the row again when it loses the focus after the menu closed.
 
+Packed XML (`PackedXml`, the binary form of a state machine):
+
+- `PackedXml.Decode` and `PackedXml.DecodeToText` throw `ResourceFormatException` for a crafted document that 0.6.0
+  decoded with work or memory that grew with the square of its size. So `AsmDocument.Parse`, every `ts4tools asm`
+  command and the state machine viewer of the application refuse such a document, and it gets no name in the
+  resource list. The limits:
+  - The decoded strings, each with its end byte, hold at most as many characters as the document has bytes.
+  - The XML text of the tree (each use of a string counts, with its escapes and indent) has at most 16 Mi characters.
+  - The tree has at most 1,000,000 nodes (elements, attributes and texts). `PackedXml.MaxNodes` changed from
+    4,000,000 to 1,000,000. It is a constant, so the compiler copies its value into the code that uses it: build such
+    code again to get the new value.
+  - Each known structure is there once and has at most 64 fields.
+  - An element has at most 256 attributes, and no attribute twice.
+- A small document can share one subtree at many places. In 0.6.0 such a document of under 1 MB made
+  `AsmDocument.Parse` use more than 1.3 GB of memory. At the new limits the worst case found takes about 2 seconds and
+  a peak of about 520 MB.
+- No state machine of the game comes near these limits. Of the 17,022 copies in the game install, the largest uses
+  0.49 characters of strings for each byte, gives 1.4 million characters of XML, has 38,728 nodes and 18 attributes
+  on one element, and each structure is there once with at most 4 fields.
+
+Resource list of the application, Name column (issue #268):
+
+- The Name column shows a name for a resource that the name map of the package does not name. The name comes from
+  the data of the resource: the `n` attribute of the root of a tuning file, the clip name of a clip or a clip header,
+  and the `name` of the `ASM` root of a state machine (XML or binary). A resource with no name of its own (SimData, an
+  object definition) shows the name of a resource with the same instance. 0.6.0 showed only the names of the name map,
+  so the column was empty for most mod packages. A name from the name map still wins.
+- The names are read in the background after the list is filled. A sort or a filter by the Name column uses the names
+  that are in at that time, and the list is sorted and filtered again once when the read ends.
+- The search mode "Resource Names" and the titles of viewer windows and commit prompts use the same name as the column.
+  Export file names, copied resources and the name map keep the names of the name map only, as before.
+- Two limits stop a crafted package whose index entries all point at the same bytes. In such a package, a row of an
+  entry past a limit has an empty Name cell:
+  - A compressed entry that claims more than 2,048 times its stored size plus 4 KiB is not read. No compression of a
+    package expands that much (ZLIB at most about 1,032 times, RefPack at most 257 times).
+  - One read of the names reads at most 64 times the length of the package file plus 32 MiB. After a save to the
+    file, the limit follows the new length. Data that was added or replaced and not saved does not count. A row that
+    does not fit in what is left of the limit gets no name, and the status line says once for each read: "Some
+    resource names were not read: the package holds more data than the name read takes." A package of the game install and of a folder of
+    707 mod packages uses at most 12 percent of this limit.
+
+### Additions
+
+`TS4Tools.Core`:
+
+- `DbpfPackage.HasDataInMemory(entry)` tells if the data of a resource is held in memory (added or replaced, not saved).
+  Unlike `IsChangedInMemory`, it is false for an entry whose only change is its key.
+- `DbpfPackage.OpenFileStamp()` gives the `FileStamp` (length and write time) of the file that the package has open,
+  read through its open handle at each call. It is null for a package with no file, or when the system cannot read
+  the stamp. Unlike `TrustedFileStamp()`, it does not check that the index in memory is the index of that file.
+
+`TS4Tools.Wrappers`:
+
+- `ResourceNameReader.ReadName(type, data)` gives the name that a tuning, a clip, a clip header or a state machine holds
+  in its data, or null. It never throws for damaged data. `ResourceNameReader.SourceOf(type)` gives the kind of name
+  that a type can hold, as a `ResourceNameSource`. A later version can add members to `ResourceNameSource`, so treat a
+  value that you do not know like `None`.
+
 ## 0.6.0
 
 ### Changes in behavior

@@ -176,6 +176,7 @@ public partial class MainWindowViewModel
     {
         var item = new ResourceItemViewModel(entry, _hashNameService.TryGetName(entry.Key.Instance));
         Resources.Add(item);
+        RequestResourceNames([item]);
         if (refreshList || select)
         {
             ApplyFilter();
@@ -391,13 +392,18 @@ public partial class MainWindowViewModel
 
     private void RefreshItemsFor(IResourceIndexEntry entry)
     {
+        var refreshed = new List<ResourceItemViewModel>();
         foreach (var item in Resources)
         {
             if (ReferenceEquals(item.Entry, entry))
             {
                 item.Refresh();
+                refreshed.Add(item);
             }
         }
+
+        // The data can be new, and the entry can be marked deleted now: read the names again (issue #268).
+        UpdateRowNames(refreshed, reread: true);
         OnSelectionStateChanged();
     }
 
@@ -484,6 +490,7 @@ public partial class MainWindowViewModel
             Resources.Remove(item);
             FilteredResources.Remove(item);
         }
+        ForgetRowNames(removed);
 
         if (shownResourceRemoved)
         {
@@ -1290,6 +1297,10 @@ public partial class MainWindowViewModel
             if (markChanged) EndSuperseded(entry);
         }
 
+        // A deleted row no longer gives the name of its instance to the other rows (issue #268). One batch, so that
+        // the rows of an instance are visited once.
+        UpdateRowNames(items, reread: false);
+
         SetPackageDirty(true);
         OnSelectionStateChanged();
         StatusMessage = target
@@ -1366,6 +1377,9 @@ public partial class MainWindowViewModel
             var row = Resources.FirstOrDefault(r => IsRowOf(r, item, current)) ?? item;
             row.InstanceName = _hashNameService.TryGetName(key.Instance);
             row.Refresh();
+
+            // A new key moves the row to another instance, and a new type can hold a name: read it again (issue #268).
+            UpdateRowNames([row], reread: true);
 
             // Marked changed with the change, before the merge: the merge can show a dialog (a name map that cannot
             // be read), and the window is not blocked then. A command that runs meanwhile (an Open whose file picker

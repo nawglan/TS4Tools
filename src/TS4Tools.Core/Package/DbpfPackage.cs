@@ -770,6 +770,37 @@ public sealed class DbpfPackage : IMutablePackage
     }
 
     /// <summary>
+    /// Tells if the data of a resource is held in memory (it was added or replaced and not saved yet), so that a read
+    /// of it does not read the package file. An entry whose only change is its key is still read from the file.
+    /// </summary>
+    /// <remarks>Legacy has no counterpart. The name read of the application counts only the data that it reads from
+    /// the file against its limits (issue 268).</remarks>
+    /// <param name="entry">The resource entry, from <see cref="Resources"/> of this package.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="entry"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="entry"/> is not an entry of <c>TS4Tools.Core</c> (it is an
+    /// <see cref="IResourceIndexEntry"/> of another implementation). As for the other members that take an entry, an
+    /// entry of another <see cref="DbpfPackage"/> is not detected: the answer is then about that entry.</exception>
+    /// <exception cref="ObjectDisposedException">The package was disposed.</exception>
+    public bool HasDataInMemory(IResourceIndexEntry entry) => OwnEntry(entry).ResourceData.HasValue;
+
+    /// <summary>
+    /// The stamp (length and last write time) of the open package file now, read through its open handle. The handle
+    /// names the file that this package reads, also when another program put a new file under
+    /// <see cref="FilePath"/>; after a save to the file it gives the stamp of the saved file. Unlike
+    /// <see cref="TrustedFileStamp"/>, it makes no claim that the index in memory is the index of that file.
+    /// </summary>
+    /// <remarks>Legacy has no counterpart. The name read of the application bounds its reads by the length of the
+    /// stamp (issue 268).</remarks>
+    /// <returns>The stamp, or null: for a package that was not opened from a file (a stream or
+    /// <see cref="CreateNew"/>), and when the system cannot read the length or the write time of the file.</returns>
+    /// <exception cref="ObjectDisposedException">The package was disposed.</exception>
+    public FileStamp? OpenFileStamp()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return ReadFileStamp();
+    }
+
+    /// <summary>
     /// Gets the raw data for a resource, and what the reader did to get it from a damaged ZLIB stream.
     /// </summary>
     /// <param name="entry">The resource entry.</param>
@@ -836,15 +867,20 @@ public sealed class DbpfPackage : IMutablePackage
             throw new PackageFormatException(
                 $"Resource uncompressed size ({rie.MemorySize:N0}) exceeds maximum ({PackageLimits.MaxResourceSize:N0}).");
 
-        byte[] stored = new byte[rie.FileSize];
+        byte[] stored;
         await _streamLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            // Verify resource doesn't extend beyond file
+            // Verify resource doesn't extend beyond file. The check comes before the buffer is allocated: an index
+            // entry of a damaged file can claim up to MaxResourceSize bytes, and the zero-filled buffer for data that
+            // is not there cost that much memory and time for nothing, on the thread of the caller (issue 268: the
+            // application reads names in the background and met such entries with no action of the user). The
+            // check is under the lock, because a save can change the length of the stream.
             if ((ulong)rie.ChunkOffset + rie.FileSize > (ulong)_stream.Length)
                 throw new PackageFormatException(
                     $"Resource at 0x{rie.ChunkOffset:X8} extends beyond end of file.");
 
+            stored = new byte[rie.FileSize];
             _stream.Position = rie.ChunkOffset;
             await ReadExactlyAsync(_stream, stored, $"resource at offset 0x{rie.ChunkOffset:X8}", cancellationToken)
                 .ConfigureAwait(false);
@@ -872,16 +908,34 @@ public sealed class DbpfPackage : IMutablePackage
             return new ResourceReadResult(stored, default);
         }
 
+        // Planned difference from legacy: legacy compares the size after the decompression (Compression.cs lines
+        // 83-86), and its RefPack decoder first allocates the size of the stream header (line 104). A RefPack stream
+        // whose header gives another size than the index is refused here before the decompression, with the same
+        // text, so that a few stored bytes cannot claim a large buffer (review of issue 268). The exception type is
+        // the same as before; the text differs for any stream that the decoder also refuses (cut short, a bad
+        // back-reference), which the decoder refused first with its own text. A size that is negative or over PackageLimits.MaxResourceSize is left to the
+        // decoder, which refuses it with "exceeds maximum allowed", as 0.6.0 did. A ZLIB buffer always has the index
+        // size.
+        if (LibrarySettings.Checking
+            && Decompressor.TryReadRefPackHeader(stored, out int headerSize, out _)
+            && headerSize >= 0 && headerSize <= PackageLimits.MaxResourceSize
+            && headerSize != rie.MemorySize)
+        {
+            throw SizeMismatch(rie, headerSize);
+        }
+
         var data = Decompressor.Decompress(stored, (int)rie.MemorySize, out var repair);
 
         // Source: legacy_references/Sims4Tools/s4pi/Package/Compression.cs lines 83-86
         if (LibrarySettings.Checking && data.Length != rie.MemorySize)
-            throw new PackageFormatException(
-                $"Resource data indicates size does not match index at 0x{rie.ChunkOffset:X8}. " +
-                $"Read 0x{data.Length:X8}. Expected 0x{rie.MemorySize:X8}.");
+            throw SizeMismatch(rie, data.Length);
 
         return new ResourceReadResult(data, repair);
     }
+
+    private static PackageFormatException SizeMismatch(ResourceIndexEntry rie, long size) =>
+        new($"Resource data indicates size does not match index at 0x{rie.ChunkOffset:X8}. " +
+            $"Read 0x{size:X8}. Expected 0x{rie.MemorySize:X8}.");
 
     /// <summary>Gets a resource wrapper, resolved through <see cref="ResourceHandlers"/>.</summary>
     /// <param name="entry">The resource entry.</param>
