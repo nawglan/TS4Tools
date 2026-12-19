@@ -303,6 +303,8 @@ public sealed class FakeFailuresTests
             new FakeResourceOpsDialogService { WhileYesNoCancelIsShown = hook }.AskYesNoCancelAsync("message", "title"),
         [nameof(FakeResourceOpsDialogService.WhileExportDuplicatesIsShown)] = hook =>
             new FakeResourceOpsDialogService { WhileExportDuplicatesIsShown = hook }.AskExportDuplicatesAsync(),
+        [nameof(FakeResourceOpsDialogService.WhileChoiceIsShown)] = hook =>
+            new FakeResourceOpsDialogService { WhileChoiceIsShown = hook }.AskChoiceAsync("message", "title", ["a", "b"], 0, 1),
         [nameof(FakeResourceOpsDialogService.WhileDbcWarningIsShown)] = hook =>
             new FakeResourceOpsDialogService { WhileDbcWarningIsShown = hook }.ConfirmDbcWarningAsync(),
         [nameof(FakeResourceOpsDialogService.WhileMessageIsShown)] = hook =>

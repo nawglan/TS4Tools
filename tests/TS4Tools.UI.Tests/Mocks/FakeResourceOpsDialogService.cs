@@ -181,12 +181,22 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
         return ExportDuplicatesAnswer;
     }
 
-    public Task<int> AskChoiceAsync(string message, string title, IReadOnlyList<string> options, int defaultIndex, int cancelIndex)
+    /// <summary>
+    /// Awaited while the next choice prompt (AskChoiceAsync) is shown: what happens in the window before the user
+    /// answers. It runs for one prompt only. The prompt takes its answer before it runs the action.
+    /// </summary>
+    public Func<Task>? WhileChoiceIsShown { get; set; }
+
+    public async Task<int> AskChoiceAsync(string message, string title, IReadOnlyList<string> options, int defaultIndex, int cancelIndex)
     {
         Calls.Add(nameof(AskChoiceAsync));
         Choices.Add((message, title, options));
         Messages.Add(message);
-        return Task.FromResult(ChoiceAnswers.Count > 0 ? ChoiceAnswers.Dequeue() : ChoiceAnswer);
+        var answer = ChoiceAnswers.Count > 0 ? ChoiceAnswers.Dequeue() : ChoiceAnswer;
+        var action = WhileChoiceIsShown;
+        WhileChoiceIsShown = null;
+        if (action != null) await FakeFailures.RunAsync(nameof(WhileChoiceIsShown), action);
+        return answer;
     }
 
     /// <summary>Awaited while the DBC warning is shown: what the user does in the window meanwhile.</summary>
