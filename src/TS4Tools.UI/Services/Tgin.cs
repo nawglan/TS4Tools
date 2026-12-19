@@ -60,17 +60,11 @@ public readonly partial record struct Tgin(uint ResourceType, uint ResourceGroup
         }
 
         // Planned difference from legacy: the file of an external edit (ExternalEditFile) has the time and a
-        // random part between the key and the resource name. A user imports such a file when an edit was kept,
-        // and that part is no part of the name of the resource. Such a name has no "%%+" part and is not escaped,
-        // so "%" in it is the character itself. Legacy has no such files.
-        var isExternalEditFile = false;
-        string? externalEditName = null;
+        // random part after the key, and then the resource name. A user imports such a file when an edit was
+        // kept. The import takes the key and no name: the name in such a file name is not exact, and the time is
+        // no part of it (ExternalEditFile.IsRunNamePart). Legacy has no such files.
         var externalParts = value.Split(['_', '-'], 4);
-        if (externalParts.Length == 4 && ExternalEditFile.TryStripRunSuffix(externalParts[3], out var rest))
-        {
-            isExternalEditFile = true;
-            if (rest.Length > 0) externalEditName = rest;
-        }
+        var isExternalEditFile = externalParts.Length == 4 && ExternalEditFile.IsRunNamePart(externalParts[3]);
 
         var marker = isExternalEditFile ? -1 : value.IndexOf("%%+", StringComparison.Ordinal);
         if (marker >= 0)
@@ -99,9 +93,9 @@ public readonly partial record struct Tgin(uint ResourceType, uint ResourceGroup
                 }
             }
 
-            if (parts.Length == 4)
+            if (parts.Length == 4 && !isExternalEditFile)
             {
-                name = isExternalEditFile ? externalEditName : Unescape(parts[3]);
+                name = Unescape(parts[3]);
             }
         }
 

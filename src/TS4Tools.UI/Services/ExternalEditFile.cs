@@ -11,9 +11,8 @@ namespace TS4Tools.UI.Services;
 /// same resource must not write over it or delete it. Two runs for one resource also do not share a file. The
 /// time comes right after the key, so the files of one resource are in time order when they are sorted by name,
 /// for the editors and the helpers alike (issue #179). The order holds to the millisecond: two files of one
-/// millisecond sort by their random parts. An import of such a file takes the key and the resource name from
-/// its name and leaves out the time and the random part (<see cref="Tgin.Parse"/>,
-/// <see cref="TryStripRunSuffix"/>).
+/// millisecond sort by their random parts. An import of such a file takes the key from its name, and no
+/// resource name (<see cref="Tgin.Parse"/>, <see cref="IsRunNamePart"/>).
 /// </para>
 /// <para>
 /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1215-1218 (EditOte: a new name for every run, from
@@ -48,39 +47,31 @@ internal static partial class ExternalEditFile
     [GeneratedRegex("^" + RunSuffixPattern + "(?:_|$)")]
     private static partial Regex RunSuffixAtStartRegex();
 
-    // The whole name part of an editor file of 0.6.1 and earlier: the local time with no milliseconds and no "Z",
+    // The whole name part of a file of 0.6.1 and earlier for a resource with no name in the file name: the local time with no milliseconds and no "Z",
     // and the random part. An export name never matches: it holds "-" only as "%2d" (Tgin.Escape).
     [GeneratedRegex("^[0-9]{8}-[0-9]{6}_[0-9a-f]{8}$")]
     private static partial Regex OldEditorSuffixRegex();
 
     /// <summary>
-    /// Takes the time and the random part off the part of a file name that follows the key. This is the read
-    /// side of <see cref="NewName"/>, for the import of a kept file (<see cref="Tgin.Parse"/>).
+    /// Whether the part of a file name that follows the key is that of a file of an external edit. This is the
+    /// read side of <see cref="NewName"/>, for the import of a kept file (<see cref="Tgin.Parse"/>).
     /// </summary>
     /// <param name="namePart">The text after <c>S4_&lt;type&gt;_&lt;group&gt;_&lt;instance&gt;_</c>, with no extension.</param>
-    /// <param name="resourceName">
-    /// The resource name as the file name holds it, or an empty text if there is none. It is not escaped
-    /// (<see cref="NewName"/> escapes nothing), so the caller must not unescape it. It can be shorter than the
-    /// name of the resource, and its characters that a file name cannot hold are "_".
-    /// </param>
-    /// <returns>True if the name part is that of a file of an external edit.</returns>
     /// <remarks>
-    /// The editor files of 0.6.1 and earlier, which have no resource name, are read too. The helper files of
-    /// those versions have the time after the resource name and no extension, and they are not read: their
-    /// name part can be the name of an export.
+    /// <para>
+    /// The import takes the key from such a name and no resource name. The name in the file name is not exact:
+    /// <see cref="NewName"/> cuts it and writes "_" for a character that a file name cannot hold (":" on Windows,
+    /// which many names of tuning have). An import that took it would store a wrong name in the name map of the
+    /// package, and nothing would show that.
+    /// </para>
+    /// <para>
+    /// The files of 0.6.1 and earlier that have no resource name are recognized too. A helper file of those
+    /// versions for a resource with a name has the time after the name and no extension, and it is not
+    /// recognized: its name part can be the name of an export.
+    /// </para>
     /// </remarks>
-    internal static bool TryStripRunSuffix(string namePart, out string resourceName)
-    {
-        var match = RunSuffixAtStartRegex().Match(namePart);
-        if (match.Success)
-        {
-            resourceName = namePart[match.Length..];
-            return true;
-        }
-
-        resourceName = string.Empty;
-        return OldEditorSuffixRegex().IsMatch(namePart);
-    }
+    internal static bool IsRunNamePart(string namePart) =>
+        RunSuffixAtStartRegex().IsMatch(namePart) || OldEditorSuffixRegex().IsMatch(namePart);
 
     /// <summary>The most bytes of a whole file name on the file systems in use.</summary>
     private const int MaxFileNameBytes = 255;

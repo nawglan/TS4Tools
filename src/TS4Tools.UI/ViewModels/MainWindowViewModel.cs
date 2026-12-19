@@ -4006,7 +4006,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             // From the exit of the editor until the change is applied or kept, the package is not closed or
             // replaced (RefuseWhileExternalEditPending). The read of the file is an await too: a close that ends
             // during it would leave the edit with no package. From here the file can hold an edit, until the
-            // timestamp says that it does not.
+            // timestamp or the data says that it does not.
             pending = BeginExternalEdit();
             fileContent = EditorFileContent.MaybeEdit;
             if (!_fileSystem.FileExists(tempFile))

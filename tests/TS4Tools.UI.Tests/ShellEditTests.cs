@@ -1031,6 +1031,25 @@ public sealed class ShellEditTests
     }
 
     [Fact]
+    public async Task Dispose_TheWriteTimeOfALeftoverFileCannotBeRead_StillEnds_AndTheFileStays()
+    {
+        // The delete after the run fails with a readable write time, so the file is one that dispose deletes.
+        // At dispose the read of the time throws: dispose must still end, and the file is not deleted.
+        var (vm, mockFs, _) = await CreateAsync(new AppSettings { HexEditorCommand = "hexed" }, new FakeLauncher());
+        mockFs.FailDelete = _ => true;
+        await SelectAsync(vm, TextKey);
+        await vm.ExecuteHexEditorAsync();
+        vm.StatusMessage.Should().Be("Hex editor closed (no changes)");
+        mockFs.WrittenFiles.Should().ContainSingle("the delete failed");
+        mockFs.FailDelete = null;
+        mockFs.LastWriteTimeFailure = new UnauthorizedAccessException("no access");
+
+        await vm.DisposeAsync();
+
+        mockFs.WrittenFiles.Should().ContainSingle("a file whose write time is not known is not deleted");
+    }
+
+    [Fact]
     public async Task ExternalEdits_TheFileNamesTakeTheTimeFromTheClockOfTheViewModel()
     {
         // The file of an editor takes its time from the clock of the view model. The kept copy of helper data

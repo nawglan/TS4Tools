@@ -88,24 +88,25 @@ public class ExternalEditFileTests
     [InlineData(".xml", "20261220-041011-045Z_0123abcd")]
     [InlineData(".stbl", "Pack%41 50%AB")]
     [InlineData(".stbl", "a%%+b")]
-    public void NewName_ReadAsAnImportFileName_GivesTheKeyAndTheResourceName_WithoutTheRunPart(
-        string extension, string? resourceName)
+    [InlineData(".stbl", "creator:tuning_name")]
+    public void NewName_ReadAsAnImportFileName_GivesTheKeyAndNoResourceName(string extension, string? resourceName)
     {
-        // A kept edit is a file that the user imports. The import takes the key and the name of the resource from
-        // the file name (Tgin.Parse), and the time and the random part are no part of that name.
+        // A kept edit is a file that the user imports. The import takes the key from the file name (Tgin.Parse).
+        // It takes no name: the time and the random part are no part of it, and the name in the file name can be
+        // cut or have "_" for a character (":" on Windows), so it would put a wrong name into the name map.
         var name = ExternalEditFile.NewName(Key, extension, resourceName, ClockAt(Moment));
 
         var parsed = Tgin.Parse(Path.Combine(Path.GetTempPath(), name));
 
         parsed.Key.Should().Be(Key);
-        parsed.ResourceName.Should().Be(resourceName);
+        parsed.ResourceName.Should().BeNull();
     }
 
     [Fact]
-    public void Parse_AnEditorFileOf061_GivesTheKeyAndNoResourceName()
+    public void Parse_AFileOf061WithNoResourceName_GivesTheKeyAndNoResourceName()
     {
-        // 0.6.1 named an editor file with the local time, no milliseconds and no "Z". Such a file can still be
-        // in the temporary folder of a user.
+        // 0.6.1 named an editor file, and a helper file for a resource with no name, with the local time, no
+        // milliseconds and no "Z". Such a file can still be in the temporary folder of a user.
         var parsed = Tgin.Parse("S4_220557DA_80000000_1122334455667788_20261219-231011_0123abcd.txt");
 
         parsed.Key.Should().Be(Key);

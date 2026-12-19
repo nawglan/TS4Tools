@@ -693,12 +693,13 @@ public partial class MainWindowViewModel
     /// its own file (or uses the clipboard), so the data is only in memory.
     /// </summary>
     /// <param name="key">The key of the edited resource.</param>
+    /// <param name="resourceName">The name of the resource for the file name of the copy; null for none.</param>
     /// <param name="unapplied">The data that was neither applied nor declined; null if there is none.</param>
     /// <remarks>No legacy counterpart: legacy commits right after the program exits, so nothing is left over.</remarks>
     private async Task FinishHelperEditAsync(ResourceKey key, string? resourceName, byte[]? unapplied)
     {
         // The copy gets the extension of the type and the resource name, as the file that the helper worked on
-        // (HelperInstance.NewRunFilePath), so that the same program opens it and an import gives the name back.
+        // (HelperInstance.NewRunFilePath), so that the same program opens it and a person sees which resource it is.
         if (unapplied != null)
         {
             await KeepCopyOfUnappliedEditAsync(key, unapplied, ExtList.GetExtension(key.ResourceType), resourceName);
