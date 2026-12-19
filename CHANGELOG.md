@@ -82,8 +82,8 @@ works on, and the file that keeps an edit that was not applied:
 - When an editor removed or moved its file, the status says that the file is gone. 0.6.1 said that the edited data
   could not be kept.
 - The resource name in such a file name is for a person to read. A character that a file name cannot hold is `_`
-  there, not `%xx` as in 0.6.1, and a long name is cut, so the file name does not give back the exact name.
-- An import or a replace from such a file takes the key from the file name and no resource name, so the name that
+  there, as in the helper file of 0.6.1, and a long name is cut, so the file name does not give back the exact name.
+- An import from such a file takes the key from the file name and no resource name, so the name that
   the package holds does not change. 0.6.1 took the time and the random part as the name. A helper file that 0.6.1
   kept for a resource with a name still gives its name with the time as the name.
 

@@ -50,7 +50,7 @@ internal static partial class ExternalEditFile
     // The whole name part of a file of 0.6.1 and earlier for a resource with no name in the file name: the local time with no milliseconds and no "Z",
     // and the random part. An export name never matches: it holds "-" only as "%2d" (Tgin.Escape).
     [GeneratedRegex("^[0-9]{8}-[0-9]{6}_[0-9a-f]{8}$")]
-    private static partial Regex OldEditorSuffixRegex();
+    private static partial Regex OldRunSuffixRegex();
 
     /// <summary>
     /// Whether the part of a file name that follows the key is that of a file of an external edit. This is the
@@ -71,7 +71,7 @@ internal static partial class ExternalEditFile
     /// </para>
     /// </remarks>
     internal static bool IsRunNamePart(string namePart) =>
-        RunSuffixAtStartRegex().IsMatch(namePart) || OldEditorSuffixRegex().IsMatch(namePart);
+        RunSuffixAtStartRegex().IsMatch(namePart) || OldRunSuffixRegex().IsMatch(namePart);
 
     /// <summary>The most bytes of a whole file name on the file systems in use.</summary>
     private const int MaxFileNameBytes = 255;

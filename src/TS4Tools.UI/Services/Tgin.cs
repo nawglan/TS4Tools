@@ -59,14 +59,7 @@ public readonly partial record struct Tgin(uint ResourceType, uint ResourceGroup
             value = value[3..];
         }
 
-        // Planned difference from legacy: the file of an external edit (ExternalEditFile) has the time and a
-        // random part after the key, and then the resource name. A user imports such a file when an edit was
-        // kept. The import takes the key and no name: the name in such a file name is not exact, and the time is
-        // no part of it (ExternalEditFile.IsRunNamePart). Legacy has no such files.
-        var externalParts = value.Split(['_', '-'], 4);
-        var isExternalEditFile = externalParts.Length == 4 && ExternalEditFile.IsRunNamePart(externalParts[3]);
-
-        var marker = isExternalEditFile ? -1 : value.IndexOf("%%+", StringComparison.Ordinal);
+        var marker = value.IndexOf("%%+", StringComparison.Ordinal);
         if (marker >= 0)
         {
             value = value[..marker];
@@ -93,7 +86,11 @@ public readonly partial record struct Tgin(uint ResourceType, uint ResourceGroup
                 }
             }
 
-            if (parts.Length == 4 && !isExternalEditFile)
+            // Planned difference from legacy: the file of an external edit (ExternalEditFile) has the time and a
+            // random part after the key, and then the resource name. A user imports such a file when an edit was
+            // kept. The import takes the key and no name: the name in such a file name is not exact, and the time
+            // is no part of it (ExternalEditFile.IsRunNamePart). Legacy has no such files.
+            if (parts.Length == 4 && !ExternalEditFile.IsRunNamePart(parts[3]))
             {
                 name = Unescape(parts[3]);
             }

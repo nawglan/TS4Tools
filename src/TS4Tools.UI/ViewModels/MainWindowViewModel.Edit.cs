@@ -603,7 +603,10 @@ public partial class MainWindowViewModel
     /// <summary>What the file of an external editor holds, as far as the view model knows.</summary>
     private enum EditorFileContent
     {
-        /// <summary>The data of the resource as it was written for the editor, or an edit that was applied or declined.</summary>
+        /// <summary>
+        /// Nothing to keep: the data of the resource as it was written for the editor (also when the timestamp
+        /// changed, <see cref="IsUnchanged"/>), an edit that was applied or declined, or a file that is gone.
+        /// </summary>
         Original,
 
         /// <summary>
@@ -612,7 +615,10 @@ public partial class MainWindowViewModel
         /// </summary>
         MaybeEdit,
 
-        /// <summary>The timestamp of the file changed: it holds an edit.</summary>
+        /// <summary>
+        /// The timestamp of the file changed: it holds an edit, unless the read shows that its data is the data
+        /// that was written (<see cref="IsUnchanged"/>), which makes it <see cref="Original"/>.
+        /// </summary>
         Edit
     }
 

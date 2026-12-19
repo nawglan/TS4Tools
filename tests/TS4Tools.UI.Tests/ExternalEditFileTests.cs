@@ -114,6 +114,17 @@ public class ExternalEditFileTests
     }
 
     [Fact]
+    public void Parse_AHelperFileOf061ForAResourceWithAName_StillGivesTheNameWithTheTime()
+    {
+        // 0.6.1 put the time after the resource name and gave the file no extension. Such a name part can be the
+        // name of an export, so it is read as one (CHANGELOG.md says so).
+        var parsed = Tgin.Parse("S4_220557DA_80000000_1122334455667788_My Strings_20261219-231011_0123abcd");
+
+        parsed.Key.Should().Be(Key);
+        parsed.ResourceName.Should().Be("My Strings_20261219-231011_0123abcd");
+    }
+
+    [Fact]
     public void Parse_AnExportNameWhoseResourceNameOnlyLooksLikeATime_KeepsTheName()
     {
         // The run part is left out only in its exact form at the start of the name part.
