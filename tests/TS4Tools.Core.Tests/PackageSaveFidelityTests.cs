@@ -437,6 +437,8 @@ public sealed class PackageSaveFidelityTests : IDisposable
         var later = (await saveAgain.Should().ThrowAsync<PackageSaveDamagedException>()).Which;
         later.Message.Should().Contain(recovery);
         later.RecoveryPath.Should().Be(recovery);
+        later.PackagePath.Should().Be(failure.PackagePath, "each failure of one package names the same full path");
+        later.InnerException.Should().BeNull("only the save that failed carries the failure of the write");
         var toStream = async () => await package.SaveToStreamAsync(new MemoryStream());
         (await toStream.Should().ThrowAsync<IOException>()).Which.Message.Should().Contain(recovery);
         string other = Path.Combine(_tempDir, "other.package");

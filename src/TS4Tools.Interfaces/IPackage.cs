@@ -184,6 +184,11 @@ public interface IMutablePackage : IPackage
     /// <summary>
     /// Saves the package to its original location.
     /// </summary>
+    /// <exception cref="PackageSaveDamagedException">
+    /// An implementation that writes over its file (<c>DbpfPackage</c>) throws it when that write fails: the file may
+    /// be damaged, and <see cref="PackageSaveDamagedException.RecoveryPath"/> names the file with the complete saved
+    /// package. Each later save, and each later read that needs the file, throws it again.
+    /// </exception>
     ValueTask SaveAsync(CancellationToken cancellationToken = default);
 
     /// <summary>
@@ -197,6 +202,7 @@ public interface IMutablePackage : IPackage
     /// <c>DbpfPackage</c> does, and throws <see cref="UnauthorizedAccessException"/> without writing anything if
     /// the folder does not allow new files.
     /// </remarks>
+    /// <exception cref="PackageSaveDamagedException">As for <see cref="SaveAsync"/>, also after an earlier save failed that way.</exception>
     ValueTask SaveAsAsync(string path, CancellationToken cancellationToken = default);
 
     /// <summary>

@@ -286,6 +286,7 @@ Duplicate keys: legacy and the game tolerate them, `AddResource(..., rejectDupli
 - Saving a clean package still rewrites the file; check `IsDirty` first if you want to avoid that.
 - `SaveAsync` on a stream-opened or new package throws `InvalidOperationException`.
 - `SaveAsAsync` throws `UnauthorizedAccessException` and writes nothing if the folder of `path` does not allow new files. An existing file at `path` is then unchanged. `ts4tools pack` reports the same error.
+- `SaveAsync` throws `PackageSaveDamagedException` (an `IOException`) if the copy over the original file fails. The file may then be damaged. `RecoveryPath` names the temporary file that holds the complete saved package, and `PackagePath` names the package file. Each later save of that package, and each later read that needs the file, throws the same exception. Dispose the package and recover from the file of `RecoveryPath`.
 - Each save call has an overload that takes an `IProgress<PackageSaveProgress>` (for example `SaveAsync(progress)`). It reports `PackageSavePhase.WritingResources` (resources written; deleted entries not counted), and for an in-place save then `PackageSavePhase.ReplacingFile` (bytes copied over the original). Each phase starts at 0 and ends with `Completed == Total`; reports in between are limited to about 1000 per phase. The bytes written are the same with or without progress.
 
 **Sample 8: save in place, save as, save to stream**

@@ -138,11 +138,15 @@ public partial class MainWindowViewModel
     internal Func<IProgress<PackageSaveProgress>, Task>? SaveStartingForTesting { get; set; }
 
     /// <summary>
-    /// The package whose file may be damaged after a failed save, with the file that holds the complete saved package
-    /// (<see cref="PackageSaveDamagedException.RecoveryPath"/>); null if no save failed that way. The title shows the
-    /// path while that package is the open package (<see cref="SaveDamageTitleMarker"/>).
+    /// The open package whose file may be damaged after a failed save, with the file that holds the complete saved
+    /// package (<see cref="PackageSaveDamagedException.RecoveryPath"/>); null if no save of the open package failed
+    /// that way. The title shows the path (<see cref="SaveDamageTitleMarker"/>). <see cref="SetPackage"/> drops the
+    /// note when another package, or no package, takes the place of that package.
     /// </summary>
     private (DbpfPackage Package, string RecoveryPath)? _saveDamage;
+
+    /// <summary>Test seam: whether <see cref="_saveDamage"/> holds a note.</summary>
+    internal bool HasSaveDamageNoteForTesting => _saveDamage != null;
 
     /// <summary>The title of the dialog of <see cref="ShowSaveDamagedAsync"/>.</summary>
     internal const string SaveDamagedDialogTitle = "Save Failed";
@@ -150,7 +154,7 @@ public partial class MainWindowViewModel
     /// <summary>
     /// Sets the status of a save that failed. For a save that failed while it wrote over the package file
     /// (<see cref="PackageSaveDamagedException"/>), it also puts the recovery file into the title, and returns the
-    /// failure for <see cref="ShowSaveDamagedAsync"/>.
+    /// failure for <see cref="EndSaveAsync"/>.
     /// </summary>
     /// <remarks>
     /// Legacy has no counterpart: s4pe shows each failure of a save in one dialog
@@ -165,47 +169,83 @@ public partial class MainWindowViewModel
     {
         StatusMessage = $"Save error: {ErrorText.Of(exception)}";
         if (exception is not PackageSaveDamagedException damaged) return null;
-        _saveDamage = (package, damaged.RecoveryPath);
-        UpdateTitle();
+        // A save can end after its package was replaced. The note is for the open package only.
+        if (ReferenceEquals(package, _package))
+        {
+            _saveDamage = (package, damaged.RecoveryPath);
+            UpdateTitle();
+        }
         return damaged;
     }
 
     /// <summary>
-    /// Shows the dialog for a save that failed while it wrote over the package file. The user must close it. The
-    /// callers show it after <see cref="EndSave"/>, so that the progress bar and the wait cursor are off while it is
-    /// open.
+    /// The end of each save of the open package: <see cref="EndSave"/>, and then the dialog for a save that failed
+    /// while it wrote over the package file (<see cref="ShowSaveDamagedAsync"/>). Each save calls it in its
+    /// <c>finally</c>, so that no save path can end without the dialog.
     /// </summary>
+    /// <remarks>
+    /// The dialog comes after <see cref="EndSave"/>. For a save that took the busy state itself, the progress bar and
+    /// the wait cursor are then off while the dialog is open. A save that runs as a phase of a batch (the auto-save of
+    /// an import) keeps the busy state of its batch, so the dialog is open while the batch still holds it. The user
+    /// must see the path before the batch goes on and writes its own status.
+    /// </remarks>
+    /// <param name="session">The save to end.</param>
     /// <param name="damaged">The result of <see cref="NoteSaveError"/>; null shows nothing.</param>
-    private Task ShowSaveDamagedAsync(PackageSaveDamagedException? damaged) => damaged == null
-        ? Task.CompletedTask
-        : ResourceOpsDialogs.ShowMessageAsync(SaveDamagedMessage(damaged), SaveDamagedDialogTitle);
+    private async Task EndSaveAsync(SaveSession session, PackageSaveDamagedException? damaged)
+    {
+        EndSave(session);
+        await ShowSaveDamagedAsync(damaged, isOpenPackage: true);
+    }
+
+    /// <summary>
+    /// Shows the dialog for a save that failed while it wrote over a package file. The user must close it. A failure
+    /// of the dialog itself does not leave this method: the callers run it at the end of a save, where an exception
+    /// would replace the result of the save, and the status line already names the recovery file.
+    /// </summary>
+    /// <param name="damaged">The failure; null shows nothing.</param>
+    /// <param name="isOpenPackage">As in <see cref="SaveDamagedMessage"/>.</param>
+    private async Task ShowSaveDamagedAsync(PackageSaveDamagedException? damaged, bool isOpenPackage)
+    {
+        if (damaged == null) return;
+        try
+        {
+            await ResourceOpsDialogs.ShowMessageAsync(SaveDamagedMessage(damaged, isOpenPackage), SaveDamagedDialogTitle);
+        }
+        catch (Exception)
+        {
+            // Nothing more to tell: NoteSaveError (or the export) set the status with the path before this call.
+        }
+    }
 
     /// <summary>The text of the dialog of <see cref="ShowSaveDamagedAsync"/>. It shows the paths as the status line does.</summary>
-    internal static string SaveDamagedMessage(PackageSaveDamagedException damaged)
+    /// <param name="damaged">The failure. With no inner exception, it comes from a later operation that the package
+    /// refused, and the text says that an earlier save failed.</param>
+    /// <param name="isOpenPackage">True for the open package, which the user must close. False for another package
+    /// that a command wrote and closed (the target of Export to Package).</param>
+    internal static string SaveDamagedMessage(PackageSaveDamagedException damaged, bool isOpenPackage)
     {
-        var recovery = ErrorText.Redact(damaged.RecoveryPath);
-        var package = string.IsNullOrEmpty(damaged.PackagePath) ? "the package file" : ErrorText.Redact(damaged.PackagePath);
-        return $"A save failed while it wrote over {package}. That file may be damaged.\n\n"
-            + $"The complete saved package is in this file:\n{recovery}\n\n"
-            + "Close the package and do not save it again. Then copy the file above over the package file, or open "
-            + "it and save it under another name.\n\n"
+        var package = ErrorText.Redact(damaged.PackagePath);
+        var what = damaged.InnerException == null ? "An earlier save" : "A save";
+        var close = isOpenPackage ? "Close the package and do not save it again. Then copy" : "Copy";
+        // The recovery file is beside the package file. When that folder allows no new files, the save falls back to
+        // the folder of the system for temporary files (DbpfPackage.SaveAsync), which the system can clear.
+        var temporary = string.Equals(Path.GetDirectoryName(damaged.RecoveryPath),
+            Path.GetDirectoryName(damaged.PackagePath), StringComparison.Ordinal)
+            ? string.Empty
+            : " Do this soon: that file is in a folder for temporary files, and the system can remove it.";
+        return $"{what} failed while it wrote over {package}. That file may be damaged.\n\n"
+            + $"The complete saved package is in this file:\n{ErrorText.Redact(damaged.RecoveryPath)}\n\n"
+            + $"{close} the file above over the package file, or open it and save it under another name.{temporary}\n\n"
             + $"Details: {ErrorText.Of(damaged)}";
     }
 
     /// <summary>
     /// The part of the title that names the recovery file of the open package (<see cref="_saveDamage"/>), or an
-    /// empty text. It stays until the package is closed: a note for another package is dropped here.
+    /// empty text. It stays until the package is closed.
     /// </summary>
-    private string SaveDamageTitleMarker()
-    {
-        if (_saveDamage is not { } damage) return string.Empty;
-        if (!ReferenceEquals(damage.Package, _package))
-        {
-            _saveDamage = null;
-            return string.Empty;
-        }
-        return $" [File may be damaged - recover from {ErrorText.Redact(damage.RecoveryPath)}]";
-    }
+    private string SaveDamageTitleMarker() => _saveDamage is { } damage
+        ? $" [File may be damaged - recover from {ErrorText.Redact(damage.RecoveryPath)}]"
+        : string.Empty;
 
     /// <summary>
     /// If a save is running, says so in the status bar and returns true; the caller then does nothing. It is checked
@@ -530,6 +570,7 @@ public partial class MainWindowViewModel
     {
         _package = package;
         _packageSession = session ?? ++_lastPackageSession;
+        if (_saveDamage is { } damage && !ReferenceEquals(damage.Package, package)) _saveDamage = null;
     }
 
     /// <summary>

@@ -3648,6 +3648,7 @@ public partial class MainWindowViewModel
         var exported = 0;
         var total = 0;
         var targetName = Path.GetFileName(targetPath);
+        PackageSaveDamagedException? damaged = null;
         try
         {
             var isNew = !_fileSystem.FileExists(targetPath);
@@ -3664,6 +3665,7 @@ public partial class MainWindowViewModel
 
             await using (target)
             {
+                ExportTargetOpenedForTesting?.Invoke(target);
                 var replace = false;
                 if (!isNew)
                 {
@@ -3740,6 +3742,10 @@ public partial class MainWindowViewModel
                 {
                     StatusMessage = $"Export error: {ErrorText.Of(ex)}";
                     stopped = false;
+                    // The save of an existing target writes over its file. If that write fails, the status above is
+                    // the only text that names the file with the exported data, and the target is closed here, so no
+                    // second save can show it again (issue #157).
+                    damaged = ex as PackageSaveDamagedException;
                 }
             }
         }
@@ -3747,6 +3753,8 @@ public partial class MainWindowViewModel
         {
             busy.Dispose();
         }
+
+        await ShowSaveDamagedAsync(damaged, isOpenPackage: false);
 
         if (stopped)
         {
@@ -3756,6 +3764,12 @@ public partial class MainWindowViewModel
                 : $"Stopped. 0 of {total:N0} resources exported. Nothing was written to {targetName}.", null);
         }
     }
+
+    /// <summary>
+    /// Test seam: called with the target package of Export to Package after it is opened or created, so that a test
+    /// can make its save fail.
+    /// </summary>
+    internal Action<DbpfPackage>? ExportTargetOpenedForTesting { get; set; }
 
     // Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 2073-2091 (ExportResourceToPackage)
     private async Task<bool> ExportResourceToPackageAsync(DbpfPackage target, IResourceIndexEntry source, bool replace)

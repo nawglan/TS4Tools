@@ -3062,8 +3062,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         }
         finally
         {
-            EndSave(session);
-            await ShowSaveDamagedAsync(damaged);
+            await EndSaveAsync(session, damaged);
         }
     }
 
@@ -3261,8 +3260,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         }
         finally
         {
-            EndSave(session);
-            await ShowSaveDamagedAsync(damaged);
+            await EndSaveAsync(session, damaged);
         }
 
         if (savedButNotShown != null)
@@ -3459,8 +3457,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         }
         finally
         {
-            EndSave(session);
-            await ShowSaveDamagedAsync(damaged);
+            await EndSaveAsync(session, damaged);
         }
     }
 

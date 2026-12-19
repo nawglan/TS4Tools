@@ -50,6 +50,9 @@ public sealed class DbpfPackage : IMutablePackage
     // matches the in-memory index, so reading or saving from it would produce garbage. Holds the recovery copy.
     private string? _damagedRecoveryPath;
 
+    /// <summary>The full path of the package file when <see cref="_damagedRecoveryPath"/> is set, as the failed save reported it.</summary>
+    private string? _damagedPackagePath;
+
     /// <summary>
     /// Test seam: invoked by <see cref="SaveAsync(IProgress{PackageSaveProgress}?, CancellationToken)"/> just before it starts overwriting the backing file, so tests can
     /// simulate a failure there (an <see cref="IOException"/> thrown here is handled like a failed overwrite).
@@ -1213,6 +1216,7 @@ public sealed class DbpfPackage : IMutablePackage
             {
                 keepTemp = true;
                 _damagedRecoveryPath = tmpFile;
+                _damagedPackagePath = fullPath;
                 // A type of its own (issue #157): the application shows this failure in a dialog, because the
                 // message names the only file that holds the data of the user.
                 throw new PackageSaveDamagedException(
@@ -1403,11 +1407,10 @@ public sealed class DbpfPackage : IMutablePackage
 
     private void ThrowIfBackingDamaged()
     {
-        if (_damagedRecoveryPath != null)
+        if (_damagedRecoveryPath is { } recovery && _damagedPackagePath is { } damaged)
             throw new PackageSaveDamagedException(
                 $"An earlier save of {FilePath} failed while overwriting it, so the file may be damaged and this " +
-                $"package can no longer read from it. Close it and recover from {_damagedRecoveryPath}.",
-                FilePath ?? string.Empty, _damagedRecoveryPath);
+                $"package can no longer read from it. Close it and recover from {recovery}.", damaged, recovery);
     }
 
     /// <inheritdoc />

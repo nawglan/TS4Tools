@@ -1508,19 +1508,16 @@ public sealed class SaveProgressTests : IDisposable
     /// <summary>
     /// A save that fails while it writes over the package file keeps the saved package in a recovery file. The status
     /// line alone loses the path with the next status, so the user gets a dialog with the path, and the title keeps
-    /// the path until the package is closed (issue #157).
+    /// the path until the package is closed (issue #157). The failure is the real one of the package
+    /// (<see cref="OverwriteFailure"/>).
     /// </summary>
     [Fact]
-    public async Task Save_FailsWhileOverwriting_ShowsDialogWithRecoveryPath_AndTitleKeepsIt()
+    public async Task Save_FailsWhileOverwriting_ShowsDialogWithRecoveryPath_AndTitleKeepsItUntilClose()
     {
         var path = await CreatePackageFileAsync();
-        var other = await CreatePackageFileAsync("other.package");
         var ops = new FakeResourceOpsDialogService();
         var vm = await OpenAsync(path, ops);
-        var recovery = path + ".tmp-0123abcd";
-        vm.SaveStartingForTesting = _ => throw new PackageSaveDamagedException(
-            $"Saving {path} failed while overwriting it (disk failure); the file may be damaged. "
-            + $"The complete saved package was kept at {recovery}.", path, recovery, new IOException("disk failure"));
+        OverwriteFailure.Arm(vm.CurrentPackageForTesting!);
         bool? savingWhileShown = null;
         ops.WhileMessageIsShown = () =>
         {
@@ -1530,27 +1527,40 @@ public sealed class SaveProgressTests : IDisposable
 
         await vm.SaveCommand.ExecuteAsync(null);
 
+        var recovery = Directory.GetFiles(_tempDir, "test.package.tmp-*").Should().ContainSingle().Subject;
         var shownRecovery = ErrorText.Redact(recovery);
         ops.MessageTitles.Should().Equal(MainWindowViewModel.SaveDamagedDialogTitle);
-        ops.Messages.Should().ContainSingle().Which.Should().Contain(shownRecovery).And.Contain("may be damaged");
+        ops.Messages.Should().ContainSingle().Which.Should().StartWith("A save failed while it wrote over ")
+            .And.Contain(shownRecovery).And.Contain("may be damaged").And.Contain("Close the package")
+            .And.Contain(OverwriteFailure.Text);
         savingWhileShown.Should().BeFalse("the dialog is shown after the save state ends");
-        vm.StatusMessage.Should().StartWith("Save error: ");
+        vm.StatusMessage.Should().StartWith("Save error: ").And.Contain(shownRecovery);
         vm.Title.Should().Contain(shownRecovery);
 
         // Another status replaces the text of the status line. The title still names the file.
         vm.StatusMessage = "Something else";
         vm.Title.Should().Contain(shownRecovery);
 
-        // The package refuses each later save with the same failure. The user gets the dialog again.
-        vm.SaveStartingForTesting = _ => throw new PackageSaveDamagedException(
-            $"An earlier save of {path} failed. Close it and recover from {recovery}.", path, recovery);
+        // The package refuses each later save. Each one shows the dialog again, with a text for that case.
         await vm.SaveCommand.ExecuteAsync(null);
-        ops.Messages.Should().HaveCount(2);
+        _dialogs.SavePaths.Enqueue(Path.Combine(_tempDir, "copy.package"));
+        await vm.SaveCopyAsCommand.ExecuteAsync(null);
+        _dialogs.SavePaths.Enqueue(Path.Combine(_tempDir, "other.package"));
+        await vm.SaveAsCommand.ExecuteAsync(null);
+        ops.Messages.Should().HaveCount(4);
+        ops.Messages.Skip(1).Should().AllSatisfy(message =>
+            message.Should().StartWith("An earlier save failed while it wrote over ").And.Contain(shownRecovery));
+        File.Exists(Path.Combine(_tempDir, "copy.package")).Should().BeFalse();
+        File.Exists(Path.Combine(_tempDir, "other.package")).Should().BeFalse();
+        vm.Title.Should().Contain(shownRecovery);
 
-        // The note belongs to that package: another package has a clean title.
-        vm.SaveStartingForTesting = null;
-        await vm.OpenRecentFileCommand.ExecuteAsync(other);
-        vm.Title.Should().Be("TS4Tools - other.package");
+        // The note belongs to that package. It ends with the close, and a package that is opened later has none.
+        await vm.ClosePackageCommand.ExecuteAsync(null);
+        vm.HasOpenPackage.Should().BeFalse();
+        vm.Title.Should().Be("TS4Tools");
+        vm.HasSaveDamageNoteForTesting.Should().BeFalse("the note must not keep the closed package in memory");
+        await vm.OpenRecentFileCommand.ExecuteAsync(path);
+        vm.Title.Should().Be("TS4Tools - test.package");
         await vm.DisposeAsync();
     }
 
@@ -1571,22 +1581,41 @@ public sealed class SaveProgressTests : IDisposable
         await vm.DisposeAsync();
     }
 
-    /// <summary>Save Copy As reports the damaged file of the open package in the same dialog.</summary>
+    /// <summary>A dialog that fails does not replace the result of the save: the status still names the recovery file.</summary>
     [Fact]
-    public async Task SaveCopyAs_OfDamagedPackage_ShowsDialogWithRecoveryPath()
+    public async Task Save_FailsWhileOverwriting_AndTheDialogFails_KeepsTheStatus()
     {
         var path = await CreatePackageFileAsync();
         var ops = new FakeResourceOpsDialogService();
         var vm = await OpenAsync(path, ops);
-        var recovery = path + ".tmp-0123abcd";
-        vm.SaveStartingForTesting = _ => throw new PackageSaveDamagedException(
-            $"An earlier save of {path} failed. Close it and recover from {recovery}.", path, recovery);
-        _dialogs.SavePaths.Enqueue(Path.Combine(_tempDir, "copy.package"));
+        OverwriteFailure.Arm(vm.CurrentPackageForTesting!);
+        ops.WhileMessageIsShown = () => throw FakeFailures.OnPurpose(new InvalidOperationException("the window is gone"));
 
-        await vm.SaveCopyAsCommand.ExecuteAsync(null);
+        await vm.SaveCommand.ExecuteAsync(null);
 
-        ops.Messages.Should().ContainSingle().Which.Should().Contain(ErrorText.Redact(recovery));
-        vm.Title.Should().Contain(ErrorText.Redact(recovery));
+        var recovery = Directory.GetFiles(_tempDir, "test.package.tmp-*").Should().ContainSingle().Subject;
+        vm.StatusMessage.Should().StartWith("Save error: ").And.Contain(ErrorText.Redact(recovery));
+        vm.IsSaving.Should().BeFalse();
         await vm.DisposeAsync();
+    }
+
+    /// <summary>
+    /// The dialog text for a package that a command wrote and closed has no "Close the package", and a recovery file
+    /// in the folder for temporary files gets a line that says so.
+    /// </summary>
+    [Fact]
+    public void SaveDamagedMessage_SaysWhatToDo_ForEachCase()
+    {
+        var package = Path.Combine(_tempDir, "x.package");
+        var beside = new PackageSaveDamagedException("m", package, package + ".tmp-0123abcd", new IOException("x"));
+        var inTemp = new PackageSaveDamagedException("m", package, Path.Combine(_tempDir, "other-folder", "tmp1234.tmp"));
+        const string Soon = "Do this soon";
+
+        var open = MainWindowViewModel.SaveDamagedMessage(beside, isOpenPackage: true);
+        open.Should().StartWith("A save failed").And.Contain("Close the package").And.NotContain(Soon);
+
+        var closed = MainWindowViewModel.SaveDamagedMessage(inTemp, isOpenPackage: false);
+        closed.Should().StartWith("An earlier save failed").And.NotContain("Close the package")
+            .And.Contain("Copy the file above").And.Contain(Soon);
     }
 }
