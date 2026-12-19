@@ -70,6 +70,14 @@ public partial class PropertyGridViewModel : ViewModelBase, IDisposable
 
     public ObservableCollection<PropertyItem> Properties { get; } = [];
 
+    /// <summary>
+    /// Receives a text for the user from a row of the grid (<see cref="PropertyItem.Notify"/>), or null. The rows keep
+    /// it after the grid is disposed: a command of a row that waited for a file picker or an external editor reports
+    /// then that its edit was not applied (issue #280). It is a delegate and not an event, because the owner of the
+    /// grid unsubscribes from the events of a grid that it disposes.
+    /// </summary>
+    public Action<PropertyNotice>? Notice { get; init; }
+
     public PropertyGridViewModel()
     {
         _changeSourceHandler = OnChangeSourceChanged;
@@ -177,7 +185,7 @@ public partial class PropertyGridViewModel : ViewModelBase, IDisposable
         {
             try
             {
-                var item = new PropertyItem(_target, prop);
+                var item = new PropertyItem(_target, prop, Notice);
                 PropertyChangedEventHandler handler = (_, e) =>
                 {
                     // PropertyItem raises Value only after a successful set on the target. A refresh of the other

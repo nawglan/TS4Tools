@@ -46,6 +46,7 @@ public sealed class PropertyGridOutsideChangeTests : IAsyncDisposable
     private readonly string _tempDir =
         Path.Combine(Path.GetTempPath(), "ts4tools-ui-grid-outside-" + Guid.NewGuid().ToString("N"));
     private readonly FakeDialogService _dialogs = new();
+    private readonly FakeResourceOpsDialogService _opsDialogs = new();
     private readonly MockFileSystemService _fileSystem = new();
     private readonly List<MainWindowViewModel> _viewModels = [];
     private readonly List<IDisposable> _shownValues = [];
@@ -81,7 +82,7 @@ public sealed class PropertyGridOutsideChangeTests : IAsyncDisposable
 
         var vm = new MainWindowViewModel(_fileSystem, _dialogs, CreateView)
         {
-            ResourceOpsDialogs = new FakeResourceOpsDialogService(),
+            ResourceOpsDialogs = _opsDialogs,
             SaveSettingsAsync = MainWindowViewModel.NoSettingsSave,
             ShellSettings = new AppSettings(),
         };
@@ -712,6 +713,334 @@ public sealed class PropertyGridOutsideChangeTests : IAsyncDisposable
         holder.Payload.Should().Equal(1, 2);
     }
 
+    /// <summary>
+    /// The binary editor of a row waits for the file picker or for the external hex editor. When the row is gone at
+    /// the end of the wait, the data is not written, and the user gets a notice that names the file with the data
+    /// (issue #280). Before, only a debug build wrote a line.
+    /// </summary>
+    [Fact]
+    public void ApplyBinaryDataAfterWait_RowGone_GivesNoticeWithTheKeptFile()
+    {
+        var holder = new StrictBytesHolder();
+        var notices = new List<PropertyNotice>();
+        var row = new PropertyItem(holder, typeof(StrictBytesHolder).GetProperty(nameof(StrictBytesHolder.Payload))!,
+            notices.Add);
+        var kept = Path.Combine(Path.GetTempPath(), "ts4tools_Payload_kept.bin");
+
+        row.ApplyBinaryDataAfterWait([1, 2], "Hex edit", kept).Should().BeTrue();
+        notices.Should().BeEmpty("a write that is applied needs no notice");
+        holder.Payload.Should().Equal(1, 2);
+
+        row.ApplyBinaryDataAfterWait([1, 2, 3], "Import", keptFile: null).Should().BeFalse("the setter refuses the length");
+        // The reason is the one of the setter, which the row shows too (WriteError).
+        notices.Should().ContainSingle().Which.Should().Be(
+            new PropertyNotice("Import of Payload not applied: The payload has two bytes. (Parameter 'value')."));
+
+        row.Dispose();
+        row.ApplyBinaryDataAfterWait([3, 4], "Hex edit", kept).Should().BeFalse("a disposed row writes nothing");
+        holder.Payload.Should().Equal(1, 2);
+        notices.Should().HaveCount(2);
+        notices[1].Text.Should().StartWith("Hex edit of Payload not applied: its property grid row is gone")
+            .And.EndWith($"The edited data was kept: {ErrorText.Redact(kept)}");
+        notices[1].KeptFile.Should().Be(kept, "the receiver gets the full path, to keep the notice in view");
+    }
+
+    /// <summary>
+    /// A receiver that throws does not fail the command: the callers are event handlers of a control, and an exception
+    /// there ends the application.
+    /// </summary>
+    [Fact]
+    public void Notify_ReceiverThrows_DoesNotThrow()
+    {
+        var row = new PropertyItem(new StrictBytesHolder(),
+            typeof(StrictBytesHolder).GetProperty(nameof(StrictBytesHolder.Payload))!,
+            _ => throw new InvalidOperationException("receiver failure"));
+        row.Dispose();
+
+        row.Invoking(r => r.ApplyBinaryDataAfterWait([1, 2], "Hex edit", keptFile: null)).Should().NotThrow();
+    }
+
+    private static PropertyItem StrictRow(StrictBytesHolder holder, List<PropertyNotice> notices) =>
+        new(holder, typeof(StrictBytesHolder).GetProperty(nameof(StrictBytesHolder.Payload))!, notices.Add);
+
+    /// <summary>
+    /// The steps of Edit after the hex editor ended, with a real file. The content of the file decides, not its write
+    /// time: a save that keeps the write time is applied, and a file with the same content writes nothing. Before,
+    /// the setting "ignore timestamp" dropped the edit and deleted the file, with no message.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CompleteHexEdit_AppliesChangedContent_AlsoWithTheSameWriteTime(bool changed)
+    {
+        var holder = new StrictBytesHolder();
+        var notices = new List<PropertyNotice>();
+        var row = StrictRow(holder, notices);
+        var file = Path.Combine(_tempDir, $"edit_{Guid.NewGuid():N}.bin");
+        await File.WriteAllBytesAsync(file, [0, 0], TestContext.Current.CancellationToken);
+        var before = File.GetLastWriteTimeUtc(file);
+        if (changed)
+        {
+            await File.WriteAllBytesAsync(file, [7, 8], TestContext.Current.CancellationToken);
+            File.SetLastWriteTimeUtc(file, before);
+        }
+
+        await BinaryPropertyEditorControl.CompleteHexEditAsync(row, file, [0, 0]);
+
+        holder.Payload.Should().Equal(changed ? [7, 8] : [0, 0]);
+        holder.Writes.Should().Be(changed ? 1 : 0, "the same content is not written again");
+        notices.Should().BeEmpty();
+        File.Exists(file).Should().BeFalse("the file is removed when it holds nothing that the row does not have");
+    }
+
+    /// <summary>When the data of the hex editor cannot be applied, the file stays and the notice names it.</summary>
+    [Theory]
+    [InlineData(true, "its property grid row is gone")] // the row is gone
+    [InlineData(false, "The payload has two bytes.")] // the setter refuses the data
+    public async Task CompleteHexEdit_NotApplied_KeepsTheFileAndNamesIt(bool rowGone, string reason)
+    {
+        var holder = new StrictBytesHolder();
+        var notices = new List<PropertyNotice>();
+        var row = StrictRow(holder, notices);
+        var file = Path.Combine(_tempDir, $"edit_{Guid.NewGuid():N}.bin");
+        await File.WriteAllBytesAsync(file, rowGone ? [7, 8] : [7, 8, 9], TestContext.Current.CancellationToken);
+        if (rowGone) row.Dispose();
+
+        await BinaryPropertyEditorControl.CompleteHexEditAsync(row, file, [0, 0]);
+
+        holder.Payload.Should().Equal(0, 0);
+        File.Exists(file).Should().BeTrue("the file is the only copy of the edit");
+        var notice = notices.Should().ContainSingle().Subject;
+        notice.KeptFile.Should().Be(file);
+        notice.Text.Should().Contain(reason).And.EndWith($"The edited data was kept: {ErrorText.Redact(file)}");
+    }
+
+    /// <summary>A file that is gone after the editor ended holds no edit: the notice does not say that data was kept.</summary>
+    [Fact]
+    public async Task CompleteHexEdit_FileIsGone_DoesNotClaimThatDataWasKept()
+    {
+        var notices = new List<PropertyNotice>();
+        var row = StrictRow(new StrictBytesHolder(), notices);
+        var missing = Path.Combine(_tempDir, "no-such-folder", "edit.bin");
+
+        await BinaryPropertyEditorControl.CompleteHexEditAsync(row, missing, [0, 0]);
+
+        var notice = notices.Should().ContainSingle().Subject;
+        notice.Text.Should().StartWith("Hex edit of Payload failed: ").And.NotContain("was kept");
+        notice.KeptFile.Should().BeNull();
+    }
+
+    /// <summary>A file that cannot be read after the editor ended is named: it can hold the edit.</summary>
+    [Fact]
+    public async Task CompleteHexEdit_ReadFails_NamesTheFile()
+    {
+        var notices = new List<PropertyNotice>();
+        var row = StrictRow(new StrictBytesHolder(), notices);
+        var file = Path.Combine(_tempDir, $"edit_{Guid.NewGuid():N}.bin");
+        await File.WriteAllBytesAsync(file, [7, 8], TestContext.Current.CancellationToken);
+
+        // Another handle that shares nothing makes the read fail on each system.
+        await using (new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(file, UnixFileMode.None);
+            await BinaryPropertyEditorControl.CompleteHexEditAsync(row, file, [0, 0]);
+        }
+
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        var notice = notices.Should().ContainSingle().Subject;
+        notice.KeptFile.Should().Be(file);
+        notice.Text.Should().StartWith("Hex edit of Payload failed: ")
+            .And.EndWith($"The edited data was kept: {ErrorText.Redact(file)}");
+        File.Exists(file).Should().BeTrue();
+    }
+
+    /// <summary>The Edit command with an editor that changes the file: the row gets the data, and no file is left.</summary>
+    [Fact]
+    public async Task RunHexEdit_EditorChangesTheFile_AppliesIt()
+    {
+        var holder = new StrictBytesHolder();
+        var notices = new List<PropertyNotice>();
+        string? seen = null;
+
+        await BinaryPropertyEditorControl.RunHexEditAsync(StrictRow(holder, notices), [0, 0], async file =>
+        {
+            seen = file;
+            (await File.ReadAllBytesAsync(file)).Should().Equal(0, 0);
+            await File.WriteAllBytesAsync(file, [5, 6]);
+            return true;
+        });
+
+        holder.Payload.Should().Equal(5, 6);
+        notices.Should().BeEmpty();
+        File.Exists(seen!).Should().BeFalse();
+    }
+
+    /// <summary>An editor that does not start leaves no file, and the user gets one notice with the cause.</summary>
+    [Fact]
+    public async Task RunHexEdit_EditorDoesNotStart_RemovesTheFile()
+    {
+        var notices = new List<PropertyNotice>();
+        string? seen = null;
+
+        await BinaryPropertyEditorControl.RunHexEditAsync(StrictRow(new StrictBytesHolder(), notices), [0, 0], file =>
+        {
+            seen = file;
+            throw new InvalidOperationException("no such program");
+        });
+
+        File.Exists(seen!).Should().BeFalse();
+        notices.Should().ContainSingle().Which.Should().Be(new PropertyNotice("Hex edit of Payload failed: no such program"));
+    }
+
+    /// <summary>
+    /// A start that gives no process (the system handed the file to a program that runs already) cannot be waited
+    /// for. The file stays for that program, and the notice says that its change is not read.
+    /// </summary>
+    [Fact]
+    public async Task RunHexEdit_NoProcessToWaitFor_KeepsTheFileAndSaysSo()
+    {
+        var holder = new StrictBytesHolder();
+        var notices = new List<PropertyNotice>();
+        string? seen = null;
+
+        await BinaryPropertyEditorControl.RunHexEditAsync(StrictRow(holder, notices), [0, 0], file =>
+        {
+            seen = file;
+            return Task.FromResult(false);
+        });
+
+        try
+        {
+            File.Exists(seen!).Should().BeTrue();
+            holder.Payload.Should().Equal(0, 0);
+            notices.Should().ContainSingle().Which.Text.Should()
+                .StartWith("Hex edit of Payload: the hex editor started no program to wait for")
+                .And.Contain(ErrorText.Redact(seen!));
+        }
+        finally
+        {
+            File.Delete(seen!);
+        }
+    }
+
+    /// <summary>A row with no receiver drops the notice and still reports the result.</summary>
+    [Fact]
+    public void ApplyBinaryDataAfterWait_NoReceiver_ReturnsFalse()
+    {
+        var holder = new StrictBytesHolder();
+        var row = new PropertyItem(holder, typeof(StrictBytesHolder).GetProperty(nameof(StrictBytesHolder.Payload))!);
+        row.Dispose();
+
+        row.ApplyBinaryDataAfterWait([3, 4], "Hex edit", keptFile: null).Should().BeFalse();
+    }
+
+    /// <summary>The rows of a grid, also the descendant rows, give their notices to the receiver of the grid, also after the grid is disposed.</summary>
+    [Fact]
+    public void Grid_GivesItsNoticeReceiverToEachRow_AlsoAfterDispose()
+    {
+        var notices = new List<PropertyNotice>();
+        var grid = new PropertyGridViewModel { Notice = notices.Add };
+        grid.LoadResource(new NestedBytesHolder());
+        var top = grid.Properties.Single(p => p.Name == nameof(NestedBytesHolder.Inner));
+        top.IsExpanded = true;
+        var child = top.Children!.Single(p => p.Name == nameof(StrictBytesHolder.Payload));
+
+        grid.Dispose();
+        child.ApplyBinaryDataAfterWait([3, 4], "Hex edit", keptFile: null).Should().BeFalse();
+
+        notices.Should().ContainSingle().Which.Text.Should().StartWith("Hex edit of Payload not applied: its property grid row is gone");
+    }
+
+    /// <summary>
+    /// The steps of issue #280 in the main window: Edit starts on a row, the user selects another resource, and the
+    /// hex editor ends. The status line says that the edit was not applied and names the file.
+    /// </summary>
+    [Fact]
+    public async Task MainWindow_EditEndsAfterAnotherResourceIsSelected_StatusNamesTheKeptFile()
+    {
+        var vm = await OpenAsync();
+        await SelectAsync(vm, StblKey);
+        if (!vm.ShowPropertyGrid) vm.TogglePropertyGridCommand.Execute(null);
+        var row = vm.CurrentPropertyGrid!.Properties[0];
+        var kept = Path.Combine(Path.GetTempPath(), "ts4tools_kept.bin");
+
+        await SelectAsync(vm, TextKey);
+        row.IsDisposed.Should().BeTrue("the grid of the first resource is gone");
+        row.ApplyBinaryDataAfterWait([1], "Hex edit", kept).Should().BeFalse();
+
+        // The row is not a binary row, and that does not matter here: a disposed row refuses before it looks at
+        // its type, and the test is about the way of the notice from the row to the window.
+        await vm.PropertyGridNoticeTask;
+
+        // The text names the resource of the grid, because another resource is on screen now.
+        var expected = vm.StatusMessage;
+        expected.Should().Contain($": Hex edit of {row.Name} not applied: its property grid row is gone")
+            .And.EndWith($"The edited data was kept: {ErrorText.Redact(kept)}");
+        expected.Should().NotStartWith("Hex edit", "the name of the resource comes first");
+        // The status line can be replaced by the next status, so a dialog shows the same text.
+        _opsDialogs.Messages.Should().Equal(expected);
+        _opsDialogs.MessageTitles.Should().Equal(MainWindowViewModel.EditNotAppliedDialogTitle);
+    }
+
+    /// <summary>A notice that comes after the main window was disposed opens no dialog and sets no status.</summary>
+    [Fact]
+    public async Task MainWindow_NoticeAfterDispose_ShowsNothing()
+    {
+        var vm = await OpenAsync();
+        await SelectAsync(vm, StblKey);
+        if (!vm.ShowPropertyGrid) vm.TogglePropertyGridCommand.Execute(null);
+        var row = vm.CurrentPropertyGrid!.Properties[0];
+        await vm.DisposeAsync();
+        var status = vm.StatusMessage;
+
+        row.ApplyBinaryDataAfterWait([1], "Hex edit", Path.Combine(Path.GetTempPath(), "ts4tools_kept.bin")).Should().BeFalse();
+        await vm.PropertyGridNoticeTask;
+
+        vm.StatusMessage.Should().Be(status);
+        _opsDialogs.Messages.Should().BeEmpty();
+    }
+
+    /// <summary>Two notices with a kept file give two dialogs, one after the other, and the task covers both.</summary>
+    [Fact]
+    public async Task MainWindow_TwoNoticesWithAKeptFile_ShowTwoDialogs()
+    {
+        var vm = await OpenAsync();
+        await SelectAsync(vm, StblKey);
+        if (!vm.ShowPropertyGrid) vm.TogglePropertyGridCommand.Execute(null);
+        var row = vm.CurrentPropertyGrid!.Properties[0];
+        await SelectAsync(vm, TextKey);
+        var open = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _opsDialogs.WhileMessageIsShown = () => open.Task;
+
+        row.ApplyBinaryDataAfterWait([1], "Hex edit", Path.Combine(Path.GetTempPath(), "ts4tools_one.bin")).Should().BeFalse();
+        row.ApplyBinaryDataAfterWait([1], "Hex edit", Path.Combine(Path.GetTempPath(), "ts4tools_two.bin")).Should().BeFalse();
+        _opsDialogs.Messages.Should().ContainSingle("the second dialog waits for the first one");
+
+        open.SetResult();
+        await vm.PropertyGridNoticeTask;
+
+        _opsDialogs.Messages.Should().HaveCount(2);
+        _opsDialogs.Messages[0].Should().EndWith("ts4tools_one.bin");
+        _opsDialogs.Messages[1].Should().EndWith("ts4tools_two.bin");
+    }
+
+    /// <summary>A notice with no kept file is a status line only: no data is at risk, so no dialog interrupts.</summary>
+    [Fact]
+    public async Task MainWindow_NoticeWithNoKeptFile_IsAStatusLineOnly()
+    {
+        var vm = await OpenAsync();
+        await SelectAsync(vm, StblKey);
+        if (!vm.ShowPropertyGrid) vm.TogglePropertyGridCommand.Execute(null);
+        var row = vm.CurrentPropertyGrid!.Properties[0];
+
+        await SelectAsync(vm, TextKey);
+        row.ApplyBinaryDataAfterWait([1], "Import", keptFile: null).Should().BeFalse();
+        await vm.PropertyGridNoticeTask;
+
+        vm.StatusMessage.Should().EndWith($"Import of {row.Name} not applied: its property grid row is gone.");
+        _opsDialogs.Messages.Should().BeEmpty();
+    }
+
     [Fact]
     public void BinaryLength_ReadsTheLength_WithNoCopy_ForEachBinaryType()
     {
@@ -768,6 +1097,11 @@ public sealed class PropertyGridOutsideChangeTests : IAsyncDisposable
         calls.Should().Be(0, "a detach ends the subscription");
     }
 
+    private sealed class NestedBytesHolder
+    {
+        public StrictBytesHolder Inner { get; } = new();
+    }
+
     private sealed class StrictBytesHolder
     {
         private byte[] _payload = [0, 0];
@@ -775,8 +1109,15 @@ public sealed class PropertyGridOutsideChangeTests : IAsyncDisposable
         public byte[] Payload
         {
             get => _payload;
-            set => _payload = value.Length == 2 ? value : throw new ArgumentException("The payload has two bytes.", nameof(value));
+            set
+            {
+                _payload = value.Length == 2 ? value : throw new ArgumentException("The payload has two bytes.", nameof(value));
+                Writes++;
+            }
         }
+
+        /// <summary>The count of writes that the setter took.</summary>
+        public int Writes { get; private set; }
     }
 
     #endregion

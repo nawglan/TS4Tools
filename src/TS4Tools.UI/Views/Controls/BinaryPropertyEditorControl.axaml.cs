@@ -102,7 +102,7 @@ public partial class BinaryPropertyEditorControl : UserControl
 
     /// <summary>
     /// Import binary data from file.
-    /// Source: ReaderEditorPanel.cs lines 120-145
+    /// Source: ReaderEditorPanel.cs lines 68-117
     /// </summary>
     private async void ImportButton_Click(object? sender, RoutedEventArgs e)
     {
@@ -131,23 +131,15 @@ public partial class BinaryPropertyEditorControl : UserControl
             await stream.CopyToAsync(ms);
             // The write goes to the row that the command started on, also when this control shows another row now: a
             // row that is not disposed still belongs to the grid of the shown wrapper. The row raises BinaryData, and
-            // the label follows it. This control has no status line, so a refused write goes to Debug only (#280).
-            if (!item.TrySetBinaryData(ms.ToArray()))
-                System.Diagnostics.Debug.WriteLine($"[TS4Tools] Import of {item.Name} was not applied: {NotAppliedReason(item)}");
+            // the label follows it. This control has no status line, so the row tells the user about a refused write
+            // (issue #280). The file that the user picked still holds the data, so the notice names no file.
+            item.ApplyBinaryDataAfterWait(ms.ToArray(), "Import", keptFile: null);
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"[TS4Tools] Import failed: {ErrorText.Of(ex)}");
+            item.Notify($"Import of {item.Name} failed: {ErrorText.Of(ex)}");
         }
     }
-
-    /// <summary>
-    /// The reason why <see cref="PropertyItem.TrySetBinaryData"/> wrote nothing: the row is gone
-    /// (<see cref="PropertyItem.IsDisposed"/>), or the property refused the data.
-    /// </summary>
-    private static string NotAppliedReason(PropertyItem item) => item.IsDisposed
-        ? "the property grid row is gone (the grid was closed or loaded again)"
-        : "the property refused the data";
 
     /// <summary>
     /// Export binary data to file.
@@ -183,13 +175,13 @@ public partial class BinaryPropertyEditorControl : UserControl
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"[TS4Tools] Export failed: {ErrorText.Of(ex)}");
+            item.Notify($"Export of {item.Name} failed: {ErrorText.Of(ex)}");
         }
     }
 
     /// <summary>
     /// Edit binary data in external hex editor.
-    /// Source: ReaderEditorPanel.cs lines 172-220
+    /// Source: ReaderEditorPanel.cs lines 181-236
     /// </summary>
     private async void EditButton_Click(object? sender, RoutedEventArgs e)
     {
@@ -203,59 +195,145 @@ public partial class BinaryPropertyEditorControl : UserControl
 
         if (string.IsNullOrWhiteSpace(hexEditorCommand))
         {
-            // No hex editor configured - show message
-            System.Diagnostics.Debug.WriteLine("[TS4Tools] No hex editor configured. Set HexEditorCommand in settings.");
+            // The button is disabled with no hex editor (UpdateDisplay), so only a change of the settings since then
+            // leads here.
+            item.Notify("No hex editor configured. Set HexEditorCommand in Settings.");
+            return;
+        }
+
+        var wantsQuotes = settings.HexEditorWantsQuotes;
+        await RunHexEditAsync(item, data, tempPath => RunEditorAsync(hexEditorCommand, wantsQuotes, tempPath));
+    }
+
+    /// <summary>Starts the hex editor on a file and waits for its end.</summary>
+    /// <returns>
+    /// False if the start made no process to wait for: with UseShellExecute, the system can hand the file to a
+    /// program that runs already.
+    /// </returns>
+    private static async Task<bool> RunEditorAsync(string command, bool wantsQuotes, string tempPath)
+    {
+        using var process = new System.Diagnostics.Process();
+        process.StartInfo = new System.Diagnostics.ProcessStartInfo
+        {
+            FileName = command,
+            Arguments = wantsQuotes ? $"\"{tempPath}\"" : tempPath,
+            UseShellExecute = true
+        };
+        if (!process.Start()) return false;
+        await process.WaitForExitAsync();
+        return true;
+    }
+
+    /// <summary>
+    /// The Edit command of a binary row: writes the data to a temp file, runs the hex editor on it
+    /// (<paramref name="runEditor"/>) and applies the result (<see cref="CompleteHexEditAsync"/>).
+    /// </summary>
+    /// <remarks>
+    /// Source: legacy_references/Sims4Tools/s4pe/s4pePropertyGrid/ReaderEditorPanel.cs lines 181-236 (Edit_*,
+    /// btnEdit_Click, Edit, HexEdit) and legacy_references/Sims4Tools/s4pi Extras/Helpers/Helpers.cs lines 207-249
+    /// (HelperManager.Edit with pasteTo and copyFrom: the temp file, the editor, the read back).
+    /// </remarks>
+    /// <param name="item">The row.</param>
+    /// <param name="data">The data of the row.</param>
+    /// <param name="runEditor">Runs the editor on the file and waits; false if there was no process to wait for.</param>
+    internal static async Task RunHexEditAsync(PropertyItem item, byte[] data, Func<string, Task<bool>> runEditor)
+    {
+        var tempPath = Path.Combine(Path.GetTempPath(), $"ts4tools_{item.Name}_{Guid.NewGuid():N}.bin");
+        bool waited;
+        try
+        {
+            await File.WriteAllBytesAsync(tempPath, data);
+            waited = await runEditor(tempPath);
+        }
+        catch (Exception ex)
+        {
+            // The editor did not start, so the file holds no edit.
+            DeleteQuietly(tempPath);
+            item.Notify($"Hex edit of {item.Name} failed: {ErrorText.Of(ex)}");
+            return;
+        }
+
+        if (!waited)
+        {
+            // A program that runs already got the file. It cannot be waited for, so the file stays for it, and
+            // what the user saves there is not read.
+            item.Notify($"Hex edit of {item.Name}: the hex editor started no program to wait for, so a change of "
+                + $"{ErrorText.Redact(tempPath)} is not read. Set a hex editor command that runs until the file is closed.");
+            return;
+        }
+
+        await CompleteHexEditAsync(item, tempPath, data);
+    }
+
+    /// <summary>
+    /// The steps of Edit after the external hex editor ended: reads the temp file, and if its content changed, writes
+    /// the data to the row. Then it removes the file. When changed data cannot be applied, for any reason, the file
+    /// stays, and the user gets a notice that names it (<see cref="PropertyItem.Notify"/>): the file is then the only
+    /// copy of the edit (issue #280).
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Source: legacy_references/Sims4Tools/s4pi Extras/Helpers/Helpers.cs lines 207-249 (HelperManager.Edit and
+    /// copyFrom).
+    /// </para>
+    /// <para>
+    /// Planned difference from legacy: copyFrom reads the file when its write time changed, or always with the
+    /// setting "ignore timestamp" (lines 240-249). This method always reads the file and compares its content with
+    /// the data that the editor got. A save within the resolution of the file time, or an editor that keeps the
+    /// write time while the setting is off, is then not lost, and an editor that saved nothing does not mark the
+    /// resource as changed with the setting on. The setting HexEditorIgnoreTimestamp is not needed here. (Before
+    /// issue #280 this control had the setting the wrong way round: with it, the edit was dropped.)
+    /// </para>
+    /// <para>
+    /// Planned difference from legacy: HelperManager.Edit deletes the file in every case (lines 219-222). Here the
+    /// file stays when changed data was not applied, because it is then the only copy of the edit. Legacy can
+    /// delete it: its grid is a modal form, so the row cannot go away during the wait.
+    /// </para>
+    /// </remarks>
+    /// <param name="item">The row that Edit started on.</param>
+    /// <param name="tempPath">The file that the editor got.</param>
+    /// <param name="original">The data that was written to the file before the editor started.</param>
+    internal static async Task CompleteHexEditAsync(PropertyItem item, string tempPath, byte[] original)
+    {
+        byte[] newData;
+        try
+        {
+            newData = await File.ReadAllBytesAsync(tempPath);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // A file that is still there can hold the edit. A file that is gone (the editor removed it) holds nothing.
+            item.Notify($"Hex edit of {item.Name} failed: {ErrorText.Of(ex).TrimEnd('.')}.", File.Exists(tempPath) ? tempPath : null);
+            return;
+        }
+
+        if (newData.AsSpan().SequenceEqual(original))
+        {
+            // No change: the file holds the data that the row has.
+            DeleteQuietly(tempPath);
             return;
         }
 
         try
         {
-            // Create temp file
-            var tempPath = Path.Combine(Path.GetTempPath(), $"ts4tools_{item.Name}_{Guid.NewGuid():N}.bin");
-            await File.WriteAllBytesAsync(tempPath, data);
-
-            var lastWriteTime = File.GetLastWriteTimeUtc(tempPath);
-
-            // Build command line
-            var quotedPath = settings.HexEditorWantsQuotes ? $"\"{tempPath}\"" : tempPath;
-            var arguments = quotedPath;
-
-            // Launch editor and wait
-            using var process = new System.Diagnostics.Process();
-            process.StartInfo = new System.Diagnostics.ProcessStartInfo
-            {
-                FileName = hexEditorCommand,
-                Arguments = arguments,
-                UseShellExecute = true
-            };
-            process.Start();
-            await process.WaitForExitAsync();
-
-            // Check if file was modified
-            var newWriteTime = File.GetLastWriteTimeUtc(tempPath);
-            if (!settings.HexEditorIgnoreTimestamp && newWriteTime > lastWriteTime)
-            {
-                // Reimport modified data
-                var newData = await File.ReadAllBytesAsync(tempPath);
-                if (!item.TrySetBinaryData(newData))
-                {
-                    // The grid was closed or loaded again while the hex editor ran, or the property refused the data.
-                    // The temp file keeps the edit, so it is not deleted. This control has no status line, so the note
-                    // goes to Debug only (issue #280).
-                    System.Diagnostics.Debug.WriteLine(
-                        $"[TS4Tools] Hex edit of {item.Name} was not applied: {NotAppliedReason(item)}. The edited data is kept in {ErrorText.Redact(tempPath)}");
-                    return;
-                }
-            }
-
-            // Cleanup temp file
-            try { File.Delete(tempPath); }
-            catch { /* ignore cleanup errors */ }
+            // The grid was closed or loaded again while the hex editor ran, or the property refused the data: the
+            // row gives the notice with the file, and the file stays.
+            if (!item.ApplyBinaryDataAfterWait(newData, "Hex edit", tempPath)) return;
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"[TS4Tools] Edit failed: {ErrorText.Of(ex)}");
+            // A handler of the change threw. It is not known if the value was written, so the file stays.
+            item.Notify($"Hex edit of {item.Name} failed: {ErrorText.Of(ex).TrimEnd('.')}.", tempPath);
+            return;
         }
+
+        DeleteQuietly(tempPath);
+    }
+
+    private static void DeleteQuietly(string path)
+    {
+        try { File.Delete(path); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* a leftover temp file is harmless */ }
     }
 
     /// <summary>
@@ -294,7 +372,7 @@ public partial class BinaryPropertyEditorControl : UserControl
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"[TS4Tools] Hex view failed: {ErrorText.Of(ex)}");
+            item.Notify($"Hex view of {item.Name} failed: {ErrorText.Of(ex)}");
         }
     }
 }
