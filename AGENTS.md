@@ -106,8 +106,9 @@ $T <command> --help                                   # authoritative options pe
 No checkout, .NET SDK or .NET runtime needed: each release has the archive `ts4tools-cli-<rid>.zip`/`.tar.gz` with
 only the self-contained single-file `ts4tools` (`ts4tools.exe` on Windows) and the licence files; set `T` to that file
 instead. The full archive (`TS4Tools-<rid>.zip`/`.tar.gz`) holds the same file next to the GUI executable.
-Prefer it when you only need to use the tool: it is not affected by the Linux setup requirement above. Releases up to
-v0.6.1 have only the full archive, and releases v0.1.3 and earlier contain only the GUI.
+Prefer the released `ts4tools` to a build from source when you only need to use the tool: it is not affected by the
+Linux setup requirement above. Releases up to v0.6.1 have only the full archive, and releases v0.1.3 and earlier
+contain only the GUI.
 
 Keep it that way: the CLI must stay publishable as a self-contained single file (`SelfContained` + `PublishSingleFile` in
 `src/TS4Tools.Cli/Properties/PublishProfiles/`). Do not add anything to `TS4Tools.Cli` that needs an installed .NET

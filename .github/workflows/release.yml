@@ -30,9 +30,11 @@ jobs:
       - name: Test
         run: dotnet test --configuration Release --verbosity normal
 
-  # Waits for the app builds so packages are not pushed for a release that fails to build.
+  # Waits for the app builds and for the checksums job, so packages are not pushed for a release that fails to
+  # build or that cannot get its SHA256SUMS file. A package version cannot be used again, so each job that can
+  # fail before the release job must come before this one.
   publish-nuget:
-    needs: [test, build]
+    needs: [test, build, checksums]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
@@ -106,6 +108,7 @@ jobs:
     needs: [test, notices]
     permissions:
       contents: read
+    # The checksums job lists the archive names of every entry: change that list with this matrix.
     strategy:
       fail-fast: true
       matrix:
@@ -168,12 +171,6 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: dotnet publish src/TS4Tools.Cli -p:PublishProfile=${{ matrix.rid }} -p:Version="$VERSION"
 
-      # Skipped for osx-x64: it is cross-built on an arm64 runner and may not run there.
-      - name: Smoke-test CLI
-        if: matrix.rid != 'osx-x64'
-        shell: bash
-        run: src/TS4Tools.Cli/bin/publish/${{ matrix.rid }}/${{ matrix.cli }} --help
-
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: third-party-notices
@@ -183,8 +180,8 @@ jobs:
       #   TS4Tools-<rid>      the GUI and the CLI
       #   ts4tools-cli-<rid>  the CLI only, for scripts and machines with no display (issue #136)
       # Archive so the Unix executable bit survives artifact transfer and the release download.
-      # The archive names and layout are documented in README.md (Downloads), AGENTS.md and
-      # docs/agent-guide.md; update those when changing them here.
+      # The archive names and layout are documented in README.md (Downloads), AGENTS.md, docs/agent-guide.md,
+      # docs/licensing.md and CHANGELOG.md; update those when changing them here.
       - name: Package
         shell: bash
         env:
@@ -208,7 +205,9 @@ jobs:
           fi
 
       # Unpack the CLI archive as a user does, and make sure that it holds the four files and nothing else
-      # and that the executable starts. The start is skipped for osx-x64, as in "Smoke-test CLI".
+      # and that the executable starts. This is the smoke test of the CLI: the file in the full archive is a
+      # copy of the same file. The start is skipped for osx-x64: it is cross-built on an arm64 runner and may
+      # not run there.
       - name: Check the CLI archive
         shell: bash
         env:
@@ -223,13 +222,15 @@ jobs:
           else
             tar -xzf "$GITHUB_WORKSPACE/dist/ts4tools-cli-$RID.tar.gz"
           fi
-          expected=$(printf '%s\n' "$CLI" LICENSE NOTICE THIRD-PARTY-NOTICES.txt | LC_ALL=C sort)
+          files=("$CLI" LICENSE NOTICE THIRD-PARTY-NOTICES.txt)
+          expected=$(printf '%s\n' "${files[@]}" | LC_ALL=C sort)
           found=$(ls -A | LC_ALL=C sort)
           if [ "$found" != "$expected" ]; then
-            echo "The CLI archive holds: $found"
+            echo "Expected in the CLI archive: $expected"
+            echo "Found: $found"
             exit 1
           fi
-          for f in "$CLI" LICENSE NOTICE THIRD-PARTY-NOTICES.txt; do test -s "$f"; done
+          for f in "${files[@]}"; do test -s "$f"; done
           if [ "$RID" != "osx-x64" ]; then
             "./$CLI" --help > /dev/null
           fi
@@ -258,14 +259,26 @@ jobs:
         run: |
           set -euo pipefail
           cd archives
-          expected="TS4Tools-linux-x64.tar.gz TS4Tools-osx-arm64.tar.gz TS4Tools-osx-x64.tar.gz TS4Tools-win-x64.zip ts4tools-cli-linux-x64.tar.gz ts4tools-cli-osx-arm64.tar.gz ts4tools-cli-osx-x64.tar.gz ts4tools-cli-win-x64.zip"
-          found=$(ls -A | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')
-          if [ "$found" != "$expected" ]; then
-            echo "Expected the archives: $expected"
-            echo "Found: $found"
+          # One line for each archive of each entry of the build matrix, in byte order (the order of "sort").
+          expected=(
+            TS4Tools-linux-x64.tar.gz
+            TS4Tools-osx-arm64.tar.gz
+            TS4Tools-osx-x64.tar.gz
+            TS4Tools-win-x64.zip
+            ts4tools-cli-linux-x64.tar.gz
+            ts4tools-cli-osx-arm64.tar.gz
+            ts4tools-cli-osx-x64.tar.gz
+            ts4tools-cli-win-x64.zip
+          )
+          found=$(ls -A | LC_ALL=C sort)
+          if [ "$found" != "$(printf '%s\n' "${expected[@]}")" ]; then
+            echo "Expected the archives:"
+            printf '  %s\n' "${expected[@]}"
+            echo "Found:"
+            echo "$found"
             exit 1
           fi
-          sha256sum -- $expected > "$RUNNER_TEMP/SHA256SUMS"
+          sha256sum -- "${expected[@]}" > "$RUNNER_TEMP/SHA256SUMS"
           sha256sum --check --strict "$RUNNER_TEMP/SHA256SUMS"
           cat "$RUNNER_TEMP/SHA256SUMS"
 
@@ -287,8 +300,15 @@ jobs:
           path: artifacts
           merge-multiple: true
 
-      - name: List assets
-        run: ls -l artifacts
+      # The SHA256SUMS file reaches this job as one of the artifacts. Make sure that it is there and that the
+      # archives are the ones that the checksums job hashed, after their second transfer.
+      - name: List and check assets
+        run: |
+          set -euo pipefail
+          cd artifacts
+          ls -l
+          test -s SHA256SUMS
+          sha256sum --check --strict SHA256SUMS
 
       - uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:

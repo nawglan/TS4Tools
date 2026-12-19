@@ -20,9 +20,11 @@ Verdicts: **OK** (compatible), **OK, notice** (compatible; its licence text must
 
 `dotnet list TS4Tools.sln package --include-transitive` gave the resolved packages. The licence of each was read from the
 `<license>` element of its `.nuspec` in the local NuGet cache, or from the `LICENSE` file inside the package where the
-`.nuspec` points to a file. The release column follows `.github/workflows/release.yml`: an archive holds the two
+`.nuspec` points to a file. The release column follows `.github/workflows/release.yml`: the full archive (`TS4Tools-<rid>`) holds the two
 self-contained single-file executables (`TS4Tools.UI` and `ts4tools`) plus the licence files, so the UI project's dependencies and the .NET
-runtime are shipped; test and build packages are not.
+runtime are shipped; test and build packages are not. The CLI archive (`ts4tools-cli-<rid>`) holds `ts4tools` and the
+same licence files. Its `THIRD-PARTY-NOTICES.txt` is the file of the full archive, so it also lists the libraries of
+the GUI, which the CLI archive does not hold: one file for both archives cannot miss a notice.
 
 ## 1. Runtime dependencies (shipped)
 

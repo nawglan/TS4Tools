@@ -5,6 +5,13 @@ pull request of a release.
 
 ## Unreleased
 
+### Release downloads
+
+Each release has more assets (#136): the archive `ts4tools-cli-<rid>.zip` or `.tar.gz` for each platform, with only
+the command-line tool, and the file `SHA256SUMS`. The archives `TS4Tools-<rid>` do not change. A script that selects a
+download with a pattern such as `*linux-x64.tar.gz` now gets two archives. Start the pattern with `TS4Tools-` or
+`ts4tools-cli-`, and compare the letter case.
+
 ### Changes in behavior
 
 Type `0x6BF15BBE`, JSON text in mods (#185):
