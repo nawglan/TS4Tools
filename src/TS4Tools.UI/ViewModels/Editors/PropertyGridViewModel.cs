@@ -76,7 +76,7 @@ public partial class PropertyGridViewModel : ViewModelBase, IDisposable
     /// then that its edit was not applied (issue #280). It is a delegate and not an event, because the owner of the
     /// grid unsubscribes from the events of a grid that it disposes.
     /// </summary>
-    public Action<string>? Notice { get; init; }
+    public Action<PropertyNotice>? Notice { get; init; }
 
     public PropertyGridViewModel()
     {

@@ -4258,7 +4258,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             return;
         }
 
-        var vm = new PropertyGridViewModel { Notice = ShowPropertyGridNotice };
+        // The notice names the resource: it comes after a wait, when another resource can be on screen.
+        var label = _loadedResourceItem is { } loaded ? GetResourceDisplayName(loaded) : null;
+        var vm = new PropertyGridViewModel { Notice = notice => ShowPropertyGridNotice(label, notice) };
         try
         {
             // A bridged legacy wrapper is edited through its own s4pi object, like the s4pe grid; its ResourceChanged
@@ -4296,10 +4298,42 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// (legacy_references/Sims4Tools/s4pe/s4pePropertyGrid/ReaderEditorPanel.cs lines 172-220), so its row cannot go
     /// away while the hex editor runs.
     /// </remarks>
-    private void ShowPropertyGridNotice(string text)
+    /// <param name="resource">The display name of the resource of the grid, or null.</param>
+    /// <param name="notice">The notice of the row.</param>
+    private void ShowPropertyGridNotice(string? resource, PropertyNotice notice)
     {
-        if (_disposed) return;
+        if (_disposed)
+        {
+            // No window is left to show it. The line is for a developer; the file stays where it is.
+            Debug.WriteLine($"[TS4Tools] {notice.Text}");
+            return;
+        }
+
+        var text = resource == null ? notice.Text : $"{resource}: {notice.Text}";
         StatusMessage = text;
+        // A file that was kept holds the only copy of an edit. The next status replaces the status line (a batch
+        // that runs replaces it at once), and the status bar cuts a long path, so the user also gets a dialog.
+        if (notice.KeptFile != null) PropertyGridNoticeTask = ShowKeptFileNoticeAsync(text);
+    }
+
+    /// <summary>The title of the dialog for a property grid edit that was not applied and whose data a file keeps.</summary>
+    internal const string EditNotAppliedDialogTitle = "Edit Not Applied";
+
+    /// <summary>The dialog of the last property grid notice with a kept file. A test awaits it.</summary>
+    internal Task PropertyGridNoticeTask { get; private set; } = Task.CompletedTask;
+
+    private async Task ShowKeptFileNoticeAsync(string text)
+    {
+        try
+        {
+            await ResourceOpsDialogs.ShowMessageAsync(text, EditNotAppliedDialogTitle);
+        }
+        catch (Exception ex)
+        {
+            // The status line has the text. A dialog that fails must not end the application from a task that
+            // nothing awaits.
+            Debug.WriteLine($"[TS4Tools] The notice dialog failed: {ErrorText.Of(ex)}");
+        }
     }
 
     /// <summary>
