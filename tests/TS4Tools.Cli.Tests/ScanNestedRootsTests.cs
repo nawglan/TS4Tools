@@ -277,6 +277,62 @@ public class ScanNestedRootsTests
         ScanPaths.HiddenFolders(redactor, new PathCanonicalizer(), CancellationToken.None).Should().BeEmpty();
     }
 
+    /// <summary>
+    /// GitHub issue 221: the redactor keeps a Windows short name as a second name of the profile, and it cannot tell
+    /// the short name of the profile from the short name of another account (<c>C:\Users\AL~1</c> for the profile
+    /// <c>C:\Users\bob</c>). The file system expands a short name. Here a link stands for the short name: the
+    /// file system resolves it in the same way. The folder of the other account must not get the profile token.
+    /// </summary>
+    [Fact]
+    public async Task HiddenFolders_ProfileAliasThatLeadsToAnotherFolder_GivesTheProfileOnly()
+    {
+        using var scratch = new Scratch();
+        var (plain, _, _, _) = await ProfileBelowALinkAsync(scratch);
+        string profile = plain.Replacements[0].Path, token = PathRules.Current.ProfileToken;
+        string otherAccount = scratch.PathOf("top", "home", "OTHER_ACCOUNT");
+        await TestPackages.StblPackageAsync(Path.Combine(otherAccount, "Mods", "x.package"), 1);
+        string shortName = scratch.PathOf("top", "home", "OTHER~1");
+        FileSystemTestSetups.CreateFolderLinkOrSkip(shortName, otherAccount);
+        var redactor = new PathRedactor(
+            [new PathReplacement(profile, token), new PathReplacement(shortName, token, IsProfileAlias: true)],
+            PathRules.Current);
+        var canonicalizer = new PathCanonicalizer();
+
+        var hidden = ScanPaths.HiddenFolders(redactor, canonicalizer, CancellationToken.None);
+
+        hidden.Should().ContainSingle().Which.Should().Be(new HiddenFolder(canonicalizer.Resolve(profile), token));
+
+        // The first row of the table of the issue: the folder of the other account is a root with its own name.
+        var root = Root(redactor, otherAccount);
+        root.Name.Should().Be("OTHER_ACCOUNT");
+        // The second row: a root above both folders gives two package paths that differ.
+        string top = scratch.PathOf("top", "home");
+        var scan = Scan(redactor, top);
+        scan.Redactor.Redact(Path.Combine(top, "MARKER_ACCOUNT", "Mods", "x.package"))
+            .Should().NotBe(scan.Redactor.Redact(Path.Combine(top, "OTHER_ACCOUNT", "Mods", "x.package")));
+    }
+
+    /// <summary>A second name of the profile that leads to the profile adds no entry: the profile has it (issue 221).</summary>
+    [Fact]
+    public async Task HiddenFolders_ProfileAliasThatLeadsToTheProfile_GivesOneEntry()
+    {
+        using var scratch = new Scratch();
+        var (plain, _, _, _) = await ProfileBelowALinkAsync(scratch);
+        string profile = plain.Replacements[0].Path, token = PathRules.Current.ProfileToken;
+        string shortName = scratch.PathOf("top", "home", "MARKER~1");
+        FileSystemTestSetups.CreateFolderLinkOrSkip(shortName, profile);
+        var redactor = new PathRedactor(
+            [new PathReplacement(profile, token), new PathReplacement(shortName, token, IsProfileAlias: true)],
+            PathRules.Current);
+        var canonicalizer = new PathCanonicalizer();
+
+        var hidden = ScanPaths.HiddenFolders(redactor, canonicalizer, CancellationToken.None);
+
+        hidden.Should().ContainSingle().Which.Should().Be(new HiddenFolder(canonicalizer.Resolve(profile), token));
+        // A root that is the short name is the profile by its identity and by its text, so it has the token.
+        Root(redactor, shortName).Name.Should().Be(token);
+    }
+
     [Fact]
     public async Task HiddenFolders_TwoHiddenFoldersWithOneIdentity_GiveOneEntryAndOneAlias()
     {

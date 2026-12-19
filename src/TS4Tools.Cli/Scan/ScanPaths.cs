@@ -74,6 +74,15 @@ internal static class ScanPaths
     /// path on this system, or whose text the canonicalizer rejects.
     /// The method reads the file system for each hidden folder in every scan, also for a scan that names no path near
     /// them. A hidden folder on a network share that is offline can delay the start of the scan.
+    /// <para>
+    /// A second name of the profile (<see cref="PathReplacement.IsProfileAlias"/>, a Windows short form) gives no
+    /// entry. The redactor makes such a name only together with the entry of the profile itself, and a short form of
+    /// the profile has the identity of that entry. The redactor cannot tell the short form of the profile from the short form of the
+    /// folder of another account (<c>C:\Users\AL~1</c> for the profile <c>C:\Users\bob</c>, after
+    /// <c>runas /env</c>). The file system expands a short form, so without this rule the folder of the other account
+    /// would get the profile token, and two folders would share one token (GitHub issue 221). The redactor still
+    /// hides the text of the short form.
+    /// </para>
     /// </remarks>
     /// <param name="redactor">The redactor that hides folders in the report.</param>
     /// <param name="canonicalizer">The instance that gives the identities of the roots.</param>
@@ -85,6 +94,10 @@ internal static class ScanPaths
         var result = new List<HiddenFolder>();
         foreach (var hidden in redactor.Replacements)
         {
+            // A second name of the profile gives no entry (GitHub issue 221, see the remarks). When it leads to the
+            // profile, the entry of the profile has the same identity and token. When it leads to another folder,
+            // that folder must not get the token. So the file system is not read for it.
+            if (hidden.IsProfileAlias) continue;
             // A path under the rules of another system (a redactor with the Windows rules in a test on Linux).
             if (!Path.IsPathFullyQualified(hidden.Path)) continue;
             cancellationToken.ThrowIfCancellationRequested();

@@ -138,7 +138,13 @@ internal enum PathRedactorFallback
 /// <summary>A folder to hide and the text shown in its place.</summary>
 /// <param name="Path">The full path of the folder.</param>
 /// <param name="Replacement">The text shown in place of the folder path.</param>
-internal readonly record struct PathReplacement(string Path, string Replacement);
+/// <param name="IsProfileAlias">
+/// True for a second name of the profile folder that the redactor could not prove to be the profile: a Windows short
+/// form from an environment variable (<see cref="PathRedactor.ProfileAliases"/>). Such a name can be the short form
+/// of the folder of another account. Hiding its text is safe. Code that resolves the path through the file system
+/// must make sure that it leads to the profile folder before it gives that folder the token (GitHub issue 221).
+/// </param>
+internal readonly record struct PathReplacement(string Path, string Replacement, bool IsProfileAlias = false);
 
 /// <summary>
 /// Replaces the user's profile folder (and a redirected Documents folder) in text that users can paste into an issue,
@@ -201,7 +207,7 @@ public sealed class PathRedactor
         Rules = rules;
         _replacements = replacements
             .Where(r => !rules.IsRootOrEmpty(r.Path))
-            .Select(r => new PathReplacement(rules.TrimSeparators(r.Path), r.Replacement ?? string.Empty))
+            .Select(r => r with { Path = rules.TrimSeparators(r.Path), Replacement = r.Replacement ?? string.Empty })
             .OrderByDescending(r => r.Path.Length)
             .ToArray();
         _firstChars = Array.ConvertAll(_replacements, r => rules.Fold(r.Path[0]));
@@ -489,7 +495,7 @@ public sealed class PathRedactor
         bool hasProfile = !rules.IsRootOrEmpty(profile);
         if (hasProfile) yield return new PathReplacement(profile!, rules.ProfileToken);
         foreach (string alias in profileAliases)
-            yield return new PathReplacement(alias, rules.ProfileToken);
+            yield return new PathReplacement(alias, rules.ProfileToken, IsProfileAlias: true);
         if (rules.IsRootOrEmpty(documents)) yield break;
         bool belowProfile = (hasProfile && rules.TryGetRelativePath(documents, profile!, out _))
             || profileAliases.Any(a => rules.TryGetRelativePath(documents, a, out _));
