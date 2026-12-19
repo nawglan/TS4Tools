@@ -10,7 +10,10 @@ namespace TS4Tools.UI.Services;
 /// Every file gets a new name. A file that holds an edit that was not applied is kept, and a later run for the
 /// same resource must not write over it or delete it. Two runs for one resource also do not share a file. The
 /// time comes right after the key, so the files of one resource are in time order when they are sorted by name,
-/// for the editors and the helpers alike (issue #179).
+/// for the editors and the helpers alike (issue #179). The order holds to the millisecond: two files of one
+/// millisecond sort by their random parts. An import of such a file takes the key and the resource name from
+/// its name and leaves out the time and the random part (<see cref="Tgin.Parse"/>,
+/// <see cref="RunSuffixPattern"/>).
 /// </para>
 /// <para>
 /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1215-1218 (EditOte: a new name for every run, from
@@ -34,6 +37,11 @@ internal static class ExternalEditFile
     /// the folder in the 260 characters that many Windows programs take for a path.
     /// </summary>
     internal const int MaxNameBytes = 100;
+
+    /// <summary>
+    /// A regular expression for the part of a name that <see cref="NewRunSuffix"/> makes. Keep the two in step.
+    /// </summary>
+    internal const string RunSuffixPattern = "[0-9]{8}-[0-9]{6}-[0-9]{3}Z_[0-9a-f]{8}";
 
     /// <summary>The most bytes of a whole file name on the file systems in use.</summary>
     private const int MaxFileNameBytes = 255;
@@ -61,15 +69,15 @@ internal static class ExternalEditFile
     }
 
     /// <summary>
-    /// The part of a file name that differs for every run: the time in UTC and a random part. The time is UTC in
-    /// the invariant culture. A local time repeats one hour at the end of daylight saving time, and the current
+    /// The part of a file name that differs for every run: the time in UTC with milliseconds
+    /// (<c>yyyyMMdd-HHmmss-fff</c> and the letter Z) and a random part. The time is UTC in the invariant culture. A local time repeats one hour at the end of daylight saving time, and the current
     /// culture can have a calendar with another year, so neither sorts in time order (issue #179).
     /// </summary>
     /// <param name="clock">The clock; null for the clock of the system.</param>
     internal static string NewRunSuffix(TimeProvider? clock = null)
     {
         var now = (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
-        var time = now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+        var time = now.ToString("yyyyMMdd-HHmmss-fff", CultureInfo.InvariantCulture);
         return $"{time}Z_{Guid.NewGuid().ToString("N")[..8]}";
     }
 
@@ -81,8 +89,11 @@ internal static class ExternalEditFile
     {
         if (string.IsNullOrEmpty(resourceName) || maxBytes <= 0) return string.Empty;
 
-        // Source: the name part of the legacy helper file (TGIN.cs lines 211-224 escape the characters that a
-        // file name cannot hold).
+        // Source: the name part of the legacy helper file (TGIN.cs lines 211-224). Planned difference from
+        // legacy: legacy writes each character that a Windows file name or path cannot hold, and "-", as %xx,
+        // because an export name must give back the exact resource name on every system (Tgin.Escape does the
+        // same). This file is for a program and a person to read, so such a character becomes "_", and only the
+        // characters that the current system refuses are replaced.
         var safe = string.Join("_", resourceName.Split(Path.GetInvalidFileNameChars()));
         var result = new StringBuilder(Math.Min(safe.Length, maxBytes));
         var bytes = 0;

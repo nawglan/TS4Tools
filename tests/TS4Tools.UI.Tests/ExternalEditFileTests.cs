@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using TS4Tools.UI.Services;
+using TS4Tools.UI.Tests.Mocks;
 using Xunit;
 
 namespace TS4Tools.UI.Tests;
@@ -13,15 +14,9 @@ public class ExternalEditFileTests
 
     private const string Stem = "S4_220557DA_80000000_1122334455667788";
 
-    /// <summary>A clock that stands at one moment.</summary>
-    private sealed class FixedClock(DateTimeOffset now) : TimeProvider
-    {
-        public DateTimeOffset Now { get; set; } = now;
+    private static ManualClock ClockAt(DateTimeOffset now) => new() { UtcNow = now };
 
-        public override DateTimeOffset GetUtcNow() => Now;
-    }
-
-    private static readonly DateTimeOffset Moment = new(2026, 12, 19, 23, 10, 11, TimeSpan.FromHours(-5));
+    private static readonly DateTimeOffset Moment = new(2026, 12, 19, 23, 10, 11, 45, TimeSpan.FromHours(-5));
 
     [Theory]
     [InlineData("th-TH")]
@@ -36,9 +31,10 @@ public class ExternalEditFileTests
         {
             CultureInfo.CurrentCulture = new CultureInfo(cultureName);
 
-            var suffix = ExternalEditFile.NewRunSuffix(new FixedClock(Moment));
+            var suffix = ExternalEditFile.NewRunSuffix(ClockAt(Moment));
 
-            suffix.Should().MatchRegex("^20261220-041011Z_[0-9a-f]{8}$", "the moment is 04:10:11 UTC on the next day");
+            suffix.Should().MatchRegex("^20261220-041011-045Z_[0-9a-f]{8}$", "the moment is 04:10:11.045 UTC on the next day");
+            suffix.Should().MatchRegex($"^{ExternalEditFile.RunSuffixPattern}$");
         }
         finally
         {
@@ -49,7 +45,7 @@ public class ExternalEditFileTests
     [Fact]
     public void NewRunSuffix_TwoCallsAtOneMoment_Differ()
     {
-        var clock = new FixedClock(Moment);
+        var clock = ClockAt(Moment);
 
         ExternalEditFile.NewRunSuffix(clock).Should().NotBe(ExternalEditFile.NewRunSuffix(clock));
     }
@@ -57,14 +53,14 @@ public class ExternalEditFileTests
     [Fact]
     public void NewName_HasTheKeyThenTheTimeThenTheNameThenTheExtension()
     {
-        var clock = new FixedClock(Moment);
+        var clock = ClockAt(Moment);
 
         ExternalEditFile.NewName(Key, ".txt", clock: clock)
-            .Should().MatchRegex($"^{Stem}_20261220-041011Z_[0-9a-f]{{8}}\\.txt$");
+            .Should().MatchRegex($"^{Stem}_20261220-041011-045Z_[0-9a-f]{{8}}\\.txt$");
         ExternalEditFile.NewName(Key, ".stbl", "My Strings", clock)
-            .Should().MatchRegex($"^{Stem}_20261220-041011Z_[0-9a-f]{{8}}_My Strings\\.stbl$");
+            .Should().MatchRegex($"^{Stem}_20261220-041011-045Z_[0-9a-f]{{8}}_My Strings\\.stbl$");
         ExternalEditFile.NewName(Key, "", "", clock)
-            .Should().MatchRegex($"^{Stem}_20261220-041011Z_[0-9a-f]{{8}}$");
+            .Should().MatchRegex($"^{Stem}_20261220-041011-045Z_[0-9a-f]{{8}}$");
     }
 
     [Fact]
@@ -72,17 +68,45 @@ public class ExternalEditFileTests
     {
         // Before the fix a helper file had the resource name before the time and an editor file had none, so the
         // two kinds did not come in time order.
-        var clock = new FixedClock(Moment);
+        var clock = ClockAt(Moment);
         var names = new List<string>();
         (string Extension, string? Name)[] runs =
             [(".bin", null), (".stbl", "zz"), (".txt", null), (".stbl", "aa"), (".bin", "mm")];
         foreach (var (extension, name) in runs)
         {
             names.Add(ExternalEditFile.NewName(Key, extension, name, clock));
-            clock.Now += TimeSpan.FromSeconds(1);
+            clock.UtcNow += TimeSpan.FromMilliseconds(1);
         }
 
         names.Order(StringComparer.Ordinal).Should().Equal(names);
+    }
+
+    [Theory]
+    [InlineData(".stbl", "My Strings")]
+    [InlineData(".bin", "name_with_under_scores-and-hyphens")]
+    [InlineData(".txt", null)]
+    [InlineData(".xml", "20261220-041011-045Z_0123abcd")]
+    public void NewName_ReadAsAnImportFileName_GivesTheKeyAndTheResourceName_WithoutTheRunPart(
+        string extension, string? resourceName)
+    {
+        // A kept edit is a file that the user imports. The import takes the key and the name of the resource from
+        // the file name (Tgin.Parse), and the time and the random part are no part of that name.
+        var name = ExternalEditFile.NewName(Key, extension, resourceName, ClockAt(Moment));
+
+        var parsed = Tgin.Parse(Path.Combine(Path.GetTempPath(), name));
+
+        parsed.Key.Should().Be(Key);
+        parsed.ResourceName.Should().Be(resourceName);
+    }
+
+    [Fact]
+    public void Parse_AnExportNameWhoseResourceNameOnlyLooksLikeATime_KeepsTheName()
+    {
+        // The run part is left out only in its exact form at the start of the name part.
+        Tgin.Parse("S4_220557DA_80000000_1122334455667788_20261220 notes%%+STBL.stbl").ResourceName
+            .Should().Be("20261220 notes");
+        Tgin.Parse("S4_220557DA_80000000_1122334455667788_x_20261220-041011-045Z_0123abcd%%+STBL.stbl").ResourceName
+            .Should().Be("x_20261220-041011-045Z_0123abcd");
     }
 
     [Fact]

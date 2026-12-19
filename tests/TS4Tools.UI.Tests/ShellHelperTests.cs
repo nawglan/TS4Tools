@@ -62,9 +62,9 @@ public sealed class ShellHelperTests : IDisposable
                 IsReadOnly = readOnly,
                 IgnoreWriteTimestamp = ignoreTs
             },
-            0x220557DA,
-            0,
-            1);
+            HelperKey.ResourceType,
+            HelperKey.ResourceGroup,
+            HelperKey.Instance);
 
     [Fact]
     public void Parse_ReadsKeywordsAndIgnoresComments()
@@ -366,14 +366,17 @@ public sealed class ShellHelperTests : IDisposable
 
     // The files that runs of a helper left in the temporary folder for a resource name. Every test uses a name of
     // its own, so test runs at the same time do not see the files of each other.
-    private static string[] HelperFiles(HelperInstance helper, string resourceName) =>
-        Directory.GetFiles(Path.GetTempPath(), $"*_{resourceName}*");
+    private static string[] HelperFiles(string resourceName) =>
+        Directory.GetFiles(Path.GetTempPath(), $"{ExternalEditFile.Stem(HelperKey)}_*_{resourceName}*");
+
+    // The key of the helpers that Instance makes.
+    private static readonly ResourceKey HelperKey = new(0x220557DA, 0, 1);
 
     private static string UniqueResourceName(string purpose) => $"{purpose}-{Guid.NewGuid():N}";
 
-    private static void DeleteHelperFiles(HelperInstance helper, string resourceName)
+    private static void DeleteHelperFiles(string resourceName)
     {
-        foreach (var file in HelperFiles(helper, resourceName)) File.Delete(file);
+        foreach (var file in HelperFiles(resourceName)) File.Delete(file);
     }
 
     private static byte[] ReadKeptFile(string path)
@@ -398,12 +401,12 @@ public sealed class ShellHelperTests : IDisposable
             result.ModifiedData.Should().BeNull();
             result.UnreadFile.Should().NotBeNull();
             result.UnreadFile!.Changed.Should().BeTrue();
-            HelperFiles(helper, name).Should().Equal(result.UnreadFile.Path);
+            HelperFiles(name).Should().Equal(result.UnreadFile.Path);
             Encoding.UTF8.GetString(ReadKeptFile(result.UnreadFile.Path)).Should().Be("x\ny\n");
         }
         finally
         {
-            DeleteHelperFiles(helper, name);
+            DeleteHelperFiles(name);
         }
     }
 
@@ -425,12 +428,12 @@ public sealed class ShellHelperTests : IDisposable
 
             second.Success.Should().BeTrue(second.ErrorMessage);
             Encoding.UTF8.GetString(second.ModifiedData!).Should().Be("o\nz\n");
-            HelperFiles(first, name).Should().Equal([kept], "the second run deleted its own file only");
+            HelperFiles(name).Should().Equal([kept], "the second run deleted its own file only");
             Encoding.UTF8.GetString(ReadKeptFile(kept)).Should().Be("x\ny\n");
         }
         finally
         {
-            DeleteHelperFiles(first, name);
+            DeleteHelperFiles(name);
         }
     }
 
@@ -452,7 +455,7 @@ public sealed class ShellHelperTests : IDisposable
         }
         finally
         {
-            DeleteHelperFiles(helper, name);
+            DeleteHelperFiles(name);
         }
     }
 
@@ -469,12 +472,12 @@ public sealed class ShellHelperTests : IDisposable
 
             result.Success.Should().BeFalse();
             result.UnreadFile.Should().BeNull();
-            HelperFiles(helper, name).Should().BeEmpty();
+            HelperFiles(name).Should().BeEmpty();
         }
         finally
         {
             // A run that fails the assertions must not leave its file in the temporary folder.
-            DeleteHelperFiles(helper, name);
+            DeleteHelperFiles(name);
         }
     }
 
@@ -487,7 +490,7 @@ public sealed class ShellHelperTests : IDisposable
 
         Path.GetDirectoryName(path).Should().Be(Path.GetDirectoryName(Path.Combine(Path.GetTempPath(), "x")));
         Path.GetFileName(path).Should().MatchRegex(
-            "^S4_220557DA_00000000_0000000000000001_[0-9]{8}-[0-9]{6}Z_[0-9a-f]{8}_My Strings\\.stbl$");
+            $"^S4_220557DA_00000000_0000000000000001_{ExternalEditFile.RunSuffixPattern}_My Strings\\.stbl$");
         Instance("tool", "{}").NewRunFilePath("My Strings").Should().NotBe(path, "every run has a file of its own");
     }
 
@@ -499,12 +502,20 @@ public sealed class ShellHelperTests : IDisposable
         // Issue #179: with a name of about 190 bytes or more, the file name was longer than the 255 bytes that a
         // file system takes, and the write of the file threw.
         var helper = Instance("sh", "-c \"echo y >> \\\"$0\\\"\" \"{}\"");
-        var name = UniqueResourceName("long") + new string('n', 300);
+        var start = UniqueResourceName("long");
+        var name = start + new string('n', 300);
+        try
+        {
+            var result = await helper.ExecuteAsync(new byte[] { (byte)'x', (byte)'\n' }, name);
 
-        var result = await helper.ExecuteAsync(new byte[] { (byte)'x', (byte)'\n' }, name);
-
-        result.Success.Should().BeTrue(result.ErrorMessage);
-        Encoding.UTF8.GetString(result.ModifiedData!).Should().Be("x\ny\n");
+            result.Success.Should().BeTrue(result.ErrorMessage);
+            Encoding.UTF8.GetString(result.ModifiedData!).Should().Be("x\ny\n");
+        }
+        finally
+        {
+            // The name in the file is cut, so the files are found by the start of the name.
+            DeleteHelperFiles(start);
+        }
     }
 
     [Fact]
@@ -548,7 +559,7 @@ public sealed class ShellHelperTests : IDisposable
         }
         finally
         {
-            DeleteHelperFiles(fileHelper, name);
+            DeleteHelperFiles(name);
         }
     }
 
@@ -569,11 +580,11 @@ public sealed class ShellHelperTests : IDisposable
             clipboardResult.Success.Should().BeFalse();
             fileResult.Success.Should().BeFalse();
             calls.Should().Be(0);
-            HelperFiles(fileHelper, name).Should().BeEmpty("a helper that did not start leaves no file");
+            HelperFiles(name).Should().BeEmpty("a helper that did not start leaves no file");
         }
         finally
         {
-            DeleteHelperFiles(fileHelper, name);
+            DeleteHelperFiles(name);
         }
     }
 
@@ -590,7 +601,7 @@ public sealed class ShellHelperTests : IDisposable
             var result = await helper.ExecuteAsync(new byte[] { (byte)'x', (byte)'\n' }, name, processExited: () =>
             {
                 calls++;
-                filesAtTheCall = HelperFiles(helper, name);
+                filesAtTheCall = HelperFiles(name);
             });
 
             result.Success.Should().BeTrue(result.ErrorMessage);
@@ -600,7 +611,7 @@ public sealed class ShellHelperTests : IDisposable
         }
         finally
         {
-            DeleteHelperFiles(helper, name);
+            DeleteHelperFiles(name);
         }
     }
 

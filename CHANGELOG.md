@@ -57,17 +57,26 @@ Release downloads (#136):
   download by its full name, for example `TS4Tools-linux-x64.tar.gz` or `ts4tools-cli-linux-x64.tar.gz`. A pattern
   that starts with `TS4Tools-` is not enough where the comparison ignores the letter case, as in PowerShell.
 
-The file that a helper program works on (#179):
+The files of external edits (#179). These are the file that a helper program, the text editor or the hex editor
+works on, and the file that keeps an edit that was not applied:
 
-- The name of the file is `S4_<type>_<group>_<instance>_<time>Z_<random>[_<name>]<extension>`. 0.6.1 wrote
-  `S4_<type>_<group>_<instance>[_<name>]_<time>_<random>` with no extension. The extension is the one that the
-  application uses for the type, for example `.stbl` or `.dds`, as s4pe gave it. A helper script that takes the
-  resource name or the key from a fixed position of the file name must look again at the name.
-- The time in the name is UTC, in the Gregorian calendar. 0.6.1 wrote the local time in the calendar of the current
-  culture. The files of the text editor and of the hex editor (`S4_<type>_<group>_<instance>_<time>Z_<random>.txt`
-  or `.bin`) change in the same way.
+- The name of each file is `S4_<type>_<group>_<instance>_<time>Z_<random>[_<name>]<extension>`. `<time>` is
+  `yyyyMMdd-HHmmss-fff` in UTC, in the Gregorian calendar, and `<random>` is 8 hex digits. For example,
+  `S4_220557DA_00000000_0000000000000001_20261220-041011-045Z_0123abcd_My Strings.stbl`. 0.6.1 wrote the local time
+  in the calendar of the current culture, with no milliseconds and no `Z`.
+- The file of a helper has the extension that the application uses for the type, for example `.stbl` or `.dds`, as
+  s4pe gave it. The resource name comes after the time. 0.6.1 wrote
+  `S4_<type>_<group>_<instance>[_<name>]_<time>_<random>` with no extension. A helper script that takes the resource
+  name or the key from a fixed position of the file name must look again at the name.
+- The file that keeps the data of a helper that was not applied has the extension of the type too. 0.6.1 wrote
+  `.bin`. The files of the text editor and of the hex editor keep `.txt` and `.bin`.
 - The resource name in the file name has at most 100 UTF-8 bytes. A longer name is cut. In 0.6.1 a name of about
   190 bytes or more made the helper fail.
+- A program that returns the data as it received it made no edit. The run ends with a "(no changes)" status. 0.6.1
+  asked for a commit (or, for the hex editor, wrote the data) when the setting to ignore the write time was on or
+  the helper used the clipboard, and the package then counted as changed.
+- An import or a replace from such a file takes the resource name from the file name without the time and the
+  random part. 0.6.1 took them as the start of the name.
 
 ## 0.6.1
 

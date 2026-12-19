@@ -486,6 +486,7 @@ public sealed class HelperInstance
     /// gives a new path (see <see cref="ExternalEditFile"/>).
     /// </summary>
     /// <param name="resourceName">Optional resource name.</param>
+    /// <param name="clock">The clock for the time in the name; null for the clock of the system.</param>
     /// <returns>The full path of the file. The file does not exist yet.</returns>
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pi Extras/Helpers/Helpers.cs lines 126-127 (the file is in the
@@ -493,11 +494,12 @@ public sealed class HelperInstance
     /// lines 160-181 (the name ends in the extension of the type, so that the helper program knows the kind of the
     /// file). <see cref="ExternalEditFile"/> states the planned difference from legacy in the name.
     /// </remarks>
-    public string NewRunFilePath(string? resourceName = null) =>
+    internal string NewRunFilePath(string? resourceName = null, TimeProvider? clock = null) =>
         Path.Combine(Path.GetTempPath(), ExternalEditFile.NewName(
             new ResourceKey(_resourceType, _resourceGroup, _instance),
             ExtList.GetExtension(_resourceType),
-            resourceName));
+            resourceName,
+            clock));
 
     /// <summary>
     /// Expands command and arguments with the actual filename and resource properties.
@@ -635,6 +637,10 @@ public sealed class HelperInstance
     /// exist only here. The caller can use it to keep its window open meanwhile. It is called
     /// on the context that this method was called on. No legacy counterpart: legacy blocks its window.
     /// </param>
+    /// <param name="clock">
+    /// The clock for the time in the name of the helper file, so that it is the clock of the other files of
+    /// external edits; null for the clock of the system.
+    /// </param>
     /// <returns>Result containing modified data if changed.</returns>
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pi Extras/Helpers/Helpers.cs lines 176-205 (execHelper),
@@ -646,10 +652,11 @@ public sealed class HelperInstance
         string? resourceName = null,
         IReadOnlyDictionary<string, string>? properties = null,
         IClipboardService? clipboard = null,
-        Action? processExited = null)
+        Action? processExited = null,
+        TimeProvider? clock = null)
     {
         return UsesFileExport
-            ? await ExecuteWithFileAsync(resourceData, resourceName, properties, processExited)
+            ? await ExecuteWithFileAsync(resourceData, resourceName, properties, processExited, clock)
             : await ExecuteWithClipboardAsync(resourceData, properties, clipboard, processExited);
     }
 
@@ -657,11 +664,12 @@ public sealed class HelperInstance
         ReadOnlyMemory<byte> resourceData,
         string? resourceName,
         IReadOnlyDictionary<string, string>? properties,
-        Action? processExited)
+        Action? processExited,
+        TimeProvider? clock)
     {
         // Every run has a file of its own: a file that could not be read is kept, and a later run for the same
         // resource must not write over it or delete it (see ExternalEditFile).
-        var tempFile = NewRunFilePath(resourceName);
+        var tempFile = NewRunFilePath(resourceName, clock);
 
         // True while the file can hold changes that were not read: from the read of the file after the helper
         // ended until that read returns. A read that fails leaves it true, and the file is then kept.

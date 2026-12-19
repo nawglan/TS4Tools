@@ -2898,19 +2898,16 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         // The edit is pending from the exit of the helper: its data is then read from its file or the clipboard,
         // and from there it is only in memory until it is applied, declined or kept.
         PendingExternalEdit? pending = null;
-
-        // The data that the helper receives: data that comes back the same is no edit.
-        ReadOnlyMemory<byte>? given = null;
         try
         {
             var data = await _package.GetResourceDataAsync(entry);
-            given = data;
             var result = await helper.ExecuteAsync(
                 data,
                 item.InstanceName,
                 properties,
                 Clipboard,
-                processExited: () => pending ??= BeginExternalEdit());
+                processExited: () => pending ??= BeginExternalEdit(),
+                clock: Clock);
 
             if (!result.Success)
             {
@@ -2924,9 +2921,11 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                 return;
             }
 
-            if (result.ModifiedData != null)
+            if (result.ModifiedData != null && !IsUnchanged(result.ModifiedData, data))
             {
-                // Source: MainForm.cs lines 3157-3161 (AfterEdit unless the helper is read only)
+                // Source: MainForm.cs lines 3157-3161 (AfterEdit unless the helper is read only). Data that the
+                // helper returned as it received it is no edit (see IsUnchanged): the run ends as one with no
+                // changes.
                 modified = result.ModifiedData;
 
                 // AfterEditAsync sets the status. The edit ends (the data is applied or declined) before the details
@@ -2950,7 +2949,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             // The edit stays pending until its data is kept: a close must not end the program before that.
             try
             {
-                await FinishHelperEditAsync(key, modified, given);
+                await FinishHelperEditAsync(key, modified);
             }
             finally
             {
@@ -3984,14 +3983,10 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         // FinishEditorEditAsync).
         byte[]? modifiedData = null;
         var fileContent = EditorFileContent.Original;
-
-        // The data that is written for the editor: data that comes back the same is no edit.
-        ReadOnlyMemory<byte>? written = null;
         PendingExternalEdit? pending = null;
         try
         {
             var data = await _package.GetResourceDataAsync(entry);
-            written = data;
             tempFile = _fileSystem.CombinePath(_fileSystem.GetTempPath(), ExternalEditFileName(key, ".bin"));
 
             // Write to temp file
@@ -4025,6 +4020,15 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             }
 
             var edited = await _fileSystem.ReadAllBytesAsync(tempFile);
+            if (IsUnchanged(edited, data))
+            {
+                // No edit, whatever the timestamp says (see IsUnchanged). The run ends here, before the write to
+                // the package, as for a timestamp that did not change.
+                fileContent = EditorFileContent.Original;
+                StatusMessage = "Hex editor closed (no changes)";
+                return;
+            }
+
             modifiedData = edited;
 
             // A batch or a save may run now: wait until no operation holds the busy state, then change the
@@ -4072,7 +4076,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             // program before its data is kept.
             try
             {
-                await FinishEditorEditAsync(key, modifiedData, tempFile, fileContent, ".bin", written);
+                await FinishEditorEditAsync(key, modifiedData, tempFile, fileContent, ".bin");
             }
             finally
             {
