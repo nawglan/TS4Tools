@@ -3,7 +3,7 @@
 This file lists the changes that can break code or scripts that use TS4Tools. The GitHub Releases page lists every
 pull request of a release.
 
-## Unreleased
+## 0.6.1
 
 ### Changes in behavior
 
