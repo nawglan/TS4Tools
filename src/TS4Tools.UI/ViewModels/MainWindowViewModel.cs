@@ -4295,7 +4295,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// </summary>
     /// <remarks>
     /// No legacy counterpart: the s4pe grid is a modal form
-    /// (legacy_references/Sims4Tools/s4pe/s4pePropertyGrid/ReaderEditorPanel.cs lines 172-220), so its row cannot go
+    /// (legacy_references/Sims4Tools/s4pe/s4pePropertyGrid/ReaderEditorPanel.cs lines 181-236), so its row cannot go
     /// away while the hex editor runs.
     /// </remarks>
     /// <param name="resource">The display name of the resource of the grid, or null.</param>
@@ -4313,17 +4313,22 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         StatusMessage = text;
         // A file that was kept holds the only copy of an edit. The next status replaces the status line (a batch
         // that runs replaces it at once), and the status bar cuts a long path, so the user also gets a dialog.
-        if (notice.KeptFile != null) PropertyGridNoticeTask = ShowKeptFileNoticeAsync(text);
+        if (notice.KeptFile != null) PropertyGridNoticeTask = ShowKeptFileNoticeAsync(text, PropertyGridNoticeTask);
     }
 
     /// <summary>The title of the dialog for a property grid edit that was not applied and whose data a file keeps.</summary>
     internal const string EditNotAppliedDialogTitle = "Edit Not Applied";
 
-    /// <summary>The dialog of the last property grid notice with a kept file. A test awaits it.</summary>
+    /// <summary>
+    /// Ends when each dialog of a property grid notice with a kept file was shown. The dialogs come one after the
+    /// other. A test awaits it.
+    /// </summary>
     internal Task PropertyGridNoticeTask { get; private set; } = Task.CompletedTask;
 
-    private async Task ShowKeptFileNoticeAsync(string text)
+    private async Task ShowKeptFileNoticeAsync(string text, Task previous)
     {
+        // Never fails: this method catches each failure.
+        await previous;
         try
         {
             await ResourceOpsDialogs.ShowMessageAsync(text, EditNotAppliedDialogTitle);

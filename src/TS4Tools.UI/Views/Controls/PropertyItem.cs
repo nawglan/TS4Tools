@@ -347,11 +347,23 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
     /// (<c>async void</c>), often inside a <c>catch</c>, and an exception of the receiver would end the application
     /// while it reports a failure that the handler caught.
     /// </remarks>
+    /// <param name="keptFile">
+    /// The file that keeps data that was not applied, or null. The text of the notice gets a sentence that names
+    /// it, so the text and <see cref="PropertyNotice.KeptFile"/> cannot differ.
+    /// </param>
     internal void Notify(string text, string? keptFile = null)
     {
+        if (keptFile != null) text = $"{text} The edited data was kept: {ErrorText.Redact(keptFile)}";
+        if (_tree.Notice is not { } receiver)
+        {
+            // A grid with no receiver (a design-time grid, a test row). A developer still sees the line.
+            System.Diagnostics.Debug.WriteLine($"[TS4Tools] {text}");
+            return;
+        }
+
         try
         {
-            _tree.Notice?.Invoke(new PropertyNotice(text, keptFile));
+            receiver(new PropertyNotice(text, keptFile));
         }
         catch (Exception ex)
         {
@@ -365,8 +377,8 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
     /// notice (<see cref="Notify"/>) with the reason and with the file that keeps the data (issue #280).
     /// </summary>
     /// <remarks>
-    /// Source: legacy_references/Sims4Tools/s4pe/s4pePropertyGrid/ReaderEditorPanel.cs lines 120-145 (Import) and
-    /// 172-220 (Edit). Legacy has no such notice: its grid is a modal form, so its row cannot go away during the wait.
+    /// Source: legacy_references/Sims4Tools/s4pe/s4pePropertyGrid/ReaderEditorPanel.cs lines 68-117 (Import) and
+    /// 181-236 (Edit). Legacy has no such notice: its grid is a modal form, so its row cannot go away during the wait.
     /// Here the main window is not blocked, and the row is gone when the user selected another resource, hid the grid
     /// or closed the package.
     /// </remarks>
@@ -381,8 +393,7 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
         // resource was selected, or the grid was closed or loaded again.
         // A live row has the reason of the setter (WriteError), which the user can act on.
         var reason = IsDisposed ? "its property grid row is gone" : RefusalReason();
-        var kept = keptFile == null ? string.Empty : $" The edited data was kept: {ErrorText.Redact(keptFile)}";
-        Notify($"{command} of {Name} not applied: {reason}.{kept}", keptFile);
+        Notify($"{command} of {Name} not applied: {reason}.", keptFile);
         return false;
     }
 

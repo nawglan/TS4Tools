@@ -102,7 +102,7 @@ public partial class BinaryPropertyEditorControl : UserControl
 
     /// <summary>
     /// Import binary data from file.
-    /// Source: ReaderEditorPanel.cs lines 120-145
+    /// Source: ReaderEditorPanel.cs lines 68-117
     /// </summary>
     private async void ImportButton_Click(object? sender, RoutedEventArgs e)
     {
@@ -181,7 +181,7 @@ public partial class BinaryPropertyEditorControl : UserControl
 
     /// <summary>
     /// Edit binary data in external hex editor.
-    /// Source: ReaderEditorPanel.cs lines 172-220
+    /// Source: ReaderEditorPanel.cs lines 181-236
     /// </summary>
     private async void EditButton_Click(object? sender, RoutedEventArgs e)
     {
@@ -201,81 +201,129 @@ public partial class BinaryPropertyEditorControl : UserControl
             return;
         }
 
-        // Outside the try: the catch removes the file when the editor did not start.
+        var wantsQuotes = settings.HexEditorWantsQuotes;
+        await RunHexEditAsync(item, data, tempPath => RunEditorAsync(hexEditorCommand, wantsQuotes, tempPath));
+    }
+
+    /// <summary>Starts the hex editor on a file and waits for its end.</summary>
+    /// <returns>
+    /// False if the start made no process to wait for: with UseShellExecute, the system can hand the file to a
+    /// program that runs already.
+    /// </returns>
+    private static async Task<bool> RunEditorAsync(string command, bool wantsQuotes, string tempPath)
+    {
+        using var process = new System.Diagnostics.Process();
+        process.StartInfo = new System.Diagnostics.ProcessStartInfo
+        {
+            FileName = command,
+            Arguments = wantsQuotes ? $"\"{tempPath}\"" : tempPath,
+            UseShellExecute = true
+        };
+        if (!process.Start()) return false;
+        await process.WaitForExitAsync();
+        return true;
+    }
+
+    /// <summary>
+    /// The Edit command of a binary row: writes the data to a temp file, runs the hex editor on it
+    /// (<paramref name="runEditor"/>) and applies the result (<see cref="CompleteHexEditAsync"/>).
+    /// </summary>
+    /// <remarks>
+    /// Source: legacy_references/Sims4Tools/s4pe/s4pePropertyGrid/ReaderEditorPanel.cs lines 181-236 (Edit_*,
+    /// btnEdit_Click, Edit, HexEdit) and legacy_references/Sims4Tools/s4pi Extras/Helpers/Helpers.cs lines 207-249
+    /// (HelperManager.Edit with pasteTo and copyFrom: the temp file, the editor, the read back).
+    /// </remarks>
+    /// <param name="item">The row.</param>
+    /// <param name="data">The data of the row.</param>
+    /// <param name="runEditor">Runs the editor on the file and waits; false if there was no process to wait for.</param>
+    internal static async Task RunHexEditAsync(PropertyItem item, byte[] data, Func<string, Task<bool>> runEditor)
+    {
         var tempPath = Path.Combine(Path.GetTempPath(), $"ts4tools_{item.Name}_{Guid.NewGuid():N}.bin");
-        DateTime lastWriteTime;
+        bool waited;
         try
         {
             await File.WriteAllBytesAsync(tempPath, data);
-            lastWriteTime = File.GetLastWriteTimeUtc(tempPath);
-
-            // Build command line
-            var quotedPath = settings.HexEditorWantsQuotes ? $"\"{tempPath}\"" : tempPath;
-            var arguments = quotedPath;
-
-            // Launch editor and wait
-            using var process = new System.Diagnostics.Process();
-            process.StartInfo = new System.Diagnostics.ProcessStartInfo
-            {
-                FileName = hexEditorCommand,
-                Arguments = arguments,
-                UseShellExecute = true
-            };
-            process.Start();
-            await process.WaitForExitAsync();
+            waited = await runEditor(tempPath);
         }
         catch (Exception ex)
         {
-            // The editor did not run to its end, so the file holds no edit that the user saved.
+            // The editor did not start, so the file holds no edit.
             DeleteQuietly(tempPath);
             item.Notify($"Hex edit of {item.Name} failed: {ErrorText.Of(ex)}");
             return;
         }
 
-        await CompleteHexEditAsync(item, tempPath, lastWriteTime, settings.HexEditorIgnoreTimestamp);
+        if (!waited)
+        {
+            // A program that runs already got the file. It cannot be waited for, so the file stays for it, and
+            // what the user saves there is not read.
+            item.Notify($"Hex edit of {item.Name}: the hex editor started no program to wait for, so a change of "
+                + $"{ErrorText.Redact(tempPath)} is not read. Set a hex editor command that runs until the file is closed.");
+            return;
+        }
+
+        await CompleteHexEditAsync(item, tempPath, data);
     }
 
     /// <summary>
-    /// The steps of Edit after the external hex editor ended: reads the temp file if the editor changed it, writes the
-    /// data to the row, and removes the file. When the data cannot be applied, for any reason, the file stays, and the
-    /// user gets a notice that names it (<see cref="PropertyItem.Notify"/>): the file is then the only copy of the
-    /// edit (issue #280).
+    /// The steps of Edit after the external hex editor ended: reads the temp file, and if its content changed, writes
+    /// the data to the row. Then it removes the file. When changed data cannot be applied, for any reason, the file
+    /// stays, and the user gets a notice that names it (<see cref="PropertyItem.Notify"/>): the file is then the only
+    /// copy of the edit (issue #280).
     /// </summary>
     /// <remarks>
-    /// Source: legacy_references/Sims4Tools/s4pe/s4pePropertyGrid/ReaderEditorPanel.cs lines 172-220, and for the
-    /// timestamp rule legacy_references/Sims4Tools/s4pe/MainForm.cs (the hex editor of the main window, as
-    /// MainWindowViewModel ports it): the file is read when its write time changed, and always when the setting
-    /// "ignore timestamp" is on, which is for an editor that keeps the write time. Before, this method had the setting
-    /// the other way round: with the setting on, it read nothing and deleted the file with the edit.
+    /// <para>
+    /// Source: legacy_references/Sims4Tools/s4pi Extras/Helpers/Helpers.cs lines 207-249 (HelperManager.Edit and
+    /// copyFrom).
+    /// </para>
+    /// <para>
+    /// Planned difference from legacy: copyFrom reads the file when its write time changed, or always with the
+    /// setting "ignore timestamp" (lines 240-249). This method always reads the file and compares its content with
+    /// the data that the editor got. A save within the resolution of the file time, or an editor that keeps the
+    /// write time while the setting is off, is then not lost, and an editor that saved nothing does not mark the
+    /// resource as changed with the setting on. The setting HexEditorIgnoreTimestamp is not needed here. (Before
+    /// issue #280 this control had the setting the wrong way round: with it, the edit was dropped.)
+    /// </para>
+    /// <para>
+    /// Planned difference from legacy: HelperManager.Edit deletes the file in every case (lines 219-222). Here the
+    /// file stays when changed data was not applied, because it is then the only copy of the edit. Legacy can
+    /// delete it: its grid is a modal form, so the row cannot go away during the wait.
+    /// </para>
     /// </remarks>
     /// <param name="item">The row that Edit started on.</param>
     /// <param name="tempPath">The file that the editor got.</param>
-    /// <param name="writeTimeBefore">The write time (UTC) of the file before the editor started.</param>
-    /// <param name="ignoreTimestamp">The setting HexEditorIgnoreTimestamp.</param>
-    internal static async Task CompleteHexEditAsync(
-        PropertyItem item, string tempPath, DateTime writeTimeBefore, bool ignoreTimestamp)
+    /// <param name="original">The data that was written to the file before the editor started.</param>
+    internal static async Task CompleteHexEditAsync(PropertyItem item, string tempPath, byte[] original)
     {
+        byte[] newData;
         try
         {
-            if (!ignoreTimestamp && File.GetLastWriteTimeUtc(tempPath) == writeTimeBefore)
-            {
-                // No change: the file holds the data that the row has.
-                DeleteQuietly(tempPath);
-                return;
-            }
+            newData = await File.ReadAllBytesAsync(tempPath);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // A file that is still there can hold the edit. A file that is gone (the editor removed it) holds nothing.
+            item.Notify($"Hex edit of {item.Name} failed: {ErrorText.Of(ex).TrimEnd('.')}.", File.Exists(tempPath) ? tempPath : null);
+            return;
+        }
 
-            var newData = await File.ReadAllBytesAsync(tempPath);
+        if (newData.AsSpan().SequenceEqual(original))
+        {
+            // No change: the file holds the data that the row has.
+            DeleteQuietly(tempPath);
+            return;
+        }
 
+        try
+        {
             // The grid was closed or loaded again while the hex editor ran, or the property refused the data: the
             // row gives the notice with the file, and the file stays.
             if (!item.ApplyBinaryDataAfterWait(newData, "Hex edit", tempPath)) return;
         }
         catch (Exception ex)
         {
-            // The read failed, or a handler of the change threw. The file can hold the only copy of the edit.
-            item.Notify(
-                $"Hex edit of {item.Name} failed: {ErrorText.Of(ex)}. The edited data was kept: {ErrorText.Redact(tempPath)}",
-                tempPath);
+            // A handler of the change threw. It is not known if the value was written, so the file stays.
+            item.Notify($"Hex edit of {item.Name} failed: {ErrorText.Of(ex).TrimEnd('.')}.", tempPath);
             return;
         }
 
