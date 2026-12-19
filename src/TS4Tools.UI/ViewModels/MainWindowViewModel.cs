@@ -2541,7 +2541,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     private async Task<bool> RefuseWindowCloseAsync()
     {
         if (_busy is { } busy && await RefuseWindowCloseWhileBusyAsync(busy)) return true;
-        // The state can change while the question of the check above is open.
+        // The state can change while the question of the check above is open: the operation that it asked about
+        // ended, and another one holds the busy state now. That one gets a plain refusal, on purpose with no
+        // record for the exit question: its first close request only refuses.
         if (_busy is { } busyNow)
         {
             StatusMessage = CloseRefusedMessage(busyNow, CannotStop(busyNow));

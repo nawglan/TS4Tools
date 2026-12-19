@@ -309,6 +309,59 @@ public sealed class SaveProgressTests : IDisposable
         await vm.DisposeAsync();
     }
 
+    /// <summary>
+    /// A save that replaces the file has no Stop, and it is the write that can hang on a share (issue #170). The
+    /// refused close names the save and the way out. Progress between the close requests means that the save does
+    /// not hang. With no progress for the quiet time, the question names the temporary file of the save, which can
+    /// hold the complete package.
+    /// </summary>
+    [Fact]
+    public async Task CloseWindow_WhileASaveReplacesTheFile_OffersTheExitOnlyWhenTheSaveDoesNotMove()
+    {
+        var path = await CreatePackageFileAsync();
+        var ops = new FakeResourceOpsDialogService();
+        var clock = new ManualClock();
+        var exits = 0;
+        var vm = new MainWindowViewModel(_fileSystem, _dialogs, _ => null)
+        {
+            ResourceOpsDialogs = ops,
+            SaveSettingsAsync = MainWindowViewModel.NoSettingsSave,
+            ExitProcess = () => exits++,
+            Clock = clock,
+        };
+        await vm.OpenRecentFileCommand.ExecuteAsync(path);
+        var gate = new SaveGate();
+        vm.SaveStartingForTesting = gate.Hook;
+        var save = vm.SaveCommand.ExecuteAsync(null);
+        var progress = await gate.Started;
+        progress.Report(new PackageSaveProgress(PackageSavePhase.ReplacingFile, 50, 200));
+        vm.CanStopBusy.Should().BeFalse("the phase that replaces the file has no Stop");
+
+        (await vm.PrepareWindowCloseAsync()).Should().BeFalse();
+        vm.StatusMessage.Should().Be("Saving test.package. Close the window after the save. "
+            + "If it hangs, close the window again after 10 seconds to exit without it.");
+
+        // The copy moves: no question, however much time passed.
+        clock.PassQuietTime();
+        progress.Report(new PackageSaveProgress(PackageSavePhase.ReplacingFile, 100, 200));
+        (await vm.PrepareWindowCloseAsync()).Should().BeFalse();
+        ops.Choices.Should().BeEmpty();
+
+        // The copy stands still for the quiet time.
+        clock.PassQuietTime();
+        ops.ChoiceAnswers.Enqueue(MainWindowViewModel.ExitAnywayAnswer);
+        (await vm.PrepareWindowCloseAsync()).Should().BeFalse();
+        var question = ops.Choices.Should().ContainSingle().Subject;
+        question.Message.Should().StartWith("Saving test.package made no progress in the last 10 seconds.")
+            .And.Contain("test.package.tmp- and 8 more characters")
+            .And.Contain("that file can hold the complete package");
+        exits.Should().Be(1);
+
+        gate.Release();
+        await save;
+        await vm.DisposeAsync();
+    }
+
     [Fact]
     public async Task DuringSave_SecondSaveCloseOpenAndNew_AreRefused()
     {
