@@ -407,8 +407,15 @@ public sealed class SaveProgressTests : IDisposable
         ops.Choices.Should().ContainSingle().Which.Message.Should().StartWith("Saving test.package reported no progress");
         exits.Should().Be(0);
 
+        // A close request while the question is open opens no second question.
         ops.ChoiceAnswers.Enqueue(MainWindowViewModel.ExitAnywayAnswer);
+        ops.WhileChoiceIsShown = async () =>
+        {
+            await vm.RefuseCloseRequestDuringCloseAsync();
+            (await vm.PrepareWindowCloseAsync()).Should().BeFalse();
+        };
         await vm.RefuseCloseRequestDuringCloseAsync();
+        ops.Choices.Should().HaveCount(2);
         exits.Should().Be(1);
 
         // The save ends after all: the close that waited for it goes on, and a further request has nothing to do.

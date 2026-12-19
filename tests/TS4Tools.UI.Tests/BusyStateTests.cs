@@ -2135,6 +2135,70 @@ public sealed class BusyStateTests : IDisposable
         next.Result.Should().BeFalse("the Stop that waited in the queue ran during the yield");
     });
 
+    /// <summary>
+    /// The window sends a close request that comes while its close is at work to the view model (issue #170): the
+    /// request is not dropped, it leads to the exit question after the quiet time, and a request while that question
+    /// is open opens no second one. Here the close waits at its save question while an operation with no Stop holds
+    /// the busy state.
+    /// </summary>
+    [Fact]
+    public Task Window_CloseRequestWhileItsCloseIsAtWork_ReachesTheExitQuestionOneTime() => HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(async () =>
+    {
+        var dialogs = new FakeDialogService();
+        var ops = new FakeResourceOpsDialogService();
+        var clock = new ManualClock();
+        var exits = 0;
+        var vm = new MainWindowViewModel(new MockFileSystemService(), dialogs, _ => null)
+        {
+            ShellSettings = new AppSettings { AutoCheckForUpdates = false },
+            SaveSettingsAsync = MainWindowViewModel.NoSettingsSave,
+            ResourceOpsDialogs = ops,
+            ExitProcess = () => exits++,
+            Clock = clock,
+        };
+        await vm.NewPackageCommand.ExecuteAsync(null);
+        vm.IsPackageDirty.Should().BeTrue("a new package has no file");
+        var window = new MainWindow(vm);
+        window.Show();
+        MainWindowViewModel.BusyOperation? busy = null;
+        try
+        {
+            dialogs.SaveAnswers.Enqueue(SavePromptResult.Cancel);
+            dialogs.WhileSavePromptIsShown = () =>
+            {
+                busy = vm.TryBeginBusy("Exporting", "resources")!;
+                busy.CanStop = false;
+
+                window.Close();
+                vm.StatusMessage.Should().Be($"Exporting. Close the window after it ends. {NoStopHint}");
+                ops.Choices.Should().BeEmpty();
+
+                clock.PassQuietTime();
+                ops.ChoiceAnswers.Enqueue(MainWindowViewModel.ExitAnywayAnswer);
+                ops.WhileChoiceIsShown = () =>
+                {
+                    window.Close();
+                    return Task.CompletedTask;
+                };
+                window.Close();
+                return Task.CompletedTask;
+            };
+
+            window.Close();
+
+            ops.Choices.Should().ContainSingle().Which.Title.Should().Be(MainWindowViewModel.ExitWhileBusyTitle);
+            exits.Should().Be(1);
+            window.IsVisible.Should().BeTrue("the save question was cancelled");
+        }
+        finally
+        {
+            busy?.Dispose();
+            dialogs.SaveAnswers.Enqueue(SavePromptResult.DontSave);
+            window.Close();
+            await vm.DisposeAsync();
+        }
+    });
+
     [Fact]
     public Task Window_WhileABatchIsBusy_ShowsProgressAndStop_AndDisablesTheContent() => HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(() =>
     {

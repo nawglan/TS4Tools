@@ -438,6 +438,9 @@ public partial class MainWindowViewModel
             + "with a name that starts with tmp. It can hold the complete package, so look at it before you delete it.";
     }
 
+    /// <summary>True while the question to exit is open. A close request does nothing then.</summary>
+    private bool _exitQuestionOpen;
+
     /// <summary>
     /// The check of a close of the window while the busy state is held: refuses the close and says why. Closing the
     /// window would dispose the package halfway through a save or a batch.
@@ -463,13 +466,18 @@ public partial class MainWindowViewModel
     /// so the same rule applies there.
     /// </para>
     /// <para>
-    /// Limits: while a dialog of the window is open, a close request is ignored, so the question cannot be reached
-    /// then. A log-off of the system is a close request like any other.
+    /// Limits: while another question of the close is open (commit, save), a close request with no holder of the
+    /// busy state does nothing. While the exit question is open, a close request does nothing
+    /// (<see cref="_exitQuestionOpen"/>). A log-off of the system is a close request like any other.
     /// </para>
     /// </remarks>
     /// <returns>True if the window must stay open.</returns>
     private async Task<bool> RefuseWindowCloseWhileBusyAsync(BusyOperation busy)
     {
+        // One question at a time, for every path that leads here: a close request that comes while the question is
+        // open changes nothing. A second question on top of the first one would have its own "Exit anyway".
+        if (_exitQuestionOpen) return true;
+
         if (!CannotStop(busy))
         {
             RefuseCloseFirstTime(busy);
@@ -492,17 +500,27 @@ public partial class MainWindowViewModel
         }
 
         var what = DescribeBusyForClose(busy);
-        var answer = await ResourceOpsDialogs.AskChoiceAsync(
-            ExitWhileBusyQuestion(what, quiet), ExitWhileBusyTitle, ExitWhileBusyOptions,
-            defaultIndex: KeepWaitingAnswer, cancelIndex: KeepWaitingAnswer);
+        int answer;
+        _exitQuestionOpen = true;
+        try
+        {
+            answer = await ResourceOpsDialogs.AskChoiceAsync(
+                ExitWhileBusyQuestion(what, quiet), ExitWhileBusyTitle, ExitWhileBusyOptions,
+                defaultIndex: KeepWaitingAnswer, cancelIndex: KeepWaitingAnswer);
+        }
+        finally
+        {
+            _exitQuestionOpen = false;
+        }
 
         // Everything below reads the state again: it can change while the question is open.
         var recordStands = ReferenceEquals(_closeRefusedWithNoStop, first);
         if (!ReferenceEquals(_busy, busy))
         {
             // The operation ended, or it gave up the busy state for a question of its own (Suspend). Nothing blocks
-            // the close for it now. For "Exit anyway" the caller goes on with the normal close, which looks at the
-            // busy state again (another operation can hold it now) and asks about unsaved changes.
+            // the close for it now. For "Exit anyway" the result is false. The close of the window then goes on
+            // with the normal close, which looks at the busy state again (another operation can hold it now) and
+            // asks about unsaved changes. RefuseCloseRequestDuringCloseAsync does nothing with it: see there.
             if (answer == ExitAnywayAnswer) return false;
             if (_busy is { } other) RefuseCloseFirstTime(other);
             else StatusMessage = $"{what} no longer blocks the close. The window stays open.";
@@ -540,13 +558,18 @@ public partial class MainWindowViewModel
     /// The usual case of issue #170: the user closes the window with unsaved changes and answers "Save", and the
     /// save hangs while it replaces the file, with no Stop. The window ignores a close request while its close is
     /// at work, so without this method the user could not reach the question and had to end the process. With no
-    /// holder of the busy state (a question of the close is open, or the settings are saved) the method does
-    /// nothing.
+    /// holder of the busy state (a question of the close about the package is open, or the settings are saved) the
+    /// method does nothing. It also does nothing while the exit question is open, from this method or from the
+    /// close itself: there is one question at a time.
+    /// <para>
+    /// The result of the check is not used. It is false when the user answered "Exit anyway" after the operation
+    /// ended. The close that was at work then went on by itself: it closes the window, or it stopped and its status
+    /// text says why (a save that failed, for example). This method sets no text then, so that text stays.
+    /// </para>
     /// </remarks>
     internal async Task RefuseCloseRequestDuringCloseAsync()
     {
         if (_disposed || _busy is not { } busy) return;
-        // The result says if the close can go on. The close that is at work decides that for itself.
         await RefuseWindowCloseWhileBusyAsync(busy);
     }
 

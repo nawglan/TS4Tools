@@ -13,9 +13,6 @@ public partial class MainWindow : Window, IAsyncDisposable
     private bool _disposed;
     private bool _closeConfirmed;
     private bool _closePromptActive;
-
-    /// <summary>The check of a close request that came while an earlier close request was at work, or null.</summary>
-    private Task? _closeRequestDuringClose;
     private PropertyChangedEventHandler? _viewModelPropertyChangedHandler;
     private Cursor? _waitCursor;
 
@@ -79,10 +76,17 @@ public partial class MainWindow : Window, IAsyncDisposable
         {
             // The earlier close request is still at work. When it waits for an operation that does not end (the
             // save that the user chose at its question), this request is the way to the exit question (issue #170).
-            // One at a time: the question is open while the task runs.
-            if (_closeRequestDuringClose is { IsCompleted: false }) return;
-            _closeRequestDuringClose = _viewModel.RefuseCloseRequestDuringCloseAsync();
-            await _closeRequestDuringClose;
+            // The view model opens one question at a time.
+            try
+            {
+                await _viewModel.RefuseCloseRequestDuringCloseAsync();
+            }
+            catch (Exception ex)
+            {
+                // An exception here would end the application (async void) in the middle of the write that the
+                // user waits for. The request is dropped instead, and the next one tries again.
+                _viewModel.StatusMessage = $"Close request failed: {ErrorText.Of(ex)}";
+            }
             return;
         }
 
