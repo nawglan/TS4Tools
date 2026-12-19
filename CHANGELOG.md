@@ -23,7 +23,7 @@ Type `0x6BF15BBE`, JSON text in mods (#185):
   `unwrapped` with the tag `UNKN`, so a scan of a package whose only problem was this type exited 1 and now exits 0.
 - The application shows the text of the resource in the text editor when the bytes are UTF-8 text. Other bytes stay
   in the hex view. With the default settings, 0.6.1 showed the hex view for each resource of the type. With the
-  fallback text preview on, it showed read-only text.
+  fallback text preview on and the fallback hex preview off, it showed read-only text for bytes that look like text.
 - The application shows `JSON` and `.json` in each place that shows the tag or the extension of a type. The type
   name in the resource list is `JSON (0x6BF15BBE)`. 0.6.1 showed `Unknown (0x6BF15BBE)`. The extension filter of the
   Replace Resource file dialog is `*.json`. 0.6.1 used `*.bnry`.
@@ -32,8 +32,13 @@ Type `0x6BF15BBE`, JSON text in mods (#185):
 - The s4pi layer (`TS4Tools.Compatibility`): `s4pi.Extensions.ExtList` reads the legacy list only and does not
   change. `s4pi.WrapperDealer` changes, as for each type that a TS4Tools wrapper claims. Its resource for the type
   now holds a `TextResource` (`TS4ToolsResource.GetNativeResource`), `WrapperDealer.TypeMap` lists the type with
-  `TextResourceFactory`, and the `"*"` handler of a legacy plugin no longer receives the type. A plugin that
-  registers a handler for `0x6BF15BBE` itself still receives it.
+  `TextResourceFactory`, and the `"*"` handler of a legacy plugin no longer receives the type. Code that
+  calls `s4pi.WrapperDealer` and has a legacy handler for `0x6BF15BBE` itself still receives the type there.
+- Plugins in the `Wrappers` folder of the application: a recompiled s4pi plugin with a handler for `0x6BF15BBE` is
+  no longer used, because a built-in wrapper claims the type first. The application reports it as a load error
+  ("Legacy wrapper not used for 0x6BF15BBE: already handled by TS4Tools.Wrappers.TextResourceFactory"). A TS4Tools
+  plugin with a `[ResourceHandler]` for the type needs a priority above 0 to win over the built-in wrapper. At equal
+  priority, the factory whose full type name sorts first wins.
 
 ## 0.6.1
 
