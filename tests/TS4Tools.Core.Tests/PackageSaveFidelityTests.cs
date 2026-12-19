@@ -413,11 +413,14 @@ public sealed class PackageSaveFidelityTests : IDisposable
         package.BeforeOverwriteForTesting = () => throw new IOException("simulated disk failure");
 
         var save = async () => await package.SaveAsync();
-        var failure = (await save.Should().ThrowAsync<IOException>()).Which;
+        // The type of its own lets the application show this failure in a dialog (issue #157).
+        var failure = (await save.Should().ThrowAsync<PackageSaveDamagedException>()).Which;
         failure.Message.Should().Contain("simulated disk failure");
 
         string recovery = Directory.GetFiles(_tempDir, Path.GetFileName(path) + ".tmp-*").Should().ContainSingle().Subject;
         failure.Message.Should().Contain(recovery);
+        failure.RecoveryPath.Should().Be(recovery);
+        failure.PackagePath.Should().Be(Path.GetFullPath(path));
 
         // The kept file is the complete saved package.
         await using (var recovered = await DbpfPackage.OpenAsync(recovery))
@@ -431,7 +434,9 @@ public sealed class PackageSaveFidelityTests : IDisposable
         var read = async () => await package.GetResourceDataAsync(package.Find(key3)!);
         (await read.Should().ThrowAsync<IOException>()).Which.Message.Should().Contain(recovery);
         var saveAgain = async () => await package.SaveAsync();
-        (await saveAgain.Should().ThrowAsync<IOException>()).Which.Message.Should().Contain(recovery);
+        var later = (await saveAgain.Should().ThrowAsync<PackageSaveDamagedException>()).Which;
+        later.Message.Should().Contain(recovery);
+        later.RecoveryPath.Should().Be(recovery);
         var toStream = async () => await package.SaveToStreamAsync(new MemoryStream());
         (await toStream.Should().ThrowAsync<IOException>()).Which.Message.Should().Contain(recovery);
         string other = Path.Combine(_tempDir, "other.package");

@@ -1213,9 +1213,11 @@ public sealed class DbpfPackage : IMutablePackage
             {
                 keepTemp = true;
                 _damagedRecoveryPath = tmpFile;
-                throw new IOException(
+                // A type of its own (issue #157): the application shows this failure in a dialog, because the
+                // message names the only file that holds the data of the user.
+                throw new PackageSaveDamagedException(
                     $"Saving {fullPath} failed while overwriting it ({ex.Message}); the file may be damaged. " +
-                    $"The complete saved package was kept at {tmpFile}.", ex);
+                    $"The complete saved package was kept at {tmpFile}.", fullPath, tmpFile, ex);
             }
 
             // Re-read header to sync internal state
@@ -1402,9 +1404,10 @@ public sealed class DbpfPackage : IMutablePackage
     private void ThrowIfBackingDamaged()
     {
         if (_damagedRecoveryPath != null)
-            throw new IOException(
+            throw new PackageSaveDamagedException(
                 $"An earlier save of {FilePath} failed while overwriting it, so the file may be damaged and this " +
-                $"package can no longer read from it. Close it and recover from {_damagedRecoveryPath}.");
+                $"package can no longer read from it. Close it and recover from {_damagedRecoveryPath}.",
+                FilePath ?? string.Empty, _damagedRecoveryPath);
     }
 
     /// <inheritdoc />

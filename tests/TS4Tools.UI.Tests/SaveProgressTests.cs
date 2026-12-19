@@ -1504,4 +1504,89 @@ public sealed class SaveProgressTests : IDisposable
         vm.Resources.Should().Contain(r => r.Key.ResourceType == NameMapType);
         await vm.DisposeAsync();
     }
+
+    /// <summary>
+    /// A save that fails while it writes over the package file keeps the saved package in a recovery file. The status
+    /// line alone loses the path with the next status, so the user gets a dialog with the path, and the title keeps
+    /// the path until the package is closed (issue #157).
+    /// </summary>
+    [Fact]
+    public async Task Save_FailsWhileOverwriting_ShowsDialogWithRecoveryPath_AndTitleKeepsIt()
+    {
+        var path = await CreatePackageFileAsync();
+        var other = await CreatePackageFileAsync("other.package");
+        var ops = new FakeResourceOpsDialogService();
+        var vm = await OpenAsync(path, ops);
+        var recovery = path + ".tmp-0123abcd";
+        vm.SaveStartingForTesting = _ => throw new PackageSaveDamagedException(
+            $"Saving {path} failed while overwriting it (disk failure); the file may be damaged. "
+            + $"The complete saved package was kept at {recovery}.", path, recovery, new IOException("disk failure"));
+        bool? savingWhileShown = null;
+        ops.WhileMessageIsShown = () =>
+        {
+            savingWhileShown = vm.IsSaving;
+            return Task.CompletedTask;
+        };
+
+        await vm.SaveCommand.ExecuteAsync(null);
+
+        var shownRecovery = ErrorText.Redact(recovery);
+        ops.MessageTitles.Should().Equal(MainWindowViewModel.SaveDamagedDialogTitle);
+        ops.Messages.Should().ContainSingle().Which.Should().Contain(shownRecovery).And.Contain("may be damaged");
+        savingWhileShown.Should().BeFalse("the dialog is shown after the save state ends");
+        vm.StatusMessage.Should().StartWith("Save error: ");
+        vm.Title.Should().Contain(shownRecovery);
+
+        // Another status replaces the text of the status line. The title still names the file.
+        vm.StatusMessage = "Something else";
+        vm.Title.Should().Contain(shownRecovery);
+
+        // The package refuses each later save with the same failure. The user gets the dialog again.
+        vm.SaveStartingForTesting = _ => throw new PackageSaveDamagedException(
+            $"An earlier save of {path} failed. Close it and recover from {recovery}.", path, recovery);
+        await vm.SaveCommand.ExecuteAsync(null);
+        ops.Messages.Should().HaveCount(2);
+
+        // The note belongs to that package: another package has a clean title.
+        vm.SaveStartingForTesting = null;
+        await vm.OpenRecentFileCommand.ExecuteAsync(other);
+        vm.Title.Should().Be("TS4Tools - other.package");
+        await vm.DisposeAsync();
+    }
+
+    /// <summary>Another failure of a save stays in the status line and shows no dialog.</summary>
+    [Fact]
+    public async Task Save_FailsBeforeOverwriting_ShowsNoDialog()
+    {
+        var path = await CreatePackageFileAsync();
+        var ops = new FakeResourceOpsDialogService();
+        var vm = await OpenAsync(path, ops);
+        vm.SaveStartingForTesting = _ => throw new IOException("disk full");
+
+        await vm.SaveCommand.ExecuteAsync(null);
+
+        vm.StatusMessage.Should().Be("Save error: disk full");
+        ops.Messages.Should().BeEmpty();
+        vm.Title.Should().Be("TS4Tools - test.package");
+        await vm.DisposeAsync();
+    }
+
+    /// <summary>Save Copy As reports the damaged file of the open package in the same dialog.</summary>
+    [Fact]
+    public async Task SaveCopyAs_OfDamagedPackage_ShowsDialogWithRecoveryPath()
+    {
+        var path = await CreatePackageFileAsync();
+        var ops = new FakeResourceOpsDialogService();
+        var vm = await OpenAsync(path, ops);
+        var recovery = path + ".tmp-0123abcd";
+        vm.SaveStartingForTesting = _ => throw new PackageSaveDamagedException(
+            $"An earlier save of {path} failed. Close it and recover from {recovery}.", path, recovery);
+        _dialogs.SavePaths.Enqueue(Path.Combine(_tempDir, "copy.package"));
+
+        await vm.SaveCopyAsCommand.ExecuteAsync(null);
+
+        ops.Messages.Should().ContainSingle().Which.Should().Contain(ErrorText.Redact(recovery));
+        vm.Title.Should().Contain(ErrorText.Redact(recovery));
+        await vm.DisposeAsync();
+    }
 }
