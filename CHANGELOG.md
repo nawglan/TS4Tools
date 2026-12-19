@@ -35,10 +35,13 @@ Type `0x6BF15BBE`, JSON text in mods (#185):
   `TextResourceFactory`, and the `"*"` handler of a legacy plugin no longer receives the type. Code that
   calls `s4pi.WrapperDealer` and has a legacy handler for `0x6BF15BBE` itself still receives the type there.
 - Plugins in the `Wrappers` folder of the application: a recompiled s4pi plugin with a handler for `0x6BF15BBE` is
-  no longer used, because a built-in wrapper claims the type first. The application reports it as a load error
-  ("Legacy wrapper not used for 0x6BF15BBE: already handled by TS4Tools.Wrappers.TextResourceFactory"). A TS4Tools
-  plugin with a `[ResourceHandler]` for the type needs a priority above 0 to win over the built-in wrapper. At equal
-  priority, the factory whose full type name sorts first wins.
+  no longer used, because a built-in wrapper claims the type first. The application reports it as a load error:
+  "Legacy wrapper not used for 0x6BF15BBE: already handled by TS4Tools.Wrappers.TextResourceFactory." (the text
+  names the wrapper that has the type). A TS4Tools plugin that claims the type now competes with the built-in
+  wrapper, which claims it with a `[ResourceHandler]` attribute of priority 0. The plugin wins with a priority
+  above 0. At priority 0, a plugin with a `[ResourceHandler]` attribute wins only when the full name of its factory
+  type sorts before `TS4Tools.Wrappers.TextResourceFactory` (ordinal comparison), and a plugin that claims the type
+  through its type list loses. A TS4Tools plugin that loses is not used, and no load error says so.
 
 ## 0.6.1
 
