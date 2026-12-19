@@ -41,7 +41,12 @@ Type `0x6BF15BBE`, JSON text in mods (#185):
   wrapper, which claims it with a `[ResourceHandler]` attribute of priority 0. The plugin wins with a priority
   above 0. At priority 0, a plugin with a `[ResourceHandler]` attribute wins only when the full name of its factory
   type sorts before `TS4Tools.Wrappers.TextResourceFactory` (ordinal comparison), and a plugin that claims the type
-  through its type list loses. A TS4Tools plugin that loses is not used, and no load error says so.
+  through its type list loses. A TS4Tools plugin that loses is not used, and no load error says so. It is
+  used when the user turns off `TextResourceFactory` for the type in Manage Wrappers. That setting does not bring
+  back a recompiled s4pi plugin: the type then gets a `DefaultResource`, as in 0.6.1.
+- `ResourceHandlerRegistry.Register` for the type returns false on a registry that holds the built-in wrappers,
+  because a claim exists. 0.6.1 returned true. Use `RegisterOrReplace`, or a `[ResourceHandler]` attribute with a
+  priority above 0.
 
 ## 0.6.1
 
