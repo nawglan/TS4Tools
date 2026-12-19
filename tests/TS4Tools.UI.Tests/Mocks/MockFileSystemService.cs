@@ -251,9 +251,13 @@ public sealed class MockFileSystemService : IFileSystemService
         }
     }
 
+    /// <summary>If set, each read of a write time throws it.</summary>
+    public Exception? LastWriteTimeFailure { get; set; }
+
     public DateTime GetLastWriteTimeUtc(string path)
     {
         Log($"GetLastWriteTimeUtc: {path}");
+        if (LastWriteTimeFailure is { } error) throw error;
         lock (_lock) return _lastWriteTimes.TryGetValue(path, out var time) ? time : DateTime.MinValue;
     }
 

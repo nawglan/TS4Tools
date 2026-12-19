@@ -57,6 +57,36 @@ Release downloads (#136):
   download by its full name, for example `TS4Tools-linux-x64.tar.gz` or `ts4tools-cli-linux-x64.tar.gz`. A pattern
   that starts with `TS4Tools-` is not enough where the comparison ignores the letter case, as in PowerShell.
 
+The files of external edits (#179). These are the file that a helper program, the text editor or the hex editor
+works on, and the file that keeps an edit that was not applied:
+
+- The name of each file is `S4_<type>_<group>_<instance>_<time>Z_<random>[_<name>]<extension>`. `<time>` is
+  `yyyyMMdd-HHmmss-fff` in UTC, in the Gregorian calendar, and `<random>` is 8 hex digits. For example,
+  `S4_220557DA_00000000_0000000000000001_20261220-041011-045Z_0123abcd_My Strings.stbl`. 0.6.1 wrote the local time
+  in the calendar of the current culture, with no milliseconds and no `Z`.
+- The file of a helper has the extension that the application uses for the type, for example `.stbl` or `.dds`, as
+  s4pe gave it. The resource name comes after the time. 0.6.1 wrote
+  `S4_<type>_<group>_<instance>[_<name>]_<time>_<random>` with no extension. A helper script that takes the resource
+  name or the key from a fixed position of the file name must look again at the name.
+- The file that keeps the data of a helper that was not applied has the extension of the type too. 0.6.1 wrote
+  `.bin`. The files of the text editor and of the hex editor keep `.txt` and `.bin`.
+- The resource name in the file name has at most 100 UTF-8 bytes. A longer name is cut. In 0.6.1 a name of about
+  190 bytes or more made the helper fail.
+- The file that keeps the data of a helper has the resource name too, as the file of the helper has.
+- A program that returns the data as it received it made no edit. The run ends with a "(no changes)" status. 0.6.1
+  asked for a commit (or, for the hex editor, wrote the data), and the package then counted as changed. That
+  occurred when the program saved the file with no change (a new write time, the same data), when the setting to
+  ignore the write time was on, and when the helper used the clipboard. The application reads the file when the
+  program that it started ends. Start an editor that hands the file to a window that is already open in the mode
+  in which it waits, as before.
+- When an editor removed or moved its file, the status says that the file is gone. 0.6.1 said that the edited data
+  could not be kept.
+- The resource name in such a file name is for a person to read. A character that a file name cannot hold is `_`
+  there, as in the helper file of 0.6.1, and a long name is cut, so the file name does not give back the exact name.
+- An import from such a file takes the key from the file name and no resource name, so the name that
+  the package holds does not change. 0.6.1 took the time and the random part as the name. A helper file that 0.6.1
+  kept for a resource with a name still gives its name with the time as the name.
+
 ## 0.6.1
 
 ### Changes in behavior

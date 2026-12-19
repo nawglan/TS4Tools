@@ -42,6 +42,9 @@ public class FakeClipboardService(List<string>? calls = null) : IClipboardServic
     /// <summary>The data that the helper leaves on the clipboard: what GetHelperDataAsync returns.</summary>
     public byte[]? HelperResult { get; set; }
 
+    /// <summary>The number of calls of GetHelperDataAsync, also of a call that failed.</summary>
+    public int HelperDataReads { get; private set; }
+
     /// <summary>Awaited by SetHelperDataAsync after it took the data: what happens while the helper has the resource.</summary>
     /// <remarks>
     /// An assertion that fails inside it, or inside <see cref="OnGetHelperData"/>, fails the test also when the
@@ -112,6 +115,7 @@ public class FakeClipboardService(List<string>? calls = null) : IClipboardServic
 
     public Task<byte[]?> GetHelperDataAsync()
     {
+        HelperDataReads++;
         if (Begin(nameof(GetHelperDataAsync)) is { } error) return Task.FromException<byte[]?>(error);
         return OnGetHelperData is { } read
             ? FakeFailures.RunAsync(nameof(OnGetHelperData), read, FakeFailureScope.AssertionsOnly)

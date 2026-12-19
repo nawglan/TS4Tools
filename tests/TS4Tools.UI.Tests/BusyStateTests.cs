@@ -2,6 +2,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using AwesomeAssertions;
 using CommunityToolkit.Mvvm.Input;
+using TS4Tools.Extensions;
 using TS4Tools.Package;
 using TS4Tools.UI.Services;
 using TS4Tools.UI.Tests.Mocks;
@@ -73,7 +74,8 @@ public sealed class BusyStateTests : IDisposable
         var vm = new MainWindowViewModel(_fileSystem, _dialogs, _ => null)
         {
             ResourceOpsDialogs = _ops,
-            SaveSettingsAsync = MainWindowViewModel.NoSettingsSave
+            SaveSettingsAsync = MainWindowViewModel.NoSettingsSave,
+            Clock = _clock
         };
         await vm.OpenRecentFileCommand.ExecuteAsync(path);
         vm.HasOpenPackage.Should().BeTrue();
@@ -1574,6 +1576,7 @@ public sealed class BusyStateTests : IDisposable
         // resource with the same key in the second one.
         var path = await CreatePackageFileAsync(1);
         var otherPath = await CreatePackageFileAsync(1, "other.package");
+        _clock.UtcNow = new DateTimeOffset(2031, 2, 3, 4, 5, 6, 7, TimeSpan.Zero);
         var vm = await OpenAsync(path);
         var result = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
         var clipboard = new GatedHelperClipboard(result.Task);
@@ -1599,8 +1602,43 @@ public sealed class BusyStateTests : IDisposable
         vm.Resources.Should().ContainSingle("the other package is not changed");
         vm.IsPackageDirty.Should().BeFalse();
         var kept = _fileSystem.SingleFileWith([9, 9]);
+        kept.Should().EndWith(ExtList.GetExtension(key.ResourceType),
+            "the copy has the extension of the type, as the file of a helper, so that the same program opens it");
+        Path.GetFileName(kept).Should().StartWith($"{ExternalEditFile.Stem(key)}_20310203-040506-007Z_",
+            "the time in the name is that of the clock of the view model");
         vm.StatusMessage.Should().Be(
             $"Test helper changes not committed: the package is no longer open. The edited data was kept: {kept}");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Helper_ReturnedTheDataThatItReceived_EndsWithNoChanges_AndKeepsNoCopy()
+    {
+        // Issue #179: a clipboard helper, or a file helper that ignores the write time, returns data also when it
+        // changed nothing. Such data is no edit: the run ends as one with no changes, and no copy is kept. Before
+        // the fix this run kept a file and said "The edited data was kept".
+        var path = await CreatePackageFileAsync(1);
+        var otherPath = await CreatePackageFileAsync(1, "other.package");
+        var vm = await OpenAsync(path);
+        var result = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var clipboard = new GatedHelperClipboard(result.Task);
+        vm.Clipboard = clipboard;
+        vm.SelectedResource = vm.Resources[0];
+        await vm.PendingSelectionTask;
+        var key = vm.Resources[0].Key;
+        var helper = vm.ExecuteHelperAsync(new HelperInstance(
+            new HelperDefinition { Id = "test", Label = "Test helper", Command = "sh", Arguments = "-c \"exit 0\"" },
+            key.ResourceType, 0, 1));
+        await WaitUntilTheHelperRunsAsync(vm, clipboard, helper);
+        await vm.OpenRecentFileCommand.ExecuteAsync(otherPath);
+        var filesBefore = _fileSystem.WrittenFiles.Keys.ToList();
+
+        // The data of the resource, as CreatePackageFileAsync writes it.
+        result.SetResult([0, 1]);
+        await helper.WaitAsync(TimeSpan.FromSeconds(30));
+
+        _fileSystem.WrittenFiles.Keys.Should().BeEquivalentTo(filesBefore, "no copy is written");
+        vm.StatusMessage.Should().Be("Test helper completed (no changes)");
         await vm.DisposeAsync();
     }
 
@@ -1613,7 +1651,6 @@ public sealed class BusyStateTests : IDisposable
     {
         var path = await CreatePackageFileAsync(1);
         var vm = await OpenAsync(path);
-        vm.SaveSettingsAsync = MainWindowViewModel.NoSettingsSave;
         var clipboard = new GatedHelperClipboard(result.Task);
         vm.Clipboard = clipboard;
         vm.SelectedResource = vm.Resources[0];
@@ -1883,7 +1920,6 @@ public sealed class BusyStateTests : IDisposable
         // changes are only in memory: a window close during the read must be refused, or they are lost.
         var path = await CreatePackageFileAsync(1);
         var vm = await OpenAsync(path);
-        vm.SaveSettingsAsync = MainWindowViewModel.NoSettingsSave;
         bool? canClose = null;
         vm.Clipboard = new FakeClipboardService
         {
@@ -1919,16 +1955,22 @@ public sealed class BusyStateTests : IDisposable
         vm.SelectedResource = vm.Resources[0];
         await vm.PendingSelectionTask;
 
-        await vm.ExecuteHelperAsync(UnreadableFileHelper(vm, ShellHelperTests.ChangeAndBlockRead, ignoreTs: false));
+        try
+        {
+            await vm.ExecuteHelperAsync(UnreadableFileHelper(vm, ShellHelperTests.ChangeAndBlockRead, ignoreTs: false));
 
-        const string Marker = ". The edited data was kept: ";
-        vm.StatusMessage.Should().StartWith("Helper error: ").And.Contain(Marker);
-        var kept = vm.StatusMessage[(vm.StatusMessage.IndexOf(Marker, StringComparison.Ordinal) + Marker.Length)..];
-        File.Exists(kept).Should().BeTrue("the status must give a file that exists");
-        File.Delete(kept);
-        vm.IsPackageDirty.Should().BeFalse("nothing was applied");
-        (await vm.PrepareWindowCloseAsync()).Should().BeTrue("the edit is not pending any more");
-        await vm.DisposeAsync();
+            const string Marker = ". The edited data was kept: ";
+            vm.StatusMessage.Should().StartWith("Helper error: ").And.Contain(Marker);
+            var kept = vm.StatusMessage[(vm.StatusMessage.IndexOf(Marker, StringComparison.Ordinal) + Marker.Length)..];
+            File.Exists(kept).Should().BeTrue("the status must give a file that exists");
+            vm.IsPackageDirty.Should().BeFalse("nothing was applied");
+            (await vm.PrepareWindowCloseAsync()).Should().BeTrue("the edit is not pending any more");
+        }
+        finally
+        {
+            DeleteUnreadableHelperFiles(vm);
+            await vm.DisposeAsync();
+        }
     }
 
     [Fact]
@@ -1942,15 +1984,36 @@ public sealed class BusyStateTests : IDisposable
         vm.SelectedResource = vm.Resources[0];
         await vm.PendingSelectionTask;
 
-        await vm.ExecuteHelperAsync(UnreadableFileHelper(vm, ShellHelperTests.BlockRead, ignoreTs: true));
+        try
+        {
+            await vm.ExecuteHelperAsync(UnreadableFileHelper(vm, ShellHelperTests.BlockRead, ignoreTs: true));
 
-        const string Marker = ". The file of the helper was kept, because it can hold changes: ";
-        vm.StatusMessage.Should().StartWith("Helper error: ").And.Contain(Marker);
-        var kept = vm.StatusMessage[(vm.StatusMessage.IndexOf(Marker, StringComparison.Ordinal) + Marker.Length)..];
-        File.Exists(kept).Should().BeTrue("the status must give a file that exists");
-        File.Delete(kept);
-        await vm.DisposeAsync();
+            const string Marker = ". The file of the helper was kept, because it can hold changes: ";
+            vm.StatusMessage.Should().StartWith("Helper error: ").And.Contain(Marker);
+            var kept = vm.StatusMessage[(vm.StatusMessage.IndexOf(Marker, StringComparison.Ordinal) + Marker.Length)..];
+            File.Exists(kept).Should().BeTrue("the status must give a file that exists");
+        }
+        finally
+        {
+            DeleteUnreadableHelperFiles(vm);
+            await vm.DisposeAsync();
+        }
     }
+
+    /// <summary>
+    /// Deletes the files that runs of <see cref="UnreadableFileHelper"/> left in the temporary folder, also after
+    /// a failed assertion: such a file has no read permission, and nothing else removes it. Only these tests use
+    /// the group and the instance of that helper, and the tests of one class do not run at the same time.
+    /// </summary>
+    private static void DeleteUnreadableHelperFiles(MainWindowViewModel vm)
+    {
+        var stem = ExternalEditFile.Stem(
+            new ResourceKey(vm.Resources[0].Key.ResourceType, UnreadableHelperGroup, UnreadableHelperInstance));
+        foreach (var file in Directory.GetFiles(Path.GetTempPath(), stem + "_*")) File.Delete(file);
+    }
+
+    private const uint UnreadableHelperGroup = 0x7E57;
+    private const ulong UnreadableHelperInstance = 0x160;
 
     private static HelperInstance UnreadableFileHelper(MainWindowViewModel vm, string arguments, bool ignoreTs) => new(
         new HelperDefinition
@@ -1961,7 +2024,7 @@ public sealed class BusyStateTests : IDisposable
             Arguments = arguments,
             IgnoreWriteTimestamp = ignoreTs
         },
-        vm.Resources[0].Key.ResourceType, 0x7E57, 0x160);
+        vm.Resources[0].Key.ResourceType, UnreadableHelperGroup, UnreadableHelperInstance);
 
     [Fact]
     public async Task OpenPackage_CommitPromptStillOpenAfterTheSaveOfTheClose_TheOpenIsRefused_AndTheCommitIsApplied()

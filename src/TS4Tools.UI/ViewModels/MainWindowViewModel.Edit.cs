@@ -2,6 +2,7 @@ using Avalonia.Controls;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 using CommunityToolkit.Mvvm.Input;
+using TS4Tools.Extensions;
 using TS4Tools.Package;
 using TS4Tools.UI.Services;
 using TS4Tools.UI.ViewModels.Editors;
@@ -294,7 +295,7 @@ public partial class MainWindowViewModel
             var data = await _package.GetResourceDataAsync(entry);
             file = _fileSystem.CombinePath(_fileSystem.GetTempPath(), ExternalEditFileName(key, ".txt"));
             await _fileSystem.WriteAllBytesAsync(file, data.ToArray());
-            var written = _fileSystem.GetLastWriteTimeUtc(file);
+            var writtenTime = _fileSystem.GetLastWriteTimeUtc(file);
 
             var quote = settings.TextEditorWantsQuotes ? "\"" : "";
             StatusMessage = "Opening text editor...";
@@ -302,10 +303,20 @@ public partial class MainWindowViewModel
 
             // The edit is pending from the exit of the editor, not from the commit prompt: the read of the file
             // below is an await, and a close that ends during it would leave the edit with no package. From here
-            // the file can hold an edit, until the timestamp says that it does not.
+            // the file can hold an edit, until the timestamp or the data says that it does not.
             pending = BeginExternalEdit();
             fileContent = EditorFileContent.MaybeEdit;
-            if (_fileSystem.GetLastWriteTimeUtc(file) != written)
+            if (!_fileSystem.FileExists(file))
+            {
+                // The program removed or moved its file, so there is nothing to read. Without this branch the
+                // missing file counts as a changed timestamp, and the failed read ends with "The edited data
+                // could not be kept" (issue #179). The status does not say "no changes": that is not known.
+                fileContent = EditorFileContent.Original;
+                StatusMessage = "Text editor closed. Its file is gone, so no changes were read";
+                return;
+            }
+
+            if (_fileSystem.GetLastWriteTimeUtc(file) != writtenTime)
             {
                 fileContent = EditorFileContent.Edit;
             }
@@ -316,7 +327,18 @@ public partial class MainWindowViewModel
                 return;
             }
 
-            modified = await _fileSystem.ReadAllBytesAsync(file);
+            var returned = await _fileSystem.ReadAllBytesAsync(file);
+            if (IsUnchanged(returned, data))
+            {
+                // No edit, whatever the timestamp says (see IsUnchanged). The run ends here, before the commit
+                // prompt, as for a timestamp that did not change.
+                fileContent = EditorFileContent.Original;
+                StatusMessage = "Text editor closed (no changes)";
+                return;
+            }
+
+            // Only data that differs is an edit to keep: the last step keeps what is in this variable.
+            modified = returned;
 
             // AfterEditAsync sets the status. The edit ends (the data is applied or declined) before the details are
             // loaded again, so a load that fails does not make the edit count as not applied (as in the hex editor).
@@ -581,7 +603,10 @@ public partial class MainWindowViewModel
     /// <summary>What the file of an external editor holds, as far as the view model knows.</summary>
     private enum EditorFileContent
     {
-        /// <summary>The data of the resource as it was written for the editor, or an edit that was applied or declined.</summary>
+        /// <summary>
+        /// Nothing to keep: the data of the resource as it was written for the editor (also when the timestamp
+        /// changed, <see cref="IsUnchanged"/>), an edit that was applied or declined, or a file that is gone.
+        /// </summary>
         Original,
 
         /// <summary>
@@ -590,7 +615,10 @@ public partial class MainWindowViewModel
         /// </summary>
         MaybeEdit,
 
-        /// <summary>The timestamp of the file changed: it holds an edit.</summary>
+        /// <summary>
+        /// The timestamp of the file changed: it holds an edit, unless the read shows that its data is the data
+        /// that was written (<see cref="IsUnchanged"/>), which makes it <see cref="Original"/>.
+        /// </summary>
         Edit
     }
 
@@ -631,11 +659,39 @@ public partial class MainWindowViewModel
         {
             await KeepCopyOfUnappliedEditAsync(key, unapplied, extension);
         }
-        else
+        else if (content == EditorFileContent.Edit)
         {
             StatusMessage += KeptMessage(null);
         }
+
+        // Else the file was not known to hold an edit (MaybeEdit), so the status does not say that an edit is lost
+        // (issue #179).
     }
+
+    /// <summary>
+    /// Whether data that an external program returned is the data that it received. Such data is no edit: the run
+    /// ends with a "no changes" status right after the read, with no commit prompt, no change of the package and
+    /// no kept file. With the setting to ignore the timestamp, and for a helper that uses the clipboard, each run
+    /// returns data. Before this check, a run that changed nothing asked for a commit, and when the data could not
+    /// be applied it kept one more file and called it an edit (issue #179).
+    /// </summary>
+    /// <param name="returned">The data that was read after the program ended.</param>
+    /// <param name="given">The data that the program received.</param>
+    /// <remarks>
+    /// <para>
+    /// The comparison comes right after the read, not at the end of the edit. The commit prompt and the wait for
+    /// the busy state are between the two, and an editor that still holds the file can save an edit meanwhile.
+    /// A comparison of the old data at the end would then delete that edit.
+    /// </para>
+    /// <para>
+    /// Planned difference from legacy: legacy commits the data of a program that ignores the write time in every
+    /// case (legacy_references/Sims4Tools/s4pi Extras/Helpers/Helpers.cs lines 176-205 and
+    /// legacy_references/Sims4Tools/s4pe/MainForm.cs lines 3157-3161), so a run that changed nothing marks the
+    /// package as changed. Here the user is not asked to commit data that is already in the package.
+    /// </para>
+    /// </remarks>
+    private static bool IsUnchanged(byte[] returned, ReadOnlyMemory<byte> given) =>
+        returned.AsSpan().SequenceEqual(given.Span);
 
     /// <summary>
     /// The last step of an edit by a helper, in every case: data that the helper returned and that was neither
@@ -643,11 +699,17 @@ public partial class MainWindowViewModel
     /// its own file (or uses the clipboard), so the data is only in memory.
     /// </summary>
     /// <param name="key">The key of the edited resource.</param>
+    /// <param name="resourceName">The name of the resource for the file name of the copy; null for none.</param>
     /// <param name="unapplied">The data that was neither applied nor declined; null if there is none.</param>
     /// <remarks>No legacy counterpart: legacy commits right after the program exits, so nothing is left over.</remarks>
-    private async Task FinishHelperEditAsync(ResourceKey key, byte[]? unapplied)
+    private async Task FinishHelperEditAsync(ResourceKey key, string? resourceName, byte[]? unapplied)
     {
-        if (unapplied != null) await KeepCopyOfUnappliedEditAsync(key, unapplied, ".bin");
+        // The copy gets the extension of the type and the resource name, as the file that the helper worked on
+        // (HelperInstance.NewRunFilePath), so that the same program opens it and a person sees which resource it is.
+        if (unapplied != null)
+        {
+            await KeepCopyOfUnappliedEditAsync(key, unapplied, ExtList.GetExtension(key.ResourceType), resourceName);
+        }
     }
 
     /// <summary>
@@ -657,12 +719,14 @@ public partial class MainWindowViewModel
     /// <param name="key">The key of the edited resource, for the file name.</param>
     /// <param name="data">The edited data.</param>
     /// <param name="extension">The extension of the file, with its dot.</param>
-    private async Task KeepCopyOfUnappliedEditAsync(ResourceKey key, byte[] data, string extension)
+    /// <param name="resourceName">The name of the resource for the file name; null for none.</param>
+    private async Task KeepCopyOfUnappliedEditAsync(
+        ResourceKey key, byte[] data, string extension, string? resourceName = null)
     {
         // The write is an await: another operation can set the status message during it. The path then goes into
         // a message of its own, not onto the end of that other message.
         var status = StatusMessage;
-        string? path = _fileSystem.CombinePath(_fileSystem.GetTempPath(), ExternalEditFileName(key, extension));
+        string? path = _fileSystem.CombinePath(_fileSystem.GetTempPath(), ExternalEditFileName(key, extension, resourceName));
         try
         {
             await _fileSystem.WriteAllBytesAsync(path, data);
@@ -679,30 +743,62 @@ public partial class MainWindowViewModel
     /// <summary>
     /// Deletes the file of an editor run that left no edit to keep. A delete can fail (the editor still holds the
     /// file); the file system service does not report that, so the file is looked for afterward and, if it is
-    /// still there, deleted again when the view model is disposed (<see cref="DeleteLeftoverEditorFiles"/>).
+    /// still there, deleted again when the view model is disposed (<see cref="DeleteLeftoverEditorFiles"/>). The
+    /// write time of the file is recorded with its path: an editor that still holds the file can save an edit
+    /// later (issue #179).
     /// </summary>
     /// <param name="path">The file of the editor.</param>
     private void DeleteEditorFile(string path)
     {
         _fileSystem.DeleteFile(path);
-        if (_fileSystem.FileExists(path)) _leftoverEditorFiles.Add(path);
+        if (_fileSystem.FileExists(path) && TryGetWriteTime(path) is { } writeTime) _leftoverEditorFiles[path] = writeTime;
     }
 
-    /// <summary>The editor files whose delete failed; see <see cref="DeleteEditorFile"/>.</summary>
-    private readonly HashSet<string> _leftoverEditorFiles = [];
+    /// <summary>
+    /// Reads the write time of an editor file. The read can throw (the folder lost its permissions, for example).
+    /// This code runs in the last step of an edit and when the view model is disposed, where an exception would
+    /// replace the status of the edit or stop the close of the package. A file whose time cannot be read is not
+    /// deleted: it stays in the temporary folder.
+    /// </summary>
+    /// <returns>The write time in UTC, or null if it cannot be read.</returns>
+    private DateTime? TryGetWriteTime(string path)
+    {
+        try
+        {
+            return _fileSystem.GetLastWriteTimeUtc(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>
-    /// Deletes the editor files whose delete failed earlier. Called when the view model is disposed.
+    /// The editor files whose delete failed, each with its write time at that moment; see
+    /// <see cref="DeleteEditorFile"/>.
+    /// </summary>
+    private readonly Dictionary<string, DateTime> _leftoverEditorFiles = [];
+
+    /// <summary>
+    /// Deletes the editor files whose delete failed earlier. Called when the view model is disposed. A file whose
+    /// write time changed since then is not deleted: the editor wrote to it after the run was found to hold no
+    /// edit, so it can hold one now. Nothing can tell the user at this point, so the file stays in the temporary
+    /// folder, as the file of a run that did not end.
     /// </summary>
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1263-1276 (CleanUpTemp, called from
     /// MainForm_FormClosing line 246: the files of this session are deleted when the window closes). Only files
     /// that hold no edit are deleted here. The file of a run that did not end (the window closed while the editor
-    /// was open, or the program stopped) is not known here and stays: it can hold an edit.
+    /// was open, or the program stopped) is not known here and stays: it can hold an edit. Planned difference from
+    /// legacy: legacy deletes each file of the session, also one that an editor wrote to after its run ended.
     /// </remarks>
     private void DeleteLeftoverEditorFiles()
     {
-        foreach (var path in _leftoverEditorFiles) _fileSystem.DeleteFile(path);
+        foreach (var (path, writeTime) in _leftoverEditorFiles)
+        {
+            if (TryGetWriteTime(path) == writeTime) _fileSystem.DeleteFile(path);
+        }
+
         _leftoverEditorFiles.Clear();
     }
 
@@ -710,27 +806,20 @@ public partial class MainWindowViewModel
     /// The start of the file names that this view model makes from a resource key (editor files, kept edits,
     /// suggested names of saved previews): S4_type_group_instance.
     /// </summary>
-    private static string ResourceFileStem(ResourceKey key) =>
-        $"S4_{key.ResourceType:X8}_{key.ResourceGroup:X8}_{key.Instance:X16}";
+    private static string ResourceFileStem(ResourceKey key) => ExternalEditFile.Stem(key);
 
     /// <summary>
     /// The name of a file for one external edit: the file that one run of an editor works on, or the copy of data
-    /// that a helper returned and that was not applied. Every file gets a new name
-    /// (<see cref="HelperInstance.NewRunSuffix"/>, which the file of a helper run uses too), with the local time
-    /// first, so the newest file of a resource is the last one by name. A file that holds an edit is kept
-    /// (<see cref="FinishEditorEditAsync"/>), and a later edit of the same resource must not write over it. Two
-    /// runs for one resource also do not share a file.
+    /// that a helper returned and that was not applied. Every file gets a new name, with the time right after the
+    /// key, so the files of a resource sort by name in time order, to the millisecond
+    /// (<see cref="ExternalEditFile"/>, which the file of a helper run uses too). A file that holds an edit is kept (<see cref="FinishEditorEditAsync"/>), and a later
+    /// edit of the same resource must not write over it.
     /// </summary>
     /// <param name="key">The key of the edited resource.</param>
     /// <param name="extension">The extension of the file, with its dot.</param>
-    /// <remarks>
-    /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1215-1218 (EditOte: a new name for every run,
-    /// from the time). The legacy helper edit uses one name for each key instead
-    /// (legacy_references/Sims4Tools/s4pi Extras/Helpers/Helpers.cs line 209); it can do that because it blocks its
-    /// window while the editor runs and never keeps the file.
-    /// </remarks>
-    private static string ExternalEditFileName(ResourceKey key, string extension) =>
-        $"{ResourceFileStem(key)}_{HelperInstance.NewRunSuffix()}{extension}";
+    /// <param name="resourceName">The name of the resource; null for none.</param>
+    private string ExternalEditFileName(ResourceKey key, string extension, string? resourceName = null) =>
+        ExternalEditFile.NewName(key, extension, resourceName, Clock);
 
     /// <summary>
     /// The end of a "changes not committed" status message: where the edited data was kept. The path is redacted

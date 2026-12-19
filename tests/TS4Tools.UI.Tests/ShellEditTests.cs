@@ -34,7 +34,7 @@ public sealed class ShellEditTests
         return package;
     }
 
-    private static async Task<(MainWindowViewModel Vm, MockFileSystemService Fs, FakeClipboardService Clipboard)> CreateAsync(AppSettings? settings = null, IProcessLauncher? launcher = null, FakeDialogService? dialogs = null)
+    private static async Task<(MainWindowViewModel Vm, MockFileSystemService Fs, FakeClipboardService Clipboard)> CreateAsync(AppSettings? settings = null, IProcessLauncher? launcher = null, FakeDialogService? dialogs = null, TimeProvider? clock = null)
     {
         var fs = new MockFileSystemService();
         var clipboard = new FakeClipboardService();
@@ -42,7 +42,8 @@ public sealed class ShellEditTests
         {
             ShellSettings = settings ?? new AppSettings(),
             Clipboard = clipboard,
-            ProcessLauncher = launcher ?? new FakeLauncher()
+            ProcessLauncher = launcher ?? new FakeLauncher(),
+            Clock = clock ?? TimeProvider.System
         };
         await vm.AttachPackageAsync(CreatePackage(), "");
         return (vm, fs, clipboard);
@@ -753,6 +754,198 @@ public sealed class ShellEditTests
     }
 
     [Fact]
+    public async Task HexEditor_IgnoreTimestamp_UnchangedFileIsGone_DoesNotSayThatAnEditIsLost()
+    {
+        // Issue #179: the file is not known to hold an edit (the timestamp did not change). When it is gone, the
+        // status must not say that edited data could not be kept.
+        var launcher = new FakeLauncher();
+        var (vm, mockFs, _) = await CreateAsync(
+            new AppSettings { HexEditorCommand = "hexed", HexEditorIgnoreTimestamp = true }, launcher);
+        mockFs.BeforeReadBytes = path =>
+        {
+            mockFs.DeleteFile(path);
+            throw new IOException("the file is gone");
+        };
+        await SelectAsync(vm, TextKey);
+
+        await vm.ExecuteHexEditorAsync();
+
+        mockFs.WrittenFiles.Should().BeEmpty();
+        vm.StatusMessage.Should().Be("Hex editor error: the file is gone");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task HexEditor_TheEditorRemovedItsFile_SaysSo_AndDoesNotSayThatAnEditIsLost(bool ignoreTimestamp)
+    {
+        // Issue #179, the usual case: the file is gone when the editor ends. A missing file has another write
+        // time than the written file, so before the fix it counted as an edit, the read failed, and the status
+        // ended with "The edited data could not be kept".
+        MockFileSystemService? fs = null;
+        var launcher = new FakeLauncher((_, args) =>
+        {
+            fs!.DeleteFile(args);
+            return Task.CompletedTask;
+        });
+        var (vm, mockFs, _) = await CreateAsync(
+            new AppSettings { HexEditorCommand = "hexed", HexEditorIgnoreTimestamp = ignoreTimestamp }, launcher);
+        fs = mockFs;
+        await SelectAsync(vm, TextKey);
+
+        await vm.ExecuteHexEditorAsync();
+
+        vm.StatusMessage.Should().Be("Hex editor closed. Its file is gone, so no changes were read");
+        vm.IsPackageDirty.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task EditInTextEditor_TheEditorRemovedItsFile_SaysSo_AndDoesNotAskForACommit()
+    {
+        MockFileSystemService? fs = null;
+        var dialogs = new FakeDialogService();
+        var launcher = new FakeLauncher((_, args) =>
+        {
+            fs!.DeleteFile(args);
+            return Task.CompletedTask;
+        });
+        var (vm, mockFs, _) = await CreateAsync(new AppSettings { TextEditorCommand = "ed" }, launcher, dialogs);
+        fs = mockFs;
+        await SelectAsync(vm, TextKey);
+
+        await vm.EditInTextEditorCommand.ExecuteAsync(null);
+
+        dialogs.CommitPrompts.Should().BeEmpty();
+        vm.StatusMessage.Should().Be("Text editor closed. Its file is gone, so no changes were read");
+    }
+
+    [Fact]
+    public async Task HexEditor_IgnoreTimestamp_UnchangedData_EndsWithNoChanges_AndDoesNotChangeThePackage()
+    {
+        // Issue #179: with the setting to ignore the timestamp, the file is read also when the editor changed
+        // nothing. Data that is the data that was written is no edit: the run ends as for a timestamp that did
+        // not change. Before the fix the data was written to the package, which then counted as changed, and a
+        // run whose data could not be applied kept one more file and called it an edit.
+        var (vm, mockFs, _) = await CreateAsync(
+            new AppSettings { HexEditorCommand = "hexed", HexEditorIgnoreTimestamp = true }, new FakeLauncher());
+        await SelectAsync(vm, TextKey);
+
+        await vm.ExecuteHexEditorAsync();
+
+        vm.StatusMessage.Should().Be("Hex editor closed (no changes)");
+        vm.IsPackageDirty.Should().BeFalse();
+        mockFs.WrittenFiles.Should().BeEmpty("the file of the editor holds no edit");
+    }
+
+    [Fact]
+    public async Task HexEditor_IgnoreTimestamp_UnchangedData_PackageReplacedMeanwhile_KeepsNoFile()
+    {
+        MainWindowViewModel? viewModel = null;
+        var launcher = new FakeLauncher(async (_, _) => await viewModel!.NewPackageCommand.ExecuteAsync(null));
+        var (vm, mockFs, _) = await CreateAsync(
+            new AppSettings { HexEditorCommand = "hexed", HexEditorIgnoreTimestamp = true }, launcher);
+        viewModel = vm;
+        await SelectAsync(vm, TextKey);
+
+        await vm.ExecuteHexEditorAsync();
+
+        mockFs.WrittenFiles.Should().BeEmpty("the file holds the data that was written for the editor");
+        vm.StatusMessage.Should().Be("Hex editor closed (no changes)");
+    }
+
+    [Fact]
+    public async Task EditInTextEditor_IgnoreTimestamp_UnchangedData_EndsWithNoChanges_AndDoesNotAskForACommit()
+    {
+        var dialogs = new FakeDialogService();
+        var (vm, mockFs, _) = await CreateAsync(
+            new AppSettings { TextEditorCommand = "ed", TextEditorIgnoreTimestamp = true }, new FakeLauncher(), dialogs);
+        await SelectAsync(vm, TextKey);
+
+        await vm.EditInTextEditorCommand.ExecuteAsync(null);
+
+        dialogs.CommitPrompts.Should().BeEmpty("there is nothing to commit");
+        vm.StatusMessage.Should().Be("Text editor closed (no changes)");
+        vm.IsPackageDirty.Should().BeFalse();
+        mockFs.WrittenFiles.Should().BeEmpty("the file of the editor holds no edit");
+    }
+
+    [Fact]
+    public async Task EditInTextEditor_TimestampChangedAndDataTheSame_EndsWithNoChanges()
+    {
+        // An editor that saves without a change gives the file a new timestamp. The data decides.
+        MockFileSystemService? fs = null;
+        var dialogs = new FakeDialogService();
+        var launcher = new FakeLauncher((_, args) =>
+        {
+            fs!.SetupLastWriteTime(args, fs.GetLastWriteTimeUtc(args).AddSeconds(5));
+            return Task.CompletedTask;
+        });
+        var (vm, mockFs, _) = await CreateAsync(new AppSettings { TextEditorCommand = "ed" }, launcher, dialogs);
+        fs = mockFs;
+        await SelectAsync(vm, TextKey);
+
+        await vm.EditInTextEditorCommand.ExecuteAsync(null);
+
+        dialogs.CommitPrompts.Should().BeEmpty("there is nothing to commit");
+        vm.StatusMessage.Should().Be("Text editor closed (no changes)");
+        mockFs.WrittenFiles.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task EditInTextEditor_EditorSavesWhileTheCommitPromptIsOpen_Cancel_KeepsTheFileWithThatEdit()
+    {
+        // An editor that still holds its file can save again while the commit prompt is open. The file is the
+        // edit, so the last step must not delete it because of data that was read before the prompt.
+        byte[] first = "<I n=\"first\"/>"u8.ToArray();
+        byte[] second = "<I n=\"second\"/>"u8.ToArray();
+        MockFileSystemService? fs = null;
+        string? editorFile = null;
+        var dialogs = new FakeDialogService();
+        var launcher = new FakeLauncher(async (_, args) =>
+        {
+            editorFile = args;
+            await fs!.WriteAllBytesAsync(args, first);
+        });
+        var (vm, mockFs, _) = await CreateAsync(new AppSettings { TextEditorCommand = "ed" }, launcher, dialogs);
+        fs = mockFs;
+        dialogs.WhileCommitPromptIsShown = () => mockFs.WriteAllBytesAsync(editorFile!, second);
+        dialogs.CommitAnswers.Enqueue(CommitPromptResult.Cancel);
+        await SelectAsync(vm, TextKey);
+
+        await vm.EditInTextEditorCommand.ExecuteAsync(null);
+
+        mockFs.SingleFileWith(second).Should().Be(editorFile);
+        vm.StatusMessage.Should().EndWith($". The edited data was kept: {editorFile}");
+    }
+
+    [Fact]
+    public async Task HexEditor_IgnoreTimestamp_ChangedDataNotApplied_StillKeepsTheFile()
+    {
+        // The other side of the comparison: an editor that changes the data and keeps the timestamp.
+        byte[] edited = [7, 7, 7];
+        MainWindowViewModel? viewModel = null;
+        MockFileSystemService? fs = null;
+        var launcher = new FakeLauncher(async (_, args) =>
+        {
+            var written = fs!.GetLastWriteTimeUtc(args);
+            await fs.WriteAllBytesAsync(args, edited);
+            fs.SetupLastWriteTime(args, written);
+            await viewModel!.NewPackageCommand.ExecuteAsync(null);
+        });
+        var (vm, mockFs, _) = await CreateAsync(
+            new AppSettings { HexEditorCommand = "hexed", HexEditorIgnoreTimestamp = true }, launcher);
+        viewModel = vm;
+        fs = mockFs;
+        await SelectAsync(vm, TextKey);
+
+        await vm.ExecuteHexEditorAsync();
+
+        var kept = mockFs.SingleFileWith(edited);
+        vm.StatusMessage.Should().Be(
+            $"Hex editor changes not applied: the resource is no longer in the open package. The edited data was kept: {kept}");
+    }
+
+    [Fact]
     public async Task EditInTextEditor_TheFileForTheEditorCannotBeWritten_ReportsAndLeavesNoFile()
     {
         // The write of the file for the editor is inside the try block, as in the hex editor: a write that fails
@@ -786,6 +979,96 @@ public sealed class ShellEditTests
         await vm.DisposeAsync();
 
         mockFs.WrittenFiles.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task HexEditor_TheDeleteOfTheEditorFileFails_AndTheEditorSavesLater_TheFileStaysAtDispose()
+    {
+        // Issue #179: an editor that still holds its file (a single-instance editor, for example) can save an edit
+        // after the "no changes" check. The file then holds an edit, so the delete at dispose leaves it.
+        string? editorFile = null;
+        var launcher = new FakeLauncher((_, args) =>
+        {
+            editorFile = args;
+            return Task.CompletedTask;
+        });
+        var (vm, mockFs, _) = await CreateAsync(new AppSettings { HexEditorCommand = "hexed" }, launcher);
+        mockFs.FailDelete = _ => true;
+        await SelectAsync(vm, TextKey);
+        await vm.ExecuteHexEditorAsync();
+        vm.StatusMessage.Should().Be("Hex editor closed (no changes)");
+        byte[] savedLater = [4, 2];
+        await mockFs.WriteAllBytesAsync(editorFile!, savedLater);
+        mockFs.SetupLastWriteTime(editorFile!, mockFs.GetLastWriteTimeUtc(editorFile!).AddSeconds(5));
+
+        mockFs.FailDelete = null;
+        await vm.DisposeAsync();
+
+        mockFs.SingleFileWith(savedLater).Should().Be(editorFile);
+    }
+
+    [Fact]
+    public async Task HexEditor_TheDeleteFails_AndTheWriteTimeCannotBeRead_TheRunStillEnds_AndTheFileStays()
+    {
+        // The read of the write time can throw. It runs in the last step of the edit and at dispose, where an
+        // exception would replace the status of the edit or stop the close of the package.
+        var (vm, mockFs, _) = await CreateAsync(new AppSettings { HexEditorCommand = "hexed" }, new FakeLauncher());
+        // The time fails from the delete on: the reads before it (the stamp of the written file and the comparison
+        // after the editor) belong to the run itself.
+        mockFs.FailDelete = _ =>
+        {
+            mockFs.LastWriteTimeFailure = new UnauthorizedAccessException("no access");
+            return true;
+        };
+        await SelectAsync(vm, TextKey);
+
+        await vm.ExecuteHexEditorAsync();
+
+        vm.StatusMessage.Should().Be("Hex editor closed (no changes)");
+        mockFs.FailDelete = null;
+        await vm.DisposeAsync();
+        mockFs.WrittenFiles.Should().ContainSingle("a file whose write time is not known is not deleted");
+    }
+
+    [Fact]
+    public async Task Dispose_TheWriteTimeOfALeftoverFileCannotBeRead_StillEnds_AndTheFileStays()
+    {
+        // The delete after the run fails with a readable write time, so the file is one that dispose deletes.
+        // At dispose the read of the time throws: dispose must still end, and the file is not deleted.
+        var (vm, mockFs, _) = await CreateAsync(new AppSettings { HexEditorCommand = "hexed" }, new FakeLauncher());
+        mockFs.FailDelete = _ => true;
+        await SelectAsync(vm, TextKey);
+        await vm.ExecuteHexEditorAsync();
+        vm.StatusMessage.Should().Be("Hex editor closed (no changes)");
+        mockFs.WrittenFiles.Should().ContainSingle("the delete failed");
+        mockFs.FailDelete = null;
+        mockFs.LastWriteTimeFailure = new UnauthorizedAccessException("no access");
+
+        await vm.DisposeAsync();
+
+        mockFs.WrittenFiles.Should().ContainSingle("a file whose write time is not known is not deleted");
+    }
+
+    [Fact]
+    public async Task ExternalEdits_TheFileNamesTakeTheTimeFromTheClockOfTheViewModel()
+    {
+        // The file of an editor takes its time from the clock of the view model. The kept copy of helper data
+        // does too (BusyStateTests, HelperCommit_AnotherPackageWasOpenedWhileTheHelperRan_...).
+        var clock = new ManualClock { UtcNow = new DateTimeOffset(2031, 2, 3, 4, 5, 6, 7, TimeSpan.Zero) };
+        string? editorFile = null;
+        var launcher = new FakeLauncher((_, args) =>
+        {
+            editorFile = args;
+            return Task.CompletedTask;
+        });
+        var (vm, _, _) = await CreateAsync(new AppSettings { HexEditorCommand = "hexed" }, launcher, clock: clock);
+        await SelectAsync(vm, TextKey);
+
+        await vm.ExecuteHexEditorAsync();
+
+        // The file name only: the separator before it differs between systems.
+        Path.GetFileName(editorFile).Should().MatchRegex(
+            "^S4_03B33DDF_00000000_0000000000003333_20310203-040506-007Z_[0-9a-f]{8}\\.bin$");
     }
 
     [Fact]

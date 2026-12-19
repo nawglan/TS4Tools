@@ -2887,6 +2887,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         // pending, the wrapper is still that of the row before it and is not used.
         var properties = HelperProperties.From(ReferenceEquals(_loadedResourceItem, item) ? _currentResourceWrapper : null);
 
+        // The name for the file of the helper and for a kept copy of its data, read with the row for the same reason.
+        var resourceName = item.InstanceName;
+
         StatusMessage = $"Running {helper.Label}...";
 
         // The data the helper returned, until it is committed, declined or kept. The helper has deleted its own file
@@ -2903,10 +2906,11 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             var data = await _package.GetResourceDataAsync(entry);
             var result = await helper.ExecuteAsync(
                 data,
-                item.InstanceName,
+                resourceName,
                 properties,
                 Clipboard,
-                processExited: () => pending ??= BeginExternalEdit());
+                processExited: () => pending ??= BeginExternalEdit(),
+                clock: Clock);
 
             if (!result.Success)
             {
@@ -2920,9 +2924,11 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                 return;
             }
 
-            if (result.ModifiedData != null)
+            if (result.ModifiedData != null && !IsUnchanged(result.ModifiedData, data))
             {
-                // Source: MainForm.cs lines 3157-3161 (AfterEdit unless the helper is read only)
+                // Source: MainForm.cs lines 3157-3161 (AfterEdit unless the helper is read only). Data that the
+                // helper returned as it received it is no edit (see IsUnchanged): the run ends as one with no
+                // changes.
                 modified = result.ModifiedData;
 
                 // AfterEditAsync sets the status. The edit ends (the data is applied or declined) before the details
@@ -2946,7 +2952,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             // The edit stays pending until its data is kept: a close must not end the program before that.
             try
             {
-                await FinishHelperEditAsync(key, modified);
+                await FinishHelperEditAsync(key, resourceName, modified);
             }
             finally
             {
@@ -4000,9 +4006,18 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             // From the exit of the editor until the change is applied or kept, the package is not closed or
             // replaced (RefuseWhileExternalEditPending). The read of the file is an await too: a close that ends
             // during it would leave the edit with no package. From here the file can hold an edit, until the
-            // timestamp says that it does not.
+            // timestamp or the data says that it does not.
             pending = BeginExternalEdit();
             fileContent = EditorFileContent.MaybeEdit;
+            if (!_fileSystem.FileExists(tempFile))
+            {
+                // The program removed or moved its file, so there is nothing to read. Without this branch the
+                // missing file counts as a changed timestamp, and the failed read ends with "The edited data
+                // could not be kept" (issue #179). The status does not say "no changes": that is not known.
+                fileContent = EditorFileContent.Original;
+                StatusMessage = "Hex editor closed. Its file is gone, so no changes were read";
+                return;
+            }
 
             // Check for modifications
             if (_fileSystem.GetLastWriteTimeUtc(tempFile) != lastWriteTime)
@@ -4017,6 +4032,15 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             }
 
             var edited = await _fileSystem.ReadAllBytesAsync(tempFile);
+            if (IsUnchanged(edited, data))
+            {
+                // No edit, whatever the timestamp says (see IsUnchanged). The run ends here, before the write to
+                // the package, as for a timestamp that did not change.
+                fileContent = EditorFileContent.Original;
+                StatusMessage = "Hex editor closed (no changes)";
+                return;
+            }
+
             modifiedData = edited;
 
             // A batch or a save may run now: wait until no operation holds the busy state, then change the

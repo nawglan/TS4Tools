@@ -1,3 +1,5 @@
+using TS4Tools.Extensions;
+
 namespace TS4Tools.UI.Services;
 
 /// <summary>
@@ -480,38 +482,24 @@ public sealed class HelperInstance
     public bool UsesFileExport => _definition.UsesFileExport;
 
     /// <summary>
-    /// Gets the temp filename for this resource.
+    /// Makes the path of the file for one run of this helper, in the temporary folder of the system. Every call
+    /// gives a new path (see <see cref="ExternalEditFile"/>).
     /// </summary>
     /// <param name="resourceName">Optional resource name.</param>
-    /// <returns>Full path to temp file.</returns>
+    /// <param name="clock">The clock for the time in the name; null for the clock of the system.</param>
+    /// <returns>The full path of the file. The file does not exist yet.</returns>
     /// <remarks>
-    /// Source: legacy_references/Sims4Tools/s4pi Extras/Helpers/Helpers.cs lines 126-127
-    /// Uses TGIN format: S4_Type_Group_Instance[_Name]
+    /// Source: legacy_references/Sims4Tools/s4pi Extras/Helpers/Helpers.cs lines 126-127 (the file is in the
+    /// temporary folder and has the TGIN name) and legacy_references/Sims4Tools/s4pi Extras/Extensions/TGIN.cs
+    /// lines 160-181 (the name ends in the extension of the type, so that the helper program knows the kind of the
+    /// file). <see cref="ExternalEditFile"/> states the planned difference from legacy in the name.
     /// </remarks>
-    public string GetTempFilename(string? resourceName = null)
-    {
-        var name = $"S4_{_resourceType:X8}_{_resourceGroup:X8}_{_instance:X16}";
-        if (!string.IsNullOrEmpty(resourceName))
-        {
-            // Sanitize the name for use in filename
-            var safeName = string.Join("_", resourceName.Split(Path.GetInvalidFileNameChars()));
-            name += $"_{safeName}";
-        }
-        return Path.Combine(Path.GetTempPath(), name);
-    }
-
-    /// <summary>
-    /// The end of the name of a file for one run of an external program: the local time and a random part. A file
-    /// that holds an edit that was not applied is kept, so every run gets a file of its own and no later run
-    /// writes over that file or deletes it. The time comes first, so the newest file of a resource is the last
-    /// one by name.
-    /// </summary>
-    /// <remarks>
-    /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1215-1218 (EditOte: a new name for every run,
-    /// from the time).
-    /// </remarks>
-    internal static string NewRunSuffix() =>
-        $"{DateTime.Now:yyyyMMdd-HHmmss}_{Guid.NewGuid().ToString("N")[..8]}";
+    internal string NewRunFilePath(string? resourceName = null, TimeProvider? clock = null) =>
+        Path.Combine(Path.GetTempPath(), ExternalEditFile.NewName(
+            new ResourceKey(_resourceType, _resourceGroup, _instance),
+            ExtList.GetExtension(_resourceType),
+            resourceName,
+            clock));
 
     /// <summary>
     /// Expands command and arguments with the actual filename and resource properties.
@@ -649,7 +637,15 @@ public sealed class HelperInstance
     /// exist only here. The caller can use it to keep its window open meanwhile. It is called
     /// on the context that this method was called on. No legacy counterpart: legacy blocks its window.
     /// </param>
-    /// <returns>Result containing modified data if changed.</returns>
+    /// <param name="clock">
+    /// The clock for the time in the name of the helper file, so that it is the clock of the other files of
+    /// external edits; null for the clock of the system.
+    /// </param>
+    /// <returns>
+    /// The result. It holds data when the helper can have changed it: the write time of its file changed, the
+    /// helper ignores the write time, or it uses the clipboard. That data can be the data that the helper
+    /// received, and the caller compares the two.
+    /// </returns>
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pi Extras/Helpers/Helpers.cs lines 176-205 (execHelper),
     /// 252-279 (Execute). With a file the change is detected by the file's write time; with the clipboard
@@ -660,10 +656,11 @@ public sealed class HelperInstance
         string? resourceName = null,
         IReadOnlyDictionary<string, string>? properties = null,
         IClipboardService? clipboard = null,
-        Action? processExited = null)
+        Action? processExited = null,
+        TimeProvider? clock = null)
     {
         return UsesFileExport
-            ? await ExecuteWithFileAsync(resourceData, resourceName, properties, processExited)
+            ? await ExecuteWithFileAsync(resourceData, resourceName, properties, processExited, clock)
             : await ExecuteWithClipboardAsync(resourceData, properties, clipboard, processExited);
     }
 
@@ -671,13 +668,12 @@ public sealed class HelperInstance
         ReadOnlyMemory<byte> resourceData,
         string? resourceName,
         IReadOnlyDictionary<string, string>? properties,
-        Action? processExited)
+        Action? processExited,
+        TimeProvider? clock)
     {
-        // Every run has a file of its own. Legacy uses one name for each key
-        // (legacy_references/Sims4Tools/s4pi Extras/Helpers/Helpers.cs line 209); it can do that because it blocks
-        // its window while the helper runs and never keeps the file. Here a file that could not be read is kept,
-        // and a later run for the same resource must not write over it or delete it.
-        var tempFile = $"{GetTempFilename(resourceName)}_{NewRunSuffix()}";
+        // Every run has a file of its own: a file that could not be read is kept, and a later run for the same
+        // resource must not write over it or delete it (see ExternalEditFile).
+        var tempFile = NewRunFilePath(resourceName, clock);
 
         // True while the file can hold changes that were not read: from the read of the file after the helper
         // ended until that read returns. A read that fails leaves it true, and the file is then kept.

@@ -69,7 +69,8 @@ namespace TS4Tools.UI.ViewModels;
 /// could not be read from it (FinishEditorEditAsync); every run therefore has its own file name
 /// (ExternalEditFileName). A helper deletes its own file, so data that it returned is written to a new file
 /// (FinishHelperEditAsync). A helper file that could not be read is kept by the helper itself
-/// (HelperExecutionResult.UnreadFile); every run of a helper has its own file name too.</item>
+/// (HelperExecutionResult.UnreadFile); every run of a helper has its own file name too. Data that a program
+/// returned and that is the data that it received is no edit: nothing is kept for it (IsUnchanged).</item>
 /// <item><see cref="_packageSession"/> tells "the same package, saved meanwhile" from "a different package" after
 /// such an await. <see cref="_savesStarted"/> tells whether a save ran during a read (<see cref="ReadWithNoSaveAsync"/>):
 /// a read that a save overlaps can use offsets from before the save.</item>
