@@ -201,6 +201,7 @@ public partial class MainWindowViewModel
     private void ReleaseBusy()
     {
         _busy = null;
+        _closeRefusedWithNoStop = null;
         ResetProgress();
         CanStopBusy = false;
         IsBusy = false;
@@ -269,10 +270,323 @@ public partial class MainWindowViewModel
         return true;
     }
 
+    /// <summary>
+    /// The first close of the window that was refused while Stop could not end the holder (<see cref="CannotStop"/>)
+    /// and since which the holder reported no progress, or null. It is the state of the way out of an operation that
+    /// hangs (<see cref="RefuseWindowCloseWhileBusyAsync"/>).
+    /// </summary>
+    /// <remarks>
+    /// It is cleared when the busy state is released (<see cref="ReleaseBusy"/>), when Stop becomes available
+    /// (<c>OnCanStopBusyChanged</c>) and by a close request while Stop is available. A close request that
+    /// finds another holder or other progress replaces it, so the quiet time starts again.
+    /// </remarks>
+    private CloseRefusal? _closeRefusedWithNoStop;
+
+    /// <param name="Busy">The holder of the busy state at the refusal.</param>
+    /// <param name="Mark">Its progress at the refusal.</param>
+    /// <param name="Since">The time of the refusal (<see cref="TimeProvider.GetTimestamp"/> of <see cref="Clock"/>).</param>
+    private sealed record CloseRefusal(BusyOperation Busy, ProgressMark Mark, long Since);
+
+    /// <summary>The progress of the holder and of the progress bar (a save reports to the bar only).</summary>
+    private readonly record struct ProgressMark(int Completed, int Total, double Value, double Maximum, string Text);
+
+    private ProgressMark MarkOf(BusyOperation busy) =>
+        new(busy.Completed, busy.Total, ProgressValue, ProgressMaximum, ProgressText);
+
+    partial void OnCanStopBusyChanged(bool value)
+    {
+        // Stop is the way out again. A later phase with no Stop starts with a plain refusal.
+        if (value) _closeRefusedWithNoStop = null;
+    }
+
+    /// <summary>
+    /// The time with no progress, from the first refused close, after which a close request offers the exit
+    /// (<see cref="RefuseWindowCloseWhileBusyAsync"/>). Two fast close requests during a healthy write must not offer
+    /// it: the exit can damage the file that a moment of waiting would complete.
+    /// </summary>
+    internal static readonly TimeSpan ExitOfferQuietTime = TimeSpan.FromSeconds(10);
+
+    /// <summary>The clock of <see cref="ExitOfferQuietTime"/>. A test replaces it.</summary>
+    internal TimeProvider Clock { get; init; } = TimeProvider.System;
+
+    /// <summary>
+    /// Ends the process after the user chose to exit while an operation does not end
+    /// (<see cref="RefuseWindowCloseWhileBusyAsync"/>). It does not close the window: the close disposes the package,
+    /// and that waits for the write that hangs. It does not return. A test replaces it with an action that returns,
+    /// and only for that case the caller has a return statement after the call.
+    /// </summary>
+    internal Action ExitProcess { get; init; } = ExitNow;
+
+    private static void ExitNow()
+    {
+        // Environment.Exit runs the shutdown of the runtime on this thread, and that can wait for something that the
+        // hanging write holds. The exit is the one promise of this path, so a second thread ends the process if the
+        // normal exit did not.
+        var watchdog = new Thread(static () =>
+        {
+            Thread.Sleep(TimeSpan.FromSeconds(5));
+            try
+            {
+                Process.GetCurrentProcess().Kill();
+            }
+            catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or NotSupportedException)
+            {
+                // The process ends in each case. FailFast is louder (a crash report), so it is the last way only.
+                Environment.FailFast("TS4Tools did not end after the user chose to exit while an operation did not end.");
+            }
+        })
+        { IsBackground = true, Name = "exit watchdog" };
+        watchdog.Start();
+        Environment.Exit(1);
+    }
+
+    /// <summary>The title of the question of <see cref="RefuseWindowCloseWhileBusyAsync"/>.</summary>
+    internal const string ExitWhileBusyTitle = "Exit TS4Tools";
+
+    /// <summary>The index of "Exit anyway" in <see cref="ExitWhileBusyOptions"/>.</summary>
+    internal const int ExitAnywayAnswer = 0;
+
+    /// <summary>The index of "Keep waiting" in <see cref="ExitWhileBusyOptions"/>: the default and the answer of Escape.</summary>
+    internal const int KeepWaitingAnswer = 1;
+
+    /// <summary>The answers of the question of <see cref="RefuseWindowCloseWhileBusyAsync"/>.</summary>
+    internal static IReadOnlyList<string> ExitWhileBusyOptions { get; } = ["E_xit anyway", "_Keep waiting"];
+
+    /// <summary>
+    /// True if Stop cannot end <paramref name="busy"/> now: Stop is disabled (a single import or export, the write of
+    /// a target, a save that replaces the file), or the user pressed it and the operation did not reach its next safe
+    /// point yet.
+    /// </summary>
+    private bool CannotStop(BusyOperation busy) => !CanStopBusy || busy.IsStopRequested;
+
+    /// <summary>What holds the busy state, for a text about a close: the file of a save, or the operation with its count.</summary>
+    private string DescribeBusyForClose(BusyOperation busy) =>
+        _activeSave is { } save ? $"Saving {save.FileName}" : busy.DescribeProgress();
+
     /// <summary>The status message when a close of the window is refused while the busy state is held.</summary>
-    private string CloseRefusedMessage() => _activeSave is { } save
-        ? $"Saving {save.FileName}. Close the window after the save."
-        : $"{_busy?.DescribeProgress()}. Close the window after it ends, or press Stop.";
+    /// <param name="busy">The holder of the busy state.</param>
+    /// <param name="exitOfferIn">
+    /// Null while Stop can end the holder. Else (<see cref="CannotStop"/>) the time until a close request offers the
+    /// exit: the text then does not say "press Stop" (issue #170), and it names that close request as the way out of
+    /// an operation that hangs.
+    /// </param>
+    private string CloseRefusedMessage(BusyOperation busy, TimeSpan? exitOfferIn)
+    {
+        var wait = $"{DescribeBusyForClose(busy)}. Close the window after {(_activeSave != null ? "the save" : "it ends")}";
+        if (exitOfferIn is { } time)
+        {
+            // After "Keep waiting" the next close request asks at once.
+            if (time <= TimeSpan.Zero) return $"{wait}. If it hangs, close the window again to exit without it.";
+            var seconds = (int)Math.Ceiling(time.TotalSeconds);
+            return $"{wait}. If it hangs, close the window again in {seconds:N0} {(seconds == 1 ? "second" : "seconds")} "
+                + "to exit without it.";
+        }
+        // A save names no Stop, as before (issue #158).
+        return _activeSave != null ? $"{wait}." : $"{wait}, or press Stop.";
+    }
+
+    /// <summary>
+    /// Refuses the close for a holder that Stop cannot end, as its first refusal: the quiet time of the exit question
+    /// starts here, as the text says.
+    /// </summary>
+    private void RefuseCloseWithNoStop(BusyOperation busy)
+    {
+        _closeRefusedWithNoStop = new CloseRefusal(busy, MarkOf(busy), Clock.GetTimestamp());
+        StatusMessage = CloseRefusedMessage(busy, ExitOfferQuietTime);
+    }
+
+    /// <summary>Refuses the close for <paramref name="busy"/> with the text for its state, as a first refusal.</summary>
+    private void RefuseCloseFirstTime(BusyOperation busy)
+    {
+        if (CannotStop(busy))
+        {
+            RefuseCloseWithNoStop(busy);
+            return;
+        }
+        _closeRefusedWithNoStop = null;
+        StatusMessage = CloseRefusedMessage(busy, exitOfferIn: null);
+    }
+
+    /// <summary>
+    /// The question of <see cref="RefuseWindowCloseWhileBusyAsync"/>: what is known about the operation, and what the
+    /// exit can leave behind.
+    /// </summary>
+    /// <remarks>
+    /// The text says "reported no progress", not "made no progress": a single import or export and the write of an
+    /// export target report nothing while they work, and a save reports the copy over the file in large steps. So the
+    /// program cannot know that the operation hangs, and the text says that too.
+    /// <para>
+    /// Every write of a package goes through DbpfPackage.SaveAsync or SaveAsAsync: the save of the open package, and
+    /// the write of the target of Export to Package, which holds the busy state with no <c>_activeSave</c>. They
+    /// write the complete new package to a temporary file (TemporaryFile.Beside, or Path.GetTempFileName when the
+    /// folder refuses a new file) and then put it in place. After an exit in that last step, the temporary file can
+    /// be the only complete copy, so the text never says that the user can delete it without a look.
+    /// </para>
+    /// </remarks>
+    private string ExitWhileBusyQuestion(string what, TimeSpan quiet)
+    {
+        var name = _activeSave is { } save ? save.FileName : "<name of the package>";
+        var seconds = Math.Floor(quiet.TotalSeconds).ToString("N0", CultureInfo.CurrentCulture);
+        // "A file that it writes": an import of one resource holds the busy state too, and it writes no file.
+        return $"{what} reported no progress in the last {seconds} seconds. It can still be at "
+            + "work: a slow disk or share can report nothing for a long time."
+            + "\n\nExit anyway? A file that it writes can be left incomplete or damaged, and changes that are not "
+            + "saved are lost. The window settings are not saved."
+            + "\n\nIf a package is damaged after the exit: the write of a package first writes the complete new "
+            + $"package to a temporary file. That file is beside the package that is written, with a name like "
+            + $"{name}.tmp-xxxxxxxx. When that folder accepts no new file, it is in {ErrorText.Redact(Path.GetTempPath())} "
+            + "with a name that starts with tmp. It can hold the complete package, so look at it before you delete it.";
+    }
+
+    /// <summary>True while the question to exit is open. A close request does nothing then.</summary>
+    private bool _exitQuestionOpen;
+
+    /// <summary>
+    /// The check of a close of the window while the busy state is held: refuses the close and says why. Closing the
+    /// window would dispose the package halfway through a save or a batch.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// No legacy counterpart: the legacy save and the legacy batches block the UI thread
+    /// (legacy_references/Sims4Tools/s4pe/MainForm.cs lines 841-865), so the window cannot be closed during them, and
+    /// an operation that hangs leaves only the end of the process by the system.
+    /// </para>
+    /// <para>
+    /// An operation that Stop cannot end (<see cref="CannotStop"/>) can hang, for example a write to a network share
+    /// that does not answer. The first close request is refused as every other one, and it starts a quiet time. A
+    /// close request after <see cref="ExitOfferQuietTime"/> with the same holder, still with no Stop and with no
+    /// progress since then, asks whether to exit anyway and states the risk (issue #170). Progress in between starts
+    /// the quiet time again: an operation that moves does not hang, and the exit would damage what a moment of
+    /// waiting completes. After "Exit anyway" the process ends (<see cref="ExitProcess"/>). The settings are not
+    /// saved, and unsaved changes are lost: the question says so.
+    /// </para>
+    /// <para>
+    /// The close of the window can itself wait for an operation: the user answers "Save" at its question, and that
+    /// save hangs. The window sends each further close request to <see cref="RefuseCloseRequestDuringCloseAsync"/>,
+    /// so the same rule applies there.
+    /// </para>
+    /// <para>
+    /// Limits: while another question of the close is open (commit, save), a close request with no holder of the
+    /// busy state does nothing. While the exit question is open, a close request does nothing
+    /// (<see cref="_exitQuestionOpen"/>). A log-off of the system is a close request like any other.
+    /// </para>
+    /// </remarks>
+    /// <returns>True if the window must stay open.</returns>
+    private async Task<bool> RefuseWindowCloseWhileBusyAsync(BusyOperation busy)
+    {
+        // One question at a time, for every path that leads here: a close request that comes while the question is
+        // open changes nothing. A second question on top of the first one would have its own "Exit anyway".
+        if (_exitQuestionOpen) return true;
+
+        if (!CannotStop(busy))
+        {
+            RefuseCloseFirstTime(busy);
+            return true;
+        }
+
+        var mark = MarkOf(busy);
+        if (_closeRefusedWithNoStop is not { } first || !ReferenceEquals(first.Busy, busy) || first.Mark != mark)
+        {
+            // The first refusal, or the operation reported progress since the last one: the quiet time starts here.
+            RefuseCloseWithNoStop(busy);
+            return true;
+        }
+
+        var quiet = Clock.GetElapsedTime(first.Since);
+        if (quiet < ExitOfferQuietTime)
+        {
+            StatusMessage = CloseRefusedMessage(busy, ExitOfferQuietTime - quiet);
+            return true;
+        }
+
+        var what = DescribeBusyForClose(busy);
+        int answer;
+        _exitQuestionOpen = true;
+        try
+        {
+            answer = await ResourceOpsDialogs.AskChoiceAsync(
+                ExitWhileBusyQuestion(what, quiet), ExitWhileBusyTitle, ExitWhileBusyOptions,
+                defaultIndex: KeepWaitingAnswer, cancelIndex: KeepWaitingAnswer);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // The question could not be shown. On each path the exception would leave the close handler of the
+            // window (async void) and end the application in the middle of the write that the user waits for. So
+            // it counts as "Keep waiting", and the next close request asks again.
+            Debug.WriteLine($"Exit question failed: {ErrorText.Full(ex)}");
+            StatusMessage = $"{CloseRefusedMessage(busy, TimeSpan.Zero)} (The question to exit failed: {ErrorText.Of(ex)})";
+            return true;
+        }
+        finally
+        {
+            _exitQuestionOpen = false;
+        }
+
+        // Everything below reads the state again: it can change while the question is open.
+        var recordStands = ReferenceEquals(_closeRefusedWithNoStop, first);
+        if (!ReferenceEquals(_busy, busy))
+        {
+            // The operation ended, or it gave up the busy state for a question of its own (Suspend). Nothing blocks
+            // the close for it now. For "Exit anyway" with no holder of the busy state the result is false. The
+            // close of the window then goes on with the normal close, which asks about unsaved changes.
+            // RefuseCloseRequestDuringCloseAsync does nothing with it: see there.
+            if (_busy is { } other)
+            {
+                // Another operation holds the busy state now. The status names it, for each answer.
+                RefuseCloseFirstTime(other);
+                return true;
+            }
+            if (answer == ExitAnywayAnswer) return false;
+            StatusMessage = $"{what} no longer blocks the close. The window stays open.";
+            return true;
+        }
+        if (!recordStands || !CannotStop(busy) || MarkOf(busy) != mark)
+        {
+            // Stop works again (a save phase ended), or the operation reported progress while the question was open,
+            // so it does not hang. The record is gone when one of these happened and was undone before the answer:
+            // Stop came back and went away, or the holder gave up the busy state for a question of its own and took
+            // it again (ReleaseBusy and OnCanStopBusyChanged clear the record). No exit, also for "Exit anyway": the
+            // answer was for an operation with no Stop and no progress.
+            RefuseCloseFirstTime(busy);
+            return true;
+        }
+        if (answer == ExitAnywayAnswer)
+        {
+            ExitProcess();
+            // Reached only with the action of a test: the real one does not return.
+            return true;
+        }
+
+        // "Keep waiting": the refusal stays as it is, so the next close request asks again while nothing is reported.
+        StatusMessage = CloseRefusedMessage(busy, TimeSpan.Zero);
+        return true;
+    }
+
+    /// <summary>
+    /// A close request of the window that comes while an earlier close request is still at work
+    /// (<see cref="PrepareWindowCloseAsync"/> did not return yet). The window stays open in each case. When that
+    /// earlier close waits for an operation that holds the busy state, this is the check of
+    /// <see cref="RefuseWindowCloseWhileBusyAsync"/>: the status text, and after the quiet time the question to exit.
+    /// </summary>
+    /// <remarks>
+    /// The usual case of issue #170: the user closes the window with unsaved changes and answers "Save", and the
+    /// save hangs while it replaces the file, with no Stop. The window ignores a close request while its close is
+    /// at work, so without this method the user could not reach the question and had to end the process. With no
+    /// holder of the busy state (a question of the close about the package is open, or the settings are saved) the
+    /// method does nothing. It also does nothing while the exit question is open, from this method or from the
+    /// close itself: there is one question at a time.
+    /// <para>
+    /// The result of the check is not used. It is false when the user answered "Exit anyway" after the operation
+    /// ended and no other one holds the busy state. The close that was at work then went on by itself: it closes
+    /// the window, or it stopped and its status text says why (a save that failed, for example). This method sets
+    /// no text then, so that text stays.
+    /// </para>
+    /// </remarks>
+    internal async Task RefuseCloseRequestDuringCloseAsync()
+    {
+        if (_disposed || _busy is not { } busy) return;
+        await RefuseWindowCloseWhileBusyAsync(busy);
+    }
 
     /// <summary>Stops the operation that holds the busy state, at its next safe point (button and Escape).</summary>
     [RelayCommand(CanExecute = nameof(CanStopBusy))]
@@ -664,8 +978,11 @@ public partial class MainWindowViewModel
         internal string DescribeProgress() => Total > 0 ? $"{Name} {Completed:N0} of {Total:N0}" : Name;
 
         /// <summary>The status message for a command that is refused while this operation runs.</summary>
+        /// <remarks>It names Stop only while Stop can still do something: not after it was pressed (issue #170).</remarks>
         internal string DescribeForRefusal() =>
-            CanStop ? $"{DescribeProgress()}. Wait, or press Stop." : $"{DescribeProgress()}. Wait for it to finish.";
+            CanStop && !IsStopRequested
+                ? $"{DescribeProgress()}. Wait, or press Stop."
+                : $"{DescribeProgress()}. Wait for it to finish.";
 
         /// <summary>Asks the operation to stop at its next safe point.</summary>
         internal void RequestStop()

@@ -72,12 +72,32 @@ public partial class MainWindow : Window, IAsyncDisposable
         // The prompts and the settings save are asynchronous, so always cancel this close and
         // re-issue it once they have finished.
         e.Cancel = true;
-        if (_closePromptActive) return;
+
+        // The field is null after the window closed, and the awaits below can end after that.
+        var viewModel = _viewModel;
+        if (_closePromptActive)
+        {
+            // The earlier close request is still at work. When it waits for an operation that does not end (the
+            // save that the user chose at its question), this request is the way to the exit question (issue #170).
+            // The view model opens one question at a time.
+            try
+            {
+                await viewModel.RefuseCloseRequestDuringCloseAsync();
+            }
+            catch (Exception ex)
+            {
+                // A safety net. The view model catches a failure of the exit question itself. An exception that
+                // leaves this handler (async void) would end the application in the middle of the write that the
+                // user waits for, so the request is dropped instead, and the next one tries again.
+                viewModel.StatusMessage = $"Close request failed: {ErrorText.Of(ex)}";
+            }
+            return;
+        }
 
         _closePromptActive = true;
         try
         {
-            if (await _viewModel.PrepareWindowCloseAsync(StoreShellSettings))
+            if (await viewModel.PrepareWindowCloseAsync(StoreShellSettings))
             {
                 _closeConfirmed = true;
                 Close();

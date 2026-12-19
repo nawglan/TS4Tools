@@ -80,6 +80,391 @@ public sealed class BusyStateTests : IDisposable
         return vm;
     }
 
+    private readonly ManualClock _clock = new();
+
+    /// <summary>
+    /// Opens a package in a view model that counts the calls of <see cref="MainWindowViewModel.ExitProcess"/> and
+    /// reads the time from <see cref="_clock"/>.
+    /// </summary>
+    private async Task<(MainWindowViewModel Vm, Func<int> Exits)> OpenWithExitCounterAsync(string path)
+    {
+        var exits = 0;
+        var vm = new MainWindowViewModel(_fileSystem, _dialogs, _ => null)
+        {
+            ResourceOpsDialogs = _ops,
+            SaveSettingsAsync = MainWindowViewModel.NoSettingsSave,
+            ExitProcess = () => exits++,
+            Clock = _clock,
+        };
+        await vm.OpenRecentFileCommand.ExecuteAsync(path);
+        vm.HasOpenPackage.Should().BeTrue();
+        return (vm, () => exits);
+    }
+
+    private const string NoStopHint = "If it hangs, close the window again in 10 seconds to exit without it.";
+    private const string AskAgainHint = "If it hangs, close the window again to exit without it.";
+
+    /// <summary>
+    /// A close that is refused while Stop is disabled must not say "press Stop" (issue #170). It names a later
+    /// close request as the way out of an operation that hangs.
+    /// </summary>
+    [Fact]
+    public async Task CloseWindow_WhileStopIsDisabled_DoesNotSayPressStop()
+    {
+        var (vm, exits) = await OpenWithExitCounterAsync(await CreatePackageFileAsync(1));
+        var busy = vm.TryBeginBusy("Exporting", "resources")!;
+        busy.CanStop = false;
+
+        (await vm.PrepareWindowCloseAsync()).Should().BeFalse();
+
+        vm.StatusMessage.Should().Be($"Exporting. Close the window after it ends. {NoStopHint}");
+        _ops.Choices.Should().BeEmpty("the first close request only refuses");
+        exits().Should().Be(0);
+        busy.Dispose();
+        await vm.DisposeAsync();
+    }
+
+    /// <summary>
+    /// Two fast close requests (a double click on the close button) during a write that is healthy must not offer
+    /// the exit: it can damage the file that a moment of waiting completes. The question needs the quiet time.
+    /// </summary>
+    [Fact]
+    public async Task CloseWindow_AgainBeforeTheQuietTime_OnlyRefuses()
+    {
+        var (vm, exits) = await OpenWithExitCounterAsync(await CreatePackageFileAsync(1));
+        var busy = vm.TryBeginBusy("Exporting", "resources")!;
+        busy.CanStop = false;
+
+        (await vm.PrepareWindowCloseAsync()).Should().BeFalse();
+        _clock.Advance(MainWindowViewModel.ExitOfferQuietTime - TimeSpan.FromMilliseconds(1));
+        (await vm.PrepareWindowCloseAsync()).Should().BeFalse();
+
+        _ops.Choices.Should().BeEmpty();
+        vm.StatusMessage.Should().EndWith("If it hangs, close the window again in 1 second to exit without it.",
+            "the text gives the time that is left");
+
+        // The time counts from the first refusal, not from the last one.
+        _clock.Advance(TimeSpan.FromMilliseconds(1));
+        _ops.ChoiceAnswers.Enqueue(MainWindowViewModel.KeepWaitingAnswer);
+        (await vm.PrepareWindowCloseAsync()).Should().BeFalse();
+        _ops.Choices.Should().ContainSingle();
+        exits().Should().Be(0);
+        busy.Dispose();
+        await vm.DisposeAsync();
+    }
+
+    /// <summary>
+    /// An operation that made progress since the refusal does not hang, however long it takes: the quiet time
+    /// starts again at each close request that finds new progress.
+    /// </summary>
+    [Fact]
+    public async Task CloseWindow_AfterTheQuietTimeWithProgress_OnlyRefuses()
+    {
+        var (vm, exits) = await OpenWithExitCounterAsync(await CreatePackageFileAsync(1));
+        var busy = vm.TryBeginBusy("Exporting", "resources")!;
+        busy.CanStop = false;
+        busy.Report(1, 4);
+        (await vm.PrepareWindowCloseAsync()).Should().BeFalse();
+
+        _clock.PassQuietTime();
+        busy.Report(2, 4);
+        (await vm.PrepareWindowCloseAsync()).Should().BeFalse();
+        _ops.Choices.Should().BeEmpty("the operation moved");
+
+        // Then it stops moving for the quiet time.
+        _clock.PassQuietTime();
+        _ops.ChoiceAnswers.Enqueue(MainWindowViewModel.KeepWaitingAnswer);
+        (await vm.PrepareWindowCloseAsync()).Should().BeFalse();
+        _ops.Choices.Should().ContainSingle();
+        exits().Should().Be(0);
+        busy.Dispose();
+        await vm.DisposeAsync();
+    }
+
+    /// <summary>
+    /// A close request after the quiet time, for an operation that Stop cannot end and that did not move, asks
+    /// whether to exit anyway and states the risk. "Keep waiting" (the default) leaves the window open, and "Exit
+    /// anyway" ends the process (issue #170).
+    /// </summary>
+    [Fact]
+    public async Task CloseWindow_AfterTheQuietTimeWithNoProgress_AsksToExit_AndExitsOnlyOnExitAnyway()
+    {
+        var (vm, exits) = await OpenWithExitCounterAsync(await CreatePackageFileAsync(1));
+        var busy = vm.TryBeginBusy("Exporting", "resources")!;
+        busy.CanStop = false;
+        (await vm.PrepareWindowCloseAsync()).Should().BeFalse();
+        _clock.Advance(TimeSpan.FromSeconds(12.5));
+
+        _ops.ChoiceAnswers.Enqueue(MainWindowViewModel.KeepWaitingAnswer);
+        (await vm.PrepareWindowCloseAsync()).Should().BeFalse();
+
+        var question = _ops.Choices.Should().ContainSingle().Subject;
+        question.Title.Should().Be(MainWindowViewModel.ExitWhileBusyTitle);
+        question.Options.Should().Equal("E_xit anyway", "_Keep waiting");
+        MainWindowViewModel.ExitWhileBusyOptions[MainWindowViewModel.ExitAnywayAnswer].Should().Be("E_xit anyway");
+        MainWindowViewModel.ExitWhileBusyOptions[MainWindowViewModel.KeepWaitingAnswer].Should().Be("_Keep waiting");
+        // "reported", not "made": a single export reports nothing while it works.
+        question.Message.Should().StartWith("Exporting reported no progress in the last 12 seconds. It can still be at work: a slow disk")
+            .And.Contain("Exit anyway?")
+            .And.Contain("incomplete or damaged").And.Contain("changes that are not saved are lost")
+            .And.Contain("The window settings are not saved.")
+            // The write of an export target is a package save with no active save of the window: its temporary
+            // file can be the only complete copy, so no text says that it can be deleted without a look.
+            .And.Contain("<name of the package>.tmp-xxxxxxxx")
+            .And.Contain($"it is in {ErrorText.Redact(Path.GetTempPath())} with a name that starts with tmp")
+            .And.EndWith("It can hold the complete package, so look at it before you delete it.")
+            .And.NotContain("You can delete it");
+        exits().Should().Be(0, "the answer was Keep waiting");
+        vm.StatusMessage.Should().EndWith(AskAgainHint);
+
+        // The next request asks again at once: nothing moved.
+        _ops.ChoiceAnswers.Enqueue(MainWindowViewModel.ExitAnywayAnswer);
+        (await vm.PrepareWindowCloseAsync()).Should().BeFalse("the process ends; the window does not close first");
+        _ops.Choices.Should().HaveCount(2);
+        exits().Should().Be(1);
+
+        // The next operation starts with a plain refusal again.
+        busy.Dispose();
+        var next = vm.TryBeginBusy("Exporting", "resources")!;
+        next.CanStop = false;
+        _clock.PassQuietTime();
+        (await vm.PrepareWindowCloseAsync()).Should().BeFalse();
+        _ops.Choices.Should().HaveCount(2);
+        next.Dispose();
+        await vm.DisposeAsync();
+    }
+
+    /// <summary>An operation that Stop can end never gets the question, however often and late the window is closed.</summary>
+    [Fact]
+    public async Task CloseWindow_RepeatedWhileStopIsEnabled_NeverAsksToExit()
+    {
+        var (vm, exits) = await OpenWithExitCounterAsync(await CreatePackageFileAsync(1));
+        var busy = vm.TryBeginBusy("Importing", "files")!;
+
+        (await vm.PrepareWindowCloseAsync()).Should().BeFalse();
+        _clock.PassQuietTime();
+        (await vm.PrepareWindowCloseAsync()).Should().BeFalse();
+        _clock.PassQuietTime();
+        (await vm.PrepareWindowCloseAsync()).Should().BeFalse();
+
+        vm.StatusMessage.Should().Be("Importing. Close the window after it ends, or press Stop.");
+        _ops.Choices.Should().BeEmpty();
+        exits().Should().Be(0);
+        busy.Dispose();
+        await vm.DisposeAsync();
+    }
+
+    /// <summary>
+    /// A phase with no Stop that ended does not count for a later phase with no Stop: when Stop came back in
+    /// between, the first close request of the later phase only refuses.
+    /// </summary>
+    [Fact]
+    public async Task CloseWindow_StopCameBackSinceTheRefusal_TheNextPhaseStartsWithAPlainRefusal()
+    {
+        var (vm, exits) = await OpenWithExitCounterAsync(await CreatePackageFileAsync(1));
+        var busy = vm.TryBeginBusy("Importing", "files")!;
+        busy.CanStop = false;
+        (await vm.PrepareWindowCloseAsync()).Should().BeFalse();
+
+        busy.CanStop = true;
+        busy.CanStop = false;
+        _clock.PassQuietTime();
+        (await vm.PrepareWindowCloseAsync()).Should().BeFalse();
+
+        _ops.Choices.Should().BeEmpty();
+        exits().Should().Be(0);
+        busy.Dispose();
+        await vm.DisposeAsync();
+    }
+
+    /// <summary>
+    /// After Stop was pressed, the operation ends only at its next safe point. If it hangs before that point, Stop
+    /// is no way out any more, so the close requests behave as with Stop disabled, and no text says "press Stop".
+    /// </summary>
+    [Fact]
+    public async Task CloseWindow_AfterStopWasPressed_AsksToExitAfterTheQuietTime()
+    {
+        var (vm, exits) = await OpenWithExitCounterAsync(await CreatePackageFileAsync(1));
+        var busy = vm.TryBeginBusy("Exporting", "files")!;
+        vm.StopBusyCommand.Execute(null);
+
+        (await vm.PrepareWindowCloseAsync()).Should().BeFalse();
+        vm.StatusMessage.Should().NotContain("press Stop");
+        _ops.Choices.Should().BeEmpty();
+
+        // Another command that is refused does not name Stop either.
+        await vm.ClosePackageCommand.ExecuteAsync(null);
+        vm.StatusMessage.Should().Be("Exporting. Wait for it to finish.");
+
+        _clock.PassQuietTime();
+        _ops.ChoiceAnswers.Enqueue(MainWindowViewModel.KeepWaitingAnswer);
+        (await vm.PrepareWindowCloseAsync()).Should().BeFalse();
+        _ops.Choices.Should().ContainSingle();
+        exits().Should().Be(0);
+        busy.Dispose();
+        await vm.DisposeAsync();
+    }
+
+    /// <summary>Opens the exit question for <paramref name="busy"/> and runs <paramref name="meanwhile"/> while it is open.</summary>
+    private async Task<bool> CloseWithQuestionAsync(MainWindowViewModel vm, int answer, Action meanwhile)
+    {
+        (await vm.PrepareWindowCloseAsync()).Should().BeFalse();
+        _clock.PassQuietTime();
+        _ops.ChoiceAnswers.Enqueue(answer);
+        _ops.WhileChoiceIsShown = () =>
+        {
+            meanwhile();
+            return Task.CompletedTask;
+        };
+        var closes = await vm.PrepareWindowCloseAsync();
+        _ops.Choices.Should().ContainSingle();
+        return closes;
+    }
+
+    /// <summary>
+    /// The operation can end while the question is open. Then nothing hangs: "Exit anyway" goes on with the normal
+    /// close of the window, and the process is not ended. "Keep waiting" leaves the window open.
+    /// </summary>
+    [Theory]
+    [InlineData(MainWindowViewModel.ExitAnywayAnswer, true)]
+    [InlineData(MainWindowViewModel.KeepWaitingAnswer, false)]
+    public async Task CloseWindow_OperationEndsWhileTheExitQuestionIsOpen_NeverEndsTheProcess(int answer, bool closes)
+    {
+        var (vm, exits) = await OpenWithExitCounterAsync(await CreatePackageFileAsync(1));
+        var busy = vm.TryBeginBusy("Exporting", "resources")!;
+        busy.CanStop = false;
+
+        (await CloseWithQuestionAsync(vm, answer, busy.Dispose)).Should().Be(closes);
+
+        exits().Should().Be(0);
+        if (!closes) vm.StatusMessage.Should().Be("Exporting no longer blocks the close. The window stays open.");
+        await vm.DisposeAsync();
+    }
+
+    /// <summary>
+    /// Another operation can take the busy state while the question is open. It blocks the close with a plain
+    /// refusal, for both answers, and its text is in the status line.
+    /// </summary>
+    [Theory]
+    [InlineData(MainWindowViewModel.ExitAnywayAnswer)]
+    [InlineData(MainWindowViewModel.KeepWaitingAnswer)]
+    public async Task CloseWindow_AnotherOperationStartsWhileTheExitQuestionIsOpen_RefusesForThatOne(int answer)
+    {
+        var (vm, exits) = await OpenWithExitCounterAsync(await CreatePackageFileAsync(1));
+        var busy = vm.TryBeginBusy("Exporting", "resources")!;
+        busy.CanStop = false;
+        MainWindowViewModel.BusyOperation? other = null;
+
+        var closes = await CloseWithQuestionAsync(vm, answer, () =>
+        {
+            busy.Dispose();
+            other = vm.TryBeginBusy("Importing", "files")!;
+        });
+
+        closes.Should().BeFalse();
+        exits().Should().Be(0);
+        vm.StatusMessage.Should().Be("Importing. Close the window after it ends, or press Stop.");
+        other!.Dispose();
+        await vm.DisposeAsync();
+    }
+
+    /// <summary>
+    /// The operation that takes the busy state while the question is open can have no Stop too. Its refusal names
+    /// the 10 seconds, and they count from that refusal: the next close request after them asks.
+    /// </summary>
+    [Theory]
+    [InlineData(MainWindowViewModel.ExitAnywayAnswer)]
+    [InlineData(MainWindowViewModel.KeepWaitingAnswer)]
+    public async Task CloseWindow_AnotherOperationWithNoStopStartsWhileTheExitQuestionIsOpen_ItsQuietTimeStarts(int answer)
+    {
+        var (vm, exits) = await OpenWithExitCounterAsync(await CreatePackageFileAsync(1));
+        var busy = vm.TryBeginBusy("Exporting", "resources")!;
+        busy.CanStop = false;
+        MainWindowViewModel.BusyOperation? other = null;
+
+        var closes = await CloseWithQuestionAsync(vm, answer, () =>
+        {
+            busy.Dispose();
+            other = vm.TryBeginBusy("Importing", "files")!;
+            other.CanStop = false;
+        });
+
+        closes.Should().BeFalse();
+        exits().Should().Be(0, "the answer was for the operation that ended");
+        vm.StatusMessage.Should().Be($"Importing. Close the window after it ends. {NoStopHint}");
+
+        _clock.PassQuietTime();
+        _ops.ChoiceAnswers.Enqueue(MainWindowViewModel.KeepWaitingAnswer);
+        (await vm.PrepareWindowCloseAsync()).Should().BeFalse();
+        _ops.Choices.Should().HaveCount(2, "the text of the refusal promised the question after 10 seconds");
+        other!.Dispose();
+        await vm.DisposeAsync();
+    }
+
+    /// <summary>
+    /// The answer "Exit anyway" is for an operation that does not move and that Stop cannot end. When Stop came back
+    /// or the operation moved while the question was open, the process is not ended.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CloseWindow_OperationRecoversWhileTheExitQuestionIsOpen_DoesNotExit(bool stopComesBack)
+    {
+        var (vm, exits) = await OpenWithExitCounterAsync(await CreatePackageFileAsync(1));
+        var busy = vm.TryBeginBusy("Exporting", "resources")!;
+        busy.CanStop = false;
+        busy.Report(1, 4);
+
+        var closes = await CloseWithQuestionAsync(vm, MainWindowViewModel.ExitAnywayAnswer, () =>
+        {
+            if (stopComesBack) busy.CanStop = true;
+            else busy.Report(2, 4);
+        });
+
+        closes.Should().BeFalse();
+        exits().Should().Be(0);
+        vm.StatusMessage.Should().Be(stopComesBack
+            ? "Exporting 1 of 4. Close the window after it ends, or press Stop."
+            : $"Exporting 2 of 4. Close the window after it ends. {NoStopHint}");
+        busy.Dispose();
+        await vm.DisposeAsync();
+    }
+
+    /// <summary>
+    /// A change that was undone before the answer counts too: the holder gave up the busy state for a question of
+    /// its own and took it again, or Stop came back and went away. The program saw the operation move, so "Exit
+    /// anyway" does not end the process.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CloseWindow_OperationMovedAndCameBackWhileTheExitQuestionIsOpen_DoesNotExit(bool suspend)
+    {
+        var (vm, exits) = await OpenWithExitCounterAsync(await CreatePackageFileAsync(1));
+        var busy = vm.TryBeginBusy("Exporting", "resources")!;
+        busy.CanStop = false;
+
+        var closes = await CloseWithQuestionAsync(vm, MainWindowViewModel.ExitAnywayAnswer, () =>
+        {
+            if (suspend)
+            {
+                busy.Suspend();
+                busy.TryResume().Should().BeTrue();
+            }
+            else
+            {
+                busy.CanStop = true;
+                busy.CanStop = false;
+            }
+        });
+
+        closes.Should().BeFalse();
+        exits().Should().Be(0);
+        vm.StatusMessage.Should().Be($"Exporting. Close the window after it ends. {NoStopHint}");
+        busy.Dispose();
+        await vm.DisposeAsync();
+    }
+
     private static List<(string Name, IRelayCommand Command)> AllCommands(MainWindowViewModel vm) =>
         [.. typeof(MainWindowViewModel)
             .GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
@@ -1749,6 +2134,144 @@ public sealed class BusyStateTests : IDisposable
         next.IsCompleted.Should().BeTrue();
         next.Result.Should().BeFalse("the Stop that waited in the queue ran during the yield");
     });
+
+    /// <summary>
+    /// The window sends a close request that comes while its close is at work to the view model (issue #170): the
+    /// request is not dropped, it leads to the exit question after the quiet time, and a request while that question
+    /// is open opens no second one. Here the close waits at its save question while an operation with no Stop holds
+    /// the busy state.
+    /// </summary>
+    [Fact]
+    public Task Window_CloseRequestWhileItsCloseIsAtWork_ReachesTheExitQuestionOneTime() => HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(async () =>
+    {
+        var dialogs = new FakeDialogService();
+        var ops = new FakeResourceOpsDialogService();
+        var clock = new ManualClock();
+        var exits = 0;
+        var vm = new MainWindowViewModel(new MockFileSystemService(), dialogs, _ => null)
+        {
+            ShellSettings = new AppSettings { AutoCheckForUpdates = false },
+            SaveSettingsAsync = MainWindowViewModel.NoSettingsSave,
+            ResourceOpsDialogs = ops,
+            ExitProcess = () => exits++,
+            Clock = clock,
+        };
+        await vm.NewPackageCommand.ExecuteAsync(null);
+        vm.IsPackageDirty.Should().BeTrue("a new package has no file");
+        var window = new MainWindow(vm);
+        window.Show();
+        MainWindowViewModel.BusyOperation? busy = null;
+        try
+        {
+            dialogs.SaveAnswers.Enqueue(SavePromptResult.Cancel);
+            dialogs.WhileSavePromptIsShown = () =>
+            {
+                busy = vm.TryBeginBusy("Exporting", "resources")!;
+                busy.CanStop = false;
+
+                window.Close();
+                vm.StatusMessage.Should().Be($"Exporting. Close the window after it ends. {NoStopHint}");
+                ops.Choices.Should().BeEmpty();
+
+                clock.PassQuietTime();
+                ops.ChoiceAnswers.Enqueue(MainWindowViewModel.ExitAnywayAnswer);
+                ops.WhileChoiceIsShown = () =>
+                {
+                    window.Close();
+                    return Task.CompletedTask;
+                };
+                window.Close();
+                return Task.CompletedTask;
+            };
+
+            window.Close();
+
+            ops.Choices.Should().ContainSingle().Which.Title.Should().Be(MainWindowViewModel.ExitWhileBusyTitle);
+            exits.Should().Be(1);
+            window.IsVisible.Should().BeTrue("the save question was cancelled");
+        }
+        finally
+        {
+            busy?.Dispose();
+            dialogs.SaveAnswers.Enqueue(SavePromptResult.DontSave);
+            window.Close();
+            await vm.DisposeAsync();
+        }
+    });
+
+    /// <summary>
+    /// The close of the window itself opens the exit question, and a further close request comes while it is open:
+    /// it opens no second question (the defect of review round 4). The window stays open after "Keep waiting".
+    /// </summary>
+    [Fact]
+    public Task Window_CloseRequestWhileTheExitQuestionOfTheCloseIsOpen_OpensNoSecondQuestion() => HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(async () =>
+    {
+        var ops = new FakeResourceOpsDialogService();
+        var clock = new ManualClock();
+        var exits = 0;
+        var vm = new MainWindowViewModel(new MockFileSystemService(), new FakeDialogService(), _ => null)
+        {
+            ShellSettings = new AppSettings { AutoCheckForUpdates = false },
+            SaveSettingsAsync = MainWindowViewModel.NoSettingsSave,
+            ResourceOpsDialogs = ops,
+            ExitProcess = () => exits++,
+            Clock = clock,
+        };
+        var window = new MainWindow(vm);
+        window.Show();
+        var busy = vm.TryBeginBusy("Exporting", "resources")!;
+        busy.CanStop = false;
+        try
+        {
+            window.Close();
+            vm.StatusMessage.Should().Be($"Exporting. Close the window after it ends. {NoStopHint}");
+
+            clock.PassQuietTime();
+            ops.ChoiceAnswers.Enqueue(MainWindowViewModel.KeepWaitingAnswer);
+            ops.WhileChoiceIsShown = () =>
+            {
+                window.Close();
+                return Task.CompletedTask;
+            };
+            window.Close();
+
+            ops.Choices.Should().ContainSingle();
+            exits.Should().Be(0);
+            window.IsVisible.Should().BeTrue();
+            vm.StatusMessage.Should().Be($"Exporting. Close the window after it ends. {AskAgainHint}");
+        }
+        finally
+        {
+            busy.Dispose();
+            window.Close();
+            await vm.DisposeAsync();
+        }
+    });
+
+    /// <summary>A question to exit that cannot be shown counts as "Keep waiting": no exception, no exit.</summary>
+    [Fact]
+    public async Task CloseWindow_TheExitQuestionFails_KeepsTheWindowOpenAndSaysWhy()
+    {
+        var (vm, exits) = await OpenWithExitCounterAsync(await CreatePackageFileAsync(1));
+        var busy = vm.TryBeginBusy("Exporting", "resources")!;
+        busy.CanStop = false;
+        (await vm.PrepareWindowCloseAsync()).Should().BeFalse();
+        _clock.PassQuietTime();
+        _ops.ChoiceFailure = new InvalidOperationException("no owner window");
+
+        (await vm.PrepareWindowCloseAsync()).Should().BeFalse();
+
+        exits().Should().Be(0);
+        vm.StatusMessage.Should().Be(
+            $"Exporting. Close the window after it ends. {AskAgainHint} (The question to exit failed: no owner window)");
+
+        // The next request asks again.
+        _ops.ChoiceAnswers.Enqueue(MainWindowViewModel.ExitAnywayAnswer);
+        (await vm.PrepareWindowCloseAsync()).Should().BeFalse();
+        exits().Should().Be(1);
+        busy.Dispose();
+        await vm.DisposeAsync();
+    }
 
     [Fact]
     public Task Window_WhileABatchIsBusy_ShowsProgressAndStop_AndDisablesTheContent() => HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(() =>

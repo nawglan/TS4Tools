@@ -2534,14 +2534,18 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
     /// <summary>
     /// The checks of <see cref="RefusePackageClose"/> for the close of the window, which names a running save in
-    /// its message (<see cref="CloseRefusedMessage"/>).
+    /// its message (<see cref="CloseRefusedMessage"/>) and can ask whether to exit without an operation that does not
+    /// end (<see cref="RefuseWindowCloseWhileBusyAsync"/>).
     /// </summary>
     /// <returns>True if the window must stay open.</returns>
-    private bool RefuseWindowClose()
+    private async Task<bool> RefuseWindowCloseAsync()
     {
-        if (_busy != null)
+        if (_busy is { } busy && await RefuseWindowCloseWhileBusyAsync(busy)) return true;
+        // The state can change while the question of the check above is open: the operation that it asked about
+        // ended, and another one holds the busy state now. That one gets its first refusal, with no question.
+        if (_busy is { } busyNow)
         {
-            StatusMessage = CloseRefusedMessage();
+            RefuseCloseFirstTime(busyNow);
             return true;
         }
         return RefuseWhileExternalEditPending();
@@ -2696,13 +2700,13 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     {
         // Closing the window would dispose the package halfway through a save or a batch. No legacy counterpart:
         // the legacy save blocks the UI thread, so the window cannot be closed during it.
-        if (RefuseWindowClose()) return false;
+        if (await RefuseWindowCloseAsync()) return false;
 
         // Each state machine editor with edits, of any package: its window does not ask when the main window closes.
         // A save of an editor can write into the open package, so this comes before the close of the package. An
         // operation can start during the questions: check again.
         if (!await ConfirmCloseAsmEditorsAsync(packageSession: null, asmEditorHold)) return false;
-        if (RefuseWindowClose()) return false;
+        if (await RefuseWindowCloseAsync()) return false;
         if (HasUnsavedChanges && !await ConfirmClosePackageCoreAsync(run, asmEditorHold: null)) return false;
 
         // The close of the package refuses for a change that its prompt or its save does not cover. An external
@@ -2714,7 +2718,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         // An operation can start during the awaits above (a picker that was open before them): check again before
         // the window closes and disposes the package.
-        if (RefuseWindowClose()) return false;
+        if (await RefuseWindowCloseAsync()) return false;
 
         // A change that was applied while the settings were saved is not in the file. The window stays open, and
         // the next close asks to save.
