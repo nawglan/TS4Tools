@@ -4258,7 +4258,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             return;
         }
 
-        var vm = new PropertyGridViewModel();
+        var vm = new PropertyGridViewModel { Notice = ShowPropertyGridNotice };
         try
         {
             // A bridged legacy wrapper is edited through its own s4pi object, like the s4pe grid; its ResourceChanged
@@ -4284,6 +4284,22 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                 vm.Dispose();
             throw;
         }
+    }
+
+    /// <summary>
+    /// Shows a notice of a property grid row as the status (<see cref="PropertyGridViewModel.Notice"/>): for example
+    /// an edit in the external hex editor that ended after its row was gone, with the file that keeps the data
+    /// (issue #280). The row can belong to a grid that is no longer on screen.
+    /// </summary>
+    /// <remarks>
+    /// No legacy counterpart: the s4pe grid is a modal form
+    /// (legacy_references/Sims4Tools/s4pe/s4pePropertyGrid/ReaderEditorPanel.cs lines 172-220), so its row cannot go
+    /// away while the hex editor runs.
+    /// </remarks>
+    private void ShowPropertyGridNotice(string text)
+    {
+        if (_disposed) return;
+        StatusMessage = text;
     }
 
     /// <summary>

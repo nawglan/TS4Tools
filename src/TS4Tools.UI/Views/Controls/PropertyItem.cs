@@ -82,7 +82,21 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
     /// tree for a type that the grid cannot save.
     /// </remarks>
     public PropertyItem(object target, PropertyInfo property)
-        : this(new PropertyAccessor(() => target, property, null), parent: null, elementIndex: -1, target, CreateTree(target))
+        : this(target, property, notice: null)
+    {
+    }
+
+    /// <summary>
+    /// Creates a top-level row as <see cref="PropertyItem(object, PropertyInfo)"/> does, with a receiver for the
+    /// notices of the tree.
+    /// </summary>
+    /// <param name="target">The object that has the property.</param>
+    /// <param name="property">The property that the row shows.</param>
+    /// <param name="notice">Receives a text for the user from this row or a descendant row (<see cref="Notify"/>),
+    /// also after the row is disposed. Null drops the notices.</param>
+    public PropertyItem(object target, PropertyInfo property, Action<string>? notice)
+        : this(new PropertyAccessor(() => target, property, null), parent: null, elementIndex: -1, target,
+            CreateTree(target, notice))
     {
     }
 
@@ -129,10 +143,10 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
         return type.GetCustomAttribute<ReadOnlyAttribute>(inherit: true)?.IsReadOnly == true;
     }
 
-    private static TreeState CreateTree(object target)
+    private static TreeState CreateTree(object target, Action<string>? notice)
     {
         ArgumentNullException.ThrowIfNull(target);
-        return new TreeState(IsReadOnlyType(target.GetType()));
+        return new TreeState(IsReadOnlyType(target.GetType()), notice);
     }
 
     /// <inheritdoc/>
@@ -309,6 +323,41 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
         else
             converted = new Memory<byte>(data);
         return TrySetRawValue(converted);
+    }
+
+    /// <summary>
+    /// Gives a text for the user to the receiver of the tree (the status line of the main window). A control of a row
+    /// has no status line of its own. The receiver stays after the row is disposed, because a command that waited (a
+    /// file picker, an external editor) reports its result then.
+    /// </summary>
+    /// <param name="text">The text. A path in it must be in the form that the application shows
+    /// (<see cref="ErrorText.Redact"/>).</param>
+    internal void Notify(string text) => _tree.Notice?.Invoke(text);
+
+    /// <summary>
+    /// Writes the data that a command of the binary editor got after a wait (the file picker of Import, the external
+    /// hex editor of Edit), as <see cref="TrySetBinaryData"/> does. When the data is not written, the user gets a
+    /// notice (<see cref="Notify"/>) with the reason and with the file that keeps the data (issue #280).
+    /// </summary>
+    /// <remarks>
+    /// Source: legacy_references/Sims4Tools/s4pe/s4pePropertyGrid/ReaderEditorPanel.cs lines 120-145 (Import) and
+    /// 172-220 (Edit). Legacy has no such notice: its grid is a modal form, so its row cannot go away during the wait.
+    /// Here the main window is not blocked, and the row is gone when the user selected another resource, hid the grid
+    /// or closed the package.
+    /// </remarks>
+    /// <param name="data">The data to write.</param>
+    /// <param name="command">The start of the notice, for example "Import" or "Hex edit".</param>
+    /// <param name="keptFile">The file that keeps the data when it is not written, or null.</param>
+    /// <returns>True if the data was written.</returns>
+    internal bool ApplyBinaryDataAfterWait(byte[] data, string command, string? keptFile)
+    {
+        if (TrySetBinaryData(data)) return true;
+        // Short, because the status bar cuts a long text and the file name comes last: the row is gone when another
+        // resource was selected, or the grid was closed or loaded again.
+        var reason = IsDisposed ? "its property grid row is gone" : "the property refused the data";
+        var kept = keptFile == null ? string.Empty : $" The edited data was kept: {ErrorText.Redact(keptFile)}";
+        Notify($"{command} of {Name} not applied: {reason}.{kept}");
+        return false;
     }
 
     /// <summary>
@@ -1350,8 +1399,11 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
     /// <see cref="Depth"/> counts the writes that run through the tree (<see cref="IsEditing"/>), and
     /// <see cref="IsReadOnly"/> says that no row of the tree writes (<see cref="IsTreeReadOnly"/>).
     /// </summary>
-    private sealed class TreeState(bool isReadOnly)
+    private sealed class TreeState(bool isReadOnly, Action<string>? notice)
     {
+        /// <summary>The receiver of the notices of the tree (<see cref="PropertyItem.Notify"/>), or null.</summary>
+        public Action<string>? Notice { get; } = notice;
+
         public int Depth;
 
         /// <summary>The depth of the refreshes that run through the tree (see <see cref="AddChild"/>).</summary>

@@ -131,23 +131,15 @@ public partial class BinaryPropertyEditorControl : UserControl
             await stream.CopyToAsync(ms);
             // The write goes to the row that the command started on, also when this control shows another row now: a
             // row that is not disposed still belongs to the grid of the shown wrapper. The row raises BinaryData, and
-            // the label follows it. This control has no status line, so a refused write goes to Debug only (#280).
-            if (!item.TrySetBinaryData(ms.ToArray()))
-                System.Diagnostics.Debug.WriteLine($"[TS4Tools] Import of {item.Name} was not applied: {NotAppliedReason(item)}");
+            // the label follows it. This control has no status line, so the row tells the user about a refused write
+            // (issue #280). The file that the user picked still holds the data, so the notice names no file.
+            item.ApplyBinaryDataAfterWait(ms.ToArray(), "Import", keptFile: null);
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"[TS4Tools] Import failed: {ErrorText.Of(ex)}");
+            item.Notify($"Import of {item.Name} failed: {ErrorText.Of(ex)}");
         }
     }
-
-    /// <summary>
-    /// The reason why <see cref="PropertyItem.TrySetBinaryData"/> wrote nothing: the row is gone
-    /// (<see cref="PropertyItem.IsDisposed"/>), or the property refused the data.
-    /// </summary>
-    private static string NotAppliedReason(PropertyItem item) => item.IsDisposed
-        ? "the property grid row is gone (the grid was closed or loaded again)"
-        : "the property refused the data";
 
     /// <summary>
     /// Export binary data to file.
@@ -183,7 +175,7 @@ public partial class BinaryPropertyEditorControl : UserControl
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"[TS4Tools] Export failed: {ErrorText.Of(ex)}");
+            item.Notify($"Export of {item.Name} failed: {ErrorText.Of(ex)}");
         }
     }
 
@@ -203,8 +195,9 @@ public partial class BinaryPropertyEditorControl : UserControl
 
         if (string.IsNullOrWhiteSpace(hexEditorCommand))
         {
-            // No hex editor configured - show message
-            System.Diagnostics.Debug.WriteLine("[TS4Tools] No hex editor configured. Set HexEditorCommand in settings.");
+            // The button is disabled with no hex editor (UpdateDisplay), so only a change of the settings since then
+            // leads here.
+            item.Notify("No hex editor configured. Set HexEditorCommand in Settings.");
             return;
         }
 
@@ -237,13 +230,11 @@ public partial class BinaryPropertyEditorControl : UserControl
             {
                 // Reimport modified data
                 var newData = await File.ReadAllBytesAsync(tempPath);
-                if (!item.TrySetBinaryData(newData))
+                if (!item.ApplyBinaryDataAfterWait(newData, "Hex edit", tempPath))
                 {
                     // The grid was closed or loaded again while the hex editor ran, or the property refused the data.
-                    // The temp file keeps the edit, so it is not deleted. This control has no status line, so the note
-                    // goes to Debug only (issue #280).
-                    System.Diagnostics.Debug.WriteLine(
-                        $"[TS4Tools] Hex edit of {item.Name} was not applied: {NotAppliedReason(item)}. The edited data is kept in {ErrorText.Redact(tempPath)}");
+                    // The temp file keeps the edit, so it is not deleted, and the notice of the row names it
+                    // (issue #280).
                     return;
                 }
             }
@@ -254,7 +245,7 @@ public partial class BinaryPropertyEditorControl : UserControl
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"[TS4Tools] Edit failed: {ErrorText.Of(ex)}");
+            item.Notify($"Hex edit of {item.Name} failed: {ErrorText.Of(ex)}");
         }
     }
 
@@ -294,7 +285,7 @@ public partial class BinaryPropertyEditorControl : UserControl
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"[TS4Tools] Hex view failed: {ErrorText.Of(ex)}");
+            item.Notify($"Hex view of {item.Name} failed: {ErrorText.Of(ex)}");
         }
     }
 }

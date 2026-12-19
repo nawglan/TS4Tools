@@ -712,6 +712,84 @@ public sealed class PropertyGridOutsideChangeTests : IAsyncDisposable
         holder.Payload.Should().Equal(1, 2);
     }
 
+    /// <summary>
+    /// The binary editor of a row waits for the file picker or for the external hex editor. When the row is gone at
+    /// the end of the wait, the data is not written, and the user gets a notice that names the file with the data
+    /// (issue #280). Before, only a debug build wrote a line.
+    /// </summary>
+    [Fact]
+    public void ApplyBinaryDataAfterWait_RowGone_GivesNoticeWithTheKeptFile()
+    {
+        var holder = new StrictBytesHolder();
+        var notices = new List<string>();
+        var row = new PropertyItem(holder, typeof(StrictBytesHolder).GetProperty(nameof(StrictBytesHolder.Payload))!,
+            notices.Add);
+        var kept = Path.Combine(Path.GetTempPath(), "ts4tools_Payload_kept.bin");
+
+        row.ApplyBinaryDataAfterWait([1, 2], "Hex edit", kept).Should().BeTrue();
+        notices.Should().BeEmpty("a write that is applied needs no notice");
+        holder.Payload.Should().Equal(1, 2);
+
+        row.ApplyBinaryDataAfterWait([1, 2, 3], "Import", keptFile: null).Should().BeFalse("the setter refuses the length");
+        notices.Should().ContainSingle().Which.Should().Be("Import of Payload not applied: the property refused the data.");
+
+        row.Dispose();
+        row.ApplyBinaryDataAfterWait([3, 4], "Hex edit", kept).Should().BeFalse("a disposed row writes nothing");
+        holder.Payload.Should().Equal(1, 2);
+        notices.Should().HaveCount(2);
+        notices[1].Should().StartWith("Hex edit of Payload not applied: its property grid row is gone")
+            .And.EndWith($"The edited data was kept: {ErrorText.Redact(kept)}");
+    }
+
+    /// <summary>A row with no receiver drops the notice and still reports the result.</summary>
+    [Fact]
+    public void ApplyBinaryDataAfterWait_NoReceiver_ReturnsFalse()
+    {
+        var holder = new StrictBytesHolder();
+        var row = new PropertyItem(holder, typeof(StrictBytesHolder).GetProperty(nameof(StrictBytesHolder.Payload))!);
+        row.Dispose();
+
+        row.ApplyBinaryDataAfterWait([3, 4], "Hex edit", keptFile: null).Should().BeFalse();
+    }
+
+    /// <summary>The rows of a grid, also the descendant rows, give their notices to the receiver of the grid, also after the grid is disposed.</summary>
+    [Fact]
+    public void Grid_GivesItsNoticeReceiverToEachRow_AlsoAfterDispose()
+    {
+        var notices = new List<string>();
+        var grid = new PropertyGridViewModel { Notice = notices.Add };
+        grid.LoadResource(new NestedBytesHolder());
+        var top = grid.Properties.Single(p => p.Name == nameof(NestedBytesHolder.Inner));
+        top.IsExpanded = true;
+        var child = top.Children!.Single(p => p.Name == nameof(StrictBytesHolder.Payload));
+
+        grid.Dispose();
+        child.ApplyBinaryDataAfterWait([3, 4], "Hex edit", keptFile: null).Should().BeFalse();
+
+        notices.Should().ContainSingle().Which.Should().StartWith("Hex edit of Payload not applied: its property grid row is gone");
+    }
+
+    /// <summary>
+    /// The steps of issue #280 in the main window: Edit starts on a row, the user selects another resource, and the
+    /// hex editor ends. The status line says that the edit was not applied and names the file.
+    /// </summary>
+    [Fact]
+    public async Task MainWindow_EditEndsAfterAnotherResourceIsSelected_StatusNamesTheKeptFile()
+    {
+        var vm = await OpenAsync();
+        await SelectAsync(vm, StblKey);
+        if (!vm.ShowPropertyGrid) vm.TogglePropertyGridCommand.Execute(null);
+        var row = vm.CurrentPropertyGrid!.Properties[0];
+        var kept = Path.Combine(Path.GetTempPath(), "ts4tools_kept.bin");
+
+        await SelectAsync(vm, TextKey);
+        row.IsDisposed.Should().BeTrue("the grid of the first resource is gone");
+        row.ApplyBinaryDataAfterWait([1], "Hex edit", kept).Should().BeFalse();
+
+        vm.StatusMessage.Should().StartWith($"Hex edit of {row.Name} not applied: its property grid row is gone")
+            .And.EndWith($"The edited data was kept: {ErrorText.Redact(kept)}");
+    }
+
     [Fact]
     public void BinaryLength_ReadsTheLength_WithNoCopy_ForEachBinaryType()
     {
@@ -766,6 +844,11 @@ public sealed class PropertyGridOutsideChangeTests : IAsyncDisposable
         calls = 0;
         second.Value = "0x00000002";
         calls.Should().Be(0, "a detach ends the subscription");
+    }
+
+    private sealed class NestedBytesHolder
+    {
+        public StrictBytesHolder Inner { get; } = new();
     }
 
     private sealed class StrictBytesHolder
