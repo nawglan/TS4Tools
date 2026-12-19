@@ -85,18 +85,20 @@ public class GameFormatTypeRegistrationTests
         const uint type = TextResourceFactory.BatchFixRecordsJsonType;
         type.Should().Be(0x6BF15BBE);
         Registry.GetWrapperType(type).Should().Be<TextResourceFactory>();
-        string text = string.Join(lineEnd,
-            "{",
-            "  \"Records\": [",
-            "    {",
-            "      \"BatchFixName\": \"UpdateTexturesForDX11\",",
-            "      \"BatchFixVersion\": 1,",
-            "      \"Timestamp\": \"7/23/2025 1:25:21 AM\",",
-            "      \"BatchFixData\": \"null\"",
-            "    }",
-            "  ],",
-            "  \"Version\": 2",
-            "}");
+        string text = """
+            {
+              "Records": [
+                {
+                  "BatchFixName": "UpdateTexturesForDX11",
+                  "BatchFixVersion": 1,
+                  "Timestamp": "7/23/2025 1:25:21 AM",
+                  "BatchFixData": "null"
+                }
+              ],
+              "Version": 2
+            }
+            """.ReplaceLineEndings(lineEnd);
+        text.Should().Contain(lineEnd);
         var bytes = Encoding.UTF8.GetBytes(text);
 
         var resource = Registry.CreateResource(new ResourceKey(type, 0, 1), bytes, alwaysDefault: false);
@@ -107,8 +109,10 @@ public class GameFormatTypeRegistrationTests
         resource.Data.ToArray().Should().Equal(bytes);
 
         // An edit writes the new text, also with no BOM.
-        json.Text = text.Replace("\"Version\": 2", "\"Version\": 3", StringComparison.Ordinal);
-        Encoding.UTF8.GetString(resource.Data.Span).Should().Be(json.Text);
+        string edited = text.Replace("\"Version\": 2", "\"Version\": 3", StringComparison.Ordinal);
+        edited.Should().NotBe(text);
+        json.Text = edited;
+        resource.Data.ToArray().Should().Equal(Encoding.UTF8.GetBytes(edited));
 
         ResourceNameReader.SourceOf(type).Should().Be(ResourceNameSource.None);
         ResourceNameReader.ReadName(type, bytes).Should().BeNull();

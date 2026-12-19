@@ -207,6 +207,35 @@ public class UnpackPackTests
     }
 
     [Fact]
+    public async Task UnpackListPackScan_JsonType_UseJsonTagAndExtension_AndKeepTheBytes()
+    {
+        // 0x6BF15BBE holds JSON text in mods (GitHub issue 185). TextResource wraps it, and the TS4Tools additions
+        // give it JSON and .json: unpack writes a .json file, list shows JSON, pack gives the same package back,
+        // and scan counts the resource as ok (exit 0), not as unwrapped.
+        using var scratch = new Scratch();
+        var key = new ResourceKey(0x6BF15BBE, 0, 0x1234);
+        string package = await TestPackages.CreateAsync(scratch.PathOf("json.package"),
+            [new(key, Encoding.UTF8.GetBytes("{\r\n  \"Records\": [],\r\n  \"Version\": 2\r\n}"))]);
+        string dir = scratch.PathOf("unpacked");
+
+        var unpack = await CliRunner.RunAsync("unpack", package, dir);
+        unpack.ExitCode.Should().Be(0, unpack.Err);
+        File.Exists(Path.Combine(dir, "resources", "6BF15BBE_00000000_0000000000001234.json")).Should().BeTrue();
+
+        var list = await CliRunner.RunAsync("list", package);
+        list.ExitCode.Should().Be(0, list.Err);
+        list.Out.Should().Contain("6BF15BBE 00000000 0000000000001234 JSON");
+
+        string rebuilt = scratch.PathOf("rebuilt.package");
+        (await CliRunner.RunAsync("pack", dir, rebuilt)).ExitCode.Should().Be(0);
+        var compare = await CliRunner.RunAsync("compare", package, rebuilt);
+        compare.ExitCode.Should().Be(0, compare.Out + compare.Err);
+
+        var scan = await CliRunner.RunAsync("scan", package, "--roundtrip", "--quiet");
+        scan.ExitCode.Should().Be(0, scan.Out + scan.Err);
+    }
+
+    [Fact]
     public async Task Pack_NoCompressNew_StoresAddedFilesUncompressed()
     {
         using var scratch = new Scratch();

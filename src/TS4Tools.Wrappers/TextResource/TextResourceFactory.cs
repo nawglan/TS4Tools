@@ -30,7 +30,10 @@ namespace TS4Tools.Wrappers;
 /// the 36 resources of the maintainer's mod set is UTF-8 without a BOM, with CRLF or LF line ends, and holds one
 /// object with a "Records" list and a "Version" (GitHub issue 185). The record names match the batch fixes of Sims
 /// 4 Studio, so that tool probably writes the resource as a record of the fixes that it applied to the package.
-/// That is an inference from the content. The claim gives the application the text in place of raw bytes, and
+/// That is an inference from the content. Issue 185 offered two choices: leave the type with no wrapper, as a
+/// format that only a tool writes (the rule of issue 149), or claim it as text. The maintainer chose the claim:
+/// the data is plain text that a wrapper of this project already reads and writes with no change, so the claim
+/// needs no new format code. The claim gives the application the text in place of raw bytes, and
 /// TextResource returns the stored bytes until a caller sets the text, so a save writes the same bytes. Its tag
 /// JSON and extension .json come from TS4ToolsExtensions.txt. The type is not a tuning type: it has no place in
 /// the tuning lists, and <see cref="ResourceNameReader"/> reads no name from it.</para>

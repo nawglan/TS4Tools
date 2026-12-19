@@ -3,6 +3,28 @@
 This file lists the changes that can break code or scripts that use TS4Tools. The GitHub Releases page lists every
 pull request of a release.
 
+## Unreleased
+
+### Changes in behavior
+
+Type `0x6BF15BBE`, JSON text in mods (#185):
+
+- `TextResource` wraps the type. 0.6.1 had no wrapper for it, so code that gets the resource from the registry
+  received a `DefaultResource`. A cast to `DefaultResource` now fails. The bytes do not change: `TextResource` returns
+  the stored bytes until a caller sets the text.
+- `ExtList` (`TS4Tools.Core`) gives the tag `JSON` and the extension `.json`. 0.6.1 gave `UNKN` and `.bnry`.
+  `ExtList.IsKnown` is true for the type, and `ExtList.KnownTypes` lists it. `SpecificResource.LongName` starts with
+  `JSON-`. 0.6.1 gave `UNKN-`.
+- `ts4tools unpack` writes `.json` files for the type, and `ts4tools list` shows `JSON`. `ts4tools pack` still packs
+  a directory that an older build unpacked with `.bnry` names, because it takes the file names from `manifest.json`.
+- `ts4tools scan` counts a resource of the type as `ok`. 0.6.1 counted it as `unwrapped`, so a scan of a package
+  whose only problem was this type exited 1 and now exits 0.
+- The application shows the text of the resource in the text editor. It shows `JSON` and `.json` in each place that
+  shows the tag or the extension of a type, and the export file name ends in `%%+JSON.json`. The type name in the resource list is `JSON (0x6BF15BBE)`, and
+  the extension filter of the Replace Resource file dialog is `*.json`. 0.6.1 showed raw bytes,
+  `Unknown (0x6BF15BBE)`, `%%+UNKN.bnry` and `*.bnry`.
+- The s4pi layer (`s4pi.Extensions.ExtList`) reads the legacy list only and does not change.
+
 ## 0.6.1
 
 ### Changes in behavior
