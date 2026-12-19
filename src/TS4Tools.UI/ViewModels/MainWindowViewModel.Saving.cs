@@ -194,7 +194,7 @@ public partial class MainWindowViewModel
     private async Task EndSaveAsync(SaveSession session, PackageSaveDamagedException? damaged)
     {
         EndSave(session);
-        await ShowSaveDamagedAsync(damaged, isOpenPackage: true);
+        await ShowSaveDamagedAsync(damaged);
     }
 
     /// <summary>
@@ -202,11 +202,17 @@ public partial class MainWindowViewModel
     /// of the dialog itself does not leave this method: the callers run it at the end of a save, where an exception
     /// would replace the result of the save, and the status line already names the recovery file.
     /// </summary>
+    /// <remarks>
+    /// The text is for the open package when the note of the open package (<see cref="_saveDamage"/>) names the same
+    /// recovery file. The failure, not the caller, decides that: a save can end after its package was replaced, and
+    /// Export to Package can fail on a read of the open package as well as on the save of its target.
+    /// </remarks>
     /// <param name="damaged">The failure; null shows nothing.</param>
-    /// <param name="isOpenPackage">As in <see cref="SaveDamagedMessage"/>.</param>
-    private async Task ShowSaveDamagedAsync(PackageSaveDamagedException? damaged, bool isOpenPackage)
+    private async Task ShowSaveDamagedAsync(PackageSaveDamagedException? damaged)
     {
         if (damaged == null) return;
+        var isOpenPackage = _saveDamage is { } note
+            && string.Equals(note.RecoveryPath, damaged.RecoveryPath, StringComparison.Ordinal);
         try
         {
             await ResourceOpsDialogs.ShowMessageAsync(SaveDamagedMessage(damaged, isOpenPackage), SaveDamagedDialogTitle);
@@ -226,7 +232,11 @@ public partial class MainWindowViewModel
     {
         var package = ErrorText.Redact(damaged.PackagePath);
         var what = damaged.InnerException == null ? "An earlier save" : "A save";
-        var close = isOpenPackage ? "Close the package and do not save it again. Then copy" : "Copy";
+        // A close asks about unsaved changes, and Yes would start the save that fails again.
+        var close = isOpenPackage
+            ? "Close the package and do not save it again: if a question about unsaved changes comes, answer No. "
+                + "The file above has the changes. Then copy"
+            : "Copy";
         // The recovery file is beside the package file. When that folder allows no new files, the save falls back to
         // the folder of the system for temporary files (DbpfPackage.SaveAsync), which the system can clear.
         var temporary = string.Equals(Path.GetDirectoryName(damaged.RecoveryPath),

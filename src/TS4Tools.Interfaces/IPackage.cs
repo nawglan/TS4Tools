@@ -105,6 +105,10 @@ public interface IPackage : IAsyncDisposable, IDisposable
     /// <summary>
     /// Gets the resource data for the specified index entry.
     /// </summary>
+    /// <exception cref="PackageSaveDamagedException">
+    /// The read needs the package file, and an earlier save failed while it wrote over that file. Each read method of
+    /// the package throws it then.
+    /// </exception>
     ValueTask<ReadOnlyMemory<byte>> GetResourceDataAsync(
         IResourceIndexEntry entry,
         CancellationToken cancellationToken = default);

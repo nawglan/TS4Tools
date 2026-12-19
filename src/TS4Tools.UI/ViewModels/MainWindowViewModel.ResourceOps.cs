@@ -3744,7 +3744,8 @@ public partial class MainWindowViewModel
                     stopped = false;
                     // The save of an existing target writes over its file. If that write fails, the status above is
                     // the only text that names the file with the exported data, and the target is closed here, so no
-                    // second save can show it again (issue #157).
+                    // second save can show it again (issue #157). A read of the open package throws the same type
+                    // after a failed save of that package. The dialog has a text for each case.
                     damaged = ex as PackageSaveDamagedException;
                 }
             }
@@ -3752,9 +3753,9 @@ public partial class MainWindowViewModel
         finally
         {
             busy.Dispose();
+            // In the finally: the close of the target must not skip the dialog if it fails too.
+            await ShowSaveDamagedAsync(damaged);
         }
-
-        await ShowSaveDamagedAsync(damaged, isOpenPackage: false);
 
         if (stopped)
         {

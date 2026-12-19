@@ -278,6 +278,29 @@ public sealed class BusyExportTests : IDisposable
         await vm.DisposeAsync();
     }
 
+    /// <summary>
+    /// After a failed save of the open package, an export fails on the read of that package with the same exception
+    /// type. The dialog then speaks about the open package, which the user must close, and not about the target.
+    /// </summary>
+    [Fact]
+    public async Task ExportToPackage_FromAPackageWithADamagedFile_ShowsTheDialogForTheOpenPackage()
+    {
+        var path = await CreatePackageFileAsync(3);
+        var vm = await OpenSelectedAsync(path);
+        OverwriteFailure.Arm(vm.CurrentPackageForTesting!);
+        await vm.SaveCommand.ExecuteAsync(null);
+        _ops.Messages.Should().ContainSingle();
+        _ops.ExportPackages.Enqueue(Path.Combine(_tempDir, "target.package"));
+
+        await vm.ExportToPackageCommand.ExecuteAsync(null);
+
+        _ops.Messages.Should().HaveCount(2);
+        _ops.Messages[1].Should().StartWith("An earlier save failed while it wrote over ").And.Contain("Close the package");
+        vm.StatusMessage.Should().StartWith("Export error: ");
+        vm.IsBusy.Should().BeFalse();
+        await vm.DisposeAsync();
+    }
+
     [Fact]
     public async Task ExportToPackage_StopBetweenTwoResources_WritesTheTargetWithTheResourcesBefore()
     {
