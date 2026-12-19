@@ -72,6 +72,9 @@ public partial class MainWindow : Window, IAsyncDisposable
         // The prompts and the settings save are asynchronous, so always cancel this close and
         // re-issue it once they have finished.
         e.Cancel = true;
+
+        // The field is null after the window closed, and the awaits below can end after that.
+        var viewModel = _viewModel;
         if (_closePromptActive)
         {
             // The earlier close request is still at work. When it waits for an operation that does not end (the
@@ -79,13 +82,14 @@ public partial class MainWindow : Window, IAsyncDisposable
             // The view model opens one question at a time.
             try
             {
-                await _viewModel.RefuseCloseRequestDuringCloseAsync();
+                await viewModel.RefuseCloseRequestDuringCloseAsync();
             }
             catch (Exception ex)
             {
-                // An exception here would end the application (async void) in the middle of the write that the
-                // user waits for. The request is dropped instead, and the next one tries again.
-                _viewModel.StatusMessage = $"Close request failed: {ErrorText.Of(ex)}";
+                // A safety net. The view model catches a failure of the exit question itself. An exception that
+                // leaves this handler (async void) would end the application in the middle of the write that the
+                // user waits for, so the request is dropped instead, and the next one tries again.
+                viewModel.StatusMessage = $"Close request failed: {ErrorText.Of(ex)}";
             }
             return;
         }
@@ -93,7 +97,7 @@ public partial class MainWindow : Window, IAsyncDisposable
         _closePromptActive = true;
         try
         {
-            if (await _viewModel.PrepareWindowCloseAsync(StoreShellSettings))
+            if (await viewModel.PrepareWindowCloseAsync(StoreShellSettings))
             {
                 _closeConfirmed = true;
                 Close();

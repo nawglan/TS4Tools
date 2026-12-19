@@ -2199,6 +2199,80 @@ public sealed class BusyStateTests : IDisposable
         }
     });
 
+    /// <summary>
+    /// The close of the window itself opens the exit question, and a further close request comes while it is open:
+    /// it opens no second question (the defect of review round 4). The window stays open after "Keep waiting".
+    /// </summary>
+    [Fact]
+    public Task Window_CloseRequestWhileTheExitQuestionOfTheCloseIsOpen_OpensNoSecondQuestion() => HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(async () =>
+    {
+        var ops = new FakeResourceOpsDialogService();
+        var clock = new ManualClock();
+        var exits = 0;
+        var vm = new MainWindowViewModel(new MockFileSystemService(), new FakeDialogService(), _ => null)
+        {
+            ShellSettings = new AppSettings { AutoCheckForUpdates = false },
+            SaveSettingsAsync = MainWindowViewModel.NoSettingsSave,
+            ResourceOpsDialogs = ops,
+            ExitProcess = () => exits++,
+            Clock = clock,
+        };
+        var window = new MainWindow(vm);
+        window.Show();
+        var busy = vm.TryBeginBusy("Exporting", "resources")!;
+        busy.CanStop = false;
+        try
+        {
+            window.Close();
+            vm.StatusMessage.Should().Be($"Exporting. Close the window after it ends. {NoStopHint}");
+
+            clock.PassQuietTime();
+            ops.ChoiceAnswers.Enqueue(MainWindowViewModel.KeepWaitingAnswer);
+            ops.WhileChoiceIsShown = () =>
+            {
+                window.Close();
+                return Task.CompletedTask;
+            };
+            window.Close();
+
+            ops.Choices.Should().ContainSingle();
+            exits.Should().Be(0);
+            window.IsVisible.Should().BeTrue();
+            vm.StatusMessage.Should().Be($"Exporting. Close the window after it ends. {AskAgainHint}");
+        }
+        finally
+        {
+            busy.Dispose();
+            window.Close();
+            await vm.DisposeAsync();
+        }
+    });
+
+    /// <summary>A question to exit that cannot be shown counts as "Keep waiting": no exception, no exit.</summary>
+    [Fact]
+    public async Task CloseWindow_TheExitQuestionFails_KeepsTheWindowOpenAndSaysWhy()
+    {
+        var (vm, exits) = await OpenWithExitCounterAsync(await CreatePackageFileAsync(1));
+        var busy = vm.TryBeginBusy("Exporting", "resources")!;
+        busy.CanStop = false;
+        (await vm.PrepareWindowCloseAsync()).Should().BeFalse();
+        _clock.PassQuietTime();
+        _ops.ChoiceFailure = new InvalidOperationException("no owner window");
+
+        (await vm.PrepareWindowCloseAsync()).Should().BeFalse();
+
+        exits().Should().Be(0);
+        vm.StatusMessage.Should().Be(
+            $"Exporting. Close the window after it ends. {AskAgainHint} (The question to exit failed: no owner window)");
+
+        // The next request asks again.
+        _ops.ChoiceAnswers.Enqueue(MainWindowViewModel.ExitAnywayAnswer);
+        (await vm.PrepareWindowCloseAsync()).Should().BeFalse();
+        exits().Should().Be(1);
+        busy.Dispose();
+        await vm.DisposeAsync();
+    }
+
     [Fact]
     public Task Window_WhileABatchIsBusy_ShowsProgressAndStop_AndDisablesTheContent() => HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(() =>
     {

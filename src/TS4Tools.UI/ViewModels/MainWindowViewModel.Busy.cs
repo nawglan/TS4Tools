@@ -508,6 +508,15 @@ public partial class MainWindowViewModel
                 ExitWhileBusyQuestion(what, quiet), ExitWhileBusyTitle, ExitWhileBusyOptions,
                 defaultIndex: KeepWaitingAnswer, cancelIndex: KeepWaitingAnswer);
         }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // The question could not be shown. On each path the exception would leave the close handler of the
+            // window (async void) and end the application in the middle of the write that the user waits for. So
+            // it counts as "Keep waiting", and the next close request asks again.
+            Debug.WriteLine($"Exit question failed: {ErrorText.Full(ex)}");
+            StatusMessage = $"{CloseRefusedMessage(busy, TimeSpan.Zero)} (The question to exit failed: {ErrorText.Of(ex)})";
+            return true;
+        }
         finally
         {
             _exitQuestionOpen = false;
@@ -518,12 +527,17 @@ public partial class MainWindowViewModel
         if (!ReferenceEquals(_busy, busy))
         {
             // The operation ended, or it gave up the busy state for a question of its own (Suspend). Nothing blocks
-            // the close for it now. For "Exit anyway" the result is false. The close of the window then goes on
-            // with the normal close, which looks at the busy state again (another operation can hold it now) and
-            // asks about unsaved changes. RefuseCloseRequestDuringCloseAsync does nothing with it: see there.
+            // the close for it now. For "Exit anyway" with no holder of the busy state the result is false. The
+            // close of the window then goes on with the normal close, which asks about unsaved changes.
+            // RefuseCloseRequestDuringCloseAsync does nothing with it: see there.
+            if (_busy is { } other)
+            {
+                // Another operation holds the busy state now. The status names it, for each answer.
+                RefuseCloseFirstTime(other);
+                return true;
+            }
             if (answer == ExitAnywayAnswer) return false;
-            if (_busy is { } other) RefuseCloseFirstTime(other);
-            else StatusMessage = $"{what} no longer blocks the close. The window stays open.";
+            StatusMessage = $"{what} no longer blocks the close. The window stays open.";
             return true;
         }
         if (!recordStands || !CannotStop(busy) || MarkOf(busy) != mark)
@@ -563,8 +577,9 @@ public partial class MainWindowViewModel
     /// close itself: there is one question at a time.
     /// <para>
     /// The result of the check is not used. It is false when the user answered "Exit anyway" after the operation
-    /// ended. The close that was at work then went on by itself: it closes the window, or it stopped and its status
-    /// text says why (a save that failed, for example). This method sets no text then, so that text stays.
+    /// ended and no other one holds the busy state. The close that was at work then went on by itself: it closes
+    /// the window, or it stopped and its status text says why (a save that failed, for example). This method sets
+    /// no text then, so that text stays.
     /// </para>
     /// </remarks>
     internal async Task RefuseCloseRequestDuringCloseAsync()

@@ -187,11 +187,22 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
     /// </summary>
     public Func<Task>? WhileChoiceIsShown { get; set; }
 
+    /// <summary>
+    /// The exception that the next choice prompt throws in place of an answer: a dialog that cannot be shown. It is
+    /// the behavior under test, so it is no failure of the test. It applies to one prompt only.
+    /// </summary>
+    public Exception? ChoiceFailure { get; set; }
+
     public async Task<int> AskChoiceAsync(string message, string title, IReadOnlyList<string> options, int defaultIndex, int cancelIndex)
     {
         Calls.Add(nameof(AskChoiceAsync));
         Choices.Add((message, title, options));
         Messages.Add(message);
+        if (ChoiceFailure is { } failure)
+        {
+            ChoiceFailure = null;
+            throw failure;
+        }
         var answer = ChoiceAnswers.Count > 0 ? ChoiceAnswers.Dequeue() : ChoiceAnswer;
         var action = WhileChoiceIsShown;
         WhileChoiceIsShown = null;
