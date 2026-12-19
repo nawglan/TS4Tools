@@ -41,20 +41,22 @@ namespace TS4Tools.UI.ViewModels;
 /// the reader fills such an entry with zeros up to its size. And one read may read at most
 /// <see cref="NameBudgetPerFileByte"/> times the length of the open package file plus
 /// <see cref="NameBudgetFixedBytes"/> bytes (the larger of the stored and the decompressed size of each entry). The
-/// length is the one of the file that the package has open (DbpfPackage.OpenFileLength), taken again for each chunk,
+/// length is the one of the file that the package has open (DbpfPackage.OpenFileStamp), taken again for each chunk,
 /// so a save to the file gives the read the budget of the new length, less what it read so far. A row that goes back
 /// into the queue gives its bytes back. Data that is held in memory (added or replaced, not saved) is not read from
 /// the file and is not counted; an entry whose only change is its key is read from the file and is counted.</item>
-/// <item>When the budget is used up, the remaining rows get no name, the read ends, and the status line and the debug
-/// output say so once. A package of tuning only compresses well: of the game install and a folder of 707 mod packages,
+/// <item>A row that does not fit in what is left of the budget gets no name, and the status line and the debug output
+/// say so once for each read. Each row is held against the budget as it is now (the length of the file now, less what
+/// the read took), so a row that goes back into the queue after a save is read again. A package of tuning only compresses well: of the game install and a folder of 707 mod packages,
 /// the largest need is 32.5 times the file length (a mod of 4.6 KB) and of the packages over 1 MiB 8.5 times (they
 /// also hold images and meshes). So every real package keeps all its names; its read uses at most 12 percent of the
 /// limit. A row of a package past a limit has an empty Name cell. Peak memory does not depend on the budget (a chunk
 /// holds at most <see cref="NameChunkBytes"/> plus one entry); the cost of a larger budget is background time. The
 /// worst parse found takes about 56 ms for each MiB (a tuning root tag of 1 MiB of distinct attributes), so a crafted
 /// file of 64 MB keeps one thread of the pool busy for about 4 minutes, while the window stays responsive and a close
-/// waits for one resource. The rows that get no name are marked in slices of <see cref="NameReadSlice"/>, as the data
-/// is read.</item>
+/// waits for one resource. The walk over the queue stops at the end of each <see cref="NameReadSlice"/>, also with
+/// rows that a limit refuses, so the rows that get no name are marked in slices and the window handles input
+/// between them.</item>
 /// <item>The read lets the window handle input every <see cref="NameReadSlice"/>. The continuations of an await run
 /// at the priority of the synchronization context of Avalonia (Default), which is above Input, so the read yields at
 /// Background priority, as the batches do (YieldIfDueAsync in MainWindowViewModel.Busy.cs).</item>
@@ -134,11 +136,17 @@ public partial class MainWindowViewModel
         /// <summary>The bytes that the read took from the package file so far (see the remarks of the class).</summary>
         public long BudgetUsed { get; set; }
 
-        /// <summary>Whether the budget ran out: every row that is taken after that gets no name.</summary>
-        public bool BudgetUsedUp { get; set; }
+        /// <summary>Whether the status line said that the budget ran out (once for each read).</summary>
+        public bool BudgetMessageSaid { get; set; }
 
-        /// <summary>Rows that got no name because of an impossible size or the budget.</summary>
-        public int Skipped { get; set; }
+        /// <summary>Rows that were not read because their stored or decompressed size is over <see cref="MaxNameReadSize"/>.</summary>
+        public int TooLarge { get; set; }
+
+        /// <summary>Rows that were not read because they claim an impossible expansion.</summary>
+        public int ImpossibleExpansion { get; set; }
+
+        /// <summary>Rows that were not read because they did not fit in the budget.</summary>
+        public int PastBudget { get; set; }
 
         /// <summary>The cancellation of the read. The loop disposes it when it ends (<see cref="Ended"/>).</summary>
         public CancellationTokenSource Cts { get; } = new();
@@ -184,7 +192,11 @@ public partial class MainWindowViewModel
         /// <summary>The name that the data of the row gave, or null.</summary>
         public string? Own { get; set; }
 
-        /// <summary>Whether the data of the row was read (a clip whose instance has a name is not read).</summary>
+        /// <summary>
+        /// Whether no read of the data of the row is pending or wanted: the data was read, or the row has no type with a
+        /// name, or a limit (size, expansion, budget) refused it. A clip whose instance has a name from another row
+        /// stays false, so that it is queued again if the instance loses that name.
+        /// </summary>
         public bool Read { get; set; }
 
         /// <summary>The read in whose queue the row is, or null.</summary>
@@ -553,7 +565,7 @@ public partial class MainWindowViewModel
     /// data in memory, which is not counted.
     /// </summary>
     private long NameReadBudget(DbpfPackage package) =>
-        NameBudgetPerFileByte * (package.OpenFileLength ?? 0) + (NameBudgetFixedBytesForTesting ?? NameBudgetFixedBytes);
+        NameBudgetPerFileByte * (package.OpenFileStamp()?.Length ?? 0) + (NameBudgetFixedBytesForTesting ?? NameBudgetFixedBytes);
 
     /// <summary>Queues a row in the live read, and starts a read if none is live.</summary>
     private void Enqueue(RowName info)
@@ -692,7 +704,7 @@ public partial class MainWindowViewModel
             read.First.Clear();
             read.Clips.Clear();
             _stoppedNameReads.Remove(read);
-            Debug.WriteLine($"[ResourceNames] {read.Reads} read, {read.Named} named, {read.Failures} failed, {read.Skipped} not read for their size, {watch.ElapsedMilliseconds} ms");
+            Debug.WriteLine($"[ResourceNames] {read.Reads} read, {read.Named} named, {read.Failures} failed, {read.TooLarge} not read over the size limit, {read.ImpossibleExpansion} not read for an impossible expansion, {read.PastBudget} not read past the budget, {watch.ElapsedMilliseconds} ms");
         }
     }
 
@@ -762,8 +774,12 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>
-    /// Takes the next chunk from the queues of the read; empty when they are empty. A clip whose instance has a name
-    /// from another row is not read. The clips start in a chunk of their own, after the names of their headers are in.
+    /// Walks the queues of the read for at most one <see cref="NameReadSlice"/> and gives the rows to read. On the way
+    /// it marks the rows that a limit refuses (they get no name), charges the budget for the rows that it gives, and
+    /// sets the status line when a row does not fit in the budget. The result is empty when the queues are empty, or
+    /// when the slice ended before a row to read came (the caller lets the window handle input and calls again). A clip
+    /// whose instance has a name from another row is not read. The clips start in a chunk of their own, after the
+    /// names of their headers are in.
     /// </summary>
     private List<NameJob> TakeNameChunk(NameRead read)
     {
@@ -775,10 +791,11 @@ public partial class MainWindowViewModel
         var walked = 0;
         while (chunk.Count < NameChunkCount && bytes < NameChunkBytes)
         {
-            // Rows that get no name cost no read, so many of them can come in a row (a package past its budget): with
-            // no resource to read yet, the walk stops at the end of a slice, and the loop lets the window handle
-            // input before it goes on. At least one row is walked in each call.
-            if (chunk.Count == 0 && walked > 0 && slice.Elapsed > NameReadSlice) break;
+            // Rows that get no name cost no read and do not fill the chunk, so many of them can come in a row (a
+            // package past its budget): the walk stops at the end of a slice whatever the chunk holds. The caller
+            // reads a chunk that is not empty, or lets the window handle input, and calls again. At least one row is
+            // walked in each call.
+            if (walked > 0 && slice.Elapsed > NameReadSlice) break;
             walked++;
 
             ResourceItemViewModel row;
@@ -815,6 +832,7 @@ public partial class MainWindowViewModel
             {
                 SetOwn(info, null);
                 info.Read = true;
+                if (row.Entry is not null) read.TooLarge++;
                 continue;
             }
 
@@ -824,13 +842,13 @@ public partial class MainWindowViewModel
             long charged = 0;
             if (!read.Package.HasDataInMemory(entry))
             {
-                if (read.BudgetUsedUp
-                    || (entry.IsCompressed && entry.MemorySize > MaxExpansion * entry.FileSize + ExpansionSlack)
-                    || !TakeFromBudget(read, cost, budget))
+                bool impossible = entry.IsCompressed && entry.MemorySize > MaxExpansion * entry.FileSize + ExpansionSlack;
+                if (impossible || !TakeFromBudget(read, cost, budget))
                 {
                     SetOwn(info, null);
                     info.Read = true;
-                    read.Skipped++;
+                    if (impossible) read.ImpossibleExpansion++;
+                    else read.PastBudget++;
                     continue;
                 }
                 charged = cost;
@@ -843,8 +861,10 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>
-    /// Takes <paramref name="cost"/> bytes from the budget of the read (<paramref name="budget"/> bytes in all). When
-    /// they are not there, the budget is used up for the rest of the read, and the status line says so once.
+    /// Takes <paramref name="cost"/> bytes from the budget of the read (<paramref name="budget"/> bytes in all, for the
+    /// length of the file now). When they are not there, the row is not read, and the status line says so once for
+    /// each read. The bytes can come back (a row that goes back into the queue, a save that makes the file longer), so
+    /// each row is held against the budget as it is when the row is taken.
     /// </summary>
     private bool TakeFromBudget(NameRead read, long cost, long budget)
     {
@@ -853,9 +873,12 @@ public partial class MainWindowViewModel
             read.BudgetUsed += cost;
             return true;
         }
-        read.BudgetUsedUp = true;
-        Debug.WriteLine($"[ResourceNames] {NameBudgetMessage} ({read.BudgetUsed} of {budget} bytes read)");
-        StatusMessage = NameBudgetMessage;
+        if (!read.BudgetMessageSaid)
+        {
+            read.BudgetMessageSaid = true;
+            Debug.WriteLine($"[ResourceNames] {NameBudgetMessage} ({read.BudgetUsed} of {budget} bytes read)");
+            StatusMessage = NameBudgetMessage;
+        }
         return false;
     }
 

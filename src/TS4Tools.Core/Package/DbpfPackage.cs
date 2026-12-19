@@ -775,24 +775,29 @@ public sealed class DbpfPackage : IMutablePackage
     /// </summary>
     /// <remarks>Legacy has no counterpart. The name read of the application counts only the data that it reads from
     /// the file against its limits (issue 268).</remarks>
-    /// <param name="entry">The resource entry.</param>
-    /// <exception cref="ArgumentException">The entry is not from this package.</exception>
+    /// <param name="entry">The resource entry, from <see cref="Resources"/> of this package.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="entry"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="entry"/> is not an entry of <c>TS4Tools.Core</c> (it is an
+    /// <see cref="IResourceIndexEntry"/> of another implementation). As for the other members that take an entry, an
+    /// entry of another <see cref="DbpfPackage"/> is not detected: the answer is then about that entry.</exception>
+    /// <exception cref="ObjectDisposedException">The package was disposed.</exception>
     public bool HasDataInMemory(IResourceIndexEntry entry) => OwnEntry(entry).ResourceData.HasValue;
 
     /// <summary>
-    /// The length of the open package file now, read through its open handle, or null for a package that was not
-    /// opened from a file or when the system cannot tell it. The handle names the file that this package reads, also
-    /// when another program put a new file under <see cref="FilePath"/>; after a save to the file it gives the new
-    /// length.
+    /// The stamp (length and last write time) of the open package file now, read through its open handle. The handle
+    /// names the file that this package reads, also when another program put a new file under
+    /// <see cref="FilePath"/>; after a save to the file it gives the stamp of the saved file. Unlike
+    /// <see cref="TrustedFileStamp"/>, it makes no claim that the index in memory is the index of that file.
     /// </summary>
-    /// <remarks>Legacy has no counterpart. The name read of the application bounds its reads by this length (issue 268).</remarks>
-    public long? OpenFileLength
+    /// <remarks>Legacy has no counterpart. The name read of the application bounds its reads by the length of the
+    /// stamp (issue 268).</remarks>
+    /// <returns>The stamp, or null: for a package that was not opened from a file (a stream or
+    /// <see cref="CreateNew"/>), and when the system cannot read the length or the write time of the file.</returns>
+    /// <exception cref="ObjectDisposedException">The package was disposed.</exception>
+    public FileStamp? OpenFileStamp()
     {
-        get
-        {
-            ObjectDisposedException.ThrowIf(_disposed, this);
-            return ReadFileStamp()?.Length;
-        }
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return ReadFileStamp();
     }
 
     /// <summary>
@@ -906,10 +911,18 @@ public sealed class DbpfPackage : IMutablePackage
         // Planned difference from legacy: legacy compares the size after the decompression (Compression.cs lines
         // 83-86), and its RefPack decoder first allocates the size of the stream header (line 104). A RefPack stream
         // whose header gives another size than the index is refused here before the decompression, with the same
-        // text, so that a few stored bytes cannot claim a large buffer (review of issue 268). The result is the same:
-        // such a stream failed the check below after the allocation. A ZLIB buffer always has the index size.
-        if (LibrarySettings.Checking && Decompressor.TryReadRefPackSize(stored, out int headerSize) && headerSize != rie.MemorySize)
+        // text, so that a few stored bytes cannot claim a large buffer (review of issue 268). The exception type is
+        // the same as before; the text can differ for a stream that is also cut short, which the decoder refused
+        // first with its own text. A size that is negative or over PackageLimits.MaxResourceSize is left to the
+        // decoder, which refuses it with "exceeds maximum allowed", as 0.6.0 did. A ZLIB buffer always has the index
+        // size.
+        if (LibrarySettings.Checking
+            && Decompressor.TryReadRefPackHeader(stored, out int headerSize, out _)
+            && headerSize >= 0 && headerSize <= PackageLimits.MaxResourceSize
+            && headerSize != rie.MemorySize)
+        {
             throw SizeMismatch(rie, headerSize);
+        }
 
         var data = Decompressor.Decompress(stored, (int)rie.MemorySize, out var repair);
 

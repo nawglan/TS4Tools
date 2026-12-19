@@ -214,13 +214,13 @@ public class CompressionTests
     }
 
     [Fact]
-    public void TryReadRefPackSize_ReadsTheSizeOfBothHeaderForms()
+    public void TryReadRefPackHeader_ReadsTheSizeAndOffsetOfBothHeaderForms()
     {
-        Decompressor.TryReadRefPackSize([0x10, 0xFB, 0x03, 0xD0, 0x90], out int small).Should().BeTrue();
+        Decompressor.TryReadRefPackHeader([0x10, 0xFB, 0x03, 0xD0, 0x90], out int small, out _).Should().BeTrue();
         small.Should().Be(250_000);
-        Decompressor.TryReadRefPackSize([0x80, 0xFB, 0x06, 0x40, 0x00, 0x00], out int large).Should().BeTrue();
+        Decompressor.TryReadRefPackHeader([0x80, 0xFB, 0x06, 0x40, 0x00, 0x00], out int large, out _).Should().BeTrue();
         large.Should().Be(100 * 1024 * 1024);
-        Decompressor.TryReadRefPackSize([0x78, 0x9C, 0x03, 0x00, 0x00], out _).Should().BeFalse("a ZLIB stream has no such header");
-        Decompressor.TryReadRefPackSize([0x10, 0xFB, 0x03], out _).Should().BeFalse("the header is not complete");
+        Decompressor.TryReadRefPackHeader([0x78, 0x9C, 0x03, 0x00, 0x00], out _, out _).Should().BeFalse("a ZLIB stream has no such header");
+        Decompressor.TryReadRefPackHeader([0x10, 0xFB, 0x03], out _, out _).Should().BeFalse("the header is not complete");
     }
 }

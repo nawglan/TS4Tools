@@ -437,11 +437,11 @@ public class DbpfPackageTests
     }
 
     [Fact]
-    public async Task OpenFileLength_GivesTheLengthOfTheOpenFile_AlsoAfterASaveInPlace()
+    public async Task OpenFileStamp_GivesTheStampOfTheOpenFile_AlsoAfterASaveInPlace()
     {
         // Review of issue 268: the name read of the application bounds its reads by this length.
         using (var inMemory = DbpfPackage.CreateNew())
-            inMemory.OpenFileLength.Should().BeNull("a package with no file has no length");
+            inMemory.OpenFileStamp().Should().BeNull("a package with no file has no stamp");
 
         string dir = Path.Combine(Path.GetTempPath(), "ts4tools-tests-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
@@ -454,15 +454,29 @@ public class DbpfPackageTests
                 await created.SaveAsAsync(path);
             }
             await using var package = await DbpfPackage.OpenAsync(path, readWrite: true);
-            package.OpenFileLength.Should().Be(new FileInfo(path).Length);
+            package.OpenFileStamp()!.Value.Length.Should().Be(new FileInfo(path).Length);
 
             package.AddResource(new ResourceKey(0x03B33DDF, 0, 2), new byte[10_000]);
             await package.SaveAsync();
-            package.OpenFileLength.Should().Be(new FileInfo(path).Length).And.BeGreaterThan(10_000);
+            package.OpenFileStamp()!.Value.Length.Should().Be(new FileInfo(path).Length).And.BeGreaterThan(10_000);
+            await package.DisposeAsync();
+            package.Invoking(p => p.OpenFileStamp()).Should().Throw<ObjectDisposedException>();
         }
         finally
         {
             Directory.Delete(dir, recursive: true);
         }
+    }
+
+    [Fact]
+    public void HasDataInMemory_IsTrueOnlyForDataHeldInMemory_AndChecksItsArgument()
+    {
+        using var package = DbpfPackage.CreateNew();
+        var added = package.AddResource(new ResourceKey(0x03B33DDF, 0, 1), "<I n=\"x\" />"u8.ToArray())!;
+        package.HasDataInMemory(added).Should().BeTrue();
+        package.Invoking(p => p.HasDataInMemory(null!)).Should().Throw<ArgumentNullException>();
+        package.Invoking(p => p.HasDataInMemory(new ForeignEntry())).Should().Throw<ArgumentException>();
+        package.Dispose();
+        package.Invoking(p => p.HasDataInMemory(added)).Should().Throw<ObjectDisposedException>();
     }
 }

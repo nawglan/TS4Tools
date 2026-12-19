@@ -765,6 +765,92 @@ public sealed class ResourceNamesTests : IDisposable
     });
 
     [Fact]
+    public Task ABudgetThatRunsOutInsideAChunk_MarksTheRestInSlices() => _ui.RunAsync(async () =>
+    {
+        // Review round 8, point 1: the budget runs out in the middle of a chunk. Round 7 stopped the walk at the end
+        // of a slice only while the chunk was empty, so here every later row was marked in one stretch of the UI
+        // thread. With a slice of zero, each call now walks one row.
+        var tuning = new byte[16 * 1024];
+        tuning.AsSpan().Fill((byte)' ');
+        "<I n=\"shared\" />"u8.CopyTo(tuning);
+        const int aliases = 3000;
+        var path = await WriteAliasedPackageAsync(new ResourceKey(TuningType, 0, 0x99), tuning, aliases,
+            fileSize: (uint)tuning.Length, memorySize: (uint)tuning.Length, compression: 0);
+
+        await using var vm = CreateViewModel();
+        vm.NameBudgetFixedBytesForTesting = 0;
+        vm.NameReadSlice = TimeSpan.Zero;
+        await vm.AttachPackageAsync(await DbpfPackage.OpenAsync(path), path);
+        await vm.ResourceNamesTask;
+
+        var aliasRows = vm.Resources.Where(r => r.Key.Instance >= 0xA0000).ToList();
+        int named = aliasRows.Count(r => r.NameText == "shared");
+        named.Should().BeGreaterThan(256, "the budget runs out after the first chunk of 256 rows");
+        named.Should().BeLessThan(aliases / 2);
+        vm.NameReadYieldsForTesting.Should().BeGreaterThan(aliases / 2, "each refused row ends a slice of zero");
+        vm.StatusMessage.Should().Be(MainWindowViewModel.NameBudgetMessage);
+        vm.NameReadPhaseForTesting.Should().Be(MainWindowViewModel.NameReadPhase.Done);
+    });
+
+    [Fact]
+    public Task AReadableRowFirst_ThenRefusedRows_AreMarkedInSlices() => _ui.RunAsync(async () =>
+    {
+        // Review round 8, point 1: a row to read first, then 3,000 rows that claim an impossible expansion. The chunk
+        // was not empty after the first row, so round 7 walked all the others in the same call.
+        var path = await WriteAliasedPackageAsync(new ResourceKey(TuningType, 0, 0x99), "<I n=\"first\" />"u8.ToArray(),
+            aliases: 3000, fileSize: 16, memorySize: 32u * 1024 * 1024, compression: 0x5A42);
+
+        await using var vm = CreateViewModel();
+        vm.NameReadSlice = TimeSpan.Zero;
+        await vm.AttachPackageAsync(await DbpfPackage.OpenAsync(path), path);
+        await vm.ResourceNamesTask;
+
+        NameOf(vm, new ResourceKey(TuningType, 0, 0x99)).Should().Be("first");
+        vm.Resources.Where(r => r.Key.Instance >= 0xA0000).Should().OnlyContain(r => r.NameText == string.Empty);
+        vm.NameReadYieldsForTesting.Should().BeGreaterThan(1000);
+        vm.NameReadPhaseForTesting.Should().Be(MainWindowViewModel.NameReadPhase.Done);
+    });
+
+    [Fact]
+    public Task AfterTheBudgetRanOut_RowsWhoseBytesCameBack_AreNamed() => _ui.RunAsync(async () =>
+    {
+        // Review round 8, point 2: the budget runs out in the first chunk, and a save during its data read puts its
+        // rows back into the queue with their bytes given back. Round 7 kept "used up" for the rest of the read, so
+        // it refused those rows. Each row is now held against the budget as it is when it is taken.
+        var tuning = new byte[64 * 1024];
+        tuning.AsSpan().Fill((byte)' ');
+        "<I n=\"shared\" />"u8.CopyTo(tuning);
+        const int aliases = 400;
+        var path = await WriteAliasedPackageAsync(new ResourceKey(TuningType, 0, 0x99), tuning, aliases,
+            fileSize: (uint)tuning.Length, memorySize: (uint)tuning.Length, compression: 0);
+        var gone = new ResourceKey(TuningType, 0, 0xA0000 + aliases - 1);
+
+        await using var vm = CreateViewModel();
+        vm.NameBudgetFixedBytesForTesting = 0;
+        var saved = false;
+        string? statusBeforeTheSave = null;
+        vm.NameDataReadHeldForTesting = async row =>
+        {
+            if (saved) return;
+            saved = true;
+            statusBeforeTheSave = vm.StatusMessage;
+            await SelectAsync(vm, gone);
+            vm.ToggleDeletedCommand.Execute(null);
+            vm.SelectedResource = null;
+            await vm.PendingSelectionTask;
+            await vm.SaveCommand.ExecuteAsync(null);
+        };
+        await vm.AttachPackageAsync(await DbpfPackage.OpenAsync(path, readWrite: true), path);
+        await vm.ResourceNamesTask;
+
+        saved.Should().BeTrue();
+        statusBeforeTheSave.Should().Be(MainWindowViewModel.NameBudgetMessage, "the budget ran out in the first chunk");
+        var aliasRows = vm.Resources.Where(r => r.Key.Instance >= 0xA0000).ToList();
+        aliasRows.Count(r => r.NameText == "shared").Should().BeGreaterThan(50, "the rows of the first chunk are read again");
+        vm.NameReadPhaseForTesting.Should().Be(MainWindowViewModel.NameReadPhase.Done);
+    });
+
+    [Fact]
     public Task EntriesPastTheBudget_GetNoName_AndTheReadEnds() => _ui.RunAsync(async () =>
     {
         // 2,000 entries point at one tuning file of 16 KiB. With no fixed part, the budget is 64 times the file length

@@ -77,4 +77,22 @@ public class LibrarySettingsTests
         await read.Invoking(async t => await t).Should().ThrowAsync<PackageFormatException>()
             .WithMessage("Resource data indicates size does not match index at 0x*. Read 0x00FFFFFF. Expected 0x00000010.");
     }
+
+    [Fact]
+    public async Task Checking_LeavesANegativeRefPackSizeToTheDecompressor()
+    {
+        // Review round 8: a 4-byte size with its top bit set is negative. The check before the decompression leaves it
+        // to the decompressor, which gives the text of 0.6.0, and not a size mismatch with 16 hex digits.
+        var stored = new byte[64];
+        stored[0] = 0x80;
+        stored[1] = 0xFB;
+        stored[2] = 0x80;          // 4-byte size 0x80000000
+        var key = new ResourceKey(0x03B33DDF, 0, 0x268);
+        var bytes = PackageSaveFidelityTests.BuildRawPackage([(key, stored, 16u, (ushort)0xFFFF)]);
+        await using var package = await DbpfPackage.OpenAsync(new MemoryStream(bytes));
+
+        LibrarySettings.Checking.Should().BeTrue();
+        var read = async () => await package.GetResourceDataAsync(package.Find(key)!);
+        await read.Should().ThrowAsync<PackageFormatException>().WithMessage("RefPack uncompressed size -2147483648 exceeds maximum allowed *");
+    }
 }

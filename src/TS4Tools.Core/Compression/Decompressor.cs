@@ -392,39 +392,10 @@ internal static class Decompressor
     /// </summary>
     private static byte[] DecompressRefPack(byte[] compressed, byte compressionType)
     {
-        // Legacy reads the 2-byte header (type byte + 0xFB marker) before calling
-        // OldDecompress, so the size field starts at byte 2.
-        // Source: legacy_references/Sims4Tools/s4pi/Package/Compression.cs lines 41, 78, 101-102
-        int offset = 2;
-        bool isLargeSize = compressionType != 0x80;
-
-        // Validate we have enough bytes for the header
-        int headerBytesNeeded = isLargeSize ? 5 : 6; // 2 header bytes + 3 or 4 size bytes
-        if (compressed.Length < headerBytesNeeded)
+        // The header (type byte, 0xFB marker, size) is read by the one parser that DbpfPackage uses too.
+        if (!TryReadRefPackHeader(compressed, out int uncompressedSize, out int offset))
             throw new PackageFormatException(
-                $"RefPack data too short for header. Need {headerBytesNeeded} bytes, got {compressed.Length}.");
-
-        // Read uncompressed size (big-endian, 3 or 4 bytes depending on type)
-        int uncompressedSize;
-        if (isLargeSize)
-        {
-            // 3-byte size (compression type encodes high bits)
-            uncompressedSize =
-                (compressed[offset] << 16) |
-                (compressed[offset + 1] << 8) |
-                compressed[offset + 2];
-            offset += 3;
-        }
-        else
-        {
-            // 4-byte size
-            uncompressedSize =
-                (compressed[offset] << 24) |
-                (compressed[offset + 1] << 16) |
-                (compressed[offset + 2] << 8) |
-                compressed[offset + 3];
-            offset += 4;
-        }
+                $"RefPack data too short for header. Need {(compressionType != 0x80 ? 5 : 6)} bytes, got {compressed.Length}.");
 
         // Validate uncompressed size before allocation to prevent OOM attacks
         if (uncompressedSize < 0 || uncompressedSize > PackageLimits.MaxResourceSize)
@@ -437,10 +408,11 @@ internal static class Decompressor
         // allocated, so that a few stored bytes cannot claim a large buffer (review of issue 268: index entries can
         // all point at one such stream, and the name read of the application reads each of them). A command copies
         // at most 1,028 bytes for its 4 bytes, so a stream cannot give more than MaxRefPackExpansion bytes for each
-        // byte after its header. Such a stream always ended short and failed the size check below after the
-        // allocation, so no result changes. A size that differs from the index size is refused by the caller before
-        // this method runs, with the text of the check after the decompression, when LibrarySettings.Checking is on
-        // (DbpfPackage.ReadResourceAsync). With Checking off, this method allocates the size of the header: at most
+        // byte after its header. Such a stream always ended short and failed after the allocation, so the exception
+        // type does not change; the text does. A size in the range of the check above that differs from the index
+        // size is refused by the caller before this method runs, with the text of the check after the decompression,
+        // when LibrarySettings.Checking is on (DbpfPackage.ReadResourceAsync, which reads the header with
+        // TryReadRefPackHeader too). With Checking off, this method allocates the size of the header: at most
         // MaxRefPackExpansion times the stored bytes, and at most PackageLimits.MaxResourceSize.
         if (uncompressedSize > MaxRefPackExpansion * (long)(compressed.Length - offset))
             throw new PackageFormatException(
@@ -517,17 +489,25 @@ internal static class Decompressor
     }
 
     /// <summary>
-    /// The size that the header of a RefPack stream gives (the bytes that <see cref="Decompress(byte[], int)"/> would
-    /// allocate for it), or false when <paramref name="stored"/> is not a RefPack stream with a complete header. The
-    /// header layout is the one of <see cref="DecompressRefPack"/>.
+    /// Reads the header of a RefPack stream: the size that it gives (the bytes that the decompression allocates, before
+    /// its checks of that size) and the position of the first command. False when <paramref name="stored"/> is not a
+    /// RefPack stream (a ZLIB stream, or no 0xFB marker) or its header is not complete. The size can be negative (a
+    /// 4-byte size with its top bit set); the caller checks it.
     /// </summary>
-    internal static bool TryReadRefPackSize(ReadOnlySpan<byte> stored, out int size)
+    /// <remarks>
+    /// Legacy reads the 2-byte header (type byte and 0xFB marker) before it calls OldDecompress, so the size starts
+    /// at byte 2: 3 bytes, or 4 bytes for the type 0x80, big-endian.
+    /// Source: legacy_references/Sims4Tools/s4pi/Package/Compression.cs lines 41, 78, 101-102
+    /// </remarks>
+    internal static bool TryReadRefPackHeader(ReadOnlySpan<byte> stored, out int size, out int dataOffset)
     {
         size = 0;
+        dataOffset = 0;
         if (stored.Length < 2 || stored[0] == ZlibCmf || stored[1] != 0xFB)
             return false;
         bool isLargeSize = stored[0] != 0x80;
-        if (stored.Length < (isLargeSize ? 5 : 6))
+        dataOffset = isLargeSize ? 5 : 6;
+        if (stored.Length < dataOffset)
             return false;
         size = isLargeSize
             ? (stored[2] << 16) | (stored[3] << 8) | stored[4]

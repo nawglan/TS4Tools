@@ -111,8 +111,9 @@ Resource list of the application, Name column (issue #268):
 
 - `DbpfPackage.HasDataInMemory(entry)` tells if the data of a resource is held in memory (added or replaced, not saved).
   Unlike `IsChangedInMemory`, it is false for an entry whose only change is its key.
-- `DbpfPackage.OpenFileLength` gives the length of the file that the package has open, read through its open handle, or
-  null for a package with no file.
+- `DbpfPackage.OpenFileStamp()` gives the `FileStamp` (length and write time) of the file that the package has open,
+  read through its open handle at each call. It is null for a package with no file, or when the system cannot read
+  the stamp. Unlike `TrustedFileStamp()`, it does not check that the index in memory is the index of that file.
 
 `TS4Tools.Wrappers`:
 
