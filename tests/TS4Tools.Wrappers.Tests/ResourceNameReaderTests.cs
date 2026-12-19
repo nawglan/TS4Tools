@@ -414,8 +414,9 @@ public class ResourceNameReaderTests
         stream.WriteByte(0);
         var data = stream.ToArray();
 
-        // The fixture writes the document row at offset 56: the string table pointer at +12 and its count at +16.
-        const int stringTableAt = 56 + 12;
+        // The fixture gives the offset of the document row and of its string table field: the pointer, and the count
+        // 4 bytes after it.
+        const int stringTableAt = PackedXmlFixture.DocumentRowAt + PackedXmlFixture.StringTableField;
         System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(stringTableAt), (int)(table - stringTableAt));
         System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(stringTableAt + 4), OverlapEntries);
 
