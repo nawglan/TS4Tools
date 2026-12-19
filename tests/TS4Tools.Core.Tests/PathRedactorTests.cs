@@ -412,6 +412,28 @@ public class PathRedactorTests
         PathRedactor.ProfileAliases("/Users/al", "/Users/x", ["/Users/x/AppData/Local/Temp"], PathRules.MacOS).Should().BeEmpty();
     }
 
+    /// <summary>
+    /// A short form is marked as a second name of the profile, and the profile and the Documents folder are not
+    /// (GitHub issue 221): code that resolves a hidden folder through the file system needs to know which entry the
+    /// redactor could not prove. The mark stays when a redactor gets more folders.
+    /// </summary>
+    [Fact]
+    public void ForUser_Windows_MarksOnlyTheShortFormAsAProfileAlias()
+    {
+        var r = PathRedactor.ForUser(@"C:\Users\bob", @"D:\Documents", @"C:\Users\AL~1", [], PathRules.Windows);
+
+        r.Replacements.Should().BeEquivalentTo(
+        [
+            new PathReplacement(@"C:\Users\bob", "%USERPROFILE%"),
+            new PathReplacement(@"C:\Users\AL~1", "%USERPROFILE%", IsProfileAlias: true),
+            new PathReplacement(@"D:\Documents", "{Documents}"),
+        ]);
+        r.With([new PathReplacement(@"E:\Mods", "Mods")]).Replacements
+            .Should().ContainSingle(x => x.IsProfileAlias).Which.Path.Should().Be(@"C:\Users\AL~1");
+        // The text of the short form is still hidden.
+        r.Redact(@"C:\Users\AL~1\Mods").Should().Be(@"%USERPROFILE%\Mods");
+    }
+
     [Fact]
     public void ForUser_Windows_ShortFormOfTheProfile_ShowsAsTheProfile()
     {
