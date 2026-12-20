@@ -831,8 +831,11 @@ public partial class MainWindowViewModel
         // CanStopBusy, not the holder's CanStop: a save that runs as a phase of the holder disables Stop while it
         // replaces the file.
         if (!CanStopBusy || BusyHolder is not { } busy) return;
-        busy.RequestStop();
+
+        // The text first: a command that waits for the token (WaitUnlessStoppedAsync) can end inside RequestStop,
+        // because the continuation of its await runs inline on this thread, and its last status must stay.
         StatusMessage = ActiveSave != null ? "Stopping the save..." : $"Stopping: {busy.Name.ToLowerInvariant()}...";
+        busy.RequestStop();
     }
 
     private void ResetProgress()

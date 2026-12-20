@@ -2758,25 +2758,46 @@ public partial class MainWindowViewModel
         // can block for seconds (GitHub issue 204). The Import Batch that follows takes these kinds and does not check
         // the same paths again. What the user can do while it waits: the busy state is held for the check alone, so
         // the window repaints but nothing can save, close or replace the package, and no other command (another drop
-        // included) can start. The status shows "Importing..." while it waits and the status from before when it
-        // ends. Stop is not offered: the check changes nothing, and a stop could not end the wait sooner. The state is
-        // released before the import, which takes its own as before. Legacy has no counterpart: browserWidget1_DragDrop
+        // included) can start. The status shows "Importing..." while it waits (a long drop shows the count of paths
+        // checked), and the status from before when it ends. Stop ends the check at once, also when a query of the
+        // share does not return (CheckPathKindsAsync): the state is released, nothing is imported, and the status
+        // says so. A failed check releases the state too, and a message shows the error. The state is released before
+        // the import, which takes its own as before. Legacy has no counterpart: browserWidget1_DragDrop
         // (legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 561-590) calls Directory.Exists on the UI thread.
+        const string title = "File(s)->Drop";
         var status = StatusMessage;
         if (TryBeginBusy("Importing") is not { } busy) return;
-        IReadOnlyList<PathKind> kinds;
+        var startText = StatusMessage;
+        WaitOutcome<IReadOnlyList<PathKind>> check = default;
+        Exception? failure = null;
         try
         {
-            busy.CanStop = false;
-            kinds = await _fileSystem.GetPathKindsAsync(paths);
+            check = await CheckPathKindsAsync(paths, busy);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            failure = ex;
         }
         finally
         {
+            var ours = IsStatusOfHolder(busy, StatusMessage, startText);
             busy.Dispose();
-            StatusMessage = status;
+            if (ours) StatusMessage = status;
         }
 
-        const string title = "File(s)->Drop";
+        if (failure != null)
+        {
+            await ResourceOpsDialogs.ShowMessageAsync(
+                ErrorText.Redact($"Could not check the dropped files. Nothing was imported.\n\n{ErrorText.Of(failure)}"), title);
+            return;
+        }
+        if (check.Stopped)
+        {
+            StatusMessage = ImportCheckStoppedStatus;
+            return;
+        }
+        var kinds = check.Value;
+
         if (paths.Count > 1 || kinds[0] == PathKind.Directory)
         {
             await ImportBatchFilesAsync(paths, title, kinds);
@@ -2878,18 +2899,43 @@ public partial class MainWindowViewModel
         var imported = 0;
         var filesChanged = false;
         var stopped = false;
+        Exception? checkFailure = null;
         try
         {
             // What each path is, off the UI thread and in one hop for the whole list: the paths are dropped or given by
             // the user, and on a dropped share each check can block for seconds (GitHub issue 204). What the user can
             // do while it waits: the busy state is held from before it (taken for the session of the package), so
             // nothing can save, close or replace the package, and no other command (this one included) can start.
-            // The status bar keeps its text, as during the folder walk below, which already lets the window run. Stop
-            // can be pressed; it is kept and takes effect where a Stop during the folder walk does (the import of the
-            // first package or file, after the dialog). Legacy has no counterpart: ImportBatch
-            // (legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 654-709) calls Directory.Exists and
-            // File.Exists on the UI thread.
-            var kinds = knownKinds ?? await _fileSystem.GetPathKindsAsync(batchPaths);
+            // The status bar keeps its text, as during the folder walk below, which already lets the window run; a
+            // long list shows the count of paths checked. Stop ends the check at once, also when a query of the share
+            // does not return (CheckPathKindsAsync): nothing is imported and the status says so. A failed check ends
+            // the command, and a message shows the error after the state is released. Legacy has no counterpart:
+            // ImportBatch (legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 654-709) calls Directory.Exists
+            // and File.Exists on the UI thread.
+            IReadOnlyList<PathKind> kinds;
+            if (knownKinds != null)
+            {
+                kinds = knownKinds;
+            }
+            else
+            {
+                WaitOutcome<IReadOnlyList<PathKind>> check;
+                try
+                {
+                    check = await CheckPathKindsAsync(batchPaths, busy);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    checkFailure = ex;
+                    return;
+                }
+                if (check.Stopped)
+                {
+                    StatusMessage = ImportCheckStoppedStatus;
+                    return;
+                }
+                kinds = check.Value;
+            }
             var allFiles = new List<string>();
             for (var i = 0; i < batchPaths.Count; i++)
             {
@@ -2972,6 +3018,11 @@ public partial class MainWindowViewModel
         finally
         {
             busy.Dispose();
+            if (checkFailure != null)
+            {
+                await ResourceOpsDialogs.ShowMessageAsync(ErrorText.Redact(
+                    $"Could not check the files to import. Nothing was imported.\n\n{ErrorText.Of(checkFailure)}"), title);
+            }
         }
 
         if (!stopped) return;
@@ -3381,7 +3432,17 @@ public partial class MainWindowViewModel
             DbpfPackage imported;
             try
             {
-                imported = await DbpfPackage.OpenAsync(filename, readWrite: false);
+                // Off the UI thread: the package is a file that the user chose, and its open can block on a dropped
+                // share (GitHub issue 204). Stop ends the wait at once, as a stop in the read of a package does; a
+                // package that opens after that is closed again (WaitUnlessStoppedAsync).
+                var open = await WaitUnlessStoppedAsync(OpenPackageFileAsync(filename, readWrite: false), busy,
+                    DisposeLatePackageAsync);
+                if (open.Stopped)
+                {
+                    result.EndAs(ImportEnd.Stopped);
+                    return false;
+                }
+                imported = open.Value;
             }
             catch (Exception ex) when (ex is PackageFormatException or InvalidDataException or IOException or UnauthorizedAccessException)
             {
@@ -3947,6 +4008,7 @@ public partial class MainWindowViewModel
             StatusMessage = "Export stopped: the package is no longer open";
             return;
         }
+        var status = StatusMessage;
         if (TryBeginBusy("Exporting", "resources") is not { } busy) return;
 
         var stopped = false;
@@ -3960,38 +4022,66 @@ public partial class MainWindowViewModel
         // Off the UI thread: the target is a path that the user chose, and on a dropped share the check can block for
         // seconds (GitHub issue 204). What the user can do while it waits: the busy state is held from before it, so
         // nothing can save, close or replace the package, and no other command (this one included) can start; the
-        // status bar shows "Exporting..." as for the rest of the export. Stop can be pressed: nothing was opened or
-        // written yet, so it takes effect after the check, before the target is opened (which reads the same share
-        // again) and before the question about duplicates, and it ends as a stop before the first resource does, with
-        // the same text. Legacy has no counterpart: ResourceExportToPackage (legacy_references/Sims4Tools/s4pe/MainForm.cs
-        // line 1902) calls File.Exists on the UI thread.
-        bool isNew;
-        bool stoppedAtCheck;
+        // status bar shows "Exporting..." as for the rest of the export. Stop ends the wait at once, also when the
+        // check does not return (WaitUnlessStoppedAsync): nothing was opened or written, so it ends as a stop before
+        // the first resource does, with the same text, and no target is opened later. A failed check releases the
+        // state, puts back the status from before and shows the error. Legacy has no counterpart:
+        // ResourceExportToPackage (legacy_references/Sims4Tools/s4pe/MainForm.cs line 1902) calls File.Exists on the
+        // UI thread.
+        WaitOutcome<bool> check;
         try
         {
-            isNew = !await _fileSystem.FileExistsAsync(targetPath);
-            stoppedAtCheck = busy.IsStopRequested;
-            if (stoppedAtCheck) total = ResolveForExport(items).Count;
+            check = await WaitUnlessStoppedAsync(_fileSystem.FileExistsAsync(targetPath), busy);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            var ours = IsStatusOfHolder(busy, StatusMessage, "Exporting...");
+            busy.Dispose();
+            if (ours) StatusMessage = status;
+            await ResourceOpsDialogs.ShowMessageAsync(ErrorText.Redact(
+                $"Export cannot begin. Could not check the target package:\n{targetPath}\n\n{ErrorText.Of(ex)}"), "Export to package");
+            return;
         }
         catch
         {
             busy.Dispose();
             throw;
         }
-        if (stoppedAtCheck)
+        if (check.Stopped || busy.IsStopRequested)
         {
+            total = ResolveForExport(items).Count;
             busy.Dispose();
             await ReportBatchStoppedAsync("Export to package", StoppedText(), null);
             return;
         }
+        var isNew = !check.Value;
 
+        var stoppedAtOpen = false;
         PackageSaveDamagedException? damaged = null;
         try
         {
             DbpfPackage target;
             try
             {
-                target = isNew ? DbpfPackage.CreateNew() : await DbpfPackage.OpenAsync(targetPath, readWrite: true);
+                // An existing target is opened off the UI thread, and Stop ends the wait for it as for the check (see
+                // OpenPackageFileAsync and WaitUnlessStoppedAsync): a package that opens after that is closed again.
+                if (isNew)
+                {
+                    target = DbpfPackage.CreateNew();
+                }
+                else
+                {
+                    var open = await WaitUnlessStoppedAsync(OpenPackageFileAsync(targetPath, readWrite: true), busy,
+                        DisposeLatePackageAsync);
+                    if (open.Stopped)
+                    {
+                        // The report runs in the finally below: a return skips the code after it.
+                        total = ResolveForExport(items).Count;
+                        stoppedAtOpen = true;
+                        return;
+                    }
+                    target = open.Value;
+                }
             }
             catch (Exception ex) when (ex is PackageFormatException or InvalidDataException or IOException or UnauthorizedAccessException)
             {
@@ -4085,6 +4175,7 @@ public partial class MainWindowViewModel
             busy.Dispose();
             // In the finally: the close of the target must not skip the dialog if it fails too.
             await ShowSaveDamagedAsync(damaged);
+            if (stoppedAtOpen) await ReportBatchStoppedAsync("Export to package", StoppedText(), null);
         }
 
         if (stopped)
