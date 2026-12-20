@@ -680,3 +680,4 @@ Types: feat, fix, docs, style, refactor, perf, test, build, ci, chore
 - [docs/unsupported-resources.md](docs/unsupported-resources.md): generated report of resource types and versions the wrappers do not handle (regenerate with `scripts/scan-unsupported.sh`)
 - [docs/licensing.md](docs/licensing.md): licence audit of every dependency and of the code this project derives from
 - [CHANGELOG.md](CHANGELOG.md): breaking changes of each release (API, behavior, CLI). Add an entry in the same pull request as a breaking change
+- [DECISIONS.md](DECISIONS.md): the decisions that changed a contract, a rule or the direction of the project, each with its reason and the options that were not taken. Add an entry in the same pull request as such a change, and read the entries before you change one of those decisions. An entry does not change after it is accepted, except for its status
