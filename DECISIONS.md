@@ -13,8 +13,9 @@ The design documents stay in `docs/superpowers/specs/`. An entry links to its de
 - An entry does not change after it is accepted, except for its status and for a link that no longer leads to its
   target. A new decision gets a new entry that names the entry it replaces. The status of the old entry then says
   `replaced by D-xxxx`.
-- An entry describes the code on the day the entry was written. A fact from a later day has its date. The code and
-  `AGENTS.md` describe the code as it is now.
+- An entry describes the code on the day the entry was written, which can be later than the day of the decision
+  (the `Date` line). A fact that became true after the day of the decision has its date. The code and `AGENTS.md`
+  describe the code as it is now.
 - A change needs an entry when it changes a contract (an API, a command line option, a file format), a rule of the
   project, or the direction of the project, and the reason is not clear from the code alone. `AGENTS.md` states the
   same rule.
@@ -57,7 +58,9 @@ locator file was also on the branch `feat/blender-clip-exchange`.
 
 Decision: The editor keeps its own copy of each rule and does not change the locator. The copies are
 `AsmGameClipScan.BasePackage` (the folder holds `Data/Client/ClientFullBuild0.package`) and
-`AsmGameClipScan.MacPacksFolder`. They stay until the locator has a public entry for a named folder.
+`AsmGameClipScan.MacPacksFolder`. They stay until the locator has a public entry for a named folder. The copy of
+`MacPacksFolder` is not exact: it accepts `.app` and `Contents` in any letter case, and the rule of the locator
+accepts only that letter case.
 
 Options that were not taken:
 
@@ -78,8 +81,10 @@ Links:
 - [`AsmGameClipScan.cs`](src/TS4Tools.UI/Services/AsmGameClipScan.cs), the comments of `BasePackage` and of
   `MacPacksFolder`
 - [`GameInstallLocator.cs`](src/TS4Tools.Core/FileTable/GameInstallLocator.cs), `IsGameFolder` and `MacPacksFolder`
-- Commit `35f32a5c`, which made the copies and said when to replace them, and commit `d352958b`, which added the
-  two rules of the settings to the comment
+- Commit `6db643f7`, which added `BasePackage`, and commit `b0c7f718`, which added `MacPacksFolder`
+- Commit `35f32a5c`, which named both as copies of the rules of the locator, said when to replace them, and made
+  `MacPacksFolder` accept any letter case
+- Commit `d352958b`, which added the two rules of the settings to the comment
 - Issue [#271](https://github.com/nawglan/TS4Tools/issues/271), pull request
   [#274](https://github.com/nawglan/TS4Tools/pull/274)
 
@@ -190,8 +195,11 @@ command line did not.
 
 Decision: Each edit action of `ts4tools asm` reads the tuning files of the folder and does not write an edit that adds
 ASM071 or ASM072. `--force` writes it anyway. `--no-tuning` is an option of each edit action: it reads no tuning, so
-those errors do not count and a rename changes no tuning file. When an added error comes from tuning, the refusal
-names the tuning files and `--no-tuning`. The editor and the command line use the same rule.
+those errors do not count and a rename changes no tuning file.
+
+Two facts are from 2026-12-11 (commit `fd41e3c6`), one day after the decision. When an added error comes from
+tuning, the refusal names the tuning files and `--no-tuning`. And `asm check` finds ASM071 and ASM072 with the
+same rule of the library as an edit (`AsmValidator.TuningFindings`).
 
 Options that were not taken:
 
@@ -210,7 +218,7 @@ Links:
 - [`docs/agent-guide.md`](docs/agent-guide.md), the section on `asm` edits and `--force`
 - [`docs/superpowers/specs/2026-12-09-asm-editor-design.md`](docs/superpowers/specs/2026-12-09-asm-editor-design.md),
   the section "Tuning"
-- Commit `e765e70b`
+- Commit `e765e70b`, and commit `fd41e3c6` for the two later facts
 - Pull request [#274](https://github.com/nawglan/TS4Tools/pull/274), pull request
   [#277](https://github.com/nawglan/TS4Tools/pull/277)
 
