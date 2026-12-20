@@ -195,4 +195,79 @@ public sealed class FileSystemOffUiThreadTests : IDisposable
         (await File.ReadAllBytesAsync(target, TestContext.Current.CancellationToken)).Should().Equal(before);
         await DisposeOnUiAsync(vm);
     }
+
+    // ---- Import of a list of files -----------------------------------------------------------------------------
+
+    /// <summary>A resource file named with the key of resource <paramref name="index"/>, known to the mock.</summary>
+    private string ImportFile(string folder, int index)
+    {
+        var file = Path.Combine(folder, Tgin.From(KeyOf(index)).ToFileName());
+        _fileSystem.SetupFile(file, Enumerable.Repeat((byte)0xEE, 16).ToArray());
+        return file;
+    }
+
+    [Fact]
+    public async Task ImportBatchFiles_TheChecksOfThePathsBlock_TheUiThreadIsFree_InOneCallForTheWholeList()
+    {
+        var vm = await OpenAsync(await CreatePackageFileAsync("open.package", 1));
+        // A real folder with one file (the walk of a folder reads the disk), and a loose file.
+        var folder = Directory.CreateDirectory(Path.Combine(_tempDir, "drop")).FullName;
+        var inFolder = ImportFile(folder, 5);
+        await File.WriteAllBytesAsync(inFolder, [0xEE], TestContext.Current.CancellationToken);
+        _fileSystem.SetupDirectory(folder);
+        var loose = ImportFile("/loose", 6);
+        var missing = "/loose/missing.bin";
+        var calls = new ConcurrentQueue<IReadOnlyList<string>>();
+        using var gate = new CallGate(Timeout);
+        _fileSystem.OnGetPathKinds = paths =>
+        {
+            calls.Enqueue(paths);
+            gate.Block();
+        };
+
+        await RunWithBlockedCallAsync(gate, "GetPathKindsAsync",
+            () => vm.ImportBatchFilesAsync([folder, loose, missing], "File(s)->Drop"),
+            whileBlocked: async () =>
+            {
+                // The decision: the busy state is held from before the checks, so nothing can change the package and
+                // no command starts.
+                vm.IsBusy.Should().BeTrue();
+                vm.ClosePackageCommand.CanExecute(null).Should().BeFalse();
+                await vm.ClosePackageCommand.ExecuteAsync(null);
+                vm.HasOpenPackage.Should().BeTrue("a close is refused while the checks wait");
+                _ops.BatchesShown.Should().BeEmpty("the dialog opens after the checks");
+            });
+
+        calls.Should().ContainSingle("the paths are checked in one hop").Which.Should().Equal(folder, loose, missing);
+        _ops.BatchesShown.Should().ContainSingle().Which.Items.Should().Equal(inFolder, loose);
+        vm.IsBusy.Should().BeFalse();
+        vm.StatusMessage.Should().Be("Imported 2 of 2 file(s)");
+        vm.Resources.Select(r => r.Key).Should().Contain([KeyOf(5), KeyOf(6)]);
+        await DisposeOnUiAsync(vm);
+    }
+
+    [Fact]
+    public async Task ImportBatchFiles_StopWhileTheChecksOfThePathsBlock_ImportsNoFile()
+    {
+        // The decision: a Stop pressed during the checks is kept, as a Stop during the walk of a folder is, and takes
+        // effect before the first file.
+        var vm = await OpenAsync(await CreatePackageFileAsync("open.package", 1));
+        var files = new[] { ImportFile("/loose", 5), ImportFile("/loose", 6) };
+        using var gate = new CallGate(Timeout);
+        _fileSystem.OnGetPathKinds = _ => gate.Block();
+
+        await RunWithBlockedCallAsync(gate, "GetPathKindsAsync", () => vm.ImportBatchFilesAsync(files, "Batch Import"),
+            whileBlocked: () =>
+            {
+                vm.StopBusyCommand.CanExecute(null).Should().BeTrue("Stop is offered during the import");
+                vm.StopBusyCommand.Execute(null);
+                return Task.CompletedTask;
+            });
+
+        vm.IsBusy.Should().BeFalse();
+        vm.StatusMessage.Should().Be("Stopped. 0 of 2 files imported.");
+        vm.Resources.Select(r => r.Key).Should().NotContain([KeyOf(5), KeyOf(6)]);
+        _fileSystem.OperationLog.Should().NotContain(o => o.StartsWith("ReadAllBytesAsync: /loose", StringComparison.Ordinal));
+        await DisposeOnUiAsync(vm);
+    }
 }

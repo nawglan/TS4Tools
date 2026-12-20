@@ -2848,18 +2848,28 @@ public partial class MainWindowViewModel
         var stopped = false;
         try
         {
+            // What each path is, off the UI thread and in one hop for the whole list: the paths are dropped or given by
+            // the user, and on a dropped share each check can block for seconds (GitHub issue 204). What the user can
+            // do while it waits: the busy state is held from before it (taken for the session of the package), so
+            // nothing can save, close or replace the package, and no other command (this one included) can start.
+            // The status bar keeps its text, as during the folder walk below, which already lets the window run. Stop
+            // can be pressed; it is kept and takes effect where a Stop during the folder walk does (the import of the
+            // first package or file, after the dialog). Legacy has no counterpart: ImportBatch
+            // (legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 654-709) calls Directory.Exists and
+            // File.Exists on the UI thread.
+            var kinds = await _fileSystem.GetPathKindsAsync(batchPaths);
             var allFiles = new List<string>();
-            foreach (var path in batchPaths)
+            for (var i = 0; i < batchPaths.Count; i++)
             {
-                if (Directory.Exists(path))
+                if (kinds[i] == PathKind.Directory)
                 {
                     // Walk the tree off the UI thread so dropping a large folder does not freeze the window.
-                    var folder = path;
+                    var folder = batchPaths[i];
                     allFiles.AddRange(await Task.Run(() => GetFilesRecursive(folder)));
                 }
-                else if (_fileSystem.FileExists(path))
+                else if (kinds[i] == PathKind.File)
                 {
-                    allFiles.Add(path);
+                    allFiles.Add(batchPaths[i]);
                 }
             }
 

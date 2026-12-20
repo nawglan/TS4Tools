@@ -49,6 +49,12 @@ public sealed class ReplacedResourceEditsTests : IAsyncDisposable
     private readonly FakeResourceOpsDialogService _ops = new();
     private readonly List<MainWindowViewModel> _viewModels = [];
 
+    /// <summary>
+    /// The "UI thread" of the tests that check what is open while a message is shown: the import looks for its files
+    /// off the UI thread (GitHub issue 204), and on this context it then goes on on one thread, as on the real UI thread.
+    /// </summary>
+    private readonly SingleThreadSynchronizationContext _ui = new();
+
     /// <summary>The package of the last view model that <see cref="OpenAsync"/> made.</summary>
     private DbpfPackage? _package;
 
@@ -57,7 +63,19 @@ public sealed class ReplacedResourceEditsTests : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         foreach (var vm in _viewModels) await vm.DisposeAsync();
+        _ui.Dispose();
         try { Directory.Delete(_tempDir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+    }
+
+    /// <summary>
+    /// The status of <paramref name="vm"/>, read on <see cref="_ui"/> after the work that runs there now: the message
+    /// opens at the end of the busy state, and the stop report sets its status in the same turn, after it.
+    /// </summary>
+    private async Task<string> StatusAfterThisTurnAsync(MainWindowViewModel vm)
+    {
+        var status = "";
+        await _ui.InvokeAsync(() => status = vm.StatusMessage);
+        return status;
     }
 
     private static byte[] StringTable(string value, ResourceKey? key = null)
@@ -576,12 +594,12 @@ public sealed class ReplacedResourceEditsTests : IAsyncDisposable
             return close.Task;
         };
 
-        var import = vm.ImportBatchFilesAsync(files, "test");
+        var import = _ui.RunAsync(() => vm.ImportBatchFilesAsync(files, "test"));
         await shown.Task;
 
         _ops.Messages.Should().Equal([ReplacedEditsDroppedMessage], "the stop report waits for the open message");
         import.IsCompleted.Should().BeFalse();
-        vm.StatusMessage.Should().Be("Stopped. 1 of 2 files imported.");
+        (await StatusAfterThisTurnAsync(vm)).Should().Be("Stopped. 1 of 2 files imported.");
 
         close.SetResult();
         await import;
@@ -666,9 +684,9 @@ public sealed class ReplacedResourceEditsTests : IAsyncDisposable
         };
 
         // The stop report sets its status, then waits for the message about the dropped edits before it opens.
-        var import = vm.ImportBatchFilesAsync([ImportFile(), ImportOtherFile()], "test");
+        var import = _ui.RunAsync(() => vm.ImportBatchFilesAsync([ImportFile(), ImportOtherFile()], "test"));
         await shown.Task;
-        vm.StatusMessage.Should().Be("Stopped. 1 of 2 files imported.");
+        (await StatusAfterThisTurnAsync(vm)).Should().Be("Stopped. 1 of 2 files imported.");
         fail.SetException(FakeFailures.OnPurpose(new InvalidOperationException("the dialog failed")));
         await import;
         await vm.ReplacedEditsNoticeTask;
