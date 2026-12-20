@@ -3048,27 +3048,63 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         var package = _package;
         var fileName = _fileSystem.GetFileName(PackagePath);
-        if (TryBeginSave(fileName, owner) is not { } session) return SaveNotDone();
-        PackageSaveDamagedException? damaged = null;
-        try
+
+        // The steps after the write are part of the write: a failure there is a save error, as before. No call shows
+        // a busy indicator without a count here (issue #161 point 4): the steps do not await, so the end of the save
+        // follows with no repaint in between, and that end resets the progress bar.
+        return await RunSaveAsync(fileName, owner, package, async session =>
         {
-            if (SaveStartingForTesting is { } hold) await hold(session);
             await package.SaveAsync(session, session.Token);
-            ShowSaveBusyWithoutCount(session);
             SetPackageDirty(false);
             RefreshResourceSizes();
             StatusMessage = "Package saved";
+        }) ?? SaveNotDone();
+    }
+
+    /// <summary>
+    /// The frame of every save of the open package (Save, Save As, Save Copy As): takes the save state
+    /// (<see cref="TryBeginSave"/>), lets a test hold the save (<see cref="SaveStartingForTesting"/>), runs the write,
+    /// sets the status of a save that was stopped or failed, and ends the save state in a finally block
+    /// (<see cref="EndSaveAsync"/>, with the dialog for a package file that may be damaged).
+    /// </summary>
+    /// <param name="fileName">The file name for the status messages.</param>
+    /// <param name="owner">The holder of a batch that saves (see <see cref="SavePackageAsync"/>), or null.</param>
+    /// <param name="package">The package that is written, for the note of a damaged file.</param>
+    /// <param name="write">The write and the steps that belong to it: a Stop or an exception in it ends the save as
+    /// stopped or failed.</param>
+    /// <param name="afterWrite">Steps after a write that succeeded that are not part of it (Save As opens the saved
+    /// file), still inside the save state; an exception in them leaves this method; null if none.</param>
+    /// <returns>Null if the save state was refused (the status says why); else the result.</returns>
+    /// <remarks>
+    /// Before, Save, Save As and Save Copy As each repeated these steps (issue #161 point 3). No legacy counterpart:
+    /// the legacy saves block the UI thread under a wait cursor (legacy_references/Sims4Tools/s4pe/MainForm.cs lines
+    /// 841-928).
+    /// </remarks>
+    private async Task<SaveOutcome?> RunSaveAsync(string fileName, BusyOperation? owner, DbpfPackage package,
+        Func<SaveSession, Task> write, Func<SaveSession, Task>? afterWrite = null)
+    {
+        if (TryBeginSave(fileName, owner) is not { } session) return null;
+        PackageSaveDamagedException? damaged = null;
+        try
+        {
+            try
+            {
+                if (SaveStartingForTesting is { } hold) await hold(session);
+                await write(session);
+            }
+            catch (OperationCanceledException) when (session.Token.IsCancellationRequested)
+            {
+                StatusMessage = SaveStoppedMessage(fileName);
+                return SaveNotDone();
+            }
+            catch (Exception ex)
+            {
+                damaged = NoteSaveError(ex, package);
+                return SaveNotDone();
+            }
+
+            if (afterWrite != null) await afterWrite(session);
             return SaveOutcome.Saved;
-        }
-        catch (OperationCanceledException) when (session.Token.IsCancellationRequested)
-        {
-            StatusMessage = SaveStoppedMessage(fileName);
-            return SaveNotDone();
-        }
-        catch (Exception ex)
-        {
-            damaged = NoteSaveError(ex, package);
-            return SaveNotDone();
         }
         finally
         {
@@ -3233,45 +3269,23 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         }
 
         var fileName = _fileSystem.GetFileName(path);
-        if (TryBeginSave(fileName, owner) is not { } session) return SaveNotDone();
 
         // The text of the dialog that says the file was saved but cannot be used, or null. The dialog is shown after
         // EndSave, so that the progress bar and the wait cursor are off while it is open. For a save that took the
         // busy state itself, EndSave also releases the state, so work that waits for the save goes on while the
-        // dialog is open (issue #165). An owner save (the auto-save of an import) keeps the state of its batch.
-        string? savedButNotShown;
-        PackageSaveDamagedException? damaged = null;
-        try
-        {
-            try
-            {
-                if (SaveStartingForTesting is { } hold) await hold(session);
-                await package.SaveAsAsync(path, session, session.Token);
-            }
-            catch (OperationCanceledException) when (session.Token.IsCancellationRequested)
-            {
-                // Nothing was moved into place: the package from before the save is still the open package.
-                StatusMessage = SaveStoppedMessage(fileName);
-                return SaveNotDone();
-            }
-            catch (Exception ex)
-            {
-                damaged = NoteSaveError(ex, package);
-                return SaveNotDone();
-            }
-
-            savedButNotShown = await ReopenSavedPackageAsync(path, fileName, session);
-        }
-        finally
-        {
-            await EndSaveAsync(session, damaged);
-        }
+        // dialog is open (issue #165). An owner save (the auto-save of an import) keeps the state of its batch. A stop
+        // of the write moves nothing into place: the package from before the save is still the open package.
+        string? savedButNotShown = null;
+        var outcome = await RunSaveAsync(fileName, owner, package,
+            async session => await package.SaveAsAsync(path, session, session.Token),
+            async session => savedButNotShown = await ReopenSavedPackageAsync(path, fileName, session));
+        if (outcome is not { IsSaved: true }) return outcome ?? SaveNotDone();
 
         if (savedButNotShown != null)
         {
             await ResourceOpsDialogs.ShowMessageAsync(savedButNotShown, "Save Package As");
         }
-        return SaveOutcome.Saved;
+        return outcome;
     }
 
     /// <summary>
@@ -3435,27 +3449,12 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         }
 
         var copyName = _fileSystem.GetFileName(copyPath);
-        if (TryBeginSave(copyName) is not { } session) return;
-        PackageSaveDamagedException? damaged = null;
-        try
+        await RunSaveAsync(copyName, owner: null, package, async session =>
         {
-            if (SaveStartingForTesting is { } hold) await hold(session);
             await package.SaveAsAsync(copyPath, session, session.Token);
             // Don't update PackagePath, Title or the dirty flag - this is a copy
             StatusMessage = $"Copy saved to {copyName}";
-        }
-        catch (OperationCanceledException) when (session.Token.IsCancellationRequested)
-        {
-            StatusMessage = SaveStoppedMessage(copyName);
-        }
-        catch (Exception ex)
-        {
-            damaged = NoteSaveError(ex, package);
-        }
-        finally
-        {
-            await EndSaveAsync(session, damaged);
-        }
+        });
     }
 
     /// <summary>
