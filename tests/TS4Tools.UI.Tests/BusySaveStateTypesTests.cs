@@ -162,6 +162,66 @@ public sealed class BusySaveStateTypesTests : IDisposable
     }
 
     [Fact]
+    public async Task RunItemsAsync_RunsAndReportsEachItem()
+    {
+        var vm = await OpenAsync();
+        using var busy = vm.TryBeginBusy("Testing", "items")!;
+        var ran = new List<int>();
+
+        var end = await busy.RunItemsAsync(3, i =>
+        {
+            ran.Add(i);
+            busy.Completed.Should().Be(i, "each item is reported done before the next one starts");
+            return ValueTask.FromResult(true);
+        });
+
+        end.Should().Be(new MainWindowViewModel.BatchEnd(Stopped: false, Index: 3));
+        ran.Should().Equal(0, 1, 2);
+        (busy.Completed, busy.Total).Should().Be((3, 3));
+        vm.ProgressText.Should().Be("Testing: 3 of 3 items");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task RunItemsAsync_AStopBetweenTwoItems_EndsBeforeTheNextItem()
+    {
+        var vm = await OpenAsync();
+        using var busy = vm.TryBeginBusy("Testing", "items")!;
+        vm.BetweenItemsForTesting = b =>
+        {
+            if (b.Completed == 2) vm.StopBusyCommand.Execute(null);
+            return Task.CompletedTask;
+        };
+        var ran = new List<int>();
+
+        var end = await busy.RunItemsAsync(5, i =>
+        {
+            ran.Add(i);
+            return ValueTask.FromResult(true);
+        });
+
+        end.Should().Be(new MainWindowViewModel.BatchEnd(Stopped: true, Index: 2), "the third item did not start");
+        ran.Should().Equal(0, 1);
+        busy.Completed.Should().Be(2);
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task RunPhaseAsync_AnItemThatEndsTheBatch_IsNotReportedDone()
+    {
+        var vm = await OpenAsync();
+        using var busy = vm.TryBeginBusy("Testing", "items")!;
+        busy.Report(7, 9);
+
+        var end = await busy.RunPhaseAsync("Second", "files", 4, i => ValueTask.FromResult(i != 1));
+
+        end.Should().Be(new MainWindowViewModel.BatchEnd(Stopped: false, Index: 1));
+        (busy.Name, busy.Unit, busy.Completed, busy.Total).Should().Be(("Second", "files", 1, 4));
+        vm.ProgressText.Should().Be("Second: 1 of 4 files");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
     public void SaveOutcome_Saved_HasNoReason()
     {
         var saved = MainWindowViewModel.SaveOutcome.Saved;

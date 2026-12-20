@@ -838,6 +838,12 @@ public partial class MainWindowViewModel
         }
     }
 
+    /// <summary>How a batch of <see cref="BusyOperation.RunItemsAsync"/> ended.</summary>
+    /// <param name="Stopped">Whether the user pressed Stop: the item of <paramref name="Index"/> did not start.</param>
+    /// <param name="Index">The item that did not start (a stop), or the item that ended the batch; the count of items
+    /// when every item ran.</param>
+    internal readonly record struct BatchEnd(bool Stopped, int Index);
+
     /// <summary>
     /// One operation that holds the busy state: its name and count for the status bar, the token that Stop cancels,
     /// and the end of the state when it is disposed.
@@ -1113,6 +1119,45 @@ public partial class MainWindowViewModel
             }
 
             return !IsStopRequested;
+        }
+
+        /// <summary>
+        /// Runs the items of a batch: reports 0 of <paramref name="count"/>, then for each item checks Stop
+        /// (<see cref="ContinueAsync"/>), runs it and reports it done.
+        /// </summary>
+        /// <param name="count">The items of the batch.</param>
+        /// <param name="runItem">Runs the item of an index. It returns false to end the batch after this item, which
+        /// is then not reported done (the item sets what the end means).</param>
+        /// <returns>How the batch ended.</returns>
+        /// <remarks>
+        /// Before, each of the eight batch loops repeated these steps (issue #172 point 4). The loops still take and
+        /// release the busy state, and report a stop, themselves: those steps differ from batch to batch.
+        /// </remarks>
+        public ValueTask<BatchEnd> RunItemsAsync(int count, Func<int, ValueTask<bool>> runItem)
+        {
+            Report(0, count);
+            return RunLoopAsync(count, runItem);
+        }
+
+        /// <summary>
+        /// <see cref="RunItemsAsync"/> as a new phase of the operation (<see cref="BeginPhase"/>), with its own name
+        /// and unit.
+        /// </summary>
+        public ValueTask<BatchEnd> RunPhaseAsync(string name, string? unit, int count, Func<int, ValueTask<bool>> runItem)
+        {
+            BeginPhase(name, unit, count);
+            return RunLoopAsync(count, runItem);
+        }
+
+        private async ValueTask<BatchEnd> RunLoopAsync(int count, Func<int, ValueTask<bool>> runItem)
+        {
+            for (var i = 0; i < count; i++)
+            {
+                if (!await ContinueAsync(i)) return new(Stopped: true, Index: i);
+                if (!await runItem(i)) return new(Stopped: false, Index: i);
+                Report(i + 1, count);
+            }
+            return new(Stopped: false, Index: count);
         }
 
         private async ValueTask YieldIfDueAsync()

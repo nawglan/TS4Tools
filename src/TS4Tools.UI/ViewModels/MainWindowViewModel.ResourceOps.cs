@@ -1044,15 +1044,8 @@ public partial class MainWindowViewModel
         Exception? readFailure = null;
         try
         {
-            busy.Report(0, items.Count);
-            for (var i = 0; i < items.Count; i++)
+            var run = await busy.RunItemsAsync(items.Count, async i =>
             {
-                if (!await busy.ContinueAsync(i))
-                {
-                    end = DuplicateEnd.Stopped;
-                    break;
-                }
-
                 // One item is never cut off: the read does not take the token, and the copy is added at once.
                 var source = items[i];
                 if (ResolveEntry(source) is { } entry)
@@ -1067,9 +1060,9 @@ public partial class MainWindowViewModel
                         done++;
                     }
                 }
-                busy.Report(i + 1, items.Count);
-            }
-            if (end != DuplicateEnd.Stopped) end = DuplicateEnd.Completed;
+                return true;
+            });
+            end = run.Stopped ? DuplicateEnd.Stopped : DuplicateEnd.Completed;
         }
         catch (Exception ex) when (ex is IOException or PackageFormatException)
         {
@@ -1632,22 +1625,16 @@ public partial class MainWindowViewModel
 
             var s = batch.Settings;
             total = output.Count;
-            busy.Report(0, total);
-            for (var i = 0; i < output.Count; i++)
+            var run = await busy.RunItemsAsync(total, async i =>
             {
-                if (!await busy.ContinueAsync(i))
-                {
-                    stopped = true;
-                    break;
-                }
-
                 var data = output[i];
                 var one = await ImportStreamAsync(data.Data, data.Tgin, s.UseName, s.AllowRename, s.Compress,
                     s.DuplicateHandling, select: false, busy);
                 if (one.Added) added++;
                 changed |= one.Changed;
-                busy.Report(i + 1, total);
-            }
+                return true;
+            });
+            stopped = run.Stopped;
 
             ApplyFilter();
         }
@@ -2301,15 +2288,8 @@ public partial class MainWindowViewModel
         {
             var dupKeys = DuplicateKeys(package.FindAll(e => e.Key.ResourceType == StblResourceType));
             total = dupKeys.Count;
-            busy.BeginPhase("Cleaning up", "string tables", total);
-            for (var i = 0; i < dupKeys.Count; i++)
+            var run = await busy.RunPhaseAsync("Cleaning up", "string tables", total, async i =>
             {
-                if (!await busy.ContinueAsync(i))
-                {
-                    stopped = true;
-                    break;
-                }
-
                 // One key is merged as a whole: its tables are read, then the merged table is added and the old
                 // ones are deleted with no await in between.
                 var dupKey = dupKeys[i];
@@ -2352,8 +2332,9 @@ public partial class MainWindowViewModel
                     AddResourceItem(newEntry, select: false, refreshList: false);
                 }
                 merged++;
-                busy.Report(i + 1, total);
-            }
+                return true;
+            });
+            stopped = run.Stopped;
 
             if (!stopped)
             {
@@ -2521,19 +2502,12 @@ public partial class MainWindowViewModel
                 .Where(match => match.Data != null)
                 .ToList();
             total = items.Count;
-            busy.Report(0, total);
 
             // Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 709-714 (nmOK: after a name that
             // could not be added, the next file is imported without its name)
             var nmOk = true;
-            for (var i = 0; i < items.Count; i++)
+            var run = await busy.RunItemsAsync(total, async i =>
             {
-                if (!await busy.ContinueAsync(i))
-                {
-                    stopped = true;
-                    break;
-                }
-
                 var match = items[i];
                 var baseName = Path.GetFileNameWithoutExtension(match.FileName);
                 var tgin = new Tgin(ThumbnailTypeId, 0, Wrappers.Hashing.FnvHash.Fnv64(baseName), baseName);
@@ -2542,8 +2516,9 @@ public partial class MainWindowViewModel
                 nmOk = !one.NamesFailed;
                 if (one.Added) imported++;
                 changed |= one.Changed;
-                busy.Report(i + 1, total);
-            }
+                return true;
+            });
+            stopped = run.Stopped;
 
             ApplyFilter();
         }
@@ -2757,24 +2732,18 @@ public partial class MainWindowViewModel
 
                 if (!stopped && resources.Count > 0)
                 {
-                    busy.BeginPhase("Importing", "files", resources.Count);
                     var nmOk = true;
-                    for (var i = 0; i < resources.Count; i++)
+                    var run = await busy.RunPhaseAsync("Importing", "files", resources.Count, async i =>
                     {
-                        if (!await busy.ContinueAsync(i))
-                        {
-                            stopped = true;
-                            break;
-                        }
-
                         var file = resources[i];
                         var one = await ImportFileAsync(file, Tgin.Parse(file), nmOk && s.UseName, s.AllowRename,
                             s.Compress, s.DuplicateHandling, select: false, busy);
                         nmOk = !one.NamesFailed;
                         if (one.Added) imported++;
                         filesChanged |= one.Changed;
-                        busy.Report(i + 1, resources.Count);
-                    }
+                        return true;
+                    });
+                    stopped = run.Stopped;
                 }
 
                 ApplyFilter();
@@ -3185,23 +3154,15 @@ public partial class MainWindowViewModel
 
         var keys = selection == null ? null : new HashSet<ResourceKey>(selection);
         var skipAll = false;
-        busy.BeginPhase("Importing", "packages", packageList.Count);
-
-        for (var i = 0; i < packageList.Count; i++)
+        var run = await busy.RunPhaseAsync("Importing", "packages", packageList.Count, async i =>
         {
-            if (!await busy.ContinueAsync(i))
-            {
-                result.EndAs(ImportEnd.Stopped);
-                break;
-            }
-
             var filename = packageList[i];
             if (!string.IsNullOrEmpty(PackagePath) &&
                 string.Equals(Path.GetFullPath(PackagePath), Path.GetFullPath(filename), StringComparison.Ordinal))
             {
                 await ResourceOpsDialogs.ShowMessageAsync("Skipping current package.", title);
                 busy.Report(i + 1, packageList.Count);
-                continue;
+                return true;
             }
 
             StatusMessage = $"Importing {Path.GetFileNameWithoutExtension(filename)}...";
@@ -3214,19 +3175,19 @@ public partial class MainWindowViewModel
             catch (Exception ex) when (ex is PackageFormatException or InvalidDataException or IOException or UnauthorizedAccessException)
             {
                 busy.Report(i + 1, packageList.Count);
-                if (skipAll) continue;
+                if (skipAll) return true;
                 // Source: Import.cs lines 370-389 ("Skip this", "Skip all", "Abort")
                 var choice = await ResourceOpsDialogs.AskChoiceAsync(
                     $"Could not open package {Path.GetFileName(filename)}.\n{ErrorText.Of(ex)}", title,
                     ["Skip this", "Skip all", "Abort"], defaultIndex: 0, cancelIndex: 2);
-                if (choice == 0) continue;
+                if (choice == 0) return true;
                 if (choice == 1)
                 {
                     skipAll = true;
-                    continue;
+                    return true;
                 }
                 result.EndAs(ImportEnd.Aborted);
-                break;
+                return false;
             }
 
             var abort = false;
@@ -3311,12 +3272,12 @@ public partial class MainWindowViewModel
             if (stoppedInRead)
             {
                 result.EndAs(ImportEnd.Stopped);
-                break;
+                return false;
             }
             if (abort)
             {
                 result.EndAs(ImportEnd.Aborted);
-                break;
+                return false;
             }
             busy.Report(i + 1, packageList.Count);
 
@@ -3336,7 +3297,7 @@ public partial class MainWindowViewModel
                 {
                     result.EndAs(ImportEnd.Stopped);
                     if (sourceChanged) result.Unsaved = i + 1;
-                    break;
+                    return false;
                 }
                 else
                 {
@@ -3345,10 +3306,12 @@ public partial class MainWindowViewModel
                     result.EndAs(ImportEnd.SaveFailed, save?.Failure);
                     result.SourcesNotStarted = packageList.Count - (i + 1);
                     if (sourceChanged) result.Unsaved = i + 1;
-                    break;
+                    return false;
                 }
             }
-        }
+            return true;
+        });
+        if (run.Stopped) result.EndAs(ImportEnd.Stopped);
 
         ApplyFilter();
 #pragma warning disable CS8524 // See ImportEnd.
@@ -3513,18 +3476,11 @@ public partial class MainWindowViewModel
             // Inside the try: an exception here must release the busy state too.
             var rows = ResolveForExport(items);
             total = rows.Count;
-            busy.Report(0, rows.Count);
-            for (var i = 0; i < rows.Count; i++)
-            {
-                // Stop takes effect here, before a file starts, and after the existence check of the file (below):
-                // a file whose read or write was started is finished.
-                if (!await busy.ContinueAsync(i))
-                {
-                    end = ExportEnd.Stopped;
-                    notTried = rows.Count - i;
-                    break;
-                }
 
+            // Stop takes effect before a file starts, and after the existence check of the file (below): a file whose
+            // read or write was started is finished.
+            var run = await busy.RunItemsAsync(rows.Count, async i =>
+            {
                 var (item, entry) = rows[i];
                 var file = Path.Combine(folder, Tgin.From(entry.Key, item.InstanceName).ToFileName());
                 var write = true;
@@ -3537,7 +3493,7 @@ public partial class MainWindowViewModel
                 {
                     end = ExportEnd.Stopped;
                     notTried = rows.Count - i;
-                    break;
+                    return false;
                 }
 
                 if (exists)
@@ -3560,7 +3516,7 @@ public partial class MainWindowViewModel
                         {
                             end = ExportEnd.Abandoned;
                             notTried = rows.Count - i;
-                            break;
+                            return false;
                         }
                     }
                 }
@@ -3587,11 +3543,16 @@ public partial class MainWindowViewModel
                         {
                             end = ExportEnd.StoppedAfterFailures;
                             notTried = rows.Count - (i + 1);
-                            break;
+                            return false;
                         }
                     }
                 }
-                busy.Report(i + 1, rows.Count);
+                return true;
+            });
+            if (run.Stopped)
+            {
+                end = ExportEnd.Stopped;
+                notTried = rows.Count - run.Index;
             }
         }
         finally
@@ -3811,18 +3772,11 @@ public partial class MainWindowViewModel
                     var rows = ResolveForExport(items);
                     total = rows.Count;
                     var sourceNames = new Dictionary<ulong, string>();
-                    busy.Report(0, total);
 
-                    for (var i = 0; i < rows.Count; i++)
+                    // Stop takes effect before a resource starts. The target is built in memory and written after the
+                    // loop, so a stop leaves a target with the resources before it (below).
+                    var run = await busy.RunItemsAsync(total, async i =>
                     {
-                        // Stop takes effect here, before a resource starts. The target is built in memory and written
-                        // after the loop, so a stop leaves a target with the resources before it (below).
-                        if (!await busy.ContinueAsync(i))
-                        {
-                            stopped = true;
-                            break;
-                        }
-
                         var (item, entry) = rows[i];
                         if (!string.IsNullOrEmpty(item.InstanceName))
                         {
@@ -3833,8 +3787,9 @@ public partial class MainWindowViewModel
                         {
                             exported++;
                         }
-                        busy.Report(i + 1, total);
-                    }
+                        return true;
+                    });
+                    stopped = run.Stopped;
 
                     // A stop before any resource was copied changes nothing: no file is created or rewritten.
                     if (!stopped || exported > 0)
