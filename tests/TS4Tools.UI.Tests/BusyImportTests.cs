@@ -1326,6 +1326,69 @@ public sealed class BusyImportTests : IDisposable
         await vm.DisposeAsync();
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PasteReplace_AtATurnOfTheWindow_TheRowsReplacedSoFarShowThatTheyAreDeleted(bool atAYield)
+    {
+        // The window gets a turn at a yield (and at the seam that stands for one). The rows that the batch replaced so
+        // far must show it there, with the change announced, not only at the end of the batch.
+        const int K = 7;
+        var vm = await OpenAndCopyAllAsync(20);
+        var oldRows = vm.Resources.ToList();
+        var announced = new HashSet<ResourceItemViewModel>(ReferenceEqualityComparer.Instance);
+        PropertyChangedEventHandler onRow = (sender, e) =>
+        {
+            if (e.PropertyName == nameof(ResourceItemViewModel.IsDeleted)) announced.Add((ResourceItemViewModel)sender!);
+        };
+        var stateAnnounced = 0;
+        PropertyChangedEventHandler onState = (_, e) =>
+        {
+            if (e.PropertyName == nameof(MainWindowViewModel.SelectionDeletedState)) stateAnnounced++;
+        };
+        List<ResourceItemViewModel>? deletedAtTheTurn = null;
+        List<ResourceItemViewModel>? announcedAtTheTurn = null;
+        var stateAnnouncedAtTheTurn = 0;
+        var turns = 0;
+        Func<MainWindowViewModel.BusyOperation, Task> atTheTurn = _ =>
+        {
+            // The turn before item K, so after K items.
+            if (++turns != K) return Task.CompletedTask;
+            deletedAtTheTurn = oldRows.Where(r => r.IsDeleted).ToList();
+            announcedAtTheTurn = [.. announced];
+            stateAnnouncedAtTheTurn = stateAnnounced;
+            return Task.CompletedTask;
+        };
+        if (atAYield)
+        {
+            vm.BusyYieldInterval = TimeSpan.Zero;
+            vm.YieldForTesting = atTheTurn;
+        }
+        else
+        {
+            vm.BusyYieldInterval = TimeSpan.FromHours(1);
+            vm.BetweenItemsForTesting = atTheTurn;
+        }
+        foreach (var row in oldRows) row.PropertyChanged += onRow;
+        vm.PropertyChanged += onState;
+        try
+        {
+            await vm.PasteResourceCommand.ExecuteAsync(null);
+        }
+        finally
+        {
+            foreach (var row in oldRows) row.PropertyChanged -= onRow;
+            vm.PropertyChanged -= onState;
+        }
+
+        vm.StatusMessage.Should().Be("Pasted 20 resource(s)");
+        deletedAtTheTurn.Should().NotBeNull("the batch had a turn of the window after item " + K);
+        deletedAtTheTurn.Should().Equal(oldRows.Take(K), "the first K pasted resources replaced these rows");
+        announcedAtTheTurn.Should().BeEquivalentTo(oldRows.Take(K), "each of them announced the change");
+        stateAnnouncedAtTheTurn.Should().BeGreaterThan(0, "the selected rows changed, so the selection state is new");
+        await vm.DisposeAsync();
+    }
+
     [Fact]
     public async Task PasteReplace_FindsTheExistingResourcesInAnIndexBuiltOnce()
     {
