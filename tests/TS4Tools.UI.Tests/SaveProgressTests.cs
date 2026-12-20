@@ -20,7 +20,7 @@ namespace TS4Tools.UI.Tests;
 /// status bar says a save is running. A save is held "in progress" with the
 /// <see cref="MainWindowViewModel.SaveStartingForTesting"/> seam.
 /// </remarks>
-public sealed class SaveProgressTests : IDisposable
+public sealed class SaveProgressTests : IAsyncDisposable
 {
     private static readonly ResourceKey StblKey = new(0x220557DA, 0, 0x1111);
     private static readonly ResourceKey TextKey = new(0x03B33DDF, 0, 0x3333);
@@ -31,9 +31,40 @@ public sealed class SaveProgressTests : IDisposable
 
     public SaveProgressTests() => Directory.CreateDirectory(_tempDir);
 
-    public void Dispose()
+    // Cleanup runs also when an assertion fails halfway through a test (issue #166). Each gate is released first,
+    // so that a held save or a held picker ends. Then each view model is disposed, so that it closes its package
+    // file. Then the folder goes. Disposing a view model a second time does nothing, so a test can still dispose
+    // its view model itself where it reads the file afterwards.
+    private readonly List<MainWindowViewModel> _viewModels = [];
+    private readonly List<SaveGate> _saveGates = [];
+    private readonly List<TaskCompletionSource> _pickers = [];
+
+    public async ValueTask DisposeAsync()
     {
+        foreach (var gate in _saveGates) gate.Release();
+        foreach (var picker in _pickers) picker.TrySetResult();
+        foreach (var vm in _viewModels) await vm.DisposeAsync();
         try { Directory.Delete(_tempDir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+    }
+
+    private MainWindowViewModel Track(MainWindowViewModel vm)
+    {
+        _viewModels.Add(vm);
+        return vm;
+    }
+
+    private SaveGate NewGate()
+    {
+        var gate = new SaveGate();
+        _saveGates.Add(gate);
+        return gate;
+    }
+
+    private TaskCompletionSource NewPicker()
+    {
+        var picker = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _pickers.Add(picker);
+        return picker;
     }
 
     /// <summary>Holds a save at its start until <see cref="Release"/> is called.</summary>
@@ -76,6 +107,7 @@ public sealed class SaveProgressTests : IDisposable
         {
             SaveSettingsAsync = MainWindowViewModel.NoSettingsSave
         };
+        Track(vm);
         await vm.OpenRecentFileCommand.ExecuteAsync(path);
         vm.HasOpenPackage.Should().BeTrue();
         return vm;
@@ -88,6 +120,7 @@ public sealed class SaveProgressTests : IDisposable
             ResourceOpsDialogs = ops,
             SaveSettingsAsync = MainWindowViewModel.NoSettingsSave
         };
+        Track(vm);
         await vm.OpenRecentFileCommand.ExecuteAsync(path);
         vm.HasOpenPackage.Should().BeTrue();
         return vm;
@@ -125,7 +158,7 @@ public sealed class SaveProgressTests : IDisposable
     {
         var path = await CreatePackageFileAsync();
         var vm = await OpenAsync(path);
-        var gate = new SaveGate();
+        var gate = NewGate();
         vm.SaveStartingForTesting = gate.Hook;
 
         var save = vm.SaveCommand.ExecuteAsync(null);
@@ -149,7 +182,7 @@ public sealed class SaveProgressTests : IDisposable
     {
         var path = await CreatePackageFileAsync();
         var vm = await OpenAsync(path);
-        var gate = new SaveGate();
+        var gate = NewGate();
         vm.SaveStartingForTesting = gate.Hook;
         var texts = new List<string>();
         PropertyChangedEventHandler handler = (_, e) =>
@@ -226,7 +259,7 @@ public sealed class SaveProgressTests : IDisposable
         var path = await CreatePackageFileAsync();
         var newPath = Path.Combine(_tempDir, "new.package");
         var vm = await OpenAsync(path);
-        var gate = new SaveGate();
+        var gate = NewGate();
         vm.SaveStartingForTesting = gate.Hook;
         _dialogs.SavePaths.Enqueue(newPath);
 
@@ -258,10 +291,10 @@ public sealed class SaveProgressTests : IDisposable
         var path = await CreatePackageFileAsync();
         var newPath = Path.Combine(_tempDir, "second.package");
         var vm = await OpenAsync(path);
-        var picker = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var picker = NewPicker();
         _dialogs.SavePathGate = picker.Task;
         _dialogs.SavePaths.Enqueue(newPath);
-        var gate = new SaveGate();
+        var gate = NewGate();
         vm.SaveStartingForTesting = gate.Hook;
 
         var pickerSave = copy ? vm.SaveCopyAsCommand.ExecuteAsync(null) : vm.SaveAsCommand.ExecuteAsync(null);
@@ -291,7 +324,7 @@ public sealed class SaveProgressTests : IDisposable
         var path = await CreatePackageFileAsync();
         var copyPath = Path.Combine(_tempDir, "copy.package");
         var vm = await OpenAsync(path);
-        var gate = new SaveGate();
+        var gate = NewGate();
         vm.SaveStartingForTesting = gate.Hook;
         _dialogs.SavePaths.Enqueue(copyPath);
 
@@ -329,8 +362,9 @@ public sealed class SaveProgressTests : IDisposable
             ExitProcess = () => exits++,
             Clock = clock,
         };
+        Track(vm);
         await vm.OpenRecentFileCommand.ExecuteAsync(path);
-        var gate = new SaveGate();
+        var gate = NewGate();
         vm.SaveStartingForTesting = gate.Hook;
         var save = vm.SaveCommand.ExecuteAsync(null);
         var progress = await gate.Started;
@@ -383,11 +417,12 @@ public sealed class SaveProgressTests : IDisposable
             ExitProcess = () => exits++,
             Clock = clock,
         };
+        Track(vm);
         await vm.OpenRecentFileCommand.ExecuteAsync(path);
         await SelectAsync(vm, StblKey);
         vm.ToggleCompressedCommand.Execute(null);
         vm.IsPackageDirty.Should().BeTrue();
-        var gate = new SaveGate();
+        var gate = NewGate();
         vm.SaveStartingForTesting = gate.Hook;
         _dialogs.SaveAnswers.Enqueue(SavePromptResult.Save);
 
@@ -432,7 +467,7 @@ public sealed class SaveProgressTests : IDisposable
         var path = await CreatePackageFileAsync();
         var otherPath = await CreatePackageFileAsync("other.package");
         var vm = await OpenAsync(path);
-        var gate = new SaveGate();
+        var gate = NewGate();
         vm.SaveStartingForTesting = gate.Hook;
 
         var save = vm.SaveCommand.ExecuteAsync(null);
@@ -482,7 +517,7 @@ public sealed class SaveProgressTests : IDisposable
         vm.IsResourceDirty.Should().BeTrue();
 
         // Save Copy As does not commit pending edits (legacy FileSaveCopyAs), so the edit is still pending during it.
-        var gate = new SaveGate();
+        var gate = NewGate();
         vm.SaveStartingForTesting = gate.Hook;
         _dialogs.SavePaths.Enqueue(Path.Combine(_tempDir, "copy.package"));
         var save = vm.SaveCopyAsCommand.ExecuteAsync(null);
@@ -531,7 +566,7 @@ public sealed class SaveProgressTests : IDisposable
         var vm = await OpenAsync(path);
         MainWindowShortcuts.Resolve(Key.S, KeyModifiers.Control | KeyModifiers.Shift, vm, null).Should().NotBeNull();
 
-        var gate = new SaveGate();
+        var gate = NewGate();
         vm.SaveStartingForTesting = gate.Hook;
         var save = vm.SaveCommand.ExecuteAsync(null);
         await gate.Started;
@@ -565,7 +600,7 @@ public sealed class SaveProgressTests : IDisposable
         var ops = new FakeResourceOpsDialogService();
         var vm = await OpenAsync(path, ops);
         await SelectAsync(vm, StblKey);
-        var picker = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var picker = NewPicker();
         ops.ReplaceFileGate = picker.Task;
         ops.ReplaceFiles.Enqueue("/replacement.bin");
         _fileSystem.SetupFile("/replacement.bin", [5, 6, 7]);
@@ -753,7 +788,7 @@ public sealed class SaveProgressTests : IDisposable
         var ops = new FakeResourceOpsDialogService();
         var vm = await OpenAsync(path, ops);
         await SelectAsync(vm, TextKey);
-        var picker = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var picker = NewPicker();
         ops.ReplaceFileGate = picker.Task;
         ops.ReplaceFiles.Enqueue("/replacement.bin");
         _fileSystem.SetupFile("/replacement.bin", [5, 6, 7]);
@@ -778,7 +813,7 @@ public sealed class SaveProgressTests : IDisposable
         var ops = new FakeResourceOpsDialogService();
         var vm = await OpenAsync(path, ops);
         await SelectAsync(vm, TextKey);
-        var picker = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var picker = NewPicker();
         ops.ReplaceFileGate = picker.Task;
         ops.ReplaceFiles.Enqueue("/replacement.bin");
         _fileSystem.SetupFile("/replacement.bin", [5, 6, 7]);
@@ -849,7 +884,7 @@ public sealed class SaveProgressTests : IDisposable
         var otherPath = await CreatePackageFileAsync("other.package");
         var newPath = Path.Combine(_tempDir, "second.package");
         var vm = await OpenAsync(path);
-        var picker = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var picker = NewPicker();
         _dialogs.SavePathGate = picker.Task;
         _dialogs.SavePaths.Enqueue(newPath);
 
@@ -887,7 +922,7 @@ public sealed class SaveProgressTests : IDisposable
         var savedPath = Path.Combine(_tempDir, "saved.package");
         var secondPath = Path.Combine(_tempDir, "second.package");
         var vm = await OpenAsync(path);
-        var picker = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var picker = NewPicker();
         _dialogs.SavePathGate = picker.Task;
         var pickerSave = copy ? vm.SaveCopyAsCommand.ExecuteAsync(null) : vm.SaveAsCommand.ExecuteAsync(null);
 
@@ -919,7 +954,7 @@ public sealed class SaveProgressTests : IDisposable
         var newPath = Path.Combine(_tempDir, "new.package");
         var ops = new FakeResourceOpsDialogService();
         var vm = await OpenAsync(path, ops);
-        var gate = new SaveGate();
+        var gate = NewGate();
         vm.SaveStartingForTesting = gate.Hook;
         vm.ReopeningSavedPackageForTesting = _ => throw new IOException("simulated reopen failure");
         _dialogs.SavePaths.Enqueue(newPath);
@@ -967,6 +1002,7 @@ public sealed class SaveProgressTests : IDisposable
         var savedPath = Path.Combine(_tempDir, "saved.package");
         var ops = new FakeResourceOpsDialogService();
         var vm = new MainWindowViewModel(_fileSystem, _dialogs, _ => null) { ResourceOpsDialogs = ops };
+        Track(vm);
         await vm.NewPackageCommand.ExecuteAsync(null);
         vm.IsPackageDirty.Should().BeTrue("a new package has no file");
         vm.ReopeningSavedPackageForTesting = _ => throw new IOException("simulated reopen failure");
@@ -1010,6 +1046,7 @@ public sealed class SaveProgressTests : IDisposable
             ResourceOpsDialogs = ops,
             SaveSettingsAsync = MainWindowViewModel.NoSettingsSave,
         };
+        Track(vm);
         await vm.NewPackageCommand.ExecuteAsync(null);
         vm.ReopeningSavedPackageForTesting = _ => throw new IOException("simulated reopen failure");
         _dialogs.SaveAnswers.Enqueue(SavePromptResult.Save);
@@ -1329,7 +1366,7 @@ public sealed class SaveProgressTests : IDisposable
         var vm = await OpenAsync(path, ops);
         vm.SelectedResource = vm.Resources[1];
         await vm.PendingSelectionTask;
-        var picker = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var picker = NewPicker();
         ops.ReplaceFileGate = picker.Task;
         ops.ReplaceFiles.Enqueue("/replacement.bin");
         _fileSystem.SetupFile("/replacement.bin", [5, 6, 7]);
@@ -1355,7 +1392,7 @@ public sealed class SaveProgressTests : IDisposable
         var ops = new FakeResourceOpsDialogService();
         var vm = await OpenAsync(path, ops);
         await SelectAsync(vm, TextKey);
-        var picker = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var picker = NewPicker();
         ops.ReplaceFileGate = picker.Task;
         ops.ReplaceFiles.Enqueue("/replacement.bin");
         _fileSystem.SetupFile("/replacement.bin", [5, 6, 7]);
@@ -1382,7 +1419,7 @@ public sealed class SaveProgressTests : IDisposable
         var ops = new FakeResourceOpsDialogService();
         var vm = await OpenAsync(path, ops);
         await SelectAsync(vm, TextKey);
-        var picker = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var picker = NewPicker();
         ops.ReplaceFileGate = picker.Task;
         ops.ReplaceFiles.Enqueue("/replacement.bin");
         _fileSystem.SetupFile("/replacement.bin", [5, 6, 7]);
@@ -1487,7 +1524,7 @@ public sealed class SaveProgressTests : IDisposable
         var vm = await OpenAsync(path, ops);
         vm.SelectedResource = vm.Resources[1];
         await vm.PendingSelectionTask;
-        var picker = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var picker = NewPicker();
         ops.ReplaceFileGate = picker.Task;
         ops.ReplaceFiles.Enqueue("/replacement.bin");
         _fileSystem.SetupFile("/replacement.bin", [5, 6, 7]);
