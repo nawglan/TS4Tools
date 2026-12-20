@@ -8,11 +8,13 @@ The design documents stay in `docs/superpowers/specs/`. An entry links to its de
 
 ## Rules
 
-- The newest entry is first.
+- The entry with the highest number is first. The number gives the order in which the entries were added, not the
+  date of the decision.
 - An entry does not change after it is accepted, except for its status and for a link that no longer leads to its
   target. A new decision gets a new entry that names the entry it replaces. The status of the old entry then says
   `replaced by D-xxxx`.
-- An entry describes the code at its date. The code and `AGENTS.md` describe the code as it is now.
+- An entry describes the code on the day the entry was written. A fact from a later day has its date. The code and
+  `AGENTS.md` describe the code as it is now.
 - A change needs an entry when it changes a contract (an API, a command line option, a file format), a rule of the
   project, or the direction of the project, and the reason is not clear from the code alone. `AGENTS.md` states the
   same rule.
@@ -47,32 +49,37 @@ Links:
 - Date: 2026-12-09
 - Status: accepted
 
-Context: The settings of the application can name the game folder. The editor must test that folder with the same
-rule as `GameInstallLocator` in `TS4Tools.Core`, which tests the folder of `TS4TOOLS_GAME_DIR`. That rule
-(`IsGameFolder`) is private in the locator. During the work on the editor, the same locator file was also on the
-branch `feat/blender-clip-exchange`.
+Context: The settings of the application can name the game folder. The clip scan of the editor
+(`AsmGameClipScan`) must test that folder with the same rule as `GameInstallLocator` in `TS4Tools.Core`, which tests
+the folder of `TS4TOOLS_GAME_DIR`. It must also find the packs folder of a macOS install as the locator does. Both
+rules (`IsGameFolder` and `MacPacksFolder`) are private in the locator. During the work on the editor, the same
+locator file was also on the branch `feat/blender-clip-exchange`.
 
-Decision: The editor keeps its own copy of the rule (`AsmGameClipScan.BasePackage`: the folder holds
-`Data/Client/ClientFullBuild0.package`) and does not change the locator. The copy stays until the locator has a
-public entry for a named folder.
+Decision: The editor keeps its own copy of each rule and does not change the locator. The copies are
+`AsmGameClipScan.BasePackage` (the folder holds `Data/Client/ClientFullBuild0.package`) and
+`AsmGameClipScan.MacPacksFolder`. They stay until the locator has a public entry for a named folder.
 
 Options that were not taken:
 
-- Make the rule of the locator public in the same work. Issue
+- Make the rules of the locator public in the same work. Issue
   [#271](https://github.com/nawglan/TS4Tools/issues/271) gives the reason: the locator file was on the branch
   `feat/blender-clip-exchange` at that time.
 
-Consequences: Two places hold the test for the base package, and a change of one needs the same change in the other.
-The settings have two rules that the locator does not have: a folder that ends in `.app` stands for its `Contents`,
-and a path that is not full is refused. The branch `feat/blender-clip-exchange` merged on 2026-12-11 (pull request
-[#275](https://github.com/nawglan/TS4Tools/pull/275)), so the reason for the copy ended. The locator still has no
-public entry for a named folder. To add one and remove the copy is worth a new look.
+Consequences: Two places hold each of these rules, and a change of one place needs the same change in the other.
+The save rules of the editor (`AsmSaveRules`) use the copies too. The clip scan has two rules for the folder of the
+settings that the locator does not have: a folder that ends in `.app` stands for its `Contents`, and the scan refuses
+a path that is not full. When the locator file is no longer on another branch, the reason for the copies ends. A
+public entry of the locator for a named folder, with the copies removed, is then worth a new look. On 2026-12-11 the
+branch merged (pull request [#275](https://github.com/nawglan/TS4Tools/pull/275)), and on 2026-12-19, the day of
+this entry, the locator had no such entry.
 
 Links:
 
-- [`AsmGameClipScan.cs`](src/TS4Tools.UI/Services/AsmGameClipScan.cs), the comment of `BasePackage`
-- [`GameInstallLocator.cs`](src/TS4Tools.Core/FileTable/GameInstallLocator.cs), `IsGameFolder`
-- Commit `d352958b`, which added the comment
+- [`AsmGameClipScan.cs`](src/TS4Tools.UI/Services/AsmGameClipScan.cs), the comments of `BasePackage` and of
+  `MacPacksFolder`
+- [`GameInstallLocator.cs`](src/TS4Tools.Core/FileTable/GameInstallLocator.cs), `IsGameFolder` and `MacPacksFolder`
+- Commit `35f32a5c`, which made the copies and said when to replace them, and commit `d352958b`, which added the
+  two rules of the settings to the comment
 - Issue [#271](https://github.com/nawglan/TS4Tools/issues/271), pull request
   [#274](https://github.com/nawglan/TS4Tools/pull/274)
 
@@ -125,8 +132,9 @@ unhandled, so that the process ends, and the handler of the process writes it to
 Options that were not taken:
 
 - Catch the exception in the window handler and show only a status line. Then the crash log never gets the exception
-  and the main window does not report it. The message of commit `14689606` gives this reason: that commit removed such
-  a catch as a regression. Commit `d8473e19` then added the catch that throws again.
+  and the main window does not report it. The message of commit `14689606` gives the crash log as the reason: that
+  commit removed such a catch as a regression. Commit `d8473e19` then added the catch that throws again, and its
+  comment names the report in the main window.
 
 Consequences: The user sees the failure twice, in the window of the action and in the main window. A new window
 handler that catches an exception follows the same rule. The text of issue
@@ -137,7 +145,8 @@ Links:
 
 - [`AsmViewerWindow.axaml.cs`](src/TS4Tools.UI/Views/Viewers/AsmViewerWindow.axaml.cs), the handler of the closing event
 - [`App.axaml.cs`](src/TS4Tools.UI/App.axaml.cs), `OnUnhandledException`
-- Commit `14689606`, which removed the catch with no rethrow, and commit `d8473e19`, which added the text
+- Commit `14689606`, which removed the catch with no rethrow, and commit `d8473e19`, which added the
+  catch that throws again and its comment
 - Pull request [#274](https://github.com/nawglan/TS4Tools/pull/274)
 
 ## D-0003: `add-parameter` in `scripts/asm_batch.py` accepts `"labels"` and `"values"`
@@ -192,8 +201,9 @@ Options that were not taken:
 - Count the errors with no way out. The decision keeps two ways out, `--force` and `--no-tuning`. No record gives
   a further reason for them.
 
-Consequences: Each edit reads the tuning files of the folder. The tuning cache (`ts4tools asm cache`, pull request
-[#277](https://github.com/nawglan/TS4Tools/pull/277)) makes the second run on an unchanged folder read none of them.
+Consequences: Each edit reads the tuning files of the folder. Since 2026-12-11, the tuning cache
+(`ts4tools asm cache`, pull request [#277](https://github.com/nawglan/TS4Tools/pull/277)) makes the second run on an
+unchanged folder read none of them.
 
 Links:
 
