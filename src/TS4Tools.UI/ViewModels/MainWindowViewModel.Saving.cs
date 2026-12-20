@@ -113,11 +113,74 @@ public partial class MainWindowViewModel
     /// <summary>Test seam: called each time <see cref="WaitUntilIdleAsync"/> has to wait for an operation.</summary>
     internal Action? WaitingForBusyForTesting { get; set; }
 
+    /// <summary>How a save of the open package ended (<see cref="SaveOutcome"/>).</summary>
+    internal enum SaveEnd
+    {
+        /// <summary>The package was saved.</summary>
+        Saved,
+
+        /// <summary>Nothing was saved: the save was refused, cancelled, failed or was stopped.</summary>
+        NotSaved,
+
+        /// <summary>
+        /// Nothing was saved because the package was closed, or another one opened, while a file picker or a commit
+        /// prompt of a Save As was open.
+        /// </summary>
+        PackageGone,
+    }
+
     /// <summary>
-    /// Why the last save that returned false did not save: the status message it set (a save error, a refusal), or
-    /// null if it set none (no file was chosen in the Save As picker). An import with auto-save reports it.
+    /// The result of a save of the open package (<see cref="SavePackageAsync"/>, <see cref="SavePackageAsAsync"/>):
+    /// how it ended, and for a save that did not save, why.
     /// </summary>
-    private string? _lastSaveFailure;
+    /// <remarks>
+    /// Before, the reason went through a field that the save filled from <see cref="StatusMessage"/>, and the caller
+    /// read the field later (issue #172 point 3). A save that ran in between could replace it. Now the reason travels
+    /// with the result. Only the factories make a value, so a saved result never has a reason. No legacy counterpart:
+    /// legacy FileSave returns a bool, and its errors are dialogs (legacy_references/Sims4Tools/s4pe/MainForm.cs lines
+    /// 841-865).
+    /// </remarks>
+    internal sealed class SaveOutcome
+    {
+        private SaveOutcome(SaveEnd end, string? failure)
+        {
+            End = end;
+            Failure = failure;
+        }
+
+        /// <summary>How the save ended.</summary>
+        public SaveEnd End { get; }
+
+        /// <summary>
+        /// Why the save did not save: the status message that it set (a save error, a refusal), or null if it set
+        /// none (no file was chosen in the Save As picker, Cancel at its commit prompt, or the package was gone after
+        /// that prompt). Always null for <see cref="SaveEnd.Saved"/>.
+        /// </summary>
+        public string? Failure { get; }
+
+        /// <summary>Whether the package was saved.</summary>
+        public bool IsSaved => End == SaveEnd.Saved;
+
+        /// <summary>The package was saved.</summary>
+        public static SaveOutcome Saved { get; } = new(SaveEnd.Saved, null);
+
+        /// <summary>Nothing was saved.</summary>
+        /// <param name="failure">See <see cref="Failure"/>.</param>
+        public static SaveOutcome NotSaved(string? failure) => new(SaveEnd.NotSaved, failure);
+
+        /// <summary>Nothing was saved because the package was gone.</summary>
+        /// <param name="failure">See <see cref="Failure"/>.</param>
+        public static SaveOutcome PackageGone(string? failure) => new(SaveEnd.PackageGone, failure);
+    }
+
+    /// <summary>A save result as the step of a close (<see cref="AwaitedStepResult"/>).</summary>
+    private static AwaitedStepResult StepOf(SaveOutcome outcome) => outcome.End switch
+    {
+        SaveEnd.Saved => AwaitedStepResult.Done,
+        SaveEnd.NotSaved => AwaitedStepResult.Stopped,
+        SaveEnd.PackageGone => AwaitedStepResult.PackageGone,
+        _ => throw new UnreachableException($"Unknown save end: {outcome.End}"),
+    };
 
     /// <summary>
     /// Whether a save (Save, Save As, Save Copy As, or the save offered when closing or importing) is running, on its

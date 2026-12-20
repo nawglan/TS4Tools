@@ -2468,9 +2468,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                 // the editor, so it asks about the edits made since the commit prompt of this close (during the save
                 // prompt or its own picker) before it saves (issue #242). A plain save keeps them in the editor, and
                 // the check after the save below stops the close for them.
-                var saved = !IsReadOnly && !string.IsNullOrEmpty(PackagePath)
-                    ? (await SavePackageAsync() ? AwaitedStepResult.Done : AwaitedStepResult.Stopped)
-                    : await SavePackageAsWithResultAsync(owner: null, run.EditsAsked);
+                var saved = StepOf(!IsReadOnly && !string.IsNullOrEmpty(PackagePath)
+                    ? await SavePackageAsync()
+                    : await SavePackageAsWithResultAsync(owner: null, run.EditsAsked));
                 if (saved == AwaitedStepResult.Done && PackageSavedByCloseForTesting is { } hold) await hold();
                 if (TryEndCloseAfterAwait(packageSession, saved, out var resultAfterSave)) return resultAfterSave;
 
@@ -3032,17 +3032,16 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// </summary>
     /// <param name="owner">The holder of a batch that saves while it holds the busy state (an import with
     /// auto-save); the save then runs as a phase of it. Null: the save takes the busy state itself.</param>
-    /// <returns>True if the package was saved; false if the save was refused, failed or was stopped.</returns>
+    /// <returns>The result: saved, or not saved (refused, failed or stopped) with the status that says why.</returns>
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 841-865 (FileSave; UseWaitCursor while saving).
     /// The save state (<see cref="IsSaving"/>, status message, progress, Stop) has no legacy counterpart; see
     /// MainWindowViewModel.Saving.cs. A stop before the file is replaced leaves the file unchanged (the package
     /// writes to a temporary file first).
     /// </remarks>
-    private async Task<bool> SavePackageAsync(BusyOperation? owner = null)
+    private async Task<SaveOutcome> SavePackageAsync(BusyOperation? owner = null)
     {
-        _lastSaveFailure = null;
-        if (_package == null) return false;
+        if (_package == null) return SaveOutcome.NotSaved(failure: null);
         if (RefuseWhileBusy(owner) || RefuseWhileSaving()) return SaveNotDone();
         if (string.IsNullOrEmpty(PackagePath)) return await SavePackageAsAsync(owner, editsAsked: null);
 
@@ -3058,7 +3057,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             SetPackageDirty(false);
             RefreshResourceSizes();
             StatusMessage = "Package saved";
-            return true;
+            return SaveOutcome.Saved;
         }
         catch (OperationCanceledException) when (session.Token.IsCancellationRequested)
         {
@@ -3077,14 +3076,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     }
 
     /// <summary>
-    /// The end of a save that did not save: keeps the status message it set as <see cref="_lastSaveFailure"/>.
+    /// The end of a save that did not save: the status message that it set is the reason of the result.
     /// </summary>
-    /// <returns>False.</returns>
-    private bool SaveNotDone()
-    {
-        _lastSaveFailure = StatusMessage;
-        return false;
-    }
+    private SaveOutcome SaveNotDone() => SaveOutcome.NotSaved(StatusMessage);
 
     /// <summary>
     /// The text of Save As and Save Copy As when <see cref="FileIdentity.Compare"/> cannot tell whether
@@ -3099,7 +3093,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// <param name="owner">The holder of a batch that saves while it holds the busy state; see
     /// <see cref="SavePackageAsync"/>.</param>
     /// <param name="editsAsked">See <see cref="SavePackageAsWithResultAsync"/>.</param>
-    /// <returns>True if the package was saved; false if the save was refused, cancelled, failed or was stopped.</returns>
+    /// <returns>The result: saved, or not saved (refused, cancelled, failed or stopped, or the package was gone after the
+    /// file picker) with the status that says why. See <see cref="SavePackageAsWithResultAsync"/>.</returns>
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 867-901 (FileSaveAs: same path
     /// falls back to FileSave; otherwise SaveAs, clear dirty and reopen the new file read-write, all under
@@ -3109,12 +3104,13 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// runs as a phase of a batch, whose busy state lasts until the batch ends). A stop
     /// before the new file is moved into place writes nothing, and the package from before the save stays open.
     /// </remarks>
-    private async Task<bool> SavePackageAsAsync(BusyOperation? owner, EditToken? editsAsked) =>
-        await SavePackageAsWithResultAsync(owner, editsAsked) == AwaitedStepResult.Done;
+    private Task<SaveOutcome> SavePackageAsAsync(BusyOperation? owner, EditToken? editsAsked) =>
+        SavePackageAsWithResultAsync(owner, editsAsked);
 
     /// <summary>
-    /// <see cref="SavePackageAsAsync"/>, with a result that tells a Save As that did not save because the package
-    /// was gone after the file picker from one that was cancelled, refused, failed or stopped.
+    /// The body of <see cref="SavePackageAsAsync"/>. Its result tells a Save As that did not save because the package
+    /// was gone after the file picker (<see cref="SaveEnd.PackageGone"/>) from one that was cancelled, refused,
+    /// failed or stopped (<see cref="SaveEnd.NotSaved"/>).
     /// </summary>
     /// <param name="owner">See <see cref="SavePackageAsync"/>.</param>
     /// <param name="editsAsked">The token of the uncommitted edits that a commit prompt of the caller asked about and
@@ -3126,11 +3122,11 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// <see cref="CurrentEditToken"/>: that marks edits as asked about that nobody asked about. Save As asks about
     /// all other uncommitted edits after the file picker, or refuses if it cannot ask (see the remarks).</param>
     /// <returns>
-    /// <see cref="AwaitedStepResult.Done"/> if the package was saved. <see cref="AwaitedStepResult.PackageGone"/> if
-    /// the package was closed, or another one opened, while the picker was open: the status says that it was not
-    /// saved. Also PackageGone if that happened while the commit prompt after the picker was open: no status is set
-    /// then and <see cref="_lastSaveFailure"/> stays null, so that the status of the other command stays.
-    /// <see cref="AwaitedStepResult.Stopped"/> in every other case where nothing was saved.
+    /// <see cref="SaveEnd.Saved"/> if the package was saved. <see cref="SaveEnd.PackageGone"/> if the package was
+    /// closed, or another one opened, while the picker was open: the status says that it was not saved, and it is
+    /// the reason of the result. Also PackageGone if that happened while the commit prompt after the picker was open:
+    /// no status is set then and the result has no reason, so that the status of the other command stays.
+    /// <see cref="SaveEnd.NotSaved"/> in every other case where nothing was saved.
     /// </returns>
     /// <remarks>
     /// The close of the package (<see cref="ConfirmClosePackageAsync"/>) needs the difference: after PackageGone it
@@ -3168,29 +3164,24 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// so the saved file never has them.
     /// </para>
     /// </remarks>
-    private async Task<AwaitedStepResult> SavePackageAsWithResultAsync(BusyOperation? owner, EditToken? editsAsked)
+    private async Task<SaveOutcome> SavePackageAsWithResultAsync(BusyOperation? owner, EditToken? editsAsked)
     {
-        _lastSaveFailure = null;
-        if (_package == null) return AwaitedStepResult.Stopped;
-        if (RefuseWhileBusy(owner) || RefuseWhileSaving()) return Stopped();
+        if (_package == null) return SaveOutcome.NotSaved(failure: null);
+        if (RefuseWhileBusy(owner) || RefuseWhileSaving()) return SaveNotDone();
 
         // An owner save cannot ask about uncommitted edits (see the remarks), so it refuses before the picker.
-        if (owner != null && RefuseUnaskedEditsInOwnerSave(editsAsked)) return Stopped();
+        if (owner != null && RefuseUnaskedEditsInOwnerSave(editsAsked)) return SaveNotDone();
 
         var packageSession = _packageSession;
         var path = await _dialogs.PickSavePackagePathAsync("Save Package As");
 
         // No file chosen: no message (legacy FileSaveAs returns false), and no failure text either.
-        if (string.IsNullOrEmpty(path)) return AwaitedStepResult.Stopped;
-        if (!TryGetPackageAfterPicker(packageSession, out var package))
-        {
-            SaveNotDone();
-            return AwaitedStepResult.PackageGone;
-        }
+        if (string.IsNullOrEmpty(path)) return SaveOutcome.NotSaved(failure: null);
+        if (!TryGetPackageAfterPicker(packageSession, out var package)) return SaveOutcome.PackageGone(StatusMessage);
 
         // An owner save cannot ask (see the remarks). Not reachable from the window: it disables the editor while the
         // batch of the owner holds the busy state, so the editor holds what it held before the picker.
-        if (owner != null && RefuseUnaskedEditsInOwnerSave(editsAsked)) return Stopped();
+        if (owner != null && RefuseUnaskedEditsInOwnerSave(editsAsked)) return SaveNotDone();
 
         // Edits that the user made while the picker (or, in a close, the save prompt) was open: ask about them before
         // the save clears the editor (see the remarks). Discard loads the resource again, as for a save from the menu,
@@ -3204,19 +3195,19 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             if (resolved.Step == AwaitedStepResult.Stopped)
             {
                 // Cancel sets no status and is no failure, as a cancelled picker. Any other stop set its status.
-                return resolved.StopStatus == null ? AwaitedStepResult.Stopped : Stopped();
+                return resolved.StopStatus == null ? SaveOutcome.NotSaved(failure: null) : SaveNotDone();
             }
 
             // The package was closed, or another one opened, while the prompt was open. The prompt sets no status
             // then, so that the status of the other command stays (ResolvePendingResourceEditsCoreAsync), and a save
             // from the menu stops in the same way (SaveAsync). A status about the file picker would be wrong here.
-            if (resolved.Step == AwaitedStepResult.PackageGone) return AwaitedStepResult.PackageGone;
+            if (resolved.Step == AwaitedStepResult.PackageGone) return SaveOutcome.PackageGone(failure: null);
 
             // Done: the package of the prompt is still open. The prompt makes sure of that after its answer and
             // after the read of a Discard, so the test here cannot fail today. It stops with no status, as above, if
             // that ever changes. The package object is taken again: a Save As that ran while the prompt was open
             // replaced the object and kept the session (see TryGetPackageAfterPicker).
-            if (IsPackageGone(packageSession) || _package is not { } current) return AwaitedStepResult.PackageGone;
+            if (IsPackageGone(packageSession) || _package is not { } current) return SaveOutcome.PackageGone(failure: null);
             package = current;
 
             // The edits that the prompt left in the editor were asked about: the prompt reports them in EditsLeft, the
@@ -3231,15 +3222,16 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         if (match == FileMatch.Unknown)
         {
             StatusMessage = CannotTellIfOpenPackageMessage(path);
-            return Stopped();
+            return SaveNotDone();
         }
         if (match == FileMatch.Same && !IsReadOnly)
         {
-            return await SavePackageAsync(owner) ? AwaitedStepResult.Done : AwaitedStepResult.Stopped;
+            // The result of the plain save, with its reason. A plain save never ends with PackageGone.
+            return await SavePackageAsync(owner);
         }
 
         var fileName = _fileSystem.GetFileName(path);
-        if (TryBeginSave(fileName, owner) is not { } session) return Stopped();
+        if (TryBeginSave(fileName, owner) is not { } session) return SaveNotDone();
 
         // The text of the dialog that says the file was saved but cannot be used, or null. The dialog is shown after
         // EndSave, so that the progress bar and the wait cursor are off while it is open. For a save that took the
@@ -3258,12 +3250,12 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             {
                 // Nothing was moved into place: the package from before the save is still the open package.
                 StatusMessage = SaveStoppedMessage(fileName);
-                return Stopped();
+                return SaveNotDone();
             }
             catch (Exception ex)
             {
                 damaged = NoteSaveError(ex, package);
-                return Stopped();
+                return SaveNotDone();
             }
 
             savedButNotShown = await ReopenSavedPackageAsync(path, fileName, session);
@@ -3277,14 +3269,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         {
             await ResourceOpsDialogs.ShowMessageAsync(savedButNotShown, "Save Package As");
         }
-        return AwaitedStepResult.Done;
-
-        // SaveNotDone for this method: keeps the status as the failure text of the save.
-        AwaitedStepResult Stopped()
-        {
-            SaveNotDone();
-            return AwaitedStepResult.Stopped;
-        }
+        return SaveOutcome.Saved;
     }
 
     /// <summary>

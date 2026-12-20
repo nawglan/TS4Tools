@@ -3200,9 +3200,9 @@ public partial class MainWindowViewModel
                 // The save runs as a phase of this import's busy state: Stop cancels it (until it replaces the file).
                 // The edits that the commit prompt before the import asked about may be dropped by the Save As of the
                 // first save (issue #245). The Save As clears the editor, so a later save finds no edits.
-                var saved = !busy.IsStopRequested && await SaveCurrentPackageAsync(busy, autoSaveAnswer.EditsAsked);
+                var save = busy.IsStopRequested ? null : await SaveCurrentPackageAsync(busy, autoSaveAnswer.EditsAsked);
                 Debug.Assert(packageSession == _packageSession, "Save As keeps the session of the package");
-                if (saved)
+                if (save is { IsSaved: true })
                 {
                     result.Saved = result.Imported;
                 }
@@ -3217,7 +3217,7 @@ public partial class MainWindowViewModel
                     // The save failed (its message stays in the status bar), or no file was chosen in its picker.
                     // Legacy ends the import there too; the caller says what was imported and saved.
                     result.SaveFailed = true;
-                    result.SaveFailure = _lastSaveFailure;
+                    result.SaveFailure = save?.Failure;
                     result.SourcesNotStarted = packageList.Count - (i + 1);
                     if (sourceChanged) result.Unsaved = i + 1;
                     break;
@@ -3247,8 +3247,8 @@ public partial class MainWindowViewModel
     /// as the import with auto-save does.
     /// </para>
     /// </remarks>
-    internal Task<bool> SaveCurrentPackageAsync(BusyOperation? owner = null) =>
-        SaveCurrentPackageAsync(owner, editsAsked: null); // no prompt of the caller asked about edits
+    internal async Task<bool> SaveCurrentPackageAsync(BusyOperation? owner = null) =>
+        (await SaveCurrentPackageAsync(owner, editsAsked: null)).IsSaved; // no prompt of the caller asked about edits
 
     /// <summary>
     /// <see cref="SaveCurrentPackageAsync(BusyOperation?)"/>, with the edits that a commit prompt of the caller asked
@@ -3256,7 +3256,8 @@ public partial class MainWindowViewModel
     /// </summary>
     /// <param name="owner">As in <see cref="SaveCurrentPackageAsync(BusyOperation?)"/>.</param>
     /// <param name="editsAsked"><see cref="ResolvedEdits.EditsLeft"/> of that prompt, or null.</param>
-    private Task<bool> SaveCurrentPackageAsync(BusyOperation? owner, EditToken? editsAsked) =>
+    /// <returns>The result of the save, with the reason of a save that did not save.</returns>
+    private Task<SaveOutcome> SaveCurrentPackageAsync(BusyOperation? owner, EditToken? editsAsked) =>
         AutoSaveIsSaveAs ? SavePackageAsAsync(owner, editsAsked) : SavePackageAsync(owner);
 
     /// <summary>
