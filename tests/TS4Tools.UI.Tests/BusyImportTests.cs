@@ -965,6 +965,99 @@ public sealed class BusyImportTests : IDisposable
     }
 
     [Fact]
+    public async Task CleanUpDbc_ManyKeys_RefreshesTheRowsOnce_AndMergesInTheOrderOfTheDuplicates()
+    {
+        // Issue #173 point 3: each old table refreshed the rows with a pass over the whole list, which also
+        // announced the state of the selection. The clean up now refreshes the rows once after its loop. The result
+        // (the merged tables, their order, the deleted entries) is the same.
+        var path = await CreateTargetAsync(0);
+        const int keys = 50;
+        await using (var target = await DbpfPackage.OpenAsync(path, readWrite: true))
+        {
+            // Key k is in the index at k and at keys + (keys - 1 - k): the second occurrences come in reverse order.
+            for (var pass = 0; pass < 2; pass++)
+            {
+                for (var n = 0; n < keys; n++)
+                {
+                    var k = pass == 0 ? n : keys - 1 - n;
+                    var key = new ResourceKey(StblType, 0, (ulong)(0x5000 + k));
+                    var stbl = new StblResource(key, ReadOnlyMemory<byte>.Empty);
+                    stbl.Add(1, $"pass {pass} key {k}");
+                    target.AddResource(key, stbl.Data, rejectDuplicates: false);
+                }
+            }
+            target.AddResource(new ResourceKey(0x73E93EEB, 0, 1), new byte[] { 1 });
+            await target.SaveAsync();
+        }
+        var vm = await OpenAsync(path);
+        var oldRows = vm.Resources.Where(r => r.Key.ResourceType == StblType).ToList();
+        var selectionAnnouncements = 0;
+        PropertyChangedEventHandler count = (_, e) =>
+        {
+            if (e.PropertyName == nameof(MainWindowViewModel.SelectionDeletedState)) selectionAnnouncements++;
+        };
+        vm.PropertyChanged += count;
+        try
+        {
+            await vm.CleanUpDbcCommand.ExecuteAsync(null);
+        }
+        finally
+        {
+            vm.PropertyChanged -= count;
+        }
+
+        vm.StatusMessage.Should().Be("DBC clean up finished");
+        oldRows.Should().OnlyContain(r => r.IsDeleted);
+        vm.Resources.Single(r => r.Key.ResourceType == 0x73E93EEB).IsDeleted.Should().BeTrue();
+        var merged = vm.Resources.Where(r => r.Key.ResourceType == StblType && !r.IsDeleted).ToList();
+        merged.Select(r => r.Key.Instance).Should().Equal(
+            Enumerable.Range(0, keys).Select(n => (ulong)(0x5000 + keys - 1 - n)),
+            "a key is merged when it occurs for the second time, as legacy DupsOnly orders them");
+        selectionAnnouncements.Should().BeLessThanOrEqualTo(4,
+            $"one refresh after the loop and one for the manifests, not one for each of the {2 * keys} old tables");
+        await vm.DisposeAsync();
+    }
+
+    /// <summary>An index entry that counts the reads of its key.</summary>
+    private sealed class CountingEntry(ResourceKey key, int[] reads) : IResourceIndexEntry
+    {
+        public ResourceKey Key
+        {
+            get
+            {
+                reads[0]++;
+                return key;
+            }
+        }
+
+        public uint ChunkOffset => 0;
+        public uint FileSize => 0;
+        public uint MemorySize => 0;
+        public bool IsCompressed => false;
+        public ushort CompressionType => 0;
+        public bool IsDeleted => false;
+    }
+
+    [Fact]
+    public void DuplicateGroups_ReadsEachEntryOnce_AndKeepsTheOrderOfLegacy()
+    {
+        // Issue #173 point 3: the clean up scanned the index once for each duplicate key. One pass now gives the keys
+        // and their entries.
+        var reads = new int[1];
+        var a = new ResourceKey(StblType, 0, 1);
+        var b = new ResourceKey(StblType, 0, 2);
+        var c = new ResourceKey(StblType, 0, 3);
+        var entries = new[] { a, b, c, b, a, b }.Select(k => (IResourceIndexEntry)new CountingEntry(k, reads)).ToList();
+
+        var groups = MainWindowViewModel.DuplicateGroups(entries);
+
+        reads[0].Should().Be(entries.Count);
+        groups.Select(g => g.Key).Should().Equal(b, a);
+        groups[0].Entries.Should().Equal(entries[1], entries[3], entries[5]);
+        groups[1].Entries.Should().Equal(entries[0], entries[4]);
+    }
+
+    [Fact]
     public async Task CleanUpDbc_Error_SaysSoInTheStatusBar_WithTheTitleOfTheCommand()
     {
         var path = await CreateTargetAsync(0);

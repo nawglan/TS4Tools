@@ -243,11 +243,16 @@ public partial class MainWindowViewModel
     /// the user is told.
     /// </para>
     /// </remarks>
-    private ResourceItemViewModel? SupersedeEntry(DbpfPackage package, IResourceIndexEntry entry, BusyOperation? owner)
+    /// <param name="refreshLater">Null: the rows of the entry are refreshed now. Else the entry is added to this set,
+    /// and the caller refreshes the rows of the set once (<see cref="RefreshItemsFor(HashSet{IResourceIndexEntry})"/>),
+    /// as the DBC clean up does at its end.</param>
+    private ResourceItemViewModel? SupersedeEntry(DbpfPackage package, IResourceIndexEntry entry, BusyOperation? owner,
+        HashSet<IResourceIndexEntry>? refreshLater = null)
     {
         package.DeleteResource(entry);
         var dropped = DropEditsOfSupersededEntry(entry, owner);
-        RefreshItemsFor(entry);
+        if (refreshLater != null) refreshLater.Add(entry);
+        else RefreshItemsFor(entry);
         _supersededEntries.AddOrUpdate(entry, SupersededMarker);
         return dropped;
     }
@@ -405,6 +410,29 @@ public partial class MainWindowViewModel
         }
 
         // The data can be new, and the entry can be marked deleted now: read the names again (issue #268).
+        UpdateRowNames(refreshed, reread: true);
+        OnSelectionStateChanged();
+    }
+
+    /// <summary>
+    /// <see cref="RefreshItemsFor(IResourceIndexEntry)"/> for many entries, with one pass over the rows: for a batch
+    /// that changes many entries with no await in between, or that refreshes its rows once at its end (the DBC clean
+    /// up, issue #173 point 3).
+    /// </summary>
+    /// <param name="entries">The changed entries, compared by reference. Nothing is done for an empty set.</param>
+    private void RefreshItemsFor(HashSet<IResourceIndexEntry> entries)
+    {
+        if (entries.Count == 0) return;
+        var refreshed = new List<ResourceItemViewModel>();
+        foreach (var item in Resources)
+        {
+            if (item.Entry is { } entry && entries.Contains(entry))
+            {
+                item.Refresh();
+                refreshed.Add(item);
+            }
+        }
+
         UpdateRowNames(refreshed, reread: true);
         OnSelectionStateChanged();
     }
@@ -626,7 +654,10 @@ public partial class MainWindowViewModel
             if (owner != null) vm.ThrowIfNotHolder(owner);
             if (vm._package is not { } package || !vm.EnsureWritable(owner)) return null;
 
-            var existing = replacing ?? package.Find(key);
+            // With Allow the existing resource is neither rejected nor replaced, so it is not looked up: a scan of the
+            // index for each resource of a batch with Allow (an Import DBC, its clean up) costs time for nothing
+            // (issue #173 point 3).
+            var existing = dups == ImportDuplicateHandling.Allow ? null : replacing ?? package.Find(key);
             if (existing != null && dups == ImportDuplicateHandling.Reject) return null;
 
             // Source: MainForm.cs lines 1725-1728 (the replaced entry is marked deleted before the add).
@@ -2283,57 +2314,73 @@ public partial class MainWindowViewModel
         var total = 0;
         var stopped = false;
         var failed = false;
+        var changedEntries = new HashSet<IResourceIndexEntry>(ReferenceEqualityComparer.Instance);
         StatusMessage = "Doing DBC clean up...";
         try
         {
-            var dupKeys = DuplicateKeys(package.FindAll(e => e.Key.ResourceType == StblResourceType));
-            total = dupKeys.Count;
-            var run = await busy.RunPhaseAsync("Cleaning up", "string tables", total, async i =>
+            // The string tables of each duplicate key, found with one pass over the index (issue #173 point 3).
+            // Before, the index was scanned again for each key. The lists stay valid: the package cannot change
+            // while the busy state is held except by this loop, and the loop changes only the entries of the key
+            // that it merges (it marks them deleted and adds one entry with that key).
+            var dupGroups = DuplicateGroups(package.FindAll(e => e.Key.ResourceType == StblResourceType));
+            total = dupGroups.Count;
+            BatchEnd run;
+            try
             {
-                // One key is merged as a whole: its tables are read, then the merged table is added and the old
-                // ones are deleted with no await in between.
-                var dupKey = dupKeys[i];
-                var olds = package.FindAll(e => e.Key == dupKey).ToList();
-                var mergedStbl = new StblResource(dupKey, ReadOnlyMemory<byte>.Empty);
-                foreach (var old in olds)
+                run = await busy.RunPhaseAsync("Cleaning up", "string tables", total, async i =>
                 {
-                    var oldStbl = new StblResource(dupKey, await package.GetResourceDataAsync(old));
-                    foreach (var entry in oldStbl.Entries)
+                    // One key is merged as a whole: its tables are read, then the merged table is added and the old
+                    // ones are deleted with no await in between.
+                    var (dupKey, olds) = dupGroups[i];
+                    var mergedStbl = new StblResource(dupKey, ReadOnlyMemory<byte>.Empty);
+                    foreach (var old in olds)
                     {
-                        if (!mergedStbl.ContainsKey(entry.KeyHash))
+                        var oldStbl = new StblResource(dupKey, await package.GetResourceDataAsync(old));
+                        foreach (var entry in oldStbl.Entries)
                         {
-                            mergedStbl.Add(entry.KeyHash, entry.Value, entry.Flags);
+                            if (!mergedStbl.ContainsKey(entry.KeyHash))
+                            {
+                                mergedStbl.Add(entry.KeyHash, entry.Value, entry.Flags);
+                            }
                         }
                     }
-                }
-                Debug.Assert(ReferenceEquals(_package, package) && packageSession == _packageSession,
-                    "the package cannot change while the busy state is held");
+                    Debug.Assert(ReferenceEquals(_package, package) && packageSession == _packageSession,
+                        "the package cannot change while the busy state is held");
 
-                var newEntry = NewResource(dupKey, mergedStbl.Data, ImportDuplicateHandling.Allow, compress: true,
-                    busy);
-                foreach (var old in olds)
-                {
+                    var newEntry = NewResource(dupKey, mergedStbl.Data, ImportDuplicateHandling.Allow, compress: true,
+                        busy);
+                    foreach (var old in olds)
+                    {
+                        if (newEntry != null)
+                        {
+                            // The merged table replaces each old one (see SupersedeEntry). If one of them is loaded
+                            // with uncommitted edits, they are dropped, and the end of the busy state tells the user.
+                            SupersedeEntry(package, old, busy, refreshLater: changedEntries);
+                        }
+                        else
+                        {
+                            // No merged table was added, so nothing replaces the old one: it is only deleted, as in
+                            // legacy (Import.cs lines 228-285).
+                            package.DeleteResource(old);
+                            changedEntries.Add(old);
+                        }
+                    }
                     if (newEntry != null)
                     {
-                        // The merged table replaces each old one (see SupersedeEntry). If one of them is loaded with
-                        // uncommitted edits, they are dropped, and the end of the busy state tells the user.
-                        SupersedeEntry(package, old, busy);
+                        AddResourceItem(newEntry, select: false, refreshList: false);
                     }
-                    else
-                    {
-                        // No merged table was added, so nothing replaces the old one: it is only deleted, as in
-                        // legacy (Import.cs lines 228-285).
-                        package.DeleteResource(old);
-                        RefreshItemsFor(old);
-                    }
-                }
-                if (newEntry != null)
-                {
-                    AddResourceItem(newEntry, select: false, refreshList: false);
-                }
-                merged++;
-                return true;
-            });
+                    merged++;
+                    return true;
+                });
+            }
+            finally
+            {
+                // The rows of the old tables are refreshed once, after the loop (issue #173 point 3), also after a
+                // stop or an error: before, each old table scanned all rows. The model of each row (its entry) is
+                // current at every point; only the repaint of a row waits for this.
+                RefreshItemsFor(changedEntries);
+                changedEntries.Clear();
+            }
             stopped = run.Stopped;
 
             if (!stopped)
@@ -2344,14 +2391,15 @@ public partial class MainWindowViewModel
                 foreach (var manifest in package.FindAll(e => e.Key.ResourceType == Sims3PackManifestType && !e.IsDeleted).ToList())
                 {
                     package.DeleteResource(manifest);
-                    RefreshItemsFor(manifest);
+                    changedEntries.Add(manifest);
                     SetPackageDirty(true);
                 }
+                RefreshItemsFor(changedEntries);
             }
             ApplyFilter();
 
             // Source: Import.cs lines 279-283 (remaining duplicate XMLs are too messy to fix automatically)
-            if (!stopped && DuplicateKeys(package.FindAll(e => DbcXmlTypes.Contains(e.Key.ResourceType))).Count > 0)
+            if (!stopped && DuplicateGroups(package.FindAll(e => DbcXmlTypes.Contains(e.Key.ResourceType))).Count > 0)
             {
                 await ResourceOpsDialogs.ShowMessageAsync("Manual merge of XML files required.", title);
             }
@@ -2367,17 +2415,32 @@ public partial class MainWindowViewModel
         return new(merged, total, stopped, failed);
     }
 
-    // Source: Import.cs lines 288-303 (DupsOnly: one key for each key that occurs more than once)
-    private static List<ResourceKey> DuplicateKeys(IEnumerable<IResourceIndexEntry> entries)
+    /// <summary>
+    /// The keys that occur more than once in <paramref name="entries"/>, each with its entries in the order of
+    /// <paramref name="entries"/>. The keys are in the order in which each one occurs for the second time, as legacy
+    /// DupsOnly gives them.
+    /// </summary>
+    /// <remarks>
+    /// Source: Import.cs lines 288-303 (DupsOnly: one key for each key that occurs more than once). One pass, with
+    /// dictionaries (issue #173 point 3). Before, a list of the keys found was searched for each entry
+    /// (<c>List.Contains</c>), and the clean up scanned the index once more for the entries of each key.
+    /// Internal for tests.
+    /// </remarks>
+    internal static List<(ResourceKey Key, List<IResourceIndexEntry> Entries)> DuplicateGroups(
+        IEnumerable<IResourceIndexEntry> entries)
     {
-        var seen = new HashSet<ResourceKey>();
-        var result = new List<ResourceKey>();
+        var byKey = new Dictionary<ResourceKey, List<IResourceIndexEntry>>();
+        var result = new List<(ResourceKey Key, List<IResourceIndexEntry> Entries)>();
         foreach (var entry in entries)
         {
-            if (!seen.Add(entry.Key) && !result.Contains(entry.Key))
+            var key = entry.Key;
+            if (!byKey.TryGetValue(key, out var list))
             {
-                result.Add(entry.Key);
+                byKey.Add(key, [entry]);
+                continue;
             }
+            list.Add(entry);
+            if (list.Count == 2) result.Add((key, list));
         }
         return result;
     }
