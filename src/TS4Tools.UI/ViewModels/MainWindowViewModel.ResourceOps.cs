@@ -491,9 +491,12 @@ public partial class MainWindowViewModel
     /// that changes many entries with no await in between, or that refreshes its rows once at its end (the DBC clean
     /// up, issue #173 point 3).
     /// </summary>
-    /// <param name="entries">The changed entries, compared by reference. Nothing is done for an empty set.</param>
+    /// <param name="entries">The changed entries, a set with <see cref="ReferenceEqualityComparer"/>, as
+    /// <see cref="RefreshItemsFor(IResourceIndexEntry)"/> compares a row's entry. Nothing is done for an empty set.</param>
     private void RefreshItemsFor(HashSet<IResourceIndexEntry> entries)
     {
+        Debug.Assert(ReferenceEquals(entries.Comparer, ReferenceEqualityComparer.Instance),
+            "the entries of the rows are compared by reference");
         if (entries.Count == 0) return;
         var refreshed = new List<ResourceItemViewModel>();
         foreach (var item in Resources)
@@ -2469,11 +2472,19 @@ public partial class MainWindowViewModel
                     return true;
                 });
             }
+            catch
+            {
+                // The rows are refreshed after an error too, but an error of that refresh must not replace the error
+                // of the loop, which is the one to report.
+                KeepFirstException(() => RefreshItemsFor(changedEntries));
+                changedEntries.Clear();
+                throw;
+            }
             finally
             {
                 // The rows of the old tables are refreshed once, after the loop (issue #173 point 3), also after a
-                // stop or an error: before, each old table scanned all rows. The model of each row (its entry) is
-                // current at every point; only the repaint of a row waits for this.
+                // stop: before, each old table scanned all rows. The model of each row (its entry) is current at every
+                // point; only the repaint of a row waits for this. After an error the set is empty here (see catch).
                 RefreshItemsFor(changedEntries);
                 changedEntries.Clear();
             }
