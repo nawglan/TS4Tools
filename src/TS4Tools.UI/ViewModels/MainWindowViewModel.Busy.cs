@@ -920,7 +920,9 @@ public partial class MainWindowViewModel
     /// and the end of the state when it is disposed.
     /// </summary>
     /// <remarks>
-    /// Reports and Stop are made on the UI thread, and a report is applied at once. Before, a report from another thread
+    /// Reports and Stop are made on the UI thread. A report of <see cref="Report"/> is applied at once; the report of
+    /// each item of <see cref="RunItemsAsync"/> is applied at the next yield or at the end (issue #173, see
+    /// <see cref="ReportDeferred"/>). Before, a report from another thread
     /// was posted to the synchronization context of the holder, but no caller reports from another thread: the work
     /// that runs off the UI thread (Task.Run) reports nothing, and the progress of a save goes through
     /// <see cref="SaveSession.Report"/>, which posts itself (issue #172 point 6).
@@ -1163,12 +1165,62 @@ public partial class MainWindowViewModel
             }
         }
 
-        /// <summary>Reports a count: <paramref name="completed"/> of <paramref name="total"/> items done.</summary>
+        /// <summary>
+        /// Reports a count: <paramref name="completed"/> of <paramref name="total"/> items done. The count goes to the
+        /// progress bar at once.
+        /// </summary>
         public void Report(int completed, int total)
+        {
+            SetCount(completed, total);
+            ApplyProgress();
+        }
+
+        /// <summary>
+        /// Whether <see cref="Completed"/> and <see cref="Total"/> hold a count that the progress bar does not show yet
+        /// (<see cref="ReportDeferred"/>).
+        /// </summary>
+        private bool _progressPending;
+
+        private void SetCount(int completed, int total)
         {
             Total = Math.Max(total, 0);
             Completed = Math.Clamp(completed, 0, Total);
+        }
+
+        /// <summary>
+        /// The report of an item done in <see cref="RunLoopAsync"/>: it sets <see cref="Completed"/> and
+        /// <see cref="Total"/> at once, and the progress bar takes the count at the next point where the window can
+        /// show it (<see cref="ApplyPendingProgress"/>).
+        /// </summary>
+        /// <remarks>
+        /// Issue #173 point 1: before, each item set the four bound properties and built the text of the count. A
+        /// batch of 10,000 small items raised about 20,000 notifications and built 10,000 texts, and the window
+        /// showed only the count of each yield (each <see cref="BusyYieldInterval"/>). Core throttles the progress of
+        /// a save for the same reason (SaveProgressThrottle). The count is applied before each point where the window
+        /// can paint it or where code outside the loop can read it: before a yield to the window, before the test
+        /// seam between two items, before an item that awaits (it can show a dialog), and when the loop ends (also
+        /// with a stop or an exception). So no window and no reader of the properties sees a count older than the
+        /// one of the last yield, and the last count of a batch is always shown. The text that names a count after a
+        /// batch (<see cref="StoppedSummary"/>, the status) comes from the counts of the batch, not from the
+        /// properties. No legacy counterpart: legacy batches show no progress.
+        /// </remarks>
+        private void ReportDeferred(int completed, int total)
+        {
+            SetCount(completed, total);
+            _progressPending = true;
+        }
+
+        /// <summary>Shows the count in the progress bar (<see cref="ApplyBusyProgress"/>).</summary>
+        private void ApplyProgress()
+        {
+            _progressPending = false;
             _owner.ApplyBusyProgress(this);
+        }
+
+        /// <summary>Shows a count of <see cref="ReportDeferred"/> that is not shown yet.</summary>
+        private void ApplyPendingProgress()
+        {
+            if (_progressPending) ApplyProgress();
         }
 
         /// <summary>
@@ -1188,7 +1240,12 @@ public partial class MainWindowViewModel
         {
             if (index > 0)
             {
-                if (_owner.BetweenItemsForTesting is { } hook) await hook(this);
+                if (_owner.BetweenItemsForTesting is { } hook)
+                {
+                    // The seam stands for a turn of the window: the count is shown there, as at a yield.
+                    ApplyPendingProgress();
+                    await hook(this);
+                }
                 await YieldIfDueAsync();
             }
 
@@ -1225,18 +1282,38 @@ public partial class MainWindowViewModel
 
         private async ValueTask<BatchEnd> RunLoopAsync(int count, Func<int, ValueTask<bool>> runItem)
         {
-            for (var i = 0; i < count; i++)
+            try
             {
-                if (!await ContinueAsync(i)) return new(Stopped: true, Index: i);
-                if (!await runItem(i)) return new(Stopped: false, Index: i);
-                Report(i + 1, count);
+                for (var i = 0; i < count; i++)
+                {
+                    if (!await ContinueAsync(i)) return new(Stopped: true, Index: i);
+                    var item = runItem(i);
+
+                    // An item that awaits gives the window a turn, and it can show a dialog: the window shows the
+                    // count before the item, as it did when each item applied its report.
+                    if (!item.IsCompleted) ApplyPendingProgress();
+                    if (!await item) return new(Stopped: false, Index: i);
+                    ReportDeferred(i + 1, count);
+                }
+                return new(Stopped: false, Index: count);
             }
-            return new(Stopped: false, Index: count);
+            finally
+            {
+                // The last count of the batch is always shown, also after a stop or an exception.
+                ApplyPendingProgress();
+            }
         }
 
+        /// <summary>
+        /// Lets the window handle input and repaint when <see cref="BusyYieldInterval"/> passed since the last yield,
+        /// and shows the count of the batch first. It does not check Stop: a caller that may stop calls
+        /// <see cref="ContinueAsync"/>.
+        /// </summary>
         private async ValueTask YieldIfDueAsync()
         {
             if (Stopwatch.GetElapsedTime(_lastYield) < _owner.BusyYieldInterval) return;
+
+            ApplyPendingProgress();
 
             if (_owner.YieldForTesting is { } yield)
             {

@@ -478,6 +478,109 @@ public sealed class BusySaveStateTypesTests : IDisposable
         await vm.DisposeAsync();
     }
 
+    private static readonly string[] ProgressProperties =
+    [
+        nameof(MainWindowViewModel.ProgressValue), nameof(MainWindowViewModel.ProgressMaximum),
+        nameof(MainWindowViewModel.IsProgressIndeterminate), nameof(MainWindowViewModel.ProgressText),
+    ];
+
+    [Fact]
+    public async Task RunItemsAsync_ManyItemsWithNoYield_AppliesTheProgressAtTheStartAndTheEndOnly()
+    {
+        // Issue #173 point 1: before, each item set the bound properties and built the text of the count, about
+        // 20,000 notifications for 10,000 items. The window shows only the count of a yield, so the count is applied
+        // there and at the end. Work is counted, not time.
+        var vm = await OpenAsync();
+        vm.BusyYieldInterval = TimeSpan.FromHours(1);
+        using var busy = vm.TryBeginBusy("Testing", "items")!;
+        var notifications = 0;
+        PropertyChangedEventHandler count = (_, e) =>
+        {
+            if (ProgressProperties.Contains(e.PropertyName)) notifications++;
+        };
+        vm.PropertyChanged += count;
+        try
+        {
+            var end = await busy.RunItemsAsync(10_000, _ => ValueTask.FromResult(true));
+            end.Should().Be(new MainWindowViewModel.BatchEnd(Stopped: false, Index: 10_000));
+        }
+        finally
+        {
+            vm.PropertyChanged -= count;
+        }
+
+        notifications.Should().BeLessThanOrEqualTo(8, "the first count (four properties) and the last (two)");
+        (vm.ProgressValue, vm.ProgressMaximum).Should().Be((10_000, 10_000));
+        vm.ProgressText.Should().Be($"Testing: {10_000:N0} of {10_000:N0} items");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task RunItemsAsync_AtEachYield_TheWindowShowsTheCountOfTheItemsDone()
+    {
+        var vm = await OpenAsync();
+        vm.BusyYieldInterval = TimeSpan.Zero;
+        using var busy = vm.TryBeginBusy("Testing", "items")!;
+        var shown = new List<string>();
+        vm.YieldForTesting = b =>
+        {
+            shown.Add(vm.ProgressText);
+            vm.ProgressValue.Should().Be(b.Completed);
+            return Task.CompletedTask;
+        };
+
+        await busy.RunItemsAsync(4, _ => ValueTask.FromResult(true));
+
+        shown.Should().Equal("Testing: 1 of 4 items", "Testing: 2 of 4 items", "Testing: 3 of 4 items");
+        vm.ProgressText.Should().Be("Testing: 4 of 4 items");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task RunItemsAsync_AStopOrAnException_ShowsTheLastCount()
+    {
+        var vm = await OpenAsync();
+        vm.BusyYieldInterval = TimeSpan.FromHours(1);
+        using var busy = vm.TryBeginBusy("Testing", "items")!;
+
+        var run = () => busy.RunItemsAsync(5, i =>
+            i == 3 ? throw new InvalidOperationException("item failed") : ValueTask.FromResult(true)).AsTask();
+        await run.Should().ThrowAsync<InvalidOperationException>();
+        vm.ProgressText.Should().Be("Testing: 3 of 5 items");
+
+        var end = await busy.RunPhaseAsync("Second", "files", 6, i =>
+        {
+            if (i == 2) busy.RequestStop();
+            return ValueTask.FromResult(true);
+        });
+        end.Should().Be(new MainWindowViewModel.BatchEnd(Stopped: true, Index: 3));
+        vm.ProgressText.Should().Be("Second: 3 of 6 files");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task RunItemsAsync_AnItemThatAwaits_TheWindowShowsTheCountBeforeIt()
+    {
+        // An item that awaits gives the window a turn (and can show a dialog): it must not show an older count.
+        var vm = await OpenAsync();
+        vm.BusyYieldInterval = TimeSpan.FromHours(1);
+        using var busy = vm.TryBeginBusy("Testing", "items")!;
+        var shown = new List<string>();
+
+        await busy.RunItemsAsync(3, async i =>
+        {
+            if (i == 2)
+            {
+                await Task.Yield();
+                shown.Add(vm.ProgressText);
+            }
+            return true;
+        });
+
+        shown.Should().Equal("Testing: 2 of 3 items");
+        await vm.DisposeAsync();
+    }
+
     [Fact]
     public async Task RunItemsAsync_AStopBetweenTwoItems_EndsBeforeTheNextItem()
     {
