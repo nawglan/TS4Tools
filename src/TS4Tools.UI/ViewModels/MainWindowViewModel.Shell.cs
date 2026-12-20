@@ -448,28 +448,13 @@ public partial class MainWindowViewModel
         try
         {
             // Issue #173: one reset with the new rows, in place of a clear and an add for each row. See
-            // BrowserRowCollection for why. A list that did not change is not touched at all.
-            if (!FilteredResources.SequenceEqual(result, ReferenceEqualityComparer.Instance))
-            {
-                _filteredResources.ReplaceAll(result);
-            }
-
-            if (primary != null && !primaryRemains)
-            {
-                // The selected row left the list. Before issue #173 it was cleared here, which clears the selection of
-                // the grid; RestoreSelection then selected each remaining row again, and the first one became the
-                // selected row. The grid keeps its remaining selection at the reset and makes its first selected row
-                // the selected one (through the binding): when that is the same row, it stays, with no clear and no
-                // change for each row. Same result, issue #173.
-                var takenOver = selected.Count > 0 && ReferenceEquals(SelectedResource, selected[0]);
-                if (!takenOver) SelectedResource = null;
-            }
-            else if (primary != null)
-            {
-                SelectedResource = primary;
-            }
+            // BrowserRowCollection for why. A list that did not change is not touched at all, and its selected row
+            // and loaded row stay.
+            var changed = !FilteredResources.SequenceEqual(result, ReferenceEqualityComparer.Instance);
+            if (changed) _filteredResources.ReplaceAll(result);
 
             RestoreSelection(selected, listed);
+            if (changed) SettleSelectedResource(primary, primaryRemains, result);
         }
         finally
         {
@@ -477,7 +462,9 @@ public partial class MainWindowViewModel
             deferral.Dispose();
         }
 
-        if (primary != null && !primaryRemains && !wasSuppressed)
+        // The loaded row follows the selected row: a selected row that the rebuild changed is loaded (or the editor is
+        // emptied for none), as a selection change does.
+        if (!ReferenceEquals(SelectedResource, primary) && !wasSuppressed)
         {
             _pendingSelectionTask = RunGuardedAsync(HandleSelectedResourceChangedAsync, "Error loading resource");
         }
@@ -486,11 +473,55 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>
+    /// Sets <see cref="SelectedResource"/> after a reset of the list, with no change of the selection of the grid.
+    /// </summary>
+    /// <param name="primary">The selected row before the rebuild.</param>
+    /// <param name="primaryRemains">Whether <paramref name="primary"/> is still listed.</param>
+    /// <param name="result">The new rows, in their order.</param>
+    /// <remarks>
+    /// At a reset the grid keeps its selected rows and sets its own selected row, which the binding writes into
+    /// <see cref="SelectedResource"/>: its current row if that row is selected, else its first selected row by
+    /// position. In Extended mode the only public way to make another row the selected row of the grid is its
+    /// SelectedItem setter, and that selects this one row only: each other row was then selected again, one change
+    /// of the grid for each row (8.9 s for 3,990 rows, more than 4 minutes for 20,000). So the row that the grid chose
+    /// stays when it is selected, also when it is not the row from before the rebuild (a current row that the user
+    /// unselected with Ctrl+click), and the caller loads it. Without a grid (or with no selected row) the row from
+    /// before stays if it is still listed; if it left, the first selected row of the list takes its place, as the grid
+    /// does; with no selected row nothing is selected. Issue #173, planned difference from the code before it: that
+    /// code wrote the row from before back into the grid and selected the other rows again, or (when the row from
+    /// before left) cleared it, and in both cases the selected row of the grid could end as a row that was not
+    /// loaded. Legacy (BrowserWidget.cs lines 622-697) keeps the one selected resource of its ListView.
+    /// </remarks>
+    private void SettleSelectedResource(ResourceItemViewModel? primary, bool primaryRemains,
+        List<ResourceItemViewModel> result)
+    {
+        var current = SelectedResource;
+        if (current == null && primary == null) return;
+
+        var selectedNow = SelectedResources.ToHashSet(ReferenceEqualityComparer.Instance);
+        if (current != null && (ReferenceEquals(current, primary) ? primaryRemains : selectedNow.Contains(current)))
+        {
+            return;
+        }
+
+        if (primaryRemains)
+        {
+            SelectedResource = primary;
+        }
+        else
+        {
+            SelectedResource = selectedNow.Count > 0 ? result.FirstOrDefault(selectedNow.Contains) : null;
+        }
+    }
+
+    /// <summary>
     /// Makes <see cref="SelectedResources"/> equal to <paramref name="selected"/> (the selected rows that are still
     /// listed, in their order), with no change when it is equal already, so that the list control keeps its
     /// selection. Rows that are no longer listed are removed one by one. Only when rows of
     /// <paramref name="selected"/> are missing (the control dropped its selection at the reset of the list) is the
-    /// selection cleared and filled again, as before issue #173.
+    /// selection cleared and filled again, as before issue #173. That fallback is slower (one change of the control for
+    /// each row) and gives the same selected rows; the first row that it selects becomes the selected row of the
+    /// control, and <see cref="SettleSelectedResource"/> keeps it, so the caller loads it.
     /// </summary>
     /// <remarks>
     /// Issue #173: before, each rebuild cleared the list and added every row again. The clear empties the selection

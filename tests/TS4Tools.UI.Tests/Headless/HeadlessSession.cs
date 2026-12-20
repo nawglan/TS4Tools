@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Headless;
+using Avalonia.Markup.Xaml.Styling;
 using Avalonia.Themes.Fluent;
 using SkiaSharp;
 
@@ -29,6 +30,27 @@ internal static class HeadlessSession
         public override void Initialize() => Styles.Add(new FluentTheme());
 
         public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<ThemedApp>()
+            .UseSkia()
+            .WithInterFont()
+            .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false });
+    }
+
+    /// <summary>
+    /// Entry point of a session with the app's theme, font and DataGrid theme, as App.axaml loads them: the grid then
+    /// has its template and its rows, so a test can click a row.
+    /// </summary>
+    public sealed class GridApp : Application
+    {
+        public override void Initialize()
+        {
+            Styles.Add(new FluentTheme());
+            Styles.Add(new StyleInclude(new Uri("avares://TS4Tools.UI.Tests/"))
+            {
+                Source = new Uri("avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml"),
+            });
+        }
+
+        public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<GridApp>()
             .UseSkia()
             .WithInterFont()
             .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false });

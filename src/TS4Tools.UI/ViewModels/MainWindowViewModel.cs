@@ -43,6 +43,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     // Current resource edit state.
     // Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 695-705 (resource, resourceIsDirty)
     private ResourceItemViewModel? _loadedResourceItem;
+
+    /// <summary>The row whose resource the editor area shows, or null (for tests).</summary>
+    internal ResourceItemViewModel? LoadedResourceItemForTesting => _loadedResourceItem;
     private object? _currentEditorViewModel;
     private IResourceEditorViewModel? _currentEditor;
     private Control? _currentEditorView;

@@ -1,4 +1,8 @@
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Input;
+using Avalonia.VisualTree;
 using Avalonia.Threading;
 using AwesomeAssertions;
 using TS4Tools.Package;
@@ -127,12 +131,34 @@ public sealed class BrowserListRebuildTests
         await vm.DisposeAsync();
     }
 
+    [Fact]
+    public async Task Rebuild_TheSelectedRowLeaves_WithNoGrid_TheFirstRemainingSelectedRowTakesItsPlace_AndIsLoaded()
+    {
+        // With no grid nothing else changes the selected row: it must not stay on a row that is no longer listed.
+        var (vm, _) = await OpenAsync(6);
+        var rows = vm.FilteredResources.ToList();
+        vm.SelectedResources.Add(rows[4]);
+        vm.SelectedResources.Add(rows[2]);
+        vm.SelectedResource = rows[3];
+        vm.SelectedResources.Add(rows[3]);
+        await vm.PendingSelectionTask;
+        vm.Resources.Remove(rows[3]);
+
+        vm.RebuildBrowserList();
+        await vm.PendingSelectionTask;
+
+        vm.SelectedResources.Should().Equal(rows[4], rows[2]);
+        vm.SelectedResource.Should().BeSameAs(rows[2], "the first remaining selected row in the order of the list");
+        vm.LoadedResourceItemForTesting.Should().BeSameAs(rows[2]);
+        await vm.DisposeAsync();
+    }
+
     /// <summary>
     /// Runs <paramref name="test"/> with the main window shown on a package of <paramref name="rows"/> rows, so that
     /// the real browser grid and its selection sync take part.
     /// </summary>
     private static Task InWindowAsync(int rows, Func<MainWindowViewModel, DbpfPackage, MainWindow, DataGrid, Task> test) =>
-        HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(async () =>
+        HeadlessSession.RunAsync<HeadlessSession.GridApp>(async () =>
         {
             var dialogs = new FakeDialogService();
             dialogs.SaveAnswers.Enqueue(SavePromptResult.DontSave);
@@ -158,6 +184,8 @@ public sealed class BrowserListRebuildTests
                 for (var i = 0; i < rows; i++) package.AddResource(new ResourceKey(DataType, 0, (ulong)(0x10000 + i * 2)), new[] { (byte)i });
                 await vm.AttachPackageAsync(package, "");
                 window.UpdateLayout();
+                Dispatcher.UIThread.RunJobs();
+                window.CaptureRenderedFrame()?.Dispose();
                 await test(vm, package, window, window.FindControl<DataGrid>("ResourceGrid")!);
             }
             finally
@@ -373,5 +401,184 @@ public sealed class BrowserListRebuildTests
             vm.SelectedResources.Should().Equal(vm.Resources, "the selected rows that are listed, in their order");
             ShouldAgree(grid, vm);
             return Task.CompletedTask;
+        });
+    /// <summary>Clicks a row of the grid with the mouse, with <paramref name="modifiers"/> held.</summary>
+    private static void Click(Window window, DataGrid grid, ResourceItemViewModel row, RawInputModifiers modifiers = RawInputModifiers.None)
+    {
+        if (!grid.IsKeyboardFocusWithin) grid.Focus();
+        grid.ScrollIntoView(row, grid.Columns[0]);
+
+        // The columns take their widths over a few layout passes. Lay out and draw until the center of a cell hits
+        // the row, so that the click is not lost on another control.
+        for (var pass = 0; pass < 10; pass++)
+        {
+            window.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
+            window.CaptureRenderedFrame()?.Dispose();
+            var shown = grid.GetVisualDescendants().OfType<DataGridRow>()
+                .FirstOrDefault(r => ReferenceEquals(r.DataContext, row) && r.IsVisible && r.Bounds.Height > 0);
+            if (shown == null) continue;
+            Point? found = null;
+            foreach (var cell in shown.GetVisualDescendants().OfType<DataGridCell>())
+            {
+                if (cell.TranslatePoint(new Point(cell.Bounds.Width / 2, cell.Bounds.Height / 2), window) is { } at
+                    && window.InputHitTest(at) is Visual hit && shown.IsVisualAncestorOf(hit))
+                {
+                    found = at;
+                    break;
+                }
+            }
+            if (found is not { } point) continue;
+
+            window.MouseDown(point, MouseButton.Left, modifiers);
+            window.MouseUp(point, MouseButton.Left, modifiers);
+            Dispatcher.UIThread.RunJobs();
+            return;
+        }
+
+        throw new InvalidOperationException("The row did not come into view.");
+    }
+
+    /// <summary>The grid, the view model and the editor area show one selected row.</summary>
+    private static async Task ShouldShowOneSelectedRowAsync(DataGrid grid, MainWindowViewModel vm)
+    {
+        await vm.PendingSelectionTask;
+        Dispatcher.UIThread.RunJobs();
+        grid.SelectedItem.Should().BeSameAs(vm.SelectedResource, "the grid and the view model name one selected row");
+        vm.LoadedResourceItemForTesting.Should().BeSameAs(vm.SelectedResource, "the editor area shows the selected row");
+    }
+
+    [Fact]
+    public Task Rebuild_InTheWindow_ASortWithTheCurrentRowUnselected_KeepsTheSelection_AndTheLoadedRowFollows() =>
+        InWindowAsync(200, async (vm, _, window, grid) =>
+        {
+            // The current row of the grid is not selected (Ctrl+click took it out). At the reset of the sort the grid
+            // makes its first selected row the selected one. The rebuild wrote the row from before back into the
+            // grid, whose setter selects that one row only, and then selected each other row again: 3,993 grid
+            // events and 8.9 s for 3,990 rows.
+            SortByInstance(vm, BrowserSortOrder.Ascending);
+            var rows = vm.FilteredResources.ToList();
+            Click(window, grid, rows[3]);
+            Click(window, grid, rows[10], RawInputModifiers.Control);
+            Click(window, grid, rows[199], RawInputModifiers.Control | RawInputModifiers.Shift);
+            Click(window, grid, rows[3], RawInputModifiers.Control);
+            await vm.PendingSelectionTask;
+            var selectedBefore = vm.SelectedResources.ToList();
+            selectedBefore.Should().HaveCount(190).And.NotContain(rows[3]);
+
+            var gridEvents = 0;
+            EventHandler<SelectionChangedEventArgs> onGrid = (_, _) => gridEvents++;
+            grid.SelectionChanged += onGrid;
+            try
+            {
+                SortByInstance(vm, BrowserSortOrder.Descending);
+            }
+            finally
+            {
+                grid.SelectionChanged -= onGrid;
+            }
+
+            gridEvents.Should().BeLessThanOrEqualTo(1, "the selection that the reset kept is not selected again");
+            vm.SelectedResources.Should().BeEquivalentTo(selectedBefore, o => o.WithoutStrictOrdering());
+            ShouldAgree(grid, vm);
+            vm.SelectedResources.Should().Contain(vm.SelectedResource!, "the row that the grid chose is selected");
+            await ShouldShowOneSelectedRowAsync(grid, vm);
+        });
+
+    [Fact]
+    public Task Rebuild_InTheWindow_ASortAfterSelectAllWithNoCurrentRow_KeepsTheSelection() =>
+        InWindowAsync(300, async (vm, _, _, grid) =>
+        {
+            // Select All before any click: the grid has no current row, but its collection view has the first row
+            // as its current item. The sort moves that item, and the grid selected it alone (4,000 rows: 9.9 s).
+            grid.SelectAll();
+            Dispatcher.UIThread.RunJobs();
+            await vm.PendingSelectionTask;
+            vm.SelectedResources.Should().HaveCount(300);
+
+            var gridEvents = 0;
+            EventHandler<SelectionChangedEventArgs> onGrid = (_, _) => gridEvents++;
+            grid.SelectionChanged += onGrid;
+            try
+            {
+                SortByInstance(vm, BrowserSortOrder.Descending);
+            }
+            finally
+            {
+                grid.SelectionChanged -= onGrid;
+            }
+
+            gridEvents.Should().BeLessThanOrEqualTo(1);
+            vm.SelectedResources.Should().HaveCount(300);
+            ShouldAgree(grid, vm);
+            await ShouldShowOneSelectedRowAsync(grid, vm);
+        });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task Rebuild_InTheWindow_ThreeSelected_TheSelectedRowLeaves_TheOtherTwoStay(bool gridDropsItsSelection) =>
+        InWindowAsync(30, async (vm, _, window, grid) =>
+        {
+            // The selected row leaves: the grid makes its first remaining selected row the selected one. Before, the
+            // rebuild cleared the selected row, which clears the selection of the grid, and selected each row again
+            // (the fallback). gridDropsItsSelection forces that fallback: it must give the same rows and a selected
+            // row that is loaded.
+            var rows = vm.FilteredResources.ToList();
+            Click(window, grid, rows[20]);
+            Click(window, grid, rows[5], RawInputModifiers.Control);
+            Click(window, grid, rows[12], RawInputModifiers.Control);
+            await vm.PendingSelectionTask;
+            var leaving = vm.SelectedResource!;
+            vm.SelectedResources.Should().HaveCount(3).And.Contain(leaving);
+            var staying = vm.SelectedResources.Where(r => !ReferenceEquals(r, leaving)).ToList();
+
+            NotifyCollectionChangedEventHandler dropSelection = (_, e) =>
+            {
+                if (e.Action == NotifyCollectionChangedAction.Reset) grid.SelectedItems.Clear();
+            };
+            if (gridDropsItsSelection) vm.FilteredResources.CollectionChanged += dropSelection;
+            try
+            {
+                vm.Resources.Remove(leaving);
+                vm.RebuildBrowserList();
+                Dispatcher.UIThread.RunJobs();
+            }
+            finally
+            {
+                vm.FilteredResources.CollectionChanged -= dropSelection;
+            }
+
+            vm.SelectedResources.Should().BeEquivalentTo(staying, o => o.WithoutStrictOrdering());
+            ShouldAgree(grid, vm);
+            staying.Should().Contain(vm.SelectedResource!);
+            await ShouldShowOneSelectedRowAsync(grid, vm);
+        });
+
+    [Fact]
+    public Task Rebuild_InTheWindow_ARangeByShiftClickOnAnEarlierRow_NoChange_KeepsTheSelectedAndTheLoadedRow() =>
+        InWindowAsync(30, async (vm, _, window, grid) =>
+        {
+            // The code before issue #173 cleared and filled the list at each rebuild, and the grid then made its
+            // first selected row the selected one without loading it: the editor area showed another row than the
+            // selected one. A rebuild that changes nothing now changes nothing.
+            var rows = vm.FilteredResources.ToList();
+            Click(window, grid, rows[15]);
+            Click(window, grid, rows[5], RawInputModifiers.Shift);
+            await vm.PendingSelectionTask;
+            var selectedRow = vm.SelectedResource;
+            var loaded = vm.LoadedResourceItemForTesting;
+            var selectedBefore = vm.SelectedResources.ToList();
+            selectedBefore.Should().HaveCount(11);
+            loaded.Should().NotBeNull();
+
+            vm.RebuildBrowserList();
+            await vm.PendingSelectionTask;
+            Dispatcher.UIThread.RunJobs();
+
+            vm.SelectedResource.Should().BeSameAs(selectedRow);
+            vm.LoadedResourceItemForTesting.Should().BeSameAs(loaded);
+            vm.SelectedResources.Should().Equal(selectedBefore);
+            ShouldAgree(grid, vm);
         });
 }
