@@ -41,8 +41,13 @@ public enum PackageSavePhase
 /// <see cref="PackageSavePhase.ReplacingFile"/> the save ignores an exception of the receiver and sends no more
 /// reports. A save can also fail or be cancelled after a phase reported <c>Completed == Total</c>: the index and
 /// the header are written, and the file is moved into place or copied, after the last report of the resources.
+/// After the last report of <see cref="PackageSavePhase.ReplacingFile"/>, an in-place save still cuts the file to
+/// its new length, flushes it, and reads the header and the index back.
 /// So a report never says that the save ended or that it worked. The end of the save is the end of the call, and
-/// only a call that returns with no exception is a save that worked. In between, reports are thinned out (about one
+/// only a call that returns with no exception is a save that worked. An exception does not always mean that the
+/// file is as it was before: an in-place save that fails while it writes over the file throws
+/// <see cref="PackageSaveDamagedException"/>. The file can be damaged then, and the exception names the file that
+/// holds the complete saved package. In between, reports are thinned out (about one
 /// per 0.1 %), so a package with tens of thousands of resources does not produce one report per resource.
 /// No legacy counterpart: legacy s4pi saves without reporting progress (Package.cs lines 54-174).
 /// The three positional members are fixed. A later version adds data only as properties with an init accessor, so

@@ -279,6 +279,28 @@ public sealed class PackageSaveProgressTests : IDisposable
     }
 
     [Fact]
+    public async Task SaveAsync_FailsAfterTheLastReportOfTheResources_TheCompletePhaseDoesNotMeanASaveThatWorked()
+    {
+        // The contract of PackageSaveProgress: a save can fail after a phase reported Completed == Total, and an
+        // exception does not always mean that the file is as it was. Here the write over the file fails.
+        var path = await CreatePackageFileAsync(5);
+        await using var package = await DbpfPackage.OpenAsync(path, readWrite: true);
+        var replacement = Data(8, 5000);
+        package.ReplaceResource(package.Find(new ResourceKey(TypeA, 0, 3))!, replacement);
+        package.BeforeOverwriteForTesting = () => throw new IOException("simulated disk failure");
+        var recorder = new Recorder();
+
+        var save = async () => await package.SaveAsync(recorder);
+
+        var failure = (await save.Should().ThrowAsync<PackageSaveDamagedException>()).Which;
+        ShouldBeCompletePhase(recorder.Of(PackageSavePhase.WritingResources), 5);
+        recorder.Of(PackageSavePhase.ReplacingFile).Should().BeEmpty("the write over the file failed before its first report");
+        package.IsDirty.Should().BeTrue("the save did not work");
+        await using var recovered = await DbpfPackage.OpenAsync(failure.RecoveryPath);
+        (await recovered.GetResourceDataAsync(recovered.Find(new ResourceKey(TypeA, 0, 3))!)).ToArray().Should().Equal(replacement);
+    }
+
+    [Fact]
     public async Task SaveAsync_ReporterThrowsWhileReplacingFile_SaveStillCompletes()
     {
         var path = await CreatePackageFileAsync(5);
