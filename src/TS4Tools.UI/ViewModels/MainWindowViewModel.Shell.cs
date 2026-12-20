@@ -522,24 +522,29 @@ public partial class MainWindowViewModel
     /// <summary>
     /// Makes <see cref="SelectedResources"/> equal to <paramref name="selected"/> (the selected rows that are still
     /// listed, in their order), with no change when it is equal already, so that the list control keeps its
-    /// selection. Rows that are no longer listed are removed one by one. Only when rows of
-    /// <paramref name="selected"/> are missing (the control dropped its selection at the reset of the list) is the
-    /// selection cleared and filled again, as before issue #173. That fallback is slower (one change of the control for
-    /// each row) and gives the same selected rows; the first row that it selects becomes the selected row of the
-    /// control, and <see cref="SettleSelectedResource"/> keeps it, so the caller loads it.
+    /// selection. When the selection holds each row of <paramref name="selected"/> and no other listed row, only the
+    /// rows that are no longer listed are removed, one by one. Otherwise (the control dropped its selection at the
+    /// reset of the list, or selected another row there) the selection is cleared and filled again, as before issue
+    /// #173: one change of the control for each row, and the same selected rows as the fast way. The selected row
+    /// (<see cref="SelectedResource"/>) and the loaded row can then differ from the fast way: the first row that the
+    /// fill selects becomes the selected row of the control, and the caller loads it. With uncommitted text in the
+    /// editor, that load can open the commit question.
     /// </summary>
     /// <remarks>
     /// Issue #173: before, each rebuild cleared the list and added every row again. The clear empties the selection
     /// of the list control, and the rebuild then selected each row again, one at a time. With 20,000 rows selected
     /// (Select All, Copy, Paste, or a sort) the window froze for minutes: the control announces each change of its
     /// selection with a pass over its whole selection. The list control keeps its selection at the one reset of
-    /// <see cref="BrowserRowCollection.ReplaceAll"/>, so the view model is in most cases equal already here.
+    /// <see cref="BrowserRowCollection.ReplaceAll"/>, so the view model is in most cases equal already here. The test
+    /// is by membership, not by count: a control that selected its current row alone at the reset can hold as many
+    /// listed rows as <paramref name="selected"/>, but other ones.
     /// </remarks>
     private void RestoreSelection(List<ResourceItemViewModel> selected, HashSet<ResourceItemViewModel> listed)
     {
         if (SelectedResources.SequenceEqual(selected)) return;
 
-        if (SelectedResources.Count(listed.Contains) == selected.Count)
+        var held = SelectedResources.ToHashSet(ReferenceEqualityComparer.Instance);
+        if (selected.All(held.Contains) && SelectedResources.Count(listed.Contains) == selected.Count)
         {
             for (var i = SelectedResources.Count - 1; i >= 0; i--)
             {

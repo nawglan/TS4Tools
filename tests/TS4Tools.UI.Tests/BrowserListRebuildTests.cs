@@ -9,6 +9,7 @@ using TS4Tools.Package;
 using TS4Tools.UI.Services;
 using TS4Tools.UI.Tests.Mocks;
 using TS4Tools.UI.ViewModels;
+using TS4Tools.UI.Views.Controls;
 using TS4Tools.UI.Views;
 using Xunit;
 
@@ -589,6 +590,83 @@ public sealed class BrowserListRebuildTests
             staying.Should().Contain(vm.SelectedResource!);
             await ShouldShowOneSelectedRowAsync(grid, vm);
         });
+
+    /// <summary>Runs <paramref name="test"/> with the internal DataGrid members of the selection sync off or on.</summary>
+    private static async Task WithInternalMembersAsync(bool off, Func<Task> test)
+    {
+        BrowserSelectionSync.InternalMembersOffForTesting = off;
+        try
+        {
+            await test();
+        }
+        finally
+        {
+            BrowserSelectionSync.InternalMembersOffForTesting = false;
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task Rebuild_InTheWindow_ASortAfterTheCurrentRowWasDeselected_GivesTheSameSelectedRows_OnBothWays(bool slowWay) =>
+        InWindowAsync(30, (vm, _, window, grid) => WithInternalMembersAsync(slowWay, async () =>
+        {
+            // On the slow way the grid selects its current row (3) alone at the reset. As many listed rows are selected
+            // as before (one), so a test by count kept the grid's row: row 3 ended selected and loaded.
+            SortByInstance(vm, BrowserSortOrder.Ascending);
+            var rows = vm.FilteredResources.ToList();
+            Click(window, grid, rows[3]);
+            Click(window, grid, rows[10], RawInputModifiers.Control);
+            Click(window, grid, rows[3], RawInputModifiers.Control);
+            await vm.PendingSelectionTask;
+            vm.SelectedResources.Should().Equal(rows[10]);
+
+            SortByInstance(vm, BrowserSortOrder.Descending);
+
+            vm.SelectedResources.Should().Equal(rows[10]);
+            ShouldAgree(grid, vm);
+            vm.SelectedResource.Should().BeSameAs(rows[10]);
+            await ShouldShowOneSelectedRowAsync(grid, vm);
+        }));
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public Task Rebuild_InTheWindow_TheCurrentRowOfTwoSelectedLeaves_TheOtherStaysSelected(bool slowWay, bool gridSelectsTheFirstRowAlone) =>
+        InWindowAsync(20, (vm, _, window, grid) => WithInternalMembersAsync(slowWay, async () =>
+        {
+            // The current row leaves: on the slow way the grid makes the first row current and selects it alone. A
+            // test by count kept that row (selection [0]). gridSelectsTheFirstRowAlone does the same with the members on.
+            var rows = vm.FilteredResources.ToList();
+            Click(window, grid, rows[4]);
+            Click(window, grid, rows[7], RawInputModifiers.Control);
+            await vm.PendingSelectionTask;
+            vm.SelectedResources.Should().BeEquivalentTo([rows[4], rows[7]]);
+
+            NotifyCollectionChangedEventHandler firstRowAlone = (_, e) =>
+            {
+                if (e.Action != NotifyCollectionChangedAction.Reset) return;
+                grid.SelectedItems.Clear();
+                grid.SelectedItems.Add(vm.FilteredResources[0]);
+            };
+            if (gridSelectsTheFirstRowAlone) vm.FilteredResources.CollectionChanged += firstRowAlone;
+            try
+            {
+                vm.Resources.Remove(rows[7]);
+                vm.RebuildBrowserList();
+                Dispatcher.UIThread.RunJobs();
+            }
+            finally
+            {
+                vm.FilteredResources.CollectionChanged -= firstRowAlone;
+            }
+
+            vm.SelectedResources.Should().Equal(rows[4]);
+            ShouldAgree(grid, vm);
+            vm.SelectedResource.Should().BeSameAs(rows[4]);
+            await ShouldShowOneSelectedRowAsync(grid, vm);
+        }));
 
     [Fact]
     public Task Rebuild_InTheWindow_ARangeByShiftClickOnAnEarlierRow_NoChange_KeepsTheSelectedAndTheLoadedRow() =>
