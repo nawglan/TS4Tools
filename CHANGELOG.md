@@ -11,16 +11,19 @@ The file of a helper program that works on a file (#179):
 
 - A helper that exits with a code that is not zero no longer loses a change that it saved in its file. 0.6.2
   deleted the file in that case, also when the helper had changed it, and the status said only that the helper
-  failed. Now the file is kept when it can hold changes: its write time changed, or the helper ignores the write
-  time. The status names the file, as for a file that could not be read: "Helper error: Helper process exited with
-  non-zero code. The edited data was kept: <file>". A file whose write time did not change is still deleted, unless
-  the helper ignores the write time.
-- The data of such a helper is not applied to the package, and no commit prompt comes: the helper did not finish.
-  Import the kept file to use its data. s4pe deleted the file and applied nothing.
-- A user of a helper that ignores the write time and often exits with an error code now gets one kept file in the
-  temporary folder for each such run. The application does not delete these files.
-- When the write time of the file cannot be read after the helper ended, the file is read, as one that can hold
-  changes. 0.6.2 stopped with an error and deleted the file.
+  failed. s4pe did the same.
+- Now the file is kept when it can hold changes, and the status names it. The file can hold changes when its write
+  time changed, when the helper ignores the write time, or when the write time cannot be read. In the last two cases
+  the application compares the content of the file with the data that the helper received. A file with the same
+  content is deleted, as before.
+- The status gives one of two texts. When the write time changed, or the content is known to differ, it is "Helper
+  error: Helper process exited with non-zero code. The edited data was kept: <file>". When the content could not be
+  read, it is "Helper error: Helper process exited with non-zero code. The file of the helper was kept, because it
+  can hold changes: <file>".
+- The data of a helper that exits with an error code is not applied to the package, and no commit prompt comes: the
+  helper did not finish. Import the kept file to use its data. The application does not delete a kept file.
+- After a normal exit, when the write time of the file cannot be read, the file is read as one that can hold
+  changes, and a change goes to the commit prompt. 0.6.2 stopped with an error and deleted the file.
 
 ## 0.6.2
 
