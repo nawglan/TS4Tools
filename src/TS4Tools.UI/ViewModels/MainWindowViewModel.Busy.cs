@@ -196,6 +196,7 @@ public partial class MainWindowViewModel
         {
             OnPropertyChanged(nameof(IsBusy));
             OnPropertyChanged(nameof(IsIdle));
+            OnPropertyChanged(nameof(CanCommit));
             NotifyCommandsOfBusyChange();
         }
         if (now.IsSaving != before.IsSaving) OnPropertyChanged(nameof(IsSaving));

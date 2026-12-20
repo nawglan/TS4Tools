@@ -95,6 +95,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// </remarks>
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(CommitCommand))]
+    [NotifyPropertyChangedFor(nameof(CanCommit))]
     private bool _isResourceDirty;
 
     /// <summary>
@@ -104,6 +105,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     public bool HasUnsavedChanges => _package != null && (IsResourceDirty || _isPackageDirty);
 
     /// <summary>Whether Commit can run: the resource has edits, and no operation holds the busy state.</summary>
+    /// <remarks>Its change is raised with a change of either input (issue #172 point 8): a binding to it stays current.</remarks>
     public bool CanCommit => IsResourceDirty && IsIdle;
 
     [ObservableProperty]

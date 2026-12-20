@@ -222,6 +222,32 @@ public sealed class BusySaveStateTypesTests : IDisposable
     }
 
     [Fact]
+    public async Task CanCommit_ItsChangeIsRaisedWithTheBusyState()
+    {
+        var vm = await OpenAsync();
+        var raised = 0;
+        PropertyChangedEventHandler handler = (_, e) =>
+        {
+            if (e.PropertyName == nameof(MainWindowViewModel.CanCommit)) raised++;
+        };
+        vm.PropertyChanged += handler;
+        try
+        {
+            var busy = vm.TryBeginBusy("Testing")!;
+            raised.Should().Be(1, "IsIdle went false");
+            busy.Report(1, 2);
+            raised.Should().Be(1, "a report does not change the busy state");
+            busy.Dispose();
+            raised.Should().Be(2, "IsIdle went true");
+        }
+        finally
+        {
+            vm.PropertyChanged -= handler;
+        }
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
     public void SaveOutcome_Saved_HasNoReason()
     {
         var saved = MainWindowViewModel.SaveOutcome.Saved;
