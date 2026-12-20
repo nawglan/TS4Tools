@@ -439,6 +439,69 @@ public class SimDataTuningCheckTests
     }
 
     [Fact]
+    public void ListMatching_KeepsTheMarksOfAFailedSearch()
+    {
+        // 8192 items, the first 7680 in place. In the last 512 the tuning has 400 items 1 and 112 items 2, the SimData
+        // 312 items 3 and 200 items 1. 200 searches for an item 1 fail, and each one reaches all 200 items 1 of the
+        // SimData. With the marks of the first failed search kept, the others cost two turns for each item (with the
+        // comparisons of the items, about 14.5 million steps in all). A matching that clears the marks walks the 200
+        // items again each time: more than 600 million steps, so it stops at the limit.
+        int n = SimDataTuningCheck.MaxMatchedListLength, tail = SimDataTuningCheck.MaxMatchedItems;
+        var head = Enumerable.Range(100, n - tail);
+        var tuning = new[] { Tuning(TuningList([.. head, .. Enumerable.Repeat(1, 400), .. Enumerable.Repeat(2, 112)])) };
+        var tree = Tree(Numbers([.. head, .. Enumerable.Repeat(3, 312), .. Enumerable.Repeat(1, 200)]));
+
+        var result = SimDataTuningCheck.Compare(tuning, tree, "test", null, All);
+
+        result.Outcome.Should().Be(SimDataPairOutcome.Compared, result.Error);
+        result.Counts.Differ.Should().BeGreaterThan(0);
+        result.Steps.Should().BeLessThan(20_000_000);
+    }
+
+    [Fact]
+    public void WideObject_WhoseColumnsTheTuningDoesNotState_SpendsAStepForEachColumn()
+    {
+        // 2000 columns and a tuning that states none of them: each column is a default, and each costs a step.
+        var columns = string.Concat(Enumerable.Range(0, 2000).Select(i => Column($"c{i:D4}", "Int32")));
+        var values = string.Concat(Enumerable.Range(0, 2000).Select(i => $"<T name=\"c{i:D4}\">{i}</T>"));
+        var tree = Tree(SimData(columns, values));
+
+        var result = SimDataTuningCheck.Compare([Tuning("<T n=\"other\">1</T>")], tree, "test", null, All, maxSteps: 1000);
+
+        result.Outcome.Should().Be(SimDataPairOutcome.Error);
+        result.Error.Should().Contain("1000 steps");
+    }
+
+    [Fact]
+    public void WideTuning_LooksUpEachColumnInConstantSteps()
+    {
+        // 20,000 members in the tuning and 2000 columns: an index of the members costs 20,000 steps one time, and
+        // each column then one step. A search of the members for each column would cost 40 million turns.
+        var columns = string.Concat(Enumerable.Range(0, 2000).Select(i => Column($"c{i:D5}", "Int32")));
+        var values = string.Concat(Enumerable.Range(0, 2000).Select(i => $"<T name=\"c{i:D5}\">{i}</T>"));
+        var members = string.Concat(Enumerable.Range(0, 20_000).Select(i => $"<T n=\"c{i:D5}\">{i}</T>"));
+        var tree = Tree(SimData(columns, values));
+
+        var result = SimDataTuningCheck.Compare([Tuning(members)], tree, "test", null, All);
+
+        result.Outcome.Should().Be(SimDataPairOutcome.Compared, result.Error);
+        result.Counts.Agree.Should().Be(2001);
+        result.Steps.Should().BeLessThan(30_000);
+    }
+
+    [Fact]
+    public void LongText_IsChargedByItsLength()
+    {
+        // A name of 4 MB in a reference column is hashed: it costs one step for each 64 chars.
+        string name = new('a', 4 << 20);
+
+        var result = SimDataTuningCheck.Compare([Tuning($"<T n=\"c\">{name}</T>")], Tree(OneColumn("TableSetReference", "1")), "test", null, All,
+            maxSteps: 10_000);
+
+        result.Outcome.Should().Be(SimDataPairOutcome.Error);
+    }
+
+    [Fact]
     public void ListMatching_SpendsAStepForEachItemThatItLooksAt()
     {
         // 500 items, none of them agrees: the comparisons of the items take about 250,000 steps, the loops of the

@@ -336,6 +336,9 @@ public static class SimDataTuningCheck
         string simDataSource, ResourceKey? simDataKey, SimDataCheckOptions? options,
         long maxSteps = MaxSteps, CancellationToken cancellationToken = default)
     {
+        // The loops over the tuning instances and over the SimData instances below have the bounds of the readers:
+        // the instances of one ID in the input, and the values of a SimData (SimDataEncoder.MaxValues). The walk of
+        // each instance is counted by the steps of the comparer.
         var result = new SimDataPairResult(simDataSource, simDataKey);
         var byName = new Dictionary<string, TuningInstance>(StringComparer.Ordinal);
         TuningInstance? onlyInstance = null;
@@ -458,6 +461,39 @@ public static class SimDataTuningCheck
 
     private sealed class StepLimitException : Exception;
 
+    /// <summary>
+    /// The lookup of a tuning member by name. A short member list is searched from its end (the last member of a name
+    /// wins, as in <see cref="TuningNode.TryGetMember"/>), so each lookup costs at most <see cref="LinearLimit"/>
+    /// turns. A longer list gets a dictionary one time, kept with the list for as long as the list lives.
+    /// </summary>
+    private static class MemberIndex
+    {
+        public const int LinearLimit = 16;
+
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<IReadOnlyList<KeyValuePair<string, TuningNode>>, Dictionary<string, TuningNode>> Indexes = new();
+
+        /// <summary>The steps that the first lookup in a long list costs: one for each member.</summary>
+        public static long Cost(IReadOnlyList<KeyValuePair<string, TuningNode>> members) =>
+            Indexes.TryGetValue(members, out _) ? 1 : members.Count;
+
+        public static bool TryGet(IReadOnlyList<KeyValuePair<string, TuningNode>> members, string name,
+            [NotNullWhen(true)] out TuningNode? member)
+        {
+            if (members.Count <= LinearLimit)
+                return TuningNode.TryGet(members, name, out member);
+            var index = Indexes.GetValue(members, Build);
+            return index.TryGetValue(name, out member);
+        }
+
+        private static Dictionary<string, TuningNode> Build(IReadOnlyList<KeyValuePair<string, TuningNode>> members)
+        {
+            var index = new Dictionary<string, TuningNode>(members.Count, StringComparer.Ordinal);
+            foreach (var (key, value) in members)
+                index[key] = value; // the last member of a name wins
+            return index;
+        }
+    }
+
     private sealed class MissingReferenceException(string id) : Exception
     {
         public string Id { get; } = id;
@@ -483,6 +519,7 @@ public static class SimDataTuningCheck
         private const int CancelCheckInterval = 4096;
 
         private long _steps;
+        private long _nextCancelCheck;
 
         // In a strict test of equality, a cell that is not judged for another reason than a default counts as a
         // difference too: it is a value that can tell two items apart, so a match must not rest on it.
@@ -545,15 +582,28 @@ public static class SimDataTuningCheck
             Cell(path, SimDataCellStatus.NotJudged, reason, type, tuningValue, simDataValue);
 
         /// <summary>
-        /// Counts one unit of work. Every loop of the walk and of the list matching calls it, so one counter bounds the
-        /// whole comparison of a SimData resource.
+        /// Counts <paramref name="cost"/> units of work, so that one counter bounds the whole comparison of a SimData
+        /// resource. Each loop of the walk of the two trees and of the list matching either calls it for each turn,
+        /// or has a bound that the comment at the loop states (at most 4 turns, for example). Text that is hashed,
+        /// parsed or compared costs one unit for each 64 chars, so a name of megabytes is charged too.
         /// </summary>
-        private void Step()
+        private void Step(long cost = 1)
         {
-            if (++_steps > maxSteps)
+            _steps += cost;
+            if (_steps > maxSteps)
                 throw new StepLimitException();
-            if (_steps % CancelCheckInterval == 1)
+            if (_steps >= _nextCancelCheck)
+            {
                 cancellationToken.ThrowIfCancellationRequested();
+                _nextCancelCheck = _steps + CancelCheckInterval;
+            }
+        }
+
+        /// <summary>Charges the work on <paramref name="text"/>: one unit for each 64 chars.</summary>
+        private void ChargeText(string? text)
+        {
+            if (text is { Length: > 64 })
+                Step(text.Length / 64);
         }
 
         private bool Stop => _quiet > 0 && _quietDiffer;
@@ -561,12 +611,16 @@ public static class SimDataTuningCheck
         private void Columns(IReadOnlyList<KeyValuePair<string, TuningNode>> tuning, List<KeyValuePair<string, SimDataValue>> columns,
             string path)
         {
+            // A large member list gets an index one time (charged by its size), so each column costs one step.
+            if (tuning.Count > MemberIndex.LinearLimit)
+                Step(MemberIndex.Cost(tuning));
             foreach (var (name, value) in columns)
             {
+                Step();
                 if (Stop)
                     return;
                 string p = path.Length == 0 ? name : path + "." + name;
-                if (!TuningNode.TryGet(tuning, name, out var node))
+                if (!MemberIndex.TryGet(tuning, name, out var node))
                 {
                     NotJudged(p, SimDataNotJudgedReason.Default, TypeName(value), null, Show(value));
                     continue;
@@ -617,6 +671,7 @@ public static class SimDataTuningCheck
                 return;
             }
 
+            ChargeText(option);
             uint expected = Fnv32Lower(option);
             if (expected != value.Choice)
             {
@@ -676,6 +731,7 @@ public static class SimDataTuningCheck
             var unmatched = new List<int>();
             for (int i = 0; i < n; i++)
             {
+                Step();
                 if (Stop)
                     return;
                 if (n == 1 || Equal(left[i], right[i]))
@@ -692,7 +748,7 @@ public static class SimDataTuningCheck
             if (unmatched.Count == 0)
             {
                 for (int i = 0; i < n && !Stop; i++)
-                    Node(left[i], right[i], $"{path}[{i}]");
+                    Node(left[i], right[i], $"{path}[{i}]"); // Node steps
                 return;
             }
 
@@ -707,13 +763,17 @@ public static class SimDataTuningCheck
             int missing = 0;
             foreach (int a in unmatched)
             {
+                Step();
                 if (Stop)
                     return;
 
                 // An item of the SimData that a failed search reached cannot lead to a free item while no match
                 // moves, so the marks stay until a search succeeds. Each failed search then adds only new items.
                 if (Augment(a, n, seen, owner, equal, left, right))
+                {
+                    Step(n); // the clear of the marks
                     Array.Clear(seen);
+                }
                 else
                     missing++;
             }
@@ -722,6 +782,7 @@ public static class SimDataTuningCheck
                 return;
             var match = new int[n];
             Array.Fill(match, -1);
+            Step(n); // one turn for each item, without a call in the loop
             for (int j = 0; j < n; j++)
             {
                 if (owner[j] >= 0)
@@ -739,6 +800,7 @@ public static class SimDataTuningCheck
             var guess = SimDataNotJudgedReason.None;
             for (int i = 0; i < n && guess == SimDataNotJudgedReason.None && !Stop; i++)
             {
+                Step();
                 if (match[i] >= 0 && match[i] != i)
                     guess = StrictlyEqual(left[i], right[match[i]]);
             }
@@ -764,6 +826,7 @@ public static class SimDataTuningCheck
 
             // Not the same items: the matched ones agree, and each other item of the tuning is compared with an other
             // item of the SimData, in order, to show the difference.
+            Step(n); // the queue of the free items: one turn for each item
             var freeRight = new Queue<int>(Enumerable.Range(0, n).Where(j => owner[j] < 0));
             for (int i = 0; i < n && !Stop; i++)
             {
@@ -795,6 +858,11 @@ public static class SimDataTuningCheck
         {
             var frames = new List<(int Item, int Cursor)> { (root, 0) };
             var via = new List<int>(); // via[k]: the item of the SimData that frame k goes through to frame k + 1
+
+            // Each new frame first looks for a free item that it agrees with, so a search does not go deep while a
+            // free item is at hand. This pass and the search below each cost one step for each item.
+            if (TakeFree(root, n, seen, owner, equal, left, right, frames, via))
+                return true;
             while (frames.Count > 0)
             {
                 var (a, b) = frames[^1];
@@ -804,23 +872,12 @@ public static class SimDataTuningCheck
                     Step();
                     if (Stop)
                         return false;
-                    if (seen[b])
-                        continue;
-                    long cell = ((long)a * n) + b;
-                    if (!equal.TryGetValue(cell, out bool same))
-                    {
-                        same = Equal(left[a], right[b]);
-                        if (equal.Count < MaxCachedComparisons)
-                            equal[cell] = same;
-                    }
-                    if (!same)
+                    if (seen[b] || !Same(a, b, n, equal, left, right))
                         continue;
                     seen[b] = true;
                     if (owner[b] < 0)
                     {
-                        owner[b] = a;
-                        for (int k = frames.Count - 2; k >= 0; k--)
-                            owner[via[k]] = frames[k].Item;
+                        Move(b, a, owner, frames, via);
                         return true;
                     }
 
@@ -831,7 +888,12 @@ public static class SimDataTuningCheck
                     break;
                 }
 
-                if (!down)
+                if (down)
+                {
+                    if (TakeFree(frames[^1].Item, n, seen, owner, equal, left, right, frames, via))
+                        return true;
+                }
+                else
                 {
                     frames.RemoveAt(frames.Count - 1);
                     if (via.Count > 0)
@@ -840,6 +902,46 @@ public static class SimDataTuningCheck
             }
 
             return false;
+        }
+
+        /// <summary>Matches item <paramref name="a"/> of the tuning with a free item of the SimData that it agrees with, if there is one.</summary>
+        private bool TakeFree(int a, int n, bool[] seen, int[] owner, Dictionary<long, bool> equal, IReadOnlyList<TuningNode> left,
+            List<SimDataValue> right, List<(int Item, int Cursor)> frames, List<int> via)
+        {
+            for (int b = 0; b < n; b++)
+            {
+                Step();
+                if (Stop)
+                    return false;
+                if (owner[b] < 0 && !seen[b] && Same(a, b, n, equal, left, right))
+                {
+                    seen[b] = true;
+                    Move(b, a, owner, frames, via);
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>Matches free item <paramref name="b"/> with <paramref name="a"/>, and moves each match along the path of the frames.</summary>
+        private static void Move(int b, int a, int[] owner, List<(int Item, int Cursor)> frames, List<int> via)
+        {
+            owner[b] = a;
+            for (int k = frames.Count - 2; k >= 0; k--) // one turn for each frame, which a step paid for
+                owner[via[k]] = frames[k].Item;
+        }
+
+        /// <summary>Whether item <paramref name="a"/> of the tuning agrees with item <paramref name="b"/> of the SimData, from the cache when it can.</summary>
+        private bool Same(int a, int b, int n, Dictionary<long, bool> equal, IReadOnlyList<TuningNode> left, List<SimDataValue> right)
+        {
+            long cell = ((long)a * n) + b;
+            if (equal.TryGetValue(cell, out bool same))
+                return same;
+            same = Equal(left[a], right[b]);
+            if (equal.Count < MaxCachedComparisons)
+                equal[cell] = same;
+            return same;
         }
 
         /// <summary>True when the walk of the two values finds no difference (cells not judged count as equal).</summary>
@@ -900,6 +1002,7 @@ public static class SimDataTuningCheck
             if (tuning.Kind == TuningNodeKind.Variant && type is not null)
             {
                 // An optional value that the SimData holds as the value itself.
+                // At most MaxOptionalDepth levels.
                 if (tuning.Text == "enabled" && tuning.Value is { } enabled && depth < MaxOptionalDepth)
                 {
                     Scalar(enabled, simData, type, path, depth + 1);
@@ -918,6 +1021,10 @@ public static class SimDataTuningCheck
             }
 
             string raw = tuning.Text ?? string.Empty;
+
+            // Trim, parse, compare and hash: each one walks the text one time.
+            ChargeText(raw);
+            ChargeText(simData);
             string text = raw.Trim();
             if (text.Length == 0)
             {
@@ -979,6 +1086,9 @@ public static class SimDataTuningCheck
         private void FloatVector(TuningNode tuning, string simData, SimDataType type, string path)
         {
             int count = type switch { SimDataType.Float2 => 2, SimDataType.Float3 => 3, _ => 4 };
+            ChargeText(simData);
+            if (tuning.Members.Count > MemberIndex.LinearLimit)
+                Step(MemberIndex.Cost(tuning.Members));
             var parts = simData.Split(',');
             if (parts.Length != count)
             {
@@ -986,11 +1096,11 @@ public static class SimDataTuningCheck
                 return;
             }
 
-            for (int i = 0; i < count; i++)
+            for (int i = 0; i < count; i++) // at most 4 turns
             {
                 string component = "xyzw"[i].ToString();
                 string p = path + "." + component;
-                if (!tuning.TryGetMember(component, out var member))
+                if (!MemberIndex.TryGet(tuning.Members, component, out var member))
                     NotJudged(p, SimDataNotJudgedReason.Default, "Single", null, parts[i]);
                 else if (member.Kind != TuningNodeKind.Text)
                     NotJudged(p, member.Kind == TuningNodeKind.Enum ? SimDataNotJudgedReason.Enum : SimDataNotJudgedReason.Shape, "Single", Show(member), parts[i]);
@@ -1093,7 +1203,7 @@ public static class SimDataTuningCheck
                 return;
             }
 
-            foreach (var form in KeyForms)
+            foreach (var form in KeyForms) // 4 turns
             {
                 if (form.TuningType == tuning.Type && form.TuningGroup == tuning.Group && form.SimDataType == stored.Type
                     && form.SimDataGroup == stored.Group)
