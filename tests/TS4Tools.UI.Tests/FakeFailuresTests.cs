@@ -447,6 +447,8 @@ public sealed class FakeFailuresTests
         },
         [nameof(MockFileSystemService.OnWriteBytes)] = hook =>
             new MockFileSystemService { OnWriteBytes = (_, _) => hook().GetAwaiter().GetResult() }.WriteAllBytesAsync("/file", new byte[] { 1 }),
+        [nameof(MockFileSystemService.OnGetPathKind)] = hook =>
+            new MockFileSystemService { OnGetPathKind = _ => hook().GetAwaiter().GetResult() }.GetPathKindsAsync(["/file"]),
         [nameof(MockFileSystemService.OnGetPathKinds)] = hook =>
             new MockFileSystemService { OnGetPathKinds = _ => hook().GetAwaiter().GetResult() }.GetPathKindsAsync(["/file"]),
         [nameof(FakeClipboardService.OnSetHelperData)] = hook =>

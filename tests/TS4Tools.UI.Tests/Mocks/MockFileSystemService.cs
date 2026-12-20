@@ -16,6 +16,14 @@ namespace TS4Tools.UI.Tests.Mocks;
 /// was taken, so read the property again after the operation to see its effect. The copies of the dictionaries and
 /// of the set keep the case-insensitive comparer of the mock.
 /// </para>
+/// <para>
+/// The real service runs every <c>Async</c> method off the calling thread (GitHub issue 204; FileSystemServiceTests
+/// tests that). The mock does the same for <see cref="WriteAllBytesAsync"/>, <see cref="FileExistsAsync"/>,
+/// <see cref="DeleteFileAsync"/> and <see cref="GetPathKindsAsync"/>, which the tests of the UI thread block. Its
+/// <see cref="ReadAllBytesAsync"/>, <see cref="ReadAllTextAsync"/> and <see cref="WriteAllTextAsync"/> run on the
+/// calling thread: many tests drive a command with no UI context and expect it to reach a gate in such a read before
+/// the call returns, and with a hop the command would go on on a thread-pool thread at the same time as the test.
+/// </para>
 /// </remarks>
 public sealed class MockFileSystemService : IFileSystemService
 {
@@ -162,6 +170,9 @@ public sealed class MockFileSystemService : IFileSystemService
         lock (_lock) _operationLog.Add(operation);
     }
 
+    /// <summary>
+    /// Runs on the calling thread, unlike the real service (see the remarks of the class).
+    /// </summary>
     public async Task<byte[]> ReadAllBytesAsync(string path, CancellationToken cancellationToken = default)
     {
         Log($"ReadAllBytesAsync: {path}");
@@ -219,6 +230,7 @@ public sealed class MockFileSystemService : IFileSystemService
         }
     }
 
+    /// <summary>Runs on the calling thread, unlike the real service (see the remarks of the class).</summary>
     public Task<string> ReadAllTextAsync(string path, CancellationToken cancellationToken = default)
     {
         Log($"ReadAllTextAsync: {path}");
@@ -231,6 +243,7 @@ public sealed class MockFileSystemService : IFileSystemService
         throw new FileNotFoundException($"Mock file not found: {path}", path);
     }
 
+    /// <summary>Runs on the calling thread, unlike the real service (see the remarks of the class).</summary>
     public Task WriteAllTextAsync(string path, string contents, CancellationToken cancellationToken = default)
     {
         Log($"WriteAllTextAsync: {path}");
@@ -274,7 +287,11 @@ public sealed class MockFileSystemService : IFileSystemService
     /// For each path, a folder (<see cref="SetupDirectory"/>, <see cref="CreateDirectory"/>), else a file, else
     /// neither, on a thread-pool thread in one hop as the real service does. It logs "GetPathKindsAsync" once per path.
     /// </summary>
-    public Task<IReadOnlyList<PathKind>> GetPathKindsAsync(IReadOnlyList<string> paths)
+    /// <remarks>As the real service: <paramref name="cancellationToken"/> is checked before each path (after
+    /// <see cref="OnGetPathKinds"/>), <see cref="OnGetPathKind"/> runs before each path, and <paramref name="progress"/>
+    /// gets the count every <see cref="FileSystemService.PathKindsProgressStep"/> paths and at the end.</remarks>
+    public Task<IReadOnlyList<PathKind>> GetPathKindsAsync(IReadOnlyList<string> paths,
+        IProgress<int>? progress = null, CancellationToken cancellationToken = default)
     {
         var copy = paths.ToArray();
         return Task.Run<IReadOnlyList<PathKind>>(() =>
@@ -283,6 +300,8 @@ public sealed class MockFileSystemService : IFileSystemService
             var kinds = new PathKind[copy.Length];
             for (var i = 0; i < copy.Length; i++)
             {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (OnGetPathKind is { } onGetPathKind) FakeFailures.Run(nameof(OnGetPathKind), () => onGetPathKind(i), FakeFailureScope.AssertionsOnly);
                 Log($"GetPathKindsAsync: {copy[i]}");
                 lock (_lock)
                 {
@@ -290,10 +309,17 @@ public sealed class MockFileSystemService : IFileSystemService
                         : _files.ContainsKey(copy[i]) || _textFiles.ContainsKey(copy[i]) ? PathKind.File
                         : PathKind.None;
                 }
+                if (progress != null && ((i + 1) % FileSystemService.PathKindsProgressStep == 0 || i + 1 == copy.Length)) progress.Report(i + 1);
             }
             return kinds;
-        });
+        }, cancellationToken);
     }
+
+    /// <summary>
+    /// Runs before each path of <see cref="GetPathKindsAsync"/>, on its thread-pool thread, with the index of the path:
+    /// a test can block one path, or throw an <see cref="IOException"/> as a failed query does.
+    /// </summary>
+    public Action<int>? OnGetPathKind { get; set; }
 
     /// <summary>
     /// <see cref="DeleteFile"/> on a thread-pool thread, as the real service does: <see cref="OnDeleteFile"/> and
