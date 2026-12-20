@@ -745,9 +745,16 @@ public partial class MainWindowViewModel
             if (!ReferenceEquals(ActiveSave, session) || session.OwnsBusy) return;
 
             // The state is saving with the holder of the session (BusyState.Saving), so the holder holds the state.
-            SetBusyState(BusyState.Running(session.Busy));
-            ResetProgress();
-            ApplyBusyProgress(session.Busy);
+            // The progress of the holder comes back also when a subscriber throws at the change of the state.
+            try
+            {
+                SetBusyState(BusyState.Running(session.Busy));
+            }
+            finally
+            {
+                ResetProgress();
+                ApplyBusyProgress(session.Busy);
+            }
         }
         finally
         {

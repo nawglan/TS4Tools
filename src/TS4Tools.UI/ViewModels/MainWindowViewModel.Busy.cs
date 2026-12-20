@@ -174,32 +174,50 @@ public partial class MainWindowViewModel
     /// whether it can be stopped (<see cref="BusyOperation.CanStop"/>, <see cref="SaveSession.CanStop"/>).
     /// </summary>
     /// <remarks>
-    /// The state is set before the first announcement, so a subscriber that throws cannot leave the properties in
-    /// disagreement with the state: they are computed. Before, <c>EndSave</c> cleared the save before it reset
-    /// <c>IsSaving</c>, and a throw in between left the window disabled (issue #161 point 2).
+    /// The state is set before the first announcement, and the properties are computed from it, so they always agree
+    /// with the state. The three groups of announcements run in a chain of finally blocks: a subscriber that throws
+    /// skips at most the rest of its own group. Each group records its part of <see cref="_announcedBusyState"/> only
+    /// after all its announcements ran, so the next call announces a group that a throw cut off again. Before,
+    /// <c>EndSave</c> cleared the save before it reset <c>IsSaving</c>, and a throw in between left the window
+    /// disabled (issue #161 point 2).
     /// </remarks>
     private void NotifyBusyStateChanged()
     {
         var now = (IsBusy: _busyState.Phase != BusyPhase.Idle, IsSaving: _busyState.Phase == BusyPhase.Saving,
             CanStop: _busyState.CanStop);
-        var before = _announcedBusyState;
-        _announcedBusyState = now;
-
-        if (now.CanStop != before.CanStop)
+        try
         {
-            // Stop is the way out again. A later phase with no Stop starts with a plain refusal.
-            if (now.CanStop) _closeRefusedWithNoStop = null;
-            OnPropertyChanged(nameof(CanStopBusy));
-            StopBusyCommand.NotifyCanExecuteChanged();
+            if (now.CanStop != _announcedBusyState.CanStop)
+            {
+                // Stop is the way out again. A later phase with no Stop starts with a plain refusal.
+                if (now.CanStop) _closeRefusedWithNoStop = null;
+                OnPropertyChanged(nameof(CanStopBusy));
+                StopBusyCommand.NotifyCanExecuteChanged();
+                _announcedBusyState.CanStop = now.CanStop;
+            }
         }
-        if (now.IsBusy != before.IsBusy)
+        finally
         {
-            OnPropertyChanged(nameof(IsBusy));
-            OnPropertyChanged(nameof(IsIdle));
-            OnPropertyChanged(nameof(CanCommit));
-            NotifyCommandsOfBusyChange();
+            try
+            {
+                if (now.IsBusy != _announcedBusyState.IsBusy)
+                {
+                    OnPropertyChanged(nameof(IsBusy));
+                    OnPropertyChanged(nameof(IsIdle));
+                    OnPropertyChanged(nameof(CanCommit));
+                    NotifyCommandsOfBusyChange();
+                    _announcedBusyState.IsBusy = now.IsBusy;
+                }
+            }
+            finally
+            {
+                if (now.IsSaving != _announcedBusyState.IsSaving)
+                {
+                    OnPropertyChanged(nameof(IsSaving));
+                    _announcedBusyState.IsSaving = now.IsSaving;
+                }
+            }
         }
-        if (now.IsSaving != before.IsSaving) OnPropertyChanged(nameof(IsSaving));
     }
 
     /// <summary>The commands of this view model, found once by reflection (see <see cref="NotifyCommandsOfBusyChange"/>).</summary>
@@ -356,8 +374,15 @@ public partial class MainWindowViewModel
     private void ReleaseBusy()
     {
         _closeRefusedWithNoStop = null;
-        SetBusyState(BusyState.Idle);
-        ResetProgress();
+        try
+        {
+            SetBusyState(BusyState.Idle);
+        }
+        finally
+        {
+            // A subscriber that throws at the change of the state must not leave the count of the holder on screen.
+            ResetProgress();
+        }
     }
 
     /// <summary>

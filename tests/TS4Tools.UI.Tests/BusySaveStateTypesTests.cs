@@ -161,6 +161,86 @@ public sealed class BusySaveStateTypesTests : IDisposable
         await vm.DisposeAsync();
     }
 
+    /// <summary>
+    /// The first announcement at the release is CanStopBusy. A subscriber that throws there must not skip the
+    /// announcements of IsBusy, IsIdle and CanCommit and the commands: the window binds its IsEnabled to IsIdle, and
+    /// with no announcement it would stay disabled although the state is Idle.
+    /// </summary>
+    [Fact]
+    public async Task BusyState_ASubscriberThatThrowsAtCanStopBusy_StillGetsIsBusyIsIdleAndTheCommandsAnnounced()
+    {
+        var vm = await OpenAsync();
+        var busy = vm.TryBeginBusy("Duplicating", "resources")!;
+        busy.Report(1, 3);
+        var raised = new List<string>();
+        var saveCommandRaised = 0;
+        PropertyChangedEventHandler thrower = (_, e) =>
+        {
+            if (e.PropertyName == nameof(MainWindowViewModel.CanStopBusy) && !vm.CanStopBusy)
+            {
+                throw new InvalidOperationException("subscriber failed");
+            }
+        };
+        PropertyChangedEventHandler recorder = (_, e) => raised.Add(e.PropertyName!);
+        EventHandler commandHandler = (_, _) => saveCommandRaised++;
+        vm.PropertyChanged += thrower;
+        vm.PropertyChanged += recorder;
+        vm.SaveCommand.CanExecuteChanged += commandHandler;
+        try
+        {
+            busy.Invoking(b => b.Dispose()).Should().Throw<InvalidOperationException>().WithMessage("subscriber failed");
+        }
+        finally
+        {
+            vm.PropertyChanged -= thrower;
+            vm.PropertyChanged -= recorder;
+            vm.SaveCommand.CanExecuteChanged -= commandHandler;
+        }
+
+        raised.Should().Contain([nameof(MainWindowViewModel.IsBusy), nameof(MainWindowViewModel.IsIdle),
+            nameof(MainWindowViewModel.CanCommit)]);
+        saveCommandRaised.Should().BeGreaterThan(0, "the commands are told that they can run again");
+        vm.ProgressValue.Should().Be(0, "the count of the holder does not stay on screen");
+        (vm.IsBusy, vm.IsIdle, vm.CanStopBusy).Should().Be((false, true, false));
+        vm.SaveCommand.CanExecute(null).Should().BeTrue();
+        busy.Finished.IsCompleted.Should().BeTrue();
+        await vm.DisposeAsync();
+    }
+
+    /// <summary>
+    /// The end of a save under a holder (the auto-save of an import) gives the progress bar back to the holder. A
+    /// subscriber that throws at the change of the state must not skip that.
+    /// </summary>
+    [Fact]
+    public async Task EndOfAnOwnerSave_ASubscriberThatThrowsAtIsSaving_StillGivesTheProgressBackToTheHolder()
+    {
+        var vm = await OpenAsync();
+        using var busy = vm.TryBeginBusy("Importing", "packages")!;
+        busy.Report(1, 3);
+        PropertyChangedEventHandler thrower = (_, e) =>
+        {
+            if (e.PropertyName == nameof(MainWindowViewModel.IsSaving) && !vm.IsSaving)
+            {
+                throw new InvalidOperationException("subscriber failed");
+            }
+        };
+        vm.PropertyChanged += thrower;
+        try
+        {
+            var save = () => vm.SaveCurrentPackageAsync(busy);
+            await save.Should().ThrowAsync<InvalidOperationException>().WithMessage("subscriber failed");
+        }
+        finally
+        {
+            vm.PropertyChanged -= thrower;
+        }
+
+        vm.BusyStateForTesting.Should().Be(MainWindowViewModel.BusyState.Running(busy));
+        (vm.ProgressValue, vm.ProgressMaximum).Should().Be((1, 3));
+        vm.ProgressText.Should().Be("Importing: 1 of 3 packages");
+        await vm.DisposeAsync();
+    }
+
     [Fact]
     public async Task RunItemsAsync_RunsAndReportsEachItem()
     {
