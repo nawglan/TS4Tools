@@ -118,48 +118,11 @@ public sealed class ExportOffUiThreadTests : IDisposable
     }
 
     /// <summary>
-    /// Blocks the calls that enter it until the test releases it, as a call to a dropped network share blocks. It
-    /// records the thread of the first call. A call that the test never releases fails after a timeout, so a test
-    /// cannot hang. The test awaits the entry of the first call without blocking a thread.
-    /// </summary>
-    private sealed class Gate : IDisposable
-    {
-        private readonly TaskCompletionSource _entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        private readonly ManualResetEventSlim _released = new();
-        private int _thread;
-
-        /// <summary>The managed thread id of the first call that entered the gate.</summary>
-        public int Thread => Volatile.Read(ref _thread);
-
-        public void Block()
-        {
-            Interlocked.CompareExchange(ref _thread, Environment.CurrentManagedThreadId, 0);
-            _entered.TrySetResult();
-            if (!_released.Wait(Timeout * 3))
-            {
-                throw new TimeoutException("The test did not release the gate.");
-            }
-        }
-
-        public Task WaitEnteredAsync(string what) => Within(_entered.Task, what);
-
-        public void Release() => _released.Set();
-
-        /// <summary>
-        /// Releases every call that waits, and the calls that enter later. The event is not disposed: a call of a
-        /// test that timed out can still be on its way into <see cref="Block"/> on another thread, and a wait on a
-        /// disposed event throws <see cref="ObjectDisposedException"/>. The slim event allocates no OS handle unless
-        /// its WaitHandle is read (it never is here), so the garbage collector reclaims it.
-        /// </summary>
-        public void Dispose() => _released.Set();
-    }
-
-    /// <summary>
     /// Starts <paramref name="command"/> on the "UI thread", waits until <paramref name="gate"/> blocks a call, checks
     /// that the "UI thread" runs a posted callback meanwhile (it is free) and that the blocked call is not on it, runs
     /// <paramref name="whileBlocked"/> on the "UI thread", then releases the gate and waits for the command.
     /// </summary>
-    private async Task RunWithBlockedCallAsync(Gate gate, string call, Func<Task> command, Action? whileBlocked = null)
+    private async Task RunWithBlockedCallAsync(CallGate gate, string call, Func<Task> command, Action? whileBlocked = null)
     {
         var run = _ui.RunAsync(command);
         try
@@ -198,7 +161,7 @@ public sealed class ExportOffUiThreadTests : IDisposable
     {
         var vm = await OpenSelectedAsync(2);
         _ops.ExportFolders.Enqueue(OutDir);
-        using var gate = new Gate();
+        using var gate = new CallGate(Timeout);
         var before = _fileSystem.OnFileExists;
         _fileSystem.OnFileExists = p =>
         {
@@ -222,7 +185,7 @@ public sealed class ExportOffUiThreadTests : IDisposable
         // File.WriteAllBytesAsync opens the file on the calling thread before it returns its task.
         var vm = await OpenSelectedAsync(2);
         _ops.ExportFolders.Enqueue(OutDir);
-        using var gate = new Gate();
+        using var gate = new CallGate(Timeout);
         _fileSystem.BeforeWriteBytes = p =>
         {
             if (p == OutFile(1)) gate.Block();
@@ -243,7 +206,7 @@ public sealed class ExportOffUiThreadTests : IDisposable
         _ops.ExportFolders.Enqueue(OutDir);
         _fileSystem.FailedWriteLeavesPartialFile = true;
         _fileSystem.WriteBytesError = p => p == OutFile(0) ? DiskFullAt(p) : null;
-        using var gate = new Gate();
+        using var gate = new CallGate(Timeout);
         var before = _fileSystem.OnDeleteFile;
         _fileSystem.OnDeleteFile = p =>
         {
@@ -271,7 +234,7 @@ public sealed class ExportOffUiThreadTests : IDisposable
         _fileSystem.FailedWriteLeavesPartialFile = true;
         _fileSystem.WriteBytesError = p => p == OutFile(0) ? DiskFullAt(p) : null;
         _fileSystem.FailDelete = p => p == OutFile(0);
-        using var gate = new Gate();
+        using var gate = new CallGate(Timeout);
         var checks = 0;
         var before = _fileSystem.OnFileExists;
         _fileSystem.OnFileExists = p =>
@@ -341,7 +304,7 @@ public sealed class ExportOffUiThreadTests : IDisposable
         // for that file yet, so the stop takes effect after the check: no prompt, no read and no write for it.
         var vm = await OpenSelectedAsync(4);
         _ops.ExportFolders.Enqueue(OutDir);
-        using var gate = new Gate();
+        using var gate = new CallGate(Timeout);
         var before = _fileSystem.OnFileExists;
         _fileSystem.OnFileExists = p =>
         {
@@ -374,7 +337,7 @@ public sealed class ExportOffUiThreadTests : IDisposable
         var vm = await OpenSelectedAsync(4);
         _ops.ExportFolders.Enqueue(OutDir);
         _fileSystem.WriteBytesError = p => p == OutFile(0) ? DiskFullAt(p) : null;
-        using var gate = new Gate();
+        using var gate = new CallGate(Timeout);
         var before = _fileSystem.OnFileExists;
         _fileSystem.OnFileExists = p =>
         {
@@ -398,7 +361,7 @@ public sealed class ExportOffUiThreadTests : IDisposable
         // A file whose write started is finished; Stop takes effect before the next file.
         var vm = await OpenSelectedAsync(4);
         _ops.ExportFolders.Enqueue(OutDir);
-        using var gate = new Gate();
+        using var gate = new CallGate(Timeout);
         _fileSystem.BeforeWriteBytes = p =>
         {
             if (p == OutFile(1)) gate.Block();
@@ -458,7 +421,7 @@ public sealed class ExportOffUiThreadTests : IDisposable
     {
         var vm = await OpenSelectedAsync(2);
         await Within(_ui.InvokeAsync(() => SelectOneForSingleExport(vm)), "the selection changes");
-        using var gate = new Gate();
+        using var gate = new CallGate(Timeout);
         var before = _fileSystem.OnFileExists;
         _fileSystem.OnFileExists = p =>
         {
@@ -482,7 +445,7 @@ public sealed class ExportOffUiThreadTests : IDisposable
         await Within(_ui.InvokeAsync(() => SelectOneForSingleExport(vm)), "the selection changes");
         _fileSystem.FailedWriteLeavesPartialFile = true;
         _fileSystem.WriteBytesError = DiskFullAt;
-        using var gate = new Gate();
+        using var gate = new CallGate(Timeout);
         var before = _fileSystem.OnDeleteFile;
         _fileSystem.OnDeleteFile = p =>
         {
@@ -496,6 +459,41 @@ public sealed class ExportOffUiThreadTests : IDisposable
         OperationsOn("/out/one.bin").Should().Equal("FileExists", "WriteAllBytesAsync", "DeleteFile");
         vm.StatusMessage.Should().Be("Export error: There is not enough space on the disk: '/out/one.bin'");
         CallsWereOffTheUiThread();
+        await DisposeOnUiAsync(vm);
+    }
+
+    [Fact]
+    public async Task ExportToFolder_PassesTheDataOfTheResourceToTheWrite_WithNoCopy()
+    {
+        // GitHub issue 173: the export copied each resource (data.ToArray()) to pass a byte[] to the write. The data of
+        // a resource that is changed in memory is the array that the entry holds, the same at each read, so the write
+        // must get that array itself.
+        var vm = await OpenSelectedAsync(2);
+        ArraySegment<byte> held = default;
+        await Within(_ui.RunAsync(async () =>
+        {
+            var package = vm.CurrentPackageForTesting!;
+            var entry = vm.Resources[0].Entry!;
+            package.ReplaceResource(entry, Enumerable.Repeat((byte)7, 40).ToArray());
+            MemoryMarshal.TryGetArray(await package.GetResourceDataAsync(entry), out held).Should().BeTrue();
+            MemoryMarshal.TryGetArray(await package.GetResourceDataAsync(entry), out var again).Should().BeTrue();
+            again.Array.Should().BeSameAs(held.Array, "the entry gives the array that it holds at each read");
+        }), "the resource is changed in memory");
+        var written = new ConcurrentDictionary<string, ArraySegment<byte>>();
+        _fileSystem.OnWriteBytes = (path, memory) =>
+        {
+            if (MemoryMarshal.TryGetArray(memory, out var segment)) written[path] = segment;
+        };
+        _ops.ExportFolders.Enqueue(OutDir);
+
+        await Within(_ui.RunAsync(() => vm.ExportToFolderCommand.ExecuteAsync(null)), "the export ends");
+
+        vm.StatusMessage.Should().Be("Exported 2 resources to folder");
+        written.Should().ContainKey(OutFile(0));
+        written[OutFile(0)].Array.Should().BeSameAs(held.Array, "the write gets the data of the resource, not a copy");
+        written[OutFile(0)].Offset.Should().Be(held.Offset);
+        written[OutFile(0)].Count.Should().Be(held.Count);
+        _fileSystem.WrittenFiles[OutFile(0)].Should().Equal(Enumerable.Repeat((byte)7, 40));
         await DisposeOnUiAsync(vm);
     }
 }

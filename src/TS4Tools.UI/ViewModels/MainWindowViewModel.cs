@@ -306,22 +306,81 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 799-839 (FileOpen)
     /// </remarks>
-    private async Task LoadPackageAsync(string path, bool readOnly = false)
+    /// <returns>Whether the package is now open.</returns>
+    private async Task<bool> LoadPackageAsync(string path, bool readOnly = false) =>
+        await LoadPackageWithResultAsync(path, readOnly) == PackageLoad.Opened;
+
+    /// <summary>How <see cref="LoadPackageWithResultAsync"/> ended.</summary>
+    private enum PackageLoad
+    {
+        /// <summary>The package is open.</summary>
+        Opened,
+
+        /// <summary>Nothing was opened: the command was refused, the user kept the old package, or the open failed.</summary>
+        NotOpened,
+
+        /// <summary>The user pressed Stop during the close of the old package or during the open.</summary>
+        Stopped
+    }
+
+    /// <summary>
+    /// <see cref="LoadPackageAsync"/>, with the reason when the package is not open. The command line needs it: a
+    /// Stop of the open of its package also stops its import (<see cref="OpenFromCommandLineAsync"/>).
+    /// </summary>
+    private async Task<PackageLoad> LoadPackageWithResultAsync(string path, bool readOnly)
     {
         // Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 576-594 (Filename setter
         // closes the current package first, which prompts and can be cancelled)
-        if (RefuseWhileBusy()) return;
-        if (!await ConfirmClosePackageAsync()) return;
+        if (RefuseWhileBusy()) return PackageLoad.NotOpened;
+        if (!await ConfirmClosePackageAsync()) return PackageLoad.NotOpened;
 
+        // The close and the open run under the busy state, which is taken after the question about unsaved changes
+        // (that question can save, under a state of its own). The open runs off the UI thread: the path is one that
+        // the user chose, and on a dropped share the open can block for seconds (GitHub issue 204). What the user can
+        // do while it waits: the window repaints, the status says "Loading (name)...", and no other command can start,
+        // so nothing sees the window between the close and the open. Stop ends the wait at once, also when the open
+        // never returns: the state is released, the window has no package (the old one was closed, as legacy closes
+        // it first in the Filename setter, MainForm.cs lines 576-594), the status says that the file did not answer,
+        // and a package that opens after that is closed again (WaitUnlessStoppedAsync). A Stop during the close ends
+        // the command before the open: the file is not asked, and the status says that nothing was opened. The state is released before
+        // the package is attached, with no await between the two, as the attach ran before. Legacy has no
+        // counterpart: it opens the file on the UI thread.
+        if (TryBeginBusy($"Loading {_fileSystem.GetFileName(path)}") is not { } busy) return PackageLoad.NotOpened;
+        DbpfPackage package;
         try
         {
-            StatusMessage = $"Loading {_fileSystem.GetFileName(path)}...";
-
             await CloseCurrentPackageAsync();
+
+            // A Stop during the close: the file was never asked, so nothing is opened, and the status does not say
+            // that the file did not answer.
+            if (busy.IsStopRequested)
+            {
+                busy.Dispose();
+                StatusMessage = LoadStoppedStatus;
+                return PackageLoad.Stopped;
+            }
 
             // Read-write unless opened read-only: DbpfPackage defaults to read-only, which
             // would make every commit, import, delete and save fail.
-            var package = await DbpfPackage.OpenAsync(path, readWrite: !readOnly);
+            var open = await WaitUnlessStoppedAsync(OpenPackageFileAsync(path, readWrite: !readOnly), busy,
+                DisposeLatePackageAsync);
+            busy.Dispose();
+            if (open.Stopped)
+            {
+                StatusMessage = OpenNoAnswerStatus(path);
+                return PackageLoad.Stopped;
+            }
+            package = open.Value;
+        }
+        catch (Exception ex)
+        {
+            busy.Dispose();
+            StatusMessage = $"Error: {ErrorText.Of(ex)}";
+            return PackageLoad.NotOpened;
+        }
+
+        try
+        {
             await AttachPackageAsync(package, path, readOnly);
             await AddToRecentFilesAsync(path);
 
@@ -329,10 +388,12 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             StatusMessage = nameCount > 0
                 ? $"Loaded {ResourceCount} resources ({nameCount} named)" + (readOnly ? " [Read Only]" : "")
                 : $"Loaded {ResourceCount} resources" + (readOnly ? " [Read Only]" : "");
+            return PackageLoad.Opened;
         }
         catch (Exception ex)
         {
             StatusMessage = $"Error: {ErrorText.Of(ex)}";
+            return PackageLoad.NotOpened;
         }
     }
 
@@ -503,7 +564,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             {
                 SetSelectedResourceSilently(_loadedResourceItem);
                 if (_loadedResourceItem == null) ClearSelectionDetails();
-                StatusMessage = startedMeanwhile.DescribeForRefusal();
+                startedMeanwhile.ShowRefusal();
                 return;
             }
 
@@ -3331,7 +3392,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         try
         {
             if (ReopeningSavedPackageForTesting is { } reopening) await reopening(path);
-            reopened = await DbpfPackage.OpenAsync(path, readWrite: true);
+            // Off the UI thread (OpenPackageFileAsync). Stop is not offered during a save, so this wait cannot be
+            // abandoned: the save state covers it as before.
+            reopened = await OpenPackageFileAsync(path, readWrite: true);
         }
         catch (Exception ex)
         {
@@ -3478,8 +3541,15 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         SetPackage(null);
         ClearPackageView();
         await StopResourceNameReadAsync();
+        if (WhileClosingPackageForTesting is { } closing) await closing();
         if (old != null) await old.DisposeAsync();
     }
+
+    /// <summary>
+    /// Test seam: awaited in <see cref="CloseCurrentPackageAsync"/> before the old package is disposed, on the thread of
+    /// the close: a test can press Stop while a close waits. Null in the application.
+    /// </summary>
+    internal Func<Task>? WhileClosingPackageForTesting { get; set; }
 
     /// <summary>
     /// Clears everything the window shows of the open package (list, editor area with its helpers, selection and its
@@ -4306,7 +4376,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     {
         if (string.IsNullOrEmpty(path) || RefuseWhileBusy()) return;
 
-        if (_fileSystem.FileExists(path))
+        // Off the UI thread, under the busy state: see FileExistsBeforeOpenAsync.
+        if (await FileExistsBeforeOpenAsync(path, "Open Recent") is not { } exists) return;
+        if (exists)
         {
             await LoadPackageAsync(path);
         }
@@ -4321,6 +4393,69 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                 await SaveRecentFilesAsync();
             }
         }
+    }
+
+    /// <summary>
+    /// Whether the file of a recent file or of a bookmark is there, checked before it is opened. The check runs off
+    /// the UI thread: the path can be on a network share that dropped or a drive that is gone, and there the check can
+    /// block for seconds (GitHub issue 204).
+    /// </summary>
+    /// <remarks>
+    /// What the user can do while it waits: the busy state is held for the check alone, so the window repaints but
+    /// nothing can save, close or replace the open package, no other package can be opened, and this command cannot
+    /// start twice. When the check ends, the open package is the one that was open before it, so the open that follows
+    /// replaces the package that the user saw when they chose the file. The status bar shows "Opening (name)..." while
+    /// it waits, and the status from before when it ends (unless a newer status replaced it). Stop ends the wait at
+    /// once, also when the check never returns (a hard-mounted share that is gone): the state is released, nothing is
+    /// opened, the status says that the file did not answer, and a late answer of the check is ignored
+    /// (WaitUnlessStoppedAsync). A failed check releases the state too, and a message shows the error. A close of the
+    /// window during the wait gets the text of an operation that can stop. The state is released before the open
+    /// (LoadPackageAsync), which asks about unsaved changes and takes its own state for the open.
+    /// <para>Legacy has no counterpart: menuBarWidget1_MRUClick and menuBarWidget1_BookmarkClick
+    /// (legacy_references/Sims4Tools/s4pe/MainForm.cs lines 935-938 and 955-958) set Filename, whose setter (lines
+    /// 576-594) opens the file on the UI thread with no check of its own.</para>
+    /// </remarks>
+    /// <param name="path">The file.</param>
+    /// <param name="title">The title of a message that shows a failed check (the command).</param>
+    /// <returns>Whether the file is there; null if nothing is to be done: another operation holds the busy state, the
+    /// user pressed Stop, or the check failed (the status bar or a message says so).</returns>
+    private async Task<bool?> FileExistsBeforeOpenAsync(string path, string title)
+    {
+        var status = StatusMessage;
+        if (TryBeginBusy($"Opening {_fileSystem.GetFileName(path)}") is not { } busy) return null;
+        var startText = StatusMessage;
+        WaitOutcome<bool> check = default;
+        Exception? failure = null;
+        try
+        {
+            check = await WaitUnlessStoppedAsync(_fileSystem.FileExistsAsync(path), busy);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            failure = ex;
+        }
+        finally
+        {
+            // The status of the wait goes with it: the open next can stop at its question about unsaved changes, and
+            // a Cancel there must not leave "Opening ..." in the status bar. A status that something else set during
+            // the wait stays.
+            var ours = IsStatusOfHolder(busy, StatusMessage, startText);
+            busy.Dispose();
+            if (ours) StatusMessage = status;
+        }
+
+        if (failure != null)
+        {
+            await ResourceOpsDialogs.ShowMessageAsync(ErrorText.Redact(
+                $"Could not check the file:\n{path}\nNothing was opened.\n\n{ErrorText.Of(failure)}"), title);
+            return null;
+        }
+        if (check.Stopped)
+        {
+            StatusMessage = OpenNoAnswerStatus(path);
+            return null;
+        }
+        return check.Value;
     }
 
     private async Task LoadRecentFilesAsync()
@@ -4429,14 +4564,16 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             actualPath = path[2..];
         }
 
-        if (!_fileSystem.FileExists(actualPath))
+        // Off the UI thread, under the busy state: see FileExistsBeforeOpenAsync.
+        if (await FileExistsBeforeOpenAsync(actualPath, "Open Bookmark") is not { } exists) return;
+        if (!exists)
         {
             StatusMessage = $"Bookmark not found: {ErrorText.Redact(actualPath)}";
             return;
         }
 
-        await LoadPackageAsync(actualPath, isReadOnly);
-        if (isReadOnly)
+        // The status of a package that did not open (a Stop, an error) stays.
+        if (await LoadPackageAsync(actualPath, isReadOnly) && isReadOnly)
         {
             StatusMessage = $"Opened (read-only): {_fileSystem.GetFileName(actualPath)}";
         }

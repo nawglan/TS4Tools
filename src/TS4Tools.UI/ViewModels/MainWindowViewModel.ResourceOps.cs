@@ -2754,10 +2754,53 @@ public partial class MainWindowViewModel
     {
         if (paths.Count == 0 || RefuseWhileBusy()) return;
 
+        // What each dropped path is, off the UI thread and in one hop for the whole drop: on a dropped share the check
+        // can block for seconds (GitHub issue 204). The Import Batch that follows takes these kinds and does not check
+        // the same paths again. What the user can do while it waits: the busy state is held for the check alone, so
+        // the window repaints but nothing can save, close or replace the package, and no other command (another drop
+        // included) can start. The status shows "Importing..." while it waits (a long drop shows the count of paths
+        // checked), and the status from before when it ends. Stop ends the check at once, also when a query of the
+        // share does not return (CheckPathKindsAsync): the state is released, nothing is imported, and the status
+        // says so. A failed check releases the state too, and a message shows the error. The state is released before
+        // the import, which takes its own as before. Legacy has no counterpart: browserWidget1_DragDrop
+        // (legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 561-590) calls Directory.Exists on the UI thread.
         const string title = "File(s)->Drop";
-        if (paths.Count > 1 || Directory.Exists(paths[0]))
+        var status = StatusMessage;
+        if (TryBeginBusy("Importing") is not { } busy) return;
+        var startText = StatusMessage;
+        WaitOutcome<IReadOnlyList<PathKind>> check = default;
+        Exception? failure = null;
+        try
         {
-            await ImportBatchFilesAsync(paths, title);
+            check = await CheckPathKindsAsync(paths, busy);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            failure = ex;
+        }
+        finally
+        {
+            var ours = IsStatusOfHolder(busy, StatusMessage, startText);
+            busy.Dispose();
+            if (ours) StatusMessage = status;
+        }
+
+        if (failure != null)
+        {
+            await ResourceOpsDialogs.ShowMessageAsync(
+                ErrorText.Redact($"Could not check the dropped files. Nothing was imported.\n\n{ErrorText.Of(failure)}"), title);
+            return;
+        }
+        if (check.Stopped)
+        {
+            StatusMessage = ImportCheckStoppedStatus;
+            return;
+        }
+        var kinds = check.Value;
+
+        if (paths.Count > 1 || kinds[0] == PathKind.Directory)
+        {
+            await ImportBatchFilesAsync(paths, title, kinds);
         }
         else
         {
@@ -2832,8 +2875,18 @@ public partial class MainWindowViewModel
     /// suspend it, and a Stop pressed before them stays): first the packages of the list are imported (see
     /// <see cref="ImportPackagesCommonAsync"/>), then the other files, and Stop takes effect between two of them.
     /// </remarks>
-    internal async Task ImportBatchFilesAsync(IReadOnlyList<string> batchPaths, string title)
+    /// <param name="batchPaths">The files and folders.</param>
+    /// <param name="title">The dialog title (the command name).</param>
+    /// <param name="knownKinds">What each path is, when the caller checked it already (a drop): the paths are not
+    /// checked again. Null: the import checks them.</param>
+    internal async Task ImportBatchFilesAsync(IReadOnlyList<string> batchPaths, string title,
+        IReadOnlyList<PathKind>? knownKinds = null)
     {
+        if (knownKinds != null && knownKinds.Count != batchPaths.Count)
+        {
+            throw new ArgumentException("One kind is needed for each path.", nameof(knownKinds));
+        }
+
         if (_package == null)
         {
             await NewPackageAsync();
@@ -2846,20 +2899,55 @@ public partial class MainWindowViewModel
         var imported = 0;
         var filesChanged = false;
         var stopped = false;
+        Exception? checkFailure = null;
         try
         {
-            var allFiles = new List<string>();
-            foreach (var path in batchPaths)
+            // What each path is, off the UI thread and in one hop for the whole list: the paths are dropped or given by
+            // the user, and on a dropped share each check can block for seconds (GitHub issue 204). What the user can
+            // do while it waits: the busy state is held from before it (taken for the session of the package), so
+            // nothing can save, close or replace the package, and no other command (this one included) can start.
+            // The status bar keeps its text, as during the folder walk below, which already lets the window run; a
+            // long list shows the count of paths checked. Stop ends the check at once, also when a query of the share
+            // does not return (CheckPathKindsAsync): nothing is imported and the status says so. A failed check ends
+            // the command, and a message shows the error after the state is released. Legacy has no counterpart:
+            // ImportBatch (legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 654-709) calls Directory.Exists
+            // and File.Exists on the UI thread.
+            IReadOnlyList<PathKind> kinds;
+            if (knownKinds != null)
             {
-                if (Directory.Exists(path))
+                kinds = knownKinds;
+            }
+            else
+            {
+                WaitOutcome<IReadOnlyList<PathKind>> check;
+                try
+                {
+                    check = await CheckPathKindsAsync(batchPaths, busy);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    checkFailure = ex;
+                    return;
+                }
+                if (check.Stopped)
+                {
+                    StatusMessage = ImportCheckStoppedStatus;
+                    return;
+                }
+                kinds = check.Value;
+            }
+            var allFiles = new List<string>();
+            for (var i = 0; i < batchPaths.Count; i++)
+            {
+                if (kinds[i] == PathKind.Directory)
                 {
                     // Walk the tree off the UI thread so dropping a large folder does not freeze the window.
-                    var folder = path;
+                    var folder = batchPaths[i];
                     allFiles.AddRange(await Task.Run(() => GetFilesRecursive(folder)));
                 }
-                else if (_fileSystem.FileExists(path))
+                else if (kinds[i] == PathKind.File)
                 {
-                    allFiles.Add(path);
+                    allFiles.Add(batchPaths[i]);
                 }
             }
 
@@ -2930,6 +3018,11 @@ public partial class MainWindowViewModel
         finally
         {
             busy.Dispose();
+            if (checkFailure != null)
+            {
+                await ResourceOpsDialogs.ShowMessageAsync(ErrorText.Redact(
+                    $"Could not check the files to import. Nothing was imported.\n\n{ErrorText.Of(checkFailure)}"), title);
+            }
         }
 
         if (!stopped) return;
@@ -3339,7 +3432,17 @@ public partial class MainWindowViewModel
             DbpfPackage imported;
             try
             {
-                imported = await DbpfPackage.OpenAsync(filename, readWrite: false);
+                // Off the UI thread: the package is a file that the user chose, and its open can block on a dropped
+                // share (GitHub issue 204). Stop ends the wait at once, as a stop in the read of a package does; a
+                // package that opens after that is closed again (WaitUnlessStoppedAsync).
+                var open = await WaitUnlessStoppedAsync(OpenPackageFileAsync(filename, readWrite: false), busy,
+                    DisposeLatePackageAsync);
+                if (open.Stopped)
+                {
+                    result.EndAs(ImportEnd.Stopped);
+                    return false;
+                }
+                imported = open.Value;
             }
             catch (Exception ex) when (ex is PackageFormatException or InvalidDataException or IOException or UnauthorizedAccessException)
             {
@@ -3665,8 +3768,8 @@ public partial class MainWindowViewModel
                 var (item, entry) = rows[i];
                 var file = Path.Combine(folder, Tgin.From(entry.Key, item.InstanceName).ToFileName());
                 var write = true;
-                // Off the UI thread, and so are the write and its clean-up below (GitHub issue 202).
-                var exists = await FileExistsOffUiThreadAsync(file);
+                // Off the UI thread, and so are the write and its clean-up below (GitHub issues 202 and 204).
+                var exists = await _fileSystem.FileExistsAsync(file);
                 // The UI thread was free during the check, so the user can have pressed Stop. Nothing was read or
                 // written for this file yet, so it is not started: the stop takes effect here, before the overwrite
                 // prompt and the write, which can block again on a dropped share. This file counts as not tried.
@@ -3803,22 +3906,13 @@ public partial class MainWindowViewModel
     private async Task<int> ExportFileAsync(IResourceIndexEntry entry, string path)
     {
         var data = await _package!.GetResourceDataAsync(entry);
-        var existed = await FileExistsOffUiThreadAsync(path);
+        var existed = await _fileSystem.FileExistsAsync(path);
         (await TryWriteExportFileAsync(path, data, existed, lookForPartialFile: false)).ThrowIfFailed();
         return data.Length;
     }
 
     /// <summary>
-    /// Whether <paramref name="path"/> is a file, asked on a thread-pool thread: on a dropped network share or a slow
-    /// drive the call can block for seconds, and on the UI thread the window would not repaint and Stop would get no
-    /// turn. The await comes back to the caller's context (the UI thread).
-    /// </summary>
-    /// <remarks>Not in legacy: ExportBatch and ExportFile (legacy_references/Sims4Tools/s4pe/MainForm.cs lines
-    /// 1793-1880) call File.Exists on the UI thread. Added for GitHub issue 202.</remarks>
-    private Task<bool> FileExistsOffUiThreadAsync(string path) => Task.Run(() => _fileSystem.FileExists(path));
-
-    /// <summary>
-    /// Tries to write one exported file on a thread-pool thread. A failed write (an <see cref="IOException"/> or an
+    /// Tries to write one exported file. A failed write (an <see cref="IOException"/> or an
     /// <see cref="UnauthorizedAccessException"/>) is returned in the outcome, not thrown: the caller must call
     /// <see cref="ExportWriteOutcome.ThrowIfFailed"/>, or a failed write counts as written. When the write fails and
     /// the file was not there before it (<paramref name="existed"/> is false), the file (which can hold part of the
@@ -3829,53 +3923,51 @@ public partial class MainWindowViewModel
     /// <remarks>
     /// Not in legacy: ExportFile (legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1866-1880) writes on the UI
     /// thread and does no clean-up. The clean-up was added for GitHub issue 169. The write, the delete and the look
-    /// for a partial file run in one hop off the UI thread (GitHub issue 202): each call can block for seconds on a
-    /// dropped network share, and the open of the file in File.WriteAllBytesAsync is synchronous on the calling
-    /// thread. The bytes are copied from <paramref name="data"/> on the calling thread, which reads the package; the
-    /// package is never read from the other thread. The work of one file is not given the token of the busy holder: a
-    /// file that was started is finished.
+    /// for a partial file each run off the UI thread, through the methods of <see cref="IFileSystemService"/> that
+    /// leave the calling thread (GitHub issues 202 and 204): each call can block for seconds on a dropped network
+    /// share. Only the logic of the export is here: what a failed write left in the folder. The data is written with
+    /// no copy (GitHub issue 173); the package itself is never read from the other thread. The work of one file is not given the token of the busy holder: a file that was started is finished.
     /// </remarks>
     /// <returns>
-    /// The outcome on the caller's context: the failure of the write that the export reports (null when the file was
-    /// written), which <see cref="ExportWriteOutcome.ThrowIfFailed"/> throws there, and what the failed write left in
-    /// the folder. An exception of any other kind is thrown by the await.
+    /// The outcome: the failure of the write that the export reports (null when the file was written), which
+    /// <see cref="ExportWriteOutcome.ThrowIfFailed"/> throws, and what the failed write left in the folder. An
+    /// exception of any other kind is thrown by the await.
     /// </returns>
-    private Task<ExportWriteOutcome> TryWriteExportFileAsync(
+    private async Task<ExportWriteOutcome> TryWriteExportFileAsync(
         string path, ReadOnlyMemory<byte> data, bool existed, bool lookForPartialFile)
     {
-        var bytes = data.ToArray();
-        return Task.Run(async () =>
+        ExceptionDispatchInfo failure;
+        try
         {
-            ExceptionDispatchInfo failure;
-            try
-            {
-                await _fileSystem.WriteAllBytesAsync(path, bytes);
-                return default(ExportWriteOutcome);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                failure = ExceptionDispatchInfo.Capture(ex);
-            }
+            // No copy: the data stays valid and unchanged until the write ends. GetResourceDataAsync gives an array
+            // that the read allocated, or the array that the entry holds for data changed in memory, never a pooled
+            // buffer, and the busy state of the export stops every change of the package meanwhile (GitHub issue 173).
+            await _fileSystem.WriteAllBytesAsync(path, data);
+            return default;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            failure = ExceptionDispatchInfo.Capture(ex);
+        }
 
-            if (!existed)
-            {
-                // DeleteFile does nothing when there is no file and reports no error of its own.
-                _fileSystem.DeleteFile(path);
-            }
+        if (!existed)
+        {
+            // DeleteFileAsync does nothing when there is no file and reports no error of its own.
+            await _fileSystem.DeleteFileAsync(path);
+        }
 
-            var leftover = existed ? ExportLeftover.ExistedBefore
-                : lookForPartialFile && _fileSystem.FileExists(path) ? ExportLeftover.PartialFile
-                : ExportLeftover.None;
-            return new ExportWriteOutcome(failure, leftover);
-        });
+        var leftover = existed ? ExportLeftover.ExistedBefore
+            : lookForPartialFile && await _fileSystem.FileExistsAsync(path) ? ExportLeftover.PartialFile
+            : ExportLeftover.None;
+        return new ExportWriteOutcome(failure, leftover);
     }
 
     /// <summary>
     /// The outcome of <see cref="TryWriteExportFileAsync"/>: the failure that the export reports (null when the file was
     /// written) and what the failed write left in the folder.
     /// </summary>
-    /// <remarks>Not in legacy (GitHub issue 202): the failure is carried back to the UI thread and thrown there, so
-    /// that the caller's catch and failure log stay as they were.</remarks>
+    /// <remarks>Not in legacy (GitHub issue 202): the failure is kept until the clean-up after it is done, and then
+    /// thrown by the caller, so that the caller knows what was left in the folder when its catch logs the failure.</remarks>
     private readonly record struct ExportWriteOutcome(ExceptionDispatchInfo? Failure, ExportLeftover Leftover)
     {
         /// <summary>Throws the failure of the write with its original stack trace; does nothing after a success.</summary>
@@ -3916,20 +4008,80 @@ public partial class MainWindowViewModel
             StatusMessage = "Export stopped: the package is no longer open";
             return;
         }
+        var status = StatusMessage;
         if (TryBeginBusy("Exporting", "resources") is not { } busy) return;
 
         var stopped = false;
         var exported = 0;
         var total = 0;
         var targetName = Path.GetFileName(targetPath);
+        string StoppedText() => exported > 0
+            ? $"Stopped. {exported:N0} of {total:N0} resources written to {targetName}."
+            : $"Stopped. 0 of {total:N0} resources exported. Nothing was written to {targetName}.";
+
+        // Off the UI thread: the target is a path that the user chose, and on a dropped share the check can block for
+        // seconds (GitHub issue 204). What the user can do while it waits: the busy state is held from before it, so
+        // nothing can save, close or replace the package, and no other command (this one included) can start; the
+        // status bar shows "Exporting..." as for the rest of the export. Stop ends the wait at once, also when the
+        // check does not return (WaitUnlessStoppedAsync): nothing was opened or written, so it ends as a stop before
+        // the first resource does, with the same text, and no target is opened later. A failed check releases the
+        // state, puts back the status from before and shows the error. Legacy has no counterpart:
+        // ResourceExportToPackage (legacy_references/Sims4Tools/s4pe/MainForm.cs line 1902) calls File.Exists on the
+        // UI thread.
+        WaitOutcome<bool> check;
+        try
+        {
+            check = await WaitUnlessStoppedAsync(_fileSystem.FileExistsAsync(targetPath), busy);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            var ours = IsStatusOfHolder(busy, StatusMessage, "Exporting...");
+            busy.Dispose();
+            if (ours) StatusMessage = status;
+            await ResourceOpsDialogs.ShowMessageAsync(ErrorText.Redact(
+                $"Export cannot begin. Could not check the target package:\n{targetPath}\n\n{ErrorText.Of(ex)}"), "Export to package");
+            return;
+        }
+        catch
+        {
+            busy.Dispose();
+            throw;
+        }
+        if (check.Stopped || busy.IsStopRequested)
+        {
+            total = ResolveForExport(items).Count;
+            busy.Dispose();
+            await ReportBatchStoppedAsync("Export to package", StoppedText(), null);
+            return;
+        }
+        var isNew = !check.Value;
+
+        var stoppedAtOpen = false;
         PackageSaveDamagedException? damaged = null;
         try
         {
-            var isNew = !_fileSystem.FileExists(targetPath);
             DbpfPackage target;
             try
             {
-                target = isNew ? DbpfPackage.CreateNew() : await DbpfPackage.OpenAsync(targetPath, readWrite: true);
+                // An existing target is opened off the UI thread, and Stop ends the wait for it as for the check (see
+                // OpenPackageFileAsync and WaitUnlessStoppedAsync): a package that opens after that is closed again.
+                if (isNew)
+                {
+                    target = DbpfPackage.CreateNew();
+                }
+                else
+                {
+                    var open = await WaitUnlessStoppedAsync(OpenPackageFileAsync(targetPath, readWrite: true), busy,
+                        DisposeLatePackageAsync);
+                    if (open.Stopped)
+                    {
+                        // The report runs in the finally below: a return skips the code after it.
+                        total = ResolveForExport(items).Count;
+                        stoppedAtOpen = true;
+                        return;
+                    }
+                    target = open.Value;
+                }
             }
             catch (Exception ex) when (ex is PackageFormatException or InvalidDataException or IOException or UnauthorizedAccessException)
             {
@@ -4023,14 +4175,13 @@ public partial class MainWindowViewModel
             busy.Dispose();
             // In the finally: the close of the target must not skip the dialog if it fails too.
             await ShowSaveDamagedAsync(damaged);
+            if (stoppedAtOpen) await ReportBatchStoppedAsync("Export to package", StoppedText(), null);
         }
 
         if (stopped)
         {
             // The open package is not changed, so the message goes to the status bar only.
-            await ReportBatchStoppedAsync("Export to package", exported > 0
-                ? $"Stopped. {exported:N0} of {total:N0} resources written to {targetName}."
-                : $"Stopped. 0 of {total:N0} resources exported. Nothing was written to {targetName}.", null);
+            await ReportBatchStoppedAsync("Export to package", StoppedText(), null);
         }
     }
 

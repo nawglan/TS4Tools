@@ -37,6 +37,14 @@ public sealed class SingleThreadSynchronizationContext : SynchronizationContext,
         _thread.Start();
     }
 
+    private int _posts;
+
+    /// <summary>
+    /// The number of callbacks queued so far. A test that blocks the "UI thread" in a callback can wait until work on
+    /// another thread posted its continuation, with no fixed wait.
+    /// </summary>
+    public int PostCount => Volatile.Read(ref _posts);
+
     /// <summary>The managed thread id of the "UI thread".</summary>
     public int ThreadId => _thread.ManagedThreadId;
 
@@ -63,6 +71,7 @@ public sealed class SingleThreadSynchronizationContext : SynchronizationContext,
         try
         {
             _queue.Add((d, state));
+            Interlocked.Increment(ref _posts);
             return true;
         }
         // A Dispose between the check and the add: InvalidOperationException after CompleteAdding, and its subclass

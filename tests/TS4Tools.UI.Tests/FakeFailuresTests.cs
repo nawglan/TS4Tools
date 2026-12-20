@@ -423,13 +423,13 @@ public sealed class FakeFailuresTests
             return fileSystem.ReadAllBytesAsync("/file");
         },
         [nameof(MockFileSystemService.BeforeWriteBytes)] = hook =>
-            new MockFileSystemService { BeforeWriteBytes = _ => hook() }.WriteAllBytesAsync("/file", [1]),
+            new MockFileSystemService { BeforeWriteBytes = _ => hook() }.WriteAllBytesAsync("/file", new byte[] { 1 }),
         [nameof(MockFileSystemService.FailWriteBytes)] = hook =>
             new MockFileSystemService { FailWriteBytes = _ => { hook().GetAwaiter().GetResult(); return false; } }
-                .WriteAllBytesAsync("/file", [1]),
+                .WriteAllBytesAsync("/file", new byte[] { 1 }),
         [nameof(MockFileSystemService.WriteBytesError)] = hook =>
             new MockFileSystemService { WriteBytesError = _ => { hook().GetAwaiter().GetResult(); return null; } }
-                .WriteAllBytesAsync("/file", [1]),
+                .WriteAllBytesAsync("/file", new byte[] { 1 }),
         [nameof(MockFileSystemService.FailDelete)] = hook =>
         {
             new MockFileSystemService { FailDelete = _ => { hook().GetAwaiter().GetResult(); return false; } }.DeleteFile("/file");
@@ -445,6 +445,12 @@ public sealed class FakeFailuresTests
             new MockFileSystemService { OnDeleteFile = _ => hook().GetAwaiter().GetResult() }.DeleteFile("/file");
             return Task.CompletedTask;
         },
+        [nameof(MockFileSystemService.OnWriteBytes)] = hook =>
+            new MockFileSystemService { OnWriteBytes = (_, _) => hook().GetAwaiter().GetResult() }.WriteAllBytesAsync("/file", new byte[] { 1 }),
+        [nameof(MockFileSystemService.OnGetPathKind)] = hook =>
+            new MockFileSystemService { OnGetPathKind = _ => hook().GetAwaiter().GetResult() }.GetPathKindsAsync(["/file"]),
+        [nameof(MockFileSystemService.OnGetPathKinds)] = hook =>
+            new MockFileSystemService { OnGetPathKinds = _ => hook().GetAwaiter().GetResult() }.GetPathKindsAsync(["/file"]),
         [nameof(FakeClipboardService.OnSetHelperData)] = hook =>
             new FakeClipboardService { OnSetHelperData = _ => hook() }.SetHelperDataAsync([1]),
         [nameof(FakeClipboardService.OnGetHelperData)] = hook =>

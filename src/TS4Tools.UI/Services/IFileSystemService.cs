@@ -6,39 +6,86 @@ namespace TS4Tools.UI.Services;
 /// <remarks>
 /// This interface allows ViewModels to be tested without actual file system access
 /// by providing a mockable abstraction over System.IO operations.
+/// <para>
+/// The rule: every method whose name ends in <c>Async</c> leaves the calling thread before it touches the file system
+/// (before it opens a file or asks about a path). On a dropped network share or a slow drive one call can block for
+/// seconds, and on the UI thread the window would not repaint (GitHub issues 202 and 204). The await comes back to the
+/// caller's context. Each synchronous method blocks the calling thread: use it only for a local file, such as an
+/// editor temporary file, and use the async form for a path that the user chose. Legacy s4pe has no counterpart: it
+/// calls System.IO on the UI thread.
+/// </para>
+/// <para>
+/// The interface is not used outside this repository: TS4Tools.UI is an application (no package, and no plugin
+/// references it; plugins compile against TS4Tools.Compatibility). So a member is added to it with no default
+/// implementation, and the two implementations (the service and the mock of the tests) are changed with it.
+/// </para>
 /// </remarks>
 public interface IFileSystemService
 {
     /// <summary>
-    /// Asynchronously reads all bytes from a file.
+    /// Asynchronously reads all bytes from a file, off the calling thread (see the remarks of the interface).
     /// </summary>
     Task<byte[]> ReadAllBytesAsync(string path, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Asynchronously writes bytes to a file.
+    /// Asynchronously writes bytes to a file. The open of the file, the write and the close run off the calling
+    /// thread: <see cref="File.WriteAllBytesAsync(string, byte[], CancellationToken)"/> opens the file on the calling
+    /// thread before it returns its task, and that open can block on a dropped share.
     /// </summary>
-    Task WriteAllBytesAsync(string path, byte[] bytes, CancellationToken cancellationToken = default);
+    /// <remarks>
+    /// The bytes are written as they are given, with no copy (GitHub issue 173: the export copied each resource one
+    /// more time to pass a <c>byte[]</c>). So the caller must keep <paramref name="bytes"/> valid and must not change
+    /// them until the returned task ends: no buffer that returns to a pool before that, and no write into the memory
+    /// from another thread meanwhile. A <c>byte[]</c> converts to the parameter with no copy.
+    /// </remarks>
+    Task WriteAllBytesAsync(string path, ReadOnlyMemory<byte> bytes, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Asynchronously reads all text from a file.
+    /// Asynchronously reads all text from a file, off the calling thread (see the remarks of the interface).
     /// </summary>
     Task<string> ReadAllTextAsync(string path, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Asynchronously writes text to a file.
+    /// Asynchronously writes text to a file, off the calling thread (see the remarks of the interface).
     /// </summary>
     Task WriteAllTextAsync(string path, string contents, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Checks if a file exists.
+    /// Checks if a file exists. It blocks the calling thread: only for a local file such as an editor temporary file;
+    /// for a path that the user chose, use <see cref="FileExistsAsync"/>.
     /// </summary>
     bool FileExists(string path);
 
     /// <summary>
+    /// Checks if a file exists, off the calling thread (see the remarks of the interface).
+    /// </summary>
+    Task<bool> FileExistsAsync(string path);
+
+    /// <summary>
+    /// For each path, in order, whether it is a folder, a file or neither, off the calling thread and in one hop for
+    /// the whole list (see the remarks of the interface). A path that is a folder is <see cref="PathKind.Directory"/>.
+    /// </summary>
+    /// <param name="paths">The paths.</param>
+    /// <param name="progress">Gets the count of paths checked, from time to time and at the end; null for none. It is
+    /// called on the thread of the work: a <see cref="Progress{T}"/> made on the UI thread posts it there.</param>
+    /// <param name="cancellationToken">Checked between two paths: a cancel ends the check with an
+    /// <see cref="OperationCanceledException"/> before the next path. It cannot end a query that waits.</param>
+    Task<IReadOnlyList<PathKind>> GetPathKindsAsync(IReadOnlyList<string> paths,
+        IProgress<int>? progress = null, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Deletes a file if it exists. When there is no file, it does nothing. It does not throw when the delete fails:
-    /// the failure is ignored, so a caller that must know whether the file is gone looks for it afterward.
+    /// the failure is ignored, so a caller that must know whether the file is gone looks for it afterward. It blocks
+    /// the calling thread: only for a local file such as an editor temporary file; for a path that the user chose, use
+    /// <see cref="DeleteFileAsync"/>.
     /// </summary>
     void DeleteFile(string path);
+
+    /// <summary>
+    /// <see cref="DeleteFile"/> off the calling thread (see the remarks of the interface), with the same contract: it
+    /// does nothing when there is no file, and it ignores a failure of the delete.
+    /// </summary>
+    Task DeleteFileAsync(string path);
 
     /// <summary>
     /// Gets the last write time of a file in UTC.
@@ -74,4 +121,17 @@ public interface IFileSystemService
     /// Gets the directory name from a path.
     /// </summary>
     string? GetDirectoryName(string path);
+}
+
+/// <summary>What a path names, as <see cref="IFileSystemService.GetPathKindsAsync"/> finds it.</summary>
+public enum PathKind
+{
+    /// <summary>No file or folder (or one that cannot be reached).</summary>
+    None,
+
+    /// <summary>A file.</summary>
+    File,
+
+    /// <summary>A folder.</summary>
+    Directory,
 }
