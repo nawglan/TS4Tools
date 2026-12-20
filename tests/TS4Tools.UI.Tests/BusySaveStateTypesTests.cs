@@ -207,6 +207,222 @@ public sealed class BusySaveStateTypesTests : IDisposable
         await vm.DisposeAsync();
     }
 
+    /// <summary>The last value of each property that a subscriber read at its change, as a binding keeps it.</summary>
+    private sealed class LastSeen
+    {
+        private readonly MainWindowViewModel _vm;
+        public readonly Dictionary<string, bool> Values = [];
+
+        public LastSeen(MainWindowViewModel vm)
+        {
+            _vm = vm;
+            Handler = OnChanged;
+        }
+
+        public PropertyChangedEventHandler Handler { get; }
+
+        private void OnChanged(object? sender, PropertyChangedEventArgs e)
+        {
+            switch (e.PropertyName)
+            {
+                case nameof(MainWindowViewModel.IsBusy): Values[e.PropertyName] = _vm.IsBusy; break;
+                case nameof(MainWindowViewModel.IsIdle): Values[e.PropertyName] = _vm.IsIdle; break;
+                case nameof(MainWindowViewModel.CanStopBusy): Values[e.PropertyName] = _vm.CanStopBusy; break;
+            }
+        }
+    }
+
+    /// <summary>
+    /// A subscriber that throws at IsBusy on the release must not skip IsIdle, CanCommit and the commands, which come
+    /// after IsBusy in the same group. The caller gets the exception of that subscriber.
+    /// </summary>
+    [Fact]
+    public async Task BusyState_ASubscriberThatThrowsAtIsBusy_StillGetsIsIdleCanCommitAndTheCommandsAnnounced()
+    {
+        var vm = await OpenAsync();
+        var busy = vm.TryBeginBusy("Duplicating", "resources")!;
+        var raised = new List<string>();
+        var saveCommandRaised = 0;
+        PropertyChangedEventHandler thrower = (_, e) =>
+        {
+            if (e.PropertyName == nameof(MainWindowViewModel.IsBusy) && !vm.IsBusy)
+            {
+                throw new InvalidOperationException("thrown at IsBusy");
+            }
+        };
+        PropertyChangedEventHandler recorder = (_, e) => raised.Add(e.PropertyName!);
+        EventHandler commandHandler = (_, _) => saveCommandRaised++;
+        vm.PropertyChanged += thrower;
+        vm.PropertyChanged += recorder;
+        vm.SaveCommand.CanExecuteChanged += commandHandler;
+        try
+        {
+            busy.Invoking(b => b.Dispose()).Should().Throw<InvalidOperationException>().WithMessage("thrown at IsBusy");
+        }
+        finally
+        {
+            vm.PropertyChanged -= thrower;
+            vm.PropertyChanged -= recorder;
+            vm.SaveCommand.CanExecuteChanged -= commandHandler;
+        }
+
+        raised.Should().Contain([nameof(MainWindowViewModel.IsIdle), nameof(MainWindowViewModel.CanCommit)]);
+        saveCommandRaised.Should().BeGreaterThan(0);
+        vm.SaveCommand.CanExecute(null).Should().BeTrue();
+        await vm.DisposeAsync();
+    }
+
+    /// <summary>
+    /// A subscriber throws at IsIdle when a holder takes the state, so the take undoes itself (BeginBusy disposes the
+    /// holder). A subscriber before it saw IsIdle go false, and must see it come back to true.
+    /// </summary>
+    [Fact]
+    public async Task BusyState_AThrowAtIsIdleWhenTheStateIsTaken_TheStateGoesBack_AndAnEarlierSubscriberSeesIsIdleAgain()
+    {
+        var vm = await OpenAsync();
+        var seen = new LastSeen(vm);
+        PropertyChangedEventHandler thrower = (_, e) =>
+        {
+            if (e.PropertyName == nameof(MainWindowViewModel.IsIdle) && !vm.IsIdle)
+            {
+                throw new InvalidOperationException("thrown at IsIdle");
+            }
+        };
+        vm.PropertyChanged += seen.Handler;
+        vm.PropertyChanged += thrower;
+        try
+        {
+            vm.Invoking(v => v.TryBeginBusy("Duplicating")).Should().Throw<InvalidOperationException>()
+                .WithMessage("thrown at IsIdle");
+        }
+        finally
+        {
+            vm.PropertyChanged -= thrower;
+            vm.PropertyChanged -= seen.Handler;
+        }
+
+        vm.BusyStateForTesting.Should().Be(MainWindowViewModel.BusyState.Idle);
+        seen.Values[nameof(MainWindowViewModel.IsIdle)].Should().Be(vm.IsIdle).And.BeTrue();
+        seen.Values[nameof(MainWindowViewModel.IsBusy)].Should().Be(vm.IsBusy).And.BeFalse();
+        await vm.DisposeAsync();
+    }
+
+    /// <summary>
+    /// A subscriber throws at CanStopBusy on a release. The next batch makes Stop available again, and an earlier
+    /// subscriber must see that.
+    /// </summary>
+    [Fact]
+    public async Task BusyState_AThrowAtCanStopBusyOnARelease_TheNextBatchAnnouncesCanStopBusyAgain()
+    {
+        var vm = await OpenAsync();
+        var seen = new LastSeen(vm);
+        var busy = vm.TryBeginBusy("Duplicating", "resources")!;
+        PropertyChangedEventHandler thrower = (_, e) =>
+        {
+            if (e.PropertyName == nameof(MainWindowViewModel.CanStopBusy) && !vm.CanStopBusy)
+            {
+                throw new InvalidOperationException("thrown at CanStopBusy");
+            }
+        };
+        vm.PropertyChanged += seen.Handler;
+        vm.PropertyChanged += thrower;
+        try
+        {
+            busy.Invoking(b => b.Dispose()).Should().Throw<InvalidOperationException>();
+        }
+        finally
+        {
+            vm.PropertyChanged -= thrower;
+        }
+
+        try
+        {
+            using var next = vm.TryBeginBusy("Pasting", "resources")!;
+            vm.CanStopBusy.Should().BeTrue();
+            seen.Values[nameof(MainWindowViewModel.CanStopBusy)].Should().Be(vm.CanStopBusy);
+        }
+        finally
+        {
+            vm.PropertyChanged -= seen.Handler;
+        }
+        await vm.DisposeAsync();
+    }
+
+    /// <summary>
+    /// A subscriber takes the state again from inside the announcement of a release (a command that it runs). The
+    /// release must not record its older value over the take, so the end of the second holder is announced.
+    /// </summary>
+    [Fact]
+    public async Task BusyState_ASubscriberThatTakesTheStateInsideTheRelease_TheEndOfTheSecondHolderIsAnnounced()
+    {
+        var vm = await OpenAsync();
+        var seen = new LastSeen(vm);
+        var first = vm.TryBeginBusy("Duplicating")!;
+        MainWindowViewModel.BusyOperation? second = null;
+        PropertyChangedEventHandler starter = (_, e) =>
+        {
+            if (e.PropertyName == nameof(MainWindowViewModel.IsBusy) && !vm.IsBusy && second == null)
+            {
+                second = vm.TryBeginBusy("Pasting");
+            }
+        };
+        var saveCommandRaised = 0;
+        EventHandler commandHandler = (_, _) => saveCommandRaised++;
+        vm.PropertyChanged += seen.Handler;
+        vm.PropertyChanged += starter;
+        try
+        {
+            first.Dispose();
+            second.Should().NotBeNull();
+            vm.IsBusy.Should().BeTrue();
+
+            vm.SaveCommand.CanExecuteChanged += commandHandler;
+            second!.Dispose();
+        }
+        finally
+        {
+            vm.PropertyChanged -= starter;
+            vm.PropertyChanged -= seen.Handler;
+            vm.SaveCommand.CanExecuteChanged -= commandHandler;
+        }
+
+        (vm.IsBusy, vm.IsIdle).Should().Be((false, true));
+        seen.Values[nameof(MainWindowViewModel.IsBusy)].Should().Be(vm.IsBusy);
+        seen.Values[nameof(MainWindowViewModel.IsIdle)].Should().Be(vm.IsIdle);
+        saveCommandRaised.Should().BeGreaterThan(0, "the commands are told that they can run again");
+        await vm.DisposeAsync();
+    }
+
+    /// <summary>Two subscribers throw in two groups of one announcement: the caller gets the first exception.</summary>
+    [Fact]
+    public async Task BusyState_TwoSubscribersThatThrowInTwoGroups_TheCallerGetsTheFirstException()
+    {
+        var vm = await OpenAsync();
+        var busy = vm.TryBeginBusy("Duplicating")!;
+        PropertyChangedEventHandler thrower = (_, e) =>
+        {
+            if (e.PropertyName == nameof(MainWindowViewModel.CanStopBusy) && !vm.CanStopBusy)
+            {
+                throw new InvalidOperationException("first");
+            }
+            if (e.PropertyName == nameof(MainWindowViewModel.IsIdle) && vm.IsIdle)
+            {
+                throw new ArgumentException("second");
+            }
+        };
+        vm.PropertyChanged += thrower;
+        try
+        {
+            busy.Invoking(b => b.Dispose()).Should().Throw<InvalidOperationException>().WithMessage("first");
+        }
+        finally
+        {
+            vm.PropertyChanged -= thrower;
+        }
+        vm.SaveCommand.CanExecute(null).Should().BeTrue();
+        await vm.DisposeAsync();
+    }
+
     /// <summary>
     /// The end of a save under a holder (the auto-save of an import) gives the progress bar back to the holder. A
     /// subscriber that throws at the change of the state must not skip that.

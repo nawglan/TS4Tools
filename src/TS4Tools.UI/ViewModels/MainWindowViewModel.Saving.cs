@@ -752,6 +752,7 @@ public partial class MainWindowViewModel
             }
             finally
             {
+                // If these throw too, their exception replaces the one of the state change.
                 ResetProgress();
                 ApplyBusyProgress(session.Busy);
             }

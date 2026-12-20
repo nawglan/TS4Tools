@@ -17,7 +17,7 @@ namespace TS4Tools.UI.ViewModels;
 /// <para>How a batch operation uses it (Duplicate Resource in MainWindowViewModel.ResourceOps.cs is the reference):</para>
 /// <list type="number">
 /// <item>The command has <c>[RelayCommand(CanExecute = nameof(IsIdle))]</c>. When the state changes, every command
-/// of this view model is told to query CanExecute again (<see cref="NotifyCommandsOfBusyChange"/>, which finds them
+/// of this view model is told to query CanExecute again (<see cref="CommandsOfBusyChange"/>, which finds them
 /// by reflection), so a new command needs no notification of its own. A test (BusyStateTests) fails for a command
 /// that can run while the state is held and is not on its list of read-only commands.</item>
 /// <item>The command makes its own checks (<see cref="RefuseWhileBusy"/>, or EnsureWritable for a change), then
@@ -153,9 +153,12 @@ public partial class MainWindowViewModel
         };
     }
 
-    /// <summary>The values of <see cref="IsBusy"/>, <see cref="IsSaving"/> and <see cref="CanStopBusy"/> that were
-    /// last announced (<see cref="NotifyBusyStateChanged"/>).</summary>
-    private (bool IsBusy, bool IsSaving, bool CanStop) _announcedBusyState;
+    /// <summary>
+    /// The values of <see cref="IsBusy"/>, <see cref="IsSaving"/> and <see cref="CanStopBusy"/> that were last
+    /// announced (<see cref="NotifyBusyStateChanged"/>). Null: not known, because an announcement of the part runs or
+    /// failed; the next call announces it whatever the value.
+    /// </summary>
+    private (bool? IsBusy, bool? IsSaving, bool? CanStop) _announcedBusyState = (false, false, false);
 
     /// <summary>
     /// The only place that changes <see cref="_busyState"/>: sets it and announces each computed property that
@@ -170,57 +173,97 @@ public partial class MainWindowViewModel
 
     /// <summary>
     /// Announces <see cref="CanStopBusy"/>, <see cref="IsBusy"/> and <see cref="IsSaving"/> for each one whose value
-    /// changed since the last call. Called by <see cref="SetBusyState"/>, and when the holder or the save changes
-    /// whether it can be stopped (<see cref="BusyOperation.CanStop"/>, <see cref="SaveSession.CanStop"/>).
+    /// differs from the one last announced. Called by <see cref="SetBusyState"/>, and when the holder or the save
+    /// changes whether it can be stopped (<see cref="BusyOperation.CanStop"/>, <see cref="SaveSession.CanStop"/>).
     /// </summary>
     /// <remarks>
+    /// <para>
     /// The state is set before the first announcement, and the properties are computed from it, so they always agree
-    /// with the state. The three groups of announcements run in a chain of finally blocks: a subscriber that throws
-    /// skips at most the rest of its own group. Each group records its part of <see cref="_announcedBusyState"/> only
-    /// after all its announcements ran, so the next call announces a group that a throw cut off again. Before,
-    /// <c>EndSave</c> cleared the save before it reset <c>IsSaving</c>, and a throw in between left the window
-    /// disabled (issue #161 point 2).
+    /// with the state. There are three groups: CanStopBusy with the Stop command; IsBusy, IsIdle and CanCommit with
+    /// the CanExecute of every command; IsSaving. Each group compares the current value with its part of
+    /// <see cref="_announcedBusyState"/>.
+    /// </para>
+    /// <para>
+    /// A subscriber that throws costs only the rest of the invocation list of that one event: every other event of
+    /// every group is still raised (<see cref="RaiseKeepingFirstError"/>). A group whose event threw leaves its part
+    /// unknown (null), so the next call announces it again. After all groups, the first exception is thrown again
+    /// with its own stack.
+    /// </para>
+    /// <para>
+    /// A subscriber may change the busy state from inside an event (a command that it runs takes or releases the
+    /// state). The inner call then sees the part of the running group as unknown, announces the new value and
+    /// records it. The outer group keeps that record and does not write its own older value over it. Each group reads
+    /// the current value when it starts, so a group after the inner call compares with the newest state.
+    /// </para>
+    /// <para>
+    /// Before, the whole record was written before the first event, and a throw skipped the events after it for
+    /// good, which left the window disabled (issue #161 point 2).
+    /// </para>
     /// </remarks>
     private void NotifyBusyStateChanged()
     {
-        var now = (IsBusy: _busyState.Phase != BusyPhase.Idle, IsSaving: _busyState.Phase == BusyPhase.Saving,
-            CanStop: _busyState.CanStop);
+        ExceptionDispatchInfo? first = null;
+
+        var canStop = _busyState.CanStop;
+        if (_announcedBusyState.CanStop != canStop)
+        {
+            _announcedBusyState.CanStop = null;
+            var failed = false;
+            // Stop is the way out again. A later phase with no Stop starts with a plain refusal.
+            if (canStop) _closeRefusedWithNoStop = null;
+            RaiseKeepingFirstError(() => OnPropertyChanged(nameof(CanStopBusy)), ref first, ref failed);
+            RaiseKeepingFirstError(StopBusyCommand.NotifyCanExecuteChanged, ref first, ref failed);
+            if (failed) _announcedBusyState.CanStop = null;
+            else _announcedBusyState.CanStop ??= canStop;
+        }
+
+        var isBusy = IsBusy;
+        if (_announcedBusyState.IsBusy != isBusy)
+        {
+            _announcedBusyState.IsBusy = null;
+            var failed = false;
+            RaiseKeepingFirstError(() => OnPropertyChanged(nameof(IsBusy)), ref first, ref failed);
+            RaiseKeepingFirstError(() => OnPropertyChanged(nameof(IsIdle)), ref first, ref failed);
+            RaiseKeepingFirstError(() => OnPropertyChanged(nameof(CanCommit)), ref first, ref failed);
+            foreach (var command in CommandsOfBusyChange())
+            {
+                RaiseKeepingFirstError(command.NotifyCanExecuteChanged, ref first, ref failed);
+            }
+            if (failed) _announcedBusyState.IsBusy = null;
+            else _announcedBusyState.IsBusy ??= isBusy;
+        }
+
+        var isSaving = IsSaving;
+        if (_announcedBusyState.IsSaving != isSaving)
+        {
+            _announcedBusyState.IsSaving = null;
+            var failed = false;
+            RaiseKeepingFirstError(() => OnPropertyChanged(nameof(IsSaving)), ref first, ref failed);
+            if (failed) _announcedBusyState.IsSaving = null;
+            else _announcedBusyState.IsSaving ??= isSaving;
+        }
+
+        first?.Throw();
+    }
+
+    /// <summary>
+    /// Raises one event of <see cref="NotifyBusyStateChanged"/>. An exception of a subscriber is caught, so the other
+    /// events still run; the first one is kept in <paramref name="first"/>, and <paramref name="failed"/> is set.
+    /// </summary>
+    private static void RaiseKeepingFirstError(Action raise, ref ExceptionDispatchInfo? first, ref bool failed)
+    {
         try
         {
-            if (now.CanStop != _announcedBusyState.CanStop)
-            {
-                // Stop is the way out again. A later phase with no Stop starts with a plain refusal.
-                if (now.CanStop) _closeRefusedWithNoStop = null;
-                OnPropertyChanged(nameof(CanStopBusy));
-                StopBusyCommand.NotifyCanExecuteChanged();
-                _announcedBusyState.CanStop = now.CanStop;
-            }
+            raise();
         }
-        finally
+        catch (Exception ex)
         {
-            try
-            {
-                if (now.IsBusy != _announcedBusyState.IsBusy)
-                {
-                    OnPropertyChanged(nameof(IsBusy));
-                    OnPropertyChanged(nameof(IsIdle));
-                    OnPropertyChanged(nameof(CanCommit));
-                    NotifyCommandsOfBusyChange();
-                    _announcedBusyState.IsBusy = now.IsBusy;
-                }
-            }
-            finally
-            {
-                if (now.IsSaving != _announcedBusyState.IsSaving)
-                {
-                    OnPropertyChanged(nameof(IsSaving));
-                    _announcedBusyState.IsSaving = now.IsSaving;
-                }
-            }
+            failed = true;
+            first ??= ExceptionDispatchInfo.Capture(ex);
         }
     }
 
-    /// <summary>The commands of this view model, found once by reflection (see <see cref="NotifyCommandsOfBusyChange"/>).</summary>
+    /// <summary>The commands of this view model, found once by reflection (see <see cref="CommandsOfBusyChange"/>).</summary>
     private static readonly PropertyInfo[] CommandProperties = [.. typeof(MainWindowViewModel)
         .GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
         .Where(p => typeof(IRelayCommand).IsAssignableFrom(p.PropertyType) && p.GetIndexParameters().Length == 0)];
@@ -300,14 +343,15 @@ public partial class MainWindowViewModel
     internal Func<BusyOperation, Task>? YieldForTesting { get; set; }
 
     /// <summary>
-    /// Tells every command of this view model to query CanExecute again. The commands are found by reflection, so a
-    /// new command whose CanExecute is <see cref="IsIdle"/> is greyed out with no notification of its own.
+    /// Every command of this view model, which <see cref="NotifyBusyStateChanged"/> tells to query CanExecute again.
+    /// The commands are found by reflection, so a new command whose CanExecute is <see cref="IsIdle"/> is greyed out
+    /// with no notification of its own.
     /// </summary>
-    private void NotifyCommandsOfBusyChange()
+    private IEnumerable<IRelayCommand> CommandsOfBusyChange()
     {
         foreach (var property in CommandProperties)
         {
-            (property.GetValue(this) as IRelayCommand)?.NotifyCanExecuteChanged();
+            if (property.GetValue(this) is IRelayCommand command) yield return command;
         }
     }
 
@@ -381,6 +425,7 @@ public partial class MainWindowViewModel
         finally
         {
             // A subscriber that throws at the change of the state must not leave the count of the holder on screen.
+            // If the reset throws too, its exception replaces the one of the state change.
             ResetProgress();
         }
     }
