@@ -393,6 +393,73 @@ public sealed class BusySaveStateTypesTests : IDisposable
         await vm.DisposeAsync();
     }
 
+    /// <summary>
+    /// A subscriber changes the state from inside an announcement (here: it turns Stop off again inside the
+    /// announcement that Stop is on), an event of that inner change throws, and the subscriber catches the exception.
+    /// The inner change then left CanStopBusy unknown. The outer announcement has no failure of its own and must not
+    /// record its older value over that: the next change to that value would look like no change, and the Stop button
+    /// would stay off.
+    /// </summary>
+    [Fact]
+    public async Task BusyState_ASubscriberThatCatchesAThrowOfAChangeInsideAnAnnouncement_TheNextChangeIsAnnounced()
+    {
+        var vm = await OpenAsync();
+        var seen = new LastSeen(vm);
+        using var busy = vm.TryBeginBusy("Pasting", "resources")!;
+        busy.CanStop = false;
+        var changed = false;
+        var caught = false;
+        var armed = false;
+        PropertyChangedEventHandler changer = (_, e) =>
+        {
+            if (e.PropertyName != nameof(MainWindowViewModel.CanStopBusy) || !vm.CanStopBusy || changed) return;
+            changed = true;
+            armed = true;
+            try
+            {
+                busy.CanStop = false;
+            }
+            catch (InvalidOperationException)
+            {
+                caught = true;
+            }
+        };
+        PropertyChangedEventHandler thrower = (_, e) =>
+        {
+            if (e.PropertyName == nameof(MainWindowViewModel.CanStopBusy) && !vm.CanStopBusy && armed)
+            {
+                armed = false;
+                throw new InvalidOperationException("inside the inner change");
+            }
+        };
+        var stopCommandRaised = 0;
+        EventHandler commandHandler = (_, _) => stopCommandRaised++;
+        vm.PropertyChanged += seen.Handler;
+        vm.PropertyChanged += changer;
+        vm.PropertyChanged += thrower;
+        try
+        {
+            busy.CanStop = true;
+            caught.Should().BeTrue("the inner change threw, and the subscriber caught it");
+            vm.CanStopBusy.Should().BeFalse("the inner change turned Stop off again");
+
+            vm.StopBusyCommand.CanExecuteChanged += commandHandler;
+            busy.CanStop = true;
+        }
+        finally
+        {
+            vm.PropertyChanged -= thrower;
+            vm.PropertyChanged -= changer;
+            vm.PropertyChanged -= seen.Handler;
+            vm.StopBusyCommand.CanExecuteChanged -= commandHandler;
+        }
+
+        vm.CanStopBusy.Should().BeTrue();
+        seen.Values[nameof(MainWindowViewModel.CanStopBusy)].Should().Be(true, "the change is announced");
+        stopCommandRaised.Should().BeGreaterThan(0, "the Stop command is told that it can run");
+        await vm.DisposeAsync();
+    }
+
     /// <summary>Two subscribers throw in two groups of one announcement: the caller gets the first exception.</summary>
     [Fact]
     public async Task BusyState_TwoSubscribersThatThrowInTwoGroups_TheCallerGetsTheFirstException()

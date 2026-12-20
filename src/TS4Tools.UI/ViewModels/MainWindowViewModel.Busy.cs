@@ -162,6 +162,13 @@ public partial class MainWindowViewModel
     private (bool? IsBusy, bool? IsSaving, bool? CanStop) _announcedBusyState = (false, false, false);
 
     /// <summary>
+    /// How many announcements of each part of <see cref="_announcedBusyState"/> started. An announcement that sees
+    /// another number at its end than at its start knows that a subscriber started one inside it, and leaves the
+    /// record of the part as that inner one left it.
+    /// </summary>
+    private (int IsBusy, int IsSaving, int CanStop) _busyAnnouncements;
+
+    /// <summary>
     /// The only place that changes <see cref="_busyState"/>: sets it and announces each computed property that
     /// changed.
     /// </summary>
@@ -193,12 +200,14 @@ public partial class MainWindowViewModel
     /// <para>
     /// A subscriber may change the busy state from inside an event (a command that it runs takes or releases the
     /// state). The inner call then sees the part of the running group as unknown, announces the new value and
-    /// records it. The outer group keeps that record and does not write its own older value over it. Each group reads
+    /// records it, or leaves it unknown when one of its events threw. The outer group keeps what the inner call
+    /// left and does not write its own older value over it (<see cref="_busyAnnouncements"/>): the subscriber may
+    /// catch the exception of the inner call, and the outer group then has no failure of its own. Each group reads
     /// the current value when it starts, so a group after the inner call compares with the newest state.
     /// </para>
     /// <para>
-    /// Before, the whole record was written before the first event, and a throw skipped the events after it for
-    /// good, which left the window disabled (issue #161 point 2).
+    /// On main before issue #161, each write of the busy flags raised its own events between the writes, and a throw
+    /// skipped the writes after it for good, which left the window disabled (issue #161 point 2).
     /// </para>
     /// </remarks>
     private void NotifyBusyStateChanged()
@@ -209,19 +218,21 @@ public partial class MainWindowViewModel
         if (_announcedBusyState.CanStop != canStop)
         {
             _announcedBusyState.CanStop = null;
+            var run = ++_busyAnnouncements.CanStop;
             var failed = false;
             // Stop is the way out again. A later phase with no Stop starts with a plain refusal.
             if (canStop) _closeRefusedWithNoStop = null;
             RaiseKeepingFirstError(() => OnPropertyChanged(nameof(CanStopBusy)), ref first, ref failed);
             RaiseKeepingFirstError(StopBusyCommand.NotifyCanExecuteChanged, ref first, ref failed);
             if (failed) _announcedBusyState.CanStop = null;
-            else _announcedBusyState.CanStop ??= canStop;
+            else if (_busyAnnouncements.CanStop == run) _announcedBusyState.CanStop = canStop;
         }
 
         var isBusy = IsBusy;
         if (_announcedBusyState.IsBusy != isBusy)
         {
             _announcedBusyState.IsBusy = null;
+            var run = ++_busyAnnouncements.IsBusy;
             var failed = false;
             RaiseKeepingFirstError(() => OnPropertyChanged(nameof(IsBusy)), ref first, ref failed);
             RaiseKeepingFirstError(() => OnPropertyChanged(nameof(IsIdle)), ref first, ref failed);
@@ -231,17 +242,18 @@ public partial class MainWindowViewModel
                 RaiseKeepingFirstError(command.NotifyCanExecuteChanged, ref first, ref failed);
             }
             if (failed) _announcedBusyState.IsBusy = null;
-            else _announcedBusyState.IsBusy ??= isBusy;
+            else if (_busyAnnouncements.IsBusy == run) _announcedBusyState.IsBusy = isBusy;
         }
 
         var isSaving = IsSaving;
         if (_announcedBusyState.IsSaving != isSaving)
         {
             _announcedBusyState.IsSaving = null;
+            var run = ++_busyAnnouncements.IsSaving;
             var failed = false;
             RaiseKeepingFirstError(() => OnPropertyChanged(nameof(IsSaving)), ref first, ref failed);
             if (failed) _announcedBusyState.IsSaving = null;
-            else _announcedBusyState.IsSaving ??= isSaving;
+            else if (_busyAnnouncements.IsSaving == run) _announcedBusyState.IsSaving = isSaving;
         }
 
         first?.Throw();
