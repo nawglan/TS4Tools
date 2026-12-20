@@ -45,7 +45,10 @@ Blend geometry (BGEO, type `0x067CAA11`, issue #104):
 ### Additions
 
 - `BlendGeometryResource.ResolveVectorIndexes()` returns, for each blend map entry, the index of its first delta
-  vector in `Vectors`, or -1 for an entry with no flag.
+  vector in `Vectors`, or -1 for an entry with no flag. Every other value is a valid index: the one or two vectors
+  that the flags of the entry use lie inside `Vectors`. For damaged data, where a flagged entry gives an index
+  outside `Vectors`, the method throws `ResourceFormatException` with the number of the entry. It throws
+  `InvalidOperationException` when the vertex counts of `Lods` do not add up to the number of `BlendMap` entries.
 
 ## 0.6.2
 

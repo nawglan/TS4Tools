@@ -16,9 +16,10 @@ namespace TS4Tools.Wrappers.CasPartResource;
 /// (legacy_references/Sims4Tools/s4pi Wrappers/MiscellaneousResource/SimModifierResource.cs lines 89-143),
 /// read and written by the shared <see cref="ContextData"/> type.</para>
 /// <para>The BGEO body layout follows the community-documented blend geometry format and was verified by walking
-/// every BGEO resource in the installed game (2,388 resources in Data/Client/ClientDeltaBuild0,
-/// Data/Client/ClientFullBuild0, EP04/ClientFullBuild0 and GP12/ClientFullBuild0): all have ContexData version 3
-/// with one public key (the resource's own key) and one object entry pointing at the body, BGEO version 0x600 and
+/// every BGEO resource of four packages of the installed game: 2,388 resources in Data/Client/ClientDeltaBuild0,
+/// Data/Client/ClientFullBuild0, EP04/ClientFullBuild0 and GP12/ClientFullBuild0, game version 1.130.60.1030. (All
+/// packages of that install hold 4,776 BGEO resources. Issue #104 checked those, see <see cref="BlendMapEntry"/>.)
+/// All 2,388 have ContexData version 3 with one public key (the resource's own key) and one object entry pointing at the body, BGEO version 0x600 and
 /// 4 LODs, and every body size equals exactly <c>20 + 12 * LodCount + 2 * TotalVertexCount + 6 * TotalVectorCount</c>
 /// with the per-LOD counts summing to the header totals.</para>
 /// <code>
@@ -103,16 +104,20 @@ public sealed class BlendGeometryResource : TypedResource
 
     /// <summary>
     /// For each entry of <see cref="BlendMap"/>, the index in <see cref="Vectors"/> of its first delta vector, or -1 when
-    /// the entry has no flag. The rule is in the remarks of <see cref="BlendMapEntry"/>. A position delta is at the
-    /// returned index. A normal delta is at the index + 1 when the entry also has a position delta, else at the index.
+    /// the entry has no flag. Every other value is a valid index: the vectors that the flags of the entry use lie inside
+    /// <see cref="Vectors"/>. A position delta is at the returned index. A normal delta is at the index + 1 when the
+    /// entry also has a position delta, else at the index. The rule is in the remarks of <see cref="BlendMapEntry"/>.
     /// </summary>
     /// <remarks>
-    /// Source: legacy_references/TS4MorphMaker/src/BGEO.cs lines 126-140 (the running index of the reader). Legacy s4pi
-    /// has no BGEO parser. The indexes are not checked against <see cref="Vectors"/>: damaged data can give an index
-    /// outside the list.
+    /// <para>Source: legacy_references/TS4MorphMaker/src/BGEO.cs lines 126-140 (the running index of the reader).
+    /// Legacy s4pi has no BGEO parser.</para>
+    /// <para>The method checks each index against the whole <see cref="Vectors"/> list, not against the vector range
+    /// of the LOD. In game data every index also lies inside its own LOD (issue #104).</para>
     /// </remarks>
     /// <exception cref="InvalidOperationException">The vertex counts of <see cref="Lods"/> do not add up to the
     /// number of <see cref="BlendMap"/> entries.</exception>
+    /// <exception cref="ResourceFormatException">A flagged entry gives an index whose vectors do not lie inside
+    /// <see cref="Vectors"/> (damaged data). The message names the entry.</exception>
     public int[] ResolveVectorIndexes()
     {
         long vertexSum = 0;
@@ -125,6 +130,12 @@ public sealed class BlendGeometryResource : TypedResource
         var result = new int[BlendMap.Count];
         long running = 0;
         int entry = 0;
+        // Planned difference from MorphMaker (BGEO.cs lines 129-137): MorphMaker checks for a LOD boundary once per
+        // vertex, so it steps over at most one LOD at each vertex, and it caps its LOD counter at 3. A LOD with 0
+        // vertices, or a fifth LOD, gives it other indexes. This loop steps over the vectors of each LOD before, also
+        // of a LOD with 0 vertices, because the vectors of each LOD follow the vectors of the LOD before it in the
+        // file. No game resource reaches either case: all 4,776 have 4 LODs, and each LOD with 0 vertices (50
+        // resources have one) also has 0 vectors, so both ways give the same indexes.
         for (int l = 0; l < Lods.Count; l++)
         {
             // MorphMaker BGEO.cs lines 131-137: at each LOD boundary the index steps over the vectors of the LOD before.
@@ -134,7 +145,20 @@ public sealed class BlendGeometryResource : TypedResource
             {
                 var b = BlendMap[entry];
                 running += b.IndexOffset;
-                result[entry] = (b.Value & 3) == 0 ? -1 : (int)Math.Clamp(running, int.MinValue, int.MaxValue);
+                // Planned difference from MorphMaker (BGEO.cs line 330): MorphMaker gives an index to an entry with
+                // no flag too. That index points at no vector, so this method returns -1, and a caller can tell such
+                // an entry from a valid index. In game data such an entry is always 0 (offset 0).
+                int used = (b.HasPositionDelta ? 1 : 0) + (b.HasNormalDelta ? 1 : 0);
+                if (used == 0)
+                {
+                    result[entry] = -1;
+                    continue;
+                }
+                if (running < 0 || running + used > Vectors.Count)
+                    throw new ResourceFormatException(
+                        $"BGEO blend map entry {entry} (0x{b.Value:X4}, LOD {l}) gives vector index {running}, " +
+                        $"but its {used} vector(s) must lie inside the {Vectors.Count} vectors");
+                result[entry] = (int)running;
             }
         }
         return result;
@@ -387,8 +411,9 @@ public readonly record struct BlendMapEntry(ushort Value)
 /// </summary>
 /// <remarks>
 /// In game data the components cluster tightly around 0x8000 (about 90% in 0x8000-0x8FFF, about 10% in
-/// 0x7000-0x7FFF), which suggests an offset-binary encoding of small signed deltas; the scale is not known, so no
-/// decoded value is offered.
+/// 0x7000-0x7FFF). TS4 MorphMaker decodes each component as <c>value ^ 0x8000</c>, sign-extended from 16 bits and
+/// divided by 8000 (legacy_references/TS4MorphMaker/src/BGEO.cs lines 351-365). TS4Tools offers no decoded value yet,
+/// because the factor is not checked against game meshes.
 /// </remarks>
 /// <param name="X">Raw X component.</param>
 /// <param name="Y">Raw Y component.</param>

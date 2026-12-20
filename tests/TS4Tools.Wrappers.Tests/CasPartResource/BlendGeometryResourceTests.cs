@@ -11,7 +11,8 @@ namespace TS4Tools.Wrappers.Tests.CasPartResource;
 /// LEGACY ANALYSIS:
 /// - legacy_references/Sims4Tools/s4pi Extras/Extensions/Extensions.txt line 40: 0x067CAA11 = BGEO (.blendgeom); no legacy wrapper
 /// - Outer header = ContexData (legacy_references/Sims4Tools/s4pi Wrappers/MiscellaneousResource/SimModifierResource.cs lines 89-143)
-/// - Body layout verified against all 2,388 BGEO resources in the installed game (see the class remarks).
+/// - Body layout verified against all 2,388 BGEO resources of four game packages (see the class remarks). The blend map
+///   rule is checked against all 4,776 BGEO resources of all packages of the same install (BlendGeometryRealDataTests).
 /// - Blend map bits and index rule: legacy_references/TS4MorphMaker/src/BGEO.cs lines 126-140 and 196-206, confirmed by
 ///   game data (BlendGeometryRealDataTests).
 /// Fixtures are synthetic and built with the same shape as game data (ContexData v3, one self key, one object, BGEO v0x600).
@@ -179,6 +180,36 @@ public class BlendGeometryResourceTests
 
         var act = () => r.ResolveVectorIndexes();
         act.Should().Throw<InvalidOperationException>().WithMessage("*vertex counts (5)*blend map count (4)*");
+    }
+
+    /// <summary>Flagged entries whose vectors do not lie inside <see cref="BlendGeometryResource.Vectors"/>.</summary>
+    public static TheoryData<ushort[], int> DamagedMaps => new()
+    {
+        // One vertex, position only, offset -1: index -1 (the value that means "no flag" for other entries).
+        { [0xFFFD], 0 },
+        // Second entry, position only, offset +2: index 2, past the end of the 2 vectors.
+        { [0x0001, 0x0009], 1 },
+        // Second entry, position and normal, offset +1: index 1, its normal at 2 is past the end.
+        { [0x0001, 0x0007], 1 },
+    };
+
+    [Theory]
+    [MemberData(nameof(DamagedMaps))]
+    public void ResolveVectorIndexes_IndexOutsideVectors_ThrowsFormatException(ushort[] map, int badEntry)
+    {
+        var r = new BlendGeometryResource(TestKey, Build([new(0, map, [(0x8000, 0x8000, 0x8000), (0x8000, 0x8000, 0x8000)])]));
+
+        var act = () => r.ResolveVectorIndexes();
+        act.Should().Throw<ResourceFormatException>().WithMessage($"*entry {badEntry} *");
+    }
+
+    [Fact]
+    public void ResolveVectorIndexes_EntryWithNoFlag_IsMinusOneEvenWithAnOffset()
+    {
+        // 0x0004: no flag, offset +1. The offset still moves the running index (BGEO.cs line 139).
+        var r = new BlendGeometryResource(TestKey, Build([new(0, [0x0004, 0x0001], [(0x8000, 0x8000, 0x8000), (0x8001, 0x8000, 0x8000)])]));
+
+        r.ResolveVectorIndexes().Should().Equal(-1, 1);
     }
 
     [Fact]
