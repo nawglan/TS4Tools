@@ -203,6 +203,32 @@ public class BlendGeometryResourceTests
         act.Should().Throw<ResourceFormatException>().WithMessage($"*entry {badEntry} *");
     }
 
+    // The two cases of the planned difference from MorphMaker (BGEO.cs lines 129-137). No game resource has them,
+    // so only these tests keep the rule: the vectors of each LOD follow the vectors of the LOD before it.
+    [Fact]
+    public void ResolveVectorIndexes_LodWithNoVertex_StillStepsOverItsVectors()
+    {
+        var one = ((ushort)1, (ushort)2, (ushort)3);
+        var r = new BlendGeometryResource(TestKey, Build(
+        [
+            new Lod(0, [0x0001], [one]),
+            new Lod(0, [], [one, one]),
+            new Lod(0, [0x0001], [one]),
+        ]));
+
+        r.ResolveVectorIndexes().Should().Equal(0, 3);
+    }
+
+    [Fact]
+    public void ResolveVectorIndexes_FifthLod_StepsOverTheVectorsOfTheFourth()
+    {
+        var one = ((ushort)1, (ushort)2, (ushort)3);
+        var lods = Enumerable.Range(0, 5).Select(_ => new Lod(0, [0x0001], [one])).ToArray();
+        var r = new BlendGeometryResource(TestKey, Build(lods));
+
+        r.ResolveVectorIndexes().Should().Equal(0, 1, 2, 3, 4);
+    }
+
     [Fact]
     public void ResolveVectorIndexes_EntryWithNoFlag_IsMinusOneEvenWithAnOffset()
     {
