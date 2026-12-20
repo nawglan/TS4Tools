@@ -285,6 +285,24 @@ public sealed class FileIdentityTests : IDisposable
     }
 
     [Fact]
+    public void Compare_WindowsChainOverTheLinkLimit_IsUnknown()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "only Windows opens a chain of more than 40 links, and counts them one by one");
+        string root = FileIdentity.CanonicalPath(_dir);
+        string target = CreateFolder("Target");
+
+        // L0 is a link to L1, and so on to L44, which is a link to Target. Each target is relative. Windows opens
+        // the whole chain (its limit is 63 reparse points), but the walk follows one link at a time, and it counts
+        // 45 links where the limit is 40.
+        FileSystemTestSetups.CreateFolderLinkOrSkip(Path.Combine(_dir, "L44"), "Target");
+        for (int i = 43; i >= 0; i--)
+            FileSystemTestSetups.CreateFolderLinkOrSkip(Path.Combine(_dir, $"L{i}"), $"L{i + 1}");
+        Directory.Exists(Path.Combine(root, "L0")).Should().BeTrue("Windows opens the chain of 45 links");
+
+        FileIdentity.Compare(Path.Combine(_dir, "L0"), target).Should().Be(FileMatch.Unknown);
+    }
+
+    [Fact]
     public void CompareCaseOnly_PathOverTheLinkLimit_IsUnknown()
     {
         string root = FileIdentity.CanonicalPath(_dir);
