@@ -88,7 +88,9 @@ public sealed class FileSystemService : IFileSystemService
     /// planned difference from legacy, because each query can wait for seconds on a dropped share, and a drop can hold
     /// thousands of paths. The answer is the same as the two calls give: a missing path has the attributes -1, a folder
     /// (also through a symbolic link) has the Directory flag, and anything else (a file, a link to a file, a broken
-    /// link) is a file. A path that the system refuses (invalid characters, too long, no access) is
+    /// link) is a file. A path that ends in a directory separator names a folder only: File.Exists answers false for
+    /// <c>x.package/</c> or <c>link-to-file/</c>, so such a path without the Directory flag is
+    /// <see cref="PathKind.None"/>. A path that the system refuses (invalid characters, too long, no access) is
     /// <see cref="PathKind.None"/>, as Directory.Exists and File.Exists answer false for it.
     /// </remarks>
     public Task<IReadOnlyList<PathKind>> GetPathKindsAsync(IReadOnlyList<string> paths,
@@ -119,6 +121,7 @@ public sealed class FileSystemService : IFileSystemService
             var attributes = new FileInfo(path).Attributes;
             return (int)attributes == -1 ? PathKind.None
                 : attributes.HasFlag(FileAttributes.Directory) ? PathKind.Directory
+                : Path.EndsInDirectorySeparator(path) ? PathKind.None
                 : PathKind.File;
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or IOException

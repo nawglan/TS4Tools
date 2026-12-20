@@ -654,13 +654,18 @@ public class FileSystemServiceTests
             var toFolder = Directory.CreateSymbolicLink(Path.Combine(folder, "to-folder"), sub).FullName;
             var toFile = File.CreateSymbolicLink(Path.Combine(folder, "to-file"), file).FullName;
             var broken = File.CreateSymbolicLink(Path.Combine(folder, "broken"), Path.Combine(folder, "gone")).FullName;
-            string[] paths = [toFolder, toFile, broken, Path.Combine(folder, "none"), "bad\0name"];
+            // A separator at the end names a folder: a file, or a link to a file, is then nothing, as File.Exists says.
+            var fileSlash = file + Path.DirectorySeparatorChar;
+            var toFileSlash = toFile + Path.DirectorySeparatorChar;
+            var toFolderSlash = toFolder + Path.DirectorySeparatorChar;
+            string[] paths = [toFolder, toFile, broken, Path.Combine(folder, "none"), "bad\0name", fileSlash, toFileSlash, toFolderSlash];
 
             var kinds = await FileSystemService.Instance.GetPathKindsAsync(paths);
 
             kinds.Should().Equal(paths.Select(p => Directory.Exists(p) ? PathKind.Directory
                 : File.Exists(p) ? PathKind.File : PathKind.None));
-            kinds.Should().Equal(PathKind.Directory, PathKind.File, PathKind.File, PathKind.None, PathKind.None);
+            kinds.Should().Equal(PathKind.Directory, PathKind.File, PathKind.File, PathKind.None, PathKind.None,
+                PathKind.None, PathKind.None, PathKind.Directory);
         }
         finally
         {
