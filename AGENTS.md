@@ -26,6 +26,9 @@ library plus Avalonia UI 12 app for reading and editing Sims 4 `.package` (DBPF)
   `docs/real-data-validation.md`)
 - `legacy_references/Sims4Tools/`: read-only s4pi/s4pe reference code, the starting point for every feature (see
   "Development philosophy"). Never modify it or `git add` it.
+- `legacy_references/TS4MorphMaker/`: read-only TS4 MorphMaker reference code at a pinned commit, the reference
+  for CAS morphs (see "TS4 MorphMaker is the reference for morphs"). `scripts/get-morphmaker-reference.sh` fetches it.
+  Never modify it or `git add` it.
 
 ### Technology stack
 
@@ -445,6 +448,7 @@ Notes:
 
 - Legacy first: find the legacy implementation, port its algorithm faithfully, cite it in a `// Source: file lines N-M` comment (required for every file in `src/TS4Tools.Wrappers`).
 - Legacy is the default, not a hard rule. The current game decides what is correct, and a difference from legacy is right when it is a material benefit to the product. State each planned difference from legacy in a comment, with the reason. Avoid breaking changes in `TS4Tools.Compatibility`, the legacy API for plugins, if possible.
+- For CAS morphs and the formats of TS4 MorphMaker, `legacy_references/TS4MorphMaker/` is the second reference, with the same rules (port, cite `// Source:` lines, never modify it). When the two disagree about a package resource, s4pi wins and the difference becomes an issue, unless game data shows which one is right: then the game decides.
 - Never add `using System.*` to `.cs` files. Add a `<Using Include="..."/>` to the `.csproj`.
 - Run `scripts/check-format.sh` before you commit (`--fix` corrects the files). CI fails on a formatting problem.
 - Validate every count, offset and size read from a package before using it.
@@ -495,6 +499,30 @@ those plugins belong to other people. Avoid a breaking change there if possible:
 behavior as legacy has them, and put a difference from legacy in the other projects. If a break in this layer cannot
 be avoided, state it in `CHANGELOG.md`.
 
+### TS4 MorphMaker is the reference for morphs
+
+TS4 MorphMaker (https://github.com/CmarNYC-Tools/TS4MorphMaker, GPLv3, by cmar) makes CAS morphs: sliders, presets,
+deformer maps, blend geometry and bone deltas. Epic #137 brings its features into TS4Tools. Its code is the second
+reference, next to s4pi.
+
+- Where: `legacy_references/TS4MorphMaker/`, at commit `a229c8a01bcd5fea2dae54a9b8cfca2b41a948d3` (2025-09-06).
+  `legacy_references/` is git-ignored, so the folder is not in the repository. Run
+  `scripts/get-morphmaker-reference.sh` to get it. The script clones the pinned commit and leaves out `bin/`, `obj/`,
+  the signing key (`*.pfx`) and the native DLLs (`*.dll`). `--source <path>` clones from a local checkout.
+- What it is the reference for: morph generation (`MakeDMAP.cs`, `MakeBGEO.cs`, `MakeBoneDelta.cs`), and the
+  formats that it reads and writes: GEOM, BGEO, DMAP, BOND, SMOD, SIMO, CPRE, SPRE, HOTC, RIG, LRLE, Sculpt, OBJ and
+  MS3D. It is the starting point, not the last word: the current game decides what is correct for every format.
+  When s4pi also covers a format and the two disagree, the rule below applies.
+- The same rules as for s4pi: port, do not copy. Cite the file and the lines in a `// Source:` comment, for example
+  `// Source: legacy_references/TS4MorphMaker/src/BGEO.cs lines 126-140`. Never modify the reference.
+- When s4pi and MorphMaker disagree about how to read or write a package resource, s4pi wins, and the difference
+  becomes a GitHub issue. The current game still decides what is correct, as "Legacy code is the starting point" says.
+- Never copy its game data (`*.grannyrig`, `src/Resources/`), its native DLLs or its signing key into the repository
+  or a release. `docs/licensing.md`, "TS4 MorphMaker", gives the licence review and the reasons.
+
+The build, the tests, `scripts/check-format.sh` and `scripts/third_party_notices.py` read only `TS4Tools.sln` and the
+files that git tracks, so they ignore the folder.
+
 ### Legacy analysis is mandatory
 
 Before you implement a feature:
@@ -544,7 +572,8 @@ When the legacy file you port from carries a notice that is not the GPL header (
 - Differing from legacy with no comment that states the difference and its reason
 - Writing tests from assumptions instead of legacy analysis or real game data
 - Using external libraries when legacy code provides a working algorithm
-- Referencing s4pi/s4pe code outside of `legacy_references/Sims4Tools/`
+- Referencing s4pi/s4pe code outside of `legacy_references/Sims4Tools/`, or MorphMaker code outside of
+  `legacy_references/TS4MorphMaker/`
 - Adding `using System.*` directives to .cs files (use global usings in .csproj instead)
 
 ## Code quality
