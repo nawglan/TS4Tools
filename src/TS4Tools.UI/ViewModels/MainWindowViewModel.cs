@@ -544,7 +544,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             {
                 SetSelectedResourceSilently(_loadedResourceItem);
                 if (_loadedResourceItem == null) ClearSelectionDetails();
-                StatusMessage = startedMeanwhile.DescribeForRefusal();
+                startedMeanwhile.ShowRefusal();
                 return;
             }
 

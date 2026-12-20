@@ -1798,4 +1798,44 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
         _dialogs.CommitPrompts.Count.Should().Be(commitPromptsBefore + 1, "the second close asks about the new edits");
         closesAgain.Should().BeTrue();
     }
+
+    [Theory]
+    [InlineData(CommitPromptResult.Commit)]
+    [InlineData(CommitPromptResult.Discard)]
+    public async Task OpenRecent_ARefusalAtTheAnswerOfACommitPromptDuringTheCheck_ThenTheCheckFails_TheStatusFromBeforeComesBack(
+        CommitPromptResult answer)
+    {
+        // The answer of the commit prompt of a selection change finds that Open Recent took the busy state meanwhile,
+        // and shows its refusal. That refusal is a text of the holder of the check: when the check then fails, the
+        // status from before comes back (review of GitHub issue 204).
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        var other = await CreatePackageFileAsync("other.package");
+        await SelectAsync(vm, StblKey);
+        EditStringTable(vm, "edited");
+        var before = vm.StatusMessage;
+        using var gate = new CallGate(TimeSpan.FromSeconds(10));
+        _fileSystem.OnFileExists = p =>
+        {
+            if (p != other) return;
+            gate.Block();
+            throw new IOException("the network share went away");
+        };
+        _dialogs.CommitAnswers.Enqueue(answer);
+        Task? open = null;
+        _dialogs.WhileCommitPromptIsShown = async () =>
+        {
+            open = vm.OpenRecentFileCommand.ExecuteAsync(other);
+            await gate.WaitEnteredAsync("the check of Open Recent blocks");
+        };
+
+        await SelectAsync(vm, TrimKey);
+        var refusal = vm.StatusMessage;
+        gate.Release();
+        await open!;
+
+        refusal.Should().Be("Opening other.package. Wait, or press Stop.");
+        vm.IsBusy.Should().BeFalse();
+        vm.StatusMessage.Should().Be(before);
+        await vm.DisposeAsync();
+    }
 }
