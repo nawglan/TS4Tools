@@ -147,6 +147,7 @@ which needs a Blender install (4.5 or later). No other command may depend on Ble
 | `$T asm add-parameter <path> <name> <type> [--values l1,..] [--default v]` | add a parameter (`enum` needs `--values`; `bool`, `string`) |
 | `$T asm remove-parameter <path> <name>` | remove a parameter; refuses one that a selector uses or that a controller expression names as `{name}` |
 | `$T asm cache [--clear]` | print the folder and the size of the tuning cache, or remove its files |
+| `$T simdata check <path>... [--json] [--all]` | list the SimData values that differ from the tuning of the same instance (it only reads, exit 1 on a difference) |
 | `$T blender check [--blender <path>]` | find Blender and print its version and path |
 | `$T blender export [<package>] <clip> <out.blend> [--rig r] [--rigs p,..]` | write a .blend with the rig and the animation of a clip |
 | `$T blender export-rig <rig> <out.blend> [--rigs p,..]` | write a .blend with a rig and no animation |
@@ -155,6 +156,8 @@ which needs a Blender install (4.5 or later). No other command may depend on Ble
 An `asm` edit that adds an error is not written unless you give `--force`. The errors include ASM071 and ASM072 of the tuning files of the folder: for example, `remove-state` is refused for a state that tuning still names. `--no-tuning` reads no tuning file, so those errors do not count and a rename changes no tuning file. When the added errors come from tuning, the refusal names the tuning files and `--no-tuning`.
 
 `asm check` and the `asm` edits keep what they found in the tuning files in a cache, so that the next run on a folder or package that did not change reads no tuning file. The cache is in the cache folder of the user (`~/.cache/TS4Tools` on Linux, `~/Library/Caches/TS4Tools` on macOS, `%LOCALAPPDATA%\TS4Tools\Cache` on Windows, or the folder that `TS4TOOLS_CACHE_DIR` names), never beside a package or in an unpack folder. It never changes a result: a file that changed is read again, and so is each source after an update of the tool. `TS4TOOLS_CACHE_DIR=off` turns it off, `$T asm cache` shows if it is in use, and `$T asm cache --clear` removes it. See `docs/agent-guide.md`, "The tuning cache".
+
+`simdata check` reads a package, an unpack folder (both file name forms) or files whose names are keys. It pairs each SimData with the tuning of the same instance in the same input: a tuning file or the combined tuning of a game package. It compares only the tunables that the tuning states, and it writes one `differ` line on stdout for each value that differs. It does not judge enum values, defaults that the tuning does not state, or a value that it cannot read: it counts them in the summary on stderr, and `--all` lists them as `note:` lines. A list with the same items in another order is no difference. On the game data of December 2026 it found no difference in 208,579 pairs. Nothing that it reports was checked in the game. See `docs/agent-guide.md`, "simdata check".
 
 Keys: `TTTTTTTT:GGGGGGGG:IIIIIIIIIIIIIIII`, `0xT-0xG-0xI`, `'T:0x.. G:0x.. I:0x..'`, an unpack file name (with or
 without its extension), or an S4S export file name (`TTTTTTTT!GGGGGGGG!IIIIIIIIIIIIIIII[.<n>][.<name>][.<factory>][.<ext>]`). Put an S4S name in single quotes, because bash gives `!` a special meaning. Leading zeros may be omitted in the first three forms. Exit codes: 0 ok, 1 failure / differences /
@@ -205,6 +208,7 @@ export can differ from the game in the last digits. The XML of `unpack` keeps ev
 | Create a package from nothing | put key-named files in `new/resources/` (no `manifest.json`), then `$T pack new/ out.package` |
 | Make the id of a new tuning, CAS part or string | `$T hash my_name:aspiration_baker`; `$T hash --help` says which hash to use for which resource |
 | Check the result | `$T compare in.package out.package` lists every difference; `$T scan out.package --roundtrip` |
+| Find SimData that is older than its tuning | `$T simdata check mymod.package` (or an unpack folder): each `differ` line names the SimData, the column and both values |
 | Check or edit animation state machines | `$T asm check work/ --clips <game folder>`; `$T asm rename-state work/ <old> <new> --asm <name>`; many edits at once: `python3 scripts/asm_batch.py work/ edits.json` (see `docs/agent-guide.md`, "asm") |
 | Edit an animation in Blender | `$T blender export <clip> a.blend`, edit in Blender, `$T blender import a.blend <package> <clip> --output out.package`; see "Animations in Blender" |
 | Move an animation to another rig (for example adult to child) | `$T blender export-rig cuRig child.blend`, copy the movement onto it in Blender, then `import`; see "Animations in Blender" |

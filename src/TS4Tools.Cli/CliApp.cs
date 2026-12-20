@@ -118,6 +118,7 @@ internal static class CliApp
         (ResourceCommands.ReplaceSpec, ResourceCommands.ReplaceAsync),
         (HashCommand.Spec, HashCommand.RunAsync),
         (AsmCommand.Spec, AsmCommand.RunAsync),
+        (SimDataCommand.Spec, SimDataCommand.RunAsync),
         (BlenderCommand.Spec, BlenderCommand.RunAsync),
     ];
 

@@ -1,0 +1,710 @@
+// Source: legacy s4pi and s4pe have no counterpart: legacy does not compare a tuning with its SimData. The cases come
+// from the evidence of GitHub issue 295, step 1 (game data of December 2026): the conversions of each cell type, the
+// forms of resource keys, list order and the classes that the rule does not judge.
+
+using AwesomeAssertions;
+using TS4Tools.Wrappers.Hashing;
+using Xunit;
+
+namespace TS4Tools.Wrappers.Tests;
+
+public class SimDataTuningCheckTests
+{
+    private const uint BuffGroup = 0x0017E8F6; // FNV-24 of "buff"
+
+    private static readonly SimDataCheckOptions All = new() { KeepAll = true };
+
+    // ---- helpers ----
+
+    /// <summary>Builds binary SimData with one instance <c>buff_x</c> of schema <c>S</c>.</summary>
+    private static byte[] SimData(string columns, string values, string extraSchemas = "", string name = "buff_x") =>
+        SimDataXml.FromXml(Encoding.UTF8.GetBytes($"""
+            <?xml version="1.0" encoding="utf-8"?>
+            <SimData version="0x00000101" u="0x00000000">
+              <Instances>
+                <I name="{name}" schema="S" type="Object">
+                  {values}
+                </I>
+              </Instances>
+              <Schemas>
+                <Schema name="S" schema_hash="0x00000001">
+                  <Columns>
+                    {columns}
+                  </Columns>
+                </Schema>
+                {extraSchemas}
+              </Schemas>
+            </SimData>
+            """));
+
+    private static string Column(string name, string type) => $"""<Column name="{name}" type="{type}" flags="0x00000000"/>""";
+
+    /// <summary>A SimData with one column <c>c</c> of <paramref name="type"/> that holds <paramref name="value"/>.</summary>
+    private static byte[] OneColumn(string type, string value) =>
+        SimData(Column("c", type), $"<T name=\"c\">{value}</T>");
+
+    private static TuningInstance Tuning(string members, string name = "buff_x") =>
+        TuningXml.Read(Encoding.UTF8.GetBytes($"""<I c="Buff" i="buff" m="buffs.buff" n="{name}" s="74074">{members}</I>""")).Instances.Single();
+
+    private static SimDataPairResult Check(string tuningMembers, byte[] simData, ResourceKey? key = null) =>
+        SimDataTuningCheck.Compare([Tuning(tuningMembers)], simData, "test", key ?? new ResourceKey(0x545AC67A, BuffGroup, 74074), All);
+
+    private static SimDataCellFinding Cell(SimDataPairResult result, string path) =>
+        result.Findings.Single(f => f.Path == path);
+
+    private static void ShouldAgree(SimDataPairResult result)
+    {
+        result.Outcome.Should().Be(SimDataPairOutcome.Compared, result.Error);
+        result.Findings.Should().BeEmpty();
+        result.Counts.Differ.Should().Be(0);
+        result.Counts.Agree.Should().BeGreaterThan(1, "the name and at least one value were compared");
+    }
+
+    private static void ShouldDiffer(SimDataPairResult result, string path)
+    {
+        result.Outcome.Should().Be(SimDataPairOutcome.Compared, result.Error);
+        result.Counts.Differ.Should().Be(1);
+        Cell(result, path).Status.Should().Be(SimDataCellStatus.Differ);
+    }
+
+    private static void ShouldNotJudge(SimDataPairResult result, string path, SimDataNotJudgedReason reason)
+    {
+        result.Outcome.Should().Be(SimDataPairOutcome.Compared, result.Error);
+        result.Counts.Differ.Should().Be(0);
+        var cell = Cell(result, path);
+        cell.Status.Should().Be(SimDataCellStatus.NotJudged);
+        cell.Reason.Should().Be(reason);
+        result.Counts.NotJudgedFor(reason).Should().BeGreaterThan(0);
+    }
+
+    // ---- scalar conversions ----
+
+    [Theory]
+    [InlineData("Boolean", "True", "1")]
+    [InlineData("Boolean", "False", "0")]
+    [InlineData("Int32", "3", "3")]
+    [InlineData("Int32", "-5", "-5")]
+    [InlineData("UInt32", "-1", "4294967295")]
+    [InlineData("Int64", "-2", "-2")]
+    [InlineData("UInt64", "18446744073709551615", "18446744073709551615")]
+    [InlineData("Single", "0.1", "0.1")]
+    [InlineData("Single", "3", "3")]
+    [InlineData("Single", "1e-3", "0.001")]
+    [InlineData("LocalizationKey", "0x2CBE83D", "0x02CBE83D")]
+    [InlineData("LocalizationKey", "46917693", "0x02CBE83D")]
+    [InlineData("String", "carryObject", "carryObject")]
+    [InlineData("TableSetReference", "16705", "16705")]
+    [InlineData("ResourceKey", "376840d7:00000000:0123456789abcdef", "376840D7-00000000-0123456789ABCDEF")]
+    public void Scalar_SameValue_Agrees(string type, string tuning, string simData) =>
+        ShouldAgree(Check($"<T n=\"c\">{tuning}</T>", OneColumn(type, simData)));
+
+    [Theory]
+    [InlineData("Boolean", "True", "0")]
+    [InlineData("Int32", "3", "20")]
+    [InlineData("UInt32", "7", "8")]
+    [InlineData("Int64", "-2", "2")]
+    [InlineData("UInt64", "5", "6")]
+    [InlineData("Single", "0.15", "1")]
+    [InlineData("LocalizationKey", "0x2CBE83D", "0x00000000")]
+    [InlineData("String", "carryObject", "carry")]
+    [InlineData("TableSetReference", "16705", "16706")]
+    [InlineData("ResourceKey", "376840d7:00000000:0123456789abcdef", "376840D7-00000000-0123456789ABCDEE")]
+    public void Scalar_OtherValue_Differs(string type, string tuning, string simData)
+    {
+        var result = Check($"<T n=\"c\">{tuning}</T>", OneColumn(type, simData));
+
+        ShouldDiffer(result, "c");
+        var cell = Cell(result, "c");
+        cell.Type.Should().Be(type);
+        cell.TuningValue.Should().StartWith(tuning);
+        cell.SimDataValue.Should().Be(simData);
+    }
+
+    [Fact]
+    public void Single_IsComparedAsA32BitFloat()
+    {
+        // 0.1 as a double and as the float the game stores differ in the ninth digit.
+        ShouldAgree(Check("<T n=\"c\">0.100000001</T>", OneColumn("Single", "0.1")));
+    }
+
+    [Fact]
+    public void Reference_WrittenAsAName_IsTheFnv64OfTheLowerCaseName()
+    {
+        ulong hash = SimDataTuningCheck.Fnv64Lower("slot_OvenCook");
+        hash.Should().Be(FnvHash.Fnv64Lower("slot_OvenCook"));
+
+        ShouldAgree(Check("<T n=\"c\">slot_OvenCook</T>", OneColumn("TableSetReference", hash.ToString(CultureInfo.InvariantCulture))));
+        ShouldAgree(Check("<T n=\"c\">slot_OvenCook</T>",
+            OneColumn("TableSetReference", (hash | (1UL << 63)).ToString(CultureInfo.InvariantCulture))));
+        ShouldAgree(Check("<T n=\"c\">yfheadModifier_Brows_Arched</T>", OneColumn("UInt64", "16737098168913094811")));
+        ShouldDiffer(Check("<T n=\"c\">slot_OvenCook</T>", OneColumn("TableSetReference", "12")), "c");
+    }
+
+    [Theory]
+    [InlineData("Int64")]
+    [InlineData("Int32")]
+    [InlineData("UInt32")]
+    public void Name_InAnIntegerColumnThatIsNoReference_IsAnEnum(string type) =>
+        ShouldNotJudge(Check("<T n=\"c\">CHILD</T>", OneColumn(type, "4")), "c", SimDataNotJudgedReason.Enum);
+
+    [Fact]
+    public void EnumElement_IsNotJudged() =>
+        ShouldNotJudge(Check("<E n=\"c\">CHILD</E>", OneColumn("Int64", "4")), "c", SimDataNotJudgedReason.Enum);
+
+    [Fact]
+    public void ColumnTheTuningDoesNotState_IsADefault()
+    {
+        var result = Check("<T n=\"a\">1</T>", SimData(Column("a", "Int32") + Column("b", "Int32"), "<T name=\"a\">1</T><T name=\"b\">7</T>"));
+
+        ShouldNotJudge(result, "b", SimDataNotJudgedReason.Default);
+        Cell(result, "b").SimDataValue.Should().Be("7");
+        result.Counts.Agree.Should().Be(2, "the name and a");
+    }
+
+    [Fact]
+    public void EmptyElement_MeansTheDefault() =>
+        ShouldNotJudge(Check("<T n=\"c\" />", OneColumn("String", "_ctnm_XXX_")), "c", SimDataNotJudgedReason.EmptyElement);
+
+    [Fact]
+    public void TunableThatHasNoColumn_IsNotCounted()
+    {
+        var result = Check("<T n=\"c\">1</T><T n=\"not_exported\">5</T>", OneColumn("Int32", "1"));
+
+        ShouldAgree(result);
+        result.Counts.NotJudged.Should().Be(0);
+    }
+
+    [Fact]
+    public void ValueThatCannotBeRead_IsNotJudgedAndNoDifference() =>
+        ShouldNotJudge(Check("<T n=\"c\">maybe</T>", OneColumn("Boolean", "1")), "c", SimDataNotJudgedReason.ValueFormat);
+
+    // ---- resource keys ----
+
+    [Theory]
+    [InlineData("2f7d0004:00000000:30f0846c783606f9", "00B2D882-00000000-30F0846C783606F9")]
+    [InlineData("00b2d882:00000000:30f0846c783606f9", "2F7D0004-00000000-30F0846C783606F9")]
+    [InlineData("39b2aa4a:00000000:30f0846c783606f9", "FD04E3BE-001407EC-30F0846C783606F9")]
+    [InlineData("39b2aa4a:00000000:30f0846c783606f9", "FD04E3BE-00000000-30F0846C783606F9")]
+    [InlineData("39b2aa4a:00000000:30f0846c783606f9", "39B2AA4A-00000000-30F0846C783606F9")]
+    public void ResourceKey_KnownForm_Agrees(string tuning, string simData) =>
+        ShouldAgree(Check($"<T n=\"c\">{tuning}</T>", OneColumn("ResourceKey", simData)));
+
+    [Fact]
+    public void ResourceKey_SameInstanceInAnotherForm_IsNotJudged() =>
+        ShouldNotJudge(Check("<T n=\"c\">39b2aa4a:00000000:30f0846c783606f9</T>",
+            OneColumn("ResourceKey", "00B2D882-00000000-30F0846C783606F9")), "c", SimDataNotJudgedReason.KeyForm);
+
+    [Fact]
+    public void ResourceKey_OtherInstance_Differs() =>
+        ShouldDiffer(Check("<T n=\"c\">2f7d0004:00000000:30f0846c783606f9</T>",
+            OneColumn("ResourceKey", "00B2D882-00000000-30F0846C783606F8")), "c");
+
+    // ---- variants and optional values ----
+
+    private static byte[] VariantColumn(string variant) => SimData(Column("v", "Variant"), variant, """
+        <Schema name="Body" schema_hash="0x00000002">
+          <Columns>
+            <Column name="x" type="Int32" flags="0x00000000"/>
+          </Columns>
+        </Schema>
+        """);
+
+    [Fact]
+    public void Variant_ChoiceIsTheFnv32OfTheLowerCaseOption()
+    {
+        uint choice = SimDataTuningCheck.Fnv32Lower("Globally");
+        choice.Should().Be(FnvHash.Fnv32Lower("globally"));
+
+        ShouldAgree(Check("<V n=\"v\" t=\"Globally\" />", VariantColumn($"<V name=\"v\" variant=\"0x{choice:X8}\"/>")));
+        ShouldDiffer(Check("<V n=\"v\" t=\"locally\" />", VariantColumn($"<V name=\"v\" variant=\"0x{choice:X8}\"/>")), "v");
+    }
+
+    [Fact]
+    public void Variant_Body_IsCompared()
+    {
+        uint choice = SimDataTuningCheck.Fnv32Lower("custom");
+        var simData = VariantColumn($"<V name=\"v\" variant=\"0x{choice:X8}\" schema=\"Body\"><T name=\"x\">5</T></V>");
+
+        ShouldAgree(Check("<V n=\"v\" t=\"custom\"><U n=\"custom\"><T n=\"x\">5</T></U></V>", simData));
+        ShouldDiffer(Check("<V n=\"v\" t=\"custom\"><U n=\"custom\"><T n=\"x\">6</T></U></V>", simData), "v/custom.x");
+        ShouldNotJudge(Check("<V n=\"v\" t=\"custom\" />", simData), "v/custom", SimDataNotJudgedReason.VariantBody);
+    }
+
+    [Fact]
+    public void Optional_AsAVariant_ComparesEnabledAndDisabled()
+    {
+        var enabled = VariantColumn("<V name=\"v\" variant=\"0xF8CBBF4C\"><T type=\"LocalizationKey\">0xC66DA233</T></V>");
+
+        ShouldAgree(Check("<V n=\"v\" t=\"enabled\"><T n=\"enabled\">0xC66DA233</T></V>", enabled));
+        ShouldDiffer(Check("<V n=\"v\" t=\"disabled\" />", enabled), "v");
+        ShouldDiffer(Check("<V n=\"v\" t=\"enabled\"><T n=\"enabled\">0x1</T></V>", enabled), "v/enabled");
+    }
+
+    [Fact]
+    public void Optional_FlattenedIntoTheColumn_ComparesTheEnabledValue()
+    {
+        var simData = OneColumn("LocalizationKey", "0xC66DA233");
+
+        ShouldAgree(Check("<V n=\"c\" t=\"enabled\"><T n=\"enabled\">0xC66DA233</T></V>", simData));
+        ShouldDiffer(Check("<V n=\"c\" t=\"enabled\"><T n=\"enabled\">0x1</T></V>", simData), "c");
+        ShouldNotJudge(Check("<V n=\"c\" t=\"disabled\" />", simData), "c", SimDataNotJudgedReason.Optional);
+    }
+
+    // ---- tuples, vectors of floats, shapes ----
+
+    private const string ColorSchema = """
+        <Schema name="TunableColorRGBA" schema_hash="0x4A938D09">
+          <Columns>
+            <Column name="a" type="Int32" flags="0x00000000"/>
+            <Column name="r" type="Int32" flags="0x00000000"/>
+          </Columns>
+        </Schema>
+        """;
+
+    [Fact]
+    public void Tuple_ColumnsAreComparedByName()
+    {
+        var simData = SimData(Column("color", "Object"),
+            "<U name=\"color\" schema=\"TunableColorRGBA\"><T name=\"a\">255</T><T name=\"r\">10</T></U>", ColorSchema);
+
+        ShouldAgree(Check("<U n=\"color\"><T n=\"r\">10</T><T n=\"a\">255</T></U>", simData));
+        ShouldDiffer(Check("<U n=\"color\"><T n=\"r\">11</T></U>", simData), "color.r");
+    }
+
+    [Fact]
+    public void FloatVector_ComponentsAreComparedAsFloats()
+    {
+        var simData = OneColumn("Float3", "1,0.5,2");
+
+        ShouldAgree(Check("<U n=\"c\"><T n=\"x\">1</T><T n=\"y\">0.5</T><T n=\"z\">2</T></U>", simData));
+        ShouldDiffer(Check("<U n=\"c\"><T n=\"x\">1</T><T n=\"y\">0.25</T></U>", simData), "c.y");
+        ShouldNotJudge(Check("<U n=\"c\"><T n=\"x\">1</T></U>", simData), "c.y", SimDataNotJudgedReason.Default);
+    }
+
+    [Fact]
+    public void ShapeTheColumnDoesNotHave_IsNotJudged()
+    {
+        // An older schema: a number where the game now has an object (ui_visible_distress_threshold).
+        ShouldNotJudge(Check("<U n=\"c\"><T n=\"value\">5</T></U>", OneColumn("Single", "5")), "c", SimDataNotJudgedReason.Shape);
+        ShouldNotJudge(Check("<T n=\"color\">5</T>", SimData(Column("color", "Object"),
+            "<U name=\"color\" schema=\"TunableColorRGBA\"><T name=\"a\">255</T><T name=\"r\">10</T></U>", ColorSchema)),
+            "color", SimDataNotJudgedReason.Shape);
+    }
+
+    // ---- lists ----
+
+    private static byte[] Numbers(params int[] values) =>
+        SimData(Column("list", "Vector"), "<L name=\"list\">" + string.Concat(values.Select(v => $"<T type=\"Int32\">{v}</T>")) + "</L>");
+
+    private static string TuningList(params int[] values) =>
+        "<L n=\"list\">" + string.Concat(values.Select(v => $"<T>{v}</T>")) + "</L>";
+
+    [Fact]
+    public void List_SameOrder_Agrees()
+    {
+        var result = Check(TuningList(1, 2, 3), Numbers(1, 2, 3));
+
+        ShouldAgree(result);
+        result.Counts.Agree.Should().Be(5, "the name, the length and 3 items");
+    }
+
+    [Fact]
+    public void List_AnotherOrder_IsOrderOnly()
+    {
+        var result = Check(TuningList(1, 2, 3), Numbers(3, 1, 2));
+
+        result.Counts.Differ.Should().Be(0);
+        result.Counts.OrderOnly.Should().Be(1);
+        Cell(result, "list").Status.Should().Be(SimDataCellStatus.OrderOnly);
+        result.Counts.Agree.Should().Be(5, "the items agree with the items that match them");
+    }
+
+    [Fact]
+    public void List_AnotherItem_Differs()
+    {
+        var result = Check(TuningList(1, 2, 3), Numbers(1, 2, 4));
+
+        ShouldDiffer(result, "list[2]");
+        Cell(result, "list[2]").TuningValue.Should().Be("3");
+        Cell(result, "list[2]").SimDataValue.Should().Be("4");
+    }
+
+    [Fact]
+    public void List_AnotherItemAndAnotherOrder_ShowsTheItemThatDiffers()
+    {
+        var result = Check(TuningList(1, 2, 3), Numbers(3, 9, 1));
+
+        ShouldDiffer(result, "list[1]");
+        result.Counts.OrderOnly.Should().Be(0);
+    }
+
+    [Fact]
+    public void List_OtherLength_Differs()
+    {
+        var result = Check(TuningList(1, 2), Numbers(1, 2, 3));
+
+        ShouldDiffer(result, "list");
+        Cell(result, "list").Type.Should().Be("Vector length");
+    }
+
+    [Fact]
+    public void List_ItemThatStatesNothing_DoesNotTakeTheItemThatAnotherNeeds()
+    {
+        // Game data (CAS modifier tuning): an empty <U/> item agrees with any item, and stands in the place of the
+        // item that a later tuning item names.
+        const string schema = """
+            <Schema name="Item" schema_hash="0x00000003">
+              <Columns>
+                <Column name="n" type="Int32" flags="0x00000000"/>
+              </Columns>
+            </Schema>
+            """;
+        static string Item(int n) => $"<U type=\"Object\" schema=\"Item\"><T name=\"n\">{n}</T></U>";
+        var simData = SimData(Column("list", "Vector"), "<L name=\"list\">" + Item(1) + Item(2) + Item(0) + "</L>", schema);
+
+        var result = Check("<L n=\"list\"><U><T n=\"n\">1</T></U><U /><U><T n=\"n\">2</T></U></L>", simData);
+
+        result.Counts.Differ.Should().Be(0);
+        result.Counts.OrderOnly.Should().Be(1);
+    }
+
+    [Fact]
+    public void List_ItemsOfAnotherShape_AreNotJudged()
+    {
+        // Game data (test lists of two packs): numbers in the SimData where the tuning holds test variants.
+        var result = Check("<L n=\"list\"><V t=\"sim_info\" /><V t=\"trait\" /></L>", Numbers(16, 32, 64));
+
+        ShouldNotJudge(result, "list", SimDataNotJudgedReason.Shape);
+    }
+
+    [Fact]
+    public void List_WithMoreItemsInAnotherPlaceThanTheLimit_IsNotJudged()
+    {
+        int n = SimDataTuningCheck.MaxMatchedItems + 2; // even: no item keeps its place
+        var values = Enumerable.Range(0, n).ToArray();
+        var reversed = values.Reverse().ToArray();
+
+        var result = Check(TuningList(values), Numbers(reversed));
+
+        ShouldNotJudge(result, "list", SimDataNotJudgedReason.ListTooLong);
+    }
+
+    [Fact]
+    public void List_OfManyItemsInAnotherOrder_IsMatchedInBoundedTime()
+    {
+        var values = Enumerable.Range(0, SimDataTuningCheck.MaxMatchedItems).ToArray();
+        var reversed = values.Reverse().ToArray();
+        var watch = Stopwatch.StartNew();
+
+        var result = Check(TuningList(values), Numbers(reversed));
+
+        result.Counts.OrderOnly.Should().Be(1);
+        result.Counts.Differ.Should().Be(0);
+        watch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(30));
+    }
+
+    // ---- pairing ----
+
+    [Fact]
+    public void InstanceName_ThatIsNotTheTuningName_Differs()
+    {
+        var result = SimDataTuningCheck.Compare([Tuning("<T n=\"c\">1</T>", name: "buff_new")], OneColumn("Int32", "1"), "test",
+            new ResourceKey(0x545AC67A, BuffGroup, 74074), All);
+
+        ShouldDiffer(result, "(name)");
+        Cell(result, "(name)").TuningValue.Should().Be("buff_new");
+        Cell(result, "(name)").SimDataValue.Should().Be("buff_x");
+    }
+
+    [Fact]
+    public void Group_ThatIsNotTheFnv24OfTheInstanceType_IsAWarning()
+    {
+        SimDataTuningCheck.Fnv24Lower("buff").Should().Be(BuffGroup);
+        SimDataTuningCheck.Fnv24Lower("trait").Should().Be(0x005FDD0Cu);
+        SimDataTuningCheck.Fnv24Lower("zone_modifier").Should().Be(0x001D87A5u);
+
+        var result = Check("<T n=\"c\">1</T>", OneColumn("Int32", "1"), new ResourceKey(0x545AC67A, 0x12345, 74074));
+
+        ShouldAgree(result);
+        result.Warnings.Should().ContainSingle().Which.Should().Contain("0x00012345").And.Contain("buff");
+    }
+
+    [Fact]
+    public void SimData_WithNoTuning_IsNoTuning()
+    {
+        var result = SimDataTuningCheck.Compare([], OneColumn("Int32", "1"), "test");
+
+        result.Outcome.Should().Be(SimDataPairOutcome.NoTuning);
+    }
+
+    [Fact]
+    public void Empty_SimData_IsSkipped() =>
+        SimDataTuningCheck.Compare([Tuning("")], ReadOnlyMemory<byte>.Empty, "test").Outcome.Should().Be(SimDataPairOutcome.Empty);
+
+    [Fact]
+    public void Damaged_SimData_IsAnErrorAndNoException()
+    {
+        var data = OneColumn("Int32", "1");
+        var damaged = data.AsSpan(0, data.Length / 2).ToArray();
+
+        var result = SimDataTuningCheck.Compare([Tuning("<T n=\"c\">1</T>")], damaged, "test");
+
+        result.Outcome.Should().Be(SimDataPairOutcome.Error);
+        result.Error.Should().StartWith("the SimData cannot be read");
+    }
+
+    [Fact]
+    public void SimData_InTheXmlForm_IsRead()
+    {
+        var xml = SimDataXml.ToXml(OneColumn("Int32", "1"));
+
+        ShouldAgree(SimDataTuningCheck.Compare([Tuning("<T n=\"c\">1</T>")], xml, "test", null, All));
+    }
+
+    [Fact]
+    public void ModuleSimData_PairsWithTheClassOfItsName()
+    {
+        var module = TuningXml.Read(Encoding.UTF8.GetBytes(
+            "<M n=\"ui.ui_tuning\" s=\"1\"><C n=\"UiTuning\"><T n=\"c\">4</T><C n=\"Inner\"><T n=\"c\">5</T></C></C></M>"));
+        module.ModuleName.Should().Be("ui.ui_tuning");
+        module.Instances.Select(i => i.Name).Should().Equal("ui.ui_tuning.UiTuning", "ui.ui_tuning.UiTuning.Inner");
+
+        var result = SimDataTuningCheck.Compare(module.Instances, SimData(Column("c", "Int32"), "<T name=\"c\">4</T>", name: "ui.ui_tuning.UiTuning"),
+            "test", new ResourceKey(0x545AC67A, SimDataTuningCheck.ModuleGroup, 1), All);
+
+        result.Outcome.Should().Be(SimDataPairOutcome.Compared);
+        result.Counts.Agree.Should().Be(1, "a module class has no name cell, its name is the pairing");
+        result.Warnings.Should().BeEmpty();
+    }
+
+    // ---- tuning XML ----
+
+    [Fact]
+    public void TuningXml_Malformed_Throws()
+    {
+        var act = () => TuningXml.Read("<I n=\"x\"><T n=\"a\">1</I>"u8.ToArray());
+
+        act.Should().Throw<ResourceFormatException>();
+    }
+
+    [Theory]
+    [InlineData("<X n=\"x\" />")]
+    [InlineData("<I n=\"x\"><Q n=\"a\">1</Q></I>")]
+    [InlineData("<?xml version=\"1.0\"?><!DOCTYPE I [<!ENTITY e \"y\">]><I n=\"x\" />")]
+    public void TuningXml_NotTuning_Throws(string xml)
+    {
+        var act = () => TuningXml.Read(Encoding.UTF8.GetBytes(xml));
+
+        act.Should().Throw<ResourceFormatException>();
+    }
+
+    [Fact]
+    public void TuningXml_DeepNesting_IsRefused()
+    {
+        var xml = "<I n=\"x\">" + string.Concat(Enumerable.Repeat("<U n=\"a\">", 10_000)) + string.Concat(Enumerable.Repeat("</U>", 10_000)) + "</I>";
+
+        var act = () => TuningXml.Read(Encoding.UTF8.GetBytes(xml));
+
+        act.Should().Throw<ResourceFormatException>().WithMessage("*nested more than*");
+    }
+
+    [Theory]
+    [InlineData("<I n=\"x\" />", true)]
+    [InlineData("<?xml version=\"1.0\"?>\n<!-- c --><M n=\"m\" s=\"1\">", true)]
+    [InlineData("\uFEFF<I>", true)]
+    [InlineData("<Instances>", false)]
+    [InlineData("DATA", false)]
+    [InlineData("", false)]
+    public void LooksLikeTuning_SeesTheRoot(string text, bool expected) =>
+        TuningXml.LooksLikeTuning(Encoding.UTF8.GetBytes(text)).Should().Be(expected);
+
+    // ---- combined tuning ----
+
+    private static CombinedTuningInstances Combined(string body, IReadOnlySet<ulong>? instances = null) =>
+        TuningXml.ReadCombined(new CombinedTuningResource(new ResourceKey(0x62E94D38, 0, 1),
+            Encoding.UTF8.GetBytes("<?xml version=\"1.0\" encoding=\"utf-8\"?><combined>" + body + "</combined>")), instances);
+
+    [Fact]
+    public void Combined_ReferencesAreExpanded_AlsoToLaterAndNestedNodes()
+    {
+        var combined = Combined(
+            "<g s=\"merged\"><U x=\"1\"><r n=\"a\" x=\"3\" /><T n=\"b\" x=\"2\">7</T></U><T x=\"3\">5</T></g>" +
+            "<R n=\"buff\"><I c=\"Buff\" i=\"buff\" m=\"m\" n=\"buff_x\" s=\"74074\"><r n=\"t\" x=\"1\" /><r n=\"b\" x=\"2\" /></I></R>");
+
+        var instance = combined.Instances[74074].Single();
+        instance.Name.Should().Be("buff_x");
+        instance.InstanceType.Should().Be("buff");
+        instance.TryGetMember("t", out var t).Should().BeTrue();
+        t!.TryGetMember("a", out var a).Should().BeTrue();
+        a!.Text.Should().Be("5");
+        instance.TryGetMember("b", out var b).Should().BeTrue();
+        b!.Text.Should().Be("7");
+    }
+
+    [Fact]
+    public void Combined_ReferenceCycle_IsRefused()
+    {
+        var act = () => Combined("<g s=\"merged\"><U x=\"1\"><r n=\"a\" x=\"2\" /></U><U x=\"2\"><r n=\"b\" x=\"1\" /></U></g>");
+
+        act.Should().Throw<ResourceFormatException>().WithMessage("*cycle*");
+    }
+
+    [Fact]
+    public void Combined_ReferenceToANodeItDoesNotHold_IsAnErrorOnlyWhereItIsCompared()
+    {
+        var combined = Combined(
+            "<g s=\"merged\"><U x=\"1\"><r n=\"a\" x=\"99\" /></U></g>" +
+            "<R n=\"buff\"><I c=\"Buff\" i=\"buff\" m=\"m\" n=\"buff_x\" s=\"74074\"><T n=\"c\">1</T><r n=\"other\" x=\"1\" /></I></R>");
+        var tuning = combined.Instances[74074];
+
+        ShouldAgree(SimDataTuningCheck.Compare(tuning, OneColumn("Int32", "1"), "test", null, All));
+
+        var broken = SimData(Column("other", "Object"), "<U name=\"other\" schema=\"O\"><T name=\"a\">1</T></U>", """
+            <Schema name="O" schema_hash="0x00000004"><Columns><Column name="a" type="Int32" flags="0x00000000"/></Columns></Schema>
+            """);
+        var result = SimDataTuningCheck.Compare(tuning, broken, "test", null, All);
+        result.Outcome.Should().Be(SimDataPairOutcome.Error);
+        result.Error.Should().Contain("99");
+    }
+
+    [Fact]
+    public void Combined_InstancesOfOneId_AreKeptAndTheGroupChooses()
+    {
+        var combined = Combined(
+            "<R n=\"simlighting\"><I c=\"A\" i=\"simlighting\" m=\"m\" n=\"default\" s=\"7\"><T n=\"c\">1</T></I></R>" +
+            "<R n=\"buff\"><I c=\"B\" i=\"buff\" m=\"m\" n=\"default\" s=\"7\"><T n=\"c\">2</T></I></R>");
+
+        combined.Instances[7].Select(i => i.InstanceType).Should().Equal("simlighting", "buff");
+    }
+
+    [Fact]
+    public void Combined_OnlyTheRequestedInstancesAreRead()
+    {
+        var combined = Combined(
+            "<R n=\"buff\"><I i=\"buff\" n=\"a\" s=\"1\" /><I i=\"buff\" n=\"b\" s=\"2\" /></R>" +
+            "<R n=\"m\"><M n=\"mod\" s=\"3\"><C n=\"K\"><T n=\"c\">1</T></C></M><M n=\"empty\" s=\"4\" /></R>",
+            new HashSet<ulong> { 2 });
+
+        combined.Instances.Keys.Should().Equal(2UL);
+        combined.ModuleClasses.Keys.Should().Equal("mod.K");
+        combined.ModuleNames.Should().BeEquivalentTo(["mod", "empty"]);
+    }
+
+    [Fact]
+    public void Combined_SharedClass_IsAModuleClass()
+    {
+        var combined = Combined(
+            "<g s=\"merged\"><C x=\"1\"><L n=\"_elements\"><T ev=\"1\">LOW</T></L></C></g>" +
+            "<R n=\"m\"><M n=\"enums\" s=\"3\"><r n=\"Level\" x=\"1\" /></M></R>");
+
+        combined.ModuleClasses.Should().ContainKey("enums.Level");
+    }
+
+    // ---- inputs ----
+
+    private static SimDataCheckInput.DataReader Bytes(byte[] data) => _ => ValueTask.FromResult<ReadOnlyMemory<byte>>(data);
+
+    private static async Task<List<SimDataPairResult>> RunAsync(SimDataCheckInput input)
+    {
+        var results = new List<SimDataPairResult>();
+        await foreach (var result in input.CheckAsync(All, TestContext.Current.CancellationToken))
+            results.Add(result);
+        return results;
+    }
+
+    [Fact]
+    public async Task Input_PairsByInstanceAndGoesOnAfterAnError()
+    {
+        var input = new SimDataCheckInput();
+        var tuning = "<I c=\"Buff\" i=\"buff\" m=\"buffs.buff\" n=\"buff_x\" s=\"74074\"><T n=\"c\">2</T></I>"u8.ToArray();
+        input.Add(new ResourceKey(0x6017E896, BuffGroup, 74074), "tuning", tuning.Length, Bytes(tuning));
+        input.Add(new ResourceKey(0x545AC67A, BuffGroup, 74074), "simdata", -1, Bytes(OneColumn("Int32", "3")));
+        input.Add(new ResourceKey(0x6017E896, BuffGroup, 5), "broken tuning", -1, Bytes("<I n=\"y\" s=\"5\"><T n=\"c\">1</I>"u8.ToArray()));
+        input.Add(new ResourceKey(0x545AC67A, BuffGroup, 5), "simdata 2", -1, Bytes(OneColumn("Int32", "3")));
+        input.Add(new ResourceKey(0x545AC67A, BuffGroup, 6), "alone", -1, Bytes(OneColumn("Int32", "3")));
+        input.Add(new ResourceKey(0x545AC67A, BuffGroup, 8), "unreadable", -1, _ => throw new InvalidDataException("bad zlib"));
+        input.Add(new ResourceKey(0x545AC67A, BuffGroup, 9), "deleted", 0, Bytes([]));
+
+        var results = await RunAsync(input);
+
+        results.Select(r => r.SimDataSource).Should().Equal("simdata", "simdata 2", "alone", "unreadable", "deleted");
+        results[0].Outcome.Should().Be(SimDataPairOutcome.Compared);
+        results[0].TuningSource.Should().Be("tuning");
+        results[0].Findings.Should().ContainSingle(f => f.Status == SimDataCellStatus.Differ && f.Path == "c");
+        results[1].Outcome.Should().Be(SimDataPairOutcome.Error);
+        results[1].Error.Should().Contain("broken tuning");
+        results[2].Outcome.Should().Be(SimDataPairOutcome.NoTuning);
+        results[3].Outcome.Should().Be(SimDataPairOutcome.Error);
+        results[3].Error.Should().Contain("bad zlib");
+        results[4].Outcome.Should().Be(SimDataPairOutcome.Empty);
+    }
+
+    [Fact]
+    public async Task Input_GroupChoosesBetweenTuningsOfOneInstance()
+    {
+        var combined = Encoding.UTF8.GetBytes("<combined>" +
+            "<R n=\"simlighting\"><I c=\"A\" i=\"simlighting\" m=\"m\" n=\"default\" s=\"7\"><T n=\"c\">1</T></I></R>" +
+            "<R n=\"buff\"><I c=\"B\" i=\"buff\" m=\"m\" n=\"default\" s=\"7\"><T n=\"c\">2</T></I></R></combined>");
+        var input = new SimDataCheckInput();
+        input.Add(new ResourceKey(0x62E94D38, 0, 1), "combined", combined.Length, Bytes(combined));
+        input.Add(new ResourceKey(0x545AC67A, BuffGroup, 7), "buff simdata", -1, Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">2</T>", name: "default")));
+        input.Add(new ResourceKey(0x545AC67A, 0x00ABCDEF, 7), "other simdata", -1, Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">9</T>", name: "default")));
+
+        var results = await RunAsync(input);
+
+        results[0].Outcome.Should().Be(SimDataPairOutcome.Compared);
+        results[0].Counts.Differ.Should().Be(0);
+        results[1].Outcome.Should().Be(SimDataPairOutcome.NoTuning);
+        results[1].Warnings.Should().ContainSingle().Which.Should().Contain("2 tunings");
+    }
+
+    [Fact]
+    public async Task Input_ModuleSimData_FindsTheModuleFileByItsName()
+    {
+        var module = "<M n=\"ui.ui_tuning\" s=\"1\"><C n=\"UiTuning\"><T n=\"c\">4</T></C></M>"u8.ToArray();
+        var empty = "<M n=\"objects.hovertip\" s=\"2\" />"u8.ToArray();
+        var input = new SimDataCheckInput();
+        input.Add(new ResourceKey(0x03B33DDF, 0, 1), "module", module.Length, Bytes(module));
+        input.Add(new ResourceKey(0x03B33DDF, 0, 2), "empty module", empty.Length, Bytes(empty));
+        input.Add(new ResourceKey(0x545AC67A, SimDataTuningCheck.ModuleGroup, SimDataTuningCheck.Fnv64Lower("ui.ui_tuning.UiTuning")), "sd", -1,
+            Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">5</T>", name: "ui.ui_tuning.UiTuning")));
+        input.Add(new ResourceKey(0x545AC67A, SimDataTuningCheck.ModuleGroup, 2), "sd empty", -1,
+            Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">5</T>", name: "objects.hovertip.HovertipTuning")));
+
+        var results = await RunAsync(input);
+
+        results[0].Outcome.Should().Be(SimDataPairOutcome.Compared);
+        results[0].TuningSource.Should().Be("module");
+        results[0].Findings.Should().ContainSingle(f => f.Status == SimDataCellStatus.Differ && f.Path == "c");
+        results[1].Outcome.Should().Be(SimDataPairOutcome.Compared);
+        results[1].Counts.NotJudgedFor(SimDataNotJudgedReason.Default).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Input_SimDataWithTwoInstances_PairsEachByName()
+    {
+        var module = "<M n=\"cas.cas_tuning\" s=\"1\"><C n=\"A\"><T n=\"c\">1</T></C><C n=\"B\"><T n=\"c\">2</T></C></M>"u8.ToArray();
+        var simData = SimDataXml.FromXml(Encoding.UTF8.GetBytes("""
+            <SimData version="0x00000101" u="0x00000000">
+              <Instances>
+                <I name="cas.cas_tuning.A" schema="A" type="Object"><T name="c">1</T></I>
+                <I name="cas.cas_tuning.B" schema="B" type="Object"><T name="c">3</T></I>
+              </Instances>
+              <Schemas>
+                <Schema name="A" schema_hash="0x00000001"><Columns><Column name="c" type="Int32" flags="0x00000000"/></Columns></Schema>
+                <Schema name="B" schema_hash="0x00000002"><Columns><Column name="c" type="Int32" flags="0x00000000"/></Columns></Schema>
+              </Schemas>
+            </SimData>
+            """));
+        var input = new SimDataCheckInput();
+        input.Add(new ResourceKey(0x03B33DDF, 0, 1), "module", module.Length, Bytes(module));
+        input.Add(new ResourceKey(0x545AC67A, SimDataTuningCheck.ModuleGroup, 1), "sd", -1, Bytes(simData));
+
+        var results = await RunAsync(input);
+
+        var differ = results.Single().Findings.Single(f => f.Status == SimDataCellStatus.Differ);
+        differ.InstanceName.Should().Be("cas.cas_tuning.B");
+        differ.TuningName.Should().Be("cas.cas_tuning.B");
+        results.Single().Counts.Agree.Should().Be(1);
+    }
+}

@@ -1,0 +1,289 @@
+// No legacy equivalent: s4pe has no CLI and does not compare a tuning with its SimData (GitHub issue 295). The rule
+// has its own tests in TS4Tools.Wrappers.Tests (SimDataTuningCheckTests); these test the command around it.
+
+using AwesomeAssertions;
+using TS4Tools.Wrappers;
+using Xunit;
+
+namespace TS4Tools.Cli.Tests;
+
+public class SimDataCheckCliTests
+{
+    private const uint TuningType = 0x6017E896; // buff tuning
+    private const uint BuffGroup = 0x0017E8F6;  // FNV-24 of "buff"
+
+    private static byte[] Tuning(string name, ulong instance, string members) =>
+        Encoding.UTF8.GetBytes($"""<?xml version="1.0" encoding="utf-8"?><I c="Buff" i="buff" m="buffs.buff" n="{name}" s="{instance}">{members}</I>""");
+
+    private static byte[] SimData(string name, int moodWeight, string icon = "00B2D882-00000000-0000000000000ABC") =>
+        SimDataXml.FromXml(Encoding.UTF8.GetBytes($"""
+            <SimData version="0x00000101" u="0x00000000">
+              <Instances>
+                <I name="{name}" schema="Buff" type="Object">
+                  <T name="icon">{icon}</T>
+                  <T name="mood_weight">{moodWeight}</T>
+                  <L name="tags">
+                    <T type="Int64">5</T>
+                    <T type="Int64">6</T>
+                  </L>
+                </I>
+              </Instances>
+              <Schemas>
+                <Schema name="Buff" schema_hash="0xDCE584D3">
+                  <Columns>
+                    <Column name="icon" type="ResourceKey" flags="0x00000000"/>
+                    <Column name="mood_weight" type="Int32" flags="0x00000000"/>
+                    <Column name="tags" type="Vector" flags="0x00000000"/>
+                  </Columns>
+                </Schema>
+              </Schemas>
+            </SimData>
+            """));
+
+    private const string Members =
+        "<T n=\"icon\">2f7d0004:00000000:0000000000000abc</T><T n=\"mood_weight\">3</T><L n=\"tags\"><E>A</E><E>B</E></L>";
+
+    /// <summary>A package with two buffs: one whose SimData agrees, one with a SimData that holds an old mood weight.</summary>
+    private static Task<string> PackageAsync(Scratch scratch, bool planted = true) =>
+        TestPackages.CreateAsync(scratch.PathOf("mod.package"),
+        [
+            new(new ResourceKey(TuningType, 0, 1), Tuning("buff_a", 1, Members)),
+            new(new ResourceKey(SimDataTuningCheck.SimDataTypeId, BuffGroup, 1), SimData("buff_a", 3)),
+            new(new ResourceKey(TuningType, 0, 2), Tuning("buff_b", 2, Members)),
+            new(new ResourceKey(SimDataTuningCheck.SimDataTypeId, BuffGroup, 2), SimData("buff_b", planted ? 20 : 3)),
+        ]);
+
+    [Fact]
+    public async Task Package_WithAPlantedDifference_ListsItAndExits1()
+    {
+        using var scratch = new Scratch();
+        var package = await PackageAsync(scratch);
+
+        var run = await CliRunner.RunAsync("simdata", "check", package);
+
+        run.ExitCode.Should().Be(1);
+        run.Out.Should().Be($"differ {package}:545AC67A:0017E8F6:0000000000000002 buff_b mood_weight tuning=3 simdata=20{Environment.NewLine}");
+        run.Err.Should().Contain("Checked 2 SimData resource(s) against their tuning in 1 input(s): 8 cell(s) compared, 1 differ, 0 list(s) in another order only, 4 cell(s) not judged");
+        run.Err.Should().Contain("Not judged: enum 4");
+        run.Err.Should().Contain("SimData without tuning in the input: 0, empty SimData skipped: 0, errors: 0, warnings: 0");
+    }
+
+    [Fact]
+    public async Task Package_ThatAgrees_Exits0()
+    {
+        using var scratch = new Scratch();
+        var package = await PackageAsync(scratch, planted: false);
+
+        var run = await CliRunner.RunAsync("simdata", "check", package);
+
+        run.ExitCode.Should().Be(0, run.Err);
+        run.Out.Should().BeEmpty();
+        run.Err.Should().Contain("0 differ");
+    }
+
+    [Fact]
+    public async Task All_ListsTheCellsThatWereNotJudged()
+    {
+        using var scratch = new Scratch();
+        var package = await PackageAsync(scratch, planted: false);
+
+        var run = await CliRunner.RunAsync("simdata", "check", package, "--all");
+
+        run.ExitCode.Should().Be(0);
+        run.Err.Should().Contain($"note: {package}:545AC67A:0017E8F6:0000000000000001 buff_a tags[0]: not judged (enum) [Int64] tuning=A simdata=5");
+    }
+
+    [Fact]
+    public async Task Json_HasFindingsAndASummary()
+    {
+        using var scratch = new Scratch();
+        var package = await PackageAsync(scratch);
+
+        var run = await CliRunner.RunAsync("simdata", "check", package, "--json");
+
+        run.ExitCode.Should().Be(1);
+        run.Err.Should().BeEmpty();
+        using var doc = JsonDocument.Parse(run.Out);
+        var finding = doc.RootElement.GetProperty("findings").EnumerateArray().Single();
+        finding.GetProperty("status").GetString().Should().Be("differ");
+        finding.GetProperty("source").GetString().Should().Be($"{package}:545AC67A:0017E8F6:0000000000000002");
+        finding.GetProperty("key").GetString().Should().Be("545AC67A:0017E8F6:0000000000000002");
+        finding.GetProperty("tuningSource").GetString().Should().Be($"{package}:6017E896:00000000:0000000000000002");
+        finding.GetProperty("instance").GetString().Should().Be("buff_b");
+        finding.GetProperty("tuning").GetString().Should().Be("buff_b");
+        finding.GetProperty("path").GetString().Should().Be("mood_weight");
+        finding.GetProperty("type").GetString().Should().Be("Int32");
+        finding.GetProperty("tuningValue").GetString().Should().Be("3");
+        finding.GetProperty("simDataValue").GetString().Should().Be("20");
+        var summary = doc.RootElement.GetProperty("summary");
+        summary.GetProperty("inputs").GetInt32().Should().Be(1);
+        summary.GetProperty("simData").GetInt32().Should().Be(2);
+        summary.GetProperty("pairs").GetInt32().Should().Be(2);
+        summary.GetProperty("compared").GetInt32().Should().Be(8);
+        summary.GetProperty("agree").GetInt32().Should().Be(7);
+        summary.GetProperty("differ").GetInt32().Should().Be(1);
+        summary.GetProperty("orderOnly").GetInt32().Should().Be(0);
+        summary.GetProperty("notJudged").GetInt32().Should().Be(4);
+        summary.GetProperty("notJudgedByReason").GetProperty("enum").GetInt32().Should().Be(4);
+        summary.GetProperty("notJudgedByReason").GetProperty("default").GetInt32().Should().Be(0);
+        summary.GetProperty("errors").GetInt32().Should().Be(0);
+        summary.GetProperty("all").GetBoolean().Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task UnpackFolder_InTheS4sForm_PairsTheXmlFiles()
+    {
+        using var scratch = new Scratch();
+        var package = await PackageAsync(scratch);
+        string folder = scratch.PathOf("work");
+        (await CliRunner.RunAsync("unpack", package, folder, "--use-s4s-filenames")).ExitCode.Should().Be(0);
+        Directory.EnumerateFiles(Path.Combine(folder, "resources"), "*.SimData.xml").Should().HaveCount(2);
+
+        var run = await CliRunner.RunAsync("simdata", "check", folder);
+
+        run.ExitCode.Should().Be(1);
+        run.Out.Should().Contain("buff_b mood_weight tuning=3 simdata=20");
+        run.Err.Should().Contain("Checked 2 SimData resource(s)");
+    }
+
+    [Fact]
+    public async Task UnpackFolder_InTheUnderscoreForm_PairsTheBinaryFiles()
+    {
+        using var scratch = new Scratch();
+        var package = await PackageAsync(scratch);
+        string folder = scratch.PathOf("work");
+        (await CliRunner.RunAsync("unpack", package, folder)).ExitCode.Should().Be(0);
+
+        var run = await CliRunner.RunAsync("simdata", "check", folder);
+
+        run.ExitCode.Should().Be(1);
+        run.Out.Should().Contain("buff_b mood_weight tuning=3 simdata=20");
+    }
+
+    [Fact]
+    public async Task LooseFiles_FormOneInput()
+    {
+        using var scratch = new Scratch();
+        string tuning = scratch.PathOf("6017E896_00000000_0000000000000002.xml");
+        string simData = scratch.PathOf("545AC67A_0017E8F6_0000000000000002.SimData.data");
+        await File.WriteAllBytesAsync(tuning, Tuning("buff_b", 2, Members), TestContext.Current.CancellationToken);
+        await File.WriteAllBytesAsync(simData, SimData("buff_b", 20), TestContext.Current.CancellationToken);
+
+        var run = await CliRunner.RunAsync("simdata", "check", tuning, simData);
+
+        run.ExitCode.Should().Be(1);
+        run.Out.Should().Be($"differ {simData} buff_b mood_weight tuning=3 simdata=20{Environment.NewLine}");
+        run.Err.Should().Contain("in 1 input(s)");
+    }
+
+    [Fact]
+    public async Task SimDataWithoutTuning_IsANoteAndNoFailure()
+    {
+        using var scratch = new Scratch();
+        var package = await TestPackages.CreateAsync(scratch.PathOf("p.package"),
+            [new(new ResourceKey(SimDataTuningCheck.SimDataTypeId, BuffGroup, 9), SimData("buff_x", 1))]);
+
+        var run = await CliRunner.RunAsync("simdata", "check", package, "--all");
+
+        run.ExitCode.Should().Be(0);
+        run.Err.Should().Contain($"note: {package}:545AC67A:0017E8F6:0000000000000009: no tuning in the input");
+        run.Err.Should().Contain("SimData without tuning in the input: 1");
+    }
+
+    [Fact]
+    public async Task MalformedTuningAndDamagedSimData_GiveAnErrorLineEachAndTheCheckGoesOn()
+    {
+        using var scratch = new Scratch();
+        var package = await TestPackages.CreateAsync(scratch.PathOf("p.package"),
+        [
+            new(new ResourceKey(TuningType, 0, 1), "<I c=\"Buff\" i=\"buff\" n=\"buff_a\" s=\"1\"><T n=\"x\">1</I>"u8.ToArray()),
+            new(new ResourceKey(SimDataTuningCheck.SimDataTypeId, BuffGroup, 1), SimData("buff_a", 3)),
+            new(new ResourceKey(SimDataTuningCheck.SimDataTypeId, BuffGroup, 3), "DATA\x01\x01"u8.ToArray()),
+            new(new ResourceKey(TuningType, 0, 2), Tuning("buff_b", 2, Members)),
+            new(new ResourceKey(SimDataTuningCheck.SimDataTypeId, BuffGroup, 2), SimData("buff_b", 20)),
+        ]);
+
+        var run = await CliRunner.RunAsync("simdata", "check", package);
+
+        run.ExitCode.Should().Be(1);
+        run.Err.Should().Contain($"error: {package}:545AC67A:0017E8F6:0000000000000001: the tuning {package}:6017E896:00000000:0000000000000001 cannot be read");
+        run.Err.Should().Contain($"error: {package}:545AC67A:0017E8F6:0000000000000003: the SimData cannot be read");
+        run.Out.Should().Contain("buff_b mood_weight tuning=3 simdata=20");
+        run.Err.Should().Contain("errors: 2");
+    }
+
+    [Fact]
+    public async Task GroupThatIsNotTheInstanceType_IsAWarning()
+    {
+        using var scratch = new Scratch();
+        var package = await TestPackages.CreateAsync(scratch.PathOf("p.package"),
+        [
+            new(new ResourceKey(TuningType, 0, 1), Tuning("buff_a", 1, Members)),
+            new(new ResourceKey(SimDataTuningCheck.SimDataTypeId, 0, 1), SimData("buff_a", 3)),
+        ]);
+
+        var run = await CliRunner.RunAsync("simdata", "check", package);
+
+        run.ExitCode.Should().Be(0);
+        run.Err.Should().Contain("warning: ").And.Contain("is not the FNV-24 hash of the instance type 'buff' (0x0017E8F6)");
+    }
+
+    [Theory]
+    [InlineData("simdata")]
+    [InlineData("simdata", "check")]
+    [InlineData("simdata", "update", "x.package")]
+    [InlineData("simdata", "check", "x.package", "--game")]
+    public async Task Usage_Exits2(params string[] args)
+    {
+        var run = await CliRunner.RunAsync(args);
+
+        run.ExitCode.Should().Be(2);
+        run.Err.Should().StartWith("error: ");
+    }
+
+    [Fact]
+    public async Task MissingPath_Exits1()
+    {
+        using var scratch = new Scratch();
+
+        var run = await CliRunner.RunAsync("simdata", "check", scratch.PathOf("none.package"));
+
+        run.ExitCode.Should().Be(1);
+        run.Err.Should().Contain("path not found");
+    }
+
+    [Fact]
+    public async Task LooseFileWhoseNameIsNoKey_Exits1()
+    {
+        using var scratch = new Scratch();
+        string file = scratch.PathOf("notes.txt");
+        await File.WriteAllTextAsync(file, "x", TestContext.Current.CancellationToken);
+
+        var run = await CliRunner.RunAsync("simdata", "check", file);
+
+        run.ExitCode.Should().Be(1);
+        run.Err.Should().Contain("the file name holds no resource key");
+    }
+
+    [Fact]
+    public async Task Help_ListsTheCommandAndItsLimits()
+    {
+        var general = await CliRunner.RunAsync("--help");
+        var help = await CliRunner.RunAsync("simdata", "--help");
+
+        general.Out.Should().Contain("  simdata ");
+        help.ExitCode.Should().Be(0);
+        help.Out.Should().StartWith("Usage: ts4tools simdata check <path>... [--json] [--all]");
+        help.Out.Should().Contain("enum").And.Contain("nothing of it was checked").And.Contain("Exit codes: 0 no difference");
+    }
+
+    [Theory]
+    [InlineData("3", "3")]
+    [InlineData("", "\"\"")]
+    [InlineData("a b", "\"a b\"")]
+    [InlineData("say \"hi\"", "\"say \\\"hi\\\"\"")]
+    [InlineData("x=y", "\"x=y\"")]
+    [InlineData("line\nbreak", "line\\nbreak")]
+    public void Quote_KeepsAValueOnOneWord(string value, string expected) =>
+        Commands.SimDataCommand.Quote(value).Should().Be(expected);
+}
