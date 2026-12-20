@@ -67,7 +67,8 @@ internal sealed class BrowserSelectionSync : IDisposable
 
     /// <summary>
     /// Finds the members of <see cref="InternalMembers"/> on <paramref name="gridType"/>, or null when one is missing,
-    /// has another shape, or has an overload: a member that changed may not do what this class expects.
+    /// has another shape, is generic, or shares its name with another member (an overload, or a property that a
+    /// derived type hides with new): a member that changed may not do what this class expects.
     /// </summary>
     /// <remarks>Never throws: a failed lookup gives the slow way, and the window still opens.</remarks>
     internal static InternalMembers? FindInternalMembers(Type gridType)
@@ -75,14 +76,16 @@ internal sealed class BrowserSelectionSync : IDisposable
         try
         {
             const BindingFlags Flags = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
-            var slot = gridType.GetProperties(Flags).SingleOrDefault(p => p.Name == "CurrentSlot");
-            if (slot is not { CanRead: true } || slot.PropertyType != typeof(int) || slot.GetIndexParameters().Length != 0)
+            // Each member must be the only one of its name: a derived type can hide it (new), or add an overload.
+            var slots = gridType.GetProperties(Flags).Where(p => p.Name == "CurrentSlot").ToList();
+            if (slots is not [{ CanRead: true } slot] || slot.PropertyType != typeof(int)
+                || slot.GetIndexParameters().Length != 0)
             {
                 return null;
             }
 
             var methods = gridType.GetMethods(Flags).Where(m => m.Name == "UpdateSelectionAndCurrency").ToList();
-            if (methods is not [{ } method]) return null;
+            if (methods is not [{ ContainsGenericParameters: false } method]) return null;
             if (method.GetParameters() is not
                 [{ ParameterType: var column }, { ParameterType: var row }, { ParameterType: { IsEnum: true } action }, { ParameterType: var scroll }]
                 || column != typeof(int) || row != typeof(int) || scroll != typeof(bool)
@@ -93,10 +96,12 @@ internal sealed class BrowserSelectionSync : IDisposable
 
             return new InternalMembers(slot, method, none);
         }
-        catch (Exception ex) when (ex is AmbiguousMatchException or TypeLoadException or NotSupportedException)
+#pragma warning disable CA1031 // Any failure of the lookup (a type that cannot load, a missing assembly) means the slow way.
+        catch (Exception)
         {
             return null;
         }
+#pragma warning restore CA1031
     }
 
     /// <summary>
@@ -138,7 +143,9 @@ internal sealed class BrowserSelectionSync : IDisposable
         // ProcessSelectionAndCurrency has no case for None. When a later grid lacks these members, or has them with
         // another shape, Members is null and nothing is moved: the grid then selects its current row alone at the
         // reset, RestoreSelection selects each row again (slow, the same selected rows), and the selected and loaded
-        // row can differ. The tests BrowserSelectionSyncTests.InternalMembers_AreFoundOnThePinnedDataGrid and
+        // row can differ. The slow way takes minutes for 20,000 selected rows (see RestoreSelection). The internal call
+        // can also commit an edit of a row that is being edited; that is not reachable, the browser grid is read-only.
+        // The tests BrowserSelectionSyncTests.InternalMembers_AreFoundOnThePinnedDataGrid and
         // BrowserListRebuildTests.Rebuild_InTheWindow_ASortWithTheCurrentRowUnselected_KeepsTheSelection_AndTheLoadedRowFollows
         // fail then.
         _updating = true;

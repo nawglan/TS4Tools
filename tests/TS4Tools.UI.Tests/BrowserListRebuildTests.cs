@@ -597,11 +597,45 @@ public sealed class BrowserListRebuildTests
         BrowserSelectionSync.InternalMembersOffForTesting = off;
         try
         {
+            // On the thread of the session, where the grid runs: the switch must take effect there.
+            if (off) BrowserSelectionSync.MembersInUse.Should().BeNull("the test runs the slow way");
+            else BrowserSelectionSync.MembersInUse.Should().NotBeNull("the test runs the fast way");
             await test();
         }
         finally
         {
             BrowserSelectionSync.InternalMembersOffForTesting = false;
+        }
+    }
+
+    /// <summary>Runs <paramref name="change"/> and counts the selection events of the grid.</summary>
+    private static int CountingGridEvents(DataGrid grid, Action change)
+    {
+        var events = 0;
+        EventHandler<SelectionChangedEventArgs> onGrid = (_, _) => events++;
+        grid.SelectionChanged += onGrid;
+        try
+        {
+            change();
+        }
+        finally
+        {
+            grid.SelectionChanged -= onGrid;
+        }
+        return events;
+    }
+
+    /// <summary>The grid events of a rebuild: none or one on the fast way, more on the slow way.</summary>
+    private static void ShouldHaveTakenTheWay(int gridEvents, bool slowWay)
+    {
+        if (slowWay)
+        {
+            gridEvents.Should().BeGreaterThan(1,
+                "on the slow way the grid drops its selection at the reset and the rows are selected again");
+        }
+        else
+        {
+            gridEvents.Should().BeLessThanOrEqualTo(1, "on the fast way the grid keeps its selection at the reset");
         }
     }
 
@@ -621,47 +655,66 @@ public sealed class BrowserListRebuildTests
             await vm.PendingSelectionTask;
             vm.SelectedResources.Should().Equal(rows[10]);
 
-            SortByInstance(vm, BrowserSortOrder.Descending);
+            var gridEvents = CountingGridEvents(grid, () => SortByInstance(vm, BrowserSortOrder.Descending));
 
+            ShouldHaveTakenTheWay(gridEvents, slowWay);
             vm.SelectedResources.Should().Equal(rows[10]);
             ShouldAgree(grid, vm);
             vm.SelectedResource.Should().BeSameAs(rows[10]);
             await ShouldShowOneSelectedRowAsync(grid, vm);
         }));
 
+    /// <summary>What a simulated grid does at the reset of the list, on top of what the real grid does.</summary>
+    public enum ResetSimulation
+    {
+        /// <summary>Nothing.</summary>
+        None,
+
+        /// <summary>It selects the first row alone, as the real grid does on the slow way.</summary>
+        FirstRowAlone,
+
+        /// <summary>It adds the first row to its selection.</summary>
+        FirstRowAdded,
+    }
+
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    public Task Rebuild_InTheWindow_TheCurrentRowOfTwoSelectedLeaves_TheOtherStaysSelected(bool slowWay, bool gridSelectsTheFirstRowAlone) =>
+    [InlineData(false, ResetSimulation.None)]
+    [InlineData(true, ResetSimulation.None)]
+    [InlineData(false, ResetSimulation.FirstRowAlone)]
+    [InlineData(false, ResetSimulation.FirstRowAdded)]
+    public Task Rebuild_InTheWindow_TheCurrentRowOfTwoSelectedLeaves_TheOtherStaysSelected(bool slowWay, ResetSimulation simulation) =>
         InWindowAsync(20, (vm, _, window, grid) => WithInternalMembersAsync(slowWay, async () =>
         {
             // The current row leaves: on the slow way the grid makes the first row current and selects it alone. A
-            // test by count kept that row (selection [0]). gridSelectsTheFirstRowAlone does the same with the members on.
+            // test by count kept that row (selection [0]). FirstRowAlone does the same with the members on.
+            // FirstRowAdded keeps the wanted row and adds another listed one: a test that only asked whether the
+            // wanted rows are held kept both.
             var rows = vm.FilteredResources.ToList();
             Click(window, grid, rows[4]);
             Click(window, grid, rows[7], RawInputModifiers.Control);
             await vm.PendingSelectionTask;
             vm.SelectedResources.Should().BeEquivalentTo([rows[4], rows[7]]);
 
-            NotifyCollectionChangedEventHandler firstRowAlone = (_, e) =>
+            NotifyCollectionChangedEventHandler simulate = (_, e) =>
             {
                 if (e.Action != NotifyCollectionChangedAction.Reset) return;
-                grid.SelectedItems.Clear();
+                if (simulation == ResetSimulation.FirstRowAlone) grid.SelectedItems.Clear();
                 grid.SelectedItems.Add(vm.FilteredResources[0]);
             };
-            if (gridSelectsTheFirstRowAlone) vm.FilteredResources.CollectionChanged += firstRowAlone;
+            if (simulation != ResetSimulation.None) vm.FilteredResources.CollectionChanged += simulate;
+            int gridEvents;
             try
             {
                 vm.Resources.Remove(rows[7]);
-                vm.RebuildBrowserList();
+                gridEvents = CountingGridEvents(grid, vm.RebuildBrowserList);
                 Dispatcher.UIThread.RunJobs();
             }
             finally
             {
-                vm.FilteredResources.CollectionChanged -= firstRowAlone;
+                vm.FilteredResources.CollectionChanged -= simulate;
             }
 
+            if (simulation == ResetSimulation.None) ShouldHaveTakenTheWay(gridEvents, slowWay);
             vm.SelectedResources.Should().Equal(rows[4]);
             ShouldAgree(grid, vm);
             vm.SelectedResource.Should().BeSameAs(rows[4]);

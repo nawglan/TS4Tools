@@ -41,6 +41,36 @@ public sealed class BrowserSelectionSyncTests
         BrowserSelectionSync.FindInternalMembers(typeof(OtherParameters)).Should().BeNull();
     }
 
+    [Fact]
+    public void FindInternalMembers_OfAGridThatHidesCurrentSlot_GivesNullAndDoesNotThrow()
+    {
+        // GetProperties gives the hidden property and the new one: SingleOrDefault threw InvalidOperationException.
+        BrowserSelectionSync.FindInternalMembers(typeof(HidesCurrentSlot)).Should().BeNull();
+    }
+
+    [Fact]
+    public void FindInternalMembers_OfAGridWithAGenericMethodOfTheShape_GivesNull()
+    {
+        // Invoke of a generic method definition throws at each reset.
+        BrowserSelectionSync.FindInternalMembers(typeof(GenericMethod)).Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(typeof(TypeLoadException))]
+    [InlineData(typeof(FileNotFoundException))]
+    public void FindInternalMembers_OfATypeWhoseLookupThrows_GivesNull(Type exception)
+    {
+        // A type with a missing dependency: its members cannot load. The lookup must never throw.
+        BrowserSelectionSync.FindInternalMembers(new ThrowingLookup(exception)).Should().BeNull();
+    }
+
+    /// <summary>A type whose list of methods throws <paramref name="exception"/>.</summary>
+    private sealed class ThrowingLookup(Type exception) : TypeDelegator(typeof(SameShape))
+    {
+        public override MethodInfo[] GetMethods(BindingFlags bindingAttr) =>
+            throw (Exception)Activator.CreateInstance(exception, "test")!;
+    }
+
 #pragma warning disable CA1822, IDE0051, IDE0060 // The members are found by reflection only.
     private sealed class SameShape
     {
@@ -69,6 +99,24 @@ public sealed class BrowserSelectionSyncTests
         internal int CurrentSlot => 0;
 
         internal bool UpdateSelectionAndCurrency(int columnIndex, int slot, SameShape.DataGridSelectionAction action, bool scrollIntoView, bool commit) => true;
+    }
+    private class SameShapeBase
+    {
+        internal int CurrentSlot => 0;
+
+        internal bool UpdateSelectionAndCurrency(int columnIndex, int slot, SameShape.DataGridSelectionAction action, bool scrollIntoView) => true;
+    }
+
+    private sealed class HidesCurrentSlot : SameShapeBase
+    {
+        internal new long CurrentSlot => 0;
+    }
+
+    private sealed class GenericMethod
+    {
+        internal int CurrentSlot => 0;
+
+        internal bool UpdateSelectionAndCurrency<T>(int columnIndex, int slot, SameShape.DataGridSelectionAction action, bool scrollIntoView) => true;
     }
 #pragma warning restore CA1822, IDE0051, IDE0060
 }
