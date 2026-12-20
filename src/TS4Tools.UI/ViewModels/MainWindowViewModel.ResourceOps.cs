@@ -110,8 +110,25 @@ public partial class MainWindowViewModel
         }
     }
 
+    /// <summary>
+    /// While above zero, <see cref="OnSelectionStateChanged"/> only records that the state changed, and the code
+    /// that raised the count announces it once when it is back at zero (the rebuild of the list,
+    /// <see cref="RebuildBrowserList"/>). Each announcement makes the bindings read the selection state, which is a
+    /// pass over the selection (issue #173).
+    /// </summary>
+    private int _selectionStateDeferrals;
+
+    /// <summary>Whether the selection state changed while it was deferred (<see cref="_selectionStateDeferrals"/>).</summary>
+    private bool _selectionStatePending;
+
     private void OnSelectionStateChanged()
     {
+        if (_selectionStateDeferrals > 0)
+        {
+            _selectionStatePending = true;
+            return;
+        }
+
         OnPropertyChanged(nameof(SelectionCompressedState));
         OnPropertyChanged(nameof(SelectionDeletedState));
         OnPropertyChanged(nameof(IsSelectionCompressed));

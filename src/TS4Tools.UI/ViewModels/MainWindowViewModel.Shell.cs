@@ -435,20 +435,25 @@ public partial class MainWindowViewModel
         }
 
         var result = items.ToList();
-        var selected = SelectedResources.Where(result.Contains).ToList();
+        var listed = new HashSet<ResourceItemViewModel>(result, ReferenceEqualityComparer.Instance);
+        var selected = SelectedResources.Where(listed.Contains).ToList();
         var primary = SelectedResource;
-        var primaryRemains = primary != null && result.Contains(primary);
+        var primaryRemains = primary != null && listed.Contains(primary);
 
         // Rebuilding empties the list control, which would clear the selection; keep it away from
         // the selection handling and put it back afterwards (legacy re-selects the selected resource).
         var wasSuppressed = _suppressSelectionHandling;
         _suppressSelectionHandling = true;
+        _selectionStateDeferrals++;
         try
         {
-            FilteredResources.Clear();
-            foreach (var item in result)
+            if (!TryAddRowsInPlace(FilteredResources, result))
             {
-                FilteredResources.Add(item);
+                FilteredResources.Clear();
+                foreach (var item in result)
+                {
+                    FilteredResources.Add(item);
+                }
             }
 
             if (primary != null && !primaryRemains)
@@ -460,15 +465,17 @@ public partial class MainWindowViewModel
                 SelectedResource = primary;
             }
 
-            SelectedResources.Clear();
-            foreach (var item in selected)
-            {
-                SelectedResources.Add(item);
-            }
+            RestoreSelection(selected, listed);
         }
         finally
         {
             _suppressSelectionHandling = wasSuppressed;
+            _selectionStateDeferrals--;
+            if (_selectionStateDeferrals == 0 && _selectionStatePending)
+            {
+                _selectionStatePending = false;
+                OnSelectionStateChanged();
+            }
         }
 
         if (primary != null && !primaryRemains && !wasSuppressed)
@@ -477,6 +484,70 @@ public partial class MainWindowViewModel
         }
 
         OnPropertyChanged(nameof(VisibleCount));
+    }
+
+    /// <summary>
+    /// Brings <paramref name="current"/> to <paramref name="target"/> with inserts only, when every row of
+    /// <paramref name="current"/> is in <paramref name="target"/> in the same order (rows were added and none was
+    /// removed or moved: an import, a paste, a list that did not change).
+    /// </summary>
+    /// <returns>False if that is not the case; nothing was changed then, and the caller fills the list again.</returns>
+    /// <remarks>
+    /// Issue #173: before, each rebuild cleared the list and added every row again. The clear empties the selection
+    /// of the list control, and the rebuild then selected each row again, one at a time. With 20,000 rows selected
+    /// (Select All, Copy, Paste) the end of a paste froze the window for minutes: the selection of the control
+    /// announces each change with a pass over its whole selection, and each of the 20,000 removes and adds was one
+    /// change, with a pass over the selection of the view model for each one as well. Rows that are only inserted
+    /// keep the selection of the control, so nothing is selected again. No legacy counterpart: legacy UpdateList
+    /// (BrowserWidget.cs lines 622-695) fills its ListView again, whose selection it keeps by index.
+    /// </remarks>
+    private static bool TryAddRowsInPlace(ObservableCollection<ResourceItemViewModel> current,
+        List<ResourceItemViewModel> target)
+    {
+        if (current.Count > target.Count) return false;
+
+        // Each row of the list must come in the target, in the order of the list.
+        var next = 0;
+        foreach (var row in current)
+        {
+            while (next < target.Count && !ReferenceEquals(target[next], row)) next++;
+            if (next == target.Count) return false;
+            next++;
+        }
+
+        for (var i = 0; i < target.Count; i++)
+        {
+            if (i < current.Count && ReferenceEquals(current[i], target[i])) continue;
+            current.Insert(i, target[i]);
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// Makes <see cref="SelectedResources"/> equal to <paramref name="selected"/> (the selected rows that are still
+    /// listed, in their order), with no change when it is equal already, so that the list control keeps its
+    /// selection. Rows that are no longer listed are removed one by one. Only when rows of
+    /// <paramref name="selected"/> are missing (the control dropped its selection when the list was filled again)
+    /// is the selection cleared and filled again, as before issue #173.
+    /// </summary>
+    private void RestoreSelection(List<ResourceItemViewModel> selected, HashSet<ResourceItemViewModel> listed)
+    {
+        if (SelectedResources.SequenceEqual(selected)) return;
+
+        if (SelectedResources.Count(listed.Contains) == selected.Count)
+        {
+            for (var i = SelectedResources.Count - 1; i >= 0; i--)
+            {
+                if (!listed.Contains(SelectedResources[i])) SelectedResources.RemoveAt(i);
+            }
+            return;
+        }
+
+        SelectedResources.Clear();
+        foreach (var item in selected)
+        {
+            SelectedResources.Add(item);
+        }
     }
 
     /// <summary>Copies the index entry fields shown in the columns into the list items.</summary>
