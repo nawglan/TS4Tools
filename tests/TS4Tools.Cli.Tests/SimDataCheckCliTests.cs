@@ -326,6 +326,27 @@ public class SimDataCheckCliTests
         run.Out.Split('\n', StringSplitOptions.RemoveEmptyEntries).Should().ContainSingle();
         run.Err.Should().Contain($"warning: simdata: path {other} is the same file as path {package} and is checked one time");
         run.Err.Should().Contain("Checked 2 SimData resource(s) against their tuning in 1 input(s)");
+        run.Err.Should().Contain("warnings: 1");
+    }
+
+    [Fact]
+    public async Task Json_CancelledBeforeTheInputsAreOpened_StillWritesValidJson()
+    {
+        using var scratch = new Scratch();
+        var package = await PackageAsync(scratch, planted: false);
+        using var cancel = new CancellationTokenSource();
+        cancel.Cancel();
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+
+        int code = await CliApp.RunAsync(["simdata", "check", package, "--json"], stdout, stderr, TS4Tools.Privacy.PathRedactor.None,
+            AsmTuningCache.None, null, null, cancel.Token);
+
+        code.Should().Be(1);
+        stderr.ToString().Should().Contain("error: cancelled");
+        using var doc = JsonDocument.Parse(stdout.ToString());
+        doc.RootElement.GetProperty("findings").GetArrayLength().Should().Be(0);
+        doc.RootElement.GetProperty("summary").GetProperty("complete").GetBoolean().Should().BeFalse();
     }
 
     [Fact]
@@ -372,7 +393,7 @@ public class SimDataCheckCliTests
         help.ExitCode.Should().Be(0);
         help.Out.Should().StartWith("Usage: ts4tools simdata check <path>... [--json] [--all]");
         help.Out.Should().Contain("enum").And.Contain("nothing of it was checked").And.Contain("Exit codes: 0 no difference")
-            .And.Contain("Each part is in double quotes");
+            .And.Contain("is in double quotes, with each");
     }
 
     [Theory]
@@ -382,6 +403,8 @@ public class SimDataCheckCliTests
     [InlineData("say \"hi\"", "\"say \\\"hi\\\"\"")]
     [InlineData("x=y", "\"x=y\"")]
     [InlineData("line\nbreak", "line\\nbreak")]
+    [InlineData("line\\nbreak", "line\\\\nbreak")]
+    [InlineData("a b\\c", "\"a b\\\\c\"")]
     public void Quote_KeepsAValueOnOneWord(string value, string expected) =>
         Commands.SimDataCommand.Quote(value).Should().Be(expected);
 }

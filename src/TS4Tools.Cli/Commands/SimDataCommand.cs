@@ -28,7 +28,10 @@ internal static class SimDataCommand
 
         Output: one line on standard output for each difference:
           differ <source> <tuning name> <column path> tuning=<value> simdata=<value>
-        Each part is in double quotes when it holds a space, a '"' or a '='.
+        In each part a backslash is written as \\ and a control character as an escape (\n, \t,
+        \uXXXX). A part with a space, a '"' or a '=' is in double quotes, with each '"' written as \".
+        A list whose new order only cells that are not judged allow is not judged (type Vector
+        order). A list where no order of the items agrees is a difference of type Vector items.
         A path has column names joined by '.', [n] for item n of a list in the tuning, /option for
         the value of a variant, and (name) for the name of the instance.
         Standard error gets an error line for each path or resource that cannot be read (the check
@@ -67,11 +70,33 @@ internal static class SimDataCommand
         if (args.Positionals[0] != "check")
             throw new UsageException($"unknown action '{args.Positionals[0]}' for 'simdata' (check)");
         bool all = args.Has("--all");
+        bool asJson = args.Has("--json");
         var packages = new List<DbpfPackage>();
         try
         {
-            var inputs = await BuildInputsAsync(args.Positionals.Skip(1).ToList(), packages, context).ConfigureAwait(false);
-            return await CheckAsync(inputs, args.Has("--json"), all, context).ConfigureAwait(false);
+            List<InputSpec> inputs;
+            int duplicates;
+            try
+            {
+                (inputs, duplicates) = await BuildInputsAsync(args.Positionals.Skip(1).ToList(), packages, context).ConfigureAwait(false);
+            }
+            catch (Exception) when (asJson)
+            {
+                // A cancel (or a failure) while the inputs are opened, which can take seconds: standard output still
+                // gets a valid JSON document, with no findings and "complete": false.
+                using (var json = new JsonOutput(context.Out))
+                {
+                    json.Writer.WriteStartObject();
+                    json.Writer.WriteStartArray("findings");
+                    json.Writer.WriteEndArray();
+                    WriteJsonSummary(json.Writer, new Totals(), 0, all, complete: false);
+                    json.Writer.WriteEndObject();
+                }
+
+                throw;
+            }
+
+            return await CheckAsync(inputs, duplicates, asJson, all, context).ConfigureAwait(false);
         }
         finally
         {
@@ -91,9 +116,10 @@ internal static class SimDataCommand
     /// the same folder or file as an earlier one is checked one time, with a warning, as <c>scan</c> does. The packages
     /// that it opens go to <paramref name="packages"/>, which the caller closes.
     /// </summary>
-    private static async Task<List<InputSpec>> BuildInputsAsync(IReadOnlyList<string> paths, List<DbpfPackage> packages,
-        CliContext context)
+    private static async Task<(List<InputSpec> Inputs, int Duplicates)> BuildInputsAsync(IReadOnlyList<string> paths,
+        List<DbpfPackage> packages, CliContext context)
     {
+        int duplicates = 0;
         var inputs = new List<InputSpec>();
         SimDataCheckInput? files = null;
         var canonicalizer = new PathCanonicalizer();
@@ -112,6 +138,7 @@ internal static class SimDataCommand
             if (seen.TryGetValue(identity, out var first))
             {
                 context.Warn($"simdata: path {Printable(path)} is the same {(isFolder ? "folder" : "file")} as path {Printable(first)} and is checked one time");
+                duplicates++;
                 continue;
             }
 
@@ -147,7 +174,7 @@ internal static class SimDataCommand
 
         if (files is not null)
             inputs.Add(new InputSpec("(files)", files, null));
-        return inputs;
+        return (inputs, duplicates);
     }
 
     /// <summary>The identity of a path, as <c>scan</c> decides it (<see cref="Scan.ScanPaths.Identity"/>), or its full path when the file system does not tell.</summary>
@@ -165,7 +192,7 @@ internal static class SimDataCommand
     }
 
     /// <summary>Text from a file or a path, with its control characters escaped, so that it cannot start a new line.</summary>
-    private static string Printable(string text) => MessageText.Printable(text, escapeBackslash: false);
+    private static string Printable(string text) => MessageText.Printable(text);
 
     private static SimDataCheckInput PackageInput(string path, DbpfPackage package, CliContext context)
     {
@@ -249,10 +276,10 @@ internal static class SimDataCommand
         public int Warnings { get; set; }
     }
 
-    private static async Task<int> CheckAsync(List<InputSpec> inputs, bool asJson, bool all, CliContext context)
+    private static async Task<int> CheckAsync(List<InputSpec> inputs, int duplicates, bool asJson, bool all, CliContext context)
     {
         var options = new SimDataCheckOptions { KeepAll = all };
-        var totals = new Totals();
+        var totals = new Totals { Warnings = duplicates };
         JsonOutput? json = asJson ? new JsonOutput(context.Out) : null;
         bool complete = false;
         try
@@ -499,15 +526,17 @@ internal static class SimDataCommand
     };
 
     /// <summary>
-    /// A value as one word of a line: as it is when it has no white space, quote or '=', else in double quotes with
-    /// '\' and '"' escaped. Control characters are escaped in both forms, so that a value cannot start a new line.
+    /// A value as one word of a line. A backslash is written as <c>\\</c> and a control character as an escape
+    /// (<see cref="MessageText.Printable"/>), so that a value cannot start a new line and each escape reads back one
+    /// way. The result is in double quotes, with each <c>"</c> written as <c>\"</c>, when it holds white space, a
+    /// <c>"</c> or a <c>=</c>.
     /// </summary>
     internal static string Quote(string? value)
     {
         if (value is null)
             return "(none)";
-        string printable = MessageText.Printable(value, escapeBackslash: false);
+        string printable = MessageText.Printable(value);
         bool plain = printable.Length > 0 && printable.All(c => !char.IsWhiteSpace(c) && c is not ('"' or '='));
-        return plain ? printable : "\"" + printable.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
+        return plain ? printable : "\"" + printable.Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
     }
 }

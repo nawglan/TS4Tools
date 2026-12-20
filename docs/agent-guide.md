@@ -1203,7 +1203,9 @@ What it compares:
   variant, and flattened into the column.
 - Tuples by column name, and lists as multisets. The same items in another order are not a difference. `--all`
   lists such a list as an `order only` note, because the game itself ships lists in another order. When only cells
-  that the check does not judge (an enum key, for example) allow the new order, the list is not judged.
+  that the check does not judge (an enum key, for example) allow the new order, the list is not judged (type
+  `Vector order`). When no order of the items agrees, the list is one difference of type `Vector items`, with the
+  SimData value `(no order of the items agrees)`.
 - The name of the instance against the name of the tuning (path `(name)`).
 
 What it does not judge. It counts each such cell in the summary, and `--all` lists it as a `note:` line with the
@@ -1224,8 +1226,9 @@ Output. Each difference is one line on stdout:
 differ <source> <tuning name> <column path> tuning=<value> simdata=<value>
 ```
 
-The source is the file, or `<package>:<T>:<G>:<I>`. The source, the name, the path and each value are in double
-quotes when they hold a space, a `"` or a `=`. Control characters in text from a file are escaped. A path
+The source is the file, or `<package>:<T>:<G>:<I>`. In each part, a backslash is written as `\\` and a control
+character as an escape (`\n`, `\t`, `\uXXXX`), and a part with a space, a `"` or a `=` is in double quotes with each
+`"` written as `\"`. Paths on `error:` and `warning:` lines follow the same escape rule. A path
 has column names joined by `.`, `[n]` for item n of a list in the tuning, and `/option` for the value of a variant.
 The summary on stderr counts the compared cells, the differences, the lists in another order and the cells that were
 not judged, by reason. `--json` writes `{"findings": [...], "summary": {...}}` on stdout. A finding has `status`
@@ -1238,9 +1241,13 @@ Limits:
 
 - It does not judge enums or defaults, so a difference there is not found.
 - The multiset comparison hides a list that a mod reordered on purpose.
+- An item that states no value for a column (a default) can pair with any value of that column. So a difference in
+  such a column can show as order only.
+- A list of very many wide items can end as "too complex": the comparison of one SimData stops at a step limit
+  (`SimDataTuningCheck.MaxSteps`) and gives an `error:` line.
 - It does not read the game, so a mod SimData whose tuning is in the game, or in another package, has no tuning.
 - On the game data of December 2026 (413 `Simulation*.package` files, each one input) it found no difference and no
-  error in 208,579 pairs. It compared 1,624,578 cells and did not judge 1,148,481. The real-data test
+  error in 208,579 pairs. It compared 1,624,127 cells and did not judge 1,148,090. The real-data test
   `SimDataTuningCheckRealDataTests` runs this check. Nothing that the command reports was checked in the game.
 
 In the library, `SimDataCheckInput` (in `TS4Tools.Wrappers`) takes the resources of one input and gives one

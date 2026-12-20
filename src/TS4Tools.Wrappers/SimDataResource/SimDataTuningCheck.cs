@@ -84,7 +84,12 @@ public enum SimDataNotJudgedReason
 /// </param>
 /// <param name="Status">What the check found.</param>
 /// <param name="Reason">Why the cell was not judged; <see cref="SimDataNotJudgedReason.None"/> for other cells.</param>
-/// <param name="Type">The column type (<c>Int32</c>, <c>ResourceKey</c>, ...) or what was compared (<c>Vector length</c>, <c>Variant choice</c>).</param>
+/// <param name="Type">
+/// The column type (<c>Int32</c>, <c>ResourceKey</c>, ...) or what was compared: <c>Vector length</c>,
+/// <c>Variant choice</c>, <c>Variant value</c>, <c>Vector order</c> (a list in another order, or a list whose order the
+/// check does not judge), <c>Vector items</c> (a difference: no order of the items agrees, and the SimData value is the
+/// text "(no order of the items agrees)"), <c>instance name</c> or <c>instance</c>.
+/// </param>
 /// <param name="TuningValue">The value of the tuning as text, or null.</param>
 /// <param name="SimDataValue">The value of the SimData as text, or null.</param>
 public sealed record SimDataCellFinding(string InstanceName, string? TuningName, string Path, SimDataCellStatus Status,
@@ -599,6 +604,13 @@ public static class SimDataTuningCheck
             }
         }
 
+        /// <summary><see cref="ChargeText"/>, then the text itself.</summary>
+        private string Charged(string text)
+        {
+            ChargeText(text);
+            return text;
+        }
+
         /// <summary>Charges the work on <paramref name="text"/>: one unit for each 64 chars.</summary>
         private void ChargeText(string? text)
         {
@@ -747,6 +759,10 @@ public static class SimDataTuningCheck
 
             if (unmatched.Count == 0)
             {
+                // In a test of equality the first pass already walked each item and found no difference. A second
+                // walk would double the work at each level of nested lists.
+                if (_quiet > 0 && n > 1)
+                    return;
                 for (int i = 0; i < n && !Stop; i++)
                     Node(left[i], right[i], $"{path}[{i}]"); // Node steps
                 return;
@@ -819,6 +835,10 @@ public static class SimDataTuningCheck
             if (missing == 0)
             {
                 Cell(path, SimDataCellStatus.OrderOnly, SimDataNotJudgedReason.None, "Vector order", Items(n), Items(n));
+
+                // In a test of equality the matching already compared each pair: no second walk.
+                if (_quiet > 0)
+                    return;
                 for (int i = 0; i < n && !Stop; i++)
                     Node(left[i], right[match[i]], $"{path}[{i}]");
                 return;
@@ -969,6 +989,10 @@ public static class SimDataTuningCheck
         /// </summary>
         private SimDataNotJudgedReason StrictlyEqual(TuningNode tuning, SimDataValue value)
         {
+            // A moved item can hold a reordered list, whose matching calls this again: each call restores the mode of
+            // its caller, so that the rest of the outer item stays strict.
+            bool outerStrict = _strict;
+            var outerReason = _quietReason;
             _strict = true;
             _quietReason = SimDataNotJudgedReason.None;
             try
@@ -979,7 +1003,8 @@ public static class SimDataTuningCheck
             }
             finally
             {
-                _strict = false;
+                _strict = outerStrict;
+                _quietReason = outerReason;
             }
         }
 
@@ -1104,7 +1129,7 @@ public static class SimDataTuningCheck
                     NotJudged(p, SimDataNotJudgedReason.Default, "Single", null, parts[i]);
                 else if (member.Kind != TuningNodeKind.Text)
                     NotJudged(p, member.Kind == TuningNodeKind.Enum ? SimDataNotJudgedReason.Enum : SimDataNotJudgedReason.Shape, "Single", Show(member), parts[i]);
-                else if ((member.Text ?? string.Empty).Trim() is { Length: > 0 } text)
+                else if (Charged(member.Text ?? string.Empty).Trim() is { Length: > 0 } text)
                     SingleValue(text, member.Text!, parts[i], p, "Single");
                 else
                     NotJudged(p, SimDataNotJudgedReason.EmptyElement, "Single", member.Text, parts[i]);

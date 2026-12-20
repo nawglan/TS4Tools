@@ -565,6 +565,74 @@ public class SimDataTuningCheckTests
     }
 
     [Fact]
+    public void List_WhoseOrderOnlyAnEnumAllows_IsNotJudgedAlsoWithAReorderedListInEachItem()
+    {
+        // Review round 2: the inner list in another order ran a second strict comparison, whose end turned the strict
+        // mode off for the rest of the outer item, so the swap of the counts was "order only" again.
+        const string schemas = """
+            <Schema name="Animal2" schema_hash="0x00000006">
+              <Columns>
+                <Column name="a_list" type="Vector" flags="0x00000000"/>
+                <Column name="count" type="Int32" flags="0x00000000"/>
+                <Column name="kind" type="Int64" flags="0x00000000"/>
+              </Columns>
+            </Schema>
+            """;
+        static string Item(int count, int kind) =>
+            $"<U type=\"Object\" schema=\"Animal2\"><L name=\"a_list\"><T type=\"Int32\">2</T><T type=\"Int32\">1</T></L>" +
+            $"<T name=\"count\">{count}</T><T name=\"kind\">{kind}</T></U>";
+        var simData = SimData(Column("list", "Vector"), "<L name=\"list\">" + Item(5, 1) + Item(3, 2) + "</L>", schemas);
+        const string tuning = "<L n=\"list\">" +
+            "<U><L n=\"a_list\"><T>1</T><T>2</T></L><E n=\"kind\">SHEEP</E><T n=\"count\">3</T></U>" +
+            "<U><L n=\"a_list\"><T>1</T><T>2</T></L><E n=\"kind\">GOAT</E><T n=\"count\">5</T></U></L>";
+
+        var result = Check(tuning, simData);
+
+        ShouldNotJudge(result, "list", SimDataNotJudgedReason.Enum);
+        result.Counts.OrderOnly.Should().Be(0);
+    }
+
+    [Fact]
+    public void NestedLists_CostStepsInProportionToTheirSize()
+    {
+        // Review round 2: a list walked the items of a nested list two times in each test of equality, so the cost
+        // doubled with each level (the step limit at 25 levels, in a file of 1 KB).
+        const int depth = 25;
+        const string nodeSchema = """
+            <Schema name="N" schema_hash="0x00000007">
+              <Columns>
+                <Column name="l" type="Vector" flags="0x00000000"/>
+                <Column name="v" type="Int32" flags="0x00000000"/>
+              </Columns>
+            </Schema>
+            """;
+        static string Stored(int d) => d == 0 ? "<L name=\"l\"/>" :
+            "<L name=\"l\"><U type=\"Object\" schema=\"N\">" + Stored(d - 1) + "<T name=\"v\">0</T></U>" +
+            "<U type=\"Object\" schema=\"N\"><L name=\"l\"/><T name=\"v\">1</T></U></L>";
+        static string Tuned(int d) => d == 0 ? "<L n=\"l\"/>" :
+            "<L n=\"l\"><U>" + Tuned(d - 1) + "<T n=\"v\">0</T></U><U><L n=\"l\"/><T n=\"v\">1</T></U></L>";
+        var tree = Tree(SimData(Column("l", "Vector"), Stored(depth), nodeSchema));
+
+        var result = SimDataTuningCheck.Compare([Tuning(Tuned(depth))], tree, "test", null, All);
+
+        result.Outcome.Should().Be(SimDataPairOutcome.Compared, result.Error);
+        result.Counts.Differ.Should().Be(0);
+        result.Steps.Should().BeLessThan(5_000);
+    }
+
+    [Fact]
+    public void FloatVector_LongTuningText_IsCharged()
+    {
+        // Review round 2: the trim and the parse of the tuning text of a float part cost no step.
+        string padded = new string(' ', 4 << 20) + "1";
+
+        var result = SimDataTuningCheck.Compare([Tuning($"<U n=\"c\"><T n=\"x\">{padded}</T></U>")], Tree(OneColumn("Float3", "1,0.5,2")),
+            "test", null, All, maxSteps: 10_000);
+
+        result.Outcome.Should().Be(SimDataPairOutcome.Error);
+    }
+
+    [Fact]
     public void List_InAnotherOrderThatJudgedCellsDecide_IsOrderOnly()
     {
         // The kind is an enum, but each count tells the items apart and also the kinds agree in place of the count.
