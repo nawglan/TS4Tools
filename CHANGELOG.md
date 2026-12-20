@@ -3,6 +3,25 @@
 This file lists the changes that can break code or scripts that use TS4Tools. The GitHub Releases page lists every
 pull request of a release.
 
+## Unreleased
+
+### Changes in behavior
+
+The file of a helper program that works on a file (#179):
+
+- A helper that exits with a code that is not zero no longer loses a change that it saved in its file. 0.6.2
+  deleted the file in that case, also when the helper had changed it, and the status said only that the helper
+  failed. Now the file is kept when it can hold changes: its write time changed, or the helper ignores the write
+  time. The status names the file, as for a file that could not be read: "Helper error: Helper process exited with
+  non-zero code. The edited data was kept: <file>". A file whose write time did not change is still deleted, unless
+  the helper ignores the write time.
+- The data of such a helper is not applied to the package, and no commit prompt comes: the helper did not finish.
+  Import the kept file to use its data. s4pe deleted the file and applied nothing.
+- A user of a helper that ignores the write time and often exits with an error code now gets one kept file in the
+  temporary folder for each such run. The application does not delete these files.
+- When the write time of the file cannot be read after the helper ended, the file is read, as one that can hold
+  changes. 0.6.2 stopped with an error and deleted the file.
+
 ## 0.6.2
 
 ### Changes in behavior

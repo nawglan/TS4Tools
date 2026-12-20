@@ -433,16 +433,18 @@ public sealed class HelperExecutionResult
 
     /// <summary>
     /// The file of the helper, if the helper ended, the file can hold changes, and nothing read them; else null.
-    /// That happens when the read of the file failed and when the processExited callback threw. The file is the only
-    /// copy of the changes, so it is not deleted: the caller tells the user where it is. No legacy counterpart:
-    /// legacy lets the exception of the read end the edit.
+    /// That happens when the read of the file failed, when the helper exited with a code that is not zero, and when
+    /// the processExited callback threw. The file is the only copy of the changes, so it is not deleted: the caller
+    /// tells the user where it is. Legacy deletes the file in each of these cases
+    /// (legacy_references/Sims4Tools/s4pi Extras/Helpers/Helpers.cs lines 187-188 and 203).
     /// </summary>
     public HelperUnreadFile? UnreadFile { get; init; }
 }
 
 /// <summary>
 /// A helper file that was kept because it can hold changes that nothing read: the read of the file after the helper
-/// ended failed, or the processExited callback threw.
+/// ended failed, the helper exited with a code that is not zero, or the processExited callback threw. The changes of a
+/// helper that exited with an error code are not applied: the helper did not finish, and the user can import the file.
 /// </summary>
 /// <param name="Path">The path of the file.</param>
 /// <param name="Changed">
@@ -746,10 +748,22 @@ public sealed class HelperInstance
             state = CheckFile(tempFile, lastWriteTime);
             if (!success)
             {
+                // Planned difference from legacy: legacy reads nothing after an exit code that is not zero and
+                // deletes the file (legacy_references/Sims4Tools/s4pi Extras/Helpers/Helpers.cs lines 187-188 and
+                // 203, Execute line 278), and AfterEdit then does nothing (legacy_references/Sims4Tools/s4pe/MainForm.cs
+                // lines 3160 and 3219), so a change that the helper saved before it failed is lost with no word. Here a
+                // file that can hold changes is kept, and the result names it (issue #179). Its data is not applied:
+                // the helper did not finish, so the user decides, and can import the file.
+                if (state is HelperFileState.Changed or HelperFileState.MaybeChanged)
+                {
+                    keptFile = new HelperUnreadFile(tempFile, state == HelperFileState.Changed);
+                }
+
                 return new HelperExecutionResult
                 {
                     Success = false,
-                    ErrorMessage = $"Helper process exited with non-zero code"
+                    ErrorMessage = $"Helper process exited with non-zero code",
+                    UnreadFile = keptFile
                 };
             }
 
@@ -820,8 +834,8 @@ public sealed class HelperInstance
     }
 
     /// <summary>
-    /// The one rule for what the file of a helper that ended can hold (issue #179). The read after a normal exit and a
-    /// processExited callback that throws use it: a file that is
+    /// The one rule for what the file of a helper that ended can hold (issue #179). The read after a normal exit, the
+    /// exit with an error code and a processExited callback that throws all use it: a file that is
     /// <see cref="HelperFileState.Changed"/> or <see cref="HelperFileState.MaybeChanged"/> holds changes that nothing
     /// may delete before they are read, applied or kept.
     /// </summary>

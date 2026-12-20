@@ -758,6 +758,51 @@ public sealed class ShellHelperTests : IDisposable
     // Issue #179: one rule for a helper file that can hold changes that nothing read (HelperInstance.CheckFile).
 
     [Fact]
+    public async Task FileHelper_ExitsWithAnErrorCode_AfterItChangedItsFile_KeepsTheFile_AndTheResultNamesIt()
+    {
+        // Legacy deletes the file after an exit code that is not zero, and with it the change of the helper.
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var helper = Instance("sh", "-c \"echo y >> \\\"$0\\\"; exit 3\" \"{}\"");
+        var name = UniqueResourceName("error-changed");
+        try
+        {
+            var result = await helper.ExecuteAsync(new byte[] { (byte)'x', (byte)'\n' }, name);
+
+            result.Success.Should().BeFalse();
+            result.ModifiedData.Should().BeNull("the helper did not finish, so its data is not applied");
+            result.UnreadFile.Should().NotBeNull();
+            result.UnreadFile!.Changed.Should().BeTrue();
+            HelperFiles(name).Should().ContainSingle().Which.Should().Be(result.UnreadFile.Path);
+            File.ReadAllText(result.UnreadFile.Path).Should().Be("x\ny\n");
+        }
+        finally
+        {
+            DeleteHelperFiles(name);
+        }
+    }
+
+    [Fact]
+    public async Task FileHelper_IgnoresWriteTime_ExitsWithAnErrorCode_KeepsTheFileAsOneThatCanHoldChanges()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var helper = Instance("sh", "-c \"exit 3\" \"{}\"", ignoreTs: true);
+        var name = UniqueResourceName("error-ignore");
+        try
+        {
+            var result = await helper.ExecuteAsync(new byte[] { 1 }, name);
+
+            result.Success.Should().BeFalse();
+            result.UnreadFile.Should().NotBeNull();
+            result.UnreadFile!.Changed.Should().BeFalse("the write time did not change");
+            File.Exists(result.UnreadFile.Path).Should().BeTrue();
+        }
+        finally
+        {
+            DeleteHelperFiles(name);
+        }
+    }
+
+    [Fact]
     public async Task FileHelper_WriteTimeCannotBeReadAfterTheExit_ReadsTheFile()
     {
         // The time cannot say that the file is unchanged, so the file can hold changes and is read. Before the one
@@ -853,6 +898,32 @@ public sealed class ShellHelperTests : IDisposable
             FilesWithStem(stem).Should().BeEmpty();
             vm.ExternalEditsPendingForTesting.Should().Be(0);
             vm.IsPackageDirty.Should().BeFalse();
+            dialogs.CommitPrompts.Should().BeEmpty();
+        }
+        finally
+        {
+            foreach (var file in FilesWithStem(stem)) File.Delete(file);
+            await vm.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task ViewModel_HelperExitsWithAnErrorCode_AfterItChangedItsFile_KeepsAndNamesTheFile_AndAppliesNothing()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var (vm, _, dialogs) = await CreateViewModelAsync();
+        var (helper, stem) = FileHelperWithOwnKey("sh", "-c \"echo y >> \\\"$0\\\"; exit 3\" \"{}\"");
+        try
+        {
+            await vm.ExecuteHelperAsync(helper);
+
+            var kept = FilesWithStem(stem).Should().ContainSingle().Subject;
+            vm.StatusMessage.Should().Be(
+                "Helper error: Helper process exited with non-zero code. The edited data was kept: "
+                + TS4Tools.UI.ErrorText.Redact(kept));
+            File.ReadAllText(kept).Should().EndWith("y\n");
+            vm.ExternalEditsPendingForTesting.Should().Be(0);
+            vm.IsPackageDirty.Should().BeFalse("the data of a helper that failed is not applied");
             dialogs.CommitPrompts.Should().BeEmpty();
         }
         finally
