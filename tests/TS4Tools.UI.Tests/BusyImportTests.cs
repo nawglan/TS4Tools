@@ -220,6 +220,41 @@ public sealed class BusyImportTests : IDisposable
     }
 
     [Fact]
+    public async Task ImportPackages_ALargeSource_YieldsToTheWindowWhileItIsAdded_AndAStopThereEndsAfterTheSource()
+    {
+        // Issue #173 point 2: the resources of one source are added with no await, so the window did not repaint
+        // until the source was done. The add now yields from time to time, with no stop check inside one source.
+        var big = Path.Combine(_tempDir, "big.package");
+        await using (var package = DbpfPackage.CreateNew())
+        {
+            for (var n = 0; n < 5; n++) package.AddResource(new ResourceKey(DataType, 0, (ulong)(0x3000 + n)), new[] { (byte)n });
+            await package.SaveAsAsync(big);
+        }
+        var sources = await CreateSourcesAsync(1);
+        var path = await CreateTargetAsync(1);
+        var vm = await OpenAsync(path);
+        _ops.Packages.Enqueue([big, .. sources]);
+        _ops.YesNoCancelAnswer = YesNoCancelResult.No;
+        vm.BusyYieldInterval = TimeSpan.Zero;
+        var rowsAtYields = new List<int>();
+        vm.YieldForTesting = _ =>
+        {
+            rowsAtYields.Add(vm.Resources.Count);
+            if (rowsAtYields.Count == 2) vm.StopBusyCommand.Execute(null);
+            return Task.CompletedTask;
+        };
+
+        await vm.ImportFromPackageCommand.ExecuteAsync(null);
+
+        rowsAtYields.Should().Contain(rows => rows > 1 && rows < 6, "the window gets turns while the source is added");
+        vm.Resources.Should().HaveCount(6, "the source of the stop is added as a whole, the next one is not");
+        vm.Resources.Select(r => r.Key).Should().NotContain(SourceKey(1));
+        _ops.Messages.Should().ContainSingle().Which.Should().Be(
+            "Stopped. 1 of 2 source packages imported.\n\nThe package has unsaved changes. Nothing was written to the file.");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
     public async Task ImportPackages_StoppedBeforeAnySourceWasImported_SaysSoInTheStatusBarOnly()
     {
         var sources = await CreateSourcesAsync(2);
@@ -930,6 +965,99 @@ public sealed class BusyImportTests : IDisposable
     }
 
     [Fact]
+    public async Task CleanUpDbc_ManyKeys_RefreshesTheRowsOnce_AndMergesInTheOrderOfTheDuplicates()
+    {
+        // Issue #173 point 3: each old table refreshed the rows with a pass over the whole list, which also
+        // announced the state of the selection. The clean up now refreshes the rows once after its loop. The result
+        // (the merged tables, their order, the deleted entries) is the same.
+        var path = await CreateTargetAsync(0);
+        const int keys = 50;
+        await using (var target = await DbpfPackage.OpenAsync(path, readWrite: true))
+        {
+            // Key k is in the index at k and at keys + (keys - 1 - k): the second occurrences come in reverse order.
+            for (var pass = 0; pass < 2; pass++)
+            {
+                for (var n = 0; n < keys; n++)
+                {
+                    var k = pass == 0 ? n : keys - 1 - n;
+                    var key = new ResourceKey(StblType, 0, (ulong)(0x5000 + k));
+                    var stbl = new StblResource(key, ReadOnlyMemory<byte>.Empty);
+                    stbl.Add(1, $"pass {pass} key {k}");
+                    target.AddResource(key, stbl.Data, rejectDuplicates: false);
+                }
+            }
+            target.AddResource(new ResourceKey(0x73E93EEB, 0, 1), new byte[] { 1 });
+            await target.SaveAsync();
+        }
+        var vm = await OpenAsync(path);
+        var oldRows = vm.Resources.Where(r => r.Key.ResourceType == StblType).ToList();
+        var selectionAnnouncements = 0;
+        PropertyChangedEventHandler count = (_, e) =>
+        {
+            if (e.PropertyName == nameof(MainWindowViewModel.SelectionDeletedState)) selectionAnnouncements++;
+        };
+        vm.PropertyChanged += count;
+        try
+        {
+            await vm.CleanUpDbcCommand.ExecuteAsync(null);
+        }
+        finally
+        {
+            vm.PropertyChanged -= count;
+        }
+
+        vm.StatusMessage.Should().Be("DBC clean up finished");
+        oldRows.Should().OnlyContain(r => r.IsDeleted);
+        vm.Resources.Single(r => r.Key.ResourceType == 0x73E93EEB).IsDeleted.Should().BeTrue();
+        var merged = vm.Resources.Where(r => r.Key.ResourceType == StblType && !r.IsDeleted).ToList();
+        merged.Select(r => r.Key.Instance).Should().Equal(
+            Enumerable.Range(0, keys).Select(n => (ulong)(0x5000 + keys - 1 - n)),
+            "a key is merged when it occurs for the second time, as legacy DupsOnly orders them");
+        selectionAnnouncements.Should().BeLessThanOrEqualTo(4,
+            $"one refresh after the loop and one for the manifests, not one for each of the {2 * keys} old tables");
+        await vm.DisposeAsync();
+    }
+
+    /// <summary>An index entry that counts the reads of its key.</summary>
+    private sealed class CountingEntry(ResourceKey key, int[] reads) : IResourceIndexEntry
+    {
+        public ResourceKey Key
+        {
+            get
+            {
+                reads[0]++;
+                return key;
+            }
+        }
+
+        public uint ChunkOffset => 0;
+        public uint FileSize => 0;
+        public uint MemorySize => 0;
+        public bool IsCompressed => false;
+        public ushort CompressionType => 0;
+        public bool IsDeleted => false;
+    }
+
+    [Fact]
+    public void DuplicateGroups_ReadsEachEntryOnce_AndKeepsTheOrderOfLegacy()
+    {
+        // Issue #173 point 3: the clean up scanned the index once for each duplicate key. One pass now gives the keys
+        // and their entries.
+        var reads = new int[1];
+        var a = new ResourceKey(StblType, 0, 1);
+        var b = new ResourceKey(StblType, 0, 2);
+        var c = new ResourceKey(StblType, 0, 3);
+        var entries = new[] { a, b, c, b, a, b }.Select(k => (IResourceIndexEntry)new CountingEntry(k, reads)).ToList();
+
+        var groups = MainWindowViewModel.DuplicateGroups(entries);
+
+        reads[0].Should().Be(entries.Count);
+        groups.Select(g => g.Key).Should().Equal(b, a);
+        groups[0].Entries.Should().Equal(entries[1], entries[3], entries[5]);
+        groups[1].Entries.Should().Equal(entries[0], entries[4]);
+    }
+
+    [Fact]
     public async Task CleanUpDbc_Error_SaysSoInTheStatusBar_WithTheTitleOfTheCommand()
     {
         var path = await CreateTargetAsync(0);
@@ -1090,6 +1218,322 @@ public sealed class BusyImportTests : IDisposable
         yields.Should().Be(0, "a yield for each of many small items would make the batch slow");
         vm.Resources.Should().HaveCount(8);
         await vm.DisposeAsync();
+    }
+
+    /// <summary>A list that counts how often it is enumerated.</summary>
+    private sealed class CountingList<T>(IReadOnlyList<T> items) : IReadOnlyList<T>
+    {
+        public int Enumerations { get; private set; }
+
+        public T this[int index] => items[index];
+
+        public int Count => items.Count;
+
+        public IEnumerator<T> GetEnumerator()
+        {
+            Enumerations++;
+            return items.GetEnumerator();
+        }
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    [Fact]
+    public async Task ImportThumbnails_ManyThumbnails_FindsTheDataOfAllRowsInOnePass()
+    {
+        // Issue #173 point 4: the data of each row of the dialog was found with FirstOrDefault over the whole list.
+        var path = await CreateTargetAsync(0);
+        var vm = await OpenAsync(path);
+        var converted = new CountingList<(string FileName, byte[] Data)>(
+            [.. Enumerable.Range(0, 50).Select(n => ($"t{n}.png", new byte[] { (byte)n }))]);
+        _ops.OnImportBatch = b => { b.Settings.UseName = false; return true; };
+
+        await vm.ImportThumbnailsAsync(converted);
+
+        vm.StatusMessage.Should().Be("Imported 50 thumbnails");
+        converted.Enumerations.Should().Be(2, "once for the rows of the dialog and once for their data");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Paste_ManyResources_FindsTheDataOfAllRowsInOnePass()
+    {
+        // Issue #173 point 4: the data of each row of the dialog was found with FirstOrDefault over the whole list.
+        var path = await CreateTargetAsync(0);
+        var vm = await OpenAsync(path);
+        var copied = new CountingList<CopiedResource>(
+            [.. Enumerable.Range(0, 50).Select(n => new CopiedResource(Tgin.From(SourceKey(n)), [(byte)n]))]);
+
+        await vm.ImportBatchAsync(copied);
+
+        vm.StatusMessage.Should().Be("Pasted 50 resource(s)");
+        vm.Resources.Select(r => r.Key).Should().Equal(Enumerable.Range(0, 50).Select(SourceKey));
+        copied.Enumerations.Should().Be(2, "once for the rows of the dialog and once for their data");
+        await vm.DisposeAsync();
+    }
+
+    /// <summary>Opens a package of <paramref name="resources"/> resources, selects and copies them all.</summary>
+    private async Task<MainWindowViewModel> OpenAndCopyAllAsync(int resources)
+    {
+        var vm = await OpenAsync(await CreateTargetAsync(resources));
+        foreach (var row in vm.Resources.ToList()) vm.SelectedResources.Add(row);
+        await vm.CopyResourceCommand.ExecuteAsync(null);
+        _ops.OnImportBatch = b => { b.Settings.Replace = true; return true; };
+        return vm;
+    }
+
+    [Fact]
+    public async Task PasteReplace_TenThousandResources_RefreshesEachReplacedRowOnce_AndAnnouncesTheSelectionStateOnce()
+    {
+        // Issue #173: each replaced resource refreshed its rows with a pass over all rows and announced the selection
+        // state (a pass over the selection for each bound property). The rows are refreshed at the yields and at the
+        // end of the batch now; no yield is due in this test.
+        var vm = await OpenAndCopyAllAsync(10_000);
+        vm.BusyYieldInterval = TimeSpan.FromHours(1);
+        var oldRows = vm.Resources.ToList();
+        var refreshes = 0;
+        var refreshedBeforeTheLastAdd = 0;
+        PropertyChangedEventHandler onRow = (_, e) =>
+        {
+            if (e.PropertyName != nameof(ResourceItemViewModel.IsDeleted)) return;
+            refreshes++;
+            if (vm.Resources.Count < 20_000) refreshedBeforeTheLastAdd++;
+        };
+        var announcements = 0;
+        PropertyChangedEventHandler onState = (_, e) =>
+        {
+            if (e.PropertyName == nameof(MainWindowViewModel.SelectionDeletedState)) announcements++;
+        };
+        foreach (var row in oldRows) row.PropertyChanged += onRow;
+        vm.PropertyChanged += onState;
+        try
+        {
+            await vm.PasteResourceCommand.ExecuteAsync(null);
+        }
+        finally
+        {
+            foreach (var row in oldRows) row.PropertyChanged -= onRow;
+            vm.PropertyChanged -= onState;
+        }
+
+        vm.StatusMessage.Should().Be("Pasted 10000 resource(s)");
+        vm.Resources.Should().HaveCount(20_000);
+        oldRows.Should().OnlyContain(r => r.IsDeleted, "each pasted resource replaced its old one");
+        refreshes.Should().Be(10_000, "each replaced row is refreshed once");
+        refreshedBeforeTheLastAdd.Should().Be(0,
+            "the replaced rows are refreshed in one pass over the rows at the end, not with a pass for each add");
+        announcements.Should().BeLessThanOrEqualTo(3, "before, each of the 10,000 replaced rows announced it");
+        await vm.DisposeAsync();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PasteReplace_AtATurnOfTheWindow_TheRowsReplacedSoFarShowThatTheyAreDeleted(bool atAYield)
+    {
+        // The window gets a turn at a yield (and at the seam that stands for one). The rows that the batch replaced so
+        // far must show it there, with the change announced, not only at the end of the batch.
+        const int K = 7;
+        var vm = await OpenAndCopyAllAsync(20);
+        var oldRows = vm.Resources.ToList();
+        var announced = new HashSet<ResourceItemViewModel>(ReferenceEqualityComparer.Instance);
+        PropertyChangedEventHandler onRow = (sender, e) =>
+        {
+            if (e.PropertyName == nameof(ResourceItemViewModel.IsDeleted)) announced.Add((ResourceItemViewModel)sender!);
+        };
+        var stateAnnounced = 0;
+        PropertyChangedEventHandler onState = (_, e) =>
+        {
+            if (e.PropertyName == nameof(MainWindowViewModel.SelectionDeletedState)) stateAnnounced++;
+        };
+        List<ResourceItemViewModel>? deletedAtTheTurn = null;
+        List<ResourceItemViewModel>? announcedAtTheTurn = null;
+        var stateAnnouncedAtTheTurn = 0;
+        var turns = 0;
+        Func<MainWindowViewModel.BusyOperation, Task> atTheTurn = _ =>
+        {
+            // The turn before item K, so after K items.
+            if (++turns != K) return Task.CompletedTask;
+            deletedAtTheTurn = oldRows.Where(r => r.IsDeleted).ToList();
+            announcedAtTheTurn = [.. announced];
+            stateAnnouncedAtTheTurn = stateAnnounced;
+            return Task.CompletedTask;
+        };
+        if (atAYield)
+        {
+            vm.BusyYieldInterval = TimeSpan.Zero;
+            vm.YieldForTesting = atTheTurn;
+        }
+        else
+        {
+            vm.BusyYieldInterval = TimeSpan.FromHours(1);
+            vm.BetweenItemsForTesting = atTheTurn;
+        }
+        foreach (var row in oldRows) row.PropertyChanged += onRow;
+        vm.PropertyChanged += onState;
+        try
+        {
+            await vm.PasteResourceCommand.ExecuteAsync(null);
+        }
+        finally
+        {
+            foreach (var row in oldRows) row.PropertyChanged -= onRow;
+            vm.PropertyChanged -= onState;
+        }
+
+        vm.StatusMessage.Should().Be("Pasted 20 resource(s)");
+        deletedAtTheTurn.Should().NotBeNull("the batch had a turn of the window after item " + K);
+        deletedAtTheTurn.Should().Equal(oldRows.Take(K), "the first K pasted resources replaced these rows");
+        announcedAtTheTurn.Should().BeEquivalentTo(oldRows.Take(K), "each of them announced the change");
+        stateAnnouncedAtTheTurn.Should().BeGreaterThan(0, "the selected rows changed, so the selection state is new");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task PasteReplace_FindsTheExistingResourcesInAnIndexBuiltOnce()
+    {
+        // Issue #173: each resource of a Replace paste searched the whole index for the resource that it replaces.
+        var vm = await OpenAndCopyAllAsync(1_000);
+        MainWindowViewModel.BusyOperation? holder = null;
+        vm.BetweenItemsForTesting = busy =>
+        {
+            holder ??= busy;
+            return Task.CompletedTask;
+        };
+
+        await vm.PasteResourceCommand.ExecuteAsync(null);
+
+        vm.StatusMessage.Should().Be("Pasted 1000 resource(s)");
+        vm.Resources.Count(r => r.IsDeleted).Should().Be(1_000);
+        holder.Should().NotBeNull();
+        var index = holder!.LiveEntriesIfBuilt;
+        index.Should().NotBeNull("the paste finds the existing resources in the index of its operation");
+        index!.Builds.Should().Be(1, "one pass over the index for the batch");
+        index.Finds.Should().Be(1_000);
+        await vm.DisposeAsync();
+    }
+
+    /// <summary>A package in the temp folder with one resource of type 0x00B2D882 for each (instance, value).</summary>
+    private async Task<string> PackageWithAsync(string name, params (ulong Instance, byte Value)[] items)
+    {
+        var path = Path.Combine(_tempDir, name);
+        await using var package = DbpfPackage.CreateNew();
+        foreach (var (instance, value) in items) package.AddResource(new ResourceKey(DataType, 0, instance), new[] { value });
+        await package.SaveAsAsync(path);
+        _fileSystem.SetupFile(path, []);
+        return path;
+    }
+
+    [Fact]
+    public async Task ImportPackages_ReplaceAfterAnAutoSave_TheSavedFileHoldsOneLiveEntryOfTheKey()
+    {
+        // The auto-save after the first source reads the index again, and every entry is a new object; the save drops
+        // no entry, so the count does not change. The index of the live entries of the import kept the old objects,
+        // and the Replace of the second source marked the old, unsaved object deleted: the file held two entries of
+        // the key, with no message.
+        var target = await PackageWithAsync("target.package", (0x2002, 0));
+        var s1 = await PackageWithAsync("s1.package", (0x2001, 1));
+        var s2 = await PackageWithAsync("s2.package", (0x2002, 2));
+        var vm = await OpenAsync(target);
+        _ops.Packages.Enqueue([s1, s2]);
+        _ops.YesNoCancelAnswer = YesNoCancelResult.Yes;
+        _ops.OnImportBatch = b => { b.Settings.Replace = true; return true; };
+
+        await vm.ImportFromPackageCommand.ExecuteAsync(null);
+
+        var onDisk = new List<(ResourceKey Key, byte Value)>();
+        await using (var saved = await DbpfPackage.OpenAsync(target))
+        {
+            foreach (var e in saved.Resources) onDisk.Add((e.Key, (await saved.GetResourceDataAsync(e)).Span[0]));
+        }
+        onDisk.Should().Equal([(new ResourceKey(DataType, 0, 0x2001), (byte)1), (new ResourceKey(DataType, 0, 0x2002), (byte)2)],
+            "Replace leaves one entry of a key: the one of the source");
+        vm.Resources.Count(r => !r.IsDeleted).Should().Be(2);
+        _ops.Messages.Should().BeEmpty();
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task ImportPackages_ReplaceWithAnAutoSave_TheReplacedRowShowsThatItIsDeletedBeforeTheSave()
+    {
+        // The rows that the import replaced are refreshed at the yields and at the end of the batch. The auto-save
+        // runs inside the batch: the replaced row must show its state before the save, not only after it.
+        var target = await PackageWithAsync("target.package", (0x2001, 0), (0x2002, 0));
+        var s1 = await PackageWithAsync("s1.package", (0x2002, 2));
+        var vm = await OpenAsync(target);
+        vm.BusyYieldInterval = TimeSpan.FromHours(1);
+        var old = vm.Resources.Single(r => r.Key.Instance == 0x2002);
+        var deletedAnnounced = false;
+        bool? announcedBeforeTheSave = null;
+        PropertyChangedEventHandler onRow = (_, e) =>
+        {
+            if (e.PropertyName == nameof(ResourceItemViewModel.IsDeleted)) deletedAnnounced = true;
+        };
+        PropertyChangedEventHandler onVm = (_, e) =>
+        {
+            if (e.PropertyName == nameof(MainWindowViewModel.IsPackageDirty) && !vm.IsPackageDirty)
+            {
+                announcedBeforeTheSave ??= deletedAnnounced;
+            }
+        };
+        _ops.Packages.Enqueue([s1]);
+        _ops.YesNoCancelAnswer = YesNoCancelResult.Yes;
+        _ops.OnImportBatch = b => { b.Settings.Replace = true; return true; };
+        old.PropertyChanged += onRow;
+        vm.PropertyChanged += onVm;
+        try
+        {
+            await vm.ImportFromPackageCommand.ExecuteAsync(null);
+        }
+        finally
+        {
+            old.PropertyChanged -= onRow;
+            vm.PropertyChanged -= onVm;
+        }
+
+        announcedBeforeTheSave.Should().BeTrue("the save ran, and the replaced row showed its state before it");
+        _ops.Messages.Should().BeEmpty();
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task BatchImport_PackagesWithAnAutoSaveThenAFileWithReplace_LeavesOneLiveEntryOfTheKey()
+    {
+        // Batch Import imports the packages of its list first (with their auto-save), then the files, in one busy
+        // state: the files must find the entries that the save read, not the ones from before it.
+        var target = await PackageWithAsync("target.package", (0x2002, 0));
+        var s1 = await PackageWithAsync("s1.package", (0x2001, 1));
+        var key = new ResourceKey(DataType, 0, 0x2002);
+        var file = Path.Combine(_tempDir, Tgin.From(key).ToFileName());
+        await File.WriteAllBytesAsync(file, [2]);
+        _fileSystem.SetupFile(file, [2]);
+        var vm = await OpenAsync(target);
+        _ops.YesNoCancelAnswer = YesNoCancelResult.Yes;
+        _ops.OnImportBatch = b => { b.Settings.Replace = true; b.Settings.UseName = false; return true; };
+
+        await vm.ImportBatchFilesAsync([s1, file], "Batch Import");
+
+        vm.StatusMessage.Should().Be("Imported 1 of 1 file(s)");
+        vm.Resources.Where(r => !r.IsDeleted).Select(r => r.Key).Should().BeEquivalentTo(
+            [new ResourceKey(DataType, 0, 0x2001), key], "Replace leaves one live entry of a key");
+        _ops.Messages.Should().BeEmpty();
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public void MatchByName_GivesTheFirstItemOfEachName_InTheOrderOfTheNames_AndBuildsEachNameOnce()
+    {
+        var builds = 0;
+        var items = new[] { ("a", 1), ("b", 2), ("a", 3), ("c", 4) };
+
+        var result = MainWindowViewModel.MatchByName(["c", "x", "a", "b", "a"], items, i =>
+        {
+            builds++;
+            return i.Item1;
+        });
+
+        result.Should().Equal(("c", 4), ("a", 1), ("b", 2), ("a", 1));
+        builds.Should().Be(items.Length, "the name of each item is built once, not once for each comparison");
     }
 
     [Fact]

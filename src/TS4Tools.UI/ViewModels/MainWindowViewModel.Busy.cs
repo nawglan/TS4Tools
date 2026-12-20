@@ -1,3 +1,4 @@
+using TS4Tools.Package;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
@@ -161,6 +162,13 @@ public partial class MainWindowViewModel
     private (bool? IsBusy, bool? IsSaving, bool? CanStop) _announcedBusyState = (false, false, false);
 
     /// <summary>
+    /// How many announcements of each part of <see cref="_announcedBusyState"/> started. An announcement that sees
+    /// another number at its end than at its start knows that a subscriber started one inside it, and leaves the
+    /// record of the part as that inner one left it.
+    /// </summary>
+    private (int IsBusy, int IsSaving, int CanStop) _busyAnnouncements;
+
+    /// <summary>
     /// The only place that changes <see cref="_busyState"/>: sets it and announces each computed property that
     /// changed.
     /// </summary>
@@ -192,12 +200,14 @@ public partial class MainWindowViewModel
     /// <para>
     /// A subscriber may change the busy state from inside an event (a command that it runs takes or releases the
     /// state). The inner call then sees the part of the running group as unknown, announces the new value and
-    /// records it. The outer group keeps that record and does not write its own older value over it. Each group reads
+    /// records it, or leaves it unknown when one of its events threw. The outer group keeps what the inner call
+    /// left and does not write its own older value over it (<see cref="_busyAnnouncements"/>): the subscriber may
+    /// catch the exception of the inner call, and the outer group then has no failure of its own. Each group reads
     /// the current value when it starts, so a group after the inner call compares with the newest state.
     /// </para>
     /// <para>
-    /// Before, the whole record was written before the first event, and a throw skipped the events after it for
-    /// good, which left the window disabled (issue #161 point 2).
+    /// On main before issue #161, each write of the busy flags raised its own events between the writes, and a throw
+    /// skipped the writes after it for good, which left the window disabled (issue #161 point 2).
     /// </para>
     /// </remarks>
     private void NotifyBusyStateChanged()
@@ -208,19 +218,21 @@ public partial class MainWindowViewModel
         if (_announcedBusyState.CanStop != canStop)
         {
             _announcedBusyState.CanStop = null;
+            var run = ++_busyAnnouncements.CanStop;
             var failed = false;
             // Stop is the way out again. A later phase with no Stop starts with a plain refusal.
             if (canStop) _closeRefusedWithNoStop = null;
             RaiseKeepingFirstError(() => OnPropertyChanged(nameof(CanStopBusy)), ref first, ref failed);
             RaiseKeepingFirstError(StopBusyCommand.NotifyCanExecuteChanged, ref first, ref failed);
             if (failed) _announcedBusyState.CanStop = null;
-            else _announcedBusyState.CanStop ??= canStop;
+            else if (_busyAnnouncements.CanStop == run) _announcedBusyState.CanStop = canStop;
         }
 
         var isBusy = IsBusy;
         if (_announcedBusyState.IsBusy != isBusy)
         {
             _announcedBusyState.IsBusy = null;
+            var run = ++_busyAnnouncements.IsBusy;
             var failed = false;
             RaiseKeepingFirstError(() => OnPropertyChanged(nameof(IsBusy)), ref first, ref failed);
             RaiseKeepingFirstError(() => OnPropertyChanged(nameof(IsIdle)), ref first, ref failed);
@@ -230,17 +242,18 @@ public partial class MainWindowViewModel
                 RaiseKeepingFirstError(command.NotifyCanExecuteChanged, ref first, ref failed);
             }
             if (failed) _announcedBusyState.IsBusy = null;
-            else _announcedBusyState.IsBusy ??= isBusy;
+            else if (_busyAnnouncements.IsBusy == run) _announcedBusyState.IsBusy = isBusy;
         }
 
         var isSaving = IsSaving;
         if (_announcedBusyState.IsSaving != isSaving)
         {
             _announcedBusyState.IsSaving = null;
+            var run = ++_busyAnnouncements.IsSaving;
             var failed = false;
             RaiseKeepingFirstError(() => OnPropertyChanged(nameof(IsSaving)), ref first, ref failed);
             if (failed) _announcedBusyState.IsSaving = null;
-            else _announcedBusyState.IsSaving ??= isSaving;
+            else if (_busyAnnouncements.IsSaving == run) _announcedBusyState.IsSaving = isSaving;
         }
 
         first?.Throw();
@@ -920,7 +933,9 @@ public partial class MainWindowViewModel
     /// and the end of the state when it is disposed.
     /// </summary>
     /// <remarks>
-    /// Reports and Stop are made on the UI thread, and a report is applied at once. Before, a report from another thread
+    /// Reports and Stop are made on the UI thread. A report of <see cref="Report"/> is applied at once; the report of
+    /// each item of <see cref="RunItemsAsync"/> is applied at the next yield or at the end (issue #173, see
+    /// <see cref="ReportDeferred"/>). Before, a report from another thread
     /// was posted to the synchronization context of the holder, but no caller reports from another thread: the work
     /// that runs off the UI thread (Task.Run) reports nothing, and the progress of a save goes through
     /// <see cref="SaveSession.Report"/>, which posts itself (issue #172 point 6).
@@ -1163,13 +1178,170 @@ public partial class MainWindowViewModel
             }
         }
 
-        /// <summary>Reports a count: <paramref name="completed"/> of <paramref name="total"/> items done.</summary>
+        /// <summary>
+        /// Reports a count: <paramref name="completed"/> of <paramref name="total"/> items done. The count goes to the
+        /// progress bar at once.
+        /// </summary>
         public void Report(int completed, int total)
+        {
+            SetCount(completed, total);
+            ApplyProgress();
+        }
+
+        /// <summary>
+        /// Whether <see cref="Completed"/> and <see cref="Total"/> hold a count that the progress bar does not show yet
+        /// (<see cref="ReportDeferred"/>).
+        /// </summary>
+        private bool _progressPending;
+
+        private void SetCount(int completed, int total)
         {
             Total = Math.Max(total, 0);
             Completed = Math.Clamp(completed, 0, Total);
+        }
+
+        /// <summary>
+        /// The report of an item done in <see cref="RunLoopAsync"/>: it sets <see cref="Completed"/> and
+        /// <see cref="Total"/> at once, and the progress bar takes the count at the next point where the window can
+        /// show it (<see cref="ApplyPendingProgress"/>).
+        /// </summary>
+        /// <remarks>
+        /// Issue #173 point 1: before, each item set the four bound properties and built the text of the count. A
+        /// batch of 10,000 small items raised about 20,000 notifications and built 10,000 texts, and the window
+        /// showed only the count of each yield (each <see cref="BusyYieldInterval"/>). Core throttles the progress of
+        /// a save for the same reason (SaveProgressThrottle). The count is applied before each point where the window
+        /// can paint it or where code outside the loop can read it: before a yield to the window, before the test
+        /// seam between two items, before an item that awaits (it can show a dialog), and when the loop ends (also
+        /// with a stop or an exception). So no window and no reader of the properties sees a count older than the
+        /// one of the last yield, and the last count of a batch is always shown. The text that names a count after a
+        /// batch (<see cref="StoppedSummary"/>, the status) comes from the counts of the batch, not from the
+        /// properties. No legacy counterpart: legacy batches show no progress.
+        /// </remarks>
+        private void ReportDeferred(int completed, int total)
+        {
+            SetCount(completed, total);
+            _progressPending = true;
+        }
+
+        /// <summary>Shows the count in the progress bar (<see cref="ApplyBusyProgress"/>).</summary>
+        private void ApplyProgress()
+        {
+            _progressPending = false;
             _owner.ApplyBusyProgress(this);
         }
+
+        /// <summary>Shows a count of <see cref="ReportDeferred"/> that is not shown yet.</summary>
+        private void ApplyPendingProgress()
+        {
+            if (_progressPending) ApplyProgress();
+        }
+
+        /// <summary>
+        /// The entries whose rows a batch of <see cref="RunLoopAsync"/> changed and did not refresh yet; null outside
+        /// such a batch. <see cref="SupersedeEntry"/> adds to it when an add of the batch replaces a resource
+        /// (<see cref="NewResourceResult.TryAdd"/>), and the rows are refreshed at each point where the window can
+        /// show them (<see cref="ApplyPendingRows"/>) and at the end of the batch.
+        /// </summary>
+        /// <remarks>
+        /// Issue #173: before, each replaced resource of a paste or an import refreshed its rows at once, with a pass
+        /// over all rows and an announcement of the selection state (five properties, each a pass over the selection
+        /// when it is read). A Replace paste of 20,000 resources took 10 seconds of that. The rows and the selection
+        /// state are brought up to date at each yield (<see cref="YieldIfDueAsync"/>), at the seam of the tests,
+        /// before a save of this operation (an auto-save of an import) and at the end of the batch. Between those
+        /// points the window can also paint during an await inside an item (the read of a source file, an error
+        /// message), and it then shows the rows that the batch replaced so far as they were before.
+        /// </remarks>
+        internal HashSet<IResourceIndexEntry>? RowsToRefresh { get; private set; }
+
+        /// <summary>The live entries by key for the adds of this operation (<see cref="LiveEntries"/>).</summary>
+        private LiveEntryIndex? _liveEntries;
+
+        /// <summary>
+        /// The first live entry of a key in the open package, as <see cref="DbpfPackage.Find(ResourceKey)"/> gives it,
+        /// with no pass over the index for each add of a batch (issue #173). Built at the first use. It follows the
+        /// adds and the marks of deleted entries, and it is built again after the package read its index again (an
+        /// auto-save of an import that holds the busy state; see <see cref="LiveEntryIndex"/>). It stops following the
+        /// package at the end of the operation (<see cref="Dispose"/>).
+        /// </summary>
+        internal LiveEntryIndex LiveEntries(DbpfPackage package)
+        {
+            if (_liveEntries == null || !_liveEntries.IsFor(package))
+            {
+                _liveEntries?.Dispose();
+                _liveEntries = new LiveEntryIndex(package);
+            }
+            return _liveEntries;
+        }
+
+        /// <summary>The index of <see cref="LiveEntries"/> if it was built, else null (for tests; it is disposed
+        /// after the operation ended, and its counts stay readable).</summary>
+        internal LiveEntryIndex? LiveEntriesIfBuilt => _liveEntries;
+
+        /// <summary>Keeps <see cref="LiveEntries"/>, if it was built, in step with an add of this operation.</summary>
+        internal void EntryAdded(DbpfPackage package, IResourceIndexEntry entry)
+        {
+            if (_liveEntries != null && _liveEntries.IsFor(package)) _liveEntries.Added(entry);
+        }
+
+        private IDisposable? _selectionStateDeferral;
+        private int _batchDepth;
+
+        /// <summary>Starts the deferred refresh of rows of a batch (<see cref="RowsToRefresh"/>); batches can nest.</summary>
+        private void BeginBatchRows()
+        {
+            if (_batchDepth++ > 0) return;
+            RowsToRefresh = new HashSet<IResourceIndexEntry>(ReferenceEqualityComparer.Instance);
+            _selectionStateDeferral = _owner.DeferSelectionState();
+        }
+
+        /// <summary>
+        /// Refreshes the rows of <see cref="RowsToRefresh"/> and announces a pending selection state: at a point where
+        /// the window can show them.
+        /// </summary>
+        private void ApplyPendingRows()
+        {
+            if (RowsToRefresh is { Count: > 0 } rows)
+            {
+                try
+                {
+                    _owner.RefreshItemsFor(rows);
+                }
+                finally
+                {
+                    rows.Clear();
+                }
+            }
+
+            if (_selectionStateDeferral != null) _owner.ApplyPendingSelectionState();
+        }
+
+        /// <summary>Ends the deferred refresh of <see cref="BeginBatchRows"/>, and applies what is pending.</summary>
+        private void EndBatchRows()
+        {
+            if (--_batchDepth > 0) return;
+            try
+            {
+                ApplyPendingRows();
+            }
+            finally
+            {
+                RowsToRefresh = null;
+                var deferral = _selectionStateDeferral;
+                _selectionStateDeferral = null;
+                deferral?.Dispose();
+            }
+        }
+
+        /// <summary>Shows the pending count and rows (<see cref="ApplyPendingProgress"/>, <see cref="ApplyPendingRows"/>).</summary>
+        private void ApplyPending()
+        {
+            ApplyPendingProgress();
+            ApplyPendingRows();
+        }
+
+        /// <summary>Shows the pending count, rows and selection state before a save of the package in this operation.</summary>
+        internal void ApplyPendingBeforeSave() => ApplyPending();
+
 
         /// <summary>
         /// Call before each item of a batch (never inside one), with the index of the item in the batch.
@@ -1188,7 +1360,12 @@ public partial class MainWindowViewModel
         {
             if (index > 0)
             {
-                if (_owner.BetweenItemsForTesting is { } hook) await hook(this);
+                if (_owner.BetweenItemsForTesting is { } hook)
+                {
+                    // The seam stands for a turn of the window: the count and the rows are shown there, as at a yield.
+                    ApplyPending();
+                    await hook(this);
+                }
                 await YieldIfDueAsync();
             }
 
@@ -1225,18 +1402,68 @@ public partial class MainWindowViewModel
 
         private async ValueTask<BatchEnd> RunLoopAsync(int count, Func<int, ValueTask<bool>> runItem)
         {
-            for (var i = 0; i < count; i++)
+            BeginBatchRows();
+            var failed = false;
+            try
             {
-                if (!await ContinueAsync(i)) return new(Stopped: true, Index: i);
-                if (!await runItem(i)) return new(Stopped: false, Index: i);
-                Report(i + 1, count);
+                for (var i = 0; i < count; i++)
+                {
+                    if (!await ContinueAsync(i)) return new(Stopped: true, Index: i);
+                    var item = runItem(i);
+
+                    // An item that awaits gives the window a turn, and it can show a dialog: the window shows the
+                    // count and the rows before the item, as it did when each item applied its report.
+                    if (!item.IsCompleted) ApplyPending();
+                    if (!await item) return new(Stopped: false, Index: i);
+                    ReportDeferred(i + 1, count);
+                }
+                return new(Stopped: false, Index: count);
             }
-            return new(Stopped: false, Index: count);
+            catch
+            {
+                failed = true;
+                throw;
+            }
+            finally
+            {
+                // The last count and the rows of the batch are always shown, also after a stop or an exception. After
+                // an exception, an exception of these steps does not replace it.
+                if (failed)
+                {
+                    KeepFirstException(ApplyPendingProgress);
+                    KeepFirstException(EndBatchRows);
+                }
+                else
+                {
+                    try
+                    {
+                        ApplyPendingProgress();
+                    }
+                    finally
+                    {
+                        EndBatchRows();
+                    }
+                }
+            }
         }
 
-        private async ValueTask YieldIfDueAsync()
+        /// <summary>
+        /// Lets the window handle input and repaint when <see cref="BusyYieldInterval"/> passed since the last yield,
+        /// and shows the count and the pending rows of the batch first. It does not check Stop: a caller that may stop
+        /// calls <see cref="ContinueAsync"/>. The import of packages calls it while it adds the resources of one source
+        /// package, where a stop is not wanted (issue #173 point 2).
+        /// </summary>
+        /// <remarks>
+        /// Call it only while this object holds the busy state, and only at a point where the package and the rows may
+        /// be shown as they are: the user gets a turn there (paint, and input that the busy state does not refuse,
+        /// such as Stop), so no change of the package may be half done.
+        /// </remarks>
+        internal async ValueTask YieldIfDueAsync()
         {
+            Debug.Assert(HoldsBusyState, "only the holder of the busy state yields from its batch");
             if (Stopwatch.GetElapsedTime(_lastYield) < _owner.BusyYieldInterval) return;
+
+            ApplyPending();
 
             if (_owner.YieldForTesting is { } yield)
             {
@@ -1288,6 +1515,7 @@ public partial class MainWindowViewModel
             }
             finally
             {
+                _liveEntries?.Dispose();
                 _stop.Dispose();
 
                 // Always release the work that waits for the state (WaitUntilIdleAsync).

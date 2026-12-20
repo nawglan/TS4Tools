@@ -435,48 +435,129 @@ public partial class MainWindowViewModel
         }
 
         var result = items.ToList();
-        var selected = SelectedResources.Where(result.Contains).ToList();
+        var listed = new HashSet<ResourceItemViewModel>(result, ReferenceEqualityComparer.Instance);
+        var selected = SelectedResources.Where(listed.Contains).ToList();
         var primary = SelectedResource;
-        var primaryRemains = primary != null && result.Contains(primary);
+        var primaryRemains = primary != null && listed.Contains(primary);
 
         // Rebuilding empties the list control, which would clear the selection; keep it away from
         // the selection handling and put it back afterwards (legacy re-selects the selected resource).
         var wasSuppressed = _suppressSelectionHandling;
         _suppressSelectionHandling = true;
+        var deferral = DeferSelectionState();
         try
         {
-            FilteredResources.Clear();
-            foreach (var item in result)
-            {
-                FilteredResources.Add(item);
-            }
+            // Issue #173: one reset with the new rows, in place of a clear and an add for each row. See
+            // BrowserRowCollection for why. A list that did not change is not touched at all, and its selected row
+            // and loaded row stay.
+            var changed = !FilteredResources.SequenceEqual(result, ReferenceEqualityComparer.Instance);
+            if (changed) _filteredResources.ReplaceAll(result);
 
-            if (primary != null && !primaryRemains)
-            {
-                SelectedResource = null;
-            }
-            else if (primary != null)
-            {
-                SelectedResource = primary;
-            }
+            RestoreSelection(selected, listed);
+            if (changed) SettleSelectedResource(primary, primaryRemains, result);
 
-            SelectedResources.Clear();
-            foreach (var item in selected)
-            {
-                SelectedResources.Add(item);
-            }
+            // The selection state is announced once, at the end of the deferral, also when the selection did not
+            // change: a rebuild follows changes of the rows (a delete, a compression), and before issue #173 each
+            // rebuild selected every row again, which announced it.
+            OnSelectionStateChanged();
         }
         finally
         {
             _suppressSelectionHandling = wasSuppressed;
+            deferral.Dispose();
         }
 
-        if (primary != null && !primaryRemains && !wasSuppressed)
+        // The loaded row follows the selected row: a selected row that the rebuild changed is loaded (or the editor is
+        // emptied for none), as a selection change does.
+        if (!ReferenceEquals(SelectedResource, primary) && !wasSuppressed)
         {
             _pendingSelectionTask = RunGuardedAsync(HandleSelectedResourceChangedAsync, "Error loading resource");
         }
 
         OnPropertyChanged(nameof(VisibleCount));
+    }
+
+    /// <summary>
+    /// Sets <see cref="SelectedResource"/> after a reset of the list, with no change of the selection of the grid.
+    /// </summary>
+    /// <param name="primary">The selected row before the rebuild.</param>
+    /// <param name="primaryRemains">Whether <paramref name="primary"/> is still listed.</param>
+    /// <param name="result">The new rows, in their order.</param>
+    /// <remarks>
+    /// At a reset the grid keeps its selected rows and sets its own selected row, which the binding writes into
+    /// <see cref="SelectedResource"/>: its current row if that row is selected, else its first selected row by
+    /// position. In Extended mode the only public way to make another row the selected row of the grid is its
+    /// SelectedItem setter, and that selects this one row only: each other row was then selected again, one change
+    /// of the grid for each row (8.9 s for 3,990 rows, more than 4 minutes for 20,000). So the row that the grid chose
+    /// stays when it is selected, also when it is not the row from before the rebuild (a current row that the user
+    /// unselected with Ctrl+click), and the caller loads it. Without a grid (or with no selected row) the row from
+    /// before stays if it is still listed; if it left, the first selected row of the list takes its place, as the grid
+    /// does; with no selected row nothing is selected. Issue #173, planned difference from the code before it: that
+    /// code wrote the row from before back into the grid and selected the other rows again, or (when the row from
+    /// before left) cleared it, and in both cases the selected row of the grid could end as a row that was not
+    /// loaded. Legacy (BrowserWidget.cs lines 622-697) keeps the one selected resource of its ListView.
+    /// </remarks>
+    private void SettleSelectedResource(ResourceItemViewModel? primary, bool primaryRemains,
+        List<ResourceItemViewModel> result)
+    {
+        var current = SelectedResource;
+        if (current == null && primary == null) return;
+
+        var selectedNow = SelectedResources.ToHashSet(ReferenceEqualityComparer.Instance);
+        if (current != null && (ReferenceEquals(current, primary) ? primaryRemains : selectedNow.Contains(current)))
+        {
+            return;
+        }
+
+        if (primaryRemains)
+        {
+            SelectedResource = primary;
+        }
+        else
+        {
+            SelectedResource = selectedNow.Count > 0 ? result.FirstOrDefault(selectedNow.Contains) : null;
+        }
+    }
+
+    /// <summary>
+    /// Makes <see cref="SelectedResources"/> equal to <paramref name="selected"/> (the selected rows that are still
+    /// listed, in their order), with no change when it is equal already, so that the list control keeps its
+    /// selection. When the selection holds each row of <paramref name="selected"/> and no other listed row, only the
+    /// rows that are no longer listed are removed, one by one. Otherwise (the control dropped its selection at the
+    /// reset of the list, or selected another row there) the selection is cleared and filled again, as before issue
+    /// #173: one change of the control for each row, and the same selected rows as the fast way. The selected row
+    /// (<see cref="SelectedResource"/>) and the loaded row can then differ from the fast way: the first row that the
+    /// fill selects becomes the selected row of the control, and the caller loads it. With uncommitted text in the
+    /// editor, that load can open the commit question.
+    /// </summary>
+    /// <remarks>
+    /// Issue #173: before, each rebuild cleared the list and added every row again. The clear empties the selection
+    /// of the list control, and the rebuild then selected each row again, one at a time. With 20,000 rows selected
+    /// (Select All, Copy, Paste, or a sort) the window froze for minutes: the control announces each change of its
+    /// selection with a pass over its whole selection. The list control keeps its selection at the one reset of
+    /// <see cref="BrowserRowCollection.ReplaceAll"/>, so the view model is in most cases equal already here. The test
+    /// is by membership, not by count: a control that selected its current row alone at the reset can hold as many
+    /// listed rows as <paramref name="selected"/>, but other ones.
+    /// </remarks>
+    private void RestoreSelection(List<ResourceItemViewModel> selected, HashSet<ResourceItemViewModel> listed)
+    {
+        if (SelectedResources.SequenceEqual(selected)) return;
+
+        var held = SelectedResources.ToHashSet(ReferenceEqualityComparer.Instance);
+        if (selected.All(held.Contains) && SelectedResources.Count(listed.Contains) == selected.Count)
+        {
+            for (var i = SelectedResources.Count - 1; i >= 0; i--)
+            {
+                if (!listed.Contains(SelectedResources[i])) SelectedResources.RemoveAt(i);
+            }
+            return;
+        }
+
+        SelectedResources.Clear();
+        foreach (var item in selected)
+        {
+            SelectedResources.Add(item);
+        }
     }
 
     /// <summary>Copies the index entry fields shown in the columns into the list items.</summary>

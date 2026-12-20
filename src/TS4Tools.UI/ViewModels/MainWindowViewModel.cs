@@ -43,6 +43,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     // Current resource edit state.
     // Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 695-705 (resource, resourceIsDirty)
     private ResourceItemViewModel? _loadedResourceItem;
+
+    /// <summary>The row whose resource the editor area shows, or null (for tests).</summary>
+    internal ResourceItemViewModel? LoadedResourceItemForTesting => _loadedResourceItem;
     private object? _currentEditorViewModel;
     private IResourceEditorViewModel? _currentEditor;
     private Control? _currentEditorView;
@@ -174,7 +177,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
     public ObservableCollection<ResourceItemViewModel> Resources { get; } = [];
 
-    public ObservableCollection<ResourceItemViewModel> FilteredResources { get; } = [];
+    public ObservableCollection<ResourceItemViewModel> FilteredResources => _filteredResources;
+
+    private readonly BrowserRowCollection _filteredResources = [];
 
     /// <summary>
     /// The currently selected resources (for multi-select operations).
@@ -370,6 +375,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         if (_package == null)
         {
             StopResourceNameRead();
+            OnPropertyChanged(nameof(VisibleCount));
             return;
         }
 
@@ -3514,6 +3520,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         FilteredResources.Clear();
         PackageInfo.Update(null);
         UpdateTitle();
+        OnPropertyChanged(nameof(VisibleCount)); // the Filter pane shows the count of the list that was just cleared
         OnPropertyChanged(nameof(HasOpenPackage));
         OnPropertyChanged(nameof(ResourceCount));
         OnPropertyChanged(nameof(CanSave));

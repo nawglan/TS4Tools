@@ -110,7 +110,63 @@ public partial class MainWindowViewModel
         }
     }
 
+    /// <summary>
+    /// While above zero, <see cref="OnSelectionStateChanged"/> only records that the state changed. It is announced
+    /// once when the last <see cref="DeferSelectionState"/> scope ends, or earlier by
+    /// <see cref="ApplyPendingSelectionState"/>. Each announcement makes the bindings read the selection state, which
+    /// is a pass over the selection (issue #173).
+    /// </summary>
+    private int _selectionStateDeferrals;
+
+    /// <summary>Whether the selection state changed while it was deferred (<see cref="_selectionStateDeferrals"/>).</summary>
+    private bool _selectionStatePending;
+
+    /// <summary>
+    /// Defers the announcement of the selection state (<see cref="SelectionDeletedState"/> and the others) until the
+    /// returned scope is disposed: a change of the selection or of many rows then announces it once, not once for
+    /// each row (issue #173). Scopes can be nested; the last one to end announces a pending change.
+    /// </summary>
+    internal IDisposable DeferSelectionState()
+    {
+        _selectionStateDeferrals++;
+        return new SelectionStateDeferral(this);
+    }
+
+    /// <summary>
+    /// Announces a selection state change that is pending under a <see cref="DeferSelectionState"/> scope now, so
+    /// that the window shows the current state at a yield of a long batch. The scope stays in effect.
+    /// </summary>
+    internal void ApplyPendingSelectionState()
+    {
+        if (!_selectionStatePending) return;
+        _selectionStatePending = false;
+        AnnounceSelectionState();
+    }
+
     private void OnSelectionStateChanged()
+    {
+        if (_selectionStateDeferrals > 0)
+        {
+            _selectionStatePending = true;
+            return;
+        }
+
+        AnnounceSelectionState();
+    }
+
+    private sealed class SelectionStateDeferral(MainWindowViewModel owner) : IDisposable
+    {
+        private bool _disposed;
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            if (--owner._selectionStateDeferrals == 0) owner.ApplyPendingSelectionState();
+        }
+    }
+
+    private void AnnounceSelectionState()
     {
         OnPropertyChanged(nameof(SelectionCompressedState));
         OnPropertyChanged(nameof(SelectionDeletedState));
@@ -243,11 +299,16 @@ public partial class MainWindowViewModel
     /// the user is told.
     /// </para>
     /// </remarks>
-    private ResourceItemViewModel? SupersedeEntry(DbpfPackage package, IResourceIndexEntry entry, BusyOperation? owner)
+    /// <param name="refreshLater">Null: the rows of the entry are refreshed now. Else the entry is added to this set,
+    /// and the caller refreshes the rows of the set once (<see cref="RefreshItemsFor(HashSet{IResourceIndexEntry})"/>),
+    /// as the DBC clean up does at its end.</param>
+    private ResourceItemViewModel? SupersedeEntry(DbpfPackage package, IResourceIndexEntry entry, BusyOperation? owner,
+        HashSet<IResourceIndexEntry>? refreshLater = null)
     {
         package.DeleteResource(entry);
         var dropped = DropEditsOfSupersededEntry(entry, owner);
-        RefreshItemsFor(entry);
+        if (refreshLater != null) refreshLater.Add(entry);
+        else RefreshItemsFor(entry);
         _supersededEntries.AddOrUpdate(entry, SupersededMarker);
         return dropped;
     }
@@ -392,6 +453,22 @@ public partial class MainWindowViewModel
     /// </summary>
     internal Task ReplacedEditsNoticeTask => _replacedEditsNoticeTask;
 
+    /// <summary>
+    /// Runs <paramref name="step"/> at the end of a batch that failed: an exception of the step is written to the debug
+    /// output and does not replace the exception of the batch, which is the one to report.
+    /// </summary>
+    private static void KeepFirstException(Action step)
+    {
+        try
+        {
+            step();
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[TS4Tools] A step at the end of a failed batch failed too: {ErrorText.Full(ex)}");
+        }
+    }
+
     private void RefreshItemsFor(IResourceIndexEntry entry)
     {
         var refreshed = new List<ResourceItemViewModel>();
@@ -405,6 +482,32 @@ public partial class MainWindowViewModel
         }
 
         // The data can be new, and the entry can be marked deleted now: read the names again (issue #268).
+        UpdateRowNames(refreshed, reread: true);
+        OnSelectionStateChanged();
+    }
+
+    /// <summary>
+    /// <see cref="RefreshItemsFor(IResourceIndexEntry)"/> for many entries, with one pass over the rows: for a batch
+    /// that changes many entries with no await in between, or that refreshes its rows once at its end (the DBC clean
+    /// up, issue #173 point 3).
+    /// </summary>
+    /// <param name="entries">The changed entries, a set with <see cref="ReferenceEqualityComparer"/>, as
+    /// <see cref="RefreshItemsFor(IResourceIndexEntry)"/> compares a row's entry. Nothing is done for an empty set.</param>
+    private void RefreshItemsFor(HashSet<IResourceIndexEntry> entries)
+    {
+        Debug.Assert(ReferenceEquals(entries.Comparer, ReferenceEqualityComparer.Instance),
+            "the entries of the rows are compared by reference");
+        if (entries.Count == 0) return;
+        var refreshed = new List<ResourceItemViewModel>();
+        foreach (var item in Resources)
+        {
+            if (item.Entry is { } entry && entries.Contains(entry))
+            {
+                item.Refresh();
+                refreshed.Add(item);
+            }
+        }
+
         UpdateRowNames(refreshed, reread: true);
         OnSelectionStateChanged();
     }
@@ -626,12 +729,22 @@ public partial class MainWindowViewModel
             if (owner != null) vm.ThrowIfNotHolder(owner);
             if (vm._package is not { } package || !vm.EnsureWritable(owner)) return null;
 
-            var existing = replacing ?? package.Find(key);
+            // With Allow the existing resource is neither rejected nor replaced, so it is not looked up: a scan of the
+            // index for each resource of a batch with Allow (an Import DBC, its clean up) costs time for nothing
+            // (issue #173 point 3).
+            // With Allow, replacing is not read either: Allow neither rejects nor replaces an existing resource.
+            // A holder finds the existing resource in the live entries of its operation, built once for its batch,
+            // not with a pass over the index for each add (issue #173).
+            var existing = dups == ImportDuplicateHandling.Allow
+                ? null
+                : replacing ?? (owner != null ? owner.LiveEntries(package).Find(key) : package.Find(key));
             if (existing != null && dups == ImportDuplicateHandling.Reject) return null;
 
-            // Source: MainForm.cs lines 1725-1728 (the replaced entry is marked deleted before the add).
+            // Source: MainForm.cs lines 1725-1728 (the replaced entry is marked deleted before the add). In a batch
+            // the rows of the replaced entry are refreshed at the next point where the window can show them
+            // (BusyOperation.RowsToRefresh), not with a pass over all rows for each add (issue #173).
             var editsDroppedOf = existing != null && dups == ImportDuplicateHandling.Replace
-                ? vm.SupersedeEntry(package, existing, owner)
+                ? vm.SupersedeEntry(package, existing, owner, refreshLater: owner?.RowsToRefresh)
                 : null;
 
             // DbpfPackage.AddResource returns null only for a rejected duplicate, and rejectDuplicates is false here.
@@ -639,6 +752,7 @@ public partial class MainWindowViewModel
             // reported as an add.
             var entry = package.AddResource(key, data, rejectDuplicates: false)
                 ?? throw new UnreachableException("AddResource returned no entry with rejectDuplicates: false");
+            owner?.EntryAdded(package, entry);
 
             // Source: MainForm.cs line 1737 (rie.Compressed = compress ? 0x5A42 : 0)
             package.SetCompression(entry, compress ? ZlibCompression : (ushort)0);
@@ -1588,9 +1702,9 @@ public partial class MainWindowViewModel
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 711-761 (ImportBatch(IList&lt;MyDataFormat&gt;)).
     /// The paste holds the busy state from before its dialog, and stops between two resources when the user presses
-    /// Stop (no legacy counterpart: legacy runs on the UI thread and cannot be stopped).
+    /// Stop (no legacy counterpart: legacy runs on the UI thread and cannot be stopped). Internal for tests.
     /// </remarks>
-    private async Task ImportBatchAsync(IReadOnlyList<CopiedResource> ldata)
+    internal async Task ImportBatchAsync(IReadOnlyList<CopiedResource> ldata)
     {
         const string title = "Resource->Paste";
         if (!EnsureWritable()) return;
@@ -1605,15 +1719,7 @@ public partial class MainWindowViewModel
             var batch = new ImportBatchViewModel(ldata.Select(d => d.Tgin.ToFileName()), ImportBatchMode.Paste, title);
             if (!await ResourceOpsDialogs.ShowImportBatchAsync(batch)) return;
 
-            var output = new List<CopiedResource>();
-            foreach (var name in batch.Items)
-            {
-                var match = ldata.FirstOrDefault(d => d.Tgin.ToFileName() == name);
-                if (match != null)
-                {
-                    output.Add(match);
-                }
-            }
+            var output = MatchByName(batch.Items, ldata, d => d.Tgin.ToFileName());
 
             if (output.Count == 0) return;
             if (output.Count == 1)
@@ -1651,6 +1757,30 @@ public partial class MainWindowViewModel
         }
 
         StatusMessage = $"Pasted {added} resource(s)";
+    }
+
+    /// <summary>
+    /// For each name of <paramref name="names"/>, in its order, the first item of <paramref name="items"/> with that
+    /// name (ordinal); a name with no item gives nothing. Paste and Import Thumbnails find the data of the rows of
+    /// their Import Batch dialog with it.
+    /// </summary>
+    /// <remarks>
+    /// Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 711-761 (ImportBatch: the data of each name
+    /// of the dialog). Issue #173 point 4: before, each name searched the whole list with <c>FirstOrDefault</c> and
+    /// built the name of each item for each comparison, so a paste of n resources built n² names. The names are built
+    /// once now, and <c>TryAdd</c> keeps the first item of a name, as <c>FirstOrDefault</c> did. Internal for tests.
+    /// </remarks>
+    internal static List<T> MatchByName<T>(IEnumerable<string> names, IEnumerable<T> items, Func<T, string> nameOf)
+    {
+        var byName = new Dictionary<string, T>(StringComparer.Ordinal);
+        foreach (var item in items) byName.TryAdd(nameOf(item), item);
+
+        var result = new List<T>();
+        foreach (var name in names)
+        {
+            if (byName.TryGetValue(name, out var match)) result.Add(match);
+        }
+        return result;
     }
 
     /// <summary>
@@ -2283,57 +2413,81 @@ public partial class MainWindowViewModel
         var total = 0;
         var stopped = false;
         var failed = false;
+        var changedEntries = new HashSet<IResourceIndexEntry>(ReferenceEqualityComparer.Instance);
         StatusMessage = "Doing DBC clean up...";
         try
         {
-            var dupKeys = DuplicateKeys(package.FindAll(e => e.Key.ResourceType == StblResourceType));
-            total = dupKeys.Count;
-            var run = await busy.RunPhaseAsync("Cleaning up", "string tables", total, async i =>
+            // The string tables of each duplicate key, found with one pass over the index (issue #173 point 3).
+            // Before, the index was scanned again for each key. The lists stay valid: the package cannot change
+            // while the busy state is held except by this loop, and the loop changes only the entries of the key
+            // that it merges (it marks them deleted and adds one entry with that key).
+            var dupGroups = DuplicateGroups(package.FindAll(e => e.Key.ResourceType == StblResourceType));
+            total = dupGroups.Count;
+            BatchEnd run;
+            try
             {
-                // One key is merged as a whole: its tables are read, then the merged table is added and the old
-                // ones are deleted with no await in between.
-                var dupKey = dupKeys[i];
-                var olds = package.FindAll(e => e.Key == dupKey).ToList();
-                var mergedStbl = new StblResource(dupKey, ReadOnlyMemory<byte>.Empty);
-                foreach (var old in olds)
+                run = await busy.RunPhaseAsync("Cleaning up", "string tables", total, async i =>
                 {
-                    var oldStbl = new StblResource(dupKey, await package.GetResourceDataAsync(old));
-                    foreach (var entry in oldStbl.Entries)
+                    // One key is merged as a whole: its tables are read, then the merged table is added and the old
+                    // ones are deleted with no await in between.
+                    var (dupKey, olds) = dupGroups[i];
+                    var mergedStbl = new StblResource(dupKey, ReadOnlyMemory<byte>.Empty);
+                    foreach (var old in olds)
                     {
-                        if (!mergedStbl.ContainsKey(entry.KeyHash))
+                        var oldStbl = new StblResource(dupKey, await package.GetResourceDataAsync(old));
+                        foreach (var entry in oldStbl.Entries)
                         {
-                            mergedStbl.Add(entry.KeyHash, entry.Value, entry.Flags);
+                            if (!mergedStbl.ContainsKey(entry.KeyHash))
+                            {
+                                mergedStbl.Add(entry.KeyHash, entry.Value, entry.Flags);
+                            }
                         }
                     }
-                }
-                Debug.Assert(ReferenceEquals(_package, package) && packageSession == _packageSession,
-                    "the package cannot change while the busy state is held");
+                    Debug.Assert(ReferenceEquals(_package, package) && packageSession == _packageSession,
+                        "the package cannot change while the busy state is held");
 
-                var newEntry = NewResource(dupKey, mergedStbl.Data, ImportDuplicateHandling.Allow, compress: true,
-                    busy);
-                foreach (var old in olds)
-                {
+                    var newEntry = NewResource(dupKey, mergedStbl.Data, ImportDuplicateHandling.Allow, compress: true,
+                        busy);
+                    foreach (var old in olds)
+                    {
+                        if (newEntry != null)
+                        {
+                            // The merged table replaces each old one (see SupersedeEntry). If one of them is loaded
+                            // with uncommitted edits, they are dropped, and the end of the busy state tells the user.
+                            SupersedeEntry(package, old, busy, refreshLater: changedEntries);
+                        }
+                        else
+                        {
+                            // No merged table was added, so nothing replaces the old one: it is only deleted, as in
+                            // legacy (Import.cs lines 228-285).
+                            package.DeleteResource(old);
+                            changedEntries.Add(old);
+                        }
+                    }
                     if (newEntry != null)
                     {
-                        // The merged table replaces each old one (see SupersedeEntry). If one of them is loaded with
-                        // uncommitted edits, they are dropped, and the end of the busy state tells the user.
-                        SupersedeEntry(package, old, busy);
+                        AddResourceItem(newEntry, select: false, refreshList: false);
                     }
-                    else
-                    {
-                        // No merged table was added, so nothing replaces the old one: it is only deleted, as in
-                        // legacy (Import.cs lines 228-285).
-                        package.DeleteResource(old);
-                        RefreshItemsFor(old);
-                    }
-                }
-                if (newEntry != null)
-                {
-                    AddResourceItem(newEntry, select: false, refreshList: false);
-                }
-                merged++;
-                return true;
-            });
+                    merged++;
+                    return true;
+                });
+            }
+            catch
+            {
+                // The rows are refreshed after an error too, but an error of that refresh must not replace the error
+                // of the loop, which is the one to report.
+                KeepFirstException(() => RefreshItemsFor(changedEntries));
+                changedEntries.Clear();
+                throw;
+            }
+            finally
+            {
+                // The rows of the old tables are refreshed once, after the loop (issue #173 point 3), also after a
+                // stop: before, each old table scanned all rows. The model of each row (its entry) is current at every
+                // point; only the repaint of a row waits for this. After an error the set is empty here (see catch).
+                RefreshItemsFor(changedEntries);
+                changedEntries.Clear();
+            }
             stopped = run.Stopped;
 
             if (!stopped)
@@ -2344,14 +2498,15 @@ public partial class MainWindowViewModel
                 foreach (var manifest in package.FindAll(e => e.Key.ResourceType == Sims3PackManifestType && !e.IsDeleted).ToList())
                 {
                     package.DeleteResource(manifest);
-                    RefreshItemsFor(manifest);
+                    changedEntries.Add(manifest);
                     SetPackageDirty(true);
                 }
+                RefreshItemsFor(changedEntries);
             }
             ApplyFilter();
 
             // Source: Import.cs lines 279-283 (remaining duplicate XMLs are too messy to fix automatically)
-            if (!stopped && DuplicateKeys(package.FindAll(e => DbcXmlTypes.Contains(e.Key.ResourceType))).Count > 0)
+            if (!stopped && DuplicateGroups(package.FindAll(e => DbcXmlTypes.Contains(e.Key.ResourceType))).Count > 0)
             {
                 await ResourceOpsDialogs.ShowMessageAsync("Manual merge of XML files required.", title);
             }
@@ -2367,17 +2522,32 @@ public partial class MainWindowViewModel
         return new(merged, total, stopped, failed);
     }
 
-    // Source: Import.cs lines 288-303 (DupsOnly: one key for each key that occurs more than once)
-    private static List<ResourceKey> DuplicateKeys(IEnumerable<IResourceIndexEntry> entries)
+    /// <summary>
+    /// The keys that occur more than once in <paramref name="entries"/>, each with its entries in the order of
+    /// <paramref name="entries"/>. The keys are in the order in which each one occurs for the second time, as legacy
+    /// DupsOnly gives them.
+    /// </summary>
+    /// <remarks>
+    /// Source: Import.cs lines 288-303 (DupsOnly: one key for each key that occurs more than once). One pass, with
+    /// dictionaries (issue #173 point 3). Before, a list of the keys found was searched for each entry
+    /// (<c>List.Contains</c>), and the clean up scanned the index once more for the entries of each key.
+    /// Internal for tests.
+    /// </remarks>
+    internal static List<(ResourceKey Key, List<IResourceIndexEntry> Entries)> DuplicateGroups(
+        IEnumerable<IResourceIndexEntry> entries)
     {
-        var seen = new HashSet<ResourceKey>();
-        var result = new List<ResourceKey>();
+        var byKey = new Dictionary<ResourceKey, List<IResourceIndexEntry>>();
+        var result = new List<(ResourceKey Key, List<IResourceIndexEntry> Entries)>();
         foreach (var entry in entries)
         {
-            if (!seen.Add(entry.Key) && !result.Contains(entry.Key))
+            var key = entry.Key;
+            if (!byKey.TryGetValue(key, out var list))
             {
-                result.Add(entry.Key);
+                byKey.Add(key, [entry]);
+                continue;
             }
+            list.Add(entry);
+            if (list.Count == 2) result.Add((key, list));
         }
         return result;
     }
@@ -2497,8 +2667,7 @@ public partial class MainWindowViewModel
             if (!await ResourceOpsDialogs.ShowImportBatchAsync(batch)) return;
 
             var s = batch.Settings;
-            var items = batch.Items
-                .Select(name => converted.FirstOrDefault(c => c.FileName == name))
+            var items = MatchByName(batch.Items, converted, c => c.FileName)
                 .Where(match => match.Data != null)
                 .ToList();
             total = items.Count;
@@ -3249,6 +3418,12 @@ public partial class MainWindowViewModel
 
                     foreach (var (key, data) in toAdd)
                     {
+                        // The resources are in memory, so this loop does not await by itself: for a large source
+                        // package the window would not repaint and Stop would get no turn until the source is done.
+                        // It yields to the window from time to time, and it does not check Stop: a source package is
+                        // added as a whole, and a stop takes effect before the next one (issue #173 point 2).
+                        await busy.YieldIfDueAsync();
+
                         // Source: Import.cs lines 426-433 (with Allow, only types in dupsList may be duplicated;
                         // other types replace)
                         var dupThis = dups == ImportDuplicateHandling.Allow && dupsList != null && !dupsList.Contains(key.ResourceType)
@@ -3351,8 +3526,14 @@ public partial class MainWindowViewModel
     /// <param name="owner">As in <see cref="SaveCurrentPackageAsync(BusyOperation?)"/>.</param>
     /// <param name="editsAsked"><see cref="ResolvedEdits.EditsLeft"/> of that prompt, or null.</param>
     /// <returns>The result of the save, with the reason of a save that did not save.</returns>
-    private Task<SaveOutcome> SaveCurrentPackageAsync(BusyOperation? owner, EditToken? editsAsked) =>
-        AutoSaveIsSaveAs ? SavePackageAsAsync(owner, editsAsked) : SavePackageAsync(owner);
+    private Task<SaveOutcome> SaveCurrentPackageAsync(BusyOperation? owner, EditToken? editsAsked)
+    {
+        // Issue #173: the rows that the batch replaced so far, and the selection state, are shown before the save
+        // opens a dialog or lets the window paint. The save reads the index again, so this is also the last point
+        // where the pending rows name the entries that the rows hold.
+        owner?.ApplyPendingBeforeSave();
+        return AutoSaveIsSaveAs ? SavePackageAsAsync(owner, editsAsked) : SavePackageAsync(owner);
+    }
 
     /// <summary>
     /// Whether <see cref="SaveCurrentPackageAsync(BusyOperation?)"/> is a Save As, which opens the saved file again

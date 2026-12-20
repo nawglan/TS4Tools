@@ -186,6 +186,31 @@ public sealed class ShellBrowserTests
     }
 
     [Fact]
+    public async Task ClosePackage_AnnouncesTheCountOfTheEmptyList()
+    {
+        // The Filter pane binds VisibleCount. The close emptied the list and the pane kept the old count over it.
+        var vm = await CreateAsync();
+        vm.VisibleCount.Should().Be(3);
+        var announced = new List<int>();
+        PropertyChangedEventHandler onVm = (_, e) =>
+        {
+            if (e.PropertyName == nameof(MainWindowViewModel.VisibleCount)) announced.Add(vm.VisibleCount);
+        };
+        vm.PropertyChanged += onVm;
+        try
+        {
+            await vm.ClosePackageCommand.ExecuteAsync(null);
+        }
+        finally
+        {
+            vm.PropertyChanged -= onVm;
+        }
+
+        vm.HasOpenPackage.Should().BeFalse();
+        announced.Should().NotBeEmpty().And.EndWith(0);
+    }
+
+    [Fact]
     public async Task Filter_ByTypeExact_ListsOnlyMatchingAndCountsThem()
     {
         var vm = await CreateAsync();
