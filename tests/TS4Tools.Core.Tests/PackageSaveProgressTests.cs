@@ -252,6 +252,33 @@ public sealed class PackageSaveProgressTests : IDisposable
     }
 
     [Fact]
+    public async Task SaveAsAsync_ReporterThrows_KeepsExistingTargetAndLeavesNoTemporaryFile()
+    {
+        var target = await CreatePackageFileAsync(2);
+        var before = await File.ReadAllBytesAsync(target, TestContext.Current.CancellationToken);
+        using var package = CreatePackage(5);
+        var recorder = new Recorder(r => r.Phase == PackageSavePhase.WritingResources && r.Completed == 2);
+
+        var save = async () => await package.SaveAsAsync(target, recorder, TestContext.Current.CancellationToken);
+
+        await save.Should().ThrowAsync<InvalidOperationException>();
+        (await File.ReadAllBytesAsync(target, TestContext.Current.CancellationToken)).Should().Equal(before);
+        Directory.GetFiles(_tempDir, "*.tmp-*").Should().BeEmpty("the temporary file is removed");
+    }
+
+    [Fact]
+    public async Task SaveToStreamAsync_ReporterThrows_PassesTheExceptionOn()
+    {
+        using var package = CreatePackage(5);
+        var recorder = new Recorder(r => r.Completed == 2);
+
+        var save = async () => await package.SaveToStreamAsync(new MemoryStream(), recorder, TestContext.Current.CancellationToken);
+
+        await save.Should().ThrowAsync<InvalidOperationException>().WithMessage("progress reporter failed");
+        recorder.Reports.Should().NotContain(r => r.Completed == r.Total, "a save that fails sends no last report");
+    }
+
+    [Fact]
     public async Task SaveAsync_ReporterThrowsWhileReplacingFile_SaveStillCompletes()
     {
         var path = await CreatePackageFileAsync(5);

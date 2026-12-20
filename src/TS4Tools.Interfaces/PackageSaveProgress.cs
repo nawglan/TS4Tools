@@ -35,8 +35,12 @@ public enum PackageSavePhase
 /// member of <see cref="IMutablePackage"/> can use it. In this version only <c>DbpfPackage</c> in TS4Tools.Core
 /// reports progress, through its overloads of <c>SaveAsync</c>, <c>SaveAsAsync</c> and <c>SaveToStreamAsync</c>;
 /// <see cref="IMutablePackage"/> has no member for it.
-/// Each phase starts with a report of 0 and ends with a report where <see cref="Completed"/> equals
-/// <see cref="Total"/>. In between, reports are thinned out (about one per 0.1 %), so a package with tens of
+/// Each phase starts with a report of 0. A phase that completes ends with a report where <see cref="Completed"/>
+/// equals <see cref="Total"/>. A save that fails or is cancelled sends no last report. A write error, a cancel or a
+/// receiver that throws ends <see cref="PackageSavePhase.WritingResources"/> with no last report. In
+/// <see cref="PackageSavePhase.ReplacingFile"/> the save ignores an exception of the receiver and sends no more
+/// reports. So a receiver must not wait for <c>Completed == Total</c> to learn that the save ended: the end of the
+/// save is the end of the call. In between, reports are thinned out (about one per 0.1 %), so a package with tens of
 /// thousands of resources does not produce one report per resource.
 /// No legacy counterpart: legacy s4pi saves without reporting progress (Package.cs lines 54-174).
 /// The three positional members are fixed. A later version adds data only as properties with an init accessor, so
