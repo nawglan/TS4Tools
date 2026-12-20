@@ -174,7 +174,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
     public ObservableCollection<ResourceItemViewModel> Resources { get; } = [];
 
-    public ObservableCollection<ResourceItemViewModel> FilteredResources { get; } = [];
+    public ObservableCollection<ResourceItemViewModel> FilteredResources => _filteredResources;
+
+    private readonly BrowserRowCollection _filteredResources = [];
 
     /// <summary>
     /// The currently selected resources (for multi-select operations).

@@ -444,21 +444,25 @@ public partial class MainWindowViewModel
         // the selection handling and put it back afterwards (legacy re-selects the selected resource).
         var wasSuppressed = _suppressSelectionHandling;
         _suppressSelectionHandling = true;
-        _selectionStateDeferrals++;
+        var deferral = DeferSelectionState();
         try
         {
-            if (!TryAddRowsInPlace(FilteredResources, result))
+            // Issue #173: one reset with the new rows, in place of a clear and an add for each row. See
+            // BrowserRowCollection for why. A list that did not change is not touched at all.
+            if (!FilteredResources.SequenceEqual(result, ReferenceEqualityComparer.Instance))
             {
-                FilteredResources.Clear();
-                foreach (var item in result)
-                {
-                    FilteredResources.Add(item);
-                }
+                _filteredResources.ReplaceAll(result);
             }
 
             if (primary != null && !primaryRemains)
             {
-                SelectedResource = null;
+                // The selected row left the list. Before issue #173 it was cleared here, which clears the selection of
+                // the grid; RestoreSelection then selected each remaining row again, and the first one became the
+                // selected row. The grid keeps its remaining selection at the reset and makes its first selected row
+                // the selected one (through the binding): when that is the same row, it stays, with no clear and no
+                // change for each row. Same result, issue #173.
+                var takenOver = selected.Count > 0 && ReferenceEquals(SelectedResource, selected[0]);
+                if (!takenOver) SelectedResource = null;
             }
             else if (primary != null)
             {
@@ -470,12 +474,7 @@ public partial class MainWindowViewModel
         finally
         {
             _suppressSelectionHandling = wasSuppressed;
-            _selectionStateDeferrals--;
-            if (_selectionStateDeferrals == 0 && _selectionStatePending)
-            {
-                _selectionStatePending = false;
-                OnSelectionStateChanged();
-            }
+            deferral.Dispose();
         }
 
         if (primary != null && !primaryRemains && !wasSuppressed)
@@ -487,49 +486,19 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>
-    /// Brings <paramref name="current"/> to <paramref name="target"/> with inserts only, when every row of
-    /// <paramref name="current"/> is in <paramref name="target"/> in the same order (rows were added and none was
-    /// removed or moved: an import, a paste, a list that did not change).
-    /// </summary>
-    /// <returns>False if that is not the case; nothing was changed then, and the caller fills the list again.</returns>
-    /// <remarks>
-    /// Issue #173: before, each rebuild cleared the list and added every row again. The clear empties the selection
-    /// of the list control, and the rebuild then selected each row again, one at a time. With 20,000 rows selected
-    /// (Select All, Copy, Paste) the end of a paste froze the window for minutes: the selection of the control
-    /// announces each change with a pass over its whole selection, and each of the 20,000 removes and adds was one
-    /// change, with a pass over the selection of the view model for each one as well. Rows that are only inserted
-    /// keep the selection of the control, so nothing is selected again. No legacy counterpart: legacy UpdateList
-    /// (BrowserWidget.cs lines 622-695) fills its ListView again, whose selection it keeps by index.
-    /// </remarks>
-    private static bool TryAddRowsInPlace(ObservableCollection<ResourceItemViewModel> current,
-        List<ResourceItemViewModel> target)
-    {
-        if (current.Count > target.Count) return false;
-
-        // Each row of the list must come in the target, in the order of the list.
-        var next = 0;
-        foreach (var row in current)
-        {
-            while (next < target.Count && !ReferenceEquals(target[next], row)) next++;
-            if (next == target.Count) return false;
-            next++;
-        }
-
-        for (var i = 0; i < target.Count; i++)
-        {
-            if (i < current.Count && ReferenceEquals(current[i], target[i])) continue;
-            current.Insert(i, target[i]);
-        }
-        return true;
-    }
-
-    /// <summary>
     /// Makes <see cref="SelectedResources"/> equal to <paramref name="selected"/> (the selected rows that are still
     /// listed, in their order), with no change when it is equal already, so that the list control keeps its
     /// selection. Rows that are no longer listed are removed one by one. Only when rows of
-    /// <paramref name="selected"/> are missing (the control dropped its selection when the list was filled again)
-    /// is the selection cleared and filled again, as before issue #173.
+    /// <paramref name="selected"/> are missing (the control dropped its selection at the reset of the list) is the
+    /// selection cleared and filled again, as before issue #173.
     /// </summary>
+    /// <remarks>
+    /// Issue #173: before, each rebuild cleared the list and added every row again. The clear empties the selection
+    /// of the list control, and the rebuild then selected each row again, one at a time. With 20,000 rows selected
+    /// (Select All, Copy, Paste, or a sort) the window froze for minutes: the control announces each change of its
+    /// selection with a pass over its whole selection. The list control keeps its selection at the one reset of
+    /// <see cref="BrowserRowCollection.ReplaceAll"/>, so the view model is in most cases equal already here.
+    /// </remarks>
     private void RestoreSelection(List<ResourceItemViewModel> selected, HashSet<ResourceItemViewModel> listed)
     {
         if (SelectedResources.SequenceEqual(selected)) return;

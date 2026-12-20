@@ -111,15 +111,37 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>
-    /// While above zero, <see cref="OnSelectionStateChanged"/> only records that the state changed, and the code
-    /// that raised the count announces it once when it is back at zero (the rebuild of the list,
-    /// <see cref="RebuildBrowserList"/>). Each announcement makes the bindings read the selection state, which is a
-    /// pass over the selection (issue #173).
+    /// While above zero, <see cref="OnSelectionStateChanged"/> only records that the state changed. It is announced
+    /// once when the last <see cref="DeferSelectionState"/> scope ends, or earlier by
+    /// <see cref="ApplyPendingSelectionState"/>. Each announcement makes the bindings read the selection state, which
+    /// is a pass over the selection (issue #173).
     /// </summary>
     private int _selectionStateDeferrals;
 
     /// <summary>Whether the selection state changed while it was deferred (<see cref="_selectionStateDeferrals"/>).</summary>
     private bool _selectionStatePending;
+
+    /// <summary>
+    /// Defers the announcement of the selection state (<see cref="SelectionDeletedState"/> and the others) until the
+    /// returned scope is disposed: a change of the selection or of many rows then announces it once, not once for
+    /// each row (issue #173). Scopes can be nested; the last one to end announces a pending change.
+    /// </summary>
+    internal IDisposable DeferSelectionState()
+    {
+        _selectionStateDeferrals++;
+        return new SelectionStateDeferral(this);
+    }
+
+    /// <summary>
+    /// Announces a selection state change that is pending under a <see cref="DeferSelectionState"/> scope now, so
+    /// that the window shows the current state at a yield of a long batch. The scope stays in effect.
+    /// </summary>
+    internal void ApplyPendingSelectionState()
+    {
+        if (!_selectionStatePending) return;
+        _selectionStatePending = false;
+        AnnounceSelectionState();
+    }
 
     private void OnSelectionStateChanged()
     {
@@ -129,6 +151,23 @@ public partial class MainWindowViewModel
             return;
         }
 
+        AnnounceSelectionState();
+    }
+
+    private sealed class SelectionStateDeferral(MainWindowViewModel owner) : IDisposable
+    {
+        private bool _disposed;
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            if (--owner._selectionStateDeferrals == 0) owner.ApplyPendingSelectionState();
+        }
+    }
+
+    private void AnnounceSelectionState()
+    {
         OnPropertyChanged(nameof(SelectionCompressedState));
         OnPropertyChanged(nameof(SelectionDeletedState));
         OnPropertyChanged(nameof(IsSelectionCompressed));
