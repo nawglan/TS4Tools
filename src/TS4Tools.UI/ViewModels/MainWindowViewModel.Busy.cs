@@ -479,10 +479,21 @@ public partial class MainWindowViewModel
     private bool RefuseWhileBusy()
     {
         if (BusyHolder is not { } busy) return false;
-        StatusMessage = ActiveSave is { } save
+        SetStatusOf(busy, ActiveSave is { } save
             ? $"Saving {save.FileName}... Wait for the save to finish."
-            : busy.DescribeForRefusal();
+            : busy.DescribeForRefusal());
         return true;
+    }
+
+    /// <summary>
+    /// Sets a status text that <paramref name="busy"/> causes while it holds the state (a refusal, a refusal of a
+    /// close, its Stop text) and records it as <see cref="BusyOperation.LastOwnStatus"/>: at its end a command puts
+    /// back the status from before only over such a text (<see cref="IsStatusOfHolder"/>).
+    /// </summary>
+    private void SetStatusOf(BusyOperation busy, string text)
+    {
+        StatusMessage = text;
+        busy.LastOwnStatus = StatusMessage;
     }
 
     /// <summary>
@@ -628,7 +639,7 @@ public partial class MainWindowViewModel
     private void RefuseCloseWithNoStop(BusyOperation busy)
     {
         _closeRefusedWithNoStop = new CloseRefusal(busy, MarkOf(busy), Clock.GetTimestamp());
-        StatusMessage = CloseRefusedMessage(busy, ExitOfferQuietTime);
+        SetStatusOf(busy, CloseRefusedMessage(busy, ExitOfferQuietTime));
     }
 
     /// <summary>Refuses the close for <paramref name="busy"/> with the text for its state, as a first refusal.</summary>
@@ -640,7 +651,7 @@ public partial class MainWindowViewModel
             return;
         }
         _closeRefusedWithNoStop = null;
-        StatusMessage = CloseRefusedMessage(busy, exitOfferIn: null);
+        SetStatusOf(busy, CloseRefusedMessage(busy, exitOfferIn: null));
     }
 
     /// <summary>
@@ -731,7 +742,7 @@ public partial class MainWindowViewModel
         var quiet = Clock.GetElapsedTime(first.Since);
         if (quiet < ExitOfferQuietTime)
         {
-            StatusMessage = CloseRefusedMessage(busy, ExitOfferQuietTime - quiet);
+            SetStatusOf(busy, CloseRefusedMessage(busy, ExitOfferQuietTime - quiet));
             return true;
         }
 
@@ -750,7 +761,7 @@ public partial class MainWindowViewModel
             // window (async void) and end the application in the middle of the write that the user waits for. So
             // it counts as "Keep waiting", and the next close request asks again.
             Debug.WriteLine($"Exit question failed: {ErrorText.Full(ex)}");
-            StatusMessage = $"{CloseRefusedMessage(busy, TimeSpan.Zero)} (The question to exit failed: {ErrorText.Of(ex)})";
+            SetStatusOf(busy, $"{CloseRefusedMessage(busy, TimeSpan.Zero)} (The question to exit failed: {ErrorText.Of(ex)})");
             return true;
         }
         finally
@@ -794,7 +805,7 @@ public partial class MainWindowViewModel
         }
 
         // "Keep waiting": the refusal stays as it is, so the next close request asks again while nothing is reported.
-        StatusMessage = CloseRefusedMessage(busy, TimeSpan.Zero);
+        SetStatusOf(busy, CloseRefusedMessage(busy, TimeSpan.Zero));
         return true;
     }
 
@@ -834,7 +845,7 @@ public partial class MainWindowViewModel
 
         // The text first: a command that waits for the token (WaitUnlessStoppedAsync) can end inside RequestStop,
         // because the continuation of its await runs inline on this thread, and its last status must stay.
-        StatusMessage = ActiveSave != null ? "Stopping the save..." : $"Stopping: {busy.Name.ToLowerInvariant()}...";
+        SetStatusOf(busy, ActiveSave != null ? "Stopping the save..." : $"Stopping: {busy.Name.ToLowerInvariant()}...");
         busy.RequestStop();
     }
 
@@ -982,6 +993,13 @@ public partial class MainWindowViewModel
         /// Whether this object holds the busy state now: it is not suspended, released or ended. The gate
         /// (<see cref="RefuseWhileBusy"/>) accepts an owner only then.
         /// </summary>
+        /// <summary>
+        /// The last status text that this holder caused while it held the state (see SetStatusOf), or null. A
+        /// command compares the status with it, not with a text built again: the count and the name of a phase can
+        /// change after the text was set.
+        /// </summary>
+        internal string? LastOwnStatus { get; set; }
+
         internal bool HoldsBusyState => _state == HolderState.Holding && ReferenceEquals(_owner.BusyHolder, this);
 
         /// <summary>

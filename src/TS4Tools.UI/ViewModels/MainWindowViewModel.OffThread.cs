@@ -117,16 +117,14 @@ public partial class MainWindowViewModel
 
     /// <summary>
     /// Whether <paramref name="status"/> is a text that <paramref name="busy"/> caused while it held the state: its
-    /// start text <paramref name="startText"/>, its Stop text, or a text that describes it (a refusal of another
-    /// command, a refusal of a close of the window), which starts with its progress. A command restores the status
-    /// from before its wait only then, so that a newer status (from a command that does not need the busy state) is
-    /// not replaced.
+    /// start text <paramref name="startText"/>, or the last text that it recorded (a refusal of another command, a
+    /// refusal of a close of the window, its Stop text: <see cref="BusyOperation.LastOwnStatus"/>). A command restores
+    /// the status from before its wait only then, so that a newer status (from a command that does not need the busy
+    /// state) is not replaced. The rule goes by the record, not by a text built again from the holder: its count and
+    /// the name of its phase change after a refusal was shown.
     /// </summary>
     private static bool IsStatusOfHolder(BusyOperation busy, string status, string startText) =>
-        status == startText
-        || status == $"{busy.Name}..."
-        || status == $"Stopping: {busy.Name.ToLowerInvariant()}..."
-        || status.StartsWith(busy.DescribeProgress() + ". ", StringComparison.Ordinal);
+        status == startText || status == busy.LastOwnStatus;
 
     /// <summary>
     /// What each path of <paramref name="paths"/> is, asked off the UI thread for a command that holds

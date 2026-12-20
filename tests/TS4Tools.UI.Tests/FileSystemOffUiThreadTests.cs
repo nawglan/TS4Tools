@@ -913,4 +913,138 @@ public sealed class FileSystemOffUiThreadTests : IDisposable
         await CheckAnotherCommandRunsAsync(vm);
         await DisposeOnUiAsync(vm);
     }
+
+    /// <summary>
+    /// A long drop of missing paths, blocked first at a path after the first count and then at a path after the second
+    /// count. While the first block holds, a close of the package is refused with the text of the "Checking" phase;
+    /// then the count moves on. Returns the gate of the second block (entered) and the status from before the drop.
+    /// </summary>
+    private async Task<(Task Run, CallGate Second, string Before, string Refusal)> RefuseDuringTheCheckingPhaseAsync(
+        MainWindowViewModel vm, CallGate first, CallGate second, Action<int>? atPath = null)
+    {
+        var step = FileSystemService.PathKindsProgressStep;
+        var paths = Enumerable.Range(0, step * 3).Select(i => $"/loose/missing{i}.bin").ToList();
+        _fileSystem.OnGetPathKind = i =>
+        {
+            if (i == step + 1) first.Block();
+            if (i == step * 2 + 1) second.Block();
+            atPath?.Invoke(i);
+        };
+        var before = vm.StatusMessage;
+        var run = _ui.RunAsync(() => vm.ImportDroppedFilesAsync(paths));
+        await first.WaitEnteredAsync("the check reaches the first block");
+        var refusal = await Within(_ui.RunAsync(async () =>
+        {
+            await vm.ClosePackageCommand.ExecuteAsync(null);
+            return vm.StatusMessage;
+        }), "a close is refused");
+        refusal.Should().Be($"Checking {step:N0} of {paths.Count:N0}. Wait, or press Stop.");
+        first.Release();
+        await second.WaitEnteredAsync("the check reaches the second block");
+        await Within(_ui.RunAsync(() =>
+        {
+            vm.ProgressText.Should().Be($"Checking: {step * 2:N0} of {paths.Count:N0} paths", "the count moved after the refusal");
+            return Task.CompletedTask;
+        }), "the count is shown");
+        return (run, second, before, refusal);
+    }
+
+    [Fact]
+    public async Task ImportDroppedFiles_ARefusalDuringTheCheck_ThenTheCountMoves_AndTheCheckFails_TheStatusFromBeforeComesBack()
+    {
+        var vm = await OpenAsync(await CreatePackageFileAsync("open.package", 1));
+        using var first = new CallGate(Timeout);
+        using var second = new CallGate(Timeout);
+        var step = FileSystemService.PathKindsProgressStep;
+
+        var (run, _, before, _) = await RefuseDuringTheCheckingPhaseAsync(vm, first, second, i =>
+        {
+            if (i == step * 2 + 1) throw new IOException("the network share went away");
+        });
+        second.Release();
+        await Within(run, "the command ends");
+
+        vm.IsBusy.Should().BeFalse();
+        vm.StatusMessage.Should().Be(before, "the refusal was a text of the check, though its count moved since");
+        _ops.Messages.Should().ContainSingle().Which.Should().Contain("the network share went away");
+        await DisposeOnUiAsync(vm);
+    }
+
+    [Fact]
+    public async Task ImportDroppedFiles_ARefusalDuringTheCheck_ThenTheCountMoves_AndAStop_TheStopStatusShows()
+    {
+        var vm = await OpenAsync(await CreatePackageFileAsync("open.package", 1));
+        using var first = new CallGate(Timeout);
+        using var second = new CallGate(Timeout);
+
+        var (run, _, _, _) = await RefuseDuringTheCheckingPhaseAsync(vm, first, second);
+        await Within(_ui.RunAsync(() =>
+        {
+            vm.StopBusyCommand.Execute(null);
+            return Task.CompletedTask;
+        }), "Stop is pressed");
+        await Within(run, "the command ends after Stop, while the query is still blocked");
+        second.Release();
+
+        vm.IsBusy.Should().BeFalse();
+        vm.StatusMessage.Should().Be(MainWindowViewModel.ImportCheckStoppedStatus);
+        await DisposeOnUiAsync(vm);
+    }
+
+    /// <summary>
+    /// Blocks the check of <paramref name="path"/>, and then makes it fail: the test sets a status of its own while
+    /// it blocks.
+    /// </summary>
+    private void BlockThenFailFileExists(CallGate gate, string path) =>
+        _fileSystem.OnFileExists = p =>
+        {
+            if (p != path) return;
+            gate.Block();
+            throw new IOException("the network share went away");
+        };
+
+    [Fact]
+    public async Task ExportToPackage_AStatusSetByOtherCodeDuringTheCheck_StaysWhenTheCheckFails()
+    {
+        var vm = await OpenAsync(await CreatePackageFileAsync("source.package", 2));
+        var target = Path.Combine(_tempDir, "target.package");
+        _ops.ExportPackages.Enqueue(target);
+        using var gate = new CallGate(Timeout);
+        BlockThenFailFileExists(gate, target);
+
+        await RunWithBlockedCallAsync(gate, "FileExists", () => vm.ExportToPackageCommand.ExecuteAsync(null),
+            whileBlocked: () =>
+            {
+                vm.StatusMessage = "A newer status";
+                return Task.CompletedTask;
+            });
+
+        vm.IsBusy.Should().BeFalse();
+        vm.StatusMessage.Should().Be("A newer status", "the end of the check puts back the old status only over its own");
+        _ops.Messages.Should().ContainSingle().Which.Should().Contain("the network share went away");
+        await DisposeOnUiAsync(vm);
+    }
+
+    [Fact]
+    public async Task OpenRecentFile_AStatusSetByOtherCodeDuringTheCheck_StaysWhenTheCheckFails()
+    {
+        var first = await CreatePackageFileAsync("first.package", 1);
+        var other = await CreatePackageFileAsync("other.package", 3);
+        var vm = await OpenAsync(first);
+        using var gate = new CallGate(Timeout);
+        BlockThenFailFileExists(gate, other);
+
+        await RunWithBlockedCallAsync(gate, "FileExists", () => vm.OpenRecentFileCommand.ExecuteAsync(other),
+            whileBlocked: () =>
+            {
+                vm.StatusMessage = "A newer status";
+                return Task.CompletedTask;
+            });
+
+        vm.IsBusy.Should().BeFalse();
+        vm.PackagePath.Should().Be(first);
+        vm.StatusMessage.Should().Be("A newer status", "the end of the check puts back the old status only over its own");
+        _ops.Messages.Should().ContainSingle().Which.Should().Contain("the network share went away");
+        await DisposeOnUiAsync(vm);
+    }
 }
