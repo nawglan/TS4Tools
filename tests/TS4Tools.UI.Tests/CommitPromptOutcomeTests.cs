@@ -1090,18 +1090,22 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
         await vm.NewPackageCommand.ExecuteAsync(null);
         vm.IsPackageDirty.Should().BeTrue("a new package is unsaved");
         var other = await CreatePackageFileAsync("other.package");
-        var picker = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        _dialogs.SavePathGate = picker.Task;
         _dialogs.SaveAnswers.Enqueue(SavePromptResult.Save); // the close of the open: Save As of the new package
         _dialogs.SaveAnswers.Enqueue(SavePromptResult.DontSave); // the close of the other command
-
-        var open = vm.OpenRecentFileCommand.ExecuteAsync(other);
-        _dialogs.SavePathRequests.Should().ContainSingle("the Save As picker of the close is open");
-        await vm.ClosePackageCommand.ExecuteAsync(null);
-        vm.HasOpenPackage.Should().BeFalse();
         _dialogs.SavePaths.Enqueue(Path.Combine(_tempDir, "saved.package"));
-        picker.SetResult();
-        await open;
+        var closedWhilePickerShown = false;
+        // The open looks for the file off the UI thread first (GitHub issue 204), so the picker is not open when the
+        // command returns its task: the other command closes the package while the picker is shown.
+        _dialogs.WhileSavePathPickerIsShown = async () =>
+        {
+            _dialogs.SavePathRequests.Should().ContainSingle("the Save As picker of the close is open");
+            await vm.ClosePackageCommand.ExecuteAsync(null);
+            closedWhilePickerShown = !vm.HasOpenPackage;
+        };
+
+        await vm.OpenRecentFileCommand.ExecuteAsync(other);
+
+        closedWhilePickerShown.Should().BeTrue("the other command closed the package while the picker was shown");
 
         vm.HasOpenPackage.Should().BeTrue();
         vm.PackagePath.Should().Be(other);

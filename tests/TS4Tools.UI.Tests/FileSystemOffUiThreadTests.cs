@@ -270,4 +270,146 @@ public sealed class FileSystemOffUiThreadTests : IDisposable
         _fileSystem.OperationLog.Should().NotContain(o => o.StartsWith("ReadAllBytesAsync: /loose", StringComparison.Ordinal));
         await DisposeOnUiAsync(vm);
     }
+
+    // ---- Open Recent and Open Bookmark -------------------------------------------------------------------------
+
+    /// <summary>
+    /// The decision for Open Recent and Open Bookmark, checked while the check of <paramref name="path"/> blocks: the
+    /// busy state is held for the check, the status names the file, Stop is not offered, and the commands that open,
+    /// close or replace a package are refused, so the package that was open before the check is still open after it.
+    /// </summary>
+    private static async Task CheckWhileTheOpenWaitsAsync(MainWindowViewModel vm, string openBefore, string other)
+    {
+        vm.IsBusy.Should().BeTrue();
+        vm.StatusMessage.Should().Be($"Opening {Path.GetFileName(other)}...");
+        vm.CanStopBusy.Should().BeFalse("the check changes nothing, and a stop could not end the wait sooner");
+        vm.OpenRecentFileCommand.CanExecute(openBefore).Should().BeFalse();
+        vm.OpenBookmarkCommand.CanExecute(openBefore).Should().BeFalse();
+        vm.ClosePackageCommand.CanExecute(null).Should().BeFalse();
+
+        // A command that runs anyway (from code, with no check of CanExecute) is refused by the busy state.
+        await vm.OpenRecentFileCommand.ExecuteAsync(openBefore);
+        await vm.ClosePackageCommand.ExecuteAsync(null);
+        await vm.NewPackageCommand.ExecuteAsync(null);
+        vm.PackagePath.Should().Be(openBefore, "nothing replaces or closes the open package while the check waits");
+        vm.IsBusy.Should().BeTrue("the refused commands do not end the busy state of the check");
+    }
+
+    [Fact]
+    public async Task OpenRecentFile_TheCheckOfTheFileBlocks_TheUiThreadIsFree_AndTheFileOpens()
+    {
+        var first = await CreatePackageFileAsync("first.package", 1);
+        var other = await CreatePackageFileAsync("other.package", 3);
+        var vm = await OpenAsync(first);
+        using var gate = new CallGate(Timeout);
+        BlockFileExists(gate, other);
+
+        await RunWithBlockedCallAsync(gate, "FileExists", () => vm.OpenRecentFileCommand.ExecuteAsync(other));
+
+        vm.IsBusy.Should().BeFalse();
+        vm.PackagePath.Should().Be(other);
+        vm.StatusMessage.Should().Be("Loaded 3 resources");
+        await DisposeOnUiAsync(vm);
+    }
+
+    [Fact]
+    public async Task OpenRecentFile_WhileTheCheckBlocks_NoOtherCommandChangesThePackage_AndTheOpenReplacesTheSameOne()
+    {
+        var first = await CreatePackageFileAsync("first.package", 1);
+        var other = await CreatePackageFileAsync("other.package", 3);
+        var vm = await OpenAsync(first);
+        using var gate = new CallGate(Timeout);
+        BlockFileExists(gate, other);
+
+        await RunWithBlockedCallAsync(gate, "FileExists", () => vm.OpenRecentFileCommand.ExecuteAsync(other),
+            whileBlocked: () => CheckWhileTheOpenWaitsAsync(vm, first, other));
+
+        vm.PackagePath.Should().Be(other, "the open goes on after the check");
+        vm.RecentFiles.Select(r => r.Path).Should().StartWith([other]);
+        await DisposeOnUiAsync(vm);
+    }
+
+    [Fact]
+    public async Task OpenRecentFile_TheFileIsGoneAfterTheCheck_TheStatusSaysSo_AndTheOpenPackageStays()
+    {
+        var first = await CreatePackageFileAsync("first.package", 1);
+        var gone = Path.Combine(_tempDir, "gone.package");
+        var vm = await OpenAsync(first);
+        using var gate = new CallGate(Timeout);
+        BlockFileExists(gate, gone);
+
+        await RunWithBlockedCallAsync(gate, "FileExists", () => vm.OpenRecentFileCommand.ExecuteAsync(gone));
+
+        vm.IsBusy.Should().BeFalse();
+        vm.PackagePath.Should().Be(first);
+        vm.StatusMessage.Should().Be($"File not found: {gone}");
+        await DisposeOnUiAsync(vm);
+    }
+
+    [Fact]
+    public async Task OpenRecentFile_CancelAtTheQuestionAfterTheCheck_TheStatusIsTheOneFromBefore()
+    {
+        // The status of the wait ("Opening ...") must not stay when the open stops at its question about unsaved
+        // changes.
+        var other = await CreatePackageFileAsync("other.package", 3);
+        var vm = await Within(_ui.RunAsync(async () =>
+        {
+            var model = CreateViewModel();
+            await model.NewPackageCommand.ExecuteAsync(null);
+            return model;
+        }), "a new package is made");
+        vm.IsPackageDirty.Should().BeTrue("a new package is unsaved");
+        var before = vm.StatusMessage;
+        _dialogs.SaveAnswers.Enqueue(SavePromptResult.Cancel);
+        string? statusAtQuestion = null;
+        _dialogs.WhileSavePromptIsShown = () =>
+        {
+            statusAtQuestion = vm.StatusMessage;
+            return Task.CompletedTask;
+        };
+        using var gate = new CallGate(Timeout);
+        BlockFileExists(gate, other);
+
+        await RunWithBlockedCallAsync(gate, "FileExists", () => vm.OpenRecentFileCommand.ExecuteAsync(other));
+
+        statusAtQuestion.Should().Be(before);
+        vm.StatusMessage.Should().Be(before);
+        vm.PackagePath.Should().BeEmpty("Cancel stops the open");
+        await DisposeOnUiAsync(vm);
+    }
+
+    [Fact]
+    public async Task OpenBookmark_TheCheckOfTheFileBlocks_TheUiThreadIsFree_AndTheFileOpensReadOnly()
+    {
+        var first = await CreatePackageFileAsync("first.package", 1);
+        var other = await CreatePackageFileAsync("other.package", 3);
+        var vm = await OpenAsync(first);
+        using var gate = new CallGate(Timeout);
+        BlockFileExists(gate, other);
+
+        await RunWithBlockedCallAsync(gate, "FileExists", () => vm.OpenBookmarkCommand.ExecuteAsync("0:" + other));
+
+        vm.IsBusy.Should().BeFalse();
+        vm.PackagePath.Should().Be(other);
+        vm.IsReadOnly.Should().BeTrue();
+        vm.StatusMessage.Should().Be("Opened (read-only): other.package");
+        await DisposeOnUiAsync(vm);
+    }
+
+    [Fact]
+    public async Task OpenBookmark_WhileTheCheckBlocks_NoOtherCommandChangesThePackage_AndTheOpenReplacesTheSameOne()
+    {
+        var first = await CreatePackageFileAsync("first.package", 1);
+        var other = await CreatePackageFileAsync("other.package", 3);
+        var vm = await OpenAsync(first);
+        using var gate = new CallGate(Timeout);
+        BlockFileExists(gate, other);
+
+        await RunWithBlockedCallAsync(gate, "FileExists", () => vm.OpenBookmarkCommand.ExecuteAsync("1:" + other),
+            whileBlocked: () => CheckWhileTheOpenWaitsAsync(vm, first, other));
+
+        vm.PackagePath.Should().Be(other, "the open goes on after the check");
+        vm.IsReadOnly.Should().BeFalse();
+        await DisposeOnUiAsync(vm);
+    }
 }

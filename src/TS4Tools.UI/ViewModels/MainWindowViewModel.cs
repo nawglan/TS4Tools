@@ -4394,7 +4394,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     {
         if (string.IsNullOrEmpty(path) || RefuseWhileBusy()) return;
 
-        if (_fileSystem.FileExists(path))
+        // Off the UI thread, under the busy state: see FileExistsBeforeOpenAsync.
+        if (await FileExistsBeforeOpenAsync(path) is not { } exists) return;
+        if (exists)
         {
             await LoadPackageAsync(path);
         }
@@ -4408,6 +4410,44 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                 RecentFiles.Remove(item);
                 await SaveRecentFilesAsync();
             }
+        }
+    }
+
+    /// <summary>
+    /// Whether the file of a recent file or of a bookmark is there, checked before it is opened. The check runs off
+    /// the UI thread: the path can be on a network share that dropped or a drive that is gone, and there the check can
+    /// block for seconds (GitHub issue 204).
+    /// </summary>
+    /// <remarks>
+    /// What the user can do while it waits: the busy state is held for the check alone, so the window repaints but
+    /// nothing can save, close or replace the open package, no other package can be opened, and this command cannot
+    /// start twice. When the check ends, the open package is the one that was open before it, so the open that follows
+    /// replaces the package that the user saw when they chose the file. The status bar shows "Opening (name)..." while
+    /// it waits, and the status from before when it ends. Stop is not offered: the check does not change anything, and a stop could not end the wait for the
+    /// share sooner. A close of the window during the wait gets the text and the offer to exit of an operation that
+    /// cannot stop. The state is released before the open (LoadPackageAsync), which asks about unsaved changes and
+    /// takes its own steps as before.
+    /// <para>Legacy has no counterpart: menuBarWidget1_MRUClick and menuBarWidget1_BookmarkClick
+    /// (legacy_references/Sims4Tools/s4pe/MainForm.cs lines 935-938 and 955-958) set Filename, whose setter (lines
+    /// 576-594) opens the file on the UI thread with no check of its own.</para>
+    /// </remarks>
+    /// <returns>Whether the file is there; null if another operation holds the busy state (the status bar then says
+    /// so) and nothing is to be done.</returns>
+    private async Task<bool?> FileExistsBeforeOpenAsync(string path)
+    {
+        var status = StatusMessage;
+        if (TryBeginBusy($"Opening {_fileSystem.GetFileName(path)}") is not { } busy) return null;
+        try
+        {
+            busy.CanStop = false;
+            return await _fileSystem.FileExistsAsync(path);
+        }
+        finally
+        {
+            busy.Dispose();
+            // The status of the wait goes with it: the open next can stop at its question about unsaved changes, and
+            // a Cancel there must not leave "Opening ..." in the status bar.
+            StatusMessage = status;
         }
     }
 
@@ -4517,7 +4557,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             actualPath = path[2..];
         }
 
-        if (!_fileSystem.FileExists(actualPath))
+        // Off the UI thread, under the busy state: see FileExistsBeforeOpenAsync.
+        if (await FileExistsBeforeOpenAsync(actualPath) is not { } exists) return;
+        if (!exists)
         {
             StatusMessage = $"Bookmark not found: {ErrorText.Redact(actualPath)}";
             return;
