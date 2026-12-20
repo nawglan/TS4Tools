@@ -28,10 +28,14 @@ internal static class SimDataCommand
 
         Output: one line on standard output for each difference:
           differ <source> <tuning name> <column path> tuning=<value> simdata=<value>
-        In each part a backslash is written as \\ and a control character as an escape (\n, \t,
-        \uXXXX). A part with a space, a '"' or a '=' is in double quotes, with each '"' written as \".
+        In each part a backslash is written as \\, and a control or format character as \r, \n, \t,
+        \uXXXX, or \UXXXXXXXX above U+FFFF. A part with a space, a '"' or a '=' is in double quotes,
+        with each '"' written as \".
         A list whose new order only cells that are not judged allow is not judged (type Vector
-        order). A list where no order of the items agrees is a difference of type Vector items.
+        order). In a list with other items, each tuning item that matches no SimData item is
+        compared with a SimData item that is left over, in order, under path[n] (n: its place in
+        the tuning). When an item moved on a guess (an enum key) and other items found no match,
+        the list is one difference of type Vector items.
         A path has column names joined by '.', [n] for item n of a list in the tuning, /option for
         the value of a variant, and (name) for the name of the instance.
         Standard error gets an error line for each path or resource that cannot be read (the check
@@ -137,7 +141,7 @@ internal static class SimDataCommand
             string identity = Identity(canonicalizer, path);
             if (seen.TryGetValue(identity, out var first))
             {
-                context.Warn($"simdata: path {Printable(path)} is the same {(isFolder ? "folder" : "file")} as path {Printable(first)} and is checked one time");
+                context.Warn($"simdata: path {Quote(context.Redactor.Redact(path))} is the same {(isFolder ? "folder" : "file")} as path {Quote(context.Redactor.Redact(first))} and is checked one time");
                 duplicates++;
                 continue;
             }
@@ -191,8 +195,12 @@ internal static class SimDataCommand
         }
     }
 
-    /// <summary>Text from a file or a path, with its control characters escaped, so that it cannot start a new line.</summary>
-    private static string Printable(string text) => MessageText.Printable(text);
+    /// <summary>
+    /// Text from a file or a path with a backslash written as <c>\\</c> and each control character as an escape, so
+    /// that it cannot start a new line. For a line on standard error, redact the raw text first (the redactor
+    /// compares the path as it is) and escape the result.
+    /// </summary>
+    internal static string Printable(string text) => MessageText.Printable(text);
 
     private static SimDataCheckInput PackageInput(string path, DbpfPackage package, CliContext context)
     {
@@ -302,7 +310,7 @@ internal static class SimDataCommand
                     }
                     else
                     {
-                        context.Err.WriteLine($"error: {Printable(spec.Path)}: {Printable(spec.Error ?? string.Empty)}");
+                        context.Err.WriteLine($"error: {Quote(context.Redactor.Redact(spec.Path))}: {Printable(context.Redactor.Redact(spec.Error))}");
                     }
 
                     continue;
@@ -383,13 +391,16 @@ internal static class SimDataCommand
 
     private static void WriteText(SimDataPairResult result, bool all, CliContext context)
     {
+        // Standard output keeps the path as it is. Standard error hides the profile folder: the raw text is redacted
+        // first, because the escape doubles each backslash of a Windows path, and then escaped.
         string source = Quote(result.SimDataSource);
+        string errSource = Quote(context.Redactor.Redact(result.SimDataSource));
         if (result.Outcome == SimDataPairOutcome.Error)
-            context.Err.WriteLine($"error: {source}: {Printable(result.Error ?? string.Empty)}");
+            context.Err.WriteLine($"error: {errSource}: {Printable(context.Redactor.Redact(result.Error))}");
         foreach (var warning in result.Warnings)
-            context.Warn($"{source}: {Printable(warning)}");
+            context.Warn($"{errSource}: {Printable(context.Redactor.Redact(warning))}");
         if (all && result.Outcome == SimDataPairOutcome.NoTuning)
-            context.Err.WriteLine($"note: {source}: no tuning in the input");
+            context.Err.WriteLine($"note: {errSource}: no tuning in the input");
         foreach (var finding in result.Findings)
         {
             string name = finding.TuningName ?? finding.InstanceName;
@@ -400,10 +411,10 @@ internal static class SimDataCommand
                     context.Out.WriteLine($"differ {source} {Quote(name)} {Quote(path)} tuning={Quote(finding.TuningValue)} simdata={Quote(finding.SimDataValue)}");
                     break;
                 case SimDataCellStatus.OrderOnly:
-                    context.Err.WriteLine($"note: {source} {Quote(name)} {Quote(path)}: order only ({finding.SimDataValue})");
+                    context.Err.WriteLine($"note: {errSource} {Quote(name)} {Quote(path)}: order only ({finding.SimDataValue})");
                     break;
                 default:
-                    context.Err.WriteLine($"note: {source} {Quote(name)} {Quote(path)}: not judged ({ReasonName(finding.Reason)}) [{finding.Type}] tuning={Quote(finding.TuningValue)} simdata={Quote(finding.SimDataValue)}");
+                    context.Err.WriteLine($"note: {errSource} {Quote(name)} {Quote(path)}: not judged ({ReasonName(finding.Reason)}) [{finding.Type}] tuning={Quote(finding.TuningValue)} simdata={Quote(finding.SimDataValue)}");
                     break;
             }
         }

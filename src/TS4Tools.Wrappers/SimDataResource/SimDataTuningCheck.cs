@@ -87,8 +87,10 @@ public enum SimDataNotJudgedReason
 /// <param name="Type">
 /// The column type (<c>Int32</c>, <c>ResourceKey</c>, ...) or what was compared: <c>Vector length</c>,
 /// <c>Variant choice</c>, <c>Variant value</c>, <c>Vector order</c> (a list in another order, or a list whose order the
-/// check does not judge), <c>Vector items</c> (a difference: no order of the items agrees, and the SimData value is the
-/// text "(no order of the items agrees)"), <c>instance name</c> or <c>instance</c>.
+/// check does not judge), <c>Vector items</c> (a difference when an item moved on a guess, an enum key for example, and
+/// other items found no match: the SimData value is the text "(no order of the items agrees)"), <c>instance name</c> or
+/// <c>instance</c>. A list with other items and no such guess gives a cell for each tuning item with no match, compared
+/// in order with a SimData item that is left over.
 /// </param>
 /// <param name="TuningValue">The value of the tuning as text, or null.</param>
 /// <param name="SimDataValue">The value of the SimData as text, or null.</param>
@@ -284,6 +286,9 @@ public static class SimDataTuningCheck
     public const long MaxSteps = 50_000_000;
 
     private const int MaxOptionalDepth = 16;
+
+    // The most chars of a path that a finding keeps.
+    private const int MaxFindingPathLength = 1024;
 
     // The most results of item comparisons that the matching of one list keeps: about 40 MB.
     private const int MaxCachedComparisons = 1_000_000;
@@ -570,7 +575,10 @@ public static class SimDataTuningCheck
 
             result.Counts.Add(status, reason);
             if (status == SimDataCellStatus.Differ || (keepAll && status != SimDataCellStatus.Agree))
-                result.AddFinding(new SimDataCellFinding(instance, tuning, path, status, reason, type, tuningValue, simDataValue));
+            {
+                result.AddFinding(new SimDataCellFinding(instance, tuning, TuningXml.Cut(path, MaxFindingPathLength), status, reason,
+                    type, tuningValue, simDataValue));
+            }
         }
 
         private void Cell(string path, SimDataCellStatus status, SimDataNotJudgedReason reason, string type,
@@ -604,6 +612,17 @@ public static class SimDataTuningCheck
             }
         }
 
+        // A path is built only outside a test of equality, where a cell can be recorded, and it costs one step for each
+        // 64 chars. An option name of any length shows cut in a path, as in other shown text.
+        private string ChildPath(string path, string name) =>
+            _quiet > 0 ? string.Empty : Charged(path.Length == 0 ? name : path + "." + name);
+
+        private string OptionPath(string path, string option) =>
+            _quiet > 0 ? string.Empty : Charged(path + "/" + TuningXml.Cut(option));
+
+        private string ItemPath(string path, int index) =>
+            _quiet > 0 ? string.Empty : Charged(string.Create(CultureInfo.InvariantCulture, $"{path}[{index}]"));
+
         /// <summary><see cref="ChargeText"/>, then the text itself.</summary>
         private string Charged(string text)
         {
@@ -631,7 +650,7 @@ public static class SimDataTuningCheck
                 Step();
                 if (Stop)
                     return;
-                string p = path.Length == 0 ? name : path + "." + name;
+                string p = ChildPath(path, name);
                 if (!MemberIndex.TryGet(tuning, name, out var node))
                 {
                     NotJudged(p, SimDataNotJudgedReason.Default, TypeName(value), null, Show(value));
@@ -694,7 +713,7 @@ public static class SimDataTuningCheck
             Agree(path, "Variant choice");
             if (!value.HasVariantValue)
                 return;
-            string inner = path + "/" + option;
+            string inner = OptionPath(path, option);
             if (tuning.Value is not { } body)
             {
                 NotJudged(inner, SimDataNotJudgedReason.VariantBody, "Variant value", null, Show(value));
@@ -741,12 +760,25 @@ public static class SimDataTuningCheck
             // item, and its place must not take the item that another one needs.
             var owner = new int[n]; // owner[j]: the item of the tuning that item j of the SimData is matched with
             var unmatched = new List<int>();
+
+            // The results of the first pass go into the cache of the matching, which would compare these pairs again.
+            var equal = new Dictionary<long, bool>();
+            var firstReason = SimDataNotJudgedReason.None;
             for (int i = 0; i < n; i++)
             {
                 Step();
                 if (Stop)
                     return;
-                if (n == 1 || Equal(left[i], right[i]))
+                bool same = n == 1;
+                if (!same)
+                {
+                    same = Equal(left[i], right[i], out var reason);
+                    equal[((long)i * n) + i] = same;
+                    if (!same && firstReason == SimDataNotJudgedReason.None)
+                        firstReason = reason;
+                }
+
+                if (same)
                 {
                     owner[i] = i;
                 }
@@ -764,7 +796,7 @@ public static class SimDataTuningCheck
                 if (_quiet > 0 && n > 1)
                     return;
                 for (int i = 0; i < n && !Stop; i++)
-                    Node(left[i], right[i], $"{path}[{i}]"); // Node steps
+                    Node(left[i], right[i], ItemPath(path, i)); // Node steps
                 return;
             }
 
@@ -774,7 +806,6 @@ public static class SimDataTuningCheck
                 return;
             }
 
-            var equal = new Dictionary<long, bool>();
             var seen = new bool[n];
             int missing = 0;
             foreach (int a in unmatched)
@@ -796,6 +827,23 @@ public static class SimDataTuningCheck
 
             if (Stop)
                 return;
+
+            // In a test of equality the matching gives the answer: every item matched, or not. The matching used the
+            // same mode as the test, so in a strict test a match never rests on a cell that is not judged, and the
+            // check of the moved items below finds nothing. The reason of a failed strict test is the one that the
+            // first pass found.
+            if (_quiet > 0)
+            {
+                if (missing > 0)
+                {
+                    _quietDiffer = true;
+                    if (_quietReason == SimDataNotJudgedReason.None)
+                        _quietReason = firstReason;
+                }
+
+                return;
+            }
+
             var match = new int[n];
             Array.Fill(match, -1);
             Step(n); // one turn for each item, without a call in the loop
@@ -840,7 +888,7 @@ public static class SimDataTuningCheck
                 if (_quiet > 0)
                     return;
                 for (int i = 0; i < n && !Stop; i++)
-                    Node(left[i], right[match[i]], $"{path}[{i}]");
+                    Node(left[i], right[match[i]], ItemPath(path, i));
                 return;
             }
 
@@ -851,7 +899,7 @@ public static class SimDataTuningCheck
             for (int i = 0; i < n && !Stop; i++)
             {
                 int j = match[i] >= 0 ? match[i] : freeRight.Dequeue();
-                Node(left[i], right[j], $"{path}[{i}]");
+                Node(left[i], right[j], ItemPath(path, i));
             }
         }
 
@@ -965,20 +1013,31 @@ public static class SimDataTuningCheck
         }
 
         /// <summary>True when the walk of the two values finds no difference (cells not judged count as equal).</summary>
-        private bool Equal(TuningNode tuning, SimDataValue value)
+        private bool Equal(TuningNode tuning, SimDataValue value) => Equal(tuning, value, out _);
+
+        /// <summary>
+        /// <see cref="Equal(TuningNode, SimDataValue)"/>, and in a strict test the reason of the first cell that made it
+        /// fail. The mode fields of the caller are restored, so that a nested test that fails and is then passed over
+        /// (a matching that found another pair) leaves no reason behind.
+        /// </summary>
+        private bool Equal(TuningNode tuning, SimDataValue value, out SimDataNotJudgedReason reason)
         {
-            bool outer = _quietDiffer;
+            bool outerDiffer = _quietDiffer;
+            var outerReason = _quietReason;
             _quiet++;
             _quietDiffer = false;
+            _quietReason = SimDataNotJudgedReason.None;
             try
             {
                 Node(tuning, value, string.Empty);
+                reason = _quietReason;
                 return !_quietDiffer;
             }
             finally
             {
                 _quiet--;
-                _quietDiffer = outer;
+                _quietDiffer = outerDiffer;
+                _quietReason = outerReason;
             }
         }
 
@@ -997,9 +1056,9 @@ public static class SimDataTuningCheck
             _quietReason = SimDataNotJudgedReason.None;
             try
             {
-                if (Equal(tuning, value))
+                if (Equal(tuning, value, out var reason))
                     return SimDataNotJudgedReason.None;
-                return _quietReason == SimDataNotJudgedReason.None ? SimDataNotJudgedReason.Shape : _quietReason;
+                return reason == SimDataNotJudgedReason.None ? SimDataNotJudgedReason.Shape : reason;
             }
             finally
             {
@@ -1124,7 +1183,7 @@ public static class SimDataTuningCheck
             for (int i = 0; i < count; i++) // at most 4 turns
             {
                 string component = "xyzw"[i].ToString();
-                string p = path + "." + component;
+                string p = ChildPath(path, component);
                 if (!MemberIndex.TryGet(tuning.Members, component, out var member))
                     NotJudged(p, SimDataNotJudgedReason.Default, "Single", null, parts[i]);
                 else if (member.Kind != TuningNodeKind.Text)

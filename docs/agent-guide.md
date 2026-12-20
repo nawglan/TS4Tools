@@ -1204,8 +1204,12 @@ What it compares:
 - Tuples by column name, and lists as multisets. The same items in another order are not a difference. `--all`
   lists such a list as an `order only` note, because the game itself ships lists in another order. When only cells
   that the check does not judge (an enum key, for example) allow the new order, the list is not judged (type
-  `Vector order`). When no order of the items agrees, the list is one difference of type `Vector items`, with the
-  SimData value `(no order of the items agrees)`.
+  `Vector order`).
+- A list with other items gives one `differ` line for each tuning item that matches no SimData item. That item is
+  compared with a SimData item that is left over, in order, under `path[n]`, where n is the place of the item in the
+  tuning. For example, tuning `[1,2,4]` against SimData `[2,3,1]` gives `nums[2] tuning=4 simdata=3`. Only when an item
+  moved on a guess (an enum key, for example) and other items found no match, the list is one difference of type
+  `Vector items`, with the SimData value `(no order of the items agrees)`.
 - The name of the instance against the name of the tuning (path `(name)`).
 
 What it does not judge. It counts each such cell in the summary, and `--all` lists it as a `note:` line with the
@@ -1226,15 +1230,17 @@ Output. Each difference is one line on stdout:
 differ <source> <tuning name> <column path> tuning=<value> simdata=<value>
 ```
 
-The source is the file, or `<package>:<T>:<G>:<I>`. In each part, a backslash is written as `\\` and a control
-character as an escape (`\n`, `\t`, `\uXXXX`), and a part with a space, a `"` or a `=` is in double quotes with each
-`"` written as `\"`. Paths on `error:` and `warning:` lines follow the same escape rule. A path
+The source is the file, or `<package>:<T>:<G>:<I>`. In each part, a backslash is written as `\\`, and a line end, a
+tab and other control or format characters as `\r`, `\n`, `\t`, `\uXXXX`, or `\UXXXXXXXX` above U+FFFF. A part with a
+space, a `"` or a `=` is in double quotes, and each `"` in it is written as `\"`. Paths on `error:` and `warning:`
+lines follow the same rule, after the profile folder is hidden. A path
 has column names joined by `.`, `[n]` for item n of a list in the tuning, and `/option` for the value of a variant.
 The summary on stderr counts the compared cells, the differences, the lists in another order and the cells that were
 not judged, by reason. `--json` writes `{"findings": [...], "summary": {...}}` on stdout. A finding has `status`
 (`differ`, `error`, `warning`, and with `--all` also `order-only`, `not-judged`, `no-tuning`), `source`, `key`,
 `tuningSource`, `instance`, `tuning`, `path`, `type`, `reason`, `tuningValue`, `simDataValue`, and `text` for an
-error or a warning. The summary has `complete`: false when the run stopped (cancelled or failed), and the document
+error or a warning. A field with no value is left out: an error of a path has only `status`, `source` and `text`,
+and only a `not-judged` finding has `reason`. The summary has `complete`: false when the run stopped (cancelled or failed), and the document
 is still valid JSON. Exit code 1 means a difference, or a path or resource that cannot be read.
 
 Limits:

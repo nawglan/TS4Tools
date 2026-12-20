@@ -620,6 +620,110 @@ public class SimDataTuningCheckTests
         result.Steps.Should().BeLessThan(5_000);
     }
 
+    private const string NodeSchema = """
+        <Schema name="N" schema_hash="0x00000007">
+          <Columns>
+            <Column name="k" type="Int64" flags="0x00000000"/>
+            <Column name="l" type="Vector" flags="0x00000000"/>
+            <Column name="v" type="Int32" flags="0x00000000"/>
+          </Columns>
+        </Schema>
+        """;
+
+    /// <summary>
+    /// Lists nested <paramref name="depth"/> deep: each list has an item with the next list (v 0, kind 1) and an
+    /// empty item (v 1, kind 2). <paramref name="swap"/> stores the two items in the other order, and
+    /// <paramref name="deepest"/> is the v of the empty item of the deepest list.
+    /// </summary>
+    private static string StoredNest(int depth, bool swap, int deepest)
+    {
+        string Leaf(int v) => $"<U type=\"Object\" schema=\"N\"><T name=\"k\">2</T><L name=\"l\"/><T name=\"v\">{v}</T></U>";
+        if (depth == 0)
+            return "<L name=\"l\"/>";
+        string nested = "<U type=\"Object\" schema=\"N\"><T name=\"k\">1</T>" + StoredNest(depth - 1, swap, deepest) + "<T name=\"v\">0</T></U>";
+        string leaf = Leaf(depth == 1 ? deepest : 1);
+        return "<L name=\"l\">" + (swap ? leaf + nested : nested + leaf) + "</L>";
+    }
+
+    /// <summary>The tuning of <see cref="StoredNest"/>, with the kind as an enum (<c>&lt;E&gt;</c>) when <paramref name="enumKind"/>.</summary>
+    private static string TunedNest(int depth, bool enumKind)
+    {
+        string Kind(string name, int number) => enumKind ? $"<E n=\"k\">{name}</E>" : $"<T n=\"k\">{number}</T>";
+        if (depth == 0)
+            return "<L n=\"l\"/>";
+        return "<L n=\"l\"><U>" + Kind("NEST", 1) + TunedNest(depth - 1, enumKind) + "<T n=\"v\">0</T></U><U>" + Kind("LEAF", 2) +
+            "<L n=\"l\"/><T n=\"v\">1</T></U></L>";
+    }
+
+    private static SimDataPairResult CheckNest(int depth, bool swap, int deepest, bool enumKind) =>
+        SimDataTuningCheck.Compare([Tuning(TunedNest(depth, enumKind))], Tree(SimData(Column("l", "Vector"), StoredNest(depth, swap, deepest), NodeSchema)),
+            "test", null, All);
+
+    [Fact]
+    public void NestedLists_WithADifferenceAtTheDeepestLevel_ReportItInFewSteps()
+    {
+        // Review round 3: a difference deep down made each level compare its items again (the first pass was not in
+        // the cache of the matching, and a failed test of equality walked its items once more), so 15 levels hit the
+        // step limit.
+        var result = CheckNest(25, swap: false, deepest: 9, enumKind: false);
+
+        result.Outcome.Should().Be(SimDataPairOutcome.Compared, result.Error);
+        result.Findings.Where(f => f.Status == SimDataCellStatus.Differ).Should().ContainSingle()
+            .Which.Path.Should().EndWith("l[1].v");
+        result.Steps.Should().BeLessThan(30_000);
+    }
+
+    [Fact]
+    public void NestedLists_InAnotherOrderAtEachLevel_AreOrderOnlyInFewSteps()
+    {
+        var result = CheckNest(25, swap: true, deepest: 1, enumKind: false);
+
+        result.Outcome.Should().Be(SimDataPairOutcome.Compared, result.Error);
+        result.Counts.Differ.Should().Be(0);
+        result.Counts.OrderOnly.Should().Be(25);
+        result.Steps.Should().BeLessThan(30_000);
+    }
+
+    [Fact]
+    public void NestedLists_InAnotherOrderThatEnumsAllow_AreNotJudgedInFewSteps()
+    {
+        var result = CheckNest(25, swap: true, deepest: 1, enumKind: true);
+
+        result.Outcome.Should().Be(SimDataPairOutcome.Compared, result.Error);
+        result.Counts.Differ.Should().Be(0);
+        result.Counts.OrderOnly.Should().Be(0);
+        Cell(result, "l").Reason.Should().Be(SimDataNotJudgedReason.Enum);
+        result.Steps.Should().BeLessThan(30_000);
+    }
+
+    [Fact]
+    public void LongOptionName_IsCutInThePathAndCharged()
+    {
+        // Review round 3: an option name of 1 MB was part of every path below it, with no step charged and no cut.
+        string option = new('o', 1 << 20);
+        const string body = """
+            <Schema name="Body" schema_hash="0x00000002">
+              <Columns>
+                <Column name="list" type="Vector" flags="0x00000000"/>
+              </Columns>
+            </Schema>
+            """;
+        uint choice = SimDataTuningCheck.Fnv32Lower(option);
+        var simData = SimData(Column("v", "Variant"),
+            $"<V name=\"v\" variant=\"0x{choice:X8}\" schema=\"Body\"><L name=\"list\"><T type=\"Int32\">1</T><T type=\"Int32\">2</T><T type=\"Int32\">4</T></L></V>",
+            body);
+        var tuning = new[] { Tuning($"<V n=\"v\" t=\"{option}\"><U n=\"{option}\"><L n=\"list\"><T>1</T><T>2</T><T>3</T></L></U></V>") };
+
+        var limited = SimDataTuningCheck.Compare(tuning, Tree(simData), "test", null, All, maxSteps: 10_000);
+        var result = SimDataTuningCheck.Compare(tuning, Tree(simData), "test", null, All);
+
+        limited.Outcome.Should().Be(SimDataPairOutcome.Error);
+        result.Outcome.Should().Be(SimDataPairOutcome.Compared, result.Error);
+        var differ = result.Findings.Single(f => f.Status == SimDataCellStatus.Differ);
+        differ.Path.Should().StartWith("v/ooo").And.EndWith(".list[2]");
+        differ.Path.Length.Should().BeLessThan(200);
+    }
+
     [Fact]
     public void FloatVector_LongTuningText_IsCharged()
     {

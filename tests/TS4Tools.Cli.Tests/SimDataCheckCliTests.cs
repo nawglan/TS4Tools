@@ -10,6 +10,11 @@ namespace TS4Tools.Cli.Tests;
 public class SimDataCheckCliTests
 {
     private const uint TuningType = 0x6017E896; // buff tuning
+
+    /// <summary>A path or value as the command writes it (backslashes doubled, quoted when it holds a space).</summary>
+    private static string Q(string text) => Commands.SimDataCommand.Quote(text);
+
+    private static string P(string text) => Commands.SimDataCommand.Printable(text);
     private const uint BuffGroup = 0x0017E8F6;  // FNV-24 of "buff"
 
     private static byte[] Tuning(string name, ulong instance, string members) =>
@@ -62,7 +67,7 @@ public class SimDataCheckCliTests
         var run = await CliRunner.RunAsync("simdata", "check", package);
 
         run.ExitCode.Should().Be(1);
-        run.Out.Should().Be($"differ {package}:545AC67A:0017E8F6:0000000000000002 buff_b mood_weight tuning=3 simdata=20{Environment.NewLine}");
+        run.Out.Should().Be($"differ {Q(package + ":545AC67A:0017E8F6:0000000000000002")} buff_b mood_weight tuning=3 simdata=20{Environment.NewLine}");
         run.Err.Should().Contain("Checked 2 SimData resource(s) against their tuning in 1 input(s): 8 cell(s) compared, 1 differ, 0 list(s) in another order only, 4 cell(s) not judged");
         run.Err.Should().Contain("Not judged: enum 4");
         run.Err.Should().Contain("SimData without tuning in the input: 0, empty SimData skipped: 0, errors: 0, warnings: 0");
@@ -90,7 +95,7 @@ public class SimDataCheckCliTests
         var run = await CliRunner.RunAsync("simdata", "check", package, "--all");
 
         run.ExitCode.Should().Be(0);
-        run.Err.Should().Contain($"note: {package}:545AC67A:0017E8F6:0000000000000001 buff_a tags[0]: not judged (enum) [Int64] tuning=A simdata=5");
+        run.Err.Should().Contain($"note: {Q(package + ":545AC67A:0017E8F6:0000000000000001")} buff_a tags[0]: not judged (enum) [Int64] tuning=A simdata=5");
     }
 
     [Fact]
@@ -172,7 +177,7 @@ public class SimDataCheckCliTests
         var run = await CliRunner.RunAsync("simdata", "check", tuning, simData);
 
         run.ExitCode.Should().Be(1);
-        run.Out.Should().Be($"differ {simData} buff_b mood_weight tuning=3 simdata=20{Environment.NewLine}");
+        run.Out.Should().Be($"differ {Q(simData)} buff_b mood_weight tuning=3 simdata=20{Environment.NewLine}");
         run.Err.Should().Contain("in 1 input(s)");
     }
 
@@ -186,7 +191,7 @@ public class SimDataCheckCliTests
         var run = await CliRunner.RunAsync("simdata", "check", package, "--all");
 
         run.ExitCode.Should().Be(0);
-        run.Err.Should().Contain($"note: {package}:545AC67A:0017E8F6:0000000000000009: no tuning in the input");
+        run.Err.Should().Contain($"note: {Q(package + ":545AC67A:0017E8F6:0000000000000009")}: no tuning in the input");
         run.Err.Should().Contain("SimData without tuning in the input: 1");
     }
 
@@ -206,8 +211,8 @@ public class SimDataCheckCliTests
         var run = await CliRunner.RunAsync("simdata", "check", package);
 
         run.ExitCode.Should().Be(1);
-        run.Err.Should().Contain($"error: {package}:545AC67A:0017E8F6:0000000000000001: the tuning {package}:6017E896:00000000:0000000000000001 cannot be read");
-        run.Err.Should().Contain($"error: {package}:545AC67A:0017E8F6:0000000000000003: the SimData cannot be read");
+        run.Err.Should().Contain($"error: {Q(package + ":545AC67A:0017E8F6:0000000000000001")}: {P($"the tuning {package}:6017E896:00000000:0000000000000001 cannot be read")}");
+        run.Err.Should().Contain($"error: {Q(package + ":545AC67A:0017E8F6:0000000000000003")}: the SimData cannot be read");
         run.Out.Should().Contain("buff_b mood_weight tuning=3 simdata=20");
         run.Err.Should().Contain("errors: 2");
     }
@@ -255,9 +260,9 @@ public class SimDataCheckCliTests
         var run = await CliRunner.RunAsync("simdata", "check", missing, noKey, truncated, package);
 
         run.ExitCode.Should().Be(1);
-        run.Err.Should().Contain($"error: {missing}: path not found");
-        run.Err.Should().Contain($"error: {noKey}: the file name holds no resource key");
-        run.Err.Should().Contain($"error: {truncated}: cannot be read: ");
+        run.Err.Should().Contain($"error: {Q(missing)}: path not found");
+        run.Err.Should().Contain($"error: {Q(noKey)}: the file name holds no resource key");
+        run.Err.Should().Contain($"error: {Q(truncated)}: cannot be read: ");
         run.Out.Should().Contain("buff_b mood_weight tuning=3 simdata=20");
         run.Err.Should().Contain("errors: 3");
     }
@@ -324,7 +329,7 @@ public class SimDataCheckCliTests
 
         run.ExitCode.Should().Be(1);
         run.Out.Split('\n', StringSplitOptions.RemoveEmptyEntries).Should().ContainSingle();
-        run.Err.Should().Contain($"warning: simdata: path {other} is the same file as path {package} and is checked one time");
+        run.Err.Should().Contain($"warning: simdata: path {Q(other)} is the same file as path {Q(package)} and is checked one time");
         run.Err.Should().Contain("Checked 2 SimData resource(s) against their tuning in 1 input(s)");
         run.Err.Should().Contain("warnings: 1");
     }
@@ -350,6 +355,25 @@ public class SimDataCheckCliTests
     }
 
     [Fact]
+    public async Task WindowsProfileFolder_IsHiddenOnStandardErrorAfterTheEscape()
+    {
+        // Review round 3: the escape doubled each backslash before the redactor saw the line, so it no longer found
+        // the profile folder. The check runs on this machine with Windows rules, on lines that hold Windows paths.
+        var redactor = new TS4Tools.Privacy.PathRedactor(@"C:\Users\al", null, TS4Tools.Privacy.PathRules.Windows);
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        string missing = @"C:\Users\al\Documents\Mods\x.package";
+
+        int code = await CliApp.RunAsync(["simdata", "check", missing], stdout, stderr, redactor, AsmTuningCache.None, null, null,
+            TestContext.Current.CancellationToken);
+
+        code.Should().Be(1);
+        string err = stderr.ToString();
+        err.Should().Contain("error: %USERPROFILE%\\\\Documents\\\\Mods\\\\x.package: path not found");
+        err.Should().NotContain("al");
+    }
+
+    [Fact]
     public async Task SourceWithASpace_IsQuoted()
     {
         using var scratch = new Scratch();
@@ -362,7 +386,7 @@ public class SimDataCheckCliTests
 
         var run = await CliRunner.RunAsync("simdata", "check", package);
 
-        run.Out.Should().Be($"differ \"{package}:545AC67A:0017E8F6:0000000000000002\" buff_b mood_weight tuning=3 simdata=20{Environment.NewLine}");
+        run.Out.Should().Be($"differ {Q(package + ":545AC67A:0017E8F6:0000000000000002")} buff_b mood_weight tuning=3 simdata=20{Environment.NewLine}");
     }
 
     [Fact]
@@ -393,7 +417,7 @@ public class SimDataCheckCliTests
         help.ExitCode.Should().Be(0);
         help.Out.Should().StartWith("Usage: ts4tools simdata check <path>... [--json] [--all]");
         help.Out.Should().Contain("enum").And.Contain("nothing of it was checked").And.Contain("Exit codes: 0 no difference")
-            .And.Contain("is in double quotes, with each");
+            .And.Contain("is in double quotes,");
     }
 
     [Theory]
