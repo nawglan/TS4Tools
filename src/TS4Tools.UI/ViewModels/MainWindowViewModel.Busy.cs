@@ -247,7 +247,7 @@ public partial class MainWindowViewModel
     /// resume that failed, <see cref="BusyOperation.Abandon"/>) or ended. Before, the gate let such an owner pass when
     /// no operation held the state, and the caller could change the package with no busy state held: a save, a close
     /// or a commit prompt could run at the same time. No path passes such an owner on purpose: an import whose
-    /// questions stopped it returns before it writes (PackageImportResult.NotStarted). So it is a defect of the
+    /// questions stopped it returns before it writes (ImportEnd.NotStarted). So it is a defect of the
     /// caller, and the throw ends the command as a failure before anything is changed, as
     /// <see cref="BusyOperation.Suspend"/> does for its rules.
     /// </remarks>
