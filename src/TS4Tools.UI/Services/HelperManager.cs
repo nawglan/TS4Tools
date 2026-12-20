@@ -635,7 +635,9 @@ public sealed class HelperInstance
     /// read is an await, and the helper's own file is deleted after it (a file that could not be read is kept, see
     /// <see cref="HelperExecutionResult.UnreadFile"/>), so from this call until the result is returned the changes
     /// exist only here. The caller can use it to keep its window open meanwhile. It is called
-    /// on the context that this method was called on. No legacy counterpart: legacy blocks its window.
+    /// on the synchronization context that this method was called on, and before the read starts: if the code
+    /// after the exit runs on another thread, the call is sent to that context and waited for
+    /// (<see cref="OnCallerContext"/>). No legacy counterpart: legacy blocks its window.
     /// </param>
     /// <param name="clock">
     /// The clock for the time in the name of the helper file, so that it is the clock of the other files of
@@ -659,9 +661,38 @@ public sealed class HelperInstance
         Action? processExited = null,
         TimeProvider? clock = null)
     {
+        var exited = OnCallerContext(processExited);
         return UsesFileExport
-            ? await ExecuteWithFileAsync(resourceData, resourceName, properties, processExited, clock)
-            : await ExecuteWithClipboardAsync(resourceData, properties, clipboard, processExited);
+            ? await ExecuteWithFileAsync(resourceData, resourceName, properties, exited, clock)
+            : await ExecuteWithClipboardAsync(resourceData, properties, clipboard, exited);
+    }
+
+    /// <summary>
+    /// Makes a callback run on the synchronization context of the caller (the UI thread in the application), also
+    /// when the code that calls it runs on another thread. The view model counts a pending edit in this callback
+    /// with a plain field that only the UI thread may change (issue #179). Today every await of this class returns
+    /// to that context, but nothing made sure of it: one <c>ConfigureAwait(false)</c> would move the call to a
+    /// thread pool thread.
+    /// </summary>
+    /// <param name="callback">The callback of the caller; null for none.</param>
+    /// <returns>A callback that runs <paramref name="callback"/> on the context of the caller and returns when it
+    /// ran, or null.</returns>
+    /// <remarks>
+    /// The call is sent (<see cref="SynchronizationContext.Send"/>), not posted: it must end before the result of the
+    /// helper is read, else the edit is not counted as pending during that read. The UI thread does not wait for
+    /// this method synchronously, so the send cannot block it. With no context (a test, a console) the callback
+    /// runs where it is called. No legacy counterpart: legacy blocks its window while the helper runs.
+    /// </remarks>
+    internal static Action? OnCallerContext(Action? callback)
+    {
+        if (callback == null) return null;
+        var context = SynchronizationContext.Current;
+        if (context == null) return callback;
+        return () =>
+        {
+            if (ReferenceEquals(SynchronizationContext.Current, context)) callback();
+            else context.Send(static state => ((Action)state!)(), callback);
+        };
     }
 
     private async Task<HelperExecutionResult> ExecuteWithFileAsync(

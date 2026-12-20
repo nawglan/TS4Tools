@@ -616,6 +616,110 @@ public sealed class ShellHelperTests : IDisposable
     }
 
     [Fact]
+    public async Task ProcessExited_CodeAfterTheExitRunsOnAnotherThread_IsSentToTheContextOfTheCaller()
+    {
+        // Issue #179: the view model counts a pending edit in this callback with a field that only the UI thread
+        // may change. This context posts its continuations to the thread pool, so the code after the exit of the
+        // helper runs on a thread that is not the context: the call must go through Send, before the result is read.
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var context = new PoolPostingContext();
+        var clipboard = HelperClipboard([9]);
+        var calls = 0;
+        var sent = false;
+        var readBeforeTheCall = true;
+        var previous = SynchronizationContext.Current;
+        Task<HelperExecutionResult> run;
+        SynchronizationContext.SetSynchronizationContext(context);
+        try
+        {
+            run = Instance("sh", "-c \"exit 0\"").ExecuteAsync(new byte[] { 1 }, clipboard: clipboard,
+                processExited: () =>
+                {
+                    calls++;
+                    sent = context.InSend;
+                    readBeforeTheCall = clipboard.HelperDataReads > 0;
+                });
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previous);
+        }
+
+        var result = await run;
+
+        result.ModifiedData.Should().Equal(9);
+        calls.Should().Be(1);
+        sent.Should().BeTrue("the call must run on the context of the caller");
+        readBeforeTheCall.Should().BeFalse("the call ends before the result is read");
+    }
+
+    [Fact]
+    public async Task OnCallerContext_RunsTheCallbackWhereItIsCalled_OnTheContextOrWithNoContext()
+    {
+        HelperInstance.OnCallerContext(null).Should().BeNull();
+
+        // With no context there is nothing to send to: the callback is the same delegate.
+        var previous = SynchronizationContext.Current;
+        Action callback = () => { };
+        SynchronizationContext.SetSynchronizationContext(null);
+        try
+        {
+            HelperInstance.OnCallerContext(callback).Should().BeSameAs(callback);
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previous);
+        }
+
+        // On the context itself the callback runs at once, with no Send; from another thread it is sent.
+        var context = new PoolPostingContext();
+        var sentFlags = new List<bool>();
+        Action? wrapped;
+        SynchronizationContext.SetSynchronizationContext(context);
+        try
+        {
+            wrapped = HelperInstance.OnCallerContext(() => sentFlags.Add(context.InSend));
+            wrapped!();
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previous);
+        }
+
+        await Task.Run(() => wrapped());
+
+        sentFlags.Should().Equal(false, true);
+    }
+
+    /// <summary>
+    /// A synchronization context that posts to the thread pool, where it is not the current context, and that runs a
+    /// send on the calling thread with itself as the current context, and records that it is in a send.
+    /// </summary>
+    private sealed class PoolPostingContext : SynchronizationContext
+    {
+        public bool InSend { get; private set; }
+
+        public override void Post(SendOrPostCallback d, object? state) =>
+            ThreadPool.QueueUserWorkItem(_ => d(state));
+
+        public override void Send(SendOrPostCallback d, object? state)
+        {
+            var previous = Current;
+            SetSynchronizationContext(this);
+            InSend = true;
+            try
+            {
+                d(state);
+            }
+            finally
+            {
+                InSend = false;
+                SetSynchronizationContext(previous);
+            }
+        }
+    }
+
+    [Fact]
     public async Task HelperMenuItem_ExecuteCommand_IsCachedAndRunsTheHelper()
     {
         var helper = new HelperInstance(
