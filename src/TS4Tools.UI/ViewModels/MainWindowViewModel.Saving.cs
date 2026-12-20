@@ -1,4 +1,3 @@
-using CommunityToolkit.Mvvm.ComponentModel;
 using TS4Tools.Package;
 
 namespace TS4Tools.UI.ViewModels;
@@ -72,8 +71,8 @@ namespace TS4Tools.UI.ViewModels;
 /// (HelperExecutionResult.UnreadFile); every run of a helper has its own file name too. Data that a program
 /// returned and that is the data that it received is no edit: nothing is kept for it (IsUnchanged).</item>
 /// <item><see cref="_packageSession"/> tells "the same package, saved meanwhile" from "a different package" after
-/// such an await. <see cref="_savesStarted"/> tells whether a save ran during a read (<see cref="ReadWithNoSaveAsync"/>):
-/// a read that a save overlaps can use offsets from before the save.</item>
+/// such an await. <see cref="_busyStarted"/> tells whether a save or a batch ran during a read
+/// (<see cref="ReadWithNoSaveAsync"/>): a read that a save overlaps can use offsets from before the save.</item>
 /// <item><c>_package</c> and <see cref="_packageSession"/> change together, in <see cref="SetPackage"/> only. Save As
 /// attaches the saved file with the session of the package it was saved from, with no moment in between at which
 /// no package is open, so work that waits for the save goes on in the saved file.</item>
@@ -81,9 +80,6 @@ namespace TS4Tools.UI.ViewModels;
 /// </remarks>
 public partial class MainWindowViewModel
 {
-    /// <summary>The save that is running, or null. Its reports are the only ones shown.</summary>
-    private SaveSession? _activeSave;
-
     /// <summary>
     /// Counts the saves that started. A value that did not change across an await, with no save running, shows that
     /// the entries of the package are the same objects as before the await.
@@ -113,19 +109,74 @@ public partial class MainWindowViewModel
     /// <summary>Test seam: called each time <see cref="WaitUntilIdleAsync"/> has to wait for an operation.</summary>
     internal Action? WaitingForBusyForTesting { get; set; }
 
-    /// <summary>
-    /// Why the last save that returned false did not save: the status message it set (a save error, a refusal), or
-    /// null if it set none (no file was chosen in the Save As picker). An import with auto-save reports it.
-    /// </summary>
-    private string? _lastSaveFailure;
+    /// <summary>How a save of the open package ended (<see cref="SaveOutcome"/>).</summary>
+    internal enum SaveEnd
+    {
+        /// <summary>The package was saved.</summary>
+        Saved,
+
+        /// <summary>Nothing was saved: the save was refused, cancelled, failed or was stopped.</summary>
+        NotSaved,
+
+        /// <summary>
+        /// Nothing was saved because the package was closed, or another one opened, while a file picker or a commit
+        /// prompt of a Save As was open.
+        /// </summary>
+        PackageGone,
+    }
 
     /// <summary>
-    /// Whether a save (Save, Save As, Save Copy As, or the save offered when closing or importing) is running, on its
-    /// own or as a phase of a batch that holds the busy state. While it is set, the whole window is disabled and the
-    /// package cannot be changed, closed, replaced or saved again.
+    /// The result of a save of the open package (<see cref="SavePackageAsync"/>, <see cref="SavePackageAsAsync"/>):
+    /// how it ended, and for a save that did not save, why.
     /// </summary>
-    [ObservableProperty]
-    private bool _isSaving;
+    /// <remarks>
+    /// Before, the reason went through a field that the save filled from <see cref="StatusMessage"/>, and the caller
+    /// read the field later (issue #172 point 3). A save that ran in between could replace it. Now the reason travels
+    /// with the result. Only the factories make a value, so a saved result never has a reason. No legacy counterpart:
+    /// legacy FileSave returns a bool, and its errors are dialogs (legacy_references/Sims4Tools/s4pe/MainForm.cs lines
+    /// 841-865).
+    /// </remarks>
+    internal sealed class SaveOutcome
+    {
+        private SaveOutcome(SaveEnd end, string? failure)
+        {
+            End = end;
+            Failure = failure;
+        }
+
+        /// <summary>How the save ended.</summary>
+        public SaveEnd End { get; }
+
+        /// <summary>
+        /// Why the save did not save: the status message that it set (a save error, a refusal), or null if it set
+        /// none (no file was chosen in the Save As picker, Cancel at its commit prompt, or the package was gone after
+        /// that prompt). Always null for <see cref="SaveEnd.Saved"/>.
+        /// </summary>
+        public string? Failure { get; }
+
+        /// <summary>Whether the package was saved.</summary>
+        public bool IsSaved => End == SaveEnd.Saved;
+
+        /// <summary>The package was saved.</summary>
+        public static SaveOutcome Saved { get; } = new(SaveEnd.Saved, null);
+
+        /// <summary>Nothing was saved.</summary>
+        /// <param name="failure">See <see cref="Failure"/>.</param>
+        public static SaveOutcome NotSaved(string? failure) => new(SaveEnd.NotSaved, failure);
+
+        /// <summary>Nothing was saved because the package was gone.</summary>
+        /// <param name="failure">See <see cref="Failure"/>.</param>
+        public static SaveOutcome PackageGone(string? failure) => new(SaveEnd.PackageGone, failure);
+    }
+
+    /// <summary>A save result as the step of a close (<see cref="AwaitedStepResult"/>).</summary>
+    private static AwaitedStepResult StepOf(SaveOutcome outcome) => outcome.End switch
+    {
+        SaveEnd.Saved => AwaitedStepResult.Done,
+        SaveEnd.NotSaved => AwaitedStepResult.Stopped,
+        SaveEnd.PackageGone => AwaitedStepResult.PackageGone,
+        _ => throw new UnreachableException($"Unknown save end: {outcome.End}"),
+    };
 
     /// <summary>
     /// The last number given to a package session (see <see cref="_packageSession"/>). Numbers are never reused.
@@ -260,14 +311,14 @@ public partial class MainWindowViewModel
 
     /// <summary>
     /// If a save is running, says so in the status bar and returns true; the caller then does nothing. It is checked
-    /// with <see cref="RefuseWhileBusy"/>(owner): a helper that a batch calls while it holds the busy state passes
-    /// the check for its own holder, and must still not change the package while the batch's own save runs.
+    /// after <see cref="ThrowIfNotHolder"/> too: a helper that a batch calls while it holds the busy state passes that
+    /// check for its own holder, and must still not change the package while the batch's own save runs.
     /// </summary>
     /// <returns>True if the caller must not continue.</returns>
     private bool RefuseWhileSaving()
     {
-        if (_activeSave == null) return false;
-        StatusMessage = $"Saving {_activeSave.FileName}... Wait for the save to finish.";
+        if (ActiveSave == null) return false;
+        StatusMessage = $"Saving {ActiveSave.FileName}... Wait for the save to finish.";
         return true;
     }
 
@@ -281,14 +332,48 @@ public partial class MainWindowViewModel
         IReadOnlyList<ResourceItemViewModel> items)
     {
         HashSet<ResourceItemViewModel> listed = [.. Resources];
+
+        // A row that is not listed (Save As rebuilt the list while the picker was open) is looked up in the package.
+        // The package is indexed once for all such rows, not scanned once for each row (issue #161 point 6).
+        var index = _package is { } package && items.Any(i => i.Entry == null || !listed.Contains(i))
+            ? new PackageEntryIndex(package)
+            : null;
         var result = new List<(ResourceItemViewModel, IResourceIndexEntry)>(items.Count);
         foreach (var item in items)
         {
             var entry = item.Entry ?? _package?.Find(item.Key);
-            if (entry != null) entry = FindCurrentEntry(item, entry, listed);
+            if (entry != null) entry = LookUpCurrentEntry(item, entry, listed, index).Entry;
             if (entry != null) result.Add((item, entry));
         }
         return result;
+    }
+
+    /// <summary>
+    /// The entries of a package, indexed once for a caller that looks up many rows (<see cref="LookUpCurrentEntry"/>):
+    /// each entry by reference, and the count of entries of each key with the last one. Entries that are marked
+    /// deleted count too, as in the scan. Valid only while the package does not change: the caller builds it and uses
+    /// it with no await in between.
+    /// </summary>
+    private sealed class PackageEntryIndex
+    {
+        private readonly HashSet<IResourceIndexEntry> _entries = new(ReferenceEqualityComparer.Instance);
+        private readonly Dictionary<ResourceKey, (IResourceIndexEntry Last, int Count)> _byKey = [];
+
+        public PackageEntryIndex(DbpfPackage package)
+        {
+            foreach (var entry in package.Resources)
+            {
+                _entries.Add(entry);
+                _byKey[entry.Key] = _byKey.TryGetValue(entry.Key, out var known) ? (entry, known.Count + 1) : (entry, 1);
+            }
+        }
+
+        /// <summary>Whether the package holds this entry object.</summary>
+        public bool Contains(IResourceIndexEntry entry) => _entries.Contains(entry);
+
+        /// <summary>The last entry with <paramref name="key"/> and the count of such entries (0 if none).</summary>
+        public (IResourceIndexEntry? Last, int Count) ByKey(ResourceKey key) =>
+            _byKey.TryGetValue(key, out var known) ? known : (null, 0);
     }
 
     /// <summary>
@@ -323,7 +408,7 @@ public partial class MainWindowViewModel
     /// </summary>
     private async Task WaitUntilIdleAsync()
     {
-        while (_busy is { } busy)
+        while (BusyHolder is { } busy)
         {
             WaitingForBusyForTesting?.Invoke();
             await busy.Finished;
@@ -399,9 +484,8 @@ public partial class MainWindowViewModel
     /// The entry of the open package for a resource captured earlier, or null. A caller that must say why there is
     /// none uses <see cref="LookUpCurrentEntry"/>.
     /// </summary>
-    private IResourceIndexEntry? FindCurrentEntry(
-        ResourceItemViewModel? item, IResourceIndexEntry entry, HashSet<ResourceItemViewModel>? listed = null) =>
-        LookUpCurrentEntry(item, entry, listed).Entry;
+    private IResourceIndexEntry? FindCurrentEntry(ResourceItemViewModel? item, IResourceIndexEntry entry) =>
+        LookUpCurrentEntry(item, entry).Entry;
 
     /// <summary>
     /// The entry of the open package for a resource captured earlier, or why there is none (see
@@ -412,8 +496,10 @@ public partial class MainWindowViewModel
     /// <param name="entry">The entry captured earlier.</param>
     /// <param name="listed">The rows of <see cref="Resources"/> as a set, for a caller that resolves many rows
     /// (a lookup in the list itself is linear). Null: the list is searched.</param>
-    private EntryLookup LookUpCurrentEntry(
-        ResourceItemViewModel? item, IResourceIndexEntry entry, HashSet<ResourceItemViewModel>? listed = null)
+    /// <param name="index">The entries of the open package, indexed once, for a caller that resolves many rows; null:
+    /// the package is scanned.</param>
+    private EntryLookup LookUpCurrentEntry(ResourceItemViewModel? item, IResourceIndexEntry entry,
+        HashSet<ResourceItemViewModel>? listed = null, PackageEntryIndex? index = null)
     {
         if (_package is not { } package) return new(null, EntryLookupFailure.Gone);
 
@@ -437,12 +523,21 @@ public partial class MainWindowViewModel
         // key would look like the only match and get the change.
         IResourceIndexEntry? byKey = null;
         var sameKey = 0;
-        foreach (var current in package.Resources)
+        if (index != null)
         {
-            if (ReferenceEquals(current, entry)) return new(entry, EntryLookupFailure.None);
-            if (deleted || current.Key != entry.Key) continue;
-            byKey = current;
-            sameKey++;
+            // The same rules as the scan below, with the index of the package.
+            if (index.Contains(entry)) return new(entry, EntryLookupFailure.None);
+            if (!deleted) (byKey, sameKey) = index.ByKey(entry.Key);
+        }
+        else
+        {
+            foreach (var current in package.Resources)
+            {
+                if (ReferenceEquals(current, entry)) return new(entry, EntryLookupFailure.None);
+                if (deleted || current.Key != entry.Key) continue;
+                byKey = current;
+                sameKey++;
+            }
         }
         return sameKey switch
         {
@@ -560,10 +655,12 @@ public partial class MainWindowViewModel
             if (!await WaitUntilIdleInSamePackageAsync(packageSession) || _package is not { } package) return null;
             if (find() is not { } entry) return null;
 
-            var saves = _savesStarted;
+            // The read starts with no holder (the wait above, and no await since). So every save that starts during it
+            // takes the busy state itself or runs under a holder that took the state after the read started, and both
+            // count in _busyStarted: a count of the saves tells nothing more (issue #172 point 5).
             var holders = _busyStarted;
             var data = await package.GetResourceDataAsync(entry);
-            if (_busy == null && saves == _savesStarted && holders == _busyStarted && packageSession == _packageSession)
+            if (BusyHolder == null && holders == _busyStarted && packageSession == _packageSession)
             {
                 return (entry, data);
             }
@@ -590,11 +687,11 @@ public partial class MainWindowViewModel
     /// <see cref="RefuseWhileBusy"/>) if any operation holds it: a caller that showed a file picker after its own
     /// check can get here while another operation runs, and two saves must never write one package at the same time.
     /// With the <paramref name="owner"/> that holds the busy state, the save runs as a phase of that holder. An owner
-    /// that does not hold the state makes <see cref="RefuseWhileBusy"/> throw, as for every other check: before, the
+    /// that does not hold the state makes <see cref="ThrowIfNotHolder"/> throw, as for every other check: before, the
     /// save took the state itself for such an owner. Both callers that pass an owner (SavePackageAsync and
-    /// SavePackageAsWithResultAsync) call the gate with it first, so this call is a second guard: for such an owner
-    /// the tests see the throw of those callers, not of this call. Every session returned must be passed to <see cref="EndSave"/>
-    /// in a finally block.
+    /// SavePackageAsWithResultAsync) make the check first, so this call is a second guard: for such an owner the
+    /// tests see the throw of those callers, not of this call. Every session returned must be passed to
+    /// <see cref="EndSave"/> in a finally block.
     /// </summary>
     /// <param name="fileName">The file name shown in the status message.</param>
     /// <param name="owner">The holder of the batch that saves (an import with auto-save), or null.</param>
@@ -602,28 +699,28 @@ public partial class MainWindowViewModel
     /// <exception cref="InvalidOperationException"><paramref name="owner"/> does not hold the busy state.</exception>
     private SaveSession? TryBeginSave(string fileName, BusyOperation? owner = null)
     {
-        if (RefuseWhileBusy(owner) || RefuseWhileSaving()) return null;
+        if (owner != null) ThrowIfNotHolder(owner);
+        else if (RefuseWhileBusy()) return null;
+        if (RefuseWhileSaving()) return null;
 
-        // The gate passed: an owner holds the state here.
-        var parent = owner;
-        var busy = parent ?? new BusyOperation(this, "Saving", null);
-        var session = new SaveSession(this, fileName, busy, ownsBusy: parent == null);
+        var busy = owner ?? new BusyOperation(this, "Saving", null);
+        var session = new SaveSession(this, fileName, busy, ownsBusy: owner == null);
         _savesStarted++;
         _packageChangesAtSaveStart = _packageChanges;
-        _activeSave = session;
         try
         {
-            if (parent == null)
+            if (owner == null)
             {
-                BeginBusy(busy, $"Saving {fileName}...");
+                // Idle to saving, with the holder of the save.
+                BeginBusy(busy, $"Saving {fileName}...", session);
             }
             else
             {
+                // Running to saving, under the holder of the batch.
                 ResetProgress();
+                SetBusyState(BusyState.Saving(session));
                 StatusMessage = $"Saving {fileName}...";
             }
-            CanStopBusy = true;
-            IsSaving = true;
         }
         catch
         {
@@ -637,22 +734,27 @@ public partial class MainWindowViewModel
     /// <summary>
     /// Ends the save state. Reports of the session that arrive later (they are posted to the UI thread) are ignored,
     /// so they can neither show the progress bar again nor change the final status message. A save that took the
-    /// busy state releases it; a save that ran as a phase of a batch gives the progress bar back to the batch.
+    /// busy state releases it (saving to idle, in the Dispose of its holder); a save that ran as a phase of a batch
+    /// gives the state and the progress bar back to the batch (saving to running).
     /// </summary>
     private void EndSave(SaveSession session)
     {
         session.StopReporting();
         try
         {
-            if (!ReferenceEquals(_activeSave, session)) return;
+            if (!ReferenceEquals(ActiveSave, session) || session.OwnsBusy) return;
 
-            _activeSave = null;
-            IsSaving = false;
-            if (!session.OwnsBusy && ReferenceEquals(_busy, session.Busy))
+            // The state is saving with the holder of the session (BusyState.Saving), so the holder holds the state.
+            // The progress of the holder comes back also when a subscriber throws at the change of the state.
+            try
             {
+                SetBusyState(BusyState.Running(session.Busy));
+            }
+            finally
+            {
+                // If these throw too, their exception replaces the one of the state change.
                 ResetProgress();
                 ApplyBusyProgress(session.Busy);
-                CanStopBusy = session.Busy.CanStop;
             }
         }
         finally
@@ -672,7 +774,7 @@ public partial class MainWindowViewModel
         session.StopReporting();
         IsProgressIndeterminate = true;
         ProgressText = string.Empty;
-        CanStopBusy = false;
+        session.CanStop = false;
     }
 
     /// <summary>
@@ -681,14 +783,14 @@ public partial class MainWindowViewModel
     /// </summary>
     private void ApplySaveProgress(SaveSession session, PackageSaveProgress progress)
     {
-        if (!session.IsReporting || !ReferenceEquals(_activeSave, session)) return;
+        if (!session.IsReporting || !ReferenceEquals(ActiveSave, session)) return;
 
         var total = Math.Max(progress.Total, 0);
         var completed = Math.Clamp(progress.Completed, 0, total);
         ProgressMaximum = Math.Max(total, 1);
         ProgressValue = completed;
         IsProgressIndeterminate = false;
-        CanStopBusy = progress.Phase == PackageSavePhase.WritingResources;
+        session.CanStop = progress.Phase == PackageSavePhase.WritingResources;
         ProgressText = progress.Phase switch
         {
             PackageSavePhase.WritingResources => $"{completed:N0} / {total:N0} resources",
@@ -708,11 +810,27 @@ public partial class MainWindowViewModel
     /// the progress the package reports to. Reports are posted to the synchronization context the session was
     /// created on (the UI thread); without one (tests) they are applied at once.
     /// </summary>
-    private sealed class SaveSession(MainWindowViewModel owner, string fileName, BusyOperation busy, bool ownsBusy)
+    internal sealed class SaveSession(MainWindowViewModel owner, string fileName, BusyOperation busy, bool ownsBusy)
         : IProgress<PackageSaveProgress>
     {
         private readonly SynchronizationContext? _context = SynchronizationContext.Current;
         private volatile bool _reporting = true;
+        private bool _canStop = true;
+
+        /// <summary>
+        /// Whether Stop can cancel the save now (<see cref="BusyState.CanStop"/> while it runs): true until it starts
+        /// to replace the file, and false after the write (Save As then opens the saved file, which must not be cut
+        /// off). Set on the UI thread.
+        /// </summary>
+        public bool CanStop
+        {
+            get => _canStop;
+            set
+            {
+                _canStop = value;
+                if (ReferenceEquals(owner.ActiveSave, this)) owner.NotifyBusyStateChanged();
+            }
+        }
 
         public string FileName { get; } = fileName;
 

@@ -812,6 +812,98 @@ public sealed class BusyStateTests : IDisposable
         await vm.DisposeAsync();
     }
 
+    /// <summary>The states of the package in <see cref="Gate_AnOwnerThatDoesNotHoldTheBusyState_ThrowsInEveryStateOfThePackage"/>.</summary>
+    public enum PackageAtTheGate
+    {
+        ReadOnly,
+        NoPackage,
+    }
+
+    /// <summary>
+    /// Issue #249: each helper with an owner checks the owner first, before its tests of the package. Before, the
+    /// merge of names (and the add, the saves and the DBC clean up with no package) refused with no throw, so the same
+    /// defect of a caller was a throw in one state of the package and a quiet refusal in another.
+    /// </summary>
+    [Theory]
+    [InlineData(PackageAtTheGate.ReadOnly)]
+    [InlineData(PackageAtTheGate.NoPackage)]
+    public async Task Gate_AnOwnerThatDoesNotHoldTheBusyState_ThrowsInEveryStateOfThePackage(PackageAtTheGate state)
+    {
+        var path = await CreatePackageFileAsync(1);
+        var before = await File.ReadAllBytesAsync(path);
+        var vm = new MainWindowViewModel(_fileSystem, _dialogs, _ => null)
+        {
+            ResourceOpsDialogs = _ops,
+            SaveSettingsAsync = MainWindowViewModel.NoSettingsSave,
+            Clock = _clock
+        };
+        if (state == PackageAtTheGate.ReadOnly)
+        {
+            await vm.OpenBookmarkCommand.ExecuteAsync("0:" + path);
+            vm.IsReadOnly.Should().BeTrue();
+        }
+        else
+        {
+            vm.HasOpenPackage.Should().BeFalse();
+        }
+        var busy = vm.TryBeginBusy("Importing", "packages")!;
+        busy.Dispose();
+        busy.HoldsBusyState.Should().BeFalse();
+
+        vm.Invoking(v => v.NewResource(new ResourceKey(0x03B33DDF, 0, 0x9999), new byte[] { 1 },
+                ImportDuplicateHandling.Allow, compress: false, busy))
+            .Should().Throw<InvalidOperationException>().WithMessage("*holds the busy state*");
+        await vm.Awaiting(v => v.MergeNameMapAsync([new(0x9999, "name")], create: true, replace: false, busy))
+            .Should().ThrowAsync<InvalidOperationException>().WithMessage("*holds the busy state*");
+        await vm.Awaiting(v => v.SaveCurrentPackageAsync(busy))
+            .Should().ThrowAsync<InvalidOperationException>().WithMessage("*holds the busy state*");
+        await vm.Awaiting(v => v.CleanUpDbcImportAsync(busy, "Import DBC"))
+            .Should().ThrowAsync<InvalidOperationException>().WithMessage("*holds the busy state*");
+
+        vm.IsPackageDirty.Should().BeFalse("nothing was changed");
+        vm.IsSaving.Should().BeFalse();
+        vm.IsBusy.Should().BeFalse("the check does not touch the state");
+        _dialogs.SavePathRequests.Should().BeEmpty("no Save As started");
+        (await ReadOpenFileAsync(path)).Should().Equal(before, "nothing was saved");
+        await vm.DisposeAsync();
+    }
+
+    /// <summary>
+    /// Issue #249 point 3: the holder of another view model does not hold the busy state of this one, also while it
+    /// holds its own. Before, the gate asked the view model of the holder, and such a holder passed.
+    /// </summary>
+    [Fact]
+    public async Task Gate_TheHolderOfAnotherViewModel_Throws_AndNothingChanges()
+    {
+        var path = await CreatePackageFileAsync(1);
+        var before = await File.ReadAllBytesAsync(path);
+        var vm = await OpenAsync(path);
+        var other = await OpenAsync(await CreatePackageFileAsync(1, "other.package"));
+        using (var foreign = other.TryBeginBusy("Importing", "packages")!)
+        {
+            foreign.HoldsBusyState.Should().BeTrue("it holds the state of its own view model");
+
+            vm.Invoking(v => v.NewResource(new ResourceKey(0x03B33DDF, 0, 0x9999), new byte[] { 1 },
+                    ImportDuplicateHandling.Allow, compress: false, foreign))
+                .Should().Throw<InvalidOperationException>().WithMessage("*holds the busy state*");
+            await vm.Awaiting(v => v.MergeNameMapAsync([new(0x9999, "name")], create: true, replace: false, foreign))
+                .Should().ThrowAsync<InvalidOperationException>().WithMessage("*holds the busy state*");
+            await vm.Awaiting(v => v.SaveCurrentPackageAsync(foreign))
+                .Should().ThrowAsync<InvalidOperationException>().WithMessage("*holds the busy state*");
+            await vm.Awaiting(v => v.CleanUpDbcImportAsync(foreign, "Import DBC"))
+                .Should().ThrowAsync<InvalidOperationException>().WithMessage("*holds the busy state*");
+            foreign.Invoking(f => f.Suspend()).Should().NotThrow("it holds the state of its own view model");
+            foreign.TryResume().Should().BeTrue();
+        }
+
+        vm.IsPackageDirty.Should().BeFalse("nothing was changed");
+        vm.IsBusy.Should().BeFalse();
+        other.IsBusy.Should().BeFalse();
+        (await ReadOpenFileAsync(path)).Should().Equal(before, "nothing was saved");
+        await other.DisposeAsync();
+        await vm.DisposeAsync();
+    }
+
     [Fact]
     public async Task Gate_AnOwnerThatHoldsTheBusyState_Passes()
     {

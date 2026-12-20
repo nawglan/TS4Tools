@@ -617,7 +617,7 @@ public partial class MainWindowViewModel
             while (true)
             {
                 if (IsReadGone(read)) return;
-                if (_busy != null)
+                if (BusyHolder != null)
                 {
                     await WaitUntilIdleAsync();
                     continue;
@@ -723,7 +723,7 @@ public partial class MainWindowViewModel
         var slice = Stopwatch.StartNew();
         for (int i = 0; i < chunk.Count; i++)
         {
-            if (IsReadGone(read) || _busy != null) return (i, data, failed);
+            if (IsReadGone(read) || BusyHolder != null) return (i, data, failed);
             var job = chunk[i];
             if (!ReferenceEquals(job.Row.Entry, job.Entry) || job.Row.Key != job.Key) return (i, data, failed);
 
@@ -742,7 +742,7 @@ public partial class MainWindowViewModel
             {
                 // The read is stopped, or the package changed during the read: the caller reads the resource again
                 // or ends.
-                if (IsReadGone(read) || marks != PackageMarks() || _busy != null) return (i, data, failed);
+                if (IsReadGone(read) || marks != PackageMarks() || BusyHolder != null) return (i, data, failed);
 
                 // A damaged resource (or one that the package cannot give) has no name.
                 Debug.WriteLine($"[ResourceNames] {job.Key}: {ErrorText.Of(ex)}");
@@ -751,7 +751,7 @@ public partial class MainWindowViewModel
             }
 
             if (IsReadGone(read)) return (i, data, failed);
-            if (marks != PackageMarks() || _busy != null) return (i, data, failed);
+            if (marks != PackageMarks() || BusyHolder != null) return (i, data, failed);
             read.Reads++;
 
             if (slice.Elapsed > NameReadSlice)

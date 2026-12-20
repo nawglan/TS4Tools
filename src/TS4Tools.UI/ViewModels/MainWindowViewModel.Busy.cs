@@ -17,7 +17,7 @@ namespace TS4Tools.UI.ViewModels;
 /// <para>How a batch operation uses it (Duplicate Resource in MainWindowViewModel.ResourceOps.cs is the reference):</para>
 /// <list type="number">
 /// <item>The command has <c>[RelayCommand(CanExecute = nameof(IsIdle))]</c>. When the state changes, every command
-/// of this view model is told to query CanExecute again (<see cref="NotifyCommandsOfBusyChange"/>, which finds them
+/// of this view model is told to query CanExecute again (<see cref="CommandsOfBusyChange"/>, which finds them
 /// by reflection), so a new command needs no notification of its own. A test (BusyStateTests) fails for a command
 /// that can run while the state is held and is not on its list of read-only commands.</item>
 /// <item>The command makes its own checks (<see cref="RefuseWhileBusy"/>, or EnsureWritable for a change), then
@@ -57,52 +57,268 @@ namespace TS4Tools.UI.ViewModels;
 /// described in MainWindowViewModel.Saving.cs.
 /// </para>
 /// <para>
-/// Helpers that a batch calls while it holds the state take the holder as <c>owner</c>
-/// (<see cref="RefuseWhileBusy"/>, EnsureWritable, NewResource, MergeNameMapAsync): a check passes for an owner
-/// that holds the state and throws for an owner that does not (suspended, released or ended), and a helper with an
-/// owner never waits for the state to be released (it would wait for itself). A selection change that the holder
+/// Helpers that a batch calls while it holds the state take the holder as <c>owner</c> (EnsureWritable,
+/// NewResource, MergeNameMapAsync, the saves): their first step is <see cref="ThrowIfNotHolder"/>, which passes for an
+/// owner that holds the state and throws for an owner that does not (suspended, released or ended, or the holder of
+/// another view model), and a helper with an owner never waits for the state to be released (it would wait for
+/// itself). A selection change that the holder
 /// makes (an import selects the resource it added) goes through <see cref="SelectAsHolder"/>; any other selection
 /// change is undone while the state is held.
 /// </para>
 /// </remarks>
 public partial class MainWindowViewModel
 {
-    /// <summary>The operation that holds the busy state, or null.</summary>
-    private BusyOperation? _busy;
+    /// <summary>
+    /// The busy state: idle, or held by one operation, with or without a save as its phase. The one value from which
+    /// <see cref="IsBusy"/>, <see cref="IsSaving"/> and <see cref="CanStopBusy"/> are computed. Only
+    /// <see cref="SetBusyState"/> changes it.
+    /// </summary>
+    private BusyState _busyState;
 
-    /// <summary>The commands of this view model, found once by reflection (see <see cref="NotifyCommandsOfBusyChange"/>).</summary>
+    /// <summary>The operation that holds the busy state, or null.</summary>
+    private BusyOperation? BusyHolder => _busyState.Holder;
+
+    /// <summary>The save that is running, or null. Its reports are the only ones shown.</summary>
+    private SaveSession? ActiveSave => _busyState.Save;
+
+    /// <summary>Test seam: the busy state (<see cref="_busyState"/>).</summary>
+    internal BusyState BusyStateForTesting => _busyState;
+
+    /// <summary>The phase of the busy state (<see cref="BusyState.Phase"/>).</summary>
+    internal enum BusyPhase
+    {
+        /// <summary>No operation holds the busy state.</summary>
+        Idle,
+
+        /// <summary>An operation (a batch, or a save that took the state) holds it, and no save runs.</summary>
+        Running,
+
+        /// <summary>A save runs: on its own, or as a phase of a batch that holds the state.</summary>
+        Saving,
+    }
+
+    /// <summary>
+    /// The busy state as one value (issue #172 point 1): idle, or held by one operation, with a save as its phase or
+    /// with none. Before, about ten fields held parts of it (<c>_busy</c> and <c>IsBusy</c>, <c>_activeSave</c> and
+    /// <c>IsSaving</c>, <c>CanStopBusy</c>, which was written in seven places), and a subscriber that threw between two
+    /// writes could leave them in disagreement.
+    /// </summary>
+    /// <remarks>
+    /// Only the factories make a value. A saving state takes its holder from its save, so no value can say "saving"
+    /// with no holder, or "saving" under a holder that is not the holder of the save. The transitions are in
+    /// <see cref="BeginBusy"/> (idle to running or saving), <see cref="TryBeginSave"/> (running to saving, for a save
+    /// that runs as a phase of the holder), <see cref="EndSave"/> (saving to running) and <see cref="ReleaseBusy"/>
+    /// (to idle). No legacy counterpart: legacy blocks the UI thread during these operations.
+    /// </remarks>
+    internal readonly record struct BusyState
+    {
+        private BusyState(BusyOperation? holder, SaveSession? save)
+        {
+            Holder = holder;
+            Save = save;
+        }
+
+        /// <summary>No operation holds the state. The default value.</summary>
+        public static BusyState Idle => default;
+
+        /// <summary><paramref name="holder"/> holds the state, and no save runs.</summary>
+        /// <param name="holder">The holder.</param>
+        public static BusyState Running(BusyOperation holder) =>
+            new(holder ?? throw new ArgumentNullException(nameof(holder)), null);
+
+        /// <summary><paramref name="save"/> runs under its holder (<see cref="SaveSession.Busy"/>).</summary>
+        /// <param name="save">The save.</param>
+        public static BusyState Saving(SaveSession save) =>
+            new((save ?? throw new ArgumentNullException(nameof(save))).Busy, save);
+
+        /// <summary>The operation that holds the state, or null when idle.</summary>
+        public BusyOperation? Holder { get; }
+
+        /// <summary>The save that runs, or null.</summary>
+        public SaveSession? Save { get; }
+
+        /// <summary>The phase of the state.</summary>
+        public BusyPhase Phase => Holder == null ? BusyPhase.Idle : Save == null ? BusyPhase.Running : BusyPhase.Saving;
+
+        /// <summary>
+        /// Whether Stop can do something now: the holder can be stopped, or for a save, the save can be stopped (not
+        /// while it replaces the file or opens the saved file again).
+        /// </summary>
+        public bool CanStop => Phase switch
+        {
+            BusyPhase.Idle => false,
+            BusyPhase.Running => Holder!.CanStop,
+            BusyPhase.Saving => Save!.CanStop,
+            _ => throw new UnreachableException($"Unknown busy phase: {Phase}"),
+        };
+    }
+
+    /// <summary>
+    /// The values of <see cref="IsBusy"/>, <see cref="IsSaving"/> and <see cref="CanStopBusy"/> that were last
+    /// announced (<see cref="NotifyBusyStateChanged"/>). Null: not known, because an announcement of the part runs or
+    /// failed; the next call announces it whatever the value.
+    /// </summary>
+    private (bool? IsBusy, bool? IsSaving, bool? CanStop) _announcedBusyState = (false, false, false);
+
+    /// <summary>
+    /// The only place that changes <see cref="_busyState"/>: sets it and announces each computed property that
+    /// changed.
+    /// </summary>
+    /// <param name="next">The new state.</param>
+    private void SetBusyState(BusyState next)
+    {
+        _busyState = next;
+        NotifyBusyStateChanged();
+    }
+
+    /// <summary>
+    /// Announces <see cref="CanStopBusy"/>, <see cref="IsBusy"/> and <see cref="IsSaving"/> for each one whose value
+    /// differs from the one last announced. Called by <see cref="SetBusyState"/>, and when the holder or the save
+    /// changes whether it can be stopped (<see cref="BusyOperation.CanStop"/>, <see cref="SaveSession.CanStop"/>).
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The state is set before the first announcement, and the properties are computed from it, so they always agree
+    /// with the state. There are three groups: CanStopBusy with the Stop command; IsBusy, IsIdle and CanCommit with
+    /// the CanExecute of every command; IsSaving. Each group compares the current value with its part of
+    /// <see cref="_announcedBusyState"/>.
+    /// </para>
+    /// <para>
+    /// A subscriber that throws costs only the rest of the invocation list of that one event: every other event of
+    /// every group is still raised (<see cref="RaiseKeepingFirstError"/>). A group whose event threw leaves its part
+    /// unknown (null), so the next call announces it again. After all groups, the first exception is thrown again
+    /// with its own stack.
+    /// </para>
+    /// <para>
+    /// A subscriber may change the busy state from inside an event (a command that it runs takes or releases the
+    /// state). The inner call then sees the part of the running group as unknown, announces the new value and
+    /// records it. The outer group keeps that record and does not write its own older value over it. Each group reads
+    /// the current value when it starts, so a group after the inner call compares with the newest state.
+    /// </para>
+    /// <para>
+    /// Before, the whole record was written before the first event, and a throw skipped the events after it for
+    /// good, which left the window disabled (issue #161 point 2).
+    /// </para>
+    /// </remarks>
+    private void NotifyBusyStateChanged()
+    {
+        ExceptionDispatchInfo? first = null;
+
+        var canStop = _busyState.CanStop;
+        if (_announcedBusyState.CanStop != canStop)
+        {
+            _announcedBusyState.CanStop = null;
+            var failed = false;
+            // Stop is the way out again. A later phase with no Stop starts with a plain refusal.
+            if (canStop) _closeRefusedWithNoStop = null;
+            RaiseKeepingFirstError(() => OnPropertyChanged(nameof(CanStopBusy)), ref first, ref failed);
+            RaiseKeepingFirstError(StopBusyCommand.NotifyCanExecuteChanged, ref first, ref failed);
+            if (failed) _announcedBusyState.CanStop = null;
+            else _announcedBusyState.CanStop ??= canStop;
+        }
+
+        var isBusy = IsBusy;
+        if (_announcedBusyState.IsBusy != isBusy)
+        {
+            _announcedBusyState.IsBusy = null;
+            var failed = false;
+            RaiseKeepingFirstError(() => OnPropertyChanged(nameof(IsBusy)), ref first, ref failed);
+            RaiseKeepingFirstError(() => OnPropertyChanged(nameof(IsIdle)), ref first, ref failed);
+            RaiseKeepingFirstError(() => OnPropertyChanged(nameof(CanCommit)), ref first, ref failed);
+            foreach (var command in CommandsOfBusyChange())
+            {
+                RaiseKeepingFirstError(command.NotifyCanExecuteChanged, ref first, ref failed);
+            }
+            if (failed) _announcedBusyState.IsBusy = null;
+            else _announcedBusyState.IsBusy ??= isBusy;
+        }
+
+        var isSaving = IsSaving;
+        if (_announcedBusyState.IsSaving != isSaving)
+        {
+            _announcedBusyState.IsSaving = null;
+            var failed = false;
+            RaiseKeepingFirstError(() => OnPropertyChanged(nameof(IsSaving)), ref first, ref failed);
+            if (failed) _announcedBusyState.IsSaving = null;
+            else _announcedBusyState.IsSaving ??= isSaving;
+        }
+
+        first?.Throw();
+    }
+
+    /// <summary>
+    /// Raises one event of <see cref="NotifyBusyStateChanged"/>. An exception of a subscriber is caught, so the other
+    /// events still run; the first one is kept in <paramref name="first"/>, and <paramref name="failed"/> is set.
+    /// </summary>
+    private static void RaiseKeepingFirstError(Action raise, ref ExceptionDispatchInfo? first, ref bool failed)
+    {
+        try
+        {
+            raise();
+        }
+        catch (Exception ex)
+        {
+            failed = true;
+            first ??= ExceptionDispatchInfo.Capture(ex);
+        }
+    }
+
+    /// <summary>The commands of this view model, found once by reflection (see <see cref="CommandsOfBusyChange"/>).</summary>
     private static readonly PropertyInfo[] CommandProperties = [.. typeof(MainWindowViewModel)
         .GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
         .Where(p => typeof(IRelayCommand).IsAssignableFrom(p.PropertyType) && p.GetIndexParameters().Length == 0)];
 
     /// <summary>
     /// Whether an operation (a batch or a save) holds the busy state. While it is set, the commands that change,
-    /// save, close or replace the package cannot run.
+    /// save, close or replace the package cannot run. Computed from <see cref="_busyState"/>.
     /// </summary>
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsIdle))]
-    private bool _isBusy;
+    public bool IsBusy => _busyState.Phase != BusyPhase.Idle;
 
-    /// <summary>Whether Stop is available: an operation holds the state and can be stopped now.</summary>
-    [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(StopBusyCommand))]
-    private bool _canStopBusy;
+    /// <summary>
+    /// Whether a save (Save, Save As, Save Copy As, or the save offered when closing or importing) is running, on its
+    /// own or as a phase of a batch that holds the busy state. While it is set, the whole window is disabled and the
+    /// package cannot be changed, closed, replaced or saved again. Computed from <see cref="_busyState"/>.
+    /// </summary>
+    public bool IsSaving => _busyState.Phase == BusyPhase.Saving;
+
+    /// <summary>
+    /// Whether Stop is available: an operation holds the state and can be stopped now. Computed from
+    /// <see cref="_busyState"/> (<see cref="BusyState.CanStop"/>).
+    /// </summary>
+    public bool CanStopBusy => _busyState.CanStop;
+
+    private double _progressValue;
+    private double _progressMaximum = 1;
+    private bool _isProgressIndeterminate = true;
+    private string _progressText = string.Empty;
 
     /// <summary>Progress bar value: items done, resources written, or bytes copied while a file is replaced.</summary>
-    [ObservableProperty]
-    private double _progressValue;
+    public double ProgressValue
+    {
+        get => _progressValue;
+        private set => SetProperty(ref _progressValue, value);
+    }
 
     /// <summary>Progress bar maximum (at least 1).</summary>
-    [ObservableProperty]
-    private double _progressMaximum = 1;
+    public double ProgressMaximum
+    {
+        get => _progressMaximum;
+        private set => SetProperty(ref _progressMaximum, value);
+    }
 
     /// <summary>Whether the progress bar shows activity without a count (before the first report).</summary>
-    [ObservableProperty]
-    private bool _isProgressIndeterminate = true;
+    public bool IsProgressIndeterminate
+    {
+        get => _isProgressIndeterminate;
+        private set => SetProperty(ref _isProgressIndeterminate, value);
+    }
 
     /// <summary>The count next to the progress bar, such as "Duplicating: 12 of 40 resources".</summary>
-    [ObservableProperty]
-    private string _progressText = string.Empty;
+    public string ProgressText
+    {
+        get => _progressText;
+        private set => SetProperty(ref _progressText, value);
+    }
 
     /// <summary>The CanExecute of every command that must not run while the busy state is held.</summary>
     public bool IsIdle => !IsBusy;
@@ -126,17 +342,16 @@ public partial class MainWindowViewModel
     /// </summary>
     internal Func<BusyOperation, Task>? YieldForTesting { get; set; }
 
-    partial void OnIsBusyChanged(bool value) => NotifyCommandsOfBusyChange();
-
     /// <summary>
-    /// Tells every command of this view model to query CanExecute again. The commands are found by reflection, so a
-    /// new command whose CanExecute is <see cref="IsIdle"/> is greyed out with no notification of its own.
+    /// Every command of this view model, which <see cref="NotifyBusyStateChanged"/> tells to query CanExecute again.
+    /// The commands are found by reflection, so a new command whose CanExecute is <see cref="IsIdle"/> is greyed out
+    /// with no notification of its own.
     /// </summary>
-    private void NotifyCommandsOfBusyChange()
+    private IEnumerable<IRelayCommand> CommandsOfBusyChange()
     {
         foreach (var property in CommandProperties)
         {
-            (property.GetValue(this) as IRelayCommand)?.NotifyCanExecuteChanged();
+            if (property.GetValue(this) is IRelayCommand command) yield return command;
         }
     }
 
@@ -154,9 +369,12 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>Makes <paramref name="operation"/> the holder of the busy state.</summary>
-    private BusyOperation BeginBusy(BusyOperation operation, string status)
+    /// <param name="operation">The holder.</param>
+    /// <param name="status">The status message.</param>
+    /// <param name="save">The save that takes the state with its own holder (<see cref="TryBeginSave"/>), or null.</param>
+    private BusyOperation BeginBusy(BusyOperation operation, string status, SaveSession? save = null)
     {
-        _busy = operation;
+        Debug.Assert(save == null || ReferenceEquals(save.Busy, operation), "a save takes the state with its holder");
         _busyStarted++;
 
         // The count of package changes when the holder takes the state: a suspend tests that the holder did not
@@ -165,8 +383,7 @@ public partial class MainWindowViewModel
         try
         {
             ResetProgress();
-            CanStopBusy = operation.CanStop;
-            IsBusy = true;
+            SetBusyState(save == null ? BusyState.Running(operation) : BusyState.Saving(save));
             StatusMessage = status;
         }
         catch
@@ -190,7 +407,7 @@ public partial class MainWindowViewModel
     /// </remarks>
     private void EndBusy(BusyOperation operation)
     {
-        if (ReferenceEquals(_busy, operation)) ReleaseBusy();
+        if (ReferenceEquals(BusyHolder, operation)) ReleaseBusy();
 
         // Every operation passes here once, also when it is stopped or fails, so this is where a drop of uncommitted
         // edits is reported (SupersedeEntry).
@@ -200,11 +417,17 @@ public partial class MainWindowViewModel
     /// <summary>Clears the busy state: no operation holds it, and the commands that wait for it can run.</summary>
     private void ReleaseBusy()
     {
-        _busy = null;
         _closeRefusedWithNoStop = null;
-        ResetProgress();
-        CanStopBusy = false;
-        IsBusy = false;
+        try
+        {
+            SetBusyState(BusyState.Idle);
+        }
+        finally
+        {
+            // A subscriber that throws at the change of the state must not leave the count of the holder on screen.
+            // If the reset throws too, its exception replaces the one of the state change.
+            ResetProgress();
+        }
     }
 
     /// <summary>
@@ -213,7 +436,7 @@ public partial class MainWindowViewModel
     /// </summary>
     private void SuspendBusy(BusyOperation operation)
     {
-        Debug.Assert(ReferenceEquals(_busy, operation) && _activeSave == null, "BusyOperation.Suspend checked this");
+        Debug.Assert(ReferenceEquals(BusyHolder, operation) && ActiveSave == null, "BusyOperation.Suspend checked this");
         ReleaseBusy();
     }
 
@@ -231,44 +454,47 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>
-    /// The gate of the busy state. With no <paramref name="owner"/>: if an operation holds the busy state, says so in
-    /// the status bar and returns true; the caller then does nothing. With an <paramref name="owner"/>: returns false
-    /// if the owner holds the state, and throws if it does not.
+    /// The gate of the busy state for a command (no holder): if an operation holds the busy state, says so in the
+    /// status bar and returns true; the caller then does nothing. A helper that a batch calls with its holder uses
+    /// <see cref="ThrowIfNotHolder"/> instead.
     /// </summary>
-    /// <param name="owner">The holder of the caller, for a helper that a batch calls while it holds the state.</param>
-    /// <returns>True if the caller must not continue. Never true for an <paramref name="owner"/>.</returns>
+    /// <returns>True if the caller must not continue.</returns>
     /// <remarks>
-    /// Every check that accepts an owner calls this method (EnsureWritable, the one add NewResourceResult.TryAdd,
-    /// MergeNameMapAsync, SavePackageAsync, SavePackageAsWithResultAsync, <see cref="TryBeginSave"/>, the DBC clean
-    /// up), so the rule for an owner is here only. Some of them test the package first: with no open package (and,
-    /// for MergeNameMapAsync, with a package that is open read-only) they refuse before this call, so an owner that
-    /// does not hold the state gets a plain refusal there and no throw. Nothing is written in those cases. An
-    /// owner that does not hold the state is suspended (<see cref="BusyOperation.Suspend"/>), released for good (a
-    /// resume that failed, <see cref="BusyOperation.Abandon"/>) or ended. Before, the gate let such an owner pass when
-    /// no operation held the state, and the caller could change the package with no busy state held: a save, a close
-    /// or a commit prompt could run at the same time. No path passes such an owner on purpose: an import whose
-    /// questions stopped it returns before it writes (PackageImportResult.NotStarted). So it is a defect of the
-    /// caller, and the throw ends the command as a failure before anything is changed, as
-    /// <see cref="BusyOperation.Suspend"/> does for its rules.
+    /// Before issue #249 this method had a second contract under the same name: with an owner it returned false or
+    /// threw, and never returned true, so each refusal value after a call with an owner could not be used.
     /// </remarks>
-    /// <exception cref="InvalidOperationException"><paramref name="owner"/> does not hold the busy state.</exception>
-    private bool RefuseWhileBusy(BusyOperation? owner = null)
+    private bool RefuseWhileBusy()
     {
-        if (owner != null)
-        {
-            if (!owner.HoldsBusyState)
-            {
-                throw new InvalidOperationException(
-                    "Only the operation that holds the busy state can change the package as its owner.");
-            }
-            return false;
-        }
-        if (_busy is not { } busy) return false;
-        StatusMessage = _activeSave is { } save
+        if (BusyHolder is not { } busy) return false;
+        StatusMessage = ActiveSave is { } save
             ? $"Saving {save.FileName}... Wait for the save to finish."
             : busy.DescribeForRefusal();
         return true;
     }
+
+    /// <summary>
+    /// The check of a helper that a batch calls with its holder as <paramref name="owner"/>: the owner must hold the
+    /// busy state of this view model. Each such helper calls it as its first step, before its tests of the package
+    /// (EnsureWritable, the one add NewResourceResult.TryAdd, MergeNameMapAsync, SavePackageAsync,
+    /// SavePackageAsWithResultAsync, <see cref="TryBeginSave"/>, the DBC clean up), so a defect of the caller fails in
+    /// the same way in every state of the package (issue #249).
+    /// </summary>
+    /// <param name="owner">The holder that the caller passed.</param>
+    /// <remarks>
+    /// An owner that does not hold the state is suspended (<see cref="BusyOperation.Suspend"/>), released for good (a
+    /// resume that failed, <see cref="BusyOperation.Abandon"/>), ended, or the holder of another view model. Before
+    /// issue #245, the gate let such an owner pass when no operation held the state, and the caller could change the
+    /// package with no busy state held: a save, a close or a commit prompt could run at the same time. No path passes
+    /// such an owner on purpose: an import whose questions stopped it returns before it writes
+    /// (ImportEnd.NotStarted). So it is a defect of the caller, and the throw ends the command as a failure before
+    /// anything is changed, as <see cref="BusyOperation.Suspend"/> does for its rules. Before issue #249, the helpers
+    /// tested the package first, so with no open package (and, for MergeNameMapAsync, a package open read-only) such
+    /// an owner got a plain refusal and no throw.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException"><paramref name="owner"/> does not hold the busy state of this view
+    /// model.</exception>
+    private void ThrowIfNotHolder(BusyOperation owner) =>
+        owner.ThrowIfNotHolding(this, "Only the operation that holds the busy state can change the package as its owner.");
 
     /// <summary>
     /// The first close of the window that was refused while Stop could not end the holder (<see cref="CannotStop"/>)
@@ -277,7 +503,7 @@ public partial class MainWindowViewModel
     /// </summary>
     /// <remarks>
     /// It is cleared when the busy state is released (<see cref="ReleaseBusy"/>), when Stop becomes available
-    /// (<c>OnCanStopBusyChanged</c>) and by a close request while Stop is available. A close request that
+    /// (NotifyBusyStateChanged) and by a close request while Stop is available. A close request that
     /// finds another holder or other progress replaces it, so the quiet time starts again.
     /// </remarks>
     private CloseRefusal? _closeRefusedWithNoStop;
@@ -292,12 +518,6 @@ public partial class MainWindowViewModel
 
     private ProgressMark MarkOf(BusyOperation busy) =>
         new(busy.Completed, busy.Total, ProgressValue, ProgressMaximum, ProgressText);
-
-    partial void OnCanStopBusyChanged(bool value)
-    {
-        // Stop is the way out again. A later phase with no Stop starts with a plain refusal.
-        if (value) _closeRefusedWithNoStop = null;
-    }
 
     /// <summary>
     /// The time with no progress, from the first refused close, after which a close request offers the exit
@@ -364,7 +584,7 @@ public partial class MainWindowViewModel
 
     /// <summary>What holds the busy state, for a text about a close: the file of a save, or the operation with its count.</summary>
     private string DescribeBusyForClose(BusyOperation busy) =>
-        _activeSave is { } save ? $"Saving {save.FileName}" : busy.DescribeProgress();
+        ActiveSave is { } save ? $"Saving {save.FileName}" : busy.DescribeProgress();
 
     /// <summary>The status message when a close of the window is refused while the busy state is held.</summary>
     /// <param name="busy">The holder of the busy state.</param>
@@ -375,7 +595,7 @@ public partial class MainWindowViewModel
     /// </param>
     private string CloseRefusedMessage(BusyOperation busy, TimeSpan? exitOfferIn)
     {
-        var wait = $"{DescribeBusyForClose(busy)}. Close the window after {(_activeSave != null ? "the save" : "it ends")}";
+        var wait = $"{DescribeBusyForClose(busy)}. Close the window after {(ActiveSave != null ? "the save" : "it ends")}";
         if (exitOfferIn is { } time)
         {
             // After "Keep waiting" the next close request asks at once.
@@ -385,7 +605,7 @@ public partial class MainWindowViewModel
                 + "to exit without it.";
         }
         // A save names no Stop, as before (issue #158).
-        return _activeSave != null ? $"{wait}." : $"{wait}, or press Stop.";
+        return ActiveSave != null ? $"{wait}." : $"{wait}, or press Stop.";
     }
 
     /// <summary>
@@ -420,7 +640,7 @@ public partial class MainWindowViewModel
     /// program cannot know that the operation hangs, and the text says that too.
     /// <para>
     /// Every write of a package goes through DbpfPackage.SaveAsync or SaveAsAsync: the save of the open package, and
-    /// the write of the target of Export to Package, which holds the busy state with no <c>_activeSave</c>. They
+    /// the write of the target of Export to Package, which holds the busy state with no <c>ActiveSave</c>. They
     /// write the complete new package to a temporary file (TemporaryFile.Beside, or Path.GetTempFileName when the
     /// folder refuses a new file) and then put it in place. After an exit in that last step, the temporary file can
     /// be the only complete copy, so the text never says that the user can delete it without a look.
@@ -428,7 +648,7 @@ public partial class MainWindowViewModel
     /// </remarks>
     private string ExitWhileBusyQuestion(string what, TimeSpan quiet)
     {
-        var name = _activeSave is { } save ? save.FileName : "<name of the package>";
+        var name = ActiveSave is { } save ? save.FileName : "<name of the package>";
         var seconds = Math.Floor(quiet.TotalSeconds).ToString("N0", CultureInfo.CurrentCulture);
         // "A file that it writes": an import of one resource holds the busy state too, and it writes no file.
         return $"{what} reported no progress in the last {seconds} seconds. It can still be at "
@@ -527,13 +747,13 @@ public partial class MainWindowViewModel
 
         // Everything below reads the state again: it can change while the question is open.
         var recordStands = ReferenceEquals(_closeRefusedWithNoStop, first);
-        if (!ReferenceEquals(_busy, busy))
+        if (!ReferenceEquals(BusyHolder, busy))
         {
             // The operation ended, or it gave up the busy state for a question of its own (Suspend). Nothing blocks
             // the close for it now. For "Exit anyway" with no holder of the busy state the result is false. The
             // close of the window then goes on with the normal close, which asks about unsaved changes.
             // RefuseCloseRequestDuringCloseAsync does nothing with it: see there.
-            if (_busy is { } other)
+            if (BusyHolder is { } other)
             {
                 // Another operation holds the busy state now. The status names it, for each answer.
                 RefuseCloseFirstTime(other);
@@ -548,7 +768,7 @@ public partial class MainWindowViewModel
             // Stop works again (a save phase ended), or the operation reported progress while the question was open,
             // so it does not hang. The record is gone when one of these happened and was undone before the answer:
             // Stop came back and went away, or the holder gave up the busy state for a question of its own and took
-            // it again (ReleaseBusy and OnCanStopBusyChanged clear the record). No exit, also for "Exit anyway": the
+            // it again (ReleaseBusy and NotifyBusyStateChanged clear the record). No exit, also for "Exit anyway": the
             // answer was for an operation with no Stop and no progress.
             RefuseCloseFirstTime(busy);
             return true;
@@ -587,7 +807,7 @@ public partial class MainWindowViewModel
     /// </remarks>
     internal async Task RefuseCloseRequestDuringCloseAsync()
     {
-        if (_disposed || _busy is not { } busy) return;
+        if (_disposed || BusyHolder is not { } busy) return;
         await RefuseWindowCloseWhileBusyAsync(busy);
     }
 
@@ -597,9 +817,9 @@ public partial class MainWindowViewModel
     {
         // CanStopBusy, not the holder's CanStop: a save that runs as a phase of the holder disables Stop while it
         // replaces the file.
-        if (!CanStopBusy || _busy is not { } busy) return;
+        if (!CanStopBusy || BusyHolder is not { } busy) return;
         busy.RequestStop();
-        StatusMessage = _activeSave != null ? "Stopping the save..." : $"Stopping: {busy.Name.ToLowerInvariant()}...";
+        StatusMessage = ActiveSave != null ? "Stopping the save..." : $"Stopping: {busy.Name.ToLowerInvariant()}...";
     }
 
     private void ResetProgress()
@@ -613,7 +833,7 @@ public partial class MainWindowViewModel
     /// <summary>Clears the count of <paramref name="operation"/>, unless a save of it shows its own progress.</summary>
     private void ResetBusyProgress(BusyOperation operation)
     {
-        if (ReferenceEquals(_busy, operation) && _activeSave == null) ResetProgress();
+        if (ReferenceEquals(BusyHolder, operation) && ActiveSave == null) ResetProgress();
     }
 
     /// <summary>
@@ -641,7 +861,7 @@ public partial class MainWindowViewModel
     /// <summary>Shows a count of <paramref name="operation"/>, unless a save of it shows its own progress.</summary>
     private void ApplyBusyProgress(BusyOperation operation)
     {
-        if (!ReferenceEquals(_busy, operation) || _activeSave != null || operation.Total <= 0) return;
+        if (!ReferenceEquals(BusyHolder, operation) || ActiveSave != null || operation.Total <= 0) return;
 
         ProgressMaximum = operation.Total;
         ProgressValue = Math.Clamp(operation.Completed, 0, operation.Total);
@@ -649,10 +869,10 @@ public partial class MainWindowViewModel
         ProgressText = $"{operation.Name}: {operation.DescribeCount()}";
     }
 
-    /// <summary>Makes Stop available or not, if <paramref name="operation"/> holds the state.</summary>
+    /// <summary>Announces a change of Stop, if <paramref name="operation"/> holds the state.</summary>
     private void ApplyCanStop(BusyOperation operation)
     {
-        if (ReferenceEquals(_busy, operation) && _activeSave == null) CanStopBusy = operation.CanStop;
+        if (ReferenceEquals(BusyHolder, operation)) NotifyBusyStateChanged();
     }
 
     /// <summary>The first sentence of the message after a stop, such as "Stopped. 12 of 40 resources duplicated."</summary>
@@ -689,18 +909,27 @@ public partial class MainWindowViewModel
         }
     }
 
+    /// <summary>How a batch of <see cref="BusyOperation.RunItemsAsync"/> ended.</summary>
+    /// <param name="Stopped">Whether the user pressed Stop: the item of <paramref name="Index"/> did not start.</param>
+    /// <param name="Index">The item that did not start (a stop), or the item that ended the batch; the count of items
+    /// when every item ran.</param>
+    internal readonly record struct BatchEnd(bool Stopped, int Index);
+
     /// <summary>
     /// One operation that holds the busy state: its name and count for the status bar, the token that Stop cancels,
     /// and the end of the state when it is disposed.
     /// </summary>
     /// <remarks>
-    /// Reports and Stop are made on the UI thread. A report from another thread is posted to the synchronization
-    /// context the holder was created on (the UI thread); with none (tests) it is applied at once.
+    /// Reports and Stop are made on the UI thread, and a report is applied at once. Before, a report from another thread
+    /// was posted to the synchronization context of the holder, but no caller reports from another thread: the work
+    /// that runs off the UI thread (Task.Run) reports nothing, and the progress of a save goes through
+    /// <see cref="SaveSession.Report"/>, which posts itself (issue #172 point 6).
     /// </remarks>
     internal sealed class BusyOperation : IDisposable
     {
         private readonly MainWindowViewModel _owner;
         private readonly CancellationTokenSource _stop = new();
+        // The context the holder was created on: only the yield between two items uses it, to find the dispatcher.
         private readonly SynchronizationContext? _context = SynchronizationContext.Current;
         private TaskCompletionSource _finished = NewFinished();
         private bool _canStop = true;
@@ -735,7 +964,22 @@ public partial class MainWindowViewModel
         /// Whether this object holds the busy state now: it is not suspended, released or ended. The gate
         /// (<see cref="RefuseWhileBusy"/>) accepts an owner only then.
         /// </summary>
-        internal bool HoldsBusyState => _state == HolderState.Holding && ReferenceEquals(_owner._busy, this);
+        internal bool HoldsBusyState => _state == HolderState.Holding && ReferenceEquals(_owner.BusyHolder, this);
+
+        /// <summary>
+        /// Throws unless this object holds the busy state (<see cref="HoldsBusyState"/>) of
+        /// <paramref name="viewModel"/>. The one test of the gate for an owner (<see cref="ThrowIfNotHolder"/>) and of
+        /// <see cref="Suspend"/>. It checks the view model too: the test of <see cref="HoldsBusyState"/> asks the view
+        /// model of this object, and a holder of another view model must not pass the gate of this one.
+        /// </summary>
+        /// <param name="viewModel">The view model whose state the caller changes.</param>
+        /// <param name="message">The message of the exception.</param>
+        /// <exception cref="InvalidOperationException">This object does not hold the busy state of
+        /// <paramref name="viewModel"/>.</exception>
+        internal void ThrowIfNotHolding(MainWindowViewModel viewModel, string message)
+        {
+            if (!ReferenceEquals(_owner, viewModel) || !HoldsBusyState) throw new InvalidOperationException(message);
+        }
 
         /// <summary>
         /// Records the count of package changes when the holder takes the busy state (<see cref="BeginBusy"/>), for the
@@ -767,7 +1011,7 @@ public partial class MainWindowViewModel
             Unit = unit;
 
             // A phase with no count must not leave the count of the phase before on screen.
-            Post(static op => op._owner.ResetBusyProgress(op));
+            _owner.ResetBusyProgress(this);
             Report(0, total);
         }
 
@@ -807,11 +1051,8 @@ public partial class MainWindowViewModel
         /// since it took the state.</exception>
         internal void Suspend()
         {
-            if (!HoldsBusyState)
-            {
-                throw new InvalidOperationException("Only the operation that holds the busy state can be suspended.");
-            }
-            if (_owner._activeSave != null)
+            ThrowIfNotHolding(_owner, "Only the operation that holds the busy state can be suspended.");
+            if (_owner.ActiveSave != null)
             {
                 throw new InvalidOperationException("The busy state cannot be suspended while a save runs.");
             }
@@ -918,7 +1159,7 @@ public partial class MainWindowViewModel
             set
             {
                 _canStop = value;
-                Post(static op => op._owner.ApplyCanStop(op));
+                _owner.ApplyCanStop(this);
             }
         }
 
@@ -927,7 +1168,7 @@ public partial class MainWindowViewModel
         {
             Total = Math.Max(total, 0);
             Completed = Math.Clamp(completed, 0, Total);
-            Post(static op => op._owner.ApplyBusyProgress(op));
+            _owner.ApplyBusyProgress(this);
         }
 
         /// <summary>
@@ -954,6 +1195,45 @@ public partial class MainWindowViewModel
             return !IsStopRequested;
         }
 
+        /// <summary>
+        /// Runs the items of a batch: reports 0 of <paramref name="count"/>, then for each item checks Stop
+        /// (<see cref="ContinueAsync"/>), runs it and reports it done.
+        /// </summary>
+        /// <param name="count">The items of the batch.</param>
+        /// <param name="runItem">Runs the item of an index. It returns false to end the batch after this item, which
+        /// is then not reported done (the item sets what the end means).</param>
+        /// <returns>How the batch ended.</returns>
+        /// <remarks>
+        /// Before, each of the eight batch loops repeated these steps (issue #172 point 4). The loops still take and
+        /// release the busy state, and report a stop, themselves: those steps differ from batch to batch.
+        /// </remarks>
+        public ValueTask<BatchEnd> RunItemsAsync(int count, Func<int, ValueTask<bool>> runItem)
+        {
+            Report(0, count);
+            return RunLoopAsync(count, runItem);
+        }
+
+        /// <summary>
+        /// <see cref="RunItemsAsync"/> as a new phase of the operation (<see cref="BeginPhase"/>), with its own name
+        /// and unit.
+        /// </summary>
+        public ValueTask<BatchEnd> RunPhaseAsync(string name, string? unit, int count, Func<int, ValueTask<bool>> runItem)
+        {
+            BeginPhase(name, unit, count);
+            return RunLoopAsync(count, runItem);
+        }
+
+        private async ValueTask<BatchEnd> RunLoopAsync(int count, Func<int, ValueTask<bool>> runItem)
+        {
+            for (var i = 0; i < count; i++)
+            {
+                if (!await ContinueAsync(i)) return new(Stopped: true, Index: i);
+                if (!await runItem(i)) return new(Stopped: false, Index: i);
+                Report(i + 1, count);
+            }
+            return new(Stopped: false, Index: count);
+        }
+
         private async ValueTask YieldIfDueAsync()
         {
             if (Stopwatch.GetElapsedTime(_lastYield) < _owner.BusyYieldInterval) return;
@@ -966,8 +1246,8 @@ public partial class MainWindowViewModel
             {
                 // Background is below Input and Render, so the pending key presses, clicks and repaints run first.
                 // With no dispatcher (view model tests) nothing waits for a turn, and there is nothing to yield to.
-                await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(static () => { },
-                    Avalonia.Threading.DispatcherPriority.Background);
+                // Dispatcher.Yield says this directly; before, an empty InvokeAsync did the same (issue #172 point 7).
+                await Avalonia.Threading.Dispatcher.Yield(Avalonia.Threading.DispatcherPriority.Background);
             }
 
             _lastYield = Stopwatch.GetTimestamp();
@@ -1013,21 +1293,6 @@ public partial class MainWindowViewModel
                 // Always release the work that waits for the state (WaitUntilIdleAsync).
                 _finished.TrySetResult();
             }
-        }
-
-        private void Post(Action<BusyOperation> apply)
-        {
-            if (_context == null || ReferenceEquals(SynchronizationContext.Current, _context))
-            {
-                apply(this);
-                return;
-            }
-
-            _context.Post(static state =>
-            {
-                var (op, action) = ((BusyOperation, Action<BusyOperation>))state!;
-                action(op);
-            }, (this, apply));
         }
     }
 }

@@ -153,10 +153,12 @@ public partial class MainWindowViewModel
     /// <param name="owner">The holder of a batch that calls this while it holds the busy state; null for a
     /// command.</param>
     /// <exception cref="InvalidOperationException"><paramref name="owner"/> does not hold the busy state (see
-    /// <see cref="RefuseWhileBusy"/>).</exception>
+    /// <see cref="ThrowIfNotHolder"/>).</exception>
     private bool EnsureWritable(BusyOperation? owner = null)
     {
-        if (RefuseWhileBusy(owner) || RefuseWhileSaving()) return false;
+        if (owner != null) ThrowIfNotHolder(owner);
+        else if (RefuseWhileBusy()) return false;
+        if (RefuseWhileSaving()) return false;
         if (_package is { IsReadOnly: false }) return true;
         StatusMessage = "Package is read-only";
         return false;
@@ -619,7 +621,9 @@ public partial class MainWindowViewModel
             // Only the holder of the busy state may add, and not while its own save writes the package. A package
             // that is open read-only is refused here too, before the mark of the replaced entry, which the package
             // would refuse with an exception: the commit of the text editor or a helper into a live entry then says
-            // that it was not committed, as its write in place does (ReplaceInPlace).
+            // that it was not committed, as its write in place does (ReplaceInPlace). The check of the owner comes
+            // first, so that an owner that does not hold the state throws also with no open package (issue #249).
+            if (owner != null) vm.ThrowIfNotHolder(owner);
             if (vm._package is not { } package || !vm.EnsureWritable(owner)) return null;
 
             var existing = replacing ?? package.Find(key);
@@ -691,8 +695,11 @@ public partial class MainWindowViewModel
     {
         if (owner != null)
         {
-            if (_package == null || _package.IsReadOnly || RefuseWhileBusy(owner)) return false;
-            Debug.Assert(_activeSave == null, "an import does not merge names while its own save runs");
+            // The check of the owner comes first, so that an owner that does not hold the state throws also with no
+            // package or a package that is open read-only (issue #249).
+            ThrowIfNotHolder(owner);
+            if (_package == null || _package.IsReadOnly) return false;
+            Debug.Assert(ActiveSave == null, "an import does not merge names while its own save runs");
         }
         else
         {
@@ -1037,15 +1044,8 @@ public partial class MainWindowViewModel
         Exception? readFailure = null;
         try
         {
-            busy.Report(0, items.Count);
-            for (var i = 0; i < items.Count; i++)
+            var run = await busy.RunItemsAsync(items.Count, async i =>
             {
-                if (!await busy.ContinueAsync(i))
-                {
-                    end = DuplicateEnd.Stopped;
-                    break;
-                }
-
                 // One item is never cut off: the read does not take the token, and the copy is added at once.
                 var source = items[i];
                 if (ResolveEntry(source) is { } entry)
@@ -1060,9 +1060,9 @@ public partial class MainWindowViewModel
                         done++;
                     }
                 }
-                busy.Report(i + 1, items.Count);
-            }
-            if (end != DuplicateEnd.Stopped) end = DuplicateEnd.Completed;
+                return true;
+            });
+            end = run.Stopped ? DuplicateEnd.Stopped : DuplicateEnd.Completed;
         }
         catch (Exception ex) when (ex is IOException or PackageFormatException)
         {
@@ -1625,22 +1625,16 @@ public partial class MainWindowViewModel
 
             var s = batch.Settings;
             total = output.Count;
-            busy.Report(0, total);
-            for (var i = 0; i < output.Count; i++)
+            var run = await busy.RunItemsAsync(total, async i =>
             {
-                if (!await busy.ContinueAsync(i))
-                {
-                    stopped = true;
-                    break;
-                }
-
                 var data = output[i];
                 var one = await ImportStreamAsync(data.Data, data.Tgin, s.UseName, s.AllowRename, s.Compress,
                     s.DuplicateHandling, select: false, busy);
                 if (one.Added) added++;
                 changed |= one.Changed;
-                busy.Report(i + 1, total);
-            }
+                return true;
+            });
+            stopped = run.Stopped;
 
             ApplyFilter();
         }
@@ -1719,35 +1713,38 @@ public partial class MainWindowViewModel
     /// The answer of the questions before an import of packages (<see cref="AskBeforeAutoSaveAsNeededAsync"/>), which
     /// <see cref="ImportPackagesCommonAsync"/> asks at its start and then reads. No import command makes or passes a
     /// value: a command passes its <see cref="AutoSaveState"/>, so it cannot skip the questions (issue #245). Only the
-    /// factories make a value, so each value is one of the states that make sense: ask under the busy state, decided
-    /// with or without a save (only a save carries the edits that were asked about), or cancelled at the question.
+    /// factories make a value, so each value is one of the states that make sense: ask under the busy state, save
+    /// after each source package (only a save carries the edits that were asked about), no save, or cancelled at the
+    /// question. The state is one value (<see cref="Choice"/>), and the reader uses a switch that names every member
+    /// (issue #248): before, a kind "decided" and a flag "save" said one fact two times, and the reader was a chain
+    /// of <c>if</c> whose last arm took every other kind.
     /// </summary>
     private sealed class ImportAutoSave
     {
-        private enum Kind
+        /// <summary>The states of an answer.</summary>
+        public enum Kind
         {
+            /// <summary>The import asks the auto-save question under its busy state, as legacy does.</summary>
             AskUnderBusyState,
-            Decided,
+
+            /// <summary>Save after each source package.</summary>
+            SaveAfterEach,
+
+            /// <summary>Do not save.</summary>
+            NoSave,
+
+            /// <summary>The user answered Cancel at the auto-save question: no source package is imported.</summary>
             Cancelled,
         }
 
-        private readonly Kind _kind;
-
-        private ImportAutoSave(Kind kind, bool save, EditToken? editsAsked)
+        private ImportAutoSave(Kind choice, EditToken? editsAsked)
         {
-            _kind = kind;
-            Save = save;
+            Choice = choice;
             EditsAsked = editsAsked;
         }
 
-        /// <summary>The import asks the auto-save question under its busy state, as legacy does.</summary>
-        public bool AskUnderBusyState => _kind == Kind.AskUnderBusyState;
-
-        /// <summary>The user answered Cancel at the auto-save question: no source package is imported.</summary>
-        public bool Cancelled => _kind == Kind.Cancelled;
-
-        /// <summary>Decided: whether to save after each source package. False unless decided.</summary>
-        public bool Save { get; }
+        /// <summary>The state of the answer.</summary>
+        public Kind Choice { get; }
 
         /// <summary>
         /// With a save: the token of the uncommitted edits that the commit prompt before the import asked about and
@@ -1758,17 +1755,17 @@ public partial class MainWindowViewModel
         public EditToken? EditsAsked { get; }
 
         /// <summary>The import asks the auto-save question under its busy state.</summary>
-        public static ImportAutoSave AskUnderBusy() => new(Kind.AskUnderBusyState, false, null);
+        public static ImportAutoSave AskUnderBusy() => new(Kind.AskUnderBusyState, null);
 
         /// <summary>Save after each source package.</summary>
         /// <param name="editsAsked">See <see cref="EditsAsked"/>.</param>
-        public static ImportAutoSave SaveAfterEach(EditToken? editsAsked) => new(Kind.Decided, true, editsAsked);
+        public static ImportAutoSave SaveAfterEach(EditToken? editsAsked) => new(Kind.SaveAfterEach, editsAsked);
 
         /// <summary>Do not save.</summary>
-        public static ImportAutoSave NoSave() => new(Kind.Decided, false, null);
+        public static ImportAutoSave NoSave() => new(Kind.NoSave, null);
 
         /// <summary>The user answered Cancel at the auto-save question.</summary>
-        public static ImportAutoSave CancelledAtQuestion() => new(Kind.Cancelled, false, null);
+        public static ImportAutoSave CancelledAtQuestion() => new(Kind.Cancelled, null);
 
         /// <summary>
         /// The auto-save of a state, with <paramref name="editsAsked"/> for a save. Each member of
@@ -1870,7 +1867,7 @@ public partial class MainWindowViewModel
     private async Task<ImportAutoSave?> AskBeforeAutoSaveAsNeededAsync(BusyOperation busy, string title,
         AutoSaveState autoSaveState)
     {
-        Debug.Assert(ReferenceEquals(_busy, busy) && !busy.IsStopRequested,
+        Debug.Assert(ReferenceEquals(BusyHolder, busy) && !busy.IsStopRequested,
             "the import holds the busy state, and it was not stopped");
         if (!MustAskBeforeAutoSave(autoSaveState, editsAsked: null))
         {
@@ -2057,7 +2054,7 @@ public partial class MainWindowViewModel
                 s.DuplicateHandling, s.Compress, s.UseName, s.AllowRename);
 
             // The questions at its start stopped it, and the status says why: nothing to report.
-            if (result.NotStarted) return;
+            if (result.End == ImportEnd.NotStarted) return;
         }
         finally
         {
@@ -2104,15 +2101,23 @@ public partial class MainWindowViewModel
                 compress: true, useNames: true, dupsList: DbcAllowedDuplicateTypes);
 
             // The questions at its start stopped it, and the status says why: no clean up, nothing to report.
-            if (result.NotStarted) return;
+            if (result.End == ImportEnd.NotStarted) return;
 
             // A stop that came after the last source package was imported still comes before the clean up. After an
             // auto-save that failed, the clean up does not run: in legacy the save exception escapes
             // ImportPackagesCommon and ResourceImportAsDbc (Import.cs lines 485-488, MainForm.cs FileSave lines
             // 841-865). If no file was chosen in the Save As picker, legacy FileSave returns false, the import loop
             // ends, and the clean up runs.
-            var saveError = result.SaveFailed && result.SaveFailure != null;
-            if (!result.Stopped && !busy.IsStopRequested && !saveError)
+#pragma warning disable CS8524 // See ImportEnd.
+            var cleanUpRuns = result.End switch
+            {
+                ImportEnd.Completed or ImportEnd.Aborted or ImportEnd.CancelledAtQuestion => true,
+                ImportEnd.SaveFailed => result.SaveFailure == null,
+                ImportEnd.Stopped => false,
+                ImportEnd.NotStarted => throw new UnreachableException("returned above"),
+            };
+#pragma warning restore CS8524
+            if (cleanUpRuns && !busy.IsStopRequested)
             {
                 cleanUp = await CleanUpDbcImportAsync(busy, title);
             }
@@ -2122,22 +2127,37 @@ public partial class MainWindowViewModel
             busy.Dispose();
         }
 
-        if (result.SaveFailed)
+#pragma warning disable CS8524 // See ImportEnd.
+        await (result.End switch
         {
-            await ReportPackageImportSaveFailedAsync(title, result, cleanUp switch
+            ImportEnd.SaveFailed => ReportPackageImportSaveFailedAsync(title, result, cleanUp switch
             {
                 null => DbcCleanUpDidNotRun,
                 { Stopped: true } => DbcCleanUpDidNotFinish,
                 { Failed: true } => "The DBC clean up failed. Its changes up to the error are not saved.",
                 _ => "The DBC clean up ran. Its changes are not saved.",
-            });
-            return;
-        }
+            }),
 
+            // Cancel at the auto-save question, and Stop pressed before the clean up: no report, as before.
+            ImportEnd.CancelledAtQuestion when cleanUp == null => Task.CompletedTask,
+            ImportEnd.Completed or ImportEnd.Aborted or ImportEnd.CancelledAtQuestion or ImportEnd.Stopped =>
+                ReportDbcImportEndAsync(title, result, cleanUp),
+            ImportEnd.NotStarted => throw new UnreachableException("returned above"),
+        });
+#pragma warning restore CS8524
+    }
+
+    /// <summary>
+    /// The end of an Import DBC whose auto-save did not fail: the report of a stop before or during the clean up, or
+    /// the status after the clean up.
+    /// </summary>
+    /// <param name="title">The dialog title (the command name).</param>
+    /// <param name="result">The result of the import of packages.</param>
+    /// <param name="cleanUp">The result of the clean up; null if it did not run (a stop came before it).</param>
+    private async Task ReportDbcImportEndAsync(string title, PackageImportResult result, DbcCleanUpResult? cleanUp)
+    {
         if (cleanUp == null)
         {
-            if (!result.Stopped && result.Cancelled) return;
-
             // Stopped before the clean up.
             var state = PackageImportStoppedState(result);
             await ReportBatchStoppedAsync(title, PackageImportStoppedSummary(result),
@@ -2246,10 +2266,17 @@ public partial class MainWindowViewModel
     /// <remarks>Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 228-285 (DBC clean up)</remarks>
     internal async Task<DbcCleanUpResult> CleanUpDbcImportAsync(BusyOperation busy, string title)
     {
-        // The clean up runs inside the busy state of its caller. The gate throws for a holder that does not hold it
+        // The clean up runs inside the busy state of its caller. The check throws for a holder that does not hold it
         // (a caller that goes on after its import did not start): the deletes of the manifests below do not pass
-        // through NewResource, so the clean up asks the gate before its first change.
-        if (_package is not { } package || RefuseWhileBusy(busy)) return new(0, 0, false, false);
+        // through NewResource, so the clean up makes the check before its first change, and before its test of the
+        // package (issue #249).
+        ThrowIfNotHolder(busy);
+
+        // Every caller opened the package before it took the state, and the package cannot be closed while the state
+        // is held. Before, this case returned a result "not stopped, not failed", and Import DBC then said that it
+        // finished.
+        var package = _package
+            ?? throw new UnreachableException("The package cannot be closed while the busy state is held.");
 
         var packageSession = _packageSession;
         var merged = 0;
@@ -2261,15 +2288,8 @@ public partial class MainWindowViewModel
         {
             var dupKeys = DuplicateKeys(package.FindAll(e => e.Key.ResourceType == StblResourceType));
             total = dupKeys.Count;
-            busy.BeginPhase("Cleaning up", "string tables", total);
-            for (var i = 0; i < dupKeys.Count; i++)
+            var run = await busy.RunPhaseAsync("Cleaning up", "string tables", total, async i =>
             {
-                if (!await busy.ContinueAsync(i))
-                {
-                    stopped = true;
-                    break;
-                }
-
                 // One key is merged as a whole: its tables are read, then the merged table is added and the old
                 // ones are deleted with no await in between.
                 var dupKey = dupKeys[i];
@@ -2312,8 +2332,9 @@ public partial class MainWindowViewModel
                     AddResourceItem(newEntry, select: false, refreshList: false);
                 }
                 merged++;
-                busy.Report(i + 1, total);
-            }
+                return true;
+            });
+            stopped = run.Stopped;
 
             if (!stopped)
             {
@@ -2481,19 +2502,12 @@ public partial class MainWindowViewModel
                 .Where(match => match.Data != null)
                 .ToList();
             total = items.Count;
-            busy.Report(0, total);
 
             // Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 709-714 (nmOK: after a name that
             // could not be added, the next file is imported without its name)
             var nmOk = true;
-            for (var i = 0; i < items.Count; i++)
+            var run = await busy.RunItemsAsync(total, async i =>
             {
-                if (!await busy.ContinueAsync(i))
-                {
-                    stopped = true;
-                    break;
-                }
-
                 var match = items[i];
                 var baseName = Path.GetFileNameWithoutExtension(match.FileName);
                 var tgin = new Tgin(ThumbnailTypeId, 0, Wrappers.Hashing.FnvHash.Fnv64(baseName), baseName);
@@ -2502,8 +2516,9 @@ public partial class MainWindowViewModel
                 nmOk = !one.NamesFailed;
                 if (one.Added) imported++;
                 changed |= one.Changed;
-                busy.Report(i + 1, total);
-            }
+                return true;
+            });
+            stopped = run.Stopped;
 
             ApplyFilter();
         }
@@ -2551,7 +2566,7 @@ public partial class MainWindowViewModel
                 ImportDuplicateHandling.Replace, batch.Settings.Compress, selection: selection);
 
             // The questions at its start stopped it, and the status says why: nothing to report.
-            if (result.NotStarted) return;
+            if (result.End == ImportEnd.NotStarted) return;
         }
         finally
         {
@@ -2608,7 +2623,7 @@ public partial class MainWindowViewModel
                     bs.DuplicateHandling, bs.Compress, bs.UseName);
 
                 // The questions at its start stopped it, and the status says why: nothing to report.
-                if (result.NotStarted) return;
+                if (result.End == ImportEnd.NotStarted) return;
             }
             finally
             {
@@ -2698,36 +2713,37 @@ public partial class MainWindowViewModel
                     // Issue #245: the questions at the start of the import of packages stopped it (Cancel at the
                     // commit prompt, or a stop that the status explains). Nothing was imported, and no other file is
                     // imported either. Cancel at the auto-save question is not this: it skips the packages, and the
-                    // other files are imported (packageResult.Cancelled), as when the question is asked under the busy
-                    // state.
-                    if (packageResult.NotStarted) return;
+                    // other files are imported (ImportEnd.CancelledAtQuestion), as when the question is asked under the
+                    // busy state.
+                    if (packageResult.End == ImportEnd.NotStarted) return;
 
                     // After an auto-save that did not save, no other file is imported. Legacy does the same after a
                     // save error (the exception escapes ImportBatch); when no file was chosen it goes on with the
                     // files. Here both end the import, so that one message says what was imported and saved.
-                    stopped = packageResult.Stopped || packageResult.SaveFailed;
+#pragma warning disable CS8524 // See ImportEnd.
+                    stopped = packageResult.End switch
+                    {
+                        ImportEnd.Stopped or ImportEnd.SaveFailed => true,
+                        ImportEnd.Completed or ImportEnd.Aborted or ImportEnd.CancelledAtQuestion => false,
+                        ImportEnd.NotStarted => throw new UnreachableException("returned above"),
+                    };
+#pragma warning restore CS8524
                 }
 
                 if (!stopped && resources.Count > 0)
                 {
-                    busy.BeginPhase("Importing", "files", resources.Count);
                     var nmOk = true;
-                    for (var i = 0; i < resources.Count; i++)
+                    var run = await busy.RunPhaseAsync("Importing", "files", resources.Count, async i =>
                     {
-                        if (!await busy.ContinueAsync(i))
-                        {
-                            stopped = true;
-                            break;
-                        }
-
                         var file = resources[i];
                         var one = await ImportFileAsync(file, Tgin.Parse(file), nmOk && s.UseName, s.AllowRename,
                             s.Compress, s.DuplicateHandling, select: false, busy);
                         nmOk = !one.NamesFailed;
                         if (one.Added) imported++;
                         filesChanged |= one.Changed;
-                        busy.Report(i + 1, resources.Count);
-                    }
+                        return true;
+                    });
+                    stopped = run.Stopped;
                 }
 
                 ApplyFilter();
@@ -2749,31 +2765,49 @@ public partial class MainWindowViewModel
 
         if (!stopped) return;
 
-        if (packageResult is { SaveFailed: true })
+        // Null: the list had no package.
+#pragma warning disable CS8524 // See ImportEnd.
+        await (packageResult?.End switch
         {
-            await ReportPackageImportSaveFailedAsync(title, packageResult, otherFiles: resourceCount switch
+            ImportEnd.SaveFailed => ReportPackageImportSaveFailedAsync(title, packageResult, otherFiles: resourceCount switch
             {
                 0 => null,
                 1 => " The other file was not imported.",
                 _ => $" The other {resourceCount:N0} files were not imported.",
-            });
-            return;
-        }
+            }),
+            ImportEnd.Stopped => ReportBatchPackagesStoppedAsync(title, packageResult, resourceCount),
+            null or ImportEnd.Completed or ImportEnd.Aborted or ImportEnd.CancelledAtQuestion =>
+                ReportBatchFilesStoppedAsync(title, packageResult, imported, resourceCount, filesChanged),
+            ImportEnd.NotStarted => throw new UnreachableException("returned in the import"),
+        });
+#pragma warning restore CS8524
+    }
 
-        if (packageResult is { Stopped: true })
+    /// <summary>
+    /// The end of a Batch Import that was stopped while the packages of its list were imported: no other file was
+    /// imported.
+    /// </summary>
+    private Task ReportBatchPackagesStoppedAsync(string title, PackageImportResult packageResult, int resourceCount)
+    {
+        var summary = PackageImportStoppedSummary(packageResult);
+        if (resourceCount > 0)
         {
-            // Stopped while the packages of the list were imported: no other file was imported.
-            var summary = PackageImportStoppedSummary(packageResult);
-            if (resourceCount > 0)
-            {
-                summary += resourceCount == 1
-                    ? " The other file was not imported."
-                    : $" The other {resourceCount:N0} files were not imported.";
-            }
-            await ReportBatchStoppedAsync(title, summary, PackageImportStoppedState(packageResult));
-            return;
+            summary += resourceCount == 1
+                ? " The other file was not imported."
+                : $" The other {resourceCount:N0} files were not imported.";
         }
+        return ReportBatchStoppedAsync(title, summary, PackageImportStoppedState(packageResult));
+    }
 
+    /// <summary>The end of a Batch Import that was stopped while the other files of its list were imported.</summary>
+    /// <param name="title">The dialog title (the command name).</param>
+    /// <param name="packageResult">The result of the packages of the list, or null if it had none.</param>
+    /// <param name="imported">The files imported.</param>
+    /// <param name="resourceCount">The files of the list that are not packages.</param>
+    /// <param name="filesChanged">Whether the files imported changed the package.</param>
+    private Task ReportBatchFilesStoppedAsync(string title, PackageImportResult? packageResult, int imported,
+        int resourceCount, bool filesChanged)
+    {
         var saved = packageResult is { AutoSave: true, Saved: > 0 }
             ? $"{packageResult.Saved:N0} of {packageResult.Sources:N0} source packages were imported and saved to the file."
             : null;
@@ -2788,7 +2822,7 @@ public partial class MainWindowViewModel
         {
             state = saved ?? (packageResult is { Changed: true } ? UnsavedNothingWritten : null);
         }
-        await ReportBatchStoppedAsync(title, StoppedSummary(imported, resourceCount, "files", "imported"), state);
+        return ReportBatchStoppedAsync(title, StoppedSummary(imported, resourceCount, "files", "imported"), state);
     }
 
     // Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 639-652 (GetFiles: subfolders first)
@@ -2848,33 +2882,87 @@ public partial class MainWindowViewModel
         /// <summary>Whether the import changed the package (added a resource or merged a name).</summary>
         public bool Changed { get; set; }
 
-        /// <summary>Whether the user cancelled at the auto-save prompt (nothing was imported).</summary>
-        public bool Cancelled { get; set; }
-
-        /// <summary>Whether the user pressed Stop before all source packages were imported (and saved).</summary>
-        public bool Stopped { get; set; }
+        /// <summary>
+        /// How the import ended. <see cref="ImportEnd.Completed"/> until <see cref="EndAs"/> sets another end. Each
+        /// reader uses a switch that names every member (see <see cref="ImportEnd"/>).
+        /// </summary>
+        public ImportEnd End { get; private set; } = ImportEnd.Completed;
 
         /// <summary>
-        /// With auto-save: whether a save did not save (it failed, or no file was chosen in its picker). The import
-        /// ended after the source package of that save.
+        /// With <see cref="ImportEnd.SaveFailed"/>: the status message of the save that did not save (such as "Save
+        /// error: ..."); null if no file was chosen. Set by <see cref="EndAs"/> only.
         /// </summary>
-        public bool SaveFailed { get; set; }
-
-        /// <summary>
-        /// The status message of the save that did not save (such as "Save error: ..."); null if no file was chosen.
-        /// </summary>
-        public string? SaveFailure { get; set; }
+        public string? SaveFailure { get; private set; }
 
         /// <summary>The source packages after the one whose save did not save: they were not imported.</summary>
         public int SourcesNotStarted { get; set; }
 
         /// <summary>
-        /// Whether the questions at the start of the import stopped it before it imported anything
+        /// Ends the import in another way than <see cref="ImportEnd.Completed"/>. Each place that ends the import
+        /// returns or leaves the loop at once, so an import ends once.
+        /// </summary>
+        /// <param name="end">How the import ended.</param>
+        /// <param name="saveFailure">For <see cref="ImportEnd.SaveFailed"/>: see <see cref="SaveFailure"/>.</param>
+        /// <exception cref="InvalidOperationException">The import ended already, <paramref name="end"/> is
+        /// <see cref="ImportEnd.Completed"/>, or a reason is given for another end than SaveFailed.</exception>
+        public void EndAs(ImportEnd end, string? saveFailure = null)
+        {
+            if (End != ImportEnd.Completed)
+            {
+                throw new InvalidOperationException($"The import ended already ({End}).");
+            }
+            if (end == ImportEnd.Completed)
+            {
+                throw new InvalidOperationException("An import is completed when no other end is set.");
+            }
+            if (saveFailure != null && end != ImportEnd.SaveFailed)
+            {
+                throw new InvalidOperationException("Only a save that failed has a reason.");
+            }
+            End = end;
+            SaveFailure = saveFailure;
+        }
+    }
+
+    /// <summary>
+    /// How an import of packages ended (<see cref="PackageImportResult.End"/>). One value, so that a result cannot say
+    /// two things at once, as the flags before could (issue #248).
+    /// </summary>
+    /// <remarks>
+    /// Each reader uses a switch expression that names every member and has no <c>_</c> arm, with the warning for
+    /// values that are not members (CS8524) turned off. A new member then fails the build of each reader that does not
+    /// handle it (CS8509), and a value that is not a member throws.
+    /// </remarks>
+    internal enum ImportEnd
+    {
+        /// <summary>Every source package was handled (imported, skipped or saved).</summary>
+        Completed,
+
+        /// <summary>
+        /// The user chose Abort after a source package could not be opened or read (legacy Import.cs lines 370-389).
+        /// The readers treat it as <see cref="Completed"/>, as before: the dialog of the failure was the report.
+        /// </summary>
+        Aborted,
+
+        /// <summary>
+        /// The questions at the start of the import stopped it before it imported anything
         /// (<see cref="AskBeforeAutoSaveAsNeededAsync"/>): Cancel at the commit prompt, the package is gone, or another
         /// stop that the status explains. The status says why, and the caller reports nothing. A Batch Import then
-        /// imports no other file either. Cancel at the auto-save question is <see cref="Cancelled"/> instead.
+        /// imports no other file either. The holder of the import is released for good.
         /// </summary>
-        public bool NotStarted { get; set; }
+        NotStarted,
+
+        /// <summary>The user answered Cancel at the auto-save question: nothing was imported.</summary>
+        CancelledAtQuestion,
+
+        /// <summary>The user pressed Stop before all source packages were imported (and saved).</summary>
+        Stopped,
+
+        /// <summary>
+        /// With auto-save: a save did not save (it failed, or no file was chosen in its picker). The import ended
+        /// after the source package of that save.
+        /// </summary>
+        SaveFailed,
     }
 
     /// <summary>"Stopped. 3 of 5 source packages imported."</summary>
@@ -2943,19 +3031,22 @@ public partial class MainWindowViewModel
 
     /// <summary>
     /// Ends an import of packages that was stopped, or whose auto-save did not save, with its message. An import that
-    /// ran to its end has already set the status bar.
+    /// ran to its end, or was aborted or cancelled at the auto-save question, has already set the status bar.
     /// </summary>
-    private async Task ReportPackageImportEndAsync(string title, PackageImportResult result)
-    {
-        if (result.SaveFailed)
+    /// <exception cref="InvalidOperationException">The import did not start (<see cref="ImportEnd.NotStarted"/>): the
+    /// caller must end with no report then, and with no other step either. The throw makes a command that leaves out
+    /// that test fail its tests (issue #248).</exception>
+    private Task ReportPackageImportEndAsync(string title, PackageImportResult result) =>
+#pragma warning disable CS8524 // See ImportEnd.
+        result.End switch
         {
-            await ReportPackageImportSaveFailedAsync(title, result);
-        }
-        else if (result.Stopped)
-        {
-            await ReportPackageImportStoppedAsync(title, result);
-        }
-    }
+            ImportEnd.SaveFailed => ReportPackageImportSaveFailedAsync(title, result),
+            ImportEnd.Stopped => ReportPackageImportStoppedAsync(title, result),
+            ImportEnd.Completed or ImportEnd.Aborted or ImportEnd.CancelledAtQuestion => Task.CompletedTask,
+            ImportEnd.NotStarted => throw new InvalidOperationException(
+                "An import that did not start has no report: its caller must end before this call."),
+        };
+#pragma warning restore CS8524
 
     /// <summary>"1st", "2nd", "3rd", "4th", "11th", "21st", ...</summary>
     private static string Ordinal(int n)
@@ -2986,14 +3077,13 @@ public partial class MainWindowViewModel
     /// At its start, before it imports anything, it can release that state for its questions and take it again
     /// (<see cref="AskBeforeAutoSaveAsNeededAsync"/>, issue #245): the caller passes its auto-save state, not an
     /// answer, so every import of packages asks these questions, and a new command cannot skip them. Each caller tests
-    /// <see cref="PackageImportResult.NotStarted"/> after this method, and its holder is then released for good. If a
-    /// caller leaves out that test and writes after this method, the gate (<see cref="RefuseWhileBusy"/>) throws at
-    /// its first write: today that is so for Batch Import (the loose files of its list, through ImportFileAsync) and
-    /// Import DBC (its clean up). In Merge Packages, Import from Package, Replace Selected from Package(s) and the
-    /// import of one package file (<see cref="ImportSingleFileAsync"/>), only the end of the holder and
-    /// <see cref="ReportPackageImportEndAsync"/> come after the test, and that method does nothing for a result that
-    /// is neither SaveFailed nor Stopped: there the test changes nothing today, and no gate is reached. Issue #248
-    /// covers the change that makes the test impossible to leave out. One source
+    /// for <see cref="ImportEnd.NotStarted"/> after this method, and its holder is then released for good. If a caller
+    /// leaves out that test, its command fails (issue #248): in Batch Import (the loose files of its list, through
+    /// ImportFileAsync) and Import DBC (its clean up), the write after it throws for the released holder. In Merge
+    /// Packages, Import from Package, Replace Selected from Package(s) and the import of one package file
+    /// (<see cref="ImportSingleFileAsync"/>), <see cref="ReportPackageImportEndAsync"/> comes after it, and that
+    /// method throws for a result that did not start. Every reader of the end uses a switch that names every member
+    /// of <see cref="ImportEnd"/>, so a new end fails the build of each reader that does not handle it. One source
     /// package (its read, its resources and its auto-save) is one item: Stop takes effect between two of them. A stop
     /// during the read of a source package drops what was read, so nothing of that package is added; for this the
     /// name maps of a source package are merged after its read, before its resources are added (legacy merges them
@@ -3002,19 +3092,18 @@ public partial class MainWindowViewModel
     /// package, not saved.
     /// </remarks>
     /// <param name="busy">The holder of the caller's busy state. The caller disposes it in its finally block, also
-    /// after a result that is <see cref="PackageImportResult.NotStarted"/>.</param>
+    /// after a result that is <see cref="ImportEnd.NotStarted"/>.</param>
     /// <param name="autoSaveState">The auto-save state of the command: Ask, or Always for an Import DBC with its
     /// question turned off (legacy Import.cs lines 214-217).</param>
-    /// <returns>The result. <see cref="PackageImportResult.NotStarted"/> if the questions at the start stopped the
-    /// import: nothing was imported, the status says why, and the caller ends with no report, and with
-    /// <paramref name="busy"/> released for good. <see cref="PackageImportResult.Cancelled"/> after Cancel at the
-    /// auto-save question.</returns>
+    /// <returns>The result. <see cref="ImportEnd.NotStarted"/> if the questions at the start stopped the import:
+    /// nothing was imported, the status says why, and the caller ends with no report, and with <paramref name="busy"/>
+    /// released for good. <see cref="ImportEnd.CancelledAtQuestion"/> after Cancel at the auto-save question.</returns>
     private async Task<PackageImportResult> ImportPackagesCommonAsync(BusyOperation busy, AutoSaveState autoSaveState,
         IReadOnlyList<string> packageList, string title, ImportDuplicateHandling dups, bool compress,
         bool useNames = false, bool rename = false, IReadOnlyCollection<ResourceKey>? selection = null,
         HashSet<uint>? dupsList = null)
     {
-        Debug.Assert(ReferenceEquals(_busy, busy), "the import runs inside the busy state of its caller");
+        Debug.Assert(ReferenceEquals(BusyHolder, busy), "the import runs inside the busy state of its caller");
         var result = new PackageImportResult(packageList.Count);
         if (_package == null) return result;
 
@@ -3024,7 +3113,7 @@ public partial class MainWindowViewModel
         // dialog being modal.
         if (busy.IsStopRequested)
         {
-            result.Stopped = true;
+            result.EndAs(ImportEnd.Stopped);
             return result;
         }
 
@@ -3032,55 +3121,48 @@ public partial class MainWindowViewModel
         // state, so the questions come first, before anything is imported.
         if (await AskBeforeAutoSaveAsNeededAsync(busy, title, autoSaveState) is not { } autoSaveAnswer)
         {
-            result.NotStarted = true;
+            result.EndAs(ImportEnd.NotStarted);
             return result;
         }
         var packageSession = _packageSession;
 
         // Source: Import.cs lines 328-345 (Ask: Yes = auto-save, No = don't, Cancel = abort). With a package with no
         // file and uncommitted edits, the question was asked above with the busy state released, and the answer here
-        // is decided or cancelled. Both Cancels give the same result.
-        bool autoSave;
-        if (autoSaveAnswer.AskUnderBusyState)
+        // is decided or cancelled. Both Cancels give the same result. Null: cancelled. The switch names every member
+        // (see ImportEnd for the rule).
+#pragma warning disable CS8524 // A value that is not a member throws. A missing member is an error (CS8509).
+        bool? autoSaveChoice = autoSaveAnswer.Choice switch
         {
-            var answer = await ResourceOpsDialogs.AskYesNoCancelAsync(AutoSaveQuestion, title);
-            if (answer == YesNoCancelResult.Cancel)
-            {
-                result.Cancelled = true;
-                return result;
-            }
-            autoSave = answer == YesNoCancelResult.Yes;
-        }
-        else if (autoSaveAnswer.Cancelled)
+            ImportAutoSave.Kind.AskUnderBusyState =>
+                await ResourceOpsDialogs.AskYesNoCancelAsync(AutoSaveQuestion, title) switch
+                {
+                    YesNoCancelResult.Cancel => null,
+                    YesNoCancelResult.Yes => true,
+                    _ => false,
+                },
+            ImportAutoSave.Kind.SaveAfterEach => true,
+            ImportAutoSave.Kind.NoSave => false,
+            ImportAutoSave.Kind.Cancelled => null,
+        };
+#pragma warning restore CS8524
+        if (autoSaveChoice is not { } autoSave)
         {
-            result.Cancelled = true;
+            result.EndAs(ImportEnd.CancelledAtQuestion);
             return result;
-        }
-        else
-        {
-            autoSave = autoSaveAnswer.Save;
         }
         result.AutoSave = autoSave;
 
         var keys = selection == null ? null : new HashSet<ResourceKey>(selection);
         var skipAll = false;
-        busy.BeginPhase("Importing", "packages", packageList.Count);
-
-        for (var i = 0; i < packageList.Count; i++)
+        var run = await busy.RunPhaseAsync("Importing", "packages", packageList.Count, async i =>
         {
-            if (!await busy.ContinueAsync(i))
-            {
-                result.Stopped = true;
-                break;
-            }
-
             var filename = packageList[i];
             if (!string.IsNullOrEmpty(PackagePath) &&
                 string.Equals(Path.GetFullPath(PackagePath), Path.GetFullPath(filename), StringComparison.Ordinal))
             {
                 await ResourceOpsDialogs.ShowMessageAsync("Skipping current package.", title);
                 busy.Report(i + 1, packageList.Count);
-                continue;
+                return true;
             }
 
             StatusMessage = $"Importing {Path.GetFileNameWithoutExtension(filename)}...";
@@ -3093,18 +3175,19 @@ public partial class MainWindowViewModel
             catch (Exception ex) when (ex is PackageFormatException or InvalidDataException or IOException or UnauthorizedAccessException)
             {
                 busy.Report(i + 1, packageList.Count);
-                if (skipAll) continue;
+                if (skipAll) return true;
                 // Source: Import.cs lines 370-389 ("Skip this", "Skip all", "Abort")
                 var choice = await ResourceOpsDialogs.AskChoiceAsync(
                     $"Could not open package {Path.GetFileName(filename)}.\n{ErrorText.Of(ex)}", title,
                     ["Skip this", "Skip all", "Abort"], defaultIndex: 0, cancelIndex: 2);
-                if (choice == 0) continue;
+                if (choice == 0) return true;
                 if (choice == 1)
                 {
                     skipAll = true;
-                    continue;
+                    return true;
                 }
-                break;
+                result.EndAs(ImportEnd.Aborted);
+                return false;
             }
 
             var abort = false;
@@ -3188,10 +3271,14 @@ public partial class MainWindowViewModel
             ApplyFilter();
             if (stoppedInRead)
             {
-                result.Stopped = true;
-                break;
+                result.EndAs(ImportEnd.Stopped);
+                return false;
             }
-            if (abort) break;
+            if (abort)
+            {
+                result.EndAs(ImportEnd.Aborted);
+                return false;
+            }
             busy.Report(i + 1, packageList.Count);
 
             // Source: Import.cs lines 485-488 (auto-save after each package; stop if the save fails)
@@ -3200,36 +3287,43 @@ public partial class MainWindowViewModel
                 // The save runs as a phase of this import's busy state: Stop cancels it (until it replaces the file).
                 // The edits that the commit prompt before the import asked about may be dropped by the Save As of the
                 // first save (issue #245). The Save As clears the editor, so a later save finds no edits.
-                var saved = !busy.IsStopRequested && await SaveCurrentPackageAsync(busy, autoSaveAnswer.EditsAsked);
+                var save = busy.IsStopRequested ? null : await SaveCurrentPackageAsync(busy, autoSaveAnswer.EditsAsked);
                 Debug.Assert(packageSession == _packageSession, "Save As keeps the session of the package");
-                if (saved)
+                if (save is { IsSaved: true })
                 {
                     result.Saved = result.Imported;
                 }
                 else if (busy.IsStopRequested)
                 {
-                    result.Stopped = true;
+                    result.EndAs(ImportEnd.Stopped);
                     if (sourceChanged) result.Unsaved = i + 1;
-                    break;
+                    return false;
                 }
                 else
                 {
                     // The save failed (its message stays in the status bar), or no file was chosen in its picker.
                     // Legacy ends the import there too; the caller says what was imported and saved.
-                    result.SaveFailed = true;
-                    result.SaveFailure = _lastSaveFailure;
+                    result.EndAs(ImportEnd.SaveFailed, save?.Failure);
                     result.SourcesNotStarted = packageList.Count - (i + 1);
                     if (sourceChanged) result.Unsaved = i + 1;
-                    break;
+                    return false;
                 }
             }
-        }
+            return true;
+        });
+        if (run.Stopped) result.EndAs(ImportEnd.Stopped);
 
         ApplyFilter();
-        if (!result.Stopped && !result.SaveFailed)
+#pragma warning disable CS8524 // See ImportEnd.
+        var setsStatus = result.End switch
         {
-            StatusMessage = $"Imported {result.Resources} resource(s)";
-        }
+            ImportEnd.Completed or ImportEnd.Aborted => true,
+            ImportEnd.Stopped or ImportEnd.SaveFailed => false,
+            ImportEnd.NotStarted or ImportEnd.CancelledAtQuestion =>
+                throw new UnreachableException("these ends return before the loop"),
+        };
+#pragma warning restore CS8524
+        if (setsStatus) StatusMessage = $"Imported {result.Resources} resource(s)";
         return result;
     }
 
@@ -3247,8 +3341,8 @@ public partial class MainWindowViewModel
     /// as the import with auto-save does.
     /// </para>
     /// </remarks>
-    internal Task<bool> SaveCurrentPackageAsync(BusyOperation? owner = null) =>
-        SaveCurrentPackageAsync(owner, editsAsked: null); // no prompt of the caller asked about edits
+    internal async Task<bool> SaveCurrentPackageAsync(BusyOperation? owner = null) =>
+        (await SaveCurrentPackageAsync(owner, editsAsked: null)).IsSaved; // no prompt of the caller asked about edits
 
     /// <summary>
     /// <see cref="SaveCurrentPackageAsync(BusyOperation?)"/>, with the edits that a commit prompt of the caller asked
@@ -3256,7 +3350,8 @@ public partial class MainWindowViewModel
     /// </summary>
     /// <param name="owner">As in <see cref="SaveCurrentPackageAsync(BusyOperation?)"/>.</param>
     /// <param name="editsAsked"><see cref="ResolvedEdits.EditsLeft"/> of that prompt, or null.</param>
-    private Task<bool> SaveCurrentPackageAsync(BusyOperation? owner, EditToken? editsAsked) =>
+    /// <returns>The result of the save, with the reason of a save that did not save.</returns>
+    private Task<SaveOutcome> SaveCurrentPackageAsync(BusyOperation? owner, EditToken? editsAsked) =>
         AutoSaveIsSaveAs ? SavePackageAsAsync(owner, editsAsked) : SavePackageAsync(owner);
 
     /// <summary>
@@ -3381,18 +3476,11 @@ public partial class MainWindowViewModel
             // Inside the try: an exception here must release the busy state too.
             var rows = ResolveForExport(items);
             total = rows.Count;
-            busy.Report(0, rows.Count);
-            for (var i = 0; i < rows.Count; i++)
-            {
-                // Stop takes effect here, before a file starts, and after the existence check of the file (below):
-                // a file whose read or write was started is finished.
-                if (!await busy.ContinueAsync(i))
-                {
-                    end = ExportEnd.Stopped;
-                    notTried = rows.Count - i;
-                    break;
-                }
 
+            // Stop takes effect before a file starts, and after the existence check of the file (below): a file whose
+            // read or write was started is finished.
+            var run = await busy.RunItemsAsync(rows.Count, async i =>
+            {
                 var (item, entry) = rows[i];
                 var file = Path.Combine(folder, Tgin.From(entry.Key, item.InstanceName).ToFileName());
                 var write = true;
@@ -3405,7 +3493,7 @@ public partial class MainWindowViewModel
                 {
                     end = ExportEnd.Stopped;
                     notTried = rows.Count - i;
-                    break;
+                    return false;
                 }
 
                 if (exists)
@@ -3428,7 +3516,7 @@ public partial class MainWindowViewModel
                         {
                             end = ExportEnd.Abandoned;
                             notTried = rows.Count - i;
-                            break;
+                            return false;
                         }
                     }
                 }
@@ -3455,11 +3543,16 @@ public partial class MainWindowViewModel
                         {
                             end = ExportEnd.StoppedAfterFailures;
                             notTried = rows.Count - (i + 1);
-                            break;
+                            return false;
                         }
                     }
                 }
-                busy.Report(i + 1, rows.Count);
+                return true;
+            });
+            if (run.Stopped)
+            {
+                end = ExportEnd.Stopped;
+                notTried = rows.Count - run.Index;
             }
         }
         finally
@@ -3679,18 +3772,11 @@ public partial class MainWindowViewModel
                     var rows = ResolveForExport(items);
                     total = rows.Count;
                     var sourceNames = new Dictionary<ulong, string>();
-                    busy.Report(0, total);
 
-                    for (var i = 0; i < rows.Count; i++)
+                    // Stop takes effect before a resource starts. The target is built in memory and written after the
+                    // loop, so a stop leaves a target with the resources before it (below).
+                    var run = await busy.RunItemsAsync(total, async i =>
                     {
-                        // Stop takes effect here, before a resource starts. The target is built in memory and written
-                        // after the loop, so a stop leaves a target with the resources before it (below).
-                        if (!await busy.ContinueAsync(i))
-                        {
-                            stopped = true;
-                            break;
-                        }
-
                         var (item, entry) = rows[i];
                         if (!string.IsNullOrEmpty(item.InstanceName))
                         {
@@ -3701,8 +3787,9 @@ public partial class MainWindowViewModel
                         {
                             exported++;
                         }
-                        busy.Report(i + 1, total);
-                    }
+                        return true;
+                    });
+                    stopped = run.Stopped;
 
                     // A stop before any resource was copied changes nothing: no file is created or rewritten.
                     if (!stopped || exported > 0)

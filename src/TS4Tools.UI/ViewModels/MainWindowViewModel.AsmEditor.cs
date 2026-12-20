@@ -260,7 +260,7 @@ public partial class MainWindowViewModel
                 // An object that is not active (no cache folder, or a package that cannot prove its file) is no cache.
                 records = await Task.Run(() => OpenAsmCacheRecords(cache, package)) is { IsActive: true } opened ? opened : null;
                 if (IsPackageGone(packageSession)) return null;
-                if (_busy != null || PackageMarks() != marks) continue;
+                if (BusyHolder != null || PackageMarks() != marks) continue;
             }
 
             bool cleanAtStart = !package.IsDirty;
@@ -270,15 +270,15 @@ public partial class MainWindowViewModel
             AsmPackageRead read;
             try
             {
-                read = await ReadAsmResourcesAsync(package, entries, records, instance, () => _busy == null && PackageMarks() == marks);
+                read = await ReadAsmResourcesAsync(package, entries, records, instance, () => BusyHolder == null && PackageMarks() == marks);
             }
-            catch (Exception ex) when (ex is not OutOfMemoryException && (IsPackageGone(packageSession) || _busy != null || PackageMarks() != marks))
+            catch (Exception ex) when (ex is not OutOfMemoryException && (IsPackageGone(packageSession) || BusyHolder != null || PackageMarks() != marks))
             {
                 // The package changed under the read: read again, or stop when it is gone.
                 if (IsPackageGone(packageSession)) return null;
                 continue;
             }
-            if (_busy == null && PackageMarks() == marks && !IsPackageGone(packageSession))
+            if (BusyHolder == null && PackageMarks() == marks && !IsPackageGone(packageSession))
             {
                 // No await since the end of the read: the package and its entries are the ones that were read.
                 if (records != null && read.Complete && cleanAtStart && !package.IsDirty)
@@ -709,7 +709,7 @@ public partial class MainWindowViewModel
                     vm.StatusMessage = $"State machine not saved: {ErrorText.Of(ex)}";
                     return AsmSaveResult.Cancelled;
                 }
-                if (vm._busy != null || vm.PackageMarks() != marks || vm.IsPackageGone(_packageSession)) continue;
+                if (vm.BusyHolder != null || vm.PackageMarks() != marks || vm.IsPackageGone(_packageSession)) continue;
                 if (changed && !overwrite) return AsmSaveResult.ChangedOutside;
 
                 List<(ResourceItemViewModel Row, IResourceIndexEntry Entry)> written =
