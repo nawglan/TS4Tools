@@ -722,9 +722,9 @@ public sealed class HelperInstance
         // resource must not write over it or delete it (see ExternalEditFile).
         var tempFile = NewRunFilePath(resourceName, clock);
 
-        // True while the file can hold changes that were not read: from the read of the file after the helper
-        // ended until that read returns. A read that fails leaves it true, and the file is then kept.
-        var unread = false;
+        // What the file can hold. It is NoChanges until the helper ended, so an exception before that keeps no file.
+        // After that, the only step that can throw is the read of a file that can hold changes (or the processExited
+        // callback, see below), so the catch block keeps the file by this state alone.
         var state = HelperFileState.NoChanges;
         HelperUnreadFile? keptFile = null;
 
@@ -770,9 +770,7 @@ public sealed class HelperInstance
             // Check for modifications. A file that is gone is read too, as before: the read fails and says so.
             if (state != HelperFileState.NoChanges)
             {
-                unread = true;
                 var modifiedData = await File.ReadAllBytesAsync(tempFile);
-                unread = false;
                 return new HelperExecutionResult
                 {
                     Success = true,
@@ -786,13 +784,8 @@ public sealed class HelperInstance
         {
             // The file was the only copy of the changes of the helper: it is kept, not deleted (as the file of the
             // text and the hex editor, issue #160).
-            if (inExitCallback)
-            {
-                state = CheckFile(tempFile, lastWriteTime);
-                unread = true;
-            }
-
-            if (unread) keptFile = await KeepFileAsync(tempFile, state, given: null);
+            if (inExitCallback) state = CheckFile(tempFile, lastWriteTime);
+            keptFile = await KeepFileAsync(tempFile, state, given: null);
             return new HelperExecutionResult
             {
                 Success = false,
@@ -871,7 +864,8 @@ public sealed class HelperInstance
     /// The file to keep when its changes were not read: after an exit with an error code, after a read that failed,
     /// and after a processExited callback that threw. Each of these places builds the kept file here, so that they
     /// cannot differ. Null if there is nothing to keep: the file is <see cref="HelperFileState.NoChanges"/>, gone
-    /// (also when it went away after <see cref="CheckFile"/>), or known to hold the data that the helper received.
+    /// (also when it went away after <see cref="CheckFile"/> or during the comparison), or known to hold the data
+    /// that the helper received.
     /// </summary>
     /// <param name="file">The file of the helper.</param>
     /// <param name="state">What <see cref="CheckFile"/> said about the file.</param>
@@ -904,8 +898,9 @@ public sealed class HelperInstance
         {
             // The content is not known: the file can hold changes. Every failure counts, as in CheckFile: this method
             // also runs in the catch block of ExecuteWithFileAsync, where an exception would leave ExecuteAsync with
-            // no result and the file would be deleted. No cancellation token exists here.
-            return new HelperUnreadFile(file, false);
+            // no result and the file would be deleted. No cancellation token exists here. A file that went away
+            // during the comparison is not kept: the result would name a file that does not exist.
+            return File.Exists(file) ? new HelperUnreadFile(file, false) : null;
         }
     }
 

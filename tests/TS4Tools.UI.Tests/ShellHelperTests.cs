@@ -1008,6 +1008,59 @@ public sealed class ShellHelperTests : IDisposable
         }
     }
 
+    // Issue #179: a file that goes away after the check of its state, or during the comparison of its content, is
+    // not kept. A result that named it sent the user to a file that does not exist.
+
+    [Fact]
+    public async Task FileHelper_ErrorExit_TheFileGoesAwayAfterTheCheckOfItsState_KeepsNoFile()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var helper = Instance("sh", "-c \"exit 3\" \"{}\"");
+        helper.WriteTimeReader = path =>
+        {
+            File.Delete(path);
+            return DateTime.MinValue; // another time than the written one: the state is Changed
+        };
+        var name = UniqueResourceName("gone-after-check");
+        try
+        {
+            var result = await helper.ExecuteAsync(new byte[] { 1 }, name);
+
+            result.Success.Should().BeFalse();
+            result.ErrorMessage.Should().Be("Helper process exited with code 3");
+            result.UnreadFile.Should().BeNull("the file does not exist");
+        }
+        finally
+        {
+            DeleteHelperFiles(name);
+        }
+    }
+
+    [Fact]
+    public async Task FileHelper_IgnoresWriteTime_ErrorExit_TheFileGoesAwayDuringTheComparison_KeepsNoFile()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var helper = Instance("sh", "-c \"exit 3\" \"{}\"", ignoreTs: true);
+        helper.ContentReader = path =>
+        {
+            File.Delete(path);
+            throw new FileNotFoundException("the file is gone", path);
+        };
+        var name = UniqueResourceName("gone-in-comparison");
+        try
+        {
+            var result = await helper.ExecuteAsync(new byte[] { 1 }, name);
+
+            result.Success.Should().BeFalse();
+            result.ErrorMessage.Should().Be("Helper process exited with code 3");
+            result.UnreadFile.Should().BeNull("the file does not exist");
+        }
+        finally
+        {
+            DeleteHelperFiles(name);
+        }
+    }
+
     // Issue #179, review round 4: a change that keeps the length of the file. The length check cannot see it, so only
     // the comparison of the content does.
 
