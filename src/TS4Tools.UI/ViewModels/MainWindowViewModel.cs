@@ -2897,8 +2897,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         // The data the helper returned stays in the run until it is committed, declined or kept. The helper has
         // deleted its own file (or used the clipboard), so the data is only in memory: changes that were neither
-        // committed nor declined are written to a file (issue #160, FinishHelperEditAsync). A helper file that could
-        // not be read gives no data: the helper keeps that file, and the status says where it is.
+        // committed nor declined are written to a file (issue #160, FinishHelperEditAsync). A helper file that can hold
+        // changes that nothing read gives no data: the helper keeps that file (HelperExecutionResult.UnreadFile), and
+        // the status says where it is.
         await RunExternalEditAsync("Helper error",
             async edit =>
             {
@@ -2916,7 +2917,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
                 if (!result.Success)
                 {
-                    // A helper file that could not be read after the helper ended is kept: it can hold the changes.
+                    // A helper file that can hold changes that nothing read is kept (HelperExecutionResult.UnreadFile):
+                    // after a read that failed, an exit with an error code, or a callback that threw.
                     StatusMessage = $"Helper error: {result.ErrorMessage}" + result.UnreadFile switch
                     {
                         null => "",
