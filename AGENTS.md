@@ -147,7 +147,7 @@ which needs a Blender install (4.5 or later). No other command may depend on Ble
 | `$T asm add-parameter <path> <name> <type> [--values l1,..] [--default v]` | add a parameter (`enum` needs `--values`; `bool`, `string`) |
 | `$T asm remove-parameter <path> <name>` | remove a parameter; refuses one that a selector uses or that a controller expression names as `{name}` |
 | `$T asm cache [--clear]` | print the folder and the size of the tuning cache, or remove its files |
-| `$T simdata check <path>... [--json] [--all]` | list the SimData values that differ from the tuning of the same instance (it only reads, exit 1 on a difference) |
+| `$T simdata check <path>... [--json] [--all]` | list the SimData values that differ from the tuning of the same instance (it only reads, exit 1 on a difference or a path or resource that cannot be read) |
 | `$T blender check [--blender <path>]` | find Blender and print its version and path |
 | `$T blender export [<package>] <clip> <out.blend> [--rig r] [--rigs p,..]` | write a .blend with the rig and the animation of a clip |
 | `$T blender export-rig <rig> <out.blend> [--rigs p,..]` | write a .blend with a rig and no animation |

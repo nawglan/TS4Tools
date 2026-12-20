@@ -139,6 +139,12 @@ public sealed class SimDataCellCounts
     /// <summary>The cells that were not judged for <paramref name="reason"/>.</summary>
     public int NotJudgedFor(SimDataNotJudgedReason reason) => _notJudged[(int)reason];
 
+    internal void Clear()
+    {
+        Agree = Differ = OrderOnly = NotJudged = 0;
+        Array.Clear(_notJudged);
+    }
+
     internal void Add(SimDataCellStatus status, SimDataNotJudgedReason reason)
     {
         switch (status)
@@ -205,21 +211,34 @@ public sealed class SimDataPairResult
     /// </summary>
     public IReadOnlyList<string> Warnings => _warnings;
 
-    /// <summary>The counts of the cells.</summary>
+    /// <summary>The counts of the cells. All counts are zero for <see cref="SimDataPairOutcome.Error"/>.</summary>
     public SimDataCellCounts Counts { get; } = new();
 
     /// <summary>
     /// The differences, and with <see cref="SimDataCheckOptions.KeepAll"/> also the cells that were not judged and the
-    /// lists in another order, in the order of the SimData.
+    /// lists in another order, in the order of the SimData. Empty for <see cref="SimDataPairOutcome.Error"/>: a
+    /// comparison that stops at an error keeps nothing of what it found before, so that a reader never sees a part.
     /// </summary>
     public IReadOnlyList<SimDataCellFinding> Findings => _findings;
 
     private readonly List<string> _warnings = [];
     private readonly List<SimDataCellFinding> _findings = [];
 
+    /// <summary>The steps that the comparison took (see <see cref="SimDataTuningCheck.MaxSteps"/>), for tests.</summary>
+    internal long Steps { get; set; }
+
     internal void Warn(string text) => _warnings.Add(text);
 
     internal void AddFinding(SimDataCellFinding finding) => _findings.Add(finding);
+
+    /// <summary>Makes this an <see cref="SimDataPairOutcome.Error"/> result, with no findings and zero counts.</summary>
+    internal void Fail(string error)
+    {
+        Outcome = SimDataPairOutcome.Error;
+        Error = error;
+        _findings.Clear();
+        Counts.Clear();
+    }
 }
 
 /// <summary>
@@ -261,6 +280,9 @@ public static class SimDataTuningCheck
 
     private const int MaxOptionalDepth = 16;
 
+    // The most results of item comparisons that the matching of one list keeps: about 40 MB.
+    private const int MaxCachedComparisons = 1_000_000;
+
     /// <summary>
     /// Compares one SimData resource with tuning: each instance of the SimData with the tuning instance of the same
     /// name, or, for a SimData with one instance, with the only instance tuning of <paramref name="tuning"/>.
@@ -272,9 +294,12 @@ public static class SimDataTuningCheck
     /// <param name="simDataSource">The name of the SimData in messages.</param>
     /// <param name="simDataKey">The key of the SimData, when it is known: its group is checked against the instance type.</param>
     /// <param name="options">The options, or null for the defaults.</param>
+    /// <param name="cancellationToken">Cancels the comparison. It is checked every few thousand steps.</param>
     /// <returns>The result. A SimData that cannot be read gives <see cref="SimDataPairOutcome.Error"/>, not an exception.</returns>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
     public static SimDataPairResult Compare(IReadOnlyList<TuningInstance> tuning, ReadOnlyMemory<byte> simData,
-        string simDataSource, ResourceKey? simDataKey = null, SimDataCheckOptions? options = null)
+        string simDataSource, ResourceKey? simDataKey = null, SimDataCheckOptions? options = null,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(tuning);
         ArgumentNullException.ThrowIfNull(simDataSource);
@@ -282,7 +307,7 @@ public static class SimDataTuningCheck
             return new SimDataPairResult(simDataSource, simDataKey) { Outcome = SimDataPairOutcome.Empty };
         if (!TryReadTree(simData, out var tree, out var error))
             return new SimDataPairResult(simDataSource, simDataKey) { Outcome = SimDataPairOutcome.Error, Error = error };
-        return Compare(tuning, tree, simDataSource, simDataKey, options);
+        return Compare(tuning, tree, simDataSource, simDataKey, options, cancellationToken: cancellationToken);
     }
 
     /// <summary>Reads the tree of a SimData, or gives the reason why it cannot be read.</summary>
@@ -303,9 +328,13 @@ public static class SimDataTuningCheck
         }
     }
 
-    /// <summary>The comparison of <see cref="Compare(IReadOnlyList{TuningInstance}, ReadOnlyMemory{byte}, string, ResourceKey?, SimDataCheckOptions?)"/> for a SimData already read.</summary>
+    /// <summary>
+    /// The comparison of <see cref="Compare(IReadOnlyList{TuningInstance}, ReadOnlyMemory{byte}, string, ResourceKey?, SimDataCheckOptions?, CancellationToken)"/>
+    /// for a SimData already read. <paramref name="maxSteps"/> replaces <see cref="MaxSteps"/> in tests.
+    /// </summary>
     internal static SimDataPairResult Compare(IReadOnlyList<TuningInstance> tuning, SimDataValueTree tree,
-        string simDataSource, ResourceKey? simDataKey, SimDataCheckOptions? options)
+        string simDataSource, ResourceKey? simDataKey, SimDataCheckOptions? options,
+        long maxSteps = MaxSteps, CancellationToken cancellationToken = default)
     {
         var result = new SimDataPairResult(simDataSource, simDataKey);
         var byName = new Dictionary<string, TuningInstance>(StringComparer.Ordinal);
@@ -338,7 +367,7 @@ public static class SimDataTuningCheck
             return result;
         }
 
-        var comparer = new Comparer(result, options?.KeepAll ?? false);
+        var comparer = new Comparer(result, options?.KeepAll ?? false, maxSteps, cancellationToken);
         try
         {
             foreach (var (instance, paired) in pairs)
@@ -365,15 +394,18 @@ public static class SimDataTuningCheck
         }
         catch (MissingReferenceException ex)
         {
-            result.Outcome = SimDataPairOutcome.Error;
-            result.Error = $"the tuning refers to the shared node {TuningXml.Cut(ex.Id)}, which the combined tuning does not hold";
+            result.Fail($"the tuning refers to the shared node {TuningXml.Cut(ex.Id)}, which the combined tuning does not hold");
             return result;
         }
         catch (StepLimitException)
         {
-            result.Outcome = SimDataPairOutcome.Error;
-            result.Error = $"the comparison takes more than {MaxSteps} steps; the SimData or the tuning is too complex to compare";
+            result.Fail(string.Create(CultureInfo.InvariantCulture,
+                $"the comparison takes more than {maxSteps} steps: the SimData or the tuning is too complex to compare"));
             return result;
+        }
+        finally
+        {
+            result.Steps = comparer.Steps;
         }
 
         result.Outcome = SimDataPairOutcome.Compared;
@@ -396,22 +428,29 @@ public static class SimDataTuningCheck
         }
     }
 
+    // Planned difference from FnvHash.Fnv32Lower and Fnv64Lower (legacy FNVHash.cs, ToLowerInvariant then one byte
+    // for each char): these hash the UTF-8 bytes of the lower-case text. The two agree for ASCII text, which is all
+    // the game data of December 2026 holds in option, tuning and instance type names (issue 295, step 1). For a
+    // non-ASCII name in a mod, UTF-8 is the form that the tuning file stores and that Python hashes, so a char
+    // truncated to one byte would give a hash that no game code makes. They are internal so that they do not compete
+    // with FnvHash in the public API.
+
     /// <summary>The FNV-32 hash of the UTF-8 bytes of the lower-case text, as the game hashes a variant option.</summary>
-    public static uint Fnv32Lower(string text)
+    internal static uint Fnv32Lower(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
         return FnvHash.Fnv32(Encoding.UTF8.GetBytes(text.ToLowerInvariant()));
     }
 
     /// <summary>The FNV-64 hash of the UTF-8 bytes of the lower-case text, as the game hashes a tuning name.</summary>
-    public static ulong Fnv64Lower(string text)
+    internal static ulong Fnv64Lower(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
         return FnvHash.Fnv64(Encoding.UTF8.GetBytes(text.ToLowerInvariant()));
     }
 
     /// <summary>The FNV-24 hash (FNV-32 folded) of the UTF-8 bytes of the lower-case text: the group of a SimData.</summary>
-    public static uint Fnv24Lower(string text)
+    internal static uint Fnv24Lower(string text)
     {
         uint h = Fnv32Lower(text);
         return (h >> 24) ^ (h & 0xFFFFFF);
@@ -439,9 +478,16 @@ public static class SimDataTuningCheck
     ];
 
     /// <summary>Walks one SimData instance and its tuning in step.</summary>
-    private sealed class Comparer(SimDataPairResult result, bool keepAll)
+    private sealed class Comparer(SimDataPairResult result, bool keepAll, long maxSteps, CancellationToken cancellationToken)
     {
+        private const int CancelCheckInterval = 4096;
+
         private long _steps;
+
+        // In a strict test of equality, a cell that is not judged for another reason than a default counts as a
+        // difference too: it is a value that can tell two items apart, so a match must not rest on it.
+        private bool _strict;
+        private SimDataNotJudgedReason _quietReason;
 
         // In a test of equality (the matching of list items) nothing is counted or kept: the walk only looks for a
         // difference.
@@ -450,6 +496,8 @@ public static class SimDataTuningCheck
 
         private string _instance = string.Empty;
         private string? _tuning;
+
+        public long Steps => _steps;
 
         public void Instance(SimDataInstanceValue instance, TuningInstance tuning)
         {
@@ -464,7 +512,17 @@ public static class SimDataTuningCheck
             if (_quiet > 0)
             {
                 if (status == SimDataCellStatus.Differ)
+                {
                     _quietDiffer = true;
+                }
+                else if (_strict && status == SimDataCellStatus.NotJudged
+                    && reason is not (SimDataNotJudgedReason.Default or SimDataNotJudgedReason.EmptyElement))
+                {
+                    _quietDiffer = true;
+                    if (_quietReason == SimDataNotJudgedReason.None)
+                        _quietReason = reason;
+                }
+
                 return;
             }
 
@@ -486,10 +544,16 @@ public static class SimDataTuningCheck
         private void NotJudged(string path, SimDataNotJudgedReason reason, string type, string? tuningValue, string? simDataValue) =>
             Cell(path, SimDataCellStatus.NotJudged, reason, type, tuningValue, simDataValue);
 
+        /// <summary>
+        /// Counts one unit of work. Every loop of the walk and of the list matching calls it, so one counter bounds the
+        /// whole comparison of a SimData resource.
+        /// </summary>
         private void Step()
         {
-            if (++_steps > MaxSteps)
+            if (++_steps > maxSteps)
                 throw new StepLimitException();
+            if (_steps % CancelCheckInterval == 1)
+                cancellationToken.ThrowIfCancellationRequested();
         }
 
         private bool Stop => _quiet > 0 && _quietDiffer;
@@ -645,8 +709,12 @@ public static class SimDataTuningCheck
             {
                 if (Stop)
                     return;
-                Array.Clear(seen);
-                if (!Augment(a, n, seen, owner, equal, left, right))
+
+                // An item of the SimData that a failed search reached cannot lead to a free item while no match
+                // moves, so the marks stay until a search succeeds. Each failed search then adds only new items.
+                if (Augment(a, n, seen, owner, equal, left, right))
+                    Array.Clear(seen);
+                else
                     missing++;
             }
 
@@ -658,6 +726,32 @@ public static class SimDataTuningCheck
             {
                 if (owner[j] >= 0)
                     match[owner[j]] = j;
+            }
+
+            // An item that moved must agree also when the cells that the check does not judge count: an enum key, for
+            // example, can tell two items apart, and a match that only it allows is a guess. (Issue 295, review: tuning
+            // sheep 3 / goat 5 against SimData sheep 5 / goat 3 matched by the counts.) Defaults and empty elements
+            // do not count: they are one value for every item of the tuning, so they cannot tell items apart.
+            // A list whose order rests on such a guess is not judged when the matching found every item, and it is a
+            // difference when it did not: then no order of the items agrees, whatever the cells that it cannot judge
+            // hold. The check does not try a consistent map of enum names to numbers: in the example above the swapped
+            // map is consistent too, so the map cannot decide it.
+            var guess = SimDataNotJudgedReason.None;
+            for (int i = 0; i < n && guess == SimDataNotJudgedReason.None && !Stop; i++)
+            {
+                if (match[i] >= 0 && match[i] != i)
+                    guess = StrictlyEqual(left[i], right[match[i]]);
+            }
+
+            if (Stop)
+                return;
+            if (guess != SimDataNotJudgedReason.None)
+            {
+                if (missing == 0)
+                    NotJudged(path, guess, "Vector order", Items(n), Items(n));
+                else
+                    Differ(path, "Vector items", Items(n), "(no order of the items agrees)");
+                return;
             }
 
             if (missing == 0)
@@ -707,13 +801,18 @@ public static class SimDataTuningCheck
                 bool down = false;
                 for (; b < n; b++)
                 {
+                    Step();
                     if (Stop)
                         return false;
                     if (seen[b])
                         continue;
                     long cell = ((long)a * n) + b;
                     if (!equal.TryGetValue(cell, out bool same))
-                        equal[cell] = same = Equal(left[a], right[b]);
+                    {
+                        same = Equal(left[a], right[b]);
+                        if (equal.Count < MaxCachedComparisons)
+                            equal[cell] = same;
+                    }
                     if (!same)
                         continue;
                     seen[b] = true;
@@ -758,6 +857,27 @@ public static class SimDataTuningCheck
             {
                 _quiet--;
                 _quietDiffer = outer;
+            }
+        }
+
+        /// <summary>
+        /// <see cref="SimDataNotJudgedReason.None"/> when the two values agree also in the cells that the check does not
+        /// judge (except defaults and empty elements), else the reason of the first such cell. A difference gives
+        /// <see cref="SimDataNotJudgedReason.Shape"/>, but the matching never passes a pair that differs.
+        /// </summary>
+        private SimDataNotJudgedReason StrictlyEqual(TuningNode tuning, SimDataValue value)
+        {
+            _strict = true;
+            _quietReason = SimDataNotJudgedReason.None;
+            try
+            {
+                if (Equal(tuning, value))
+                    return SimDataNotJudgedReason.None;
+                return _quietReason == SimDataNotJudgedReason.None ? SimDataNotJudgedReason.Shape : _quietReason;
+            }
+            finally
+            {
+                _strict = false;
             }
         }
 
@@ -809,7 +929,7 @@ public static class SimDataTuningCheck
             {
                 case SimDataType.LocalizationKey:
                     if (TryInteger(text, out var key) && TryInteger(simData, out var stored))
-                        Judge(path, type, (key & 0xFFFFFFFF) == (stored & 0xFFFFFFFF), raw, simData);
+                        Judge(path, type, key == stored || SameBits(key, stored, 32), raw, simData);
                     else
                         NotJudged(path, SimDataNotJudgedReason.ValueFormat, TypeName(type), raw, simData);
                     break;
@@ -890,8 +1010,10 @@ public static class SimDataTuningCheck
                 return;
             }
 
+            // Equality of the 32-bit floats, with no tolerance: the game data agrees so (issue 295, step 1). Equals
+            // also makes NaN equal to NaN.
             float x = (float)a, y = (float)b;
-            bool same = x.Equals(y) || Math.Abs(x - y) <= 1e-6 * Math.Max(1, Math.Abs(x));
+            bool same = x.Equals(y);
             if (same)
                 Agree(path, type);
             else
@@ -907,7 +1029,6 @@ public static class SimDataTuningCheck
             }
 
             int bits = SimDataTypes.Size(type) * 8;
-            Int128 mask = (Int128.One << bits) - 1;
             if (text is "True" or "False")
             {
                 Judge(path, type, (text == "True" ? 1 : 0) == stored, raw, simData);
@@ -916,7 +1037,7 @@ public static class SimDataTuningCheck
 
             if (TryInteger(text, out var value))
             {
-                Judge(path, type, value == stored || (value & mask) == (stored & mask), raw, simData);
+                Judge(path, type, value == stored || SameBits(value, stored, bits), raw, simData);
                 return;
             }
 
@@ -936,6 +1057,20 @@ public static class SimDataTuningCheck
 
             // A word in another integer column is the name of an enum value.
             NotJudged(path, SimDataNotJudgedReason.Enum, TypeName(type), raw, simData);
+        }
+
+        /// <summary>
+        /// True when the two values have the same low <paramref name="bits"/> bits and both are in the range of a
+        /// column of that width, signed or unsigned: [-2^(bits-1), 2^bits). So -1 agrees with 4294967295 in a 32-bit
+        /// column, but 4294967298 does not agree with 2.
+        /// </summary>
+        private static bool SameBits(Int128 a, Int128 b, int bits)
+        {
+            Int128 low = -(Int128.One << (bits - 1)), high = Int128.One << bits;
+            if (a < low || a >= high || b < low || b >= high)
+                return false;
+            Int128 mask = high - 1;
+            return (a & mask) == (b & mask);
         }
 
         private void ResourceKeyValue(string text, string raw, string simData, string path)

@@ -88,7 +88,7 @@ public sealed class SimDataCheckInput
                     continue;
                 combined = TuningXml.ReadCombined(new CombinedTuningResource(entry.Key, data), wanted);
             }
-            catch (Exception ex) when (ex is ResourceFormatException or InvalidDataException or IOException)
+            catch (Exception ex) when (IsReadFailure(ex))
             {
                 error = "the combined tuning cannot be read: " + ex.Message;
             }
@@ -122,7 +122,7 @@ public sealed class SimDataCheckInput
             {
                 data = await entry.Read(cancellationToken).ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is InvalidDataException or IOException)
+            catch (Exception ex) when (IsReadFailure(ex))
             {
                 data = default;
                 readError = "the SimData cannot be read: " + ex.Message;
@@ -235,7 +235,7 @@ public sealed class SimDataCheckInput
                 }
             }
 
-            var result = SimDataTuningCheck.Compare(tuning, tree, entry.Source, entry.Key, options);
+            var result = SimDataTuningCheck.Compare(tuning, tree, entry.Source, entry.Key, options, cancellationToken: cancellationToken);
             if (result.Outcome == SimDataPairOutcome.Compared)
                 result.TuningSource = tuningSource;
             if (pairingWarning is not null)
@@ -256,6 +256,14 @@ public sealed class SimDataCheckInput
         return null;
     }
 
+    /// <summary>
+    /// True for an exception that a reader of resource data can throw for one resource: damaged or unreadable data, a
+    /// file that is gone or locked, or no permission. The check reports it for that resource and goes on.
+    /// </summary>
+    internal static bool IsReadFailure(Exception ex) =>
+        ex is InvalidDataException or IOException or UnauthorizedAccessException or ResourceFormatException
+            or PackageFormatException;
+
     private static SimDataPairResult ErrorResult(Entry entry, string error) =>
         new(entry.Source, entry.Key) { Outcome = SimDataPairOutcome.Error, Error = error };
 
@@ -273,7 +281,7 @@ public sealed class SimDataCheckInput
         {
             data = await file.Read(cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is InvalidDataException or IOException)
+        catch (Exception ex) when (IsReadFailure(ex))
         {
             return (null, ex.Message);
         }

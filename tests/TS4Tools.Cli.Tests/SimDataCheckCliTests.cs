@@ -242,27 +242,124 @@ public class SimDataCheckCliTests
     }
 
     [Fact]
-    public async Task MissingPath_Exits1()
+    public async Task PathsThatCannotBeRead_GiveAnErrorEachAndTheOtherInputsAreChecked()
     {
         using var scratch = new Scratch();
+        string missing = scratch.PathOf("none.package");
+        string noKey = scratch.PathOf("notes.txt");
+        string truncated = scratch.PathOf("truncated.package");
+        await File.WriteAllTextAsync(noKey, "x", TestContext.Current.CancellationToken);
+        await File.WriteAllBytesAsync(truncated, "DBPF\u0002\u0000"u8.ToArray(), TestContext.Current.CancellationToken);
+        var package = await PackageAsync(scratch);
 
-        var run = await CliRunner.RunAsync("simdata", "check", scratch.PathOf("none.package"));
+        var run = await CliRunner.RunAsync("simdata", "check", missing, noKey, truncated, package);
 
         run.ExitCode.Should().Be(1);
-        run.Err.Should().Contain("path not found");
+        run.Err.Should().Contain($"error: {missing}: path not found");
+        run.Err.Should().Contain($"error: {noKey}: the file name holds no resource key");
+        run.Err.Should().Contain($"error: {truncated}: cannot be read: ");
+        run.Out.Should().Contain("buff_b mood_weight tuning=3 simdata=20");
+        run.Err.Should().Contain("errors: 3");
     }
 
     [Fact]
-    public async Task LooseFileWhoseNameIsNoKey_Exits1()
+    public async Task Json_PathThatCannotBeRead_IsAnErrorFinding()
     {
         using var scratch = new Scratch();
-        string file = scratch.PathOf("notes.txt");
-        await File.WriteAllTextAsync(file, "x", TestContext.Current.CancellationToken);
+        string missing = scratch.PathOf("none.package");
+        var package = await PackageAsync(scratch, planted: false);
 
-        var run = await CliRunner.RunAsync("simdata", "check", file);
+        var run = await CliRunner.RunAsync("simdata", "check", missing, package, "--json");
 
         run.ExitCode.Should().Be(1);
-        run.Err.Should().Contain("the file name holds no resource key");
+        using var doc = JsonDocument.Parse(run.Out);
+        var finding = doc.RootElement.GetProperty("findings").EnumerateArray().Single();
+        finding.GetProperty("status").GetString().Should().Be("error");
+        finding.GetProperty("source").GetString().Should().Be(missing);
+        finding.GetProperty("text").GetString().Should().Be("path not found");
+        doc.RootElement.GetProperty("summary").GetProperty("errors").GetInt32().Should().Be(1);
+        doc.RootElement.GetProperty("summary").GetProperty("complete").GetBoolean().Should().BeTrue();
+    }
+
+    /// <summary>A standard output that cancels the run when the first text arrives.</summary>
+    private sealed class CancellingWriter(CancellationTokenSource cancel) : StringWriter
+    {
+        public override void Write(string? value)
+        {
+            base.Write(value);
+            if (!string.IsNullOrEmpty(value))
+                cancel.Cancel();
+        }
+    }
+
+    [Fact]
+    public async Task Json_CancelledRun_StillEndsAsValidJson()
+    {
+        using var scratch = new Scratch();
+        var package = await PackageAsync(scratch, planted: false);
+        using var cancel = new CancellationTokenSource();
+        using var stdout = new CancellingWriter(cancel);
+        using var stderr = new StringWriter();
+
+        int code = await CliApp.RunAsync(["simdata", "check", package, "--json", "--all"], stdout, stderr, TS4Tools.Privacy.PathRedactor.None,
+            AsmTuningCache.None, null, null, cancel.Token);
+
+        code.Should().Be(1);
+        stderr.ToString().Should().Contain("cancelled");
+        using var doc = JsonDocument.Parse(stdout.ToString());
+        doc.RootElement.GetProperty("findings").GetArrayLength().Should().BeGreaterThan(0);
+        var summary = doc.RootElement.GetProperty("summary");
+        summary.GetProperty("complete").GetBoolean().Should().BeFalse();
+        summary.GetProperty("simData").GetInt32().Should().Be(1, "the run stopped after the first SimData");
+    }
+
+    [Fact]
+    public async Task SamePackageTwice_IsCheckedOneTimeWithAWarning()
+    {
+        using var scratch = new Scratch();
+        var package = await PackageAsync(scratch);
+        string other = Path.Combine(Path.GetDirectoryName(package)!, ".", Path.GetFileName(package));
+
+        var run = await CliRunner.RunAsync("simdata", "check", package, other);
+
+        run.ExitCode.Should().Be(1);
+        run.Out.Split('\n', StringSplitOptions.RemoveEmptyEntries).Should().ContainSingle();
+        run.Err.Should().Contain($"warning: simdata: path {other} is the same file as path {package} and is checked one time");
+        run.Err.Should().Contain("Checked 2 SimData resource(s) against their tuning in 1 input(s)");
+    }
+
+    [Fact]
+    public async Task SourceWithASpace_IsQuoted()
+    {
+        using var scratch = new Scratch();
+        Directory.CreateDirectory(scratch.PathOf("my mods"));
+        var package = await TestPackages.CreateAsync(scratch.PathOf("my mods", "mod.package"),
+        [
+            new(new ResourceKey(TuningType, 0, 2), Tuning("buff_b", 2, Members)),
+            new(new ResourceKey(SimDataTuningCheck.SimDataTypeId, BuffGroup, 2), SimData("buff_b", 20)),
+        ]);
+
+        var run = await CliRunner.RunAsync("simdata", "check", package);
+
+        run.Out.Should().Be($"differ \"{package}:545AC67A:0017E8F6:0000000000000002\" buff_b mood_weight tuning=3 simdata=20{Environment.NewLine}");
+    }
+
+    [Fact]
+    public async Task TextFromAFile_CannotStartANewLine()
+    {
+        using var scratch = new Scratch();
+        // The instance type of the tuning holds a line break (&#10;), and the warning about the group names it.
+        var tuning = Encoding.UTF8.GetBytes("""<I c="Buff" i="buff&#10;error: fake" m="buffs.buff" n="buff_a" s="1"><T n="mood_weight">3</T></I>""");
+        var package = await TestPackages.CreateAsync(scratch.PathOf("p.package"),
+        [
+            new(new ResourceKey(TuningType, 0, 1), tuning),
+            new(new ResourceKey(SimDataTuningCheck.SimDataTypeId, BuffGroup, 1), SimData("buff_a", 3)),
+        ]);
+
+        var run = await CliRunner.RunAsync("simdata", "check", package);
+
+        run.Err.Should().Contain("'buff\\nerror: fake'");
+        run.Err.Split('\n').Should().NotContain(line => line.StartsWith("error: fake", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -274,7 +371,8 @@ public class SimDataCheckCliTests
         general.Out.Should().Contain("  simdata ");
         help.ExitCode.Should().Be(0);
         help.Out.Should().StartWith("Usage: ts4tools simdata check <path>... [--json] [--all]");
-        help.Out.Should().Contain("enum").And.Contain("nothing of it was checked").And.Contain("Exit codes: 0 no difference");
+        help.Out.Should().Contain("enum").And.Contain("nothing of it was checked").And.Contain("Exit codes: 0 no difference")
+            .And.Contain("Each part is in double quotes");
     }
 
     [Theory]

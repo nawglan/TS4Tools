@@ -1193,14 +1193,17 @@ What it reads:
 What it compares:
 
 - Only the tunables that the tuning states. It finds each column by its name in the schema of the SimData.
-- Numbers, booleans, strings, localization keys (32 bits) and floats (as 32-bit floats).
+- Numbers, booleans, strings, localization keys (32 bits) and floats. Floats must be equal as 32-bit floats, with no
+  tolerance. A negative number agrees with the same bits in an unsigned column (-1 and 4294967295 in a 32-bit
+  column), but a number outside the range of the column never agrees.
 - References. A name in a `TableSetReference` or a `UInt64` column is the FNV-64 hash of the lower-case name.
 - Resource keys with the same instance, in the type and group forms that the game data has (for example a tuning
   `2f7d0004:00000000:<i>` and a SimData `00B2D882-00000000-<i>`).
 - Variants by the FNV-32 hash of the lower-case option, with their value. An optional value in both forms: as a
   variant, and flattened into the column.
 - Tuples by column name, and lists as multisets. The same items in another order are not a difference. `--all`
-  lists such a list as an `order only` note, because the game itself ships lists in another order.
+  lists such a list as an `order only` note, because the game itself ships lists in another order. When only cells
+  that the check does not judge (an enum key, for example) allow the new order, the list is not judged.
 - The name of the instance against the name of the tuning (path `(name)`).
 
 What it does not judge. It counts each such cell in the summary, and `--all` lists it as a `note:` line with the
@@ -1211,8 +1214,9 @@ reason:
   game scripts.
 - A tuning with another shape than the column, a resource key in a form that the game data does not have, a value
   that it cannot read, and a list with too many items in another place to match.
-- A value that it cannot read is never a difference. A tuning or a SimData that cannot be read gives one `error:`
-  line for that resource, and the check goes on with the others.
+- A value that it cannot read is never a difference. A path, a tuning or a SimData that cannot be read gives one
+  `error:` line, and the check goes on with the others. A path that names the same folder or file as an earlier path
+  is checked one time, and a `warning:` line says so.
 
 Output. Each difference is one line on stdout:
 
@@ -1220,13 +1224,15 @@ Output. Each difference is one line on stdout:
 differ <source> <tuning name> <column path> tuning=<value> simdata=<value>
 ```
 
-The source is the file, or `<package>:<T>:<G>:<I>`. A value with a space, a `"` or a `=` is in double quotes. A path
+The source is the file, or `<package>:<T>:<G>:<I>`. The source, the name, the path and each value are in double
+quotes when they hold a space, a `"` or a `=`. Control characters in text from a file are escaped. A path
 has column names joined by `.`, `[n]` for item n of a list in the tuning, and `/option` for the value of a variant.
 The summary on stderr counts the compared cells, the differences, the lists in another order and the cells that were
 not judged, by reason. `--json` writes `{"findings": [...], "summary": {...}}` on stdout. A finding has `status`
 (`differ`, `error`, `warning`, and with `--all` also `order-only`, `not-judged`, `no-tuning`), `source`, `key`,
-`tuningSource`, `instance`, `tuning`, `path`, `type`, `reason`, `tuningValue` and `simDataValue`. Exit code 1 means a
-difference or a resource that cannot be read.
+`tuningSource`, `instance`, `tuning`, `path`, `type`, `reason`, `tuningValue`, `simDataValue`, and `text` for an
+error or a warning. The summary has `complete`: false when the run stopped (cancelled or failed), and the document
+is still valid JSON. Exit code 1 means a difference, or a path or resource that cannot be read.
 
 Limits:
 

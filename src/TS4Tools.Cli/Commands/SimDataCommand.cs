@@ -28,10 +28,12 @@ internal static class SimDataCommand
 
         Output: one line on standard output for each difference:
           differ <source> <tuning name> <column path> tuning=<value> simdata=<value>
+        Each part is in double quotes when it holds a space, a '"' or a '='.
         A path has column names joined by '.', [n] for item n of a list in the tuning, /option for
         the value of a variant, and (name) for the name of the instance.
-        Standard error gets an error line for each resource that cannot be read (the check goes on
-        with the others), a warning line for a pairing that looks wrong, and a summary.
+        Standard error gets an error line for each path or resource that cannot be read (the check
+        goes on with the others), a warning line for a pairing that looks wrong or a path given two
+        times, and a summary.
 
         What the check does not judge (it counts each cell, and --all lists it as a note: line):
           default        the tuning does not state the tunable (also a column with no tunable)
@@ -55,7 +57,8 @@ internal static class SimDataCommand
           --all    Also list the cells that were not judged, the lists in another order, and the
                    SimData without tuning, as note: lines (with --json, as findings).
 
-        Exit codes: 0 no difference, 1 a difference or a resource that cannot be read, 2 usage error.
+        Exit codes: 0 no difference, 1 a difference or a path or resource that cannot be read,
+        2 usage error.
         """,
         2, int.MaxValue, ["--json", "--all"], []);
 
@@ -79,41 +82,90 @@ internal static class SimDataCommand
 
     // ---- inputs ----
 
-    /// <summary>The inputs of the paths. The packages that it opens go to <paramref name="packages"/>, which the caller closes.</summary>
-    private static async Task<List<SimDataCheckInput>> BuildInputsAsync(IReadOnlyList<string> paths, List<DbpfPackage> packages,
+    /// <summary>One input of the check, or a path that cannot be read as one (<see cref="Error"/>).</summary>
+    private sealed record InputSpec(string Path, SimDataCheckInput? Input, string? Error);
+
+    /// <summary>
+    /// The inputs of the paths, in their order, with the loose files as one input at the end. A path that cannot be
+    /// read gives an <see cref="InputSpec"/> with an error, and the other paths are still checked. A path that names
+    /// the same folder or file as an earlier one is checked one time, with a warning, as <c>scan</c> does. The packages
+    /// that it opens go to <paramref name="packages"/>, which the caller closes.
+    /// </summary>
+    private static async Task<List<InputSpec>> BuildInputsAsync(IReadOnlyList<string> paths, List<DbpfPackage> packages,
         CliContext context)
     {
-        var inputs = new List<SimDataCheckInput>();
+        var inputs = new List<InputSpec>();
         SimDataCheckInput? files = null;
+        var canonicalizer = new PathCanonicalizer();
+        var seen = new Dictionary<string, string>(StringComparer.Ordinal); // identity -> the first path
         foreach (var path in paths)
         {
-            if (Directory.Exists(path))
+            context.CancellationToken.ThrowIfCancellationRequested();
+            bool isFolder = Directory.Exists(path);
+            if (!isFolder && !File.Exists(path))
             {
-                inputs.Add(FolderInput(path));
+                inputs.Add(new InputSpec(path, null, "path not found"));
+                continue;
             }
-            else if (!File.Exists(path))
+
+            string identity = Identity(canonicalizer, path);
+            if (seen.TryGetValue(identity, out var first))
             {
-                throw new CliException($"path not found: {path}");
+                context.Warn($"simdata: path {Printable(path)} is the same {(isFolder ? "folder" : "file")} as path {Printable(first)} and is checked one time");
+                continue;
             }
-            else if (IsPackage(path))
+
+            seen.Add(identity, path);
+            try
             {
-                var package = await PackageFiles.OpenReadAsync(path, context.CancellationToken).ConfigureAwait(false);
-                packages.Add(package);
-                inputs.Add(PackageInput(path, package, context));
+                if (isFolder)
+                {
+                    inputs.Add(new InputSpec(path, FolderInput(path), null));
+                }
+                else if (IsPackage(path))
+                {
+                    var package = await DbpfPackage.OpenAsync(path, readWrite: false, context.CancellationToken).ConfigureAwait(false);
+                    packages.Add(package);
+                    inputs.Add(new InputSpec(path, PackageInput(path, package, context), null));
+                }
+                else if (KeyOf(Path.GetFileName(path)) is { } key)
+                {
+                    files ??= new SimDataCheckInput();
+                    AddFile(files, key, path);
+                }
+                else
+                {
+                    inputs.Add(new InputSpec(path, null,
+                        "the file name holds no resource key (TTTTTTTT_GGGGGGGG_IIIIIIIIIIIIIIII or the S4S form), and the file is no package"));
+                }
             }
-            else
+            catch (Exception ex) when (SimDataCheckInput.IsReadFailure(ex))
             {
-                if (KeyOf(Path.GetFileName(path)) is not { } key)
-                    throw new CliException($"{path}: the file name holds no resource key (TTTTTTTT_GGGGGGGG_IIIIIIIIIIIIIIII or the S4S form)");
-                files ??= new SimDataCheckInput();
-                AddFile(files, key, path);
+                inputs.Add(new InputSpec(path, null, "cannot be read: " + context.Redactor.Redact(ex.Message)));
             }
         }
 
         if (files is not null)
-            inputs.Add(files);
+            inputs.Add(new InputSpec("(files)", files, null));
         return inputs;
     }
+
+    /// <summary>The identity of a path, as <c>scan</c> decides it (<see cref="Scan.ScanPaths.Identity"/>), or its full path when the file system does not tell.</summary>
+    private static string Identity(PathCanonicalizer canonicalizer, string path)
+    {
+        string full = Path.GetFullPath(path);
+        try
+        {
+            return Scan.ScanPaths.Identity(canonicalizer, full);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return full;
+        }
+    }
+
+    /// <summary>Text from a file or a path, with its control characters escaped, so that it cannot start a new line.</summary>
+    private static string Printable(string text) => MessageText.Printable(text, escapeBackslash: false);
 
     private static SimDataCheckInput PackageInput(string path, DbpfPackage package, CliContext context)
     {
@@ -197,18 +249,39 @@ internal static class SimDataCommand
         public int Warnings { get; set; }
     }
 
-    private static async Task<int> CheckAsync(List<SimDataCheckInput> inputs, bool asJson, bool all, CliContext context)
+    private static async Task<int> CheckAsync(List<InputSpec> inputs, bool asJson, bool all, CliContext context)
     {
         var options = new SimDataCheckOptions { KeepAll = all };
         var totals = new Totals();
         JsonOutput? json = asJson ? new JsonOutput(context.Out) : null;
+        bool complete = false;
         try
         {
             json?.Writer.WriteStartObject();
             json?.Writer.WriteStartArray("findings");
-            foreach (var input in inputs)
+            foreach (var spec in inputs)
             {
-                await foreach (var result in input.CheckAsync(options, context.CancellationToken).ConfigureAwait(false))
+                if (spec.Input is null)
+                {
+                    totals.Errors++;
+                    if (json is not null)
+                    {
+                        json.Writer.WriteStartObject();
+                        json.Writer.WriteString("status", "error");
+                        json.Writer.WriteString("source", spec.Path);
+                        json.Writer.WriteString("text", spec.Error);
+                        json.Writer.WriteEndObject();
+                        json.Drain();
+                    }
+                    else
+                    {
+                        context.Err.WriteLine($"error: {Printable(spec.Path)}: {Printable(spec.Error ?? string.Empty)}");
+                    }
+
+                    continue;
+                }
+
+                await foreach (var result in spec.Input.CheckAsync(options, context.CancellationToken).ConfigureAwait(false))
                 {
                     Count(result, totals);
                     if (json is not null)
@@ -223,10 +296,11 @@ internal static class SimDataCommand
                 }
             }
 
+            complete = true;
             if (json is not null)
             {
                 json.Writer.WriteEndArray();
-                WriteJsonSummary(json.Writer, totals, inputs.Count, all);
+                WriteJsonSummary(json.Writer, totals, inputs.Count, all, complete: true);
                 json.Writer.WriteEndObject();
             }
             else
@@ -236,6 +310,22 @@ internal static class SimDataCommand
         }
         finally
         {
+            // On an exception or a cancel, the JSON document still ends as valid JSON: the open finding and the list
+            // are closed, and the summary says that the check did not complete.
+            if (json is not null && !complete)
+            {
+                var w = json.Writer;
+                while (w.CurrentDepth > 2)
+                    w.WriteEndObject();
+                if (w.CurrentDepth == 2)
+                    w.WriteEndArray();
+                if (w.CurrentDepth == 1)
+                {
+                    WriteJsonSummary(w, totals, inputs.Count, all, complete: false);
+                    w.WriteEndObject();
+                }
+            }
+
             json?.Dispose();
         }
 
@@ -266,11 +356,11 @@ internal static class SimDataCommand
 
     private static void WriteText(SimDataPairResult result, bool all, CliContext context)
     {
-        string source = result.SimDataSource;
+        string source = Quote(result.SimDataSource);
         if (result.Outcome == SimDataPairOutcome.Error)
-            context.Err.WriteLine($"error: {source}: {result.Error}");
+            context.Err.WriteLine($"error: {source}: {Printable(result.Error ?? string.Empty)}");
         foreach (var warning in result.Warnings)
-            context.Warn($"{source}: {warning}");
+            context.Warn($"{source}: {Printable(warning)}");
         if (all && result.Outcome == SimDataPairOutcome.NoTuning)
             context.Err.WriteLine($"note: {source}: no tuning in the input");
         foreach (var finding in result.Findings)
@@ -364,10 +454,11 @@ internal static class SimDataCommand
         }
     }
 
-    private static void WriteJsonSummary(Utf8JsonWriter w, Totals totals, int inputs, bool all)
+    private static void WriteJsonSummary(Utf8JsonWriter w, Totals totals, int inputs, bool all, bool complete)
     {
         var cells = totals.Cells;
         w.WriteStartObject("summary");
+        w.WriteBoolean("complete", complete);
         w.WriteNumber("inputs", inputs);
         w.WriteNumber("simData", totals.SimData);
         w.WriteNumber("pairs", totals.Pairs);

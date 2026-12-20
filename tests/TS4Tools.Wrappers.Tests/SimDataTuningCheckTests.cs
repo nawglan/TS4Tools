@@ -141,6 +141,32 @@ public class SimDataTuningCheckTests
     }
 
     [Theory]
+    [InlineData("Single", "1000000", "1000001")]
+    [InlineData("Single", "9e-7", "0")]
+    [InlineData("Int32", "4294967298", "2")]
+    [InlineData("UInt8", "-200", "56")]
+    [InlineData("LocalizationKey", "0x100000001", "0x00000001")]
+    public void Scalar_OutsideTheRangeOrPrecisionOfTheColumn_Differs(string type, string tuning, string simData) =>
+        ShouldDiffer(Check($"<T n=\"c\">{tuning}</T>", OneColumn(type, simData)), "c");
+
+    [Theory]
+    [InlineData("Int8", "255", "-1")]
+    [InlineData("UInt8", "-1", "255")]
+    [InlineData("Int64", "18446744073709551615", "-1")]
+    [InlineData("LocalizationKey", "-1", "0xFFFFFFFF")]
+    public void Scalar_SameBitsInTheRangeOfTheColumn_Agrees(string type, string tuning, string simData) =>
+        ShouldAgree(Check($"<T n=\"c\">{tuning}</T>", OneColumn(type, simData)));
+
+    [Fact]
+    public void Hashes_AreInternalAndHashUtf8()
+    {
+        typeof(SimDataTuningCheck).GetMethods(BindingFlags.Public | BindingFlags.Static)
+            .Select(m => m.Name).Should().NotContain(["Fnv24Lower", "Fnv32Lower", "Fnv64Lower"]);
+        SimDataTuningCheck.Fnv32Lower("Caf\u00C9").Should().Be(FnvHash.Fnv32(Encoding.UTF8.GetBytes("caf\u00E9")));
+        SimDataTuningCheck.Fnv32Lower("Globally").Should().Be(FnvHash.Fnv32Lower("Globally"), "ASCII names give the hash of FnvHash");
+    }
+
+    [Theory]
     [InlineData("Int64")]
     [InlineData("Int32")]
     [InlineData("UInt32")]
@@ -389,18 +415,101 @@ public class SimDataTuningCheckTests
         ShouldNotJudge(result, "list", SimDataNotJudgedReason.ListTooLong);
     }
 
-    [Fact]
-    public void List_OfManyItemsInAnotherOrder_IsMatchedInBoundedTime()
-    {
-        var values = Enumerable.Range(0, SimDataTuningCheck.MaxMatchedItems).ToArray();
-        var reversed = values.Reverse().ToArray();
-        var watch = Stopwatch.StartNew();
+    private static SimDataValueTree Tree(byte[] simData) =>
+        SimDataTuningCheck.TryReadTree(simData, out var tree, out var error) ? tree : throw new InvalidOperationException(error);
 
-        var result = Check(TuningList(values), Numbers(reversed));
+    [Fact(Timeout = 60_000)]
+    public async Task List_LongWithManyItemsInAnotherPlace_EndsWithinTheStepLimit()
+    {
+        // Review of issue 295: 8192 items with 512 in another place took 34 s to 128 s in one pair, because a failed
+        // search cleared its marks and the matching spent no steps.
+        int n = SimDataTuningCheck.MaxMatchedListLength;
+        var values = Enumerable.Range(0, n).ToArray();
+        var moved = (int[])values.Clone();
+        Array.Reverse(moved, n - SimDataTuningCheck.MaxMatchedItems, SimDataTuningCheck.MaxMatchedItems);
+        var tree = Tree(Numbers(moved));
+        var tuning = new[] { Tuning(TuningList(values)) };
+
+        var result = await Task.Run(() => SimDataTuningCheck.Compare(tuning, tree, "test", null, All, cancellationToken: TestContext.Current.CancellationToken),
+            TestContext.Current.CancellationToken);
+
+        result.Outcome.Should().Be(SimDataPairOutcome.Compared, result.Error);
+        result.Counts.OrderOnly.Should().Be(1);
+        result.Steps.Should().BeLessThan(SimDataTuningCheck.MaxSteps);
+    }
+
+    [Fact]
+    public void ListMatching_SpendsAStepForEachItemThatItLooksAt()
+    {
+        // 500 items, none of them agrees: the comparisons of the items take about 250,000 steps, the loops of the
+        // matching as many again. With a limit of 400,000 only a matching that counts its loops stops.
+        var tuning = new[] { Tuning(TuningList(Enumerable.Range(0, 500).ToArray())) };
+        var tree = Tree(Numbers(Enumerable.Range(1000, 500).ToArray()));
+
+        var result = SimDataTuningCheck.Compare(tuning, tree, "test", null, All, maxSteps: 400_000);
+
+        result.Outcome.Should().Be(SimDataPairOutcome.Error);
+        result.Error.Should().Contain("400000 steps");
+        result.Findings.Should().BeEmpty();
+        result.Counts.Compared.Should().Be(0);
+    }
+
+    [Fact]
+    public void Compare_WhenCancelled_Throws()
+    {
+        using var cancel = new CancellationTokenSource();
+        cancel.Cancel();
+
+        var act = () => SimDataTuningCheck.Compare([Tuning(TuningList(1, 2))], Numbers(2, 1), "test", null, All, cancel.Token);
+
+        act.Should().Throw<OperationCanceledException>();
+    }
+
+    private const string AnimalSchema = """
+        <Schema name="Animal" schema_hash="0x00000005">
+          <Columns>
+            <Column name="count" type="Int32" flags="0x00000000"/>
+            <Column name="kind" type="Int64" flags="0x00000000"/>
+          </Columns>
+        </Schema>
+        """;
+
+    private static byte[] Animals(params (int Kind, int Count)[] items) =>
+        SimData(Column("list", "Vector"), "<L name=\"list\">" + string.Concat(items.Select(i =>
+            $"<U type=\"Object\" schema=\"Animal\"><T name=\"count\">{i.Count}</T><T name=\"kind\">{i.Kind}</T></U>")) + "</L>", AnimalSchema);
+
+    private static string TuningAnimals(params (string Kind, int Count)[] items) =>
+        "<L n=\"list\">" + string.Concat(items.Select(i => $"<U><E n=\"kind\">{i.Kind}</E><T n=\"count\">{i.Count}</T></U>")) + "</L>";
+
+    [Fact]
+    public void List_WhoseOrderOnlyAnEnumAllows_IsNotJudgedAndNotOrderOnly()
+    {
+        // Review of issue 295 (a real pair of EP14 with the names removed): sheep 3 / goat 5 in the tuning, sheep 5 /
+        // goat 3 in the SimData. The counts match when the items swap, but only the unknown enum numbers allow it.
+        var result = Check(TuningAnimals(("SHEEP", 3), ("GOAT", 5)), Animals((1, 5), (2, 3)));
+
+        ShouldNotJudge(result, "list", SimDataNotJudgedReason.Enum);
+        result.Counts.OrderOnly.Should().Be(0);
+    }
+
+    [Fact]
+    public void List_ThatNoOrderMatchesAndThatAnEnumMovesPartly_Differs()
+    {
+        var result = Check(TuningAnimals(("SHEEP", 3), ("GOAT", 5), ("COW", 7)), Animals((1, 5), (2, 3), (3, 8)));
+
+        ShouldDiffer(result, "list");
+        Cell(result, "list").Type.Should().Be("Vector items");
+    }
+
+    [Fact]
+    public void List_InAnotherOrderThatJudgedCellsDecide_IsOrderOnly()
+    {
+        // The kind is an enum, but each count tells the items apart and also the kinds agree in place of the count.
+        var result = Check("<L n=\"list\"><U><T n=\"kind\">1</T><T n=\"count\">3</T></U><U><T n=\"kind\">2</T><T n=\"count\">5</T></U></L>",
+            Animals((2, 5), (1, 3)));
 
         result.Counts.OrderOnly.Should().Be(1);
         result.Counts.Differ.Should().Be(0);
-        watch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(30));
     }
 
     // ---- pairing ----
@@ -568,6 +677,25 @@ public class SimDataTuningCheckTests
     }
 
     [Fact]
+    public void Error_KeepsNoFindingsOrCountsFromBeforeIt()
+    {
+        var combined = Combined(
+            "<g s=\"merged\"><U x=\"1\"><r n=\"a\" x=\"99\" /></U></g>" +
+            "<R n=\"buff\"><I c=\"Buff\" i=\"buff\" m=\"m\" n=\"buff_x\" s=\"74074\"><T n=\"c\">2</T><r n=\"other\" x=\"1\" /></I></R>");
+        var simData = SimData(Column("c", "Int32") + Column("other", "Object"),
+            "<T name=\"c\">1</T><U name=\"other\" schema=\"O\"><T name=\"a\">1</T></U>", """
+            <Schema name="O" schema_hash="0x00000004"><Columns><Column name="a" type="Int32" flags="0x00000000"/></Columns></Schema>
+            """);
+
+        var result = SimDataTuningCheck.Compare(combined.Instances[74074], simData, "test", null, All);
+
+        result.Outcome.Should().Be(SimDataPairOutcome.Error);
+        result.Findings.Should().BeEmpty("the difference of c was found before the error");
+        result.Counts.Differ.Should().Be(0);
+        result.Counts.Agree.Should().Be(0);
+    }
+
+    [Fact]
     public void Combined_InstancesOfOneId_AreKeptAndTheGroupChooses()
     {
         var combined = Combined(
@@ -637,6 +765,28 @@ public class SimDataTuningCheckTests
         results[3].Outcome.Should().Be(SimDataPairOutcome.Error);
         results[3].Error.Should().Contain("bad zlib");
         results[4].Outcome.Should().Be(SimDataPairOutcome.Empty);
+    }
+
+    [Fact]
+    public async Task Input_ReaderWithNoPermission_GivesAnErrorForThatResourceAndGoesOn()
+    {
+        var input = new SimDataCheckInput();
+        var tuning = "<I c=\"Buff\" i=\"buff\" m=\"buffs.buff\" n=\"buff_x\" s=\"74074\"><T n=\"c\">3</T></I>"u8.ToArray();
+        input.Add(new ResourceKey(0x6017E896, BuffGroup, 1), "locked tuning", -1, _ => throw new UnauthorizedAccessException("no permission"));
+        input.Add(new ResourceKey(0x545AC67A, BuffGroup, 1), "sd 1", -1, Bytes(OneColumn("Int32", "3")));
+        input.Add(new ResourceKey(0x545AC67A, BuffGroup, 2), "locked sd", -1, _ => throw new UnauthorizedAccessException("no permission"));
+        input.Add(new ResourceKey(0x62E94D38, 0, 3), "locked combined", -1, _ => throw new UnauthorizedAccessException("no permission"));
+        input.Add(new ResourceKey(0x6017E896, BuffGroup, 74074), "tuning", tuning.Length, Bytes(tuning));
+        input.Add(new ResourceKey(0x545AC67A, BuffGroup, 74074), "sd", -1, Bytes(OneColumn("Int32", "3")));
+
+        var results = await RunAsync(input);
+
+        results.Select(r => (r.SimDataSource, r.Outcome)).Should().Equal(
+            ("locked combined", SimDataPairOutcome.Error),
+            ("sd 1", SimDataPairOutcome.Error),
+            ("locked sd", SimDataPairOutcome.Error),
+            ("sd", SimDataPairOutcome.Compared));
+        results.Take(3).Should().AllSatisfy(r => r.Error.Should().Contain("no permission"));
     }
 
     [Fact]
