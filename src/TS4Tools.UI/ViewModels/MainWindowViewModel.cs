@@ -321,7 +321,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         // so nothing sees the window between the close and the open. Stop ends the wait at once, also when the open
         // never returns: the state is released, the window has no package (the old one was closed, as legacy closes
         // it first in the Filename setter, MainForm.cs lines 576-594), the status says that the file did not answer,
-        // and a package that opens after that is closed again (WaitUnlessStoppedAsync). The state is released before
+        // and a package that opens after that is closed again (WaitUnlessStoppedAsync). A Stop during the close ends
+        // the command before the open: the file is not asked, and the status says that nothing was opened. The state is released before
         // the package is attached, with no await between the two, as the attach ran before. Legacy has no
         // counterpart: it opens the file on the UI thread.
         if (TryBeginBusy($"Loading {_fileSystem.GetFileName(path)}") is not { } busy) return false;
@@ -329,6 +330,15 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         try
         {
             await CloseCurrentPackageAsync();
+
+            // A Stop during the close: the file was never asked, so nothing is opened, and the status does not say
+            // that the file did not answer.
+            if (busy.IsStopRequested)
+            {
+                busy.Dispose();
+                StatusMessage = LoadStoppedStatus;
+                return false;
+            }
 
             // Read-write unless opened read-only: DbpfPackage defaults to read-only, which
             // would make every commit, import, delete and save fail.
@@ -3524,8 +3534,15 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         SetPackage(null);
         ClearPackageView();
         await StopResourceNameReadAsync();
+        if (WhileClosingPackageForTesting is { } closing) await closing();
         if (old != null) await old.DisposeAsync();
     }
+
+    /// <summary>
+    /// Test seam: awaited in <see cref="CloseCurrentPackageAsync"/> before the old package is disposed, on the thread of
+    /// the close: a test can press Stop while a close waits. Null in the application.
+    /// </summary>
+    internal Func<Task>? WhileClosingPackageForTesting { get; set; }
 
     /// <summary>
     /// Clears everything the window shows of the open package (list, editor area with its helpers, selection and its

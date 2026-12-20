@@ -877,4 +877,40 @@ public sealed class FileSystemOffUiThreadTests : IDisposable
         await package.SaveAsAsync(path);
         return path;
     }
+
+    [Fact]
+    public async Task OpenBookmark_StopWhileTheOldPackageCloses_OpensNothing_AndAsksNoFile()
+    {
+        // A read-only bookmark: if the load reported an open after the Stop, the status would be "Opened (read-only)".
+        var first = await CreatePackageFileAsync("first.package", 1);
+        var other = await CreatePackageFileAsync("other.package", 3);
+        var vm = await OpenAsync(first);
+        var opens = 0;
+        vm.BeforePackageOpenForTesting = _ => Interlocked.Increment(ref opens);
+        var closing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        vm.WhileClosingPackageForTesting = () =>
+        {
+            closing.TrySetResult();
+            return release.Task;
+        };
+
+        var run = _ui.RunAsync(() => vm.OpenBookmarkCommand.ExecuteAsync("0:" + other));
+        await Within(closing.Task, "the old package closes");
+        await Within(_ui.RunAsync(() =>
+        {
+            vm.CanStopBusy.Should().BeTrue("the busy state of the open covers the close");
+            vm.StopBusyCommand.Execute(null);
+            return Task.CompletedTask;
+        }), "Stop is pressed");
+        release.SetResult();
+        await Within(run, "the command ends");
+        vm.WhileClosingPackageForTesting = null;
+
+        opens.Should().Be(0, "the file is not opened after a Stop during the close");
+        vm.StatusMessage.Should().Be(MainWindowViewModel.LoadStoppedStatus);
+        vm.HasOpenPackage.Should().BeFalse("the old package was closed");
+        await CheckAnotherCommandRunsAsync(vm);
+        await DisposeOnUiAsync(vm);
+    }
 }

@@ -109,6 +109,9 @@ public partial class MainWindowViewModel
     internal static string OpenNoAnswerStatus(string path) =>
         $"Stopped waiting for {ErrorText.Redact(path)}: it did not answer. Nothing was opened.";
 
+    /// <summary>The status after a Stop while the old package closed, before the open of the new one.</summary>
+    internal const string LoadStoppedStatus = "Stopped. Nothing was opened.";
+
     /// <summary>The status after a Stop during the check of dropped or listed files.</summary>
     internal const string ImportCheckStoppedStatus = "Stopped while the files were checked. Nothing was imported.";
 
