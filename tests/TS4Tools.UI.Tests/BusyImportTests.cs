@@ -1454,6 +1454,49 @@ public sealed class BusyImportTests : IDisposable
     }
 
     [Fact]
+    public async Task ImportPackages_ReplaceWithAnAutoSave_TheReplacedRowShowsThatItIsDeletedBeforeTheSave()
+    {
+        // The rows that the import replaced are refreshed at the yields and at the end of the batch. The auto-save
+        // runs inside the batch: the replaced row must show its state before the save, not only after it.
+        var target = await PackageWithAsync("target.package", (0x2001, 0), (0x2002, 0));
+        var s1 = await PackageWithAsync("s1.package", (0x2002, 2));
+        var vm = await OpenAsync(target);
+        vm.BusyYieldInterval = TimeSpan.FromHours(1);
+        var old = vm.Resources.Single(r => r.Key.Instance == 0x2002);
+        var deletedAnnounced = false;
+        bool? announcedBeforeTheSave = null;
+        PropertyChangedEventHandler onRow = (_, e) =>
+        {
+            if (e.PropertyName == nameof(ResourceItemViewModel.IsDeleted)) deletedAnnounced = true;
+        };
+        PropertyChangedEventHandler onVm = (_, e) =>
+        {
+            if (e.PropertyName == nameof(MainWindowViewModel.IsPackageDirty) && !vm.IsPackageDirty)
+            {
+                announcedBeforeTheSave ??= deletedAnnounced;
+            }
+        };
+        _ops.Packages.Enqueue([s1]);
+        _ops.YesNoCancelAnswer = YesNoCancelResult.Yes;
+        _ops.OnImportBatch = b => { b.Settings.Replace = true; return true; };
+        old.PropertyChanged += onRow;
+        vm.PropertyChanged += onVm;
+        try
+        {
+            await vm.ImportFromPackageCommand.ExecuteAsync(null);
+        }
+        finally
+        {
+            old.PropertyChanged -= onRow;
+            vm.PropertyChanged -= onVm;
+        }
+
+        announcedBeforeTheSave.Should().BeTrue("the save ran, and the replaced row showed its state before it");
+        _ops.Messages.Should().BeEmpty();
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
     public async Task BatchImport_PackagesWithAnAutoSaveThenAFileWithReplace_LeavesOneLiveEntryOfTheKey()
     {
         // Batch Import imports the packages of its list first (with their auto-save), then the files, in one busy

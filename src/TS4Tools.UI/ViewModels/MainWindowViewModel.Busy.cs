@@ -1234,7 +1234,10 @@ public partial class MainWindowViewModel
         /// Issue #173: before, each replaced resource of a paste or an import refreshed its rows at once, with a pass
         /// over all rows and an announcement of the selection state (five properties, each a pass over the selection
         /// when it is read). A Replace paste of 20,000 resources took 10 seconds of that. The rows and the selection
-        /// state hold the same values as before at every point where the window can paint or a dialog can open.
+        /// state are brought up to date at each yield (<see cref="YieldIfDueAsync"/>), at the seam of the tests,
+        /// before a save of this operation (an auto-save of an import) and at the end of the batch. Between those
+        /// points the window can also paint during an await inside an item (the read of a source file, an error
+        /// message), and it then shows the rows that the batch replaced so far as they were before.
         /// </remarks>
         internal HashSet<IResourceIndexEntry>? RowsToRefresh { get; private set; }
 
@@ -1323,6 +1326,9 @@ public partial class MainWindowViewModel
             ApplyPendingProgress();
             ApplyPendingRows();
         }
+
+        /// <summary>Shows the pending count, rows and selection state before a save of the package in this operation.</summary>
+        internal void ApplyPendingBeforeSave() => ApplyPending();
 
 
         /// <summary>

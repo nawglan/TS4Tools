@@ -3526,8 +3526,14 @@ public partial class MainWindowViewModel
     /// <param name="owner">As in <see cref="SaveCurrentPackageAsync(BusyOperation?)"/>.</param>
     /// <param name="editsAsked"><see cref="ResolvedEdits.EditsLeft"/> of that prompt, or null.</param>
     /// <returns>The result of the save, with the reason of a save that did not save.</returns>
-    private Task<SaveOutcome> SaveCurrentPackageAsync(BusyOperation? owner, EditToken? editsAsked) =>
-        AutoSaveIsSaveAs ? SavePackageAsAsync(owner, editsAsked) : SavePackageAsync(owner);
+    private Task<SaveOutcome> SaveCurrentPackageAsync(BusyOperation? owner, EditToken? editsAsked)
+    {
+        // Issue #173: the rows that the batch replaced so far, and the selection state, are shown before the save
+        // opens a dialog or lets the window paint. The save reads the index again, so this is also the last point
+        // where the pending rows name the entries that the rows hold.
+        owner?.ApplyPendingBeforeSave();
+        return AutoSaveIsSaveAs ? SavePackageAsAsync(owner, editsAsked) : SavePackageAsync(owner);
+    }
 
     /// <summary>
     /// Whether <see cref="SaveCurrentPackageAsync(BusyOperation?)"/> is a Save As, which opens the saved file again
