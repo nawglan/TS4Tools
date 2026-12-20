@@ -3,6 +3,33 @@
 This file lists the changes that can break code or scripts that use TS4Tools. The GitHub Releases page lists every
 pull request of a release.
 
+## Unreleased
+
+### Changes in behavior
+
+The file of a helper program that works on a file (#179):
+
+- A helper that exits with a code that is not zero no longer loses a change that it saved in its file. 0.6.2
+  deleted the file in that case, also when the helper had changed it, and the status said only that the helper
+  failed. s4pe did the same.
+- Now the file is kept when it can hold changes, and the status names it. The file can hold changes when its write
+  time changed, when the helper ignores the write time, or when the write time cannot be read. In the last two cases
+  the application compares the content of the file with the data that the helper received. A file with the same
+  content is deleted, as before.
+- The status gives one of two texts. When the write time changed, or the content is known to differ, it is "Helper
+  error: Helper process exited with code N. The edited data was kept: <file>". When the content could not be read,
+  it is "Helper error: Helper process exited with code N. The file of the helper was kept, because it can hold
+  changes: <file>".
+- The status of every helper that exits with a code that is not zero now gives the code: "Helper process exited
+  with code N". A negative code, such as a Windows crash code, also gets its hex form, for example "code
+  -1073741819 (0xC0000005)". 0.6.2 said "Helper process exited with non-zero code" for each code, for a helper
+  that works on a file and for one that uses the clipboard. A script or a user that looks for the old text must
+  look for the new one.
+- The data of a helper that exits with an error code is not applied to the package, and no commit prompt comes: the
+  helper did not finish. Import the kept file to use its data. The application does not delete a kept file.
+- After a normal exit, when the write time of the file cannot be read, the file is read as one that can hold
+  changes, and a change goes to the commit prompt. 0.6.2 stopped with an error and deleted the file.
+
 ## 0.6.2
 
 ### Changes in behavior

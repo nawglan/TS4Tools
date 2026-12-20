@@ -432,18 +432,26 @@ public sealed class HelperExecutionResult
     public string? ErrorMessage { get; init; }
 
     /// <summary>
-    /// The file of the helper, if the helper ended and the file could not be read afterward; else null. The file
-    /// can hold the changes of the helper and is the only copy of them, so it is not deleted: the caller tells the
-    /// user where it is. No legacy counterpart: legacy lets the exception of the read end the edit.
+    /// The file of the helper, if the helper ended, the file can hold changes, and nothing read them; else null.
+    /// That happens when the read of the file failed, when the helper exited with a code that is not zero, and when
+    /// the processExited callback threw. The file is the only copy of the changes, so it is not deleted: the caller
+    /// tells the user where it is. Legacy deletes the file in each of these cases
+    /// (legacy_references/Sims4Tools/s4pi Extras/Helpers/Helpers.cs lines 187-188 and 203).
     /// </summary>
     public HelperUnreadFile? UnreadFile { get; init; }
 }
 
-/// <summary>A helper file that was kept because it could not be read after the helper ended.</summary>
+/// <summary>
+/// A helper file that was kept because it can hold changes that nothing read: the read of the file after the helper
+/// ended failed, the helper exited with a code that is not zero, or the processExited callback threw. The changes of a
+/// helper that exited with an error code are not applied: the helper did not finish, and the user can import the file.
+/// </summary>
 /// <param name="Path">The path of the file.</param>
 /// <param name="Changed">
-/// True if the write time of the file changed while the helper ran: the file holds changes. False if the helper
-/// ignores the write time and the time did not change: the file can hold changes.
+/// True if the file holds changes: its write time changed while the helper ran, or its content is known to differ
+/// from the data that the helper received (compared after an exit with an error code). False if the file can hold
+/// changes but its content was not compared (a read that failed after a normal exit, or a processExited callback
+/// that threw) or could not be read.
 /// </param>
 public sealed record HelperUnreadFile(string Path, bool Changed);
 
@@ -632,19 +640,23 @@ public sealed class HelperInstance
     /// </param>
     /// <param name="processExited">
     /// Called when the helper program has ended, before its result is read from its file or the clipboard. That
-    /// read is an await, and the helper's own file is deleted after it (a file that could not be read is kept, see
-    /// <see cref="HelperExecutionResult.UnreadFile"/>), so from this call until the result is returned the changes
-    /// exist only here. The caller can use it to keep its window open meanwhile. It is called
-    /// on the context that this method was called on. No legacy counterpart: legacy blocks its window.
+    /// read is an await, and the helper's own file is deleted after it (a file that can hold changes that nothing
+    /// read is kept, see <see cref="HelperExecutionResult.UnreadFile"/>), so from this call until the result is
+    /// returned the changes exist only here. The caller can use it to keep its window open meanwhile. It is called
+    /// on the synchronization context that this method was called on, and before the read starts: if the code
+    /// after the exit runs on another thread, the call is sent to that context and waited for
+    /// (<see cref="OnCallerContext"/>). No legacy counterpart: legacy blocks its window.
     /// </param>
     /// <param name="clock">
     /// The clock for the time in the name of the helper file, so that it is the clock of the other files of
     /// external edits; null for the clock of the system.
     /// </param>
     /// <returns>
-    /// The result. It holds data when the helper can have changed it: the write time of its file changed, the
-    /// helper ignores the write time, or it uses the clipboard. That data can be the data that the helper
-    /// received, and the caller compares the two.
+    /// The result. After a normal exit it holds data when the helper can have changed it: the write time of its file
+    /// changed or cannot be read, the helper ignores the write time, or it uses the clipboard. That data can be the
+    /// data that the helper received, and the caller compares the two. After an exit with an error code it holds no
+    /// data. A file that can hold changes that nothing read is kept and named in
+    /// <see cref="HelperExecutionResult.UnreadFile"/>.
     /// </returns>
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pi Extras/Helpers/Helpers.cs lines 176-205 (execHelper),
@@ -659,9 +671,44 @@ public sealed class HelperInstance
         Action? processExited = null,
         TimeProvider? clock = null)
     {
+        var exited = OnCallerContext(processExited);
         return UsesFileExport
-            ? await ExecuteWithFileAsync(resourceData, resourceName, properties, processExited, clock)
-            : await ExecuteWithClipboardAsync(resourceData, properties, clipboard, processExited);
+            ? await ExecuteWithFileAsync(resourceData, resourceName, properties, exited, clock)
+            : await ExecuteWithClipboardAsync(resourceData, properties, clipboard, exited);
+    }
+
+    /// <summary>
+    /// Makes a callback run on the synchronization context of the caller (the UI thread in the application), also
+    /// when the code that calls it runs on another thread. The view model counts a pending edit in this callback
+    /// with a plain field that only the UI thread may change (issue #179). Today every await of this class returns
+    /// to that context, but nothing made sure of it: one <c>ConfigureAwait(false)</c> would move the call to a
+    /// thread pool thread.
+    /// </summary>
+    /// <param name="callback">The callback of the caller; null for none.</param>
+    /// <returns>A callback that runs <paramref name="callback"/> on the context of the caller and returns when it
+    /// ran, or null.</returns>
+    /// <remarks>
+    /// The call is sent (<see cref="SynchronizationContext.Send"/>), not posted: it must end before the result of the
+    /// helper is read, else the edit is not counted as pending during that read. The UI thread does not wait for
+    /// this method synchronously, so the send cannot block it. With no context (a test, a console) the callback
+    /// runs where it is called. No legacy counterpart: legacy blocks its window while the helper runs.
+    /// <para>
+    /// The test with <see cref="object.ReferenceEquals"/> is only a shortcut. Avalonia gives a different context
+    /// object for each dispatcher priority, so code on the UI thread can find another context object than the one
+    /// captured here. The code then relies on the <c>Send</c> of the context: called on the thread of the context
+    /// (the Avalonia dispatcher checks the thread), it runs the callback in place and does not wait for itself.
+    /// </para>
+    /// </remarks>
+    internal static Action? OnCallerContext(Action? callback)
+    {
+        if (callback == null) return null;
+        var context = SynchronizationContext.Current;
+        if (context == null) return callback;
+        return () =>
+        {
+            if (ReferenceEquals(SynchronizationContext.Current, context)) callback();
+            else context.Send(static state => ((Action)state!)(), callback);
+        };
     }
 
     private async Task<HelperExecutionResult> ExecuteWithFileAsync(
@@ -675,51 +722,60 @@ public sealed class HelperInstance
         // resource must not write over it or delete it (see ExternalEditFile).
         var tempFile = NewRunFilePath(resourceName, clock);
 
-        // True while the file can hold changes that were not read: from the read of the file after the helper
-        // ended until that read returns. A read that fails leaves it true, and the file is then kept.
-        var unread = false;
-        var changed = false;
+        // What the file can hold. It is NoChanges until the helper ended, so an exception before that keeps no file.
+        // After that, the only step that can throw is the read of a file that can hold changes (or the processExited
+        // callback, see below), so the catch block keeps the file by this state alone.
+        var state = HelperFileState.NoChanges;
         HelperUnreadFile? keptFile = null;
+
+        // True while the processExited callback runs. The program has ended, so its file can hold its changes, and
+        // nothing has read them: a callback that throws (a Send of OnCallerContext at shutdown, for example) must not
+        // make the finally block delete the file (issue #179).
+        var inExitCallback = false;
+        var lastWriteTime = DateTime.MinValue;
 
         try
         {
             // Write resource data to temp file
             await File.WriteAllBytesAsync(tempFile, resourceData.ToArray());
-            var lastWriteTime = File.GetLastWriteTimeUtc(tempFile);
+            lastWriteTime = File.GetLastWriteTimeUtc(tempFile);
 
             // Expand command line
             var (cmd, args) = ExpandArgumentList(tempFile, properties);
 
             // Execute the helper
-            var success = await ExecuteProcessAsync(cmd, args);
+            var exitCode = await ExecuteProcessAsync(cmd, args);
+            inExitCallback = true;
             processExited?.Invoke();
+            inExitCallback = false;
 
-            if (!success)
+            state = CheckFile(tempFile, lastWriteTime);
+            if (exitCode != 0)
             {
+                // Planned difference from legacy: legacy reads nothing after an exit code that is not zero and
+                // deletes the file (legacy_references/Sims4Tools/s4pi Extras/Helpers/Helpers.cs lines 187-188 and
+                // 203, Execute line 278), and AfterEdit then does nothing (legacy_references/Sims4Tools/s4pe/MainForm.cs
+                // lines 3160 and 3219), so a change that the helper saved before it failed is lost with no word. Here a
+                // file that can hold changes is kept, and the result names it (issue #179). Its data is not applied:
+                // the helper did not finish, so the user decides, and can import the file.
+                keptFile = await KeepFileAsync(tempFile, state, resourceData);
                 return new HelperExecutionResult
                 {
                     Success = false,
-                    ErrorMessage = $"Helper process exited with non-zero code"
+                    ErrorMessage = ExitCodeMessage(exitCode),
+                    UnreadFile = keptFile
                 };
             }
 
-            // Check for modifications
-            if (!IsReadOnly)
+            // Check for modifications. A file that is gone is read too, as before: the read fails and says so.
+            if (state != HelperFileState.NoChanges)
             {
-                var newWriteTime = File.GetLastWriteTimeUtc(tempFile);
-
-                changed = newWriteTime != lastWriteTime;
-                if (IgnoreWriteTimestamp || changed)
+                var modifiedData = await File.ReadAllBytesAsync(tempFile);
+                return new HelperExecutionResult
                 {
-                    unread = true;
-                    var modifiedData = await File.ReadAllBytesAsync(tempFile);
-                    unread = false;
-                    return new HelperExecutionResult
-                    {
-                        Success = true,
-                        ModifiedData = modifiedData
-                    };
-                }
+                    Success = true,
+                    ModifiedData = modifiedData
+                };
             }
 
             return new HelperExecutionResult { Success = true };
@@ -728,7 +784,8 @@ public sealed class HelperInstance
         {
             // The file was the only copy of the changes of the helper: it is kept, not deleted (as the file of the
             // text and the hex editor, issue #160).
-            if (unread && File.Exists(tempFile)) keptFile = new HelperUnreadFile(tempFile, changed);
+            if (inExitCallback) state = CheckFile(tempFile, lastWriteTime);
+            keptFile = await KeepFileAsync(tempFile, state, given: null);
             return new HelperExecutionResult
             {
                 Success = false,
@@ -753,6 +810,106 @@ public sealed class HelperInstance
         }
     }
 
+    /// <summary>What the file of a helper that ended can hold; see <see cref="CheckFile"/>.</summary>
+    internal enum HelperFileState
+    {
+        /// <summary>The helper is read-only, or the write time did not change and the helper does not ignore it.</summary>
+        NoChanges,
+
+        /// <summary>The write time did not change and the helper ignores it, or the time could not be read.</summary>
+        MaybeChanged,
+
+        /// <summary>The write time changed: the file holds changes.</summary>
+        Changed,
+
+        /// <summary>The file is gone: there is nothing to keep.</summary>
+        Gone
+    }
+
+    /// <summary>
+    /// The one rule for what the file of a helper that ended can hold (issue #179). The read after a normal exit, the
+    /// exit with an error code and a processExited callback that throws all use it: a file that is
+    /// <see cref="HelperFileState.Changed"/> or <see cref="HelperFileState.MaybeChanged"/> holds changes that nothing
+    /// may delete before they are read, applied or kept.
+    /// </summary>
+    /// <param name="file">The file of the helper.</param>
+    /// <param name="writtenTime">The write time of the file when it was written for the helper.</param>
+    /// <remarks>
+    /// Source: legacy_references/Sims4Tools/s4pi Extras/Helpers/Helpers.cs lines 188 (a read-only helper gives no
+    /// data) and 239-250 (copyFrom: the file is read when the helper ignores the write time or the time changed).
+    /// Planned difference from legacy: a write time that cannot be read counts as one that can hold changes, so the
+    /// file is read or kept. Legacy lets the exception end the edit and deletes the file.
+    /// </remarks>
+    internal HelperFileState CheckFile(string file, DateTime writtenTime)
+    {
+        if (IsReadOnly) return HelperFileState.NoChanges;
+        if (!File.Exists(file)) return HelperFileState.Gone;
+        try
+        {
+            if (WriteTimeReader(file) != writtenTime) return HelperFileState.Changed;
+        }
+        catch (Exception)
+        {
+            // Every failure, not only IOException and UnauthorizedAccessException (issue #179): an exception that
+            // left this method would make the caller delete a file that can hold the change of the helper, or leave
+            // ExecuteAsync from its catch block with no result. The time is then not known, so the file can hold
+            // changes. No cancellation token exists here, so no OperationCanceledException is expected to pass.
+            return HelperFileState.MaybeChanged;
+        }
+
+        return IgnoreWriteTimestamp ? HelperFileState.MaybeChanged : HelperFileState.NoChanges;
+    }
+
+    /// <summary>
+    /// The file to keep when its changes were not read: after an exit with an error code, after a read that failed,
+    /// and after a processExited callback that threw. Each of these places builds the kept file here, so that they
+    /// cannot differ. Null if there is nothing to keep: the file is <see cref="HelperFileState.NoChanges"/>, gone
+    /// (also when it went away after <see cref="CheckFile"/> or during the comparison), or known to hold the data
+    /// that the helper received.
+    /// </summary>
+    /// <param name="file">The file of the helper.</param>
+    /// <param name="state">What <see cref="CheckFile"/> said about the file.</param>
+    /// <param name="given">
+    /// The data that was written for the helper, to compare a <see cref="HelperFileState.MaybeChanged"/> file with;
+    /// null for no comparison. Only the exit with an error code compares (issue #179). That exit reads nothing
+    /// else, and a helper that ignores the write time would otherwise leave a full copy of the resource in the
+    /// temporary folder at each error exit, also when it changed nothing. The normal exit reads the file anyway,
+    /// and the view model compares the data (IsUnchanged).
+    /// </param>
+    /// <returns>
+    /// The kept file. <see cref="HelperUnreadFile.Changed"/> is true when the write time changed or the content is
+    /// known to differ, and false when the file can hold changes but its content was not compared or could not be
+    /// read.
+    /// </returns>
+    private async Task<HelperUnreadFile?> KeepFileAsync(string file, HelperFileState state,
+        ReadOnlyMemory<byte>? given)
+    {
+        if (state is not (HelperFileState.Changed or HelperFileState.MaybeChanged) || !File.Exists(file)) return null;
+        if (state == HelperFileState.Changed || given is not { } data) return new HelperUnreadFile(file, state == HelperFileState.Changed);
+
+        try
+        {
+            // The length first, so that a file of another size is not read.
+            if (new FileInfo(file).Length != data.Length) return new HelperUnreadFile(file, true);
+            var content = await ContentReader(file);
+            return content.AsSpan().SequenceEqual(data.Span) ? null : new HelperUnreadFile(file, true);
+        }
+        catch (Exception)
+        {
+            // The content is not known: the file can hold changes. Every failure counts, as in CheckFile: this method
+            // also runs in the catch block of ExecuteWithFileAsync, where an exception would leave ExecuteAsync with
+            // no result and the file would be deleted. No cancellation token exists here. A file that went away
+            // during the comparison is not kept: the result would name a file that does not exist.
+            return File.Exists(file) ? new HelperUnreadFile(file, false) : null;
+        }
+    }
+
+    /// <summary>Reads the content of the helper file for the comparison after an error exit (replaceable for tests).</summary>
+    internal Func<string, Task<byte[]>> ContentReader { get; set; } = path => File.ReadAllBytesAsync(path);
+
+    /// <summary>Reads the write time of the helper file after the helper ended (replaceable for tests).</summary>
+    internal Func<string, DateTime> WriteTimeReader { get; set; } = File.GetLastWriteTimeUtc;
+
     private async Task<HelperExecutionResult> ExecuteWithClipboardAsync(
         ReadOnlyMemory<byte> resourceData,
         IReadOnlyDictionary<string, string>? properties,
@@ -773,14 +930,14 @@ public sealed class HelperInstance
             await clipboard.SetHelperDataAsync(resourceData.ToArray());
 
             var (cmd, args) = ExpandArgumentList(null, properties);
-            var success = await ExecuteProcessAsync(cmd, args);
+            var exitCode = await ExecuteProcessAsync(cmd, args);
             processExited?.Invoke();
-            if (!success)
+            if (exitCode != 0)
             {
                 return new HelperExecutionResult
                 {
                     Success = false,
-                    ErrorMessage = $"Helper process exited with non-zero code"
+                    ErrorMessage = ExitCodeMessage(exitCode)
                 };
             }
 
@@ -800,12 +957,29 @@ public sealed class HelperInstance
     }
 
     /// <summary>
+    /// The error message for a helper that exited with a code that is not zero: "Helper process exited with code N".
+    /// A negative code (on Windows a crash code such as -1073741819) also gets its hex form, such as 0xC0000005,
+    /// which is the form that Windows documents and that a search finds.
+    /// </summary>
+    /// <param name="exitCode">The exit code of the helper.</param>
+    /// <remarks>
+    /// Planned difference from legacy: legacy Execute returns only whether the code is 0
+    /// (legacy_references/Sims4Tools/s4pi Extras/Helpers/Helpers.cs line 278) and says nothing about it. The code
+    /// tells the user or the author of the helper why it failed, and the edit of an error exit is now kept, so the
+    /// user needs to know what happened.
+    /// </remarks>
+    internal static string ExitCodeMessage(int exitCode) => exitCode < 0
+        ? string.Create(CultureInfo.InvariantCulture, $"Helper process exited with code {exitCode} (0x{exitCode:X8})")
+        : string.Create(CultureInfo.InvariantCulture, $"Helper process exited with code {exitCode}");
+
+    /// <summary>
     /// Executes a process and waits for it to exit.
     /// </summary>
+    /// <returns>The exit code of the process; 0 means that it finished.</returns>
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pi Extras/Helpers/Helpers.cs lines 259-278
     /// </remarks>
-    private static async Task<bool> ExecuteProcessAsync(string command, IReadOnlyList<string> arguments)
+    private static async Task<int> ExecuteProcessAsync(string command, IReadOnlyList<string> arguments)
     {
         using var process = new Process();
         process.StartInfo.FileName = command;
@@ -826,7 +1000,7 @@ public sealed class HelperInstance
 
         await process.WaitForExitAsync();
 
-        return process.ExitCode == 0;
+        return process.ExitCode;
     }
 }
 

@@ -1,6 +1,10 @@
+using Avalonia.Controls;
 using AwesomeAssertions;
+using TS4Tools.Package;
 using TS4Tools.UI.Services;
 using TS4Tools.UI.Tests.Mocks;
+using TS4Tools.UI.ViewModels;
+using TS4Tools.Wrappers;
 using Xunit;
 
 namespace TS4Tools.UI.Tests;
@@ -296,6 +300,36 @@ public sealed class ShellHelperTests : IDisposable
 
         result.Success.Should().BeFalse();
         result.ModifiedData.Should().BeNull();
+        result.ErrorMessage.Should().Be("Helper process exited with code 3");
+    }
+
+    [Fact]
+    public async Task FileHelper_NonZeroExit_TheMessageGivesTheCode()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var name = UniqueResourceName("exit-code-text");
+        try
+        {
+            var result = await Instance("sh", "-c \"exit 42\" \"{}\"").ExecuteAsync(new byte[] { 1 }, name);
+
+            result.ErrorMessage.Should().Be("Helper process exited with code 42");
+        }
+        finally
+        {
+            DeleteHelperFiles(name);
+        }
+    }
+
+    [Theory]
+    [InlineData(1, "Helper process exited with code 1")]
+    [InlineData(255, "Helper process exited with code 255")]
+    [InlineData(-1073741819, "Helper process exited with code -1073741819 (0xC0000005)")]
+    [InlineData(-1, "Helper process exited with code -1 (0xFFFFFFFF)")]
+    public void ExitCodeMessage_GivesTheCode_AndTheHexFormOfANegativeCode(int code, string expected)
+    {
+        // Legacy Execute gives only whether the code is 0 (Helpers.cs line 278). A negative code is a Windows crash
+        // code, which Windows documents in hex.
+        HelperInstance.ExitCodeMessage(code).Should().Be(expected);
     }
 
     [Fact]
@@ -471,6 +505,7 @@ public sealed class ShellHelperTests : IDisposable
             var result = await helper.ExecuteAsync(new byte[] { 1 }, name);
 
             result.Success.Should().BeFalse();
+            result.ModifiedData.Should().BeNull();
             result.UnreadFile.Should().BeNull();
             HelperFiles(name).Should().BeEmpty();
         }
@@ -612,6 +647,704 @@ public sealed class ShellHelperTests : IDisposable
         finally
         {
             DeleteHelperFiles(name);
+        }
+    }
+
+    [Fact]
+    public async Task ProcessExited_CodeAfterTheExitRunsOnAnotherThread_IsSentToTheContextOfTheCaller()
+    {
+        // Issue #179: the view model counts a pending edit in this callback with a field that only the UI thread
+        // may change. This context posts its continuations to the thread pool, so the code after the exit of the
+        // helper runs on a thread that is not the context: the call must go through Send, before the result is read.
+        // The fake clipboard yields when it gets the data, so that the code after it always continues through the
+        // posting context, also when the program has already ended when its exit is awaited.
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var context = new PoolPostingContext();
+        var clipboard = HelperClipboard([9]);
+        clipboard.OnSetHelperData = async _ => await Task.Yield();
+        var calls = 0;
+        var sent = false;
+        var readBeforeTheCall = true;
+        var previous = SynchronizationContext.Current;
+        Task<HelperExecutionResult> run;
+        SynchronizationContext.SetSynchronizationContext(context);
+        try
+        {
+            run = Instance("sh", "-c \"exit 0\"").ExecuteAsync(new byte[] { 1 }, clipboard: clipboard,
+                processExited: () =>
+                {
+                    calls++;
+                    sent = context.InSend;
+                    readBeforeTheCall = clipboard.HelperDataReads > 0;
+                });
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previous);
+        }
+
+        var result = await run;
+
+        result.ModifiedData.Should().Equal(9);
+        calls.Should().Be(1);
+        sent.Should().BeTrue("the call must run on the context of the caller");
+        readBeforeTheCall.Should().BeFalse("the call ends before the result is read");
+    }
+
+    [Fact]
+    public async Task OnCallerContext_RunsTheCallbackWhereItIsCalled_OnTheContextOrWithNoContext()
+    {
+        HelperInstance.OnCallerContext(null).Should().BeNull();
+
+        // With no context there is nothing to send to: the callback is the same delegate.
+        var previous = SynchronizationContext.Current;
+        Action callback = () => { };
+        SynchronizationContext.SetSynchronizationContext(null);
+        try
+        {
+            HelperInstance.OnCallerContext(callback).Should().BeSameAs(callback);
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previous);
+        }
+
+        // When the current context is the captured object, the callback runs at once, with no Send (a shortcut: in
+        // the application the context object can differ on the UI thread, and the Send of Avalonia then runs the
+        // callback in place). From another thread it is sent.
+        var context = new PoolPostingContext();
+        var sentFlags = new List<bool>();
+        Action? wrapped;
+        SynchronizationContext.SetSynchronizationContext(context);
+        try
+        {
+            wrapped = HelperInstance.OnCallerContext(() => sentFlags.Add(context.InSend));
+            wrapped!();
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previous);
+        }
+
+        await Task.Run(() => wrapped());
+
+        sentFlags.Should().Equal(false, true);
+    }
+
+    [Fact]
+    public async Task ProcessExited_Throws_TheFileWithTheChangesOfTheHelperIsKept_AndTheResultNamesIt()
+    {
+        // Issue #179: the callback ran inside the try block before the file was marked as unread, so a throw made
+        // the finally block delete the file, which held the changes of the helper.
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var helper = Instance("sh", "-c \"echo y >> \\\"$0\\\"\" \"{}\"");
+        var name = UniqueResourceName("exit-throws");
+        try
+        {
+            var result = await helper.ExecuteAsync(new byte[] { (byte)'x', (byte)'\n' }, name,
+                processExited: () => throw new InvalidOperationException("the window is gone"));
+
+            result.Success.Should().BeFalse();
+            result.ErrorMessage.Should().Contain("the window is gone");
+            result.UnreadFile.Should().NotBeNull();
+            var kept = result.UnreadFile!;
+            kept.Changed.Should().BeTrue("the helper changed its file");
+            HelperFiles(name).Should().ContainSingle().Which.Should().Be(kept.Path);
+            File.ReadAllText(kept.Path).Should().Be("x\ny\n");
+        }
+        finally
+        {
+            DeleteHelperFiles(name);
+        }
+    }
+
+    /// <summary>
+    /// A synchronization context that posts to the thread pool, where it is not the current context, and that runs a
+    /// send on the calling thread with itself as the current context, and records that it is in a send.
+    /// </summary>
+    private sealed class PoolPostingContext : SynchronizationContext
+    {
+        public bool InSend { get; private set; }
+
+        public override void Post(SendOrPostCallback d, object? state) =>
+            ThreadPool.QueueUserWorkItem(_ => d(state));
+
+        public override void Send(SendOrPostCallback d, object? state)
+        {
+            var previous = Current;
+            SetSynchronizationContext(this);
+            InSend = true;
+            try
+            {
+                d(state);
+            }
+            finally
+            {
+                InSend = false;
+                SetSynchronizationContext(previous);
+            }
+        }
+    }
+
+    // Issue #179: one rule for a helper file that can hold changes that nothing read (HelperInstance.CheckFile).
+
+    [Fact]
+    public async Task FileHelper_ExitsWithAnErrorCode_AfterItChangedItsFile_KeepsTheFile_AndTheResultNamesIt()
+    {
+        // Legacy deletes the file after an exit code that is not zero, and with it the change of the helper.
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var helper = Instance("sh", "-c \"echo y >> \\\"$0\\\"; exit 3\" \"{}\"");
+        var name = UniqueResourceName("error-changed");
+        try
+        {
+            var result = await helper.ExecuteAsync(new byte[] { (byte)'x', (byte)'\n' }, name);
+
+            result.Success.Should().BeFalse();
+            result.ModifiedData.Should().BeNull("the helper did not finish, so its data is not applied");
+            result.UnreadFile.Should().NotBeNull();
+            result.UnreadFile!.Changed.Should().BeTrue();
+            HelperFiles(name).Should().ContainSingle().Which.Should().Be(result.UnreadFile.Path);
+            File.ReadAllText(result.UnreadFile.Path).Should().Be("x\ny\n");
+        }
+        finally
+        {
+            DeleteHelperFiles(name);
+        }
+    }
+
+    [Fact]
+    public async Task FileHelper_IgnoresWriteTime_ExitsWithAnErrorCode_FileUnchanged_DeletesTheFile()
+    {
+        // The write time cannot tell, so the content is compared with the data that the helper received. Without the
+        // comparison each error exit of such a helper left a full copy of the resource in the temporary folder.
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var helper = Instance("sh", "-c \"exit 3\" \"{}\"", ignoreTs: true);
+        var name = UniqueResourceName("error-ignore-same");
+        try
+        {
+            var result = await helper.ExecuteAsync(new byte[] { 1 }, name);
+
+            result.Success.Should().BeFalse();
+            result.ModifiedData.Should().BeNull();
+            result.UnreadFile.Should().BeNull("the file holds the data that the helper received");
+            HelperFiles(name).Should().BeEmpty();
+        }
+        finally
+        {
+            DeleteHelperFiles(name);
+        }
+    }
+
+    [Fact]
+    public async Task FileHelper_IgnoresWriteTime_ExitsWithAnErrorCode_ContentChangedWithTheSameWriteTime_KeepsTheFile()
+    {
+        // The helper sets the write time back after its change, so only the content shows the change.
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var helper = Instance("sh",
+            "-c \"cp -p \\\"$0\\\" \\\"$0.t\\\"; echo y >> \\\"$0\\\"; touch -r \\\"$0.t\\\" \\\"$0\\\"; rm \\\"$0.t\\\"; exit 3\" \"{}\"",
+            ignoreTs: true);
+        var name = UniqueResourceName("error-ignore-changed");
+        try
+        {
+            var result = await helper.ExecuteAsync(new byte[] { (byte)'x', (byte)'\n' }, name);
+
+            result.Success.Should().BeFalse();
+            result.ModifiedData.Should().BeNull();
+            result.UnreadFile.Should().NotBeNull();
+            result.UnreadFile!.Changed.Should().BeTrue("the content is known to differ");
+            File.ReadAllText(result.UnreadFile.Path).Should().Be("x\ny\n");
+        }
+        finally
+        {
+            DeleteHelperFiles(name);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task FileHelper_WriteTimeCannotBeRead_ExitsWithAnErrorCode_KeepsTheFileOnlyIfTheContentChanged(bool change)
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var helper = Instance("sh", change ? "-c \"echo y >> \\\"$0\\\"; exit 3\" \"{}\"" : "-c \"exit 3\" \"{}\"");
+        helper.WriteTimeReader = _ => throw new IOException("no time");
+        var name = UniqueResourceName("error-no-time");
+        try
+        {
+            var result = await helper.ExecuteAsync(new byte[] { (byte)'x', (byte)'\n' }, name);
+
+            result.Success.Should().BeFalse();
+            result.ModifiedData.Should().BeNull();
+            if (change)
+            {
+                result.UnreadFile.Should().NotBeNull();
+                result.UnreadFile!.Changed.Should().BeTrue();
+                File.ReadAllText(result.UnreadFile.Path).Should().Be("x\ny\n");
+            }
+            else
+            {
+                result.UnreadFile.Should().BeNull();
+                HelperFiles(name).Should().BeEmpty();
+            }
+        }
+        finally
+        {
+            DeleteHelperFiles(name);
+        }
+    }
+
+    [Fact]
+    public async Task FileHelper_RemovesItsFile_ExitsWithAnErrorCode_NamesNoFile()
+    {
+        // The write time of a missing file reads as the year 1601 with no exception, which looks like a change.
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var helper = Instance("sh", "-c \"rm \\\"$0\\\"; exit 3\" \"{}\"");
+        var name = UniqueResourceName("error-gone");
+        try
+        {
+            var result = await helper.ExecuteAsync(new byte[] { 1 }, name);
+
+            result.Success.Should().BeFalse();
+            result.ModifiedData.Should().BeNull();
+            result.UnreadFile.Should().BeNull("there is no file to keep");
+        }
+        finally
+        {
+            DeleteHelperFiles(name);
+        }
+    }
+
+    // Issue #179: every exception from the read of the write time counts as "can hold changes", not only an
+    // IOException or an UnauthorizedAccessException.
+
+    [Fact]
+    public async Task FileHelper_WriteTimeReadThrowsAnotherException_AfterANormalExit_ReadsTheFile()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var helper = Instance("sh", "-c \"echo y >> \\\"$0\\\"\" \"{}\"");
+        helper.WriteTimeReader = _ => throw new NotSupportedException("no time here");
+        var name = UniqueResourceName("other-normal");
+        try
+        {
+            var result = await helper.ExecuteAsync(new byte[] { (byte)'x', (byte)'\n' }, name);
+
+            result.Success.Should().BeTrue(result.ErrorMessage);
+            Encoding.UTF8.GetString(result.ModifiedData!).Should().Be("x\ny\n");
+        }
+        finally
+        {
+            DeleteHelperFiles(name);
+        }
+    }
+
+    [Fact]
+    public async Task FileHelper_WriteTimeReadThrowsAnotherException_ErrorExitWithAChange_KeepsTheFile()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var helper = Instance("sh", "-c \"echo y >> \\\"$0\\\"; exit 3\" \"{}\"");
+        helper.WriteTimeReader = _ => throw new NotSupportedException("no time here");
+        var name = UniqueResourceName("other-error");
+        try
+        {
+            var result = await helper.ExecuteAsync(new byte[] { (byte)'x', (byte)'\n' }, name);
+
+            result.Success.Should().BeFalse();
+            result.ModifiedData.Should().BeNull();
+            result.UnreadFile.Should().NotBeNull();
+            File.ReadAllText(result.UnreadFile!.Path).Should().Be("x\ny\n");
+        }
+        finally
+        {
+            DeleteHelperFiles(name);
+        }
+    }
+
+    [Fact]
+    public async Task FileHelper_WriteTimeReadThrowsAnotherException_ExitCallbackThrows_KeepsTheFile_AndReturnsAResult()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var helper = Instance("sh", "-c \"echo y >> \\\"$0\\\"\" \"{}\"");
+        helper.WriteTimeReader = _ => throw new NotSupportedException("no time here");
+        var name = UniqueResourceName("other-callback");
+        try
+        {
+            var result = await helper.ExecuteAsync(new byte[] { (byte)'x', (byte)'\n' }, name,
+                processExited: () => throw new InvalidOperationException("the window is gone"));
+
+            result.Success.Should().BeFalse();
+            result.ErrorMessage.Should().Contain("the window is gone");
+            result.UnreadFile.Should().NotBeNull();
+            result.UnreadFile!.Changed.Should().BeFalse("the time is not known and the content was not compared");
+            File.ReadAllText(result.UnreadFile.Path).Should().Be("x\ny\n");
+        }
+        finally
+        {
+            DeleteHelperFiles(name);
+        }
+    }
+
+    [Fact]
+    public async Task FileHelper_IgnoresWriteTime_ErrorExit_TheContentReadThrowsAnotherException_KeepsTheFile()
+    {
+        // The comparison of the content cannot run, so the file can hold changes. An exception that left the
+        // comparison made the run delete the file.
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var helper = Instance("sh", "-c \"exit 3\" \"{}\"", ignoreTs: true);
+        helper.ContentReader = _ => throw new NotSupportedException("no content here");
+        var name = UniqueResourceName("other-content");
+        try
+        {
+            var result = await helper.ExecuteAsync(new byte[] { 1 }, name);
+
+            result.Success.Should().BeFalse();
+            result.ErrorMessage.Should().Be("Helper process exited with code 3");
+            result.UnreadFile.Should().NotBeNull();
+            result.UnreadFile!.Changed.Should().BeFalse("the content is not known");
+            File.Exists(result.UnreadFile.Path).Should().BeTrue();
+        }
+        finally
+        {
+            DeleteHelperFiles(name);
+        }
+    }
+
+    // Issue #179: a file that goes away after the check of its state, or during the comparison of its content, is
+    // not kept. A result that named it sent the user to a file that does not exist.
+
+    [Fact]
+    public async Task FileHelper_ErrorExit_TheFileGoesAwayAfterTheCheckOfItsState_KeepsNoFile()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var helper = Instance("sh", "-c \"exit 3\" \"{}\"");
+        helper.WriteTimeReader = path =>
+        {
+            File.Delete(path);
+            return DateTime.MinValue; // another time than the written one: the state is Changed
+        };
+        var name = UniqueResourceName("gone-after-check");
+        try
+        {
+            var result = await helper.ExecuteAsync(new byte[] { 1 }, name);
+
+            result.Success.Should().BeFalse();
+            result.ErrorMessage.Should().Be("Helper process exited with code 3");
+            result.UnreadFile.Should().BeNull("the file does not exist");
+        }
+        finally
+        {
+            DeleteHelperFiles(name);
+        }
+    }
+
+    [Fact]
+    public async Task FileHelper_IgnoresWriteTime_ErrorExit_TheFileGoesAwayDuringTheComparison_KeepsNoFile()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var helper = Instance("sh", "-c \"exit 3\" \"{}\"", ignoreTs: true);
+        helper.ContentReader = path =>
+        {
+            File.Delete(path);
+            throw new FileNotFoundException("the file is gone", path);
+        };
+        var name = UniqueResourceName("gone-in-comparison");
+        try
+        {
+            var result = await helper.ExecuteAsync(new byte[] { 1 }, name);
+
+            result.Success.Should().BeFalse();
+            result.ErrorMessage.Should().Be("Helper process exited with code 3");
+            result.UnreadFile.Should().BeNull("the file does not exist");
+        }
+        finally
+        {
+            DeleteHelperFiles(name);
+        }
+    }
+
+    // Issue #179, review round 4: a change that keeps the length of the file. The length check cannot see it, so only
+    // the comparison of the content does.
+
+    /// <summary>Overwrites the first byte of the file with "z" in place, so its length stays, and exits 3.</summary>
+    private const string OverwriteFirstByteAndFail =
+        "-c \"printf z | dd of=\\\"$0\\\" bs=1 count=1 conv=notrunc 2>/dev/null; exit 3\" \"{}\"";
+
+    /// <summary>As <see cref="OverwriteFirstByteAndFail"/>, and sets the write time back to the time before.</summary>
+    private const string OverwriteFirstByteKeepTimeAndFail =
+        "-c \"cp -p \\\"$0\\\" \\\"$0.t\\\"; printf z | dd of=\\\"$0\\\" bs=1 count=1 conv=notrunc 2>/dev/null; " +
+        "touch -r \\\"$0.t\\\" \\\"$0\\\"; rm \\\"$0.t\\\"; exit 3\" \"{}\"";
+
+    [Fact]
+    public async Task FileHelper_IgnoresWriteTime_ErrorExit_SameLengthDifferentContent_KeepsTheFileAsChanged()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var helper = Instance("sh", OverwriteFirstByteKeepTimeAndFail, ignoreTs: true);
+        var name = UniqueResourceName("same-length-ignore");
+        try
+        {
+            var result = await helper.ExecuteAsync(new byte[] { (byte)'x', (byte)'\n' }, name);
+
+            result.Success.Should().BeFalse();
+            result.ModifiedData.Should().BeNull();
+            result.UnreadFile.Should().NotBeNull();
+            result.UnreadFile!.Changed.Should().BeTrue("the content is known to differ");
+            File.ReadAllText(result.UnreadFile.Path).Should().Be("z\n");
+        }
+        finally
+        {
+            DeleteHelperFiles(name);
+        }
+    }
+
+    [Fact]
+    public async Task FileHelper_WriteTimeCannotBeRead_ErrorExit_SameLengthDifferentContent_KeepsTheFileAsChanged()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var helper = Instance("sh", OverwriteFirstByteAndFail);
+        helper.WriteTimeReader = _ => throw new IOException("no time");
+        var name = UniqueResourceName("same-length-no-time");
+        try
+        {
+            var result = await helper.ExecuteAsync(new byte[] { (byte)'x', (byte)'\n' }, name);
+
+            result.Success.Should().BeFalse();
+            result.ModifiedData.Should().BeNull();
+            result.UnreadFile.Should().NotBeNull();
+            result.UnreadFile!.Changed.Should().BeTrue("the content is known to differ");
+            File.ReadAllText(result.UnreadFile.Path).Should().Be("z\n");
+        }
+        finally
+        {
+            DeleteHelperFiles(name);
+        }
+    }
+
+    [Fact]
+    public void CheckFile_FileIsGone_GivesGone()
+    {
+        var file = Path.Combine(_folder, "gone-" + Guid.NewGuid().ToString("N"));
+
+        Instance("tool", "{}").CheckFile(file, DateTime.UtcNow).Should().Be(HelperInstance.HelperFileState.Gone);
+    }
+
+    [Fact]
+    public async Task FileHelper_WriteTimeCannotBeReadAfterTheExit_ReadsTheFile()
+    {
+        // The time cannot say that the file is unchanged, so the file can hold changes and is read. Before the one
+        // rule the exception ended the run and the file was deleted.
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var helper = Instance("sh", "-c \"echo y >> \\\"$0\\\"\" \"{}\"");
+        helper.WriteTimeReader = _ => throw new IOException("no time");
+        var name = UniqueResourceName("no-time");
+        try
+        {
+            var result = await helper.ExecuteAsync(new byte[] { (byte)'x', (byte)'\n' }, name);
+
+            result.Success.Should().BeTrue(result.ErrorMessage);
+            Encoding.UTF8.GetString(result.ModifiedData!).Should().Be("x\ny\n");
+            HelperFiles(name).Should().BeEmpty("the data was read, so the file is deleted");
+        }
+        finally
+        {
+            DeleteHelperFiles(name);
+        }
+    }
+
+    // Issue #179: a helper run through the view model, for the cases of the review that had no test.
+
+    private static readonly ResourceKey StblKey = new(0x220557DA, 0, 0x1111);
+
+    private static async Task<(MainWindowViewModel Vm, MockFileSystemService Fs, FakeDialogService Dialogs)>
+        CreateViewModelAsync()
+    {
+        var package = DbpfPackage.CreateNew();
+        var stbl = new StblResource(StblKey, ReadOnlyMemory<byte>.Empty);
+        stbl.Add(0x10, "Hello");
+        package.AddResource(StblKey, stbl.Data);
+        var fs = new MockFileSystemService();
+        var dialogs = new FakeDialogService();
+        var vm = new MainWindowViewModel(fs, dialogs, model => new Border { DataContext = model })
+        {
+            Clipboard = new FakeClipboardService(),
+            ProcessLauncher = new FakeLauncher()
+        };
+        await vm.AttachPackageAsync(package, "");
+        vm.SelectedResource = vm.Resources.Single();
+        await vm.PendingSelectionTask;
+        return (vm, fs, dialogs);
+    }
+
+    /// <summary>A file helper with a key of its own, so that a test finds only the files of its own runs.</summary>
+    private static (HelperInstance Helper, string Stem) FileHelperWithOwnKey(string command, string arguments)
+    {
+        var key = new ResourceKey(0x220557DA, 0x7E57, (ulong)Random.Shared.NextInt64(1, long.MaxValue));
+        var helper = new HelperInstance(
+            new HelperDefinition { Id = "test", Label = "Test helper", Command = command, Arguments = arguments },
+            key.ResourceType, key.ResourceGroup, key.Instance);
+        return (helper, ExternalEditFile.Stem(key));
+    }
+
+    private static string[] FilesWithStem(string stem) => Directory.GetFiles(Path.GetTempPath(), stem + "_*");
+
+    [Fact]
+    public async Task ViewModel_HelperFailsToStart_SaysSo_LeavesNoFile_AndNothingIsPending()
+    {
+        var (vm, _, dialogs) = await CreateViewModelAsync();
+        var missing = Path.Combine(_folder, "no-such-program-" + Guid.NewGuid().ToString("N"));
+        var (helper, stem) = FileHelperWithOwnKey(missing, "{}");
+        try
+        {
+            await vm.ExecuteHelperAsync(helper);
+
+            vm.StatusMessage.Should().StartWith("Helper error: Failed to start ").And.NotContain("kept");
+            FilesWithStem(stem).Should().BeEmpty();
+            vm.ExternalEditsPendingForTesting.Should().Be(0);
+            vm.IsPackageDirty.Should().BeFalse();
+            dialogs.CommitPrompts.Should().BeEmpty();
+        }
+        finally
+        {
+            foreach (var file in FilesWithStem(stem)) File.Delete(file);
+            await vm.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task ViewModel_HelperExitsWithAnErrorCode_FileUnchanged_DeletesTheFile_AndSaysOnlyThatItFailed()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var (vm, _, dialogs) = await CreateViewModelAsync();
+        var (helper, stem) = FileHelperWithOwnKey("sh", "-c \"exit 3\" \"{}\"");
+        try
+        {
+            await vm.ExecuteHelperAsync(helper);
+
+            vm.StatusMessage.Should().Be("Helper error: Helper process exited with code 3");
+            FilesWithStem(stem).Should().BeEmpty();
+            vm.ExternalEditsPendingForTesting.Should().Be(0);
+            vm.IsPackageDirty.Should().BeFalse();
+            dialogs.CommitPrompts.Should().BeEmpty();
+        }
+        finally
+        {
+            foreach (var file in FilesWithStem(stem)) File.Delete(file);
+            await vm.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task ViewModel_HelperRemovesItsFileAndExitsWithAnErrorCode_TheStatusNamesNoFile()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var (vm, _, dialogs) = await CreateViewModelAsync();
+        var (helper, stem) = FileHelperWithOwnKey("sh", "-c \"rm \\\"$0\\\"; exit 3\" \"{}\"");
+        try
+        {
+            await vm.ExecuteHelperAsync(helper);
+
+            vm.StatusMessage.Should().Be("Helper error: Helper process exited with code 3");
+            vm.ExternalEditsPendingForTesting.Should().Be(0);
+            dialogs.CommitPrompts.Should().BeEmpty();
+        }
+        finally
+        {
+            foreach (var file in FilesWithStem(stem)) File.Delete(file);
+            await vm.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task ViewModel_HelperExitsWithAnErrorCode_AfterItChangedItsFile_KeepsAndNamesTheFile_AndAppliesNothing()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var (vm, _, dialogs) = await CreateViewModelAsync();
+        var (helper, stem) = FileHelperWithOwnKey("sh", "-c \"echo y >> \\\"$0\\\"; exit 3\" \"{}\"");
+        try
+        {
+            await vm.ExecuteHelperAsync(helper);
+
+            var kept = FilesWithStem(stem).Should().ContainSingle().Subject;
+            vm.StatusMessage.Should().Be(
+                "Helper error: Helper process exited with code 3. The edited data was kept: "
+                + TS4Tools.UI.ErrorText.Redact(kept));
+            File.ReadAllText(kept).Should().EndWith("y\n");
+            vm.ExternalEditsPendingForTesting.Should().Be(0);
+            vm.IsPackageDirty.Should().BeFalse("the data of a helper that failed is not applied");
+            dialogs.CommitPrompts.Should().BeEmpty();
+        }
+        finally
+        {
+            foreach (var file in FilesWithStem(stem)) File.Delete(file);
+            await vm.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task ViewModel_IgnoreTimeHelper_ErrorExit_SameLengthDifferentContent_TheStatusSaysTheDataWasKept()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var (vm, _, dialogs) = await CreateViewModelAsync();
+        var key = new ResourceKey(0x220557DA, 0x7E57, (ulong)Random.Shared.NextInt64(1, long.MaxValue));
+        var helper = new HelperInstance(
+            new HelperDefinition
+            {
+                Id = "test",
+                Label = "Test helper",
+                Command = "sh",
+                Arguments = OverwriteFirstByteKeepTimeAndFail,
+                IgnoreWriteTimestamp = true
+            },
+            key.ResourceType, key.ResourceGroup, key.Instance);
+        var stem = ExternalEditFile.Stem(key);
+        try
+        {
+            await vm.ExecuteHelperAsync(helper);
+
+            var kept = FilesWithStem(stem).Should().ContainSingle().Subject;
+            vm.StatusMessage.Should().Be(
+                "Helper error: Helper process exited with code 3. The edited data was kept: "
+                + TS4Tools.UI.ErrorText.Redact(kept));
+            File.ReadAllBytes(kept)[0].Should().Be((byte)'z');
+            vm.IsPackageDirty.Should().BeFalse();
+            dialogs.CommitPrompts.Should().BeEmpty();
+        }
+        finally
+        {
+            foreach (var file in FilesWithStem(stem)) File.Delete(file);
+            await vm.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task ViewModel_HelperApplyStepThrowsBeforeTheCommit_KeepsTheData_AndAnotherEditCanStart()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var (vm, fs, dialogs) = await CreateViewModelAsync();
+        var (helper, stem) = FileHelperWithOwnKey("sh", "-c \"echo y >> \\\"$0\\\"\" \"{}\"");
+        dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        try
+        {
+            vm.OutsideChangeStartingForTesting = () => throw new InvalidOperationException("before the commit");
+            await vm.ExecuteHelperAsync(helper);
+
+            const string Marker = "Helper error: before the commit. The edited data was kept: ";
+            vm.StatusMessage.Should().StartWith(Marker);
+            var kept = vm.StatusMessage[Marker.Length..];
+            fs.FileExists(kept).Should().BeTrue("the status must give the file with the data");
+            fs.WrittenFiles[kept].Should().EndWith("y\n"u8.ToArray());
+            vm.ExternalEditsPendingForTesting.Should().Be(0);
+            vm.IsPackageDirty.Should().BeFalse();
+
+            vm.OutsideChangeStartingForTesting = null;
+            await vm.ExecuteHelperAsync(helper);
+
+            vm.StatusMessage.Should().Be("Resource updated by Test helper");
+            vm.ExternalEditsPendingForTesting.Should().Be(0);
+        }
+        finally
+        {
+            foreach (var file in FilesWithStem(stem)) File.Delete(file);
+            await vm.DisposeAsync();
         }
     }
 

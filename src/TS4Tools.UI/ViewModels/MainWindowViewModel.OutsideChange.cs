@@ -139,6 +139,18 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>
+    /// Called by <see cref="ChangeFromOutsideEditorAsync"/> after the write and before the end step, for tests: a throw
+    /// here stands for code after the commit that fails (issue #179).
+    /// </summary>
+    internal Action? OutsideChangeWrittenForTesting { get; set; }
+
+    /// <summary>
+    /// Called by <see cref="ChangeFromOutsideEditorAsync"/> before it looks for the entry, for tests: a throw here
+    /// stands for a step of an external edit that fails before the commit (issue #179).
+    /// </summary>
+    internal Action? OutsideChangeStartingForTesting { get; set; }
+
+    /// <summary>
     /// Runs a command that changes the data of a resource from outside the built-in editor (Replace Resource, the hex
     /// editor, the commit of the text editor or a helper, Add Resource that replaces a resource). Call it after the
     /// last await of the command. It waits until no operation holds the busy state, finds the entry of the resource
@@ -315,6 +327,7 @@ public partial class MainWindowViewModel
             Func<DbpfPackage, IResourceIndexEntry, T> write)
             where T : IOutsideChangeResult
         {
+            vm.OutsideChangeStartingForTesting?.Invoke();
             var outcome = await vm.RunStoppableForResultAsync(async run =>
             {
                 var target = await FindEntryAndResolveEditsAsync(vm, run, item, entry, packageSession);
@@ -330,6 +343,7 @@ public partial class MainWindowViewModel
 
             if (outcome.Wrote && outcome.Result.End is { } end)
             {
+                vm.OutsideChangeWrittenForTesting?.Invoke();
                 await vm.EndOutsideChangeAsync(item, end.ChangedInPlace, end.Status);
             }
 

@@ -2880,6 +2880,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         // The helper runs outside the busy state, so the selection can change or be cleared before it ends (a
         // filter, a Save As). The row is captured here: the commit prompt names the resource that was edited.
+        var package = _package;
         var packageSession = _packageSession;
         var item = SelectedResource;
         var key = item.Key;
@@ -2900,73 +2901,59 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         StatusMessage = $"Running {helper.Label}...";
 
-        // The data the helper returned, until it is committed, declined or kept. The helper has deleted its own file
-        // (or used the clipboard), so the data is only in memory: changes that were neither committed nor declined
-        // are written to a file (issue #160, FinishHelperEditAsync). A helper file that could not be read gives no
-        // data: the helper keeps that file, and the status says where it is.
-        byte[]? modified = null;
-
-        // The edit is pending from the exit of the helper: its data is then read from its file or the clipboard,
-        // and from there it is only in memory until it is applied, declined or kept.
-        PendingExternalEdit? pending = null;
-        try
-        {
-            var data = await _package.GetResourceDataAsync(entry);
-            var result = await helper.ExecuteAsync(
-                data,
-                resourceName,
-                properties,
-                Clipboard,
-                processExited: () => pending ??= BeginExternalEdit(),
-                clock: Clock);
-
-            if (!result.Success)
+        // The data the helper returned stays in the run until it is committed, declined or kept. The helper has
+        // deleted its own file (or used the clipboard), so the data is only in memory: changes that were neither
+        // committed nor declined are written to a file (issue #160, FinishHelperEditAsync). A helper file that can hold
+        // changes that nothing read gives no data: the helper keeps that file (HelperExecutionResult.UnreadFile), and
+        // the status says where it is.
+        await RunExternalEditAsync("Helper error",
+            async edit =>
             {
-                // A helper file that could not be read after the helper ended is kept: it can hold the changes.
-                StatusMessage = $"Helper error: {result.ErrorMessage}" + result.UnreadFile switch
+                var data = await package.GetResourceDataAsync(entry);
+
+                // The edit is pending from the exit of the helper: its data is then read from its file or the
+                // clipboard, and from there it is only in memory until it is applied, declined or kept.
+                var result = await helper.ExecuteAsync(
+                    data,
+                    resourceName,
+                    properties,
+                    Clipboard,
+                    processExited: edit.BeginPending,
+                    clock: Clock);
+
+                if (!result.Success)
                 {
-                    null => "",
-                    { Changed: true } file => KeptMessage(file.Path),
-                    var file => MaybeKeptMessage(file.Path, "helper")
-                };
-                return;
-            }
+                    // A helper file that can hold changes that nothing read is kept (HelperExecutionResult.UnreadFile):
+                    // after a read that failed, an exit with an error code, or a callback that threw.
+                    StatusMessage = $"Helper error: {result.ErrorMessage}" + result.UnreadFile switch
+                    {
+                        null => "",
+                        { Changed: true } file => KeptMessage(file.Path),
+                        var file => MaybeKeptMessage(file.Path, "helper")
+                    };
+                    return;
+                }
 
-            if (result.ModifiedData != null && !IsUnchanged(result.ModifiedData, data))
-            {
-                // Source: MainForm.cs lines 3157-3161 (AfterEdit unless the helper is read only). Data that the
-                // helper returned as it received it is no edit (see IsUnchanged): the run ends as one with no
-                // changes.
-                modified = result.ModifiedData;
+                if (result.ModifiedData != null && !IsUnchanged(result.ModifiedData, data))
+                {
+                    // Source: MainForm.cs lines 3157-3161 (AfterEdit unless the helper is read only). Data that the
+                    // helper returned as it received it is no edit (see IsUnchanged): the run ends as one with no
+                    // changes.
+                    edit.Unapplied = result.ModifiedData;
 
-                // AfterEditAsync sets the status. The edit ends (the data is applied or declined) before the details
-                // are loaded again, so a load that fails does not make the edit count as not applied (as in the hex
-                // editor).
-                await AfterEditAsync(item, entry, modified, packageSession,
-                    new EditStatusTexts($"Resource updated by {helper.Label}", $"{helper.Label} changes not committed"),
-                    editEnded: () => modified = null);
-            }
-            else
-            {
-                StatusMessage = $"{helper.Label} completed (no changes)";
-            }
-        }
-        catch (Exception ex)
-        {
-            StatusMessage = $"Helper error: {ErrorText.Of(ex)}";
-        }
-        finally
-        {
-            // The edit stays pending until its data is kept: a close must not end the program before that.
-            try
-            {
-                await FinishHelperEditAsync(key, resourceName, modified);
-            }
-            finally
-            {
-                pending?.Dispose();
-            }
-        }
+                    // AfterEditAsync sets the status. The edit ends (the data is applied or declined) before the
+                    // details are loaded again, so a load that fails does not make the edit count as not applied (as
+                    // in the hex editor).
+                    await AfterEditAsync(item, entry, result.ModifiedData, packageSession,
+                        new EditStatusTexts($"Resource updated by {helper.Label}", $"{helper.Label} changes not committed"),
+                        editEnded: edit.EditEnded);
+                }
+                else
+                {
+                    StatusMessage = $"{helper.Label} completed (no changes)";
+                }
+            },
+            edit => FinishHelperEditAsync(key, resourceName, edit.Unapplied));
     }
 
     private static HexViewerViewModel CreateHexViewer(ReadOnlyMemory<byte> data)
@@ -3963,7 +3950,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             return;
         }
 
-        var key = SelectedResource.Key;
+        var package = _package;
         var item = SelectedResource;
         var packageSession = _packageSession;
         var entry = ResolveEntry(item);
@@ -3973,71 +3960,16 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             return;
         }
 
+        // Shown during the read of the resource and the write of its file, which take time for a large resource. The
+        // shared step sets the same text again right before the editor starts.
         StatusMessage = "Opening hex editor...";
 
-        string? tempFile = null;
-
-        // The edited data, from when it is read until it is applied. Data that is not applied is kept (issue #165,
-        // FinishEditorEditAsync).
-        byte[]? modifiedData = null;
-        var fileContent = EditorFileContent.Original;
-        PendingExternalEdit? pending = null;
-        try
-        {
-            var data = await _package.GetResourceDataAsync(entry);
-            tempFile = _fileSystem.CombinePath(_fileSystem.GetTempPath(), ExternalEditFileName(key, ".bin"));
-
-            // Write to temp file
-            await _fileSystem.WriteAllBytesAsync(tempFile, data.ToArray());
-            var lastWriteTime = _fileSystem.GetLastWriteTimeUtc(tempFile);
-
-            // Build command line
-            var quote = settings.HexEditorWantsQuotes ? "\"" : "";
-            var args = quote + tempFile + quote;
-
-            // Execute editor (through the launcher seam, as the text editor: UseShellExecute = false)
-            await ProcessLauncher.RunAsync(settings.HexEditorCommand, args);
-
-            // From the exit of the editor until the change is applied or kept, the package is not closed or
-            // replaced (RefuseWhileExternalEditPending). The read of the file is an await too: a close that ends
-            // during it would leave the edit with no package. From here the file can hold an edit, until the
-            // timestamp or the data says that it does not.
-            pending = BeginExternalEdit();
-            fileContent = EditorFileContent.MaybeEdit;
-            if (!_fileSystem.FileExists(tempFile))
-            {
-                // The program removed or moved its file, so there is nothing to read. Without this branch the
-                // missing file counts as a changed timestamp, and the failed read ends with "The edited data
-                // could not be kept" (issue #179). The status does not say "no changes": that is not known.
-                fileContent = EditorFileContent.Original;
-                StatusMessage = "Hex editor closed. Its file is gone, so no changes were read";
-                return;
-            }
-
-            // Check for modifications
-            if (_fileSystem.GetLastWriteTimeUtc(tempFile) != lastWriteTime)
-            {
-                fileContent = EditorFileContent.Edit;
-            }
-            else if (!settings.HexEditorIgnoreTimestamp)
-            {
-                fileContent = EditorFileContent.Original;
-                StatusMessage = "Hex editor closed (no changes)";
-                return;
-            }
-
-            var edited = await _fileSystem.ReadAllBytesAsync(tempFile);
-            if (IsUnchanged(edited, data))
-            {
-                // No edit, whatever the timestamp says (see IsUnchanged). The run ends here, before the write to
-                // the package, as for a timestamp that did not change.
-                fileContent = EditorFileContent.Original;
-                StatusMessage = "Hex editor closed (no changes)";
-                return;
-            }
-
-            modifiedData = edited;
-
+        // Through the launcher seam, as the text editor: UseShellExecute = false. Data that is not applied is kept
+        // (issue #165, FinishEditorEditAsync).
+        // The settings are read where the steps need them, from the live object (see ExternalEditor).
+        var editor = new ExternalEditor("Hex editor", () => settings.HexEditorCommand!,
+            () => settings.HexEditorWantsQuotes, () => settings.HexEditorIgnoreTimestamp, ".bin");
+        await RunEditorEditAsync(editor, package, item.Key, entry, (edit, edited) =>
             // A batch or a save may run now: wait until no operation holds the busy state, then change the
             // package with no await in between. A save may also have run while the editor was open. A save
             // replaces the entry captured above (it re-reads the index, and Save As reopens the package), so
@@ -4045,19 +3977,19 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             // different one now. No legacy counterpart. If the resource has uncommitted edits in the built-in
             // editor, the user is asked about them first (issue #227). ChangeFromOutsideEditorAsync does these steps
             // and loads the row again if the change stops after a Discard emptied the editor area. If the change
-            // stops, modifiedData still holds the edit, and the finally block below keeps it. After the write it ends
-            // the change: the status, and the load of the new data.
-            await ChangeFromOutsideEditorAsync(item, entry, packageSession,
+            // stops, the run still holds the edit, and its last step keeps it. After the write it ends the change:
+            // the status, and the load of the new data.
+            ChangeFromOutsideEditorAsync(item, entry, packageSession,
                 stop =>
                 {
                     StatusMessage = "Hex editor changes not applied" + stop.StopReason(EditLookupFailureReasons);
                     return InPlaceWrite.None;
                 },
-                (package, current) =>
+                (target, current) =>
                 {
                     // The write in place of Replace Resource too (issue #241 point 2). A resource that is only marked
                     // deleted gets the data and keeps its mark (issue #168).
-                    if (ReplaceInPlace(package, item, current, edited, "Resource updated from hex editor") is not { } end)
+                    if (ReplaceInPlace(target, item, current, edited, "Resource updated from hex editor") is not { } end)
                     {
                         // A package that is open read-only: the hex editor can be started on it, but the edit is not
                         // applied. EnsureWritable set the reason. Before issue #241 the write threw in the package.
@@ -4067,29 +3999,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
                     // The data is applied before the load of the end step, so a load that fails does not make the edit
                     // count as not applied.
-                    modifiedData = null;
-                    fileContent = EditorFileContent.Original;
+                    edit.EditEnded();
                     return new InPlaceWrite(end);
-                });
-        }
-        catch (Exception ex)
-        {
-            StatusMessage = $"Hex editor error: {ErrorText.Of(ex)}";
-        }
-        finally
-        {
-            // The temporary file is removed in every case (also when the editor did not start, issue #163), unless
-            // it holds an edit that was not applied. The edit stays pending until then: a close must not end the
-            // program before its data is kept.
-            try
-            {
-                await FinishEditorEditAsync(key, modifiedData, tempFile, fileContent, ".bin");
-            }
-            finally
-            {
-                pending?.Dispose();
-            }
-        }
+                }));
     }
 
     // OnSortOptionChanged / OnHexOnlyOptionChanged / OnUseNamesOptionChanged /
