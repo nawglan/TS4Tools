@@ -592,6 +592,59 @@ public class SimDataTuningCheckTests
         result.Counts.OrderOnly.Should().Be(0);
     }
 
+    private const string OuterInnerSchemas = """
+        <Schema name="Outer" schema_hash="0x00000008">
+          <Columns>
+            <Column name="a" type="Int32" flags="0x00000000"/>
+            <Column name="w" type="Vector" flags="0x00000000"/>
+          </Columns>
+        </Schema>
+        <Schema name="Inner" schema_hash="0x00000009">
+          <Columns>
+            <Column name="{0}" type="Int32" flags="0x00000000"/>
+            <Column name="k" type="Int64" flags="0x00000000"/>
+          </Columns>
+        </Schema>
+        """;
+
+    private static string StoredOuter(int a, string column, params (int V, int K)[] inner) =>
+        $"<U type=\"Object\" schema=\"Outer\"><T name=\"a\">{a}</T><L name=\"w\">" + string.Concat(inner.Select(i =>
+            $"<U type=\"Object\" schema=\"Inner\"><T name=\"{column}\">{i.V}</T><T name=\"k\">{i.K}</T></U>")) + "</L></U>";
+
+    private static string TunedOuter(int a, string column, params (int V, string K)[] inner) =>
+        $"<U><T n=\"a\">{a}</T><L n=\"w\">" + string.Concat(inner.Select(i => $"<U><T n=\"{column}\">{i.V}</T><E n=\"k\">{i.K}</E></U>")) + "</L></U>";
+
+    private static byte[] OuterList(string column, params string[] items) =>
+        SimData(Column("list", "Vector"), "<L name=\"list\">" + string.Concat(items) + "</L>", OuterInnerSchemas.Replace("{0}", column, StringComparison.Ordinal));
+
+    [Fact]
+    public void List_WhoseOrderRestsOnAnEnumInANestedListOffItsPlace_IsNotJudgedForTheEnum()
+    {
+        // Review round 4: the pairs in their place fail on a plain difference, the pairs off their place on an enum.
+        // The reason came only from the pairs in their place, so the list was not judged for "shape".
+        const string tuning = "<L n=\"list\">" + "<U><T n=\"a\">1</T><L n=\"w\"><U><T n=\"v\">1</T><E n=\"k\">A</E></U><U><T n=\"v\">2</T><E n=\"k\">B</E></U></L></U>" +
+            "<U><T n=\"a\">2</T><L n=\"w\"><U><T n=\"v\">1</T><E n=\"k\">A</E></U></L></U></L>";
+        var simData = OuterList("v", StoredOuter(2, "v", (1, 1)), StoredOuter(1, "v", (2, 1), (1, 2)));
+
+        var result = Check(tuning, simData);
+
+        ShouldNotJudge(result, "list", SimDataNotJudgedReason.Enum);
+    }
+
+    [Theory]
+    [InlineData("a")]
+    [InlineData("z")]
+    public void SwappedItemsWithNestedListsInAnotherOrder_AreNotJudgedForTheEnumWhateverTheColumnOrder(string column)
+    {
+        // Review round 4: with the number column before the enum (a) the reason was "shape", after it (z) "enum".
+        string tuning = "<L n=\"list\">" + TunedOuter(1, column, (1, "A"), (2, "B")) + TunedOuter(2, column, (3, "C"), (4, "D")) + "</L>";
+        var simData = OuterList(column, StoredOuter(2, column, (4, 2), (3, 1)), StoredOuter(1, column, (2, 2), (1, 1)));
+
+        var result = Check(tuning, simData);
+
+        ShouldNotJudge(result, "list", SimDataNotJudgedReason.Enum);
+    }
+
     [Fact]
     public void NestedLists_CostStepsInProportionToTheirSize()
     {

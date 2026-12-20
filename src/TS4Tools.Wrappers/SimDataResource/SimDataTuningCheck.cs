@@ -536,6 +536,9 @@ public static class SimDataTuningCheck
         private bool _strict;
         private SimDataNotJudgedReason _quietReason;
 
+        // The reason of the first pair that failed in the matching of the current list (see Same).
+        private SimDataNotJudgedReason _matchReason;
+
         // In a test of equality (the matching of list items) nothing is counted or kept: the walk only looks for a
         // difference.
         private int _quiet;
@@ -808,21 +811,34 @@ public static class SimDataTuningCheck
 
             var seen = new bool[n];
             int missing = 0;
-            foreach (int a in unmatched)
-            {
-                Step();
-                if (Stop)
-                    return;
 
-                // An item of the SimData that a failed search reached cannot lead to a free item while no match
-                // moves, so the marks stay until a search succeeds. Each failed search then adds only new items.
-                if (Augment(a, n, seen, owner, equal, left, right))
+            // The matching of a nested list has its own reason, so the field of this list is saved and restored.
+            var outerMatchReason = _matchReason;
+            _matchReason = SimDataNotJudgedReason.None;
+            SimDataNotJudgedReason matchReason;
+            try
+            {
+                foreach (int a in unmatched)
                 {
-                    Step(n); // the clear of the marks
-                    Array.Clear(seen);
+                    Step();
+                    if (Stop)
+                        return;
+
+                    // An item of the SimData that a failed search reached cannot lead to a free item while no match
+                    // moves, so the marks stay until a search succeeds. Each failed search then adds only new items.
+                    if (Augment(a, n, seen, owner, equal, left, right))
+                    {
+                        Step(n); // the clear of the marks
+                        Array.Clear(seen);
+                    }
+                    else
+                        missing++;
                 }
-                else
-                    missing++;
+            }
+            finally
+            {
+                matchReason = _matchReason;
+                _matchReason = outerMatchReason;
             }
 
             if (Stop)
@@ -838,7 +854,7 @@ public static class SimDataTuningCheck
                 {
                     _quietDiffer = true;
                     if (_quietReason == SimDataNotJudgedReason.None)
-                        _quietReason = firstReason;
+                        _quietReason = firstReason != SimDataNotJudgedReason.None ? firstReason : matchReason;
                 }
 
                 return;
@@ -1004,9 +1020,12 @@ public static class SimDataTuningCheck
         private bool Same(int a, int b, int n, Dictionary<long, bool> equal, IReadOnlyList<TuningNode> left, List<SimDataValue> right)
         {
             long cell = ((long)a * n) + b;
+            // A cached false keeps no reason: the reason of a pair is taken the first time that it is compared.
             if (equal.TryGetValue(cell, out bool same))
                 return same;
-            same = Equal(left[a], right[b]);
+            same = Equal(left[a], right[b], out var reason);
+            if (!same && _matchReason == SimDataNotJudgedReason.None)
+                _matchReason = reason;
             if (equal.Count < MaxCachedComparisons)
                 equal[cell] = same;
             return same;
