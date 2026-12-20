@@ -1389,14 +1389,25 @@ public sealed class DbpfPackage : IMutablePackage
         var report = new SaveProgressThrottle(progress, PackageSavePhase.ReplacingFile, source.Length, ignoreReporterErrors: true);
         report.Report(0);
 
-        var buffer = new byte[CopyBufferSize];
-        long copied = 0;
-        int read;
-        while ((read = await source.ReadAsync(buffer, CancellationToken.None).ConfigureAwait(false)) > 0)
+        // Rented, not allocated: each save in place used to allocate 1 MiB here (issue #161 point 5). The pool can
+        // return a larger array, so the reads use the first CopyBufferSize bytes only, and the steps of the progress
+        // stay as they were.
+        var buffer = ArrayPool<byte>.Shared.Rent(CopyBufferSize);
+        try
         {
-            await destination.WriteAsync(buffer.AsMemory(0, read), CancellationToken.None).ConfigureAwait(false);
-            copied += read;
-            report.Report(copied);
+            var chunk = buffer.AsMemory(0, CopyBufferSize);
+            long copied = 0;
+            int read;
+            while ((read = await source.ReadAsync(chunk, CancellationToken.None).ConfigureAwait(false)) > 0)
+            {
+                await destination.WriteAsync(chunk[..read], CancellationToken.None).ConfigureAwait(false);
+                copied += read;
+                report.Report(copied);
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
         }
     }
 
