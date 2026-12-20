@@ -751,6 +751,31 @@ public sealed class ShellHelperTests : IDisposable
         }
     }
 
+    // Issue #179: one rule for a helper file that can hold changes that nothing read (HelperInstance.CheckFile).
+
+    [Fact]
+    public async Task FileHelper_WriteTimeCannotBeReadAfterTheExit_ReadsTheFile()
+    {
+        // The time cannot say that the file is unchanged, so the file can hold changes and is read. Before the one
+        // rule the exception ended the run and the file was deleted.
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var helper = Instance("sh", "-c \"echo y >> \\\"$0\\\"\" \"{}\"");
+        helper.WriteTimeReader = _ => throw new IOException("no time");
+        var name = UniqueResourceName("no-time");
+        try
+        {
+            var result = await helper.ExecuteAsync(new byte[] { (byte)'x', (byte)'\n' }, name);
+
+            result.Success.Should().BeTrue(result.ErrorMessage);
+            Encoding.UTF8.GetString(result.ModifiedData!).Should().Be("x\ny\n");
+            HelperFiles(name).Should().BeEmpty("the data was read, so the file is deleted");
+        }
+        finally
+        {
+            DeleteHelperFiles(name);
+        }
+    }
+
     [Fact]
     public async Task HelperMenuItem_ExecuteCommand_IsCachedAndRunsTheHelper()
     {

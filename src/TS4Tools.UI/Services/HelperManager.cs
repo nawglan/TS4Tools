@@ -432,18 +432,22 @@ public sealed class HelperExecutionResult
     public string? ErrorMessage { get; init; }
 
     /// <summary>
-    /// The file of the helper, if the helper ended and the file could not be read afterward; else null. The file
-    /// can hold the changes of the helper and is the only copy of them, so it is not deleted: the caller tells the
-    /// user where it is. No legacy counterpart: legacy lets the exception of the read end the edit.
+    /// The file of the helper, if the helper ended, the file can hold changes, and nothing read them; else null.
+    /// That happens when the read of the file failed and when the processExited callback threw. The file is the only
+    /// copy of the changes, so it is not deleted: the caller tells the user where it is. No legacy counterpart:
+    /// legacy lets the exception of the read end the edit.
     /// </summary>
     public HelperUnreadFile? UnreadFile { get; init; }
 }
 
-/// <summary>A helper file that was kept because it could not be read after the helper ended.</summary>
+/// <summary>
+/// A helper file that was kept because it can hold changes that nothing read: the read of the file after the helper
+/// ended failed, or the processExited callback threw.
+/// </summary>
 /// <param name="Path">The path of the file.</param>
 /// <param name="Changed">
-/// True if the write time of the file changed while the helper ran: the file holds changes. False if the helper
-/// ignores the write time and the time did not change: the file can hold changes.
+/// True if the write time of the file changed while the helper ran: the file holds changes. False if the time did not
+/// change and the helper ignores it, or the time could not be read: the file can hold changes.
 /// </param>
 public sealed record HelperUnreadFile(string Path, bool Changed);
 
@@ -715,7 +719,7 @@ public sealed class HelperInstance
         // True while the file can hold changes that were not read: from the read of the file after the helper
         // ended until that read returns. A read that fails leaves it true, and the file is then kept.
         var unread = false;
-        var changed = false;
+        var state = HelperFileState.NoChanges;
         HelperUnreadFile? keptFile = null;
 
         // True while the processExited callback runs. The program has ended, so its file can hold its changes, and
@@ -739,6 +743,7 @@ public sealed class HelperInstance
             processExited?.Invoke();
             inExitCallback = false;
 
+            state = CheckFile(tempFile, lastWriteTime);
             if (!success)
             {
                 return new HelperExecutionResult
@@ -748,23 +753,17 @@ public sealed class HelperInstance
                 };
             }
 
-            // Check for modifications
-            if (!IsReadOnly)
+            // Check for modifications. A file that is gone is read too, as before: the read fails and says so.
+            if (state != HelperFileState.NoChanges)
             {
-                var newWriteTime = File.GetLastWriteTimeUtc(tempFile);
-
-                changed = newWriteTime != lastWriteTime;
-                if (IgnoreWriteTimestamp || changed)
+                unread = true;
+                var modifiedData = await File.ReadAllBytesAsync(tempFile);
+                unread = false;
+                return new HelperExecutionResult
                 {
-                    unread = true;
-                    var modifiedData = await File.ReadAllBytesAsync(tempFile);
-                    unread = false;
-                    return new HelperExecutionResult
-                    {
-                        Success = true,
-                        ModifiedData = modifiedData
-                    };
-                }
+                    Success = true,
+                    ModifiedData = modifiedData
+                };
             }
 
             return new HelperExecutionResult { Success = true };
@@ -773,8 +772,13 @@ public sealed class HelperInstance
         {
             // The file was the only copy of the changes of the helper: it is kept, not deleted (as the file of the
             // text and the hex editor, issue #160).
-            if (inExitCallback) unread = CanHoldUnreadChanges(tempFile, lastWriteTime, out changed);
-            if (unread && File.Exists(tempFile)) keptFile = new HelperUnreadFile(tempFile, changed);
+            if (inExitCallback)
+            {
+                state = CheckFile(tempFile, lastWriteTime);
+                unread = state is HelperFileState.Changed or HelperFileState.MaybeChanged;
+            }
+
+            if (unread && File.Exists(tempFile)) keptFile = new HelperUnreadFile(tempFile, state == HelperFileState.Changed);
             return new HelperExecutionResult
             {
                 Success = false,
@@ -799,29 +803,54 @@ public sealed class HelperInstance
         }
     }
 
+    /// <summary>What the file of a helper that ended can hold; see <see cref="CheckFile"/>.</summary>
+    private enum HelperFileState
+    {
+        /// <summary>The helper is read-only, or the write time did not change and the helper does not ignore it.</summary>
+        NoChanges,
+
+        /// <summary>The write time did not change and the helper ignores it, or the time could not be read.</summary>
+        MaybeChanged,
+
+        /// <summary>The write time changed: the file holds changes.</summary>
+        Changed,
+
+        /// <summary>The file is gone: there is nothing to keep.</summary>
+        Gone
+    }
+
     /// <summary>
-    /// Whether the file of a helper that ended can hold changes that were not read, when the step that reads it did
-    /// not run (the processExited callback threw): the same test as the read, the write time changed or the helper
-    /// ignores it. A file whose write time cannot be read counts as one that can hold changes.
+    /// The one rule for what the file of a helper that ended can hold (issue #179). The read after a normal exit and a
+    /// processExited callback that throws use it: a file that is
+    /// <see cref="HelperFileState.Changed"/> or <see cref="HelperFileState.MaybeChanged"/> holds changes that nothing
+    /// may delete before they are read, applied or kept.
     /// </summary>
     /// <param name="file">The file of the helper.</param>
     /// <param name="writtenTime">The write time of the file when it was written for the helper.</param>
-    /// <param name="changed">Set to whether the write time changed.</param>
-    private bool CanHoldUnreadChanges(string file, DateTime writtenTime, out bool changed)
+    /// <remarks>
+    /// Source: legacy_references/Sims4Tools/s4pi Extras/Helpers/Helpers.cs lines 188 (a read-only helper gives no
+    /// data) and 239-250 (copyFrom: the file is read when the helper ignores the write time or the time changed).
+    /// Planned difference from legacy: a write time that cannot be read counts as one that can hold changes, so the
+    /// file is read or kept. Legacy lets the exception end the edit and deletes the file.
+    /// </remarks>
+    private HelperFileState CheckFile(string file, DateTime writtenTime)
     {
-        changed = false;
-        if (IsReadOnly) return false;
+        if (IsReadOnly) return HelperFileState.NoChanges;
+        if (!File.Exists(file)) return HelperFileState.Gone;
         try
         {
-            changed = File.GetLastWriteTimeUtc(file) != writtenTime;
+            if (WriteTimeReader(file) != writtenTime) return HelperFileState.Changed;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return true;
+            return HelperFileState.MaybeChanged;
         }
 
-        return changed || IgnoreWriteTimestamp;
+        return IgnoreWriteTimestamp ? HelperFileState.MaybeChanged : HelperFileState.NoChanges;
     }
+
+    /// <summary>Reads the write time of the helper file after the helper ended (replaceable for tests).</summary>
+    internal Func<string, DateTime> WriteTimeReader { get; set; } = File.GetLastWriteTimeUtc;
 
     private async Task<HelperExecutionResult> ExecuteWithClipboardAsync(
         ReadOnlyMemory<byte> resourceData,
