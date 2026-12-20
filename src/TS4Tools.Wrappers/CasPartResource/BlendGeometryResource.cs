@@ -130,13 +130,16 @@ public sealed class BlendGeometryResource : TypedResource
         var result = new int[BlendMap.Count];
         long running = 0;
         int entry = 0;
-        // Planned difference from MorphMaker (BGEO.cs lines 129-137): MorphMaker checks for a LOD boundary once per
-        // vertex, so it steps over at most one LOD at each vertex, and it caps its LOD counter at 3. A LOD with 0
-        // vertices that has vectors gives it other indexes, and so can a LOD after the fourth whose size differs from
-        // the fourth (five LODs of one size give the same indexes both ways). This loop steps over the vectors of
-        // each LOD before, also of a LOD with 0 vertices, because the vectors of each LOD follow the vectors of the
-        // LOD before it in the file. No game resource reaches either case: all 4,776 have 4 LODs, and each LOD with 0
-        // vertices (50 resources have one) also has 0 vectors, so both ways give the same indexes.
+        // Planned difference from MorphMaker (BGEO.cs lines 129-137): MorphMaker tests for a LOD boundary once per
+        // vertex, and it caps its LOD counter at 3. After a LOD with 0 vertices that is not the first LOD, its test is
+        // never true again, so it takes no later LOD step. After the fourth LOD, it takes the vertex count and the
+        // vector count of the fourth LOD at each boundary. So it can give other indexes in two cases: a LOD with 0
+        // vertices that has vectors or that a LOD with vertices follows, and a LOD after the fourth whose counts differ
+        // from the fourth (five LODs of one size give the same indexes both ways). This loop steps over the vectors of
+        // each LOD before, also of a LOD with 0 vertices, because the vectors of each LOD follow the vectors of the LOD
+        // before it in the file. No game resource reaches either case: all 4,776 have 4 LODs, and in the 50 resources
+        // that have LODs with 0 vertices, those LODs have 0 vectors and come after the last LOD with vertices. So both
+        // ways give the same indexes.
         for (int l = 0; l < Lods.Count; l++)
         {
             // MorphMaker BGEO.cs lines 131-137: at each LOD boundary the index steps over the vectors of the LOD before.
