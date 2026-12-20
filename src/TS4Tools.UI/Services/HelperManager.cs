@@ -448,8 +448,10 @@ public sealed class HelperExecutionResult
 /// </summary>
 /// <param name="Path">The path of the file.</param>
 /// <param name="Changed">
-/// True if the write time of the file changed while the helper ran: the file holds changes. False if the time did not
-/// change and the helper ignores it, or the time could not be read: the file can hold changes.
+/// True if the file holds changes: its write time changed while the helper ran, or its content is known to differ
+/// from the data that the helper received (compared after an exit with an error code). False if the file can hold
+/// changes but its content was not compared (a read that failed after a normal exit, or a processExited callback
+/// that threw) or could not be read.
 /// </param>
 public sealed record HelperUnreadFile(string Path, bool Changed);
 

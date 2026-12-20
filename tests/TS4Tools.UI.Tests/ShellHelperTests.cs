@@ -1008,6 +1008,63 @@ public sealed class ShellHelperTests : IDisposable
         }
     }
 
+    // Issue #179, review round 4: a change that keeps the length of the file. The length check cannot see it, so only
+    // the comparison of the content does.
+
+    /// <summary>Overwrites the first byte of the file with "z" in place, so its length stays, and exits 3.</summary>
+    private const string OverwriteFirstByteAndFail =
+        "-c \"printf z | dd of=\\\"$0\\\" bs=1 count=1 conv=notrunc 2>/dev/null; exit 3\" \"{}\"";
+
+    /// <summary>As <see cref="OverwriteFirstByteAndFail"/>, and sets the write time back to the time before.</summary>
+    private const string OverwriteFirstByteKeepTimeAndFail =
+        "-c \"cp -p \\\"$0\\\" \\\"$0.t\\\"; printf z | dd of=\\\"$0\\\" bs=1 count=1 conv=notrunc 2>/dev/null; " +
+        "touch -r \\\"$0.t\\\" \\\"$0\\\"; rm \\\"$0.t\\\"; exit 3\" \"{}\"";
+
+    [Fact]
+    public async Task FileHelper_IgnoresWriteTime_ErrorExit_SameLengthDifferentContent_KeepsTheFileAsChanged()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var helper = Instance("sh", OverwriteFirstByteKeepTimeAndFail, ignoreTs: true);
+        var name = UniqueResourceName("same-length-ignore");
+        try
+        {
+            var result = await helper.ExecuteAsync(new byte[] { (byte)'x', (byte)'\n' }, name);
+
+            result.Success.Should().BeFalse();
+            result.ModifiedData.Should().BeNull();
+            result.UnreadFile.Should().NotBeNull();
+            result.UnreadFile!.Changed.Should().BeTrue("the content is known to differ");
+            File.ReadAllText(result.UnreadFile.Path).Should().Be("z\n");
+        }
+        finally
+        {
+            DeleteHelperFiles(name);
+        }
+    }
+
+    [Fact]
+    public async Task FileHelper_WriteTimeCannotBeRead_ErrorExit_SameLengthDifferentContent_KeepsTheFileAsChanged()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var helper = Instance("sh", OverwriteFirstByteAndFail);
+        helper.WriteTimeReader = _ => throw new IOException("no time");
+        var name = UniqueResourceName("same-length-no-time");
+        try
+        {
+            var result = await helper.ExecuteAsync(new byte[] { (byte)'x', (byte)'\n' }, name);
+
+            result.Success.Should().BeFalse();
+            result.ModifiedData.Should().BeNull();
+            result.UnreadFile.Should().NotBeNull();
+            result.UnreadFile!.Changed.Should().BeTrue("the content is known to differ");
+            File.ReadAllText(result.UnreadFile.Path).Should().Be("z\n");
+        }
+        finally
+        {
+            DeleteHelperFiles(name);
+        }
+    }
+
     [Fact]
     public void CheckFile_FileIsGone_GivesGone()
     {
@@ -1159,6 +1216,42 @@ public sealed class ShellHelperTests : IDisposable
             File.ReadAllText(kept).Should().EndWith("y\n");
             vm.ExternalEditsPendingForTesting.Should().Be(0);
             vm.IsPackageDirty.Should().BeFalse("the data of a helper that failed is not applied");
+            dialogs.CommitPrompts.Should().BeEmpty();
+        }
+        finally
+        {
+            foreach (var file in FilesWithStem(stem)) File.Delete(file);
+            await vm.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task ViewModel_IgnoreTimeHelper_ErrorExit_SameLengthDifferentContent_TheStatusSaysTheDataWasKept()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var (vm, _, dialogs) = await CreateViewModelAsync();
+        var key = new ResourceKey(0x220557DA, 0x7E57, (ulong)Random.Shared.NextInt64(1, long.MaxValue));
+        var helper = new HelperInstance(
+            new HelperDefinition
+            {
+                Id = "test",
+                Label = "Test helper",
+                Command = "sh",
+                Arguments = OverwriteFirstByteKeepTimeAndFail,
+                IgnoreWriteTimestamp = true
+            },
+            key.ResourceType, key.ResourceGroup, key.Instance);
+        var stem = ExternalEditFile.Stem(key);
+        try
+        {
+            await vm.ExecuteHelperAsync(helper);
+
+            var kept = FilesWithStem(stem).Should().ContainSingle().Subject;
+            vm.StatusMessage.Should().Be(
+                "Helper error: Helper process exited with code 3. The edited data was kept: "
+                + TS4Tools.UI.ErrorText.Redact(kept));
+            File.ReadAllBytes(kept)[0].Should().Be((byte)'z');
+            vm.IsPackageDirty.Should().BeFalse();
             dialogs.CommitPrompts.Should().BeEmpty();
         }
         finally
