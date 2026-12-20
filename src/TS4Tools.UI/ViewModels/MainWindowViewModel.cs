@@ -375,6 +375,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         if (_package == null)
         {
             StopResourceNameRead();
+            OnPropertyChanged(nameof(VisibleCount));
             return;
         }
 
@@ -3519,6 +3520,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         FilteredResources.Clear();
         PackageInfo.Update(null);
         UpdateTitle();
+        OnPropertyChanged(nameof(VisibleCount)); // the Filter pane shows the count of the list that was just cleared
         OnPropertyChanged(nameof(HasOpenPackage));
         OnPropertyChanged(nameof(ResourceCount));
         OnPropertyChanged(nameof(CanSave));
