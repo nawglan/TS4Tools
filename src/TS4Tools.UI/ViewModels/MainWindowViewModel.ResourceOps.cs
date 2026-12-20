@@ -3832,9 +3832,8 @@ public partial class MainWindowViewModel
     /// thread and does no clean-up. The clean-up was added for GitHub issue 169. The write, the delete and the look
     /// for a partial file each run off the UI thread, through the methods of <see cref="IFileSystemService"/> that
     /// leave the calling thread (GitHub issues 202 and 204): each call can block for seconds on a dropped network
-    /// share. Only the logic of the export is here: what a failed write left in the folder. The bytes are copied from
-    /// <paramref name="data"/> on the calling thread, which reads the package; the package is never read from the other
-    /// thread. The work of one file is not given the token of the busy holder: a file that was started is finished.
+    /// share. Only the logic of the export is here: what a failed write left in the folder. The data is written with
+    /// no copy (GitHub issue 173); the package itself is never read from the other thread. The work of one file is not given the token of the busy holder: a file that was started is finished.
     /// </remarks>
     /// <returns>
     /// The outcome: the failure of the write that the export reports (null when the file was written), which
@@ -3847,7 +3846,10 @@ public partial class MainWindowViewModel
         ExceptionDispatchInfo failure;
         try
         {
-            await _fileSystem.WriteAllBytesAsync(path, data.ToArray());
+            // No copy: the data stays valid and unchanged until the write ends. GetResourceDataAsync gives an array
+            // that the read allocated, or the array that the entry holds for data changed in memory, never a pooled
+            // buffer, and the busy state of the export stops every change of the package meanwhile (GitHub issue 173).
+            await _fileSystem.WriteAllBytesAsync(path, data);
             return default;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

@@ -25,8 +25,9 @@ public sealed class FileSystemService : IFileSystemService
         => File.ReadAllBytesAsync(path, cancellationToken);
 
     /// <inheritdoc />
-    /// <remarks>Task.Run: File.WriteAllBytesAsync opens the file on the calling thread (GitHub issue 204).</remarks>
-    public Task WriteAllBytesAsync(string path, byte[] bytes, CancellationToken cancellationToken = default)
+    /// <remarks>Task.Run: File.WriteAllBytesAsync opens the file on the calling thread (GitHub issue 204). The overload
+    /// of File.WriteAllBytesAsync that takes ReadOnlyMemory (.NET 9 and later) writes the memory with no copy.</remarks>
+    public Task WriteAllBytesAsync(string path, ReadOnlyMemory<byte> bytes, CancellationToken cancellationToken = default)
         => Task.Run(() => File.WriteAllBytesAsync(path, bytes, cancellationToken), cancellationToken);
 
     /// <inheritdoc />

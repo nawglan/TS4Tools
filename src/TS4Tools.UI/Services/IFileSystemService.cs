@@ -31,7 +31,13 @@ public interface IFileSystemService
     /// thread: <see cref="File.WriteAllBytesAsync(string, byte[], CancellationToken)"/> opens the file on the calling
     /// thread before it returns its task, and that open can block on a dropped share.
     /// </summary>
-    Task WriteAllBytesAsync(string path, byte[] bytes, CancellationToken cancellationToken = default);
+    /// <remarks>
+    /// The bytes are written as they are given, with no copy (GitHub issue 173: the export copied each resource one
+    /// more time to pass a <c>byte[]</c>). So the caller must keep <paramref name="bytes"/> valid and must not change
+    /// them until the returned task ends: no buffer that returns to a pool before that, and no write into the memory
+    /// from another thread meanwhile. A <c>byte[]</c> converts to the parameter with no copy.
+    /// </remarks>
+    Task WriteAllBytesAsync(string path, ReadOnlyMemory<byte> bytes, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Asynchronously reads all text from a file.

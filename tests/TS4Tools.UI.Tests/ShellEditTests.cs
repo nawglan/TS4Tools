@@ -324,7 +324,7 @@ public sealed class ShellEditTests
     {
         // The hex editor starts through the process launcher seam, like the text editor.
         MockFileSystemService? fs = null;
-        var launcher = new FakeLauncher(async (_, args) => await fs!.WriteAllBytesAsync(args, [7, 7, 7]));
+        var launcher = new FakeLauncher(async (_, args) => await fs!.WriteAllBytesAsync(args, new byte[] { 7, 7, 7 }));
         var (vm, mockFs, _) = await CreateAsync(new AppSettings { HexEditorCommand = "hexed" }, launcher);
         fs = mockFs;
         await SelectAsync(vm, TextKey);
@@ -372,7 +372,7 @@ public sealed class ShellEditTests
         var launcher = new FakeLauncher(async (_, args) =>
         {
             await exit.Task;
-            await fs!.WriteAllBytesAsync(args, [7, 7, 7]);
+            await fs!.WriteAllBytesAsync(args, new byte[] { 7, 7, 7 });
         });
         var (vm, mockFs, _) = await CreateAsync(new AppSettings { HexEditorCommand = "hexed" }, launcher);
         fs = mockFs;
@@ -434,7 +434,7 @@ public sealed class ShellEditTests
     public async Task HexEditor_WindowClosedWhileTheEditedFileIsRead_TheCloseIsRefused()
     {
         MockFileSystemService? fs = null;
-        var launcher = new FakeLauncher(async (_, args) => await fs!.WriteAllBytesAsync(args, [7, 7, 7]));
+        var launcher = new FakeLauncher(async (_, args) => await fs!.WriteAllBytesAsync(args, new byte[] { 7, 7, 7 }));
         var (vm, mockFs, _) = await CreateAsync(new AppSettings { HexEditorCommand = "hexed" }, launcher);
         fs = mockFs;
         await SelectAsync(vm, TextKey);
@@ -459,7 +459,7 @@ public sealed class ShellEditTests
         var launcher = new FakeLauncher(async (_, args) =>
         {
             await exit.Task;
-            await fs!.WriteAllBytesAsync(args, [7, 7, 7]);
+            await fs!.WriteAllBytesAsync(args, new byte[] { 7, 7, 7 });
         });
         var dialogs = new FakeDialogService();
         dialogs.SaveAnswers.Enqueue(SavePromptResult.DontSave);

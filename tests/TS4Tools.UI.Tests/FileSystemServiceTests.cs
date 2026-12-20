@@ -470,7 +470,7 @@ public class FileSystemServiceTests
             {
                 try
                 {
-                    returned.SetResult(FileSystemService.Instance.WriteAllBytesAsync(pipe, [1, 2, 3]));
+                    returned.SetResult(FileSystemService.Instance.WriteAllBytesAsync(pipe, new byte[] { 1, 2, 3 }));
                 }
                 catch (Exception ex)
                 {

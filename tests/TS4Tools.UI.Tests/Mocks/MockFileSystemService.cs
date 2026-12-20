@@ -180,12 +180,21 @@ public sealed class MockFileSystemService : IFileSystemService
     /// hooks <see cref="BeforeWriteBytes"/>, <see cref="FailWriteBytes"/> and <see cref="WriteBytesError"/> run on a
     /// thread-pool thread.
     /// </summary>
-    public Task WriteAllBytesAsync(string path, byte[] bytes, CancellationToken cancellationToken = default)
+    public Task WriteAllBytesAsync(string path, ReadOnlyMemory<byte> bytes, CancellationToken cancellationToken = default)
         => Task.Run(() => WriteAllBytesHereAsync(path, bytes), cancellationToken);
 
-    private async Task WriteAllBytesHereAsync(string path, byte[] bytes)
+    /// <summary>
+    /// Runs at the start of a write of file bytes, on its thread-pool thread, with the path and the memory as the caller
+    /// gave it (no copy): a test can see whether the caller copied its data (GitHub issue 173). The mock stores a copy
+    /// of the bytes, as a file holds its own.
+    /// </summary>
+    public Action<string, ReadOnlyMemory<byte>>? OnWriteBytes { get; set; }
+
+    private async Task WriteAllBytesHereAsync(string path, ReadOnlyMemory<byte> memory)
     {
         Log($"WriteAllBytesAsync: {path}");
+        if (OnWriteBytes is { } onWrite) FakeFailures.Run(nameof(OnWriteBytes), () => onWrite(path, memory), FakeFailureScope.AssertionsOnly);
+        var bytes = memory.ToArray();
         if (BeforeWriteBytes is { } before) await FakeFailures.RunAsync(nameof(BeforeWriteBytes), () => before(path), FakeFailureScope.AssertionsOnly);
         if (FailWriteBytes is { } failWrite && FakeFailures.Run(nameof(FailWriteBytes), () => failWrite(path), FakeFailureScope.AssertionsOnly))
         {

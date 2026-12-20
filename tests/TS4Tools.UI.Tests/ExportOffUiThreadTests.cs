@@ -461,4 +461,39 @@ public sealed class ExportOffUiThreadTests : IDisposable
         CallsWereOffTheUiThread();
         await DisposeOnUiAsync(vm);
     }
+
+    [Fact]
+    public async Task ExportToFolder_PassesTheDataOfTheResourceToTheWrite_WithNoCopy()
+    {
+        // GitHub issue 173: the export copied each resource (data.ToArray()) to pass a byte[] to the write. The data of
+        // a resource that is changed in memory is the array that the entry holds, the same at each read, so the write
+        // must get that array itself.
+        var vm = await OpenSelectedAsync(2);
+        ArraySegment<byte> held = default;
+        await Within(_ui.RunAsync(async () =>
+        {
+            var package = vm.CurrentPackageForTesting!;
+            var entry = vm.Resources[0].Entry!;
+            package.ReplaceResource(entry, Enumerable.Repeat((byte)7, 40).ToArray());
+            MemoryMarshal.TryGetArray(await package.GetResourceDataAsync(entry), out held).Should().BeTrue();
+            MemoryMarshal.TryGetArray(await package.GetResourceDataAsync(entry), out var again).Should().BeTrue();
+            again.Array.Should().BeSameAs(held.Array, "the entry gives the array that it holds at each read");
+        }), "the resource is changed in memory");
+        var written = new ConcurrentDictionary<string, ArraySegment<byte>>();
+        _fileSystem.OnWriteBytes = (path, memory) =>
+        {
+            if (MemoryMarshal.TryGetArray(memory, out var segment)) written[path] = segment;
+        };
+        _ops.ExportFolders.Enqueue(OutDir);
+
+        await Within(_ui.RunAsync(() => vm.ExportToFolderCommand.ExecuteAsync(null)), "the export ends");
+
+        vm.StatusMessage.Should().Be("Exported 2 resources to folder");
+        written.Should().ContainKey(OutFile(0));
+        written[OutFile(0)].Array.Should().BeSameAs(held.Array, "the write gets the data of the resource, not a copy");
+        written[OutFile(0)].Offset.Should().Be(held.Offset);
+        written[OutFile(0)].Count.Should().Be(held.Count);
+        _fileSystem.WrittenFiles[OutFile(0)].Should().Equal(Enumerable.Repeat((byte)7, 40));
+        await DisposeOnUiAsync(vm);
+    }
 }
