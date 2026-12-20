@@ -742,13 +742,13 @@ public sealed class HelperInstance
             var (cmd, args) = ExpandArgumentList(tempFile, properties);
 
             // Execute the helper
-            var success = await ExecuteProcessAsync(cmd, args);
+            var exitCode = await ExecuteProcessAsync(cmd, args);
             inExitCallback = true;
             processExited?.Invoke();
             inExitCallback = false;
 
             state = CheckFile(tempFile, lastWriteTime);
-            if (!success)
+            if (exitCode != 0)
             {
                 // Planned difference from legacy: legacy reads nothing after an exit code that is not zero and
                 // deletes the file (legacy_references/Sims4Tools/s4pi Extras/Helpers/Helpers.cs lines 187-188 and
@@ -760,7 +760,7 @@ public sealed class HelperInstance
                 return new HelperExecutionResult
                 {
                     Success = false,
-                    ErrorMessage = $"Helper process exited with non-zero code",
+                    ErrorMessage = ExitCodeMessage(exitCode),
                     UnreadFile = keptFile
                 };
             }
@@ -924,14 +924,14 @@ public sealed class HelperInstance
             await clipboard.SetHelperDataAsync(resourceData.ToArray());
 
             var (cmd, args) = ExpandArgumentList(null, properties);
-            var success = await ExecuteProcessAsync(cmd, args);
+            var exitCode = await ExecuteProcessAsync(cmd, args);
             processExited?.Invoke();
-            if (!success)
+            if (exitCode != 0)
             {
                 return new HelperExecutionResult
                 {
                     Success = false,
-                    ErrorMessage = $"Helper process exited with non-zero code"
+                    ErrorMessage = ExitCodeMessage(exitCode)
                 };
             }
 
@@ -951,12 +951,29 @@ public sealed class HelperInstance
     }
 
     /// <summary>
+    /// The error message for a helper that exited with a code that is not zero: "Helper process exited with code N".
+    /// A negative code (on Windows a crash code such as -1073741819) also gets its hex form, such as 0xC0000005,
+    /// which is the form that Windows documents and that a search finds.
+    /// </summary>
+    /// <param name="exitCode">The exit code of the helper.</param>
+    /// <remarks>
+    /// Planned difference from legacy: legacy Execute returns only whether the code is 0
+    /// (legacy_references/Sims4Tools/s4pi Extras/Helpers/Helpers.cs line 278) and says nothing about it. The code
+    /// tells the user or the author of the helper why it failed, and the edit of an error exit is now kept, so the
+    /// user needs to know what happened.
+    /// </remarks>
+    internal static string ExitCodeMessage(int exitCode) => exitCode < 0
+        ? string.Create(CultureInfo.InvariantCulture, $"Helper process exited with code {exitCode} (0x{exitCode:X8})")
+        : string.Create(CultureInfo.InvariantCulture, $"Helper process exited with code {exitCode}");
+
+    /// <summary>
     /// Executes a process and waits for it to exit.
     /// </summary>
+    /// <returns>The exit code of the process; 0 means that it finished.</returns>
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pi Extras/Helpers/Helpers.cs lines 259-278
     /// </remarks>
-    private static async Task<bool> ExecuteProcessAsync(string command, IReadOnlyList<string> arguments)
+    private static async Task<int> ExecuteProcessAsync(string command, IReadOnlyList<string> arguments)
     {
         using var process = new Process();
         process.StartInfo.FileName = command;
@@ -977,7 +994,7 @@ public sealed class HelperInstance
 
         await process.WaitForExitAsync();
 
-        return process.ExitCode == 0;
+        return process.ExitCode;
     }
 }
 

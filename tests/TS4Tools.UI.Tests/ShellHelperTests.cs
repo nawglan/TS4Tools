@@ -300,6 +300,36 @@ public sealed class ShellHelperTests : IDisposable
 
         result.Success.Should().BeFalse();
         result.ModifiedData.Should().BeNull();
+        result.ErrorMessage.Should().Be("Helper process exited with code 3");
+    }
+
+    [Fact]
+    public async Task FileHelper_NonZeroExit_TheMessageGivesTheCode()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var name = UniqueResourceName("exit-code-text");
+        try
+        {
+            var result = await Instance("sh", "-c \"exit 42\" \"{}\"").ExecuteAsync(new byte[] { 1 }, name);
+
+            result.ErrorMessage.Should().Be("Helper process exited with code 42");
+        }
+        finally
+        {
+            DeleteHelperFiles(name);
+        }
+    }
+
+    [Theory]
+    [InlineData(1, "Helper process exited with code 1")]
+    [InlineData(255, "Helper process exited with code 255")]
+    [InlineData(-1073741819, "Helper process exited with code -1073741819 (0xC0000005)")]
+    [InlineData(-1, "Helper process exited with code -1 (0xFFFFFFFF)")]
+    public void ExitCodeMessage_GivesTheCode_AndTheHexFormOfANegativeCode(int code, string expected)
+    {
+        // Legacy Execute gives only whether the code is 0 (Helpers.cs line 278). A negative code is a Windows crash
+        // code, which Windows documents in hex.
+        HelperInstance.ExitCodeMessage(code).Should().Be(expected);
     }
 
     [Fact]
@@ -984,7 +1014,7 @@ public sealed class ShellHelperTests : IDisposable
         {
             await vm.ExecuteHelperAsync(helper);
 
-            vm.StatusMessage.Should().Be("Helper error: Helper process exited with non-zero code");
+            vm.StatusMessage.Should().Be("Helper error: Helper process exited with code 3");
             FilesWithStem(stem).Should().BeEmpty();
             vm.ExternalEditsPendingForTesting.Should().Be(0);
             vm.IsPackageDirty.Should().BeFalse();
@@ -1007,7 +1037,7 @@ public sealed class ShellHelperTests : IDisposable
         {
             await vm.ExecuteHelperAsync(helper);
 
-            vm.StatusMessage.Should().Be("Helper error: Helper process exited with non-zero code");
+            vm.StatusMessage.Should().Be("Helper error: Helper process exited with code 3");
             vm.ExternalEditsPendingForTesting.Should().Be(0);
             dialogs.CommitPrompts.Should().BeEmpty();
         }
@@ -1030,7 +1060,7 @@ public sealed class ShellHelperTests : IDisposable
 
             var kept = FilesWithStem(stem).Should().ContainSingle().Subject;
             vm.StatusMessage.Should().Be(
-                "Helper error: Helper process exited with non-zero code. The edited data was kept: "
+                "Helper error: Helper process exited with code 3. The edited data was kept: "
                 + TS4Tools.UI.ErrorText.Redact(kept));
             File.ReadAllText(kept).Should().EndWith("y\n");
             vm.ExternalEditsPendingForTesting.Should().Be(0);
