@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using TS4Tools.Package;
+using TS4Tools.Privacy;
 using Xunit;
 
 namespace TS4Tools.Cli.Tests;
@@ -293,19 +294,74 @@ public class UnpackTypeFilterTests
     }
 
     [Fact]
-    public async Task UnpackTypeThenPack_FileWithTheKeyOfSeveralResourcesThatWereNotUnpacked_IsRefused()
+    public async Task UnpackTypeThenPack_SuffixOfAKeyThatIsThereOnce_AddsADuplicate_AndKeepsTheOriginal()
+    {
+        // .1 is the name of a second entry with the key; the source holds one, so the file is a wanted duplicate.
+        using var scratch = new Scratch();
+        string original = await CreateSampleAsync(scratch);
+        string dir = await UnpackAsync(original, scratch.PathOf("work"), "--type", "0x03B33DDF");
+        await File.WriteAllBytesAsync(Path.Combine(dir, "resources", KeyFormat.FileName(PlainKey, 1)), [1, 2, 3]);
+        string rebuilt = scratch.PathOf("rebuilt.package");
+
+        var run = await CliRunner.RunAsync("pack", dir, rebuilt);
+        run.ExitCode.Should().Be(0, run.Err);
+        run.Err.Should().NotContain("replaced:").And.Contain("added as a duplicate");
+        await using var a = await DbpfPackage.OpenAsync(original);
+        await using var b = await DbpfPackage.OpenAsync(rebuilt);
+        b.ResourceCount.Should().Be(8);
+        (await b.GetResourceDataAsync(b.Resources[2])).ToArray().Should().Equal((await a.GetResourceDataAsync(a.Resources[2])).ToArray());
+        b.Resources[^1].Key.Should().Be(PlainKey);
+        (await b.GetResourceDataAsync(b.Resources[^1])).ToArray().Should().Equal(1, 2, 3);
+    }
+
+    [Fact]
+    public async Task UnpackTypeThenPack_SuffixesPickTheEntryOfTheKey_AndBeyondTheCountAdds()
+    {
+        // DupKey is at index 1 (no suffix), 3 (.1) and 6 (.2), as a full unpack names them.
+        using var scratch = new Scratch();
+        string original = await CreateSampleAsync(scratch);
+        string dir = await UnpackAsync(original, scratch.PathOf("work"), "--type", "0x03B33DDF");
+        await File.WriteAllBytesAsync(Path.Combine(dir, "resources", KeyFormat.FileName(DupKey, 0)), [10]);
+        await File.WriteAllBytesAsync(Path.Combine(dir, "resources", KeyFormat.FileName(DupKey, 2)), [12]);
+        await File.WriteAllBytesAsync(Path.Combine(dir, "resources", KeyFormat.FileName(DupKey, 3)), [13]);
+        string rebuilt = scratch.PathOf("rebuilt.package");
+
+        var run = await CliRunner.RunAsync("pack", dir, rebuilt);
+        run.ExitCode.Should().Be(0, run.Err);
+        run.Out.Should().Contain("Packed 8 resources").And.Contain("2 edited, 1 added");
+        await using var a = await DbpfPackage.OpenAsync(original);
+        await using var b = await DbpfPackage.OpenAsync(rebuilt);
+        (await b.GetResourceDataAsync(b.Resources[1])).ToArray().Should().Equal(10);
+        (await b.GetResourceDataAsync(b.Resources[3])).ToArray().Should().Equal((await a.GetResourceDataAsync(a.Resources[3])).ToArray());
+        DbpfPackage.GetUnknown2(b.Resources[3]).Should().Be(3);
+        (await b.GetResourceDataAsync(b.Resources[6])).ToArray().Should().Equal(12);
+        b.Resources[^1].Key.Should().Be(DupKey);
+        (await b.GetResourceDataAsync(b.Resources[^1])).ToArray().Should().Equal(13);
+    }
+
+    [Fact]
+    public async Task UnpackTypeThenPack_FileForTheSecondEntryOnly_ReplacesThatOne()
     {
         using var scratch = new Scratch();
         string original = await CreateSampleAsync(scratch);
         string dir = await UnpackAsync(original, scratch.PathOf("work"), "--type", "0x03B33DDF");
-        await File.WriteAllBytesAsync(Path.Combine(dir, "resources", KeyFormat.FileName(DupKey, 0)), [1]);
+        await File.WriteAllBytesAsync(Path.Combine(dir, "resources", KeyFormat.FileName(DupKey, 1)), [11]);
         string rebuilt = scratch.PathOf("rebuilt.package");
 
         var run = await CliRunner.RunAsync("pack", dir, rebuilt);
-        run.ExitCode.Should().Be(1);
-        run.Err.Should().Contain("3 resources with the key").And.Contain(KeyFormat.Compact(DupKey))
-            .And.Contain("Unpack type 0x12345678");
-        File.Exists(rebuilt).Should().BeFalse();
+        run.ExitCode.Should().Be(0, run.Err);
+        run.Out.Should().Contain("Packed 7 resources").And.Contain("1 edited, 0 added");
+        await using var a = await DbpfPackage.OpenAsync(original);
+        await using var b = await DbpfPackage.OpenAsync(rebuilt);
+        for (int i = 0; i < a.ResourceCount; i++)
+        {
+            byte[] y = (await b.GetResourceDataAsync(b.Resources[i])).ToArray();
+            if (i == 3)
+                y.Should().Equal(11);
+            else
+                y.Should().Equal((await a.GetResourceDataAsync(a.Resources[i])).ToArray());
+        }
+        DbpfPackage.GetUnknown2(b.Resources[3]).Should().Be(3);
     }
 
     [Fact]
@@ -560,7 +616,7 @@ public class UnpackTypeFilterTests
             var run = await CliRunner.RunAsync("pack", dir, Path.Combine(outDir, "out.package"));
             if (Environment.UserName == "root") return; // root writes anyway
             run.ExitCode.Should().Be(1);
-            run.Err.Should().NotContain("source package");
+            run.Err.Should().NotContain("source package").And.Contain("does not allow new files");
         }
         finally
         {
@@ -599,6 +655,9 @@ public class UnpackTypeFilterTests
     [InlineData(@"\\?\C:\in.package")]
     [InlineData(@"\\.\PhysicalDrive0")]
     [InlineData(@"/\server\in.package")]
+    [InlineData(@"\??\UNC\server\share\in.package")]
+    [InlineData(@"\??\C:\in.package")]
+    [InlineData("/??/x")]
     public async Task Pack_ManifestWithANetworkOrDevicePath_IsRefused_AndSourceWorks(string sourcePath)
     {
         using var scratch = new Scratch();
@@ -705,7 +764,7 @@ public class UnpackTypeFilterTests
     {
         using var scratch = new Scratch();
         string original = await CreateSampleAsync(scratch);
-        await using var source = await SourcePackage.OpenAsync(original, checkSize: null, CancellationToken.None);
+        await using var source = await SourcePackage.OpenAsync(original, checkSize: null, PathRedactor.None, CancellationToken.None);
         source.Sha256.Should().Be(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(original))));
         source.Size.Should().Be(new FileInfo(original).Length);
         source.Package.ResourceCount.Should().Be(7);
@@ -733,11 +792,62 @@ public class UnpackTypeFilterTests
         {
             seen = size;
             throw new CliException("size refused");
-        }, CancellationToken.None);
+        }, PathRedactor.None, CancellationToken.None);
         (await act.Should().ThrowAsync<CliException>()).WithMessage("size refused");
         seen.Should().Be(new FileInfo(original).Length);
         // The handle is closed again: the file can be deleted.
         File.Delete(original);
+    }
+
+    [Fact]
+    public async Task Pack_SourceChangedDuringTheSave_WritesNothing()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Skip("Windows does not let another program write the open source package");
+            return;
+        }
+        using var scratch = new Scratch();
+        string original = await CreateSampleAsync(scratch);
+        string dir = await UnpackAsync(original, scratch.PathOf("work"), "--type", "0x220557DA");
+        string rebuilt = scratch.PathOf("rebuilt.package");
+        string? checkedPath = null;
+
+        var run = await CliRunner.RunWithSourceCheckAsync(path =>
+        {
+            checkedPath = path;
+            File.AppendAllText(path, "x");
+        }, "pack", dir, rebuilt);
+        run.ExitCode.Should().Be(1);
+        checkedPath.Should().Be(Path.GetFullPath(original));
+        run.Err.Should().Contain("changed while 'pack' read it. Nothing was written.")
+            .And.Contain("If the package did not change, run 'pack' again. If it was edited, run 'unpack' again.");
+        File.Exists(rebuilt).Should().BeFalse();
+        Directory.GetFiles(scratch.Root).Should().NotContain(f => f.Contains(".tmp-", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task UnpackType_SourceChangedDuringTheUnpack_WritesNoManifest()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Skip("Windows does not let another program write the open source package");
+            return;
+        }
+        using var scratch = new Scratch();
+        string original = await CreateSampleAsync(scratch);
+        string dir = scratch.PathOf("work");
+
+        var run = await CliRunner.RunWithSourceCheckAsync(path => File.AppendAllText(path, "x"),
+            "unpack", original, dir, "--type", "0x220557DA");
+        run.ExitCode.Should().Be(1);
+        run.Err.Should().Contain("changed during the unpack")
+            .And.Contain("holds files of this run and no manifest.json. Run 'unpack' again with --force.");
+        File.Exists(Path.Combine(dir, "manifest.json")).Should().BeFalse();
+
+        // The advice works: with --force, a second unpack (of the changed file) succeeds.
+        run = await CliRunner.RunAsync("unpack", original, dir, "--type", "0x220557DA", "--force");
+        run.ExitCode.Should().Be(0, run.Err);
     }
 
     private static async Task EditManifestAsync(string dir, Action<System.Text.Json.Nodes.JsonObject> edit)

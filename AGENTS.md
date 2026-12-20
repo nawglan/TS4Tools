@@ -438,10 +438,10 @@ Notes:
   the resources that were not written from that package as they are: the same stored bytes, compression label and
   order. If the package is missing or is not the same file, `pack` stops before it writes anything; give its new place
   with `pack --source <package>`. `pack` does not open a network or device path from the manifest (one that starts
-  with two slashes or backslashes, for example a package that was unpacked from a network share): give it with
-  `--source`. Such a resource has no file, so you cannot drop it by deleting a file: unpack its type too. A file with
-  the key of exactly one such resource takes its place (it counts as edited); when several have that key, `pack` stops
-  and you unpack that type. Added files of other keys pack as usual. A type with no resource in the package gives a
+  with two separators, or a separator and `?`, for example a package that was unpacked from a network share), nor a
+  path that is not absolute on this system: give it with `--source`. `unpack --type` and a `pack` that copies need the
+  package not to be open for writing in another program (a plain unpack does not). Such a resource has no file, so you
+  cannot drop it by deleting a file: unpack its type too. A file with the name that a full unpack gives such a resource takes its place (it counts as edited): no `.n` suffix is the first resource with the key in index order, `.1` the second, and so on. A suffix beyond the resources with the key adds a duplicate, and of two files for one resource the first in name order takes the place and the other is added as a duplicate. Added files of other keys pack as usual. A type with no resource in the package gives a
   `note:` line. The manifest holds the absolute path of the source, which can show your account name.
   A resource that was not unpacked is not read: a damaged zlib stream in it gives no warning, is not in
   `repaired-reads.txt`, and is copied as it is.

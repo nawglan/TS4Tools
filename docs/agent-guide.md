@@ -650,8 +650,8 @@ and two fields on each resource that was not written:
   output and no temporary file.
 - `pack --source <package>` reads the source from another place. That file must have the same size and SHA-256.
   `--source` with a manifest that needs no source is an error. An output that is the source package is refused.
-- `pack` does not open a `sourceFullPath` that is a network or device path: one that starts with two slashes or
-  backslashes (`\\server\share\...`, `//server/share/...`, `\\?\...`, `\\.\...`). An unpack folder can come from
+- `pack` does not open a `sourceFullPath` that is a network or device path: one that starts with two separators, or
+  a separator and `?` (`\\server\share\...`, `//server/share/...`, `\\?\...`, `\\.\...`, `\??\UNC\...`). An unpack folder can come from
   another person, and on Windows such a path makes the tool contact a server that the manifest chose, which can send
   your credentials. It also refuses a path that is not absolute on the system that packs. In both cases give the
   package with `--source`. So a package that was unpacked from a network share needs `--source` at `pack`. This check
@@ -661,13 +661,19 @@ and two fields on each resource that was not written:
   repair it.
 - A resource that was not unpacked has no file, so you cannot drop it by deleting a file. To drop it, unpack its type
   too and delete its file.
-- A file in `resources/` with the key of exactly one resource that was not unpacked takes the place of the copy: you
-  extracted it, edited it and put it back. It counts as edited, keeps the place, the compression label and Unknown2
-  of the entry, and is compressed as an edited file with that label is (a RefPack label becomes ZLIB, as for every
-  edited file). `pack` writes a `replaced:` line on stderr. When several resources that were not unpacked have that
-  key, `pack` stops with an error that names the key: unpack that type. When two files have the key, the first in
-  name order takes the place and the second is added as a duplicate, with a warning. Added files of other keys are
-  added as usual.
+- A file in `resources/` with the name that a full unpack gives a resource that was not unpacked takes the place of
+  the copy: you extracted it, edited it and put it back. It counts as edited, keeps the place, the compression label
+  and Unknown2 of the entry, and is compressed as an edited file with that label is (a RefPack label becomes ZLIB, as
+  for every edited file). `pack` writes a `replaced:` line on stderr. The `.n` suffix picks the resource, as in the
+  names of a full unpack: no suffix (or `.0`) is the first resource with the key in index order, `.1` the second, and
+  so on. A suffix beyond the resources with the key adds the file as a duplicate, with a warning: that is how you add
+  a wanted duplicate. When two files pick one resource (for example `x.bnry` and `x.bnry.bak`), the first in name
+  order takes the place and the other is added as a duplicate, with a warning. Files of other keys are added as
+  usual.
+- `unpack --type` and a `pack` that copies read the source through one handle that does not share writing. So no
+  other program may have the package open for writing (Windows refuses the open, and the error says to close that
+  program or to copy the package and use the copy). A plain unpack opens the package so that others can still write
+  it, and does not need this.
 - A resource with no data place in the index (chunk offset `0xFFFFFFFF`) packs as an empty resource with the label of
   the manifest, as in a full unpack and pack.
 - The output line counts the copies: `(... 0 dropped, 53895 copied from the source package)`.

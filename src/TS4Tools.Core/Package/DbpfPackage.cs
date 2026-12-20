@@ -1350,7 +1350,20 @@ public sealed class DbpfPackage : IMutablePackage
     /// The package is written to a temporary file next to the target and moved into place. If the folder does not
     /// allow new files, the save throws <see cref="UnauthorizedAccessException"/> and writes nothing.
     /// </remarks>
-    public async ValueTask SaveAsAsync(string path, IProgress<PackageSaveProgress>? progress, CancellationToken cancellationToken = default)
+    public ValueTask SaveAsAsync(string path, IProgress<PackageSaveProgress>? progress, CancellationToken cancellationToken = default)
+        => SaveAsAsync(path, progress, beforeReplace: null, cancellationToken);
+
+    /// <summary>
+    /// <see cref="SaveAsAsync(string, IProgress{PackageSaveProgress}?, CancellationToken)"/>, and runs
+    /// <paramref name="beforeReplace"/> after the temporary file is written and closed, and before it becomes
+    /// <paramref name="path"/>. An exception of <paramref name="beforeReplace"/> ends the save like any other failure:
+    /// the temporary file is removed, and an existing file at <paramref name="path"/> is kept. <c>ts4tools pack</c>
+    /// checks there that the package it copies chunks from did not change. Legacy has no counterpart.
+    /// </summary>
+    /// <exception cref="ArgumentException"><paramref name="beforeReplace"/> is given for a save onto the package's own
+    /// file, which is done in place and has no temporary file to check.</exception>
+    internal async ValueTask SaveAsAsync(string path, IProgress<PackageSaveProgress>? progress, Action? beforeReplace,
+        CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(path);
@@ -1367,6 +1380,8 @@ public sealed class DbpfPackage : IMutablePackage
                 $"Cannot tell whether {fullPath} is this package's own file; not saving.");
         if (match == FileMatch.Same)
         {
+            if (beforeReplace != null)
+                throw new ArgumentException("A save onto the package's own file has no temporary file to check.", nameof(beforeReplace));
             if (!_stream!.CanWrite)
                 throw new InvalidOperationException(
                     $"Cannot save over {fullPath}: the package is open read-only from that file.");
@@ -1398,6 +1413,7 @@ public sealed class DbpfPackage : IMutablePackage
             {
                 await SaveToStreamAsync(tempStream, progress, cancellationToken).ConfigureAwait(false);
             }
+            beforeReplace?.Invoke();
             File.Move(tmpFile, fullPath, overwrite: true);
         }
         finally

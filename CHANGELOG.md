@@ -66,11 +66,13 @@ Blend geometry (BGEO, type `0x067CAA11`, issue #104):
   (version 1, or 2 with a converted SimData file).
 - `pack` of such a directory stops with an error, and writes nothing, when the source package is missing or is not the
   same file (another size or SHA-256), when it changes or cannot be read during the pack, or when the manifest names it
-  by a network or device path (a path that starts with two slashes or backslashes). In the last case give the package
-  with `--source`. The output line of `pack` ends with `, N copied from the source package` when it copied resources.
+  by a network or device path (a path that starts with two separators, or a separator and `?`) or by a path that is
+  not absolute on this system. In the last two cases give the package with `--source`. `unpack --type` and such a
+  `pack` refuse a package that another program has open for writing. The output line of `pack` ends with `, N copied from the source package` when it copied resources.
   Without such resources the line is as before.
-- A file in `resources/` with the key of exactly one resource that `unpack --type` did not write takes the place of
-  that resource. When several such resources have the key, `pack` stops with an error.
+- A file in `resources/` with the name that a full unpack gives a resource that `unpack --type` did not write takes
+  the place of that resource. The `.n` suffix picks the resource: no suffix is the first with the key in index order,
+  `.1` the second, and so on. A suffix beyond the resources with the key adds a duplicate, as before.
 - The save of a package (`DbpfPackage.SaveAsync`, `SaveAsAsync`, `SaveToStreamAsync`, and so `pack`) no longer keeps the
   stored bytes of each resource until it ends. The peak memory of `pack` on the 750 MB `ClientFullBuild0.package` fell
   from 3.17 GB to 3.04 GB. The output does not change.

@@ -5,8 +5,8 @@
 //   that 'unpack --type' did not write are copied from the source package; see DbpfPackage.AddStoredCopy for the
 //   planned difference from legacy, which imports the decompressed data)
 
-using TS4Tools.IO;
 using TS4Tools.Package;
+using TS4Tools.Privacy;
 using TS4Tools.Wrappers;
 
 namespace TS4Tools.Cli.Commands;
@@ -34,13 +34,18 @@ internal static class PackCommand
             place in the order. The manifest names that package. If it is missing, or its size
             or SHA-256 is not the same as at the unpack, 'pack' stops before it writes anything.
             Such an entry has no file, so it cannot be dropped: to drop it, unpack its type too
-            and delete its file. A file in resources/ with the key of one such entry takes the
-            place of the copy (it counts as edited, and keeps the label and Unknown2 of the
-            entry). When several such entries have that key, 'pack' stops: unpack that type.
+            and delete its file. A file in resources/ with the name that a full unpack gives such
+            an entry takes the place of the copy (it counts as edited, and keeps the label and
+            Unknown2 of the entry). The .n suffix picks the entry: no suffix is the first entry
+            with the key in index order, .1 the second, and so on. A suffix beyond the entries
+            with the key adds a duplicate. When two files name one entry, the first in name order
+            takes the place and the other is added as a duplicate.
             'pack' opens the package at "sourceFullPath" of the manifest, but not a network or
-            device path (\\server\..., //server/...); give such a package with --source.
+            device path (two separators, or a separator and '?', at the start: \\server\...,
+            //server/..., \??\...), and not a path that is not absolute on this system. Give
+            such a package with --source.
             If the package changes or cannot be read while 'pack' copies from it, 'pack' stops
-            and writes nothing.
+            and writes nothing. No other program may have the package open for writing.
         Without a manifest every file in <dir>/resources/ is packed, keyed by its file name. Files in
         subfolders of resources/ are not read. Files whose names
         'unpack --use-s4s-filenames' wrote pack back to their own key.
@@ -120,7 +125,7 @@ internal static class PackCommand
         var replacements = FindReplacements(resources, extras);
 
         // The package that 'unpack --type' read; it stays open until the save, which copies its chunks.
-        await using var source = await OpenSourceAsync(manifest, manifestPath, sourceOption, output, ct).ConfigureAwait(false);
+        await using var source = await OpenSourceAsync(manifest, manifestPath, sourceOption, output, context.Redactor, ct).ConfigureAwait(false);
 
         using var package = DbpfPackage.CreateNew(manifest?.Header.Major ?? 2);
         manifest?.Header.ApplyTo(package);
@@ -269,37 +274,33 @@ internal static class PackCommand
     }
 
     /// <summary>
-    /// Takes out of <paramref name="extras"/> each file whose key is the key of exactly one entry that 'unpack --type'
-    /// did not write, and returns it by the position of that entry. The file then takes the place of the copy. When
-    /// several files have that key, the first one in the sort order takes the place, and the others stay extras
-    /// (added as duplicates with a warning, the rule of two files with one key).
+    /// Takes out of <paramref name="extras"/> each file that names an entry that 'unpack --type' did not write, and
+    /// returns it by the position of that entry. The file then takes the place of the copy. A file names the entry
+    /// that a full unpack gives the same name: <c>.n</c> counts the entries with the key in manifest order, from 0 for
+    /// the name with no suffix (UnpackCommand numbers them so). A file whose position is beyond the entries with the
+    /// key, or is an entry that was unpacked, or is taken by an earlier file in the sort order, stays an extra and is
+    /// added (as a duplicate, with a warning).
     /// </summary>
-    /// <exception cref="CliException">A file has the key of more than one entry that was not unpacked.</exception>
     private static Dictionary<int, (string Name, string Path)> FindReplacements(List<ManifestResource> resources,
         List<(ResourceKey Key, int Dup, string Name, string Path)> extras)
     {
         var result = new Dictionary<int, (string Name, string Path)>();
-        var notUnpacked = new Dictionary<ResourceKey, List<int>>();
+        if (!resources.Any(r => r.Unpacked == false)) return result;
+        var byKey = new Dictionary<ResourceKey, List<int>>();
         for (int i = 0; i < resources.Count; i++)
         {
-            if (resources[i].Unpacked != false) continue;
             var key = resources[i].GetKey();
-            if (!notUnpacked.TryGetValue(key, out var list))
-                notUnpacked[key] = list = [];
+            if (!byKey.TryGetValue(key, out var list))
+                byKey[key] = list = [];
             list.Add(i);
         }
-        if (notUnpacked.Count == 0) return result;
 
         for (int i = 0; i < extras.Count; i++)
         {
-            var (key, _, name, full) = extras[i];
-            if (!notUnpacked.TryGetValue(key, out var positions)) continue;
-            if (positions.Count > 1)
-                throw new CliException(
-                    $"{PackageManifest.ResourcesDirectory}/{name}: the source package holds {positions.Count} resources with the key " +
-                    $"{KeyFormat.Compact(key)} that were not unpacked, so 'pack' cannot tell which one the file replaces. " +
-                    $"Unpack type {KeyFormat.Hex32(key.ResourceType)} with 'unpack --type' and edit its files.");
-            if (result.TryAdd(positions[0], (name, full)))
+            var (key, dup, name, full) = extras[i];
+            if (!byKey.TryGetValue(key, out var positions) || dup >= positions.Count) continue;
+            int position = positions[dup];
+            if (resources[position].Unpacked == false && result.TryAdd(position, (name, full)))
                 extras.RemoveAt(i--);
         }
         return result;
@@ -346,44 +347,29 @@ internal static class PackCommand
     }
 
     /// <summary>
-    /// Saves a package that copies chunks of <paramref name="source"/>. The package is written to a temporary file
-    /// beside the output. Before that file becomes the output, the length and the write time of the source are compared
-    /// with those of its hash, because Linux and macOS let another program write the file while it is open. A failure
-    /// leaves no output and no temporary file.
+    /// Saves a package that copies chunks of <paramref name="source"/>, through the save of a plain pack. Before the
+    /// temporary file becomes the output, the length and the write time of the source are compared with those of its
+    /// hash, because Linux and macOS let another program write the file while it is open. A failure leaves no output
+    /// and no temporary file.
     /// </summary>
     /// <exception cref="CliException">The source changed, or a chunk of it cannot be read.</exception>
     private static async Task SaveFromSourceAsync(DbpfPackage package, string output, SourcePackage source, CliContext context)
     {
-        var ct = context.CancellationToken;
-        string fullOutput = Path.GetFullPath(output);
-        string? parent = Path.GetDirectoryName(fullOutput);
-        if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
-        string temp = TemporaryFile.Beside(fullOutput);
         try
         {
-            await using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1 << 16,
-                             FileOptions.Asynchronous))
+            await SaveAtomicallyAsync(package, output, context.CancellationToken, () =>
             {
-                try
-                {
-                    await package.SaveToStreamAsync(stream, ct).ConfigureAwait(false);
-                }
-                catch (StoredCopyReadException ex)
-                {
+                context.BeforeSourceCheck?.Invoke(source.Path);
+                if (source.ChangedSinceOpen())
                     throw new CliException(
-                        $"cannot copy resource {KeyFormat.Compact(ex.Key)} from the source package {source.Path}: the file changed or cannot be read " +
-                        $"({context.Redactor.Describe(ex.InnerException ?? ex)}). Nothing was written.");
-                }
-            }
-            if (source.ChangedSinceOpen())
-                throw new CliException(
-                    $"the source package {source.Path} changed while 'pack' read it. Nothing was written. If it changed on purpose, run 'unpack' again.");
-            File.Move(temp, fullOutput, overwrite: true);
+                        $"the source package {source.Path} changed while 'pack' read it. Nothing was written. If the package did not change, run 'pack' again. If it was edited, run 'unpack' again.");
+            }).ConfigureAwait(false);
         }
-        finally
+        catch (StoredCopyReadException ex)
         {
-            try { if (File.Exists(temp)) File.Delete(temp); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* the error of the save is the one to report */ }
+            throw new CliException(
+                $"cannot copy resource {KeyFormat.Compact(ex.Key)} from the source package {source.Path}: the file changed or cannot be read " +
+                $"({context.Redactor.Describe(ex.InnerException ?? ex)}). Nothing was written.");
         }
     }
 
@@ -396,7 +382,7 @@ internal static class PackCommand
     /// path, or <paramref name="sourceOption"/> is given for a manifest that needs no source, or the output is the
     /// source.</exception>
     private static async Task<SourcePackage?> OpenSourceAsync(PackageManifest? manifest, string manifestPath,
-        string? sourceOption, string output, CancellationToken ct)
+        string? sourceOption, string output, PathRedactor redactor, CancellationToken ct)
     {
         int needed = manifest?.Resources.Count(r => r.Unpacked == false) ?? 0;
         if (manifest?.Filter is not { } filter || needed == 0)
@@ -423,7 +409,8 @@ internal static class PackCommand
             // the user; a device path (\\.\, \\?\) opens a device. The check is on the text, before any file system
             // call, and on every system, because a manifest can move between systems.
             path = filter.SourceFullPath;
-            if (path.Length >= 2 && path[0] is '\\' or '/' && path[1] is '\\' or '/')
+            // Windows also reads \??\ (the NT object path, for example \??\UNC\server\share) as fully qualified.
+            if (path.Length >= 2 && path[0] is '\\' or '/' && path[1] is '\\' or '/' or '?')
                 throw new CliException(
                     $"{manifestPath} names the source package {path}, a network or device path, which 'pack' does not open from a manifest. " +
                     "If that is the right package, give it with --source <package>.");
@@ -447,7 +434,7 @@ internal static class PackCommand
             if (size != filter.SourceSize)
                 throw new CliException(
                     $"{path} is not the package that was unpacked: its size is {size:N0} bytes, and the manifest gives {filter.SourceSize:N0}. {hint}");
-        }, ct).ConfigureAwait(false);
+        }, redactor, ct).ConfigureAwait(false);
         if (!string.Equals(source.Sha256, filter.SourceSha256, StringComparison.OrdinalIgnoreCase))
         {
             await source.DisposeAsync().ConfigureAwait(false);
@@ -519,14 +506,16 @@ internal static class PackCommand
     }
 
     /// <summary>
-    /// Writes the package to <paramref name="output"/>. <see cref="DbpfPackage.SaveAsAsync"/> writes a temporary file
-    /// next to the output and moves it into place, so a failure never leaves a partial output.
+    /// Writes the package to <paramref name="output"/>. <see cref="DbpfPackage.SaveAsAsync(string, CancellationToken)"/> writes a temporary file
+    /// next to the output and moves it into place, so a failure never leaves a partial output. <paramref name="beforeReplace"/>
+    /// runs between the write and the move; an exception of it removes the temporary file.
     /// </summary>
-    internal static async Task SaveAtomicallyAsync(DbpfPackage package, string output, CancellationToken cancellationToken)
+    internal static async Task SaveAtomicallyAsync(DbpfPackage package, string output, CancellationToken cancellationToken,
+        Action? beforeReplace = null)
     {
         string fullOutput = Path.GetFullPath(output);
         string? parent = Path.GetDirectoryName(fullOutput);
         if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
-        await package.SaveAsAsync(fullOutput, cancellationToken).ConfigureAwait(false);
+        await package.SaveAsAsync(fullOutput, progress: null, beforeReplace, cancellationToken).ConfigureAwait(false);
     }
 }

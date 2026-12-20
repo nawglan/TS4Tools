@@ -59,6 +59,9 @@ internal static class UnpackCommand
                          show your profile folder and account name. Look at it before you share
                          the folder. A resource that was not written is not read, so a damaged
                          zlib stream in it gives no warning and 'pack' copies it as it is.
+                         No other program may have the package open for writing, because
+                         'unpack --type' and 'pack' read it through one handle that does not
+                         share writing (a plain unpack does not need this).
           --force        Allow a non-empty <outdir>; its manifest.json and resources/ are replaced.
           --parallel N   Resources decompressed/written concurrently (default: CPU count, max 16).
           --use-s4s-filenames
@@ -108,7 +111,7 @@ internal static class UnpackCommand
         // With --type the hash of the manifest must describe the bytes that are read, so the hash and the reads use
         // one handle (SourcePackage).
         await using var source = types is null ? null
-            : await SourcePackage.OpenAsync(packagePath, checkSize: null, ct).ConfigureAwait(false);
+            : await SourcePackage.OpenAsync(packagePath, checkSize: null, context.Redactor, ct).ConfigureAwait(false);
         await using var opened = source is null ? await PackageFiles.OpenReadAsync(packagePath, ct).ConfigureAwait(false) : null;
         DbpfPackage package = source?.Package ?? opened ?? throw new InvalidOperationException("no package was opened");
         if (clearOutput)
@@ -195,9 +198,10 @@ internal static class UnpackCommand
         {
             // Linux and macOS let another program write the file while it is open. The files are then a mix of two
             // packages, and the hash names neither.
+            context.BeforeSourceCheck?.Invoke(source.Path);
             if (source.ChangedSinceOpen())
                 throw new CliException(
-                    $"the package {packagePath} changed during the unpack, so nothing that was written can be trusted; run 'unpack' again");
+                    $"the package {packagePath} changed during the unpack, so nothing that was written can be trusted. {outDir} holds files of this run and no {PackageManifest.FileName}. Run 'unpack' again with --force.");
             filter = DescribeSource(source, typeText!);
         }
         var manifest = new PackageManifest

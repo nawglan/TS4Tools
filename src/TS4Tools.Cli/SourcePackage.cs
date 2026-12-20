@@ -7,6 +7,7 @@
 
 using TS4Tools.Cli.Commands;
 using TS4Tools.Package;
+using TS4Tools.Privacy;
 
 namespace TS4Tools.Cli;
 
@@ -48,12 +49,28 @@ internal sealed class SourcePackage : IAsyncDisposable
     /// </summary>
     /// <exception cref="CliException">The file is missing or is not a valid package, or <paramref name="checkSize"/>
     /// refused the length.</exception>
-    /// <exception cref="IOException">The file cannot be opened, for example because another program writes it.</exception>
-    public static async Task<SourcePackage> OpenAsync(string path, Action<long>? checkSize, CancellationToken ct)
+    /// <exception cref="CliException">The file cannot be opened, for example because another program has it open for
+    /// writing; the message ends with a hint.</exception>
+    public static async Task<SourcePackage> OpenAsync(string path, Action<long>? checkSize, PathRedactor redactor,
+        CancellationToken ct)
     {
         if (!File.Exists(path))
             throw new CliException($"package not found: {path}");
-        var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.Asynchronous);
+        FileStream stream;
+        try
+        {
+            stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.Asynchronous);
+        }
+        catch (IOException ex) when (ex is not FileNotFoundException and not DirectoryNotFoundException)
+        {
+            // FileShare.Read refuses a file that another program has open for writing (Windows enforces it). Only
+            // Windows tells that case apart (ERROR_SHARING_VIOLATION); elsewhere the hint follows the original text.
+            const int SharingViolation = unchecked((int)0x80070020);
+            string hint = "If another program has the package open for writing, close it, or copy the package and use the copy.";
+            if (ex.HResult == SharingViolation)
+                throw new CliException($"{path} is open for writing in another program. Close it, or copy the package and use the copy.");
+            throw new CliException($"{path}: {redactor.RedactMessage(ex)} {hint}");
+        }
         try
         {
             var stamp = FileStamp.Of(stream.SafeFileHandle);
