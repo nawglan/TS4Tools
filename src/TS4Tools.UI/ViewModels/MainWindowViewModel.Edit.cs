@@ -272,9 +272,9 @@ public partial class MainWindowViewModel
         var settings = ShellSettings;
         // The editor runs outside the busy state, so the selection can change or be cleared before it ends (a
         // filter, a Save As). The row is captured here: the commit prompt names the resource that was edited.
+        var package = _package;
         var packageSession = _packageSession;
         var item = SelectedResource;
-        var key = item.Key;
         var entry = ResolveEntry(item);
         if (entry == null)
         {
@@ -282,90 +282,181 @@ public partial class MainWindowViewModel
             return;
         }
 
-        // The file that the editor works on; null until its name is made. It is written inside the try block, so a
-        // write that fails does not leave a file behind (as in the hex editor, issue #163).
-        string? file = null;
+        var editor = new ExternalEditor("Text editor", settings.TextEditorCommand!, settings.TextEditorWantsQuotes,
+            settings.TextEditorIgnoreTimestamp, ".txt");
 
-        // The edited data, from when it is read until it is committed, declined or kept (see FinishEditorEditAsync).
-        byte[]? modified = null;
-        var fileContent = EditorFileContent.Original;
-        PendingExternalEdit? pending = null;
+        // AfterEditAsync sets the status. The edit ends (the data is applied or declined) before the details are
+        // loaded again, so a load that fails does not make the edit count as not applied (as in the hex editor).
+        await RunEditorEditAsync(editor, package, item.Key, entry, (edit, edited) =>
+            AfterEditAsync(item, entry, edited, packageSession,
+                new EditStatusTexts("Resource updated from text editor", "Text editor changes not committed"),
+                editEnded: edit.EditEnded));
+    }
+
+    /// <summary>
+    /// An external editor program that works on a file: the text editor or the hex editor, with its settings as
+    /// they were when the edit started.
+    /// </summary>
+    /// <param name="Name">The name in the status texts, with a capital letter: "Text editor" or "Hex editor".</param>
+    /// <param name="Command">The command that starts the program.</param>
+    /// <param name="WantsQuotes">Whether the path of the file is put in quotes on the command line.</param>
+    /// <param name="IgnoreTimestamp">Whether the file is read also when its write time did not change.</param>
+    /// <param name="Extension">The extension of the file, with its dot.</param>
+    private readonly record struct ExternalEditor(
+        string Name, string Command, bool WantsQuotes, bool IgnoreTimestamp, string Extension);
+
+    /// <summary>
+    /// The state of one external edit (the text editor, the hex editor or a helper) from the start of its program to
+    /// its end: the file of the program, the edited data that is not applied yet, what the file holds, and the scope
+    /// that counts the edit as pending (<see cref="BeginExternalEdit"/>). <see cref="RunExternalEditAsync"/> owns
+    /// it; the steps of a caller change it.
+    /// </summary>
+    /// <remarks>No legacy counterpart: legacy commits right after the program exits, so nothing is left over.</remarks>
+    private sealed class ExternalEditRun(MainWindowViewModel owner) : IDisposable
+    {
+        private PendingExternalEdit? _pending;
+
+        /// <summary>
+        /// The file that an editor works on; null until its name is made. It is written inside the run, so a write
+        /// that fails does not leave a file behind (issue #163). A helper keeps its file itself and leaves this null.
+        /// </summary>
+        internal string? File { get; set; }
+
+        /// <summary>
+        /// The edited data, from when it is read until it is applied or declined (<see cref="EditEnded"/>); data
+        /// that is still here at the end is kept in a file. Only data that differs from the resource is set here.
+        /// </summary>
+        internal byte[]? Unapplied { get; set; }
+
+        /// <summary>What <see cref="File"/> holds, as far as the view model knows.</summary>
+        internal EditorFileContent Content { get; set; } = EditorFileContent.Original;
+
+        /// <summary>
+        /// Counts the edit as pending from the exit of its program until the run ends; a second call does nothing.
+        /// The read of the result is an await, and a close that ends during it would leave the edit with no package.
+        /// </summary>
+        internal void BeginPending() => _pending ??= owner.BeginExternalEdit();
+
+        /// <summary>
+        /// The edited data was applied or declined: nothing of it is left to keep. After a commit it is called in
+        /// the write, before the end step loads the details again, so that code after the commit that throws does
+        /// not make the edit count as not applied (issue #179, issue #241 point 1).
+        /// </summary>
+        internal void EditEnded()
+        {
+            Unapplied = null;
+            Content = EditorFileContent.Original;
+        }
+
+        public void Dispose() => _pending?.Dispose();
+    }
+
+    /// <summary>
+    /// Runs one external edit with the same life for every caller: the steps of the caller, a status for an
+    /// exception, and then in every case the last step (which keeps data that was not applied) and the end of the
+    /// pending count. The edit stays pending until its data is kept: a close must not end the program before
+    /// that.
+    /// </summary>
+    /// <param name="errorStatus">The start of the status when a step throws, such as "Helper error".</param>
+    /// <param name="steps">The steps of the caller, from the read of the resource to the commit.</param>
+    /// <param name="finish">The last step: it deletes or keeps the file and the data.</param>
+    /// <remarks>
+    /// Before issue #179 each of the three callers had this code. No legacy counterpart: legacy commits right after
+    /// the program exits (legacy_references/Sims4Tools/s4pe/MainForm.cs lines 3147-3200 and 3217-3241).
+    /// </remarks>
+    private async Task RunExternalEditAsync(string errorStatus, Func<ExternalEditRun, Task> steps,
+        Func<ExternalEditRun, Task> finish)
+    {
+        using var edit = new ExternalEditRun(this);
         try
         {
-            var data = await _package.GetResourceDataAsync(entry);
-            file = _fileSystem.CombinePath(_fileSystem.GetTempPath(), ExternalEditFileName(key, ".txt"));
-            await _fileSystem.WriteAllBytesAsync(file, data.ToArray());
-            var writtenTime = _fileSystem.GetLastWriteTimeUtc(file);
-
-            var quote = settings.TextEditorWantsQuotes ? "\"" : "";
-            StatusMessage = "Opening text editor...";
-            await ProcessLauncher.RunAsync(settings.TextEditorCommand!, quote + file + quote);
-
-            // The edit is pending from the exit of the editor, not from the commit prompt: the read of the file
-            // below is an await, and a close that ends during it would leave the edit with no package. From here
-            // the file can hold an edit, until the timestamp or the data says that it does not.
-            pending = BeginExternalEdit();
-            fileContent = EditorFileContent.MaybeEdit;
-            if (!_fileSystem.FileExists(file))
-            {
-                // The program removed or moved its file, so there is nothing to read. Without this branch the
-                // missing file counts as a changed timestamp, and the failed read ends with "The edited data
-                // could not be kept" (issue #179). The status does not say "no changes": that is not known.
-                fileContent = EditorFileContent.Original;
-                StatusMessage = "Text editor closed. Its file is gone, so no changes were read";
-                return;
-            }
-
-            if (_fileSystem.GetLastWriteTimeUtc(file) != writtenTime)
-            {
-                fileContent = EditorFileContent.Edit;
-            }
-            else if (!settings.TextEditorIgnoreTimestamp)
-            {
-                fileContent = EditorFileContent.Original;
-                StatusMessage = "Text editor closed (no changes)";
-                return;
-            }
-
-            var returned = await _fileSystem.ReadAllBytesAsync(file);
-            if (IsUnchanged(returned, data))
-            {
-                // No edit, whatever the timestamp says (see IsUnchanged). The run ends here, before the commit
-                // prompt, as for a timestamp that did not change.
-                fileContent = EditorFileContent.Original;
-                StatusMessage = "Text editor closed (no changes)";
-                return;
-            }
-
-            // Only data that differs is an edit to keep: the last step keeps what is in this variable.
-            modified = returned;
-
-            // AfterEditAsync sets the status. The edit ends (the data is applied or declined) before the details are
-            // loaded again, so a load that fails does not make the edit count as not applied (as in the hex editor).
-            await AfterEditAsync(item, entry, modified, packageSession,
-                new EditStatusTexts("Resource updated from text editor", "Text editor changes not committed"),
-                editEnded: () =>
-                {
-                    modified = null;
-                    fileContent = EditorFileContent.Original;
-                });
+            await steps(edit);
         }
         catch (Exception ex)
         {
-            StatusMessage = $"Text editor error: {ErrorText.Of(ex)}";
+            StatusMessage = $"{errorStatus}: {ErrorText.Of(ex)}";
         }
         finally
         {
-            // The edit stays pending until its data is kept: a close must not end the program before that.
-            try
-            {
-                await FinishEditorEditAsync(key, modified, file, fileContent, ".txt");
-            }
-            finally
-            {
-                pending?.Dispose();
-            }
+            await finish(edit);
         }
+    }
+
+    /// <summary>
+    /// Runs an edit in the text or the hex editor: the resource is written to a new file, the editor runs on it,
+    /// and the file is read when the editor ends. Data that differs from the resource goes to
+    /// <paramref name="apply"/>. The temporary file is removed in every case (also when the editor did not start,
+    /// issue #163), unless it can hold an edit that was not applied (<see cref="FinishEditorEditAsync"/>).
+    /// </summary>
+    /// <param name="editor">The editor and its settings.</param>
+    /// <param name="package">The open package.</param>
+    /// <param name="key">The key of the edited resource.</param>
+    /// <param name="entry">The entry of the resource when the editor starts.</param>
+    /// <param name="apply">The step of the caller that applies the edited data. It calls
+    /// <see cref="ExternalEditRun.EditEnded"/> when the data is applied or declined.</param>
+    /// <remarks>
+    /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 3095-3172 (TextEdit) and lines 3176-3200 (the hex
+    /// editor). The differences from legacy are stated where each step is.
+    /// </remarks>
+    private Task RunEditorEditAsync(ExternalEditor editor, DbpfPackage package, ResourceKey key,
+        IResourceIndexEntry entry, Func<ExternalEditRun, byte[], Task> apply) =>
+        RunExternalEditAsync($"{editor.Name} error",
+            edit => EditInEditorAsync(editor, package, key, entry, edit, apply),
+            edit => FinishEditorEditAsync(key, edit.Unapplied, edit.File, edit.Content, editor.Extension));
+
+    /// <summary>The steps of <see cref="RunEditorEditAsync"/> inside the run.</summary>
+    private async Task EditInEditorAsync(ExternalEditor editor, DbpfPackage package, ResourceKey key,
+        IResourceIndexEntry entry, ExternalEditRun edit, Func<ExternalEditRun, byte[], Task> apply)
+    {
+        var data = await package.GetResourceDataAsync(entry);
+        var file = _fileSystem.CombinePath(_fileSystem.GetTempPath(), ExternalEditFileName(key, editor.Extension));
+        edit.File = file;
+        await _fileSystem.WriteAllBytesAsync(file, data.ToArray());
+        var writtenTime = _fileSystem.GetLastWriteTimeUtc(file);
+
+        var quote = editor.WantsQuotes ? "\"" : "";
+        StatusMessage = $"Opening {editor.Name.ToLowerInvariant()}...";
+        await ProcessLauncher.RunAsync(editor.Command, quote + file + quote);
+
+        // From the exit of the editor until the change is applied or kept, the package is not closed or replaced
+        // (RefuseWhileExternalEditPending): the edit is pending from here, not from the commit prompt. From here the
+        // file can hold an edit, until the timestamp or the data says that it does not.
+        edit.BeginPending();
+        edit.Content = EditorFileContent.MaybeEdit;
+        if (!_fileSystem.FileExists(file))
+        {
+            // The program removed or moved its file, so there is nothing to read. Without this branch the missing
+            // file counts as a changed timestamp, and the failed read ends with "The edited data could not be kept"
+            // (issue #179). The status does not say "no changes": that is not known.
+            edit.Content = EditorFileContent.Original;
+            StatusMessage = $"{editor.Name} closed. Its file is gone, so no changes were read";
+            return;
+        }
+
+        if (_fileSystem.GetLastWriteTimeUtc(file) != writtenTime)
+        {
+            edit.Content = EditorFileContent.Edit;
+        }
+        else if (!editor.IgnoreTimestamp)
+        {
+            edit.Content = EditorFileContent.Original;
+            StatusMessage = $"{editor.Name} closed (no changes)";
+            return;
+        }
+
+        var returned = await _fileSystem.ReadAllBytesAsync(file);
+        if (IsUnchanged(returned, data))
+        {
+            // No edit, whatever the timestamp says (see IsUnchanged). The run ends here, before the commit prompt or
+            // the write to the package, as for a timestamp that did not change.
+            edit.Content = EditorFileContent.Original;
+            StatusMessage = $"{editor.Name} closed (no changes)";
+            return;
+        }
+
+        // Only data that differs is an edit to keep: the last step keeps what is in Unapplied.
+        edit.Unapplied = returned;
+        await apply(edit, returned);
     }
 
     /// <summary>
