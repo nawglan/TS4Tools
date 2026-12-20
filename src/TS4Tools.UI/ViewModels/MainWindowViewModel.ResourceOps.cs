@@ -1699,9 +1699,9 @@ public partial class MainWindowViewModel
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 711-761 (ImportBatch(IList&lt;MyDataFormat&gt;)).
     /// The paste holds the busy state from before its dialog, and stops between two resources when the user presses
-    /// Stop (no legacy counterpart: legacy runs on the UI thread and cannot be stopped).
+    /// Stop (no legacy counterpart: legacy runs on the UI thread and cannot be stopped). Internal for tests.
     /// </remarks>
-    private async Task ImportBatchAsync(IReadOnlyList<CopiedResource> ldata)
+    internal async Task ImportBatchAsync(IReadOnlyList<CopiedResource> ldata)
     {
         const string title = "Resource->Paste";
         if (!EnsureWritable()) return;

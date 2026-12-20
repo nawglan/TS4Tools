@@ -1255,6 +1255,23 @@ public sealed class BusyImportTests : IDisposable
         await vm.DisposeAsync();
     }
 
+    [Fact]
+    public async Task Paste_ManyResources_FindsTheDataOfAllRowsInOnePass()
+    {
+        // Issue #173 point 4: the data of each row of the dialog was found with FirstOrDefault over the whole list.
+        var path = await CreateTargetAsync(0);
+        var vm = await OpenAsync(path);
+        var copied = new CountingList<CopiedResource>(
+            [.. Enumerable.Range(0, 50).Select(n => new CopiedResource(Tgin.From(SourceKey(n)), [(byte)n]))]);
+
+        await vm.ImportBatchAsync(copied);
+
+        vm.StatusMessage.Should().Be("Pasted 50 resource(s)");
+        vm.Resources.Select(r => r.Key).Should().Equal(Enumerable.Range(0, 50).Select(SourceKey));
+        copied.Enumerations.Should().Be(2, "once for the rows of the dialog and once for their data");
+        await vm.DisposeAsync();
+    }
+
     /// <summary>Opens a package of <paramref name="resources"/> resources, selects and copies them all.</summary>
     private async Task<MainWindowViewModel> OpenAndCopyAllAsync(int resources)
     {
