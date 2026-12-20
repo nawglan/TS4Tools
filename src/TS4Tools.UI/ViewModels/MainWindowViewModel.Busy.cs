@@ -1243,16 +1243,23 @@ public partial class MainWindowViewModel
 
         /// <summary>
         /// The first live entry of a key in the open package, as <see cref="DbpfPackage.Find(ResourceKey)"/> gives it,
-        /// with no pass over the index for each add of a batch (issue #173). Built at the first use, and it follows
-        /// the changes of the package (<see cref="LiveEntryIndex"/>).
+        /// with no pass over the index for each add of a batch (issue #173). Built at the first use. It follows the
+        /// adds and the marks of deleted entries, and it is built again after the package read its index again (an
+        /// auto-save of an import that holds the busy state; see <see cref="LiveEntryIndex"/>). It stops following the
+        /// package at the end of the operation (<see cref="Dispose"/>).
         /// </summary>
         internal LiveEntryIndex LiveEntries(DbpfPackage package)
         {
-            if (_liveEntries == null || !_liveEntries.IsFor(package)) _liveEntries = new LiveEntryIndex(package);
+            if (_liveEntries == null || !_liveEntries.IsFor(package))
+            {
+                _liveEntries?.Dispose();
+                _liveEntries = new LiveEntryIndex(package);
+            }
             return _liveEntries;
         }
 
-        /// <summary>The index of <see cref="LiveEntries"/> if it was built, else null (for tests).</summary>
+        /// <summary>The index of <see cref="LiveEntries"/> if it was built, else null (for tests; it is disposed
+        /// after the operation ended, and its counts stay readable).</summary>
         internal LiveEntryIndex? LiveEntriesIfBuilt => _liveEntries;
 
         /// <summary>Keeps <see cref="LiveEntries"/>, if it was built, in step with an add of this operation.</summary>
@@ -1490,6 +1497,7 @@ public partial class MainWindowViewModel
             }
             finally
             {
+                _liveEntries?.Dispose();
                 _stop.Dispose();
 
                 // Always release the work that waits for the state (WaitUntilIdleAsync).

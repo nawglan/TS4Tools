@@ -1350,6 +1350,70 @@ public sealed class BusyImportTests : IDisposable
         await vm.DisposeAsync();
     }
 
+    /// <summary>A package in the temp folder with one resource of type 0x00B2D882 for each (instance, value).</summary>
+    private async Task<string> PackageWithAsync(string name, params (ulong Instance, byte Value)[] items)
+    {
+        var path = Path.Combine(_tempDir, name);
+        await using var package = DbpfPackage.CreateNew();
+        foreach (var (instance, value) in items) package.AddResource(new ResourceKey(DataType, 0, instance), new[] { value });
+        await package.SaveAsAsync(path);
+        _fileSystem.SetupFile(path, []);
+        return path;
+    }
+
+    [Fact]
+    public async Task ImportPackages_ReplaceAfterAnAutoSave_TheSavedFileHoldsOneLiveEntryOfTheKey()
+    {
+        // The auto-save after the first source reads the index again, and every entry is a new object; the save drops
+        // no entry, so the count does not change. The index of the live entries of the import kept the old objects,
+        // and the Replace of the second source marked the old, unsaved object deleted: the file held two entries of
+        // the key, with no message.
+        var target = await PackageWithAsync("target.package", (0x2002, 0));
+        var s1 = await PackageWithAsync("s1.package", (0x2001, 1));
+        var s2 = await PackageWithAsync("s2.package", (0x2002, 2));
+        var vm = await OpenAsync(target);
+        _ops.Packages.Enqueue([s1, s2]);
+        _ops.YesNoCancelAnswer = YesNoCancelResult.Yes;
+        _ops.OnImportBatch = b => { b.Settings.Replace = true; return true; };
+
+        await vm.ImportFromPackageCommand.ExecuteAsync(null);
+
+        var onDisk = new List<(ResourceKey Key, byte Value)>();
+        await using (var saved = await DbpfPackage.OpenAsync(target))
+        {
+            foreach (var e in saved.Resources) onDisk.Add((e.Key, (await saved.GetResourceDataAsync(e)).Span[0]));
+        }
+        onDisk.Should().Equal([(new ResourceKey(DataType, 0, 0x2001), (byte)1), (new ResourceKey(DataType, 0, 0x2002), (byte)2)],
+            "Replace leaves one entry of a key: the one of the source");
+        vm.Resources.Count(r => !r.IsDeleted).Should().Be(2);
+        _ops.Messages.Should().BeEmpty();
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task BatchImport_PackagesWithAnAutoSaveThenAFileWithReplace_LeavesOneLiveEntryOfTheKey()
+    {
+        // Batch Import imports the packages of its list first (with their auto-save), then the files, in one busy
+        // state: the files must find the entries that the save read, not the ones from before it.
+        var target = await PackageWithAsync("target.package", (0x2002, 0));
+        var s1 = await PackageWithAsync("s1.package", (0x2001, 1));
+        var key = new ResourceKey(DataType, 0, 0x2002);
+        var file = Path.Combine(_tempDir, Tgin.From(key).ToFileName());
+        await File.WriteAllBytesAsync(file, [2]);
+        _fileSystem.SetupFile(file, [2]);
+        var vm = await OpenAsync(target);
+        _ops.YesNoCancelAnswer = YesNoCancelResult.Yes;
+        _ops.OnImportBatch = b => { b.Settings.Replace = true; b.Settings.UseName = false; return true; };
+
+        await vm.ImportBatchFilesAsync([s1, file], "Batch Import");
+
+        vm.StatusMessage.Should().Be("Imported 1 of 1 file(s)");
+        vm.Resources.Where(r => !r.IsDeleted).Select(r => r.Key).Should().BeEquivalentTo(
+            [new ResourceKey(DataType, 0, 0x2001), key], "Replace leaves one live entry of a key");
+        _ops.Messages.Should().BeEmpty();
+        await vm.DisposeAsync();
+    }
+
     [Fact]
     public void MatchByName_GivesTheFirstItemOfEachName_InTheOrderOfTheNames_AndBuildsEachNameOnce()
     {
