@@ -376,4 +376,131 @@ public class FileSystemServiceTests
             Directory.Delete(folder, recursive: true);
         }
     }
+
+    /// <summary>A temporary folder for one test, deleted by the caller.</summary>
+    private static string NewTempFolder()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "ts4tools-ui-fs-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        return folder;
+    }
+
+    [Fact]
+    public async Task FileSystemService_FileExistsAsync_TellsAFileFromAFolderAndNothing()
+    {
+        var folder = NewTempFolder();
+        try
+        {
+            var file = Path.Combine(folder, "a.bin");
+            await File.WriteAllBytesAsync(file, [1], TestContext.Current.CancellationToken);
+
+            (await FileSystemService.Instance.FileExistsAsync(file)).Should().BeTrue();
+            (await FileSystemService.Instance.FileExistsAsync(folder)).Should().BeFalse("a folder is no file");
+            (await FileSystemService.Instance.FileExistsAsync(Path.Combine(folder, "none.bin"))).Should().BeFalse();
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task FileSystemService_GetPathKindsAsync_GivesTheKindOfEachPathInOrder()
+    {
+        var folder = NewTempFolder();
+        try
+        {
+            var file = Path.Combine(folder, "a.bin");
+            await File.WriteAllBytesAsync(file, [1], TestContext.Current.CancellationToken);
+            var sub = Directory.CreateDirectory(Path.Combine(folder, "sub")).FullName;
+
+            var kinds = await FileSystemService.Instance.GetPathKindsAsync([file, Path.Combine(folder, "none"), sub, file]);
+
+            kinds.Should().Equal(PathKind.File, PathKind.None, PathKind.Directory, PathKind.File);
+            (await FileSystemService.Instance.GetPathKindsAsync([])).Should().BeEmpty();
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task FileSystemService_DeleteFileAsync_DeletesTheFile_AndDoesNothingWhenThereIsNone()
+    {
+        var folder = NewTempFolder();
+        try
+        {
+            var file = Path.Combine(folder, "a.bin");
+            await File.WriteAllBytesAsync(file, [1], TestContext.Current.CancellationToken);
+
+            await FileSystemService.Instance.DeleteFileAsync(file);
+            File.Exists(file).Should().BeFalse();
+
+            var again = () => FileSystemService.Instance.DeleteFileAsync(file);
+            await again.Should().NotThrowAsync();
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task FileSystemService_WriteAllBytesAsync_TheOpenOfTheFileBlocks_TheCallReturnsAtOnce()
+    {
+        // File.WriteAllBytesAsync opens the file on the calling thread before it returns its task (GitHub issue 204).
+        // The open of a named pipe for writing blocks until a reader opens it, as an open on a dropped share blocks:
+        // the call must return its task before that open, and the write must end when a reader comes.
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "a named pipe in the file system (mkfifo) needs Linux or macOS");
+        var folder = NewTempFolder();
+        try
+        {
+            var pipe = Path.Combine(folder, "pipe");
+            using (var mkfifo = Process.Start(new ProcessStartInfo("mkfifo", [pipe]) { UseShellExecute = false })!)
+            {
+                await mkfifo.WaitForExitAsync(TestContext.Current.CancellationToken);
+                mkfifo.ExitCode.Should().Be(0, "mkfifo makes the pipe");
+            }
+
+            // The call is made on a thread of its own: if it blocked, the test thread would still be free to open the
+            // reader that releases it, so the test fails and does not hang.
+            var returned = new TaskCompletionSource<Task>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var caller = new Thread(() =>
+            {
+                try
+                {
+                    returned.SetResult(FileSystemService.Instance.WriteAllBytesAsync(pipe, [1, 2, 3]));
+                }
+                catch (Exception ex)
+                {
+                    returned.SetException(ex);
+                }
+            })
+            { IsBackground = true };
+            caller.Start();
+
+            var first = await Task.WhenAny(returned.Task, Task.Delay(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
+            var returnedAtOnce = first == returned.Task;
+            var completedBeforeTheReader = returnedAtOnce && (await returned.Task).IsCompleted;
+
+            // Opens the reader in every case, so that a write that blocks the caller ends too.
+            var read = new byte[4];
+            int count;
+            await using (var reader = new FileStream(pipe, FileMode.Open, FileAccess.Read))
+            {
+                var write = await returned.Task;
+                await write.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+                count = await reader.ReadAsync(read, TestContext.Current.CancellationToken);
+            }
+
+            returnedAtOnce.Should().BeTrue("WriteAllBytesAsync must not open the file on the calling thread");
+            completedBeforeTheReader.Should().BeFalse("the write cannot end before a reader opened the pipe");
+            read[..count].Should().Equal(1, 2, 3);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
 }

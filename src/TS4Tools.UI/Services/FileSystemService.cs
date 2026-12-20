@@ -25,8 +25,9 @@ public sealed class FileSystemService : IFileSystemService
         => File.ReadAllBytesAsync(path, cancellationToken);
 
     /// <inheritdoc />
+    /// <remarks>Task.Run: File.WriteAllBytesAsync opens the file on the calling thread (GitHub issue 204).</remarks>
     public Task WriteAllBytesAsync(string path, byte[] bytes, CancellationToken cancellationToken = default)
-        => File.WriteAllBytesAsync(path, bytes, cancellationToken);
+        => Task.Run(() => File.WriteAllBytesAsync(path, bytes, cancellationToken), cancellationToken);
 
     /// <inheritdoc />
     public Task<string> ReadAllTextAsync(string path, CancellationToken cancellationToken = default)
@@ -39,6 +40,24 @@ public sealed class FileSystemService : IFileSystemService
     /// <inheritdoc />
     public bool FileExists(string path)
         => File.Exists(path);
+
+    /// <inheritdoc />
+    public Task<bool> FileExistsAsync(string path)
+        => Task.Run(() => File.Exists(path));
+
+    /// <inheritdoc />
+    /// <remarks>The folder is looked for first, as ImportBatch does (legacy_references/Sims4Tools/s4pe/Import/Import.cs
+    /// lines 654-709: Directory.Exists, then File.Exists, for each path).</remarks>
+    public Task<IReadOnlyList<PathKind>> GetPathKindsAsync(IReadOnlyList<string> paths)
+    {
+        var copy = paths.ToArray();
+        return Task.Run<IReadOnlyList<PathKind>>(() => Array.ConvertAll(copy,
+            p => Directory.Exists(p) ? PathKind.Directory : File.Exists(p) ? PathKind.File : PathKind.None));
+    }
+
+    /// <inheritdoc />
+    public Task DeleteFileAsync(string path)
+        => Task.Run(() => DeleteFile(path));
 
     /// <inheritdoc />
     public void DeleteFile(string path)

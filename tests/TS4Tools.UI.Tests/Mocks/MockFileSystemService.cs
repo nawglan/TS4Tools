@@ -175,7 +175,15 @@ public sealed class MockFileSystemService : IFileSystemService
         return content;
     }
 
-    public async Task WriteAllBytesAsync(string path, byte[] bytes, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// Leaves the calling thread first, as the real service does (it opens the file off the calling thread), so the
+    /// hooks <see cref="BeforeWriteBytes"/>, <see cref="FailWriteBytes"/> and <see cref="WriteBytesError"/> run on a
+    /// thread-pool thread.
+    /// </summary>
+    public Task WriteAllBytesAsync(string path, byte[] bytes, CancellationToken cancellationToken = default)
+        => Task.Run(() => WriteAllBytesHereAsync(path, bytes), cancellationToken);
+
+    private async Task WriteAllBytesHereAsync(string path, byte[] bytes)
     {
         Log($"WriteAllBytesAsync: {path}");
         if (BeforeWriteBytes is { } before) await FakeFailures.RunAsync(nameof(BeforeWriteBytes), () => before(path), FakeFailureScope.AssertionsOnly);
@@ -231,6 +239,58 @@ public sealed class MockFileSystemService : IFileSystemService
         Log($"FileExists: {path}");
         lock (_lock) return _files.ContainsKey(path) || _textFiles.ContainsKey(path);
     }
+
+    /// <summary>
+    /// <see cref="FileExists"/> on a thread-pool thread, as the real service does: <see cref="OnFileExists"/> runs
+    /// there, and the log names the call "FileExists".
+    /// </summary>
+    public Task<bool> FileExistsAsync(string path) => Task.Run(() => FileExists(path));
+
+    /// <summary>
+    /// Configures a folder to exist, for <see cref="GetPathKindsAsync"/> (a folder that <see cref="CreateDirectory"/>
+    /// made exists too). The mock holds no files of a folder.
+    /// </summary>
+    public void SetupDirectory(string path)
+    {
+        lock (_lock) _directories.Add(path);
+    }
+
+    /// <summary>
+    /// Runs once at the start of <see cref="GetPathKindsAsync"/>, on its thread-pool thread and before the answer, with
+    /// the paths: a test can record the thread, or block the call as a dropped network share does.
+    /// </summary>
+    public Action<IReadOnlyList<string>>? OnGetPathKinds { get; set; }
+
+    /// <summary>
+    /// For each path, a folder (<see cref="SetupDirectory"/>, <see cref="CreateDirectory"/>), else a file, else
+    /// neither, on a thread-pool thread in one hop as the real service does. It logs "GetPathKindsAsync" once per path.
+    /// </summary>
+    public Task<IReadOnlyList<PathKind>> GetPathKindsAsync(IReadOnlyList<string> paths)
+    {
+        var copy = paths.ToArray();
+        return Task.Run<IReadOnlyList<PathKind>>(() =>
+        {
+            if (OnGetPathKinds is { } onGetPathKinds) FakeFailures.Run(nameof(OnGetPathKinds), () => onGetPathKinds(copy), FakeFailureScope.AssertionsOnly);
+            var kinds = new PathKind[copy.Length];
+            for (var i = 0; i < copy.Length; i++)
+            {
+                Log($"GetPathKindsAsync: {copy[i]}");
+                lock (_lock)
+                {
+                    kinds[i] = _directories.Contains(copy[i]) ? PathKind.Directory
+                        : _files.ContainsKey(copy[i]) || _textFiles.ContainsKey(copy[i]) ? PathKind.File
+                        : PathKind.None;
+                }
+            }
+            return kinds;
+        });
+    }
+
+    /// <summary>
+    /// <see cref="DeleteFile"/> on a thread-pool thread, as the real service does: <see cref="OnDeleteFile"/> and
+    /// <see cref="FailDelete"/> run there, and the log names the call "DeleteFile".
+    /// </summary>
+    public Task DeleteFileAsync(string path) => Task.Run(() => DeleteFile(path));
 
     /// <summary>
     /// Makes a delete do nothing when it returns true for the path, as the real service does when the delete

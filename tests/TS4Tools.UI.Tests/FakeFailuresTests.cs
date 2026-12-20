@@ -445,6 +445,8 @@ public sealed class FakeFailuresTests
             new MockFileSystemService { OnDeleteFile = _ => hook().GetAwaiter().GetResult() }.DeleteFile("/file");
             return Task.CompletedTask;
         },
+        [nameof(MockFileSystemService.OnGetPathKinds)] = hook =>
+            new MockFileSystemService { OnGetPathKinds = _ => hook().GetAwaiter().GetResult() }.GetPathKindsAsync(["/file"]),
         [nameof(FakeClipboardService.OnSetHelperData)] = hook =>
             new FakeClipboardService { OnSetHelperData = _ => hook() }.SetHelperDataAsync([1]),
         [nameof(FakeClipboardService.OnGetHelperData)] = hook =>

@@ -6,6 +6,18 @@ namespace TS4Tools.UI.Services;
 /// <remarks>
 /// This interface allows ViewModels to be tested without actual file system access
 /// by providing a mockable abstraction over System.IO operations.
+/// <para>
+/// The methods whose name ends in <c>Async</c> and that take a path that the user chose (<see cref="WriteAllBytesAsync"/>,
+/// <see cref="FileExistsAsync"/>, <see cref="DeleteFileAsync"/>, <see cref="GetPathKindsAsync"/>) leave the calling
+/// thread before they touch the file system: on a dropped network share or a slow drive one call can block for
+/// seconds, and on the UI thread the window would not repaint (GitHub issues 202 and 204). The await comes back to the
+/// caller's context. Legacy s4pe has no counterpart: it calls System.IO on the UI thread.
+/// </para>
+/// <para>
+/// The interface is not used outside this repository: TS4Tools.UI is an application (no package, and no plugin
+/// references it; plugins compile against TS4Tools.Compatibility). So a member is added to it with no default
+/// implementation, and the two implementations (the service and the mock of the tests) are changed with it.
+/// </para>
 /// </remarks>
 public interface IFileSystemService
 {
@@ -15,7 +27,9 @@ public interface IFileSystemService
     Task<byte[]> ReadAllBytesAsync(string path, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Asynchronously writes bytes to a file.
+    /// Asynchronously writes bytes to a file. The open of the file, the write and the close run off the calling
+    /// thread: <see cref="File.WriteAllBytesAsync(string, byte[], CancellationToken)"/> opens the file on the calling
+    /// thread before it returns its task, and that open can block on a dropped share.
     /// </summary>
     Task WriteAllBytesAsync(string path, byte[] bytes, CancellationToken cancellationToken = default);
 
@@ -35,10 +49,27 @@ public interface IFileSystemService
     bool FileExists(string path);
 
     /// <summary>
+    /// Checks if a file exists, off the calling thread (see the remarks of the interface).
+    /// </summary>
+    Task<bool> FileExistsAsync(string path);
+
+    /// <summary>
+    /// For each path, in order, whether it is a folder, a file or neither, off the calling thread and in one hop for
+    /// the whole list (see the remarks of the interface). A path that is a folder is <see cref="PathKind.Directory"/>.
+    /// </summary>
+    Task<IReadOnlyList<PathKind>> GetPathKindsAsync(IReadOnlyList<string> paths);
+
+    /// <summary>
     /// Deletes a file if it exists. When there is no file, it does nothing. It does not throw when the delete fails:
     /// the failure is ignored, so a caller that must know whether the file is gone looks for it afterward.
     /// </summary>
     void DeleteFile(string path);
+
+    /// <summary>
+    /// <see cref="DeleteFile"/> off the calling thread (see the remarks of the interface), with the same contract: it
+    /// does nothing when there is no file, and it ignores a failure of the delete.
+    /// </summary>
+    Task DeleteFileAsync(string path);
 
     /// <summary>
     /// Gets the last write time of a file in UTC.
@@ -74,4 +105,17 @@ public interface IFileSystemService
     /// Gets the directory name from a path.
     /// </summary>
     string? GetDirectoryName(string path);
+}
+
+/// <summary>What a path names, as <see cref="IFileSystemService.GetPathKindsAsync"/> finds it.</summary>
+public enum PathKind
+{
+    /// <summary>No file or folder (or one that cannot be reached).</summary>
+    None,
+
+    /// <summary>A file.</summary>
+    File,
+
+    /// <summary>A folder.</summary>
+    Directory,
 }

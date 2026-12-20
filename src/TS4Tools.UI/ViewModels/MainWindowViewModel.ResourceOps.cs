@@ -3665,8 +3665,8 @@ public partial class MainWindowViewModel
                 var (item, entry) = rows[i];
                 var file = Path.Combine(folder, Tgin.From(entry.Key, item.InstanceName).ToFileName());
                 var write = true;
-                // Off the UI thread, and so are the write and its clean-up below (GitHub issue 202).
-                var exists = await FileExistsOffUiThreadAsync(file);
+                // Off the UI thread, and so are the write and its clean-up below (GitHub issues 202 and 204).
+                var exists = await _fileSystem.FileExistsAsync(file);
                 // The UI thread was free during the check, so the user can have pressed Stop. Nothing was read or
                 // written for this file yet, so it is not started: the stop takes effect here, before the overwrite
                 // prompt and the write, which can block again on a dropped share. This file counts as not tried.
@@ -3803,22 +3803,13 @@ public partial class MainWindowViewModel
     private async Task<int> ExportFileAsync(IResourceIndexEntry entry, string path)
     {
         var data = await _package!.GetResourceDataAsync(entry);
-        var existed = await FileExistsOffUiThreadAsync(path);
+        var existed = await _fileSystem.FileExistsAsync(path);
         (await TryWriteExportFileAsync(path, data, existed, lookForPartialFile: false)).ThrowIfFailed();
         return data.Length;
     }
 
     /// <summary>
-    /// Whether <paramref name="path"/> is a file, asked on a thread-pool thread: on a dropped network share or a slow
-    /// drive the call can block for seconds, and on the UI thread the window would not repaint and Stop would get no
-    /// turn. The await comes back to the caller's context (the UI thread).
-    /// </summary>
-    /// <remarks>Not in legacy: ExportBatch and ExportFile (legacy_references/Sims4Tools/s4pe/MainForm.cs lines
-    /// 1793-1880) call File.Exists on the UI thread. Added for GitHub issue 202.</remarks>
-    private Task<bool> FileExistsOffUiThreadAsync(string path) => Task.Run(() => _fileSystem.FileExists(path));
-
-    /// <summary>
-    /// Tries to write one exported file on a thread-pool thread. A failed write (an <see cref="IOException"/> or an
+    /// Tries to write one exported file. A failed write (an <see cref="IOException"/> or an
     /// <see cref="UnauthorizedAccessException"/>) is returned in the outcome, not thrown: the caller must call
     /// <see cref="ExportWriteOutcome.ThrowIfFailed"/>, or a failed write counts as written. When the write fails and
     /// the file was not there before it (<paramref name="existed"/> is false), the file (which can hold part of the
@@ -3829,53 +3820,49 @@ public partial class MainWindowViewModel
     /// <remarks>
     /// Not in legacy: ExportFile (legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1866-1880) writes on the UI
     /// thread and does no clean-up. The clean-up was added for GitHub issue 169. The write, the delete and the look
-    /// for a partial file run in one hop off the UI thread (GitHub issue 202): each call can block for seconds on a
-    /// dropped network share, and the open of the file in File.WriteAllBytesAsync is synchronous on the calling
-    /// thread. The bytes are copied from <paramref name="data"/> on the calling thread, which reads the package; the
-    /// package is never read from the other thread. The work of one file is not given the token of the busy holder: a
-    /// file that was started is finished.
+    /// for a partial file each run off the UI thread, through the methods of <see cref="IFileSystemService"/> that
+    /// leave the calling thread (GitHub issues 202 and 204): each call can block for seconds on a dropped network
+    /// share. Only the logic of the export is here: what a failed write left in the folder. The bytes are copied from
+    /// <paramref name="data"/> on the calling thread, which reads the package; the package is never read from the other
+    /// thread. The work of one file is not given the token of the busy holder: a file that was started is finished.
     /// </remarks>
     /// <returns>
-    /// The outcome on the caller's context: the failure of the write that the export reports (null when the file was
-    /// written), which <see cref="ExportWriteOutcome.ThrowIfFailed"/> throws there, and what the failed write left in
-    /// the folder. An exception of any other kind is thrown by the await.
+    /// The outcome: the failure of the write that the export reports (null when the file was written), which
+    /// <see cref="ExportWriteOutcome.ThrowIfFailed"/> throws, and what the failed write left in the folder. An
+    /// exception of any other kind is thrown by the await.
     /// </returns>
-    private Task<ExportWriteOutcome> TryWriteExportFileAsync(
+    private async Task<ExportWriteOutcome> TryWriteExportFileAsync(
         string path, ReadOnlyMemory<byte> data, bool existed, bool lookForPartialFile)
     {
-        var bytes = data.ToArray();
-        return Task.Run(async () =>
+        ExceptionDispatchInfo failure;
+        try
         {
-            ExceptionDispatchInfo failure;
-            try
-            {
-                await _fileSystem.WriteAllBytesAsync(path, bytes);
-                return default(ExportWriteOutcome);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                failure = ExceptionDispatchInfo.Capture(ex);
-            }
+            await _fileSystem.WriteAllBytesAsync(path, data.ToArray());
+            return default;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            failure = ExceptionDispatchInfo.Capture(ex);
+        }
 
-            if (!existed)
-            {
-                // DeleteFile does nothing when there is no file and reports no error of its own.
-                _fileSystem.DeleteFile(path);
-            }
+        if (!existed)
+        {
+            // DeleteFileAsync does nothing when there is no file and reports no error of its own.
+            await _fileSystem.DeleteFileAsync(path);
+        }
 
-            var leftover = existed ? ExportLeftover.ExistedBefore
-                : lookForPartialFile && _fileSystem.FileExists(path) ? ExportLeftover.PartialFile
-                : ExportLeftover.None;
-            return new ExportWriteOutcome(failure, leftover);
-        });
+        var leftover = existed ? ExportLeftover.ExistedBefore
+            : lookForPartialFile && await _fileSystem.FileExistsAsync(path) ? ExportLeftover.PartialFile
+            : ExportLeftover.None;
+        return new ExportWriteOutcome(failure, leftover);
     }
 
     /// <summary>
     /// The outcome of <see cref="TryWriteExportFileAsync"/>: the failure that the export reports (null when the file was
     /// written) and what the failed write left in the folder.
     /// </summary>
-    /// <remarks>Not in legacy (GitHub issue 202): the failure is carried back to the UI thread and thrown there, so
-    /// that the caller's catch and failure log stay as they were.</remarks>
+    /// <remarks>Not in legacy (GitHub issue 202): the failure is kept until the clean-up after it is done, and then
+    /// thrown by the caller, so that the caller knows what was left in the folder when its catch logs the failure.</remarks>
     private readonly record struct ExportWriteOutcome(ExceptionDispatchInfo? Failure, ExportLeftover Leftover)
     {
         /// <summary>Throws the failure of the write with its original stack trace; does nothing after a success.</summary>
