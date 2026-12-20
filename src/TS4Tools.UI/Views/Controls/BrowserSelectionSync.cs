@@ -43,19 +43,61 @@ internal sealed class BrowserSelectionSync : IDisposable
 
     private void OnRowsChanged(object? sender, NotifyCollectionChangedEventArgs e) => _listed = null;
 
-    // The internal members of the grid that move its current row with no change of its selection. Avalonia's DataGrid
-    // has no public member for that. Null when a version of the grid does not have them: the reset then takes the slow
-    // way (one change of the grid for each selected row), and the result is the same.
-    private static readonly PropertyInfo? CurrentSlotProperty =
-        typeof(DataGrid).GetProperty("CurrentSlot", BindingFlags.Instance | BindingFlags.NonPublic);
-    private static readonly MethodInfo? UpdateSelectionAndCurrencyMethod =
-        typeof(DataGrid).GetMethod("UpdateSelectionAndCurrency", BindingFlags.Instance | BindingFlags.NonPublic);
-    private static readonly object? NoSelectionAction = UpdateSelectionAndCurrencyMethod?.GetParameters() is
-        [{ ParameterType: var column }, { ParameterType: var slot }, { ParameterType: { IsEnum: true } action }, { ParameterType: var scroll }]
-        && column == typeof(int) && slot == typeof(int) && scroll == typeof(bool)
-        && Enum.TryParse(action, "None", out var none)
-            ? none
-            : null;
+    /// <summary>The internal members of a grid type that <see cref="OnRowsResetting"/> calls.</summary>
+    /// <param name="CurrentSlot">The property CurrentSlot (int).</param>
+    /// <param name="UpdateSelectionAndCurrency">UpdateSelectionAndCurrency(int, int, DataGridSelectionAction, bool).</param>
+    /// <param name="NoSelectionAction">The value None of its enum parameter.</param>
+    internal sealed record InternalMembers(PropertyInfo CurrentSlot, MethodInfo UpdateSelectionAndCurrency,
+        object NoSelectionAction);
+
+    // Planned use of internal members of Avalonia's DataGrid, a decision of the owner (issue #173). The grid has no
+    // public member that moves its current row with no change of its selection. Null when a version of the grid does
+    // not have them with the same shape: the reset then takes the slow way (see OnRowsResetting).
+    private static readonly InternalMembers? Members = FindInternalMembers(typeof(DataGrid));
+
+    /// <summary>
+    /// True on a thread where a test turns the internal members off, to run the slow way. Per thread, because each
+    /// headless test runs on a thread of its own.
+    /// </summary>
+    [ThreadStatic]
+    internal static bool InternalMembersOffForTesting;
+
+    /// <summary>The members that this grid uses, or null on the slow way.</summary>
+    internal static InternalMembers? MembersInUse => InternalMembersOffForTesting ? null : Members;
+
+    /// <summary>
+    /// Finds the members of <see cref="InternalMembers"/> on <paramref name="gridType"/>, or null when one is missing,
+    /// has another shape, or has an overload: a member that changed may not do what this class expects.
+    /// </summary>
+    /// <remarks>Never throws: a failed lookup gives the slow way, and the window still opens.</remarks>
+    internal static InternalMembers? FindInternalMembers(Type gridType)
+    {
+        try
+        {
+            const BindingFlags Flags = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+            var slot = gridType.GetProperties(Flags).SingleOrDefault(p => p.Name == "CurrentSlot");
+            if (slot is not { CanRead: true } || slot.PropertyType != typeof(int) || slot.GetIndexParameters().Length != 0)
+            {
+                return null;
+            }
+
+            var methods = gridType.GetMethods(Flags).Where(m => m.Name == "UpdateSelectionAndCurrency").ToList();
+            if (methods is not [{ } method]) return null;
+            if (method.GetParameters() is not
+                [{ ParameterType: var column }, { ParameterType: var row }, { ParameterType: { IsEnum: true } action }, { ParameterType: var scroll }]
+                || column != typeof(int) || row != typeof(int) || scroll != typeof(bool)
+                || action.Name != "DataGridSelectionAction" || !Enum.TryParse(action, "None", out var none))
+            {
+                return null;
+            }
+
+            return new InternalMembers(slot, method, none);
+        }
+        catch (Exception ex) when (ex is AmbiguousMatchException or TypeLoadException or NotSupportedException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>
     /// Before a reset of the rows: makes a selected row that stays listed the current row of the grid, with no change
@@ -74,10 +116,7 @@ internal sealed class BrowserSelectionSync : IDisposable
     /// </remarks>
     private void OnRowsResetting(object? sender, IReadOnlyList<ResourceItemViewModel> rows)
     {
-        if (CurrentSlotProperty == null || UpdateSelectionAndCurrencyMethod == null || NoSelectionAction == null)
-        {
-            return;
-        }
+        if (MembersInUse is not { } members) return;
         if (_grid.SelectedItems.Count == 0 || _grid.CollectionView is not { } view) return;
 
         var selected = _grid.SelectedItems.OfType<object>().ToHashSet(ReferenceEqualityComparer.Instance);
@@ -87,16 +126,26 @@ internal sealed class BrowserSelectionSync : IDisposable
         if (keep == null) return;
 
         var slot = _viewModel.FilteredResources.IndexOf((ResourceItemViewModel)keep);
-        var currentSlot = CurrentSlotProperty.GetValue(_grid) as int? ?? -1;
+        var currentSlot = members.CurrentSlot.GetValue(_grid) as int? ?? -1;
         if (slot < 0 || (slot == currentSlot && ReferenceEquals(view.CurrentItem, keep))) return;
 
         var column = _grid.CurrentColumn ?? _grid.Columns.Where(c => c.IsVisible).MinBy(c => c.DisplayIndex);
         if (column == null) return;
 
+        // Read against Avalonia.Controls.DataGrid 12.1.2. UpdateSelectionAndCurrency with the action None moves the
+        // current cell and changes no selection: the grid marks the move of its collection view's current item as
+        // expected, so UpdateStateOnCurrentChanged (which clears the selection) does not run, and
+        // ProcessSelectionAndCurrency has no case for None. When a later grid lacks these members, or has them with
+        // another shape, Members is null and nothing is moved: the grid then selects its current row alone at the
+        // reset, RestoreSelection selects each row again (slow, the same selected rows), and the selected and loaded
+        // row can differ. The tests BrowserSelectionSyncTests.InternalMembers_AreFoundOnThePinnedDataGrid and
+        // BrowserListRebuildTests.Rebuild_InTheWindow_ASortWithTheCurrentRowUnselected_KeepsTheSelection_AndTheLoadedRowFollows
+        // fail then.
         _updating = true;
         try
         {
-            UpdateSelectionAndCurrencyMethod.Invoke(_grid, [_grid.Columns.IndexOf(column), slot, NoSelectionAction, false]);
+            members.UpdateSelectionAndCurrency.Invoke(_grid, BindingFlags.DoNotWrapExceptions, binder: null,
+                [_grid.Columns.IndexOf(column), slot, members.NoSelectionAction, false], culture: null);
         }
         finally
         {

@@ -21,6 +21,7 @@
     <PackageVersion Include="Avalonia.Headless" Version="12.2.0" />
     <PackageVersion Include="Avalonia.Themes.Fluent" Version="12.2.0" />
     <PackageVersion Include="Avalonia.Fonts.Inter" Version="12.2.0" />
+    <!-- BrowserSelectionSync calls internal members of this DataGrid; check BrowserSelectionSyncTests and BrowserListRebuildTests at each update. -->
     <PackageVersion Include="Avalonia.Controls.DataGrid" Version="12.1.2" />
 
     <!-- MVVM -->

@@ -510,7 +510,10 @@ public sealed class BrowserListRebuildTests
                 grid.SelectionChanged -= onGrid;
             }
 
-            gridEvents.Should().BeLessThanOrEqualTo(1, "the selection that the reset kept is not selected again");
+            gridEvents.Should().BeLessThanOrEqualTo(1,
+                "the selection that the reset kept is not selected again; if this fails after an update of Avalonia, " +
+                "BrowserSelectionSync no longer finds or no longer can use the internal DataGrid members " +
+                "UpdateSelectionAndCurrency(int, int, DataGridSelectionAction, bool) and CurrentSlot (see the comment there)");
             vm.SelectedResources.Should().BeEquivalentTo(selectedBefore, o => o.WithoutStrictOrdering());
             ShouldAgree(grid, vm);
             vm.SelectedResources.Should().Contain(vm.SelectedResource!, "the row that the grid chose is selected");
