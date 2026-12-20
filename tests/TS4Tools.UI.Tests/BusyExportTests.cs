@@ -217,6 +217,39 @@ public sealed class BusyExportTests : IDisposable
     }
 
     [Fact]
+    public async Task ExportToFolder_SaveAsWhileThePickerIsOpen_ExportsTheResourcesOfTheSavedPackage()
+    {
+        // Save As replaces every entry and rebuilds the list, so the export finds each row again in the package
+        // (issue #161 point 6: through an index of the package, built once). Two entries with one key cannot be told
+        // apart after the save, so their rows are left out, as before.
+        var path = Path.Combine(_tempDir, "dups.package");
+        await using (var package = DbpfPackage.CreateNew())
+        {
+            for (var i = 0; i < 3; i++)
+            {
+                package.AddResource(new ResourceKey(0x00B2D882, 0, (ulong)(0x1000 + i)), new[] { (byte)i, (byte)(i + 1) });
+            }
+            package.AddResource(new ResourceKey(0x00B2D882, 0, 0x2000), new byte[] { 7 }, rejectDuplicates: false);
+            package.AddResource(new ResourceKey(0x00B2D882, 0, 0x2000), new byte[] { 8 }, rejectDuplicates: false);
+            await package.SaveAsAsync(path);
+        }
+        _fileSystem.SetupFile(path, []);
+        var vm = await OpenSelectedAsync(path);
+        vm.SelectedResources.Should().HaveCount(5);
+        var saved = Path.Combine(_tempDir, "saved.package");
+        _dialogs.SavePaths.Enqueue(saved);
+        _ops.ExportFolders.Enqueue("/out");
+        _ops.WhileExportFolderPickerIsShown = () => vm.SaveAsCommand.ExecuteAsync(null);
+
+        await vm.ExportToFolderCommand.ExecuteAsync(null);
+
+        vm.PackagePath.Should().Be(saved);
+        Exported().Values.Select(b => b[0]).Should().BeEquivalentTo(new byte[] { 0, 1, 2 });
+        vm.StatusMessage.Should().Be("Exported 3 resources to folder");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
     public async Task ExportToPackage_ShowsProgress_AndNoPackageCommandRunsDuringIt_AndAllWorkAfterIt()
     {
         var path = await CreatePackageFileAsync(3);

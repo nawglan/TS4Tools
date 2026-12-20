@@ -332,14 +332,48 @@ public partial class MainWindowViewModel
         IReadOnlyList<ResourceItemViewModel> items)
     {
         HashSet<ResourceItemViewModel> listed = [.. Resources];
+
+        // A row that is not listed (Save As rebuilt the list while the picker was open) is looked up in the package.
+        // The package is indexed once for all such rows, not scanned once for each row (issue #161 point 6).
+        var index = _package is { } package && items.Any(i => i.Entry == null || !listed.Contains(i))
+            ? new PackageEntryIndex(package)
+            : null;
         var result = new List<(ResourceItemViewModel, IResourceIndexEntry)>(items.Count);
         foreach (var item in items)
         {
             var entry = item.Entry ?? _package?.Find(item.Key);
-            if (entry != null) entry = FindCurrentEntry(item, entry, listed);
+            if (entry != null) entry = LookUpCurrentEntry(item, entry, listed, index).Entry;
             if (entry != null) result.Add((item, entry));
         }
         return result;
+    }
+
+    /// <summary>
+    /// The entries of a package, indexed once for a caller that looks up many rows (<see cref="LookUpCurrentEntry"/>):
+    /// each entry by reference, and the count of entries of each key with the last one. Entries that are marked
+    /// deleted count too, as in the scan. Valid only while the package does not change: the caller builds it and uses
+    /// it with no await in between.
+    /// </summary>
+    private sealed class PackageEntryIndex
+    {
+        private readonly HashSet<IResourceIndexEntry> _entries = new(ReferenceEqualityComparer.Instance);
+        private readonly Dictionary<ResourceKey, (IResourceIndexEntry Last, int Count)> _byKey = [];
+
+        public PackageEntryIndex(DbpfPackage package)
+        {
+            foreach (var entry in package.Resources)
+            {
+                _entries.Add(entry);
+                _byKey[entry.Key] = _byKey.TryGetValue(entry.Key, out var known) ? (entry, known.Count + 1) : (entry, 1);
+            }
+        }
+
+        /// <summary>Whether the package holds this entry object.</summary>
+        public bool Contains(IResourceIndexEntry entry) => _entries.Contains(entry);
+
+        /// <summary>The last entry with <paramref name="key"/> and the count of such entries (0 if none).</summary>
+        public (IResourceIndexEntry? Last, int Count) ByKey(ResourceKey key) =>
+            _byKey.TryGetValue(key, out var known) ? known : (null, 0);
     }
 
     /// <summary>
@@ -450,9 +484,8 @@ public partial class MainWindowViewModel
     /// The entry of the open package for a resource captured earlier, or null. A caller that must say why there is
     /// none uses <see cref="LookUpCurrentEntry"/>.
     /// </summary>
-    private IResourceIndexEntry? FindCurrentEntry(
-        ResourceItemViewModel? item, IResourceIndexEntry entry, HashSet<ResourceItemViewModel>? listed = null) =>
-        LookUpCurrentEntry(item, entry, listed).Entry;
+    private IResourceIndexEntry? FindCurrentEntry(ResourceItemViewModel? item, IResourceIndexEntry entry) =>
+        LookUpCurrentEntry(item, entry).Entry;
 
     /// <summary>
     /// The entry of the open package for a resource captured earlier, or why there is none (see
@@ -463,8 +496,10 @@ public partial class MainWindowViewModel
     /// <param name="entry">The entry captured earlier.</param>
     /// <param name="listed">The rows of <see cref="Resources"/> as a set, for a caller that resolves many rows
     /// (a lookup in the list itself is linear). Null: the list is searched.</param>
-    private EntryLookup LookUpCurrentEntry(
-        ResourceItemViewModel? item, IResourceIndexEntry entry, HashSet<ResourceItemViewModel>? listed = null)
+    /// <param name="index">The entries of the open package, indexed once, for a caller that resolves many rows; null:
+    /// the package is scanned.</param>
+    private EntryLookup LookUpCurrentEntry(ResourceItemViewModel? item, IResourceIndexEntry entry,
+        HashSet<ResourceItemViewModel>? listed = null, PackageEntryIndex? index = null)
     {
         if (_package is not { } package) return new(null, EntryLookupFailure.Gone);
 
@@ -488,12 +523,21 @@ public partial class MainWindowViewModel
         // key would look like the only match and get the change.
         IResourceIndexEntry? byKey = null;
         var sameKey = 0;
-        foreach (var current in package.Resources)
+        if (index != null)
         {
-            if (ReferenceEquals(current, entry)) return new(entry, EntryLookupFailure.None);
-            if (deleted || current.Key != entry.Key) continue;
-            byKey = current;
-            sameKey++;
+            // The same rules as the scan below, with the index of the package.
+            if (index.Contains(entry)) return new(entry, EntryLookupFailure.None);
+            if (!deleted) (byKey, sameKey) = index.ByKey(entry.Key);
+        }
+        else
+        {
+            foreach (var current in package.Resources)
+            {
+                if (ReferenceEquals(current, entry)) return new(entry, EntryLookupFailure.None);
+                if (deleted || current.Key != entry.Key) continue;
+                byKey = current;
+                sameKey++;
+            }
         }
         return sameKey switch
         {
