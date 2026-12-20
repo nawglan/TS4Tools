@@ -60,7 +60,7 @@ Decision: The editor keeps its own copy of each rule and does not change the loc
 `AsmGameClipScan.BasePackage` (the folder holds `Data/Client/ClientFullBuild0.package`) and
 `AsmGameClipScan.MacPacksFolder`. They stay until the locator has a public entry for a named folder. The copy of
 `MacPacksFolder` is not exact: it accepts `.app` and `Contents` in any letter case, and the rule of the locator
-accepts only that letter case.
+accepts them only in exactly the letter case that is written here.
 
 Options that were not taken:
 
@@ -197,9 +197,9 @@ Decision: Each edit action of `ts4tools asm` reads the tuning files of the folde
 ASM071 or ASM072. `--force` writes it anyway. `--no-tuning` is an option of each edit action: it reads no tuning, so
 those errors do not count and a rename changes no tuning file.
 
-Two facts are from 2026-12-11 (commit `fd41e3c6`), one day after the decision. When an added error comes from
-tuning, the refusal names the tuning files and `--no-tuning`. And `asm check` finds ASM071 and ASM072 with the
-same rule of the library as an edit (`AsmValidator.TuningFindings`).
+Later facts (2026-12-11, commit `fd41e3c6`, one day after the decision): When an added error comes from tuning, the
+refusal names the tuning files and `--no-tuning`. `asm check` finds ASM071 and ASM072 with the same rule of the
+library as an edit (`AsmValidator.TuningFindings`).
 
 Options that were not taken:
 
