@@ -645,6 +645,9 @@ public partial class MainWindowViewModel
     /// </summary>
     private int _externalEditsPending;
 
+    /// <summary>The number of external edits that are pending (<see cref="_externalEditsPending"/>), for tests.</summary>
+    internal int ExternalEditsPendingForTesting => _externalEditsPending;
+
     /// <summary>
     /// Counts an external edit as pending until the returned scope is disposed. The scope is the only code that
     /// changes <see cref="_externalEditsPending"/>, so a path cannot leave the count raised.

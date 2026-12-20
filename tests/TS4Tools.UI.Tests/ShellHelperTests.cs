@@ -1,6 +1,10 @@
+using Avalonia.Controls;
 using AwesomeAssertions;
+using TS4Tools.Package;
 using TS4Tools.UI.Services;
 using TS4Tools.UI.Tests.Mocks;
+using TS4Tools.UI.ViewModels;
+using TS4Tools.Wrappers;
 using Xunit;
 
 namespace TS4Tools.UI.Tests;
@@ -773,6 +777,122 @@ public sealed class ShellHelperTests : IDisposable
         finally
         {
             DeleteHelperFiles(name);
+        }
+    }
+
+    // Issue #179: a helper run through the view model, for the cases of the review that had no test.
+
+    private static readonly ResourceKey StblKey = new(0x220557DA, 0, 0x1111);
+
+    private static async Task<(MainWindowViewModel Vm, MockFileSystemService Fs, FakeDialogService Dialogs)>
+        CreateViewModelAsync()
+    {
+        var package = DbpfPackage.CreateNew();
+        var stbl = new StblResource(StblKey, ReadOnlyMemory<byte>.Empty);
+        stbl.Add(0x10, "Hello");
+        package.AddResource(StblKey, stbl.Data);
+        var fs = new MockFileSystemService();
+        var dialogs = new FakeDialogService();
+        var vm = new MainWindowViewModel(fs, dialogs, model => new Border { DataContext = model })
+        {
+            Clipboard = new FakeClipboardService(),
+            ProcessLauncher = new FakeLauncher()
+        };
+        await vm.AttachPackageAsync(package, "");
+        vm.SelectedResource = vm.Resources.Single();
+        await vm.PendingSelectionTask;
+        return (vm, fs, dialogs);
+    }
+
+    /// <summary>A file helper with a key of its own, so that a test finds only the files of its own runs.</summary>
+    private static (HelperInstance Helper, string Stem) FileHelperWithOwnKey(string command, string arguments)
+    {
+        var key = new ResourceKey(0x220557DA, 0x7E57, (ulong)Random.Shared.NextInt64(1, long.MaxValue));
+        var helper = new HelperInstance(
+            new HelperDefinition { Id = "test", Label = "Test helper", Command = command, Arguments = arguments },
+            key.ResourceType, key.ResourceGroup, key.Instance);
+        return (helper, ExternalEditFile.Stem(key));
+    }
+
+    private static string[] FilesWithStem(string stem) => Directory.GetFiles(Path.GetTempPath(), stem + "_*");
+
+    [Fact]
+    public async Task ViewModel_HelperFailsToStart_SaysSo_LeavesNoFile_AndNothingIsPending()
+    {
+        var (vm, _, dialogs) = await CreateViewModelAsync();
+        var missing = Path.Combine(_folder, "no-such-program-" + Guid.NewGuid().ToString("N"));
+        var (helper, stem) = FileHelperWithOwnKey(missing, "{}");
+        try
+        {
+            await vm.ExecuteHelperAsync(helper);
+
+            vm.StatusMessage.Should().StartWith("Helper error: Failed to start ").And.NotContain("kept");
+            FilesWithStem(stem).Should().BeEmpty();
+            vm.ExternalEditsPendingForTesting.Should().Be(0);
+            vm.IsPackageDirty.Should().BeFalse();
+            dialogs.CommitPrompts.Should().BeEmpty();
+        }
+        finally
+        {
+            foreach (var file in FilesWithStem(stem)) File.Delete(file);
+            await vm.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task ViewModel_HelperExitsWithAnErrorCode_FileUnchanged_DeletesTheFile_AndSaysOnlyThatItFailed()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var (vm, _, dialogs) = await CreateViewModelAsync();
+        var (helper, stem) = FileHelperWithOwnKey("sh", "-c \"exit 3\" \"{}\"");
+        try
+        {
+            await vm.ExecuteHelperAsync(helper);
+
+            vm.StatusMessage.Should().Be("Helper error: Helper process exited with non-zero code");
+            FilesWithStem(stem).Should().BeEmpty();
+            vm.ExternalEditsPendingForTesting.Should().Be(0);
+            vm.IsPackageDirty.Should().BeFalse();
+            dialogs.CommitPrompts.Should().BeEmpty();
+        }
+        finally
+        {
+            foreach (var file in FilesWithStem(stem)) File.Delete(file);
+            await vm.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task ViewModel_HelperApplyStepThrowsBeforeTheCommit_KeepsTheData_AndAnotherEditCanStart()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var (vm, fs, dialogs) = await CreateViewModelAsync();
+        var (helper, stem) = FileHelperWithOwnKey("sh", "-c \"echo y >> \\\"$0\\\"\" \"{}\"");
+        dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        try
+        {
+            vm.OutsideChangeStartingForTesting = () => throw new InvalidOperationException("before the commit");
+            await vm.ExecuteHelperAsync(helper);
+
+            const string Marker = "Helper error: before the commit. The edited data was kept: ";
+            vm.StatusMessage.Should().StartWith(Marker);
+            var kept = vm.StatusMessage[Marker.Length..];
+            fs.FileExists(kept).Should().BeTrue("the status must give the file with the data");
+            fs.WrittenFiles[kept].Should().EndWith("y\n"u8.ToArray());
+            vm.ExternalEditsPendingForTesting.Should().Be(0);
+            vm.IsPackageDirty.Should().BeFalse();
+
+            vm.OutsideChangeStartingForTesting = null;
+            await vm.ExecuteHelperAsync(helper);
+
+            vm.StatusMessage.Should().Be("Resource updated by Test helper");
+            vm.ExternalEditsPendingForTesting.Should().Be(0);
+        }
+        finally
+        {
+            foreach (var file in FilesWithStem(stem)) File.Delete(file);
+            await vm.DisposeAsync();
         }
     }
 

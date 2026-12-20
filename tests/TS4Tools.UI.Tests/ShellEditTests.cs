@@ -1182,6 +1182,72 @@ public sealed class ShellEditTests
         mockFs.WrittenFiles.Should().BeEmpty("the edit is in the package, so no copy is kept");
     }
 
+    // Issue #179: a step of the apply that throws before the commit. The edit is kept with its file, the pending count
+    // returns to zero, and another edit can start.
+
+    [Fact]
+    public async Task EditInTextEditor_ApplyStepThrowsBeforeTheCommit_KeepsTheFile_AndAnotherEditCanStart()
+    {
+        var edited = "<I n=\"edited\"/>"u8.ToArray();
+        MockFileSystemService? fs = null;
+        var launcher = new FakeLauncher(async (_, args) =>
+        {
+            await Task.Delay(5);
+            await fs!.WriteAllBytesAsync(args, edited);
+        });
+        var dialogs = new FakeDialogService();
+        dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        var (vm, mockFs, _) = await CreateAsync(new AppSettings { TextEditorCommand = "ed" }, launcher, dialogs);
+        fs = mockFs;
+        await SelectAsync(vm, TextKey);
+        vm.OutsideChangeStartingForTesting = () => throw new InvalidOperationException("before the commit");
+
+        await vm.EditInTextEditorCommand.ExecuteAsync(null);
+
+        const string Marker = "Text editor error: before the commit. The edited data was kept: ";
+        vm.StatusMessage.Should().StartWith(Marker);
+        mockFs.WrittenFiles[vm.StatusMessage[Marker.Length..]].Should().Equal(edited);
+        vm.ExternalEditsPendingForTesting.Should().Be(0);
+        vm.IsPackageDirty.Should().BeFalse();
+
+        vm.OutsideChangeStartingForTesting = null;
+        await vm.EditInTextEditorCommand.ExecuteAsync(null);
+
+        vm.StatusMessage.Should().Be("Resource updated from text editor");
+        vm.ExternalEditsPendingForTesting.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task HexEditor_ApplyStepThrowsBeforeTheCommit_KeepsTheFile_AndAnotherEditCanStart()
+    {
+        byte[] edited = [7, 7, 7];
+        MockFileSystemService? fs = null;
+        var launcher = new FakeLauncher(async (_, args) =>
+        {
+            await Task.Delay(5);
+            await fs!.WriteAllBytesAsync(args, edited);
+        });
+        var (vm, mockFs, _) = await CreateAsync(new AppSettings { HexEditorCommand = "hexed" }, launcher);
+        fs = mockFs;
+        await SelectAsync(vm, TextKey);
+        vm.OutsideChangeStartingForTesting = () => throw new InvalidOperationException("before the commit");
+
+        await vm.ExecuteHexEditorAsync();
+
+        const string Marker = "Hex editor error: before the commit. The edited data was kept: ";
+        vm.StatusMessage.Should().StartWith(Marker);
+        mockFs.WrittenFiles[vm.StatusMessage[Marker.Length..]].Should().Equal(edited);
+        vm.ExternalEditsPendingForTesting.Should().Be(0);
+        vm.IsPackageDirty.Should().BeFalse();
+
+        vm.OutsideChangeStartingForTesting = null;
+        await vm.ExecuteHexEditorAsync();
+
+        vm.StatusMessage.Should().Be("Resource updated from hex editor");
+        vm.ExternalEditsPendingForTesting.Should().Be(0);
+    }
+
     /// <summary>The data of the live entry of <paramref name="key"/> in the open package.</summary>
     private static async Task<byte[]> LiveDataAsync(MainWindowViewModel vm, ResourceKey key)
     {
