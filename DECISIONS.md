@@ -1,0 +1,267 @@
+# Decisions
+
+This file records the decisions that change a contract, a rule or the direction of TS4Tools. Each entry gives the
+decision, the reason and the options that were not taken. A person or an agent can read an entry later and judge the
+decision again.
+
+The design documents stay in `docs/superpowers/specs/`. An entry links to its design document and does not copy it.
+
+## Rules
+
+- The entry with the highest number is first. The number gives the order in which the entries were added, not the
+  date of the decision.
+- An entry does not change after it is accepted, except for its status and for a link that no longer leads to its
+  target. A new decision gets a new entry that names the entry it replaces. The status of the old entry then says
+  `replaced by D-xxxx`.
+- An entry describes the code on the day the entry was written (the `Written` line), which can be later than the
+  day of the decision (the `Date` line). A fact that became true between those two days has its date and is in the
+  paragraph `Later facts`. The code and `AGENTS.md` describe the code as it is now.
+- A change needs an entry when it changes a contract (an API, a command line option, a file format), a rule of the
+  project, or the direction of the project, and the reason is not clear from the code alone. `AGENTS.md` states the
+  same rule.
+- An entry states only what the code, the documents, the changelog, the issues and the pull requests confirm. When a
+  record gives no reason for an option that was not taken, the entry says so.
+
+## Format of an entry
+
+```
+## D-0000: short title
+
+- Date: the day of the decision
+- Written: the day the entry was written
+- Status: accepted, replaced by D-xxxx, or withdrawn
+
+Context: the problem, in two or three sentences.
+
+Decision: what was decided.
+
+Later facts: what became true between the day of the decision and the day the entry was written, each fact with its
+date. Leave this paragraph out when there is no such fact.
+
+Options that were not taken:
+
+- Each option with its reason.
+
+Consequences: what the decision costs, and what would make it worth a new look.
+
+Links:
+
+- The issue, the pull request, the design document.
+```
+
+## D-0006: the game folder rules stay as copies in the editor code
+
+- Date: 2026-12-09
+- Written: 2026-12-19
+- Status: accepted
+
+Context: The settings of the application can name the game folder. The clip scan of the editor
+(`AsmGameClipScan`) must test that folder with the same rule as `GameInstallLocator` in `TS4Tools.Core`, which tests
+the folder of `TS4TOOLS_GAME_DIR`. It must also find the packs folder of a macOS install as the locator does. Both
+rules (`IsGameFolder` and `MacPacksFolder`) are private in the locator. During the work on the editor, the same
+locator file was also on the branch `feat/blender-clip-exchange`.
+
+Decision: The editor keeps its own copy of each rule and does not change the locator. The copies are
+`AsmGameClipScan.BasePackage` (the folder holds `Data/Client/ClientFullBuild0.package`) and
+`AsmGameClipScan.MacPacksFolder`. They stay until the locator has a public entry for a named folder. The copy of
+`MacPacksFolder` is not exact: it accepts `.app` and `Contents` in any letter case, and the rule of the locator
+accepts them only in exactly the letter case that is written here.
+
+Later facts: On 2026-12-11 the branch `feat/blender-clip-exchange` merged (pull request
+[#275](https://github.com/nawglan/TS4Tools/pull/275)). On 2026-12-19 the locator had no public entry for a named
+folder.
+
+Options that were not taken:
+
+- Make the rules of the locator public in the same work. Issue
+  [#271](https://github.com/nawglan/TS4Tools/issues/271) gives the reason: the locator file was on the branch
+  `feat/blender-clip-exchange` at that time.
+
+Consequences: Two places hold each of these rules, and a change of one place needs the same change in the other.
+The save rules of the editor (`AsmSaveRules`) use the copies too. The clip scan has two rules for the folder of the
+settings that the locator does not have: a folder that ends in `.app` stands for its `Contents`, and the scan refuses
+a path that is not full. When the locator file is no longer on another branch, the reason for the copies ends. A
+public entry of the locator for a named folder, with the copies removed, is then worth a new look.
+
+Links:
+
+- [`AsmGameClipScan.cs`](src/TS4Tools.UI/Services/AsmGameClipScan.cs), the comments of `BasePackage` and of
+  `MacPacksFolder`
+- [`GameInstallLocator.cs`](src/TS4Tools.Core/FileTable/GameInstallLocator.cs), `IsGameFolder` and `MacPacksFolder`
+- Commit `6db643f7`, which added `BasePackage`, and commit `b0c7f718`, which added `MacPacksFolder`
+- Commit `35f32a5c`, which named both as copies of the rules of the locator, said when to replace them, and made
+  `MacPacksFolder` accept any letter case
+- Commit `d352958b`, which added the two rules of the settings to the comment
+- Issue [#271](https://github.com/nawglan/TS4Tools/issues/271), pull request
+  [#274](https://github.com/nawglan/TS4Tools/pull/274)
+
+## D-0005: the editor keeps two safeguards for the bytes of a save
+
+- Date: 2026-12-10
+- Written: 2026-12-19
+- Status: accepted
+
+Context: A save of a state machine in the editor has awaits. An edit during them could be marked as saved without
+being written.
+
+Decision: The editor takes the bytes that a save is about to write before the first await (`CaptureForSave`), and it
+marks exactly those bytes as saved when the save ends (`MarkSaved`). The editor also refuses each edit, undo and redo
+while a save runs. The refusal is the first safeguard, and the capture is the second one. Both are kept on purpose.
+
+Options that were not taken:
+
+- Only the refusal of edits in the editor. The capture holds also for a save that does not go through the editor,
+  which the refusal does not cover (the comment of `AsmEditSession.CaptureForSave` says this).
+- Only the capture of the bytes. No record gives a reason. `docs/agent-guide.md` states the refusal as behavior
+  that the user sees: the window takes no edit, undo or redo while a save runs.
+
+Consequences: Two places hold the same promise. A change of one of them needs a look at the other. If every save goes
+through the refusal of the editor one day, the capture protects nothing more, and it is worth a new look.
+
+Links:
+
+- [`AsmEditSession.CaptureForSave`](src/TS4Tools.UI/Services/AsmEditSession.cs), the capture
+- [`AsmViewerViewModel.Editing.cs`](src/TS4Tools.UI/ViewModels/Editors/AsmViewer/AsmViewerViewModel.Editing.cs),
+  `RefuseEdit`, the refusal
+- [`docs/agent-guide.md`](docs/agent-guide.md), the paragraph on the state machine window with the sentence that
+  starts "While a save runs"
+- Commit `14689606`, which added the comment of `CaptureForSave`, and commit `593e1eae`, which added the sentence of
+  the guide
+- Pull request [#274](https://github.com/nawglan/TS4Tools/pull/274)
+
+## D-0004: a window handler that adds a status line lets the exception go on
+
+- Date: 2026-12-10
+- Written: 2026-12-19
+- Status: accepted
+
+Context: The handler that asks "save, discard or cancel" when the state machine window closes can throw. The
+application has one handler for exceptions that nothing else catches.
+
+Decision: The window handler catches the exception only to set a status line, and then throws it again.
+The handler of the application (`App.OnUnhandledException`) writes it to the crash log and reports it in the main
+window. The window handler does not catch an out-of-memory error. The handler of the application leaves that error
+unhandled, so that the process ends, and the handler of the process writes it to the crash log.
+
+Options that were not taken:
+
+- Catch the exception in the window handler and show only a status line. Then the crash log never gets the exception
+  and the main window does not report it. The message of commit `14689606` gives the crash log as the reason: that
+  commit removed such a catch as a regression. Commit `d8473e19` then added the catch that throws again, and its
+  comment names the report in the main window.
+
+Consequences: The user sees the failure twice, in the window of the action and in the main window. A new window
+handler that catches an exception follows the same rule. The text of issue
+[#271](https://github.com/nawglan/TS4Tools/issues/271) words this rule as "a handler does not catch it to show a
+status line". The code catches it for the status line and rethrows it, so the entry follows the code.
+
+Links:
+
+- [`AsmViewerWindow.axaml.cs`](src/TS4Tools.UI/Views/Viewers/AsmViewerWindow.axaml.cs), the handler of the closing event
+- [`App.axaml.cs`](src/TS4Tools.UI/App.axaml.cs), `OnUnhandledException`
+- Commit `14689606`, which removed the catch with no rethrow, and commit `d8473e19`, which added the
+  catch that throws again and its comment
+- Pull request [#274](https://github.com/nawglan/TS4Tools/pull/274)
+
+## D-0003: `add-parameter` in `scripts/asm_batch.py` accepts `"labels"` and `"values"`
+
+- Date: 2026-12-10
+- Written: 2026-12-19
+- Status: accepted
+
+Context: The batch key for the labels of a new parameter was `"labels"`. The command line option of the same action,
+and the key of `add-selector` in the same script, is `values`.
+
+Decision: `add-parameter` takes `"values"` as another name for `"labels"`. An edit that gives labels in both keys is
+refused. A label with a comma in it is refused.
+
+Options that were not taken:
+
+- Rename the key to `"values"`. The records keep `"labels"` as the first name: the design plan of the editor, the
+  help text and the example of the script use it. No record gives a further reason.
+- Refuse an unknown key. No record gives a reason.
+
+Consequences: One setting has two names in the script. The help text names both. A change that drops `"labels"` needs
+a new entry that replaces this one.
+
+Links:
+
+- [`scripts/asm_batch.py`](scripts/asm_batch.py), the help text and the `add-parameter` code
+- [`scripts/tests/test_asm_batch.py`](scripts/tests/test_asm_batch.py)
+- [`docs/superpowers/plans/2026-12-09-asm-editor.md`](docs/superpowers/plans/2026-12-09-asm-editor.md), the batch keys
+  of `add-parameter`
+- Commit `e765e70b`
+- Pull request [#274](https://github.com/nawglan/TS4Tools/pull/274)
+
+## D-0002: `ts4tools asm` edits count the tuning errors
+
+- Date: 2026-12-10
+- Written: 2026-12-19
+- Status: accepted
+
+Context: A rename or a remove in a state machine can leave tuning behind that names a state or an actor that is gone.
+The library finds these references (`AsmTuningReference`) and checks them: ASM071 is a state that the state machine
+does not have, and ASM072 is an actor. The state machine editor already refused a save that added such an error. The
+command line did not.
+
+Decision: Each edit action of `ts4tools asm` reads the tuning files of the folder and does not write an edit that adds
+ASM071 or ASM072. `--force` writes it anyway. `--no-tuning` is an option of each edit action: it reads no tuning, so
+those errors do not count and a rename changes no tuning file.
+
+Later facts: Since 2026-12-11 (commit `fd41e3c6`), when an added error comes from tuning, the refusal names the
+tuning files and `--no-tuning`, and `asm check` finds ASM071 and ASM072 with the same rule of the library as an edit
+(`AsmValidator.TuningFindings`). Since 2026-12-11, the tuning cache (`ts4tools asm cache`, pull request
+[#277](https://github.com/nawglan/TS4Tools/pull/277)) makes the second run on an unchanged folder read no tuning
+file.
+
+Options that were not taken:
+
+- Leave the command line as it was. An edit from the command line could then leave tuning behind, where the editor
+  refused the same edit. The commit message gives "as the state machine editor does at a save" as the reason for the
+  change.
+- Count the errors with no way out. The decision keeps two ways out, `--force` and `--no-tuning`. No record gives
+  a further reason for them.
+
+Consequences: Each edit reads the tuning files of the folder. The tuning cache of the later facts removes that
+cost for a folder that did not change.
+
+Links:
+
+- [`docs/agent-guide.md`](docs/agent-guide.md), the section on `asm` edits and `--force`
+- [`docs/superpowers/specs/2026-12-09-asm-editor-design.md`](docs/superpowers/specs/2026-12-09-asm-editor-design.md),
+  the section "Tuning"
+- Commit `e765e70b`, and commit `fd41e3c6` for the later facts of the refusal and of `asm check`
+- Pull request [#274](https://github.com/nawglan/TS4Tools/pull/274), pull request
+  [#277](https://github.com/nawglan/TS4Tools/pull/277)
+
+## D-0001: a package below the setting `GameInstallFolder` is a game package
+
+- Date: 2026-12-09
+- Written: 2026-12-19
+- Status: accepted
+
+Context: The state machine editor must never write into the game folder. It decides one time, when it opens, which
+kind of package holds the state machine. A user can name a game folder in the settings, and the tool can find the game
+by itself.
+
+Decision: A package below the folder of the setting `GameInstallFolder` is a game package. This holds also when the
+named folder does not hold the game, because the editor does not test the folder. A setting that is not a full path is
+ignored. When a path cannot be tested, the package also counts as a game package. The rule is "when in doubt, do not
+write into the game folder". For a game package the save command is "Save as override".
+
+Options that were not taken: No record names an option. The code and the tests show the tradeoff: a folder that the
+user named by mistake makes the packages below it read-only for the editor, and the user can change the setting.
+
+Consequences: A wrong setting costs the user a "Save as override" for packages of that folder. A package that is in no
+game folder but cannot be tested is also treated as a game package. The test for a package below a folder that holds
+`Data/Client/ClientFullBuild0.package` needs no setting.
+
+Links:
+
+- [`AsmSaveRules.cs`](src/TS4Tools.UI/Services/AsmSaveRules.cs)
+- [`AsmSaveRulesTests.cs`](tests/TS4Tools.UI.Tests/AsmSaveRulesTests.cs), the test with a settings folder that holds
+  no base package
+- [`docs/superpowers/specs/2026-12-09-asm-editor-design.md`](docs/superpowers/specs/2026-12-09-asm-editor-design.md),
+  the section "Where a save goes"
+- Commit `53330e69`
+- Pull request [#274](https://github.com/nawglan/TS4Tools/pull/274)
