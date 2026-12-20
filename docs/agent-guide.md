@@ -617,6 +617,13 @@ and two fields on each resource that was not written:
   0), and no `file` or `sha256`.
 - An older `ts4tools` refuses a manifest of version 3. Without that refusal it would drop each resource that was not
   written as a missing file.
+- `pack` refuses a manifest whose fields do not fit together: a resource with `"unpacked": false` and a `file`,
+  `form` or `sha256`, a `sourceIndex` on any other resource, one `sourceIndex` on two resources, a resource of a
+  version 3 manifest that was unpacked and has no `file`, and a `sourceIndex` at which the source package holds
+  another key. The error names the manifest and the resource.
+- `sourceFullPath` is the absolute path of the source package, and `sourcePath` can be one too. Such a path can show
+  your profile folder and your account name (for example `/home/<name>/...` or `C:\Users\<name>\...`). Look at
+  `manifest.json` before you share an unpack folder of `unpack --type`.
 
 ### pack behavior
 
@@ -631,15 +638,38 @@ and two fields on each resource that was not written:
 - Manifest entries whose file is missing are dropped, with a warning.
 - A manifest of `unpack --type` (see above): `pack` copies each resource with `"unpacked": false` from the source
   package as it is. The copy has the same stored bytes, the same compression label (also RefPack `0xFFFF`), the same
-  Unknown2 and the same place in the order. It reads the chunks from the source package when it writes the output, and
-  does not hold them in memory. Before it reads a resource file, `pack` checks that the package at `sourceFullPath`
-  exists and has the size and the SHA-256 of the manifest. If not, it stops with an error that names the file and
-  `--source`, and it writes nothing. `pack --source <package>` reads the source from another place. That file must
-  have the same size and SHA-256. `--source` with a manifest that needs no source is an error. An output that is the
-  source package is refused.
+  Unknown2 and the same place in the order. It reads each chunk from the source package when it writes it to the
+  output, and keeps one chunk at a time in memory: a pack that copied all 105,457 resources of the 754 MB
+  `ClientFullBuild0.package` peaked at 236 MB.
+- Before it reads a resource file, `pack` checks that the package at `sourceFullPath` exists and has the size and the
+  SHA-256 of the manifest. If not, it stops with an error that names the file and `--source`, and it writes nothing.
+  The hash and the copies read the file through one handle, and other programs cannot open it for writing while it is
+  open on Windows. Linux and macOS do not stop them, so `pack` compares the length and the write time of the source
+  again after it wrote the temporary file and before that file becomes the output. If they changed, or a chunk cannot
+  be read (the file was cut or cannot be read), `pack` stops with an error that names the source, and it leaves no
+  output and no temporary file.
+- `pack --source <package>` reads the source from another place. That file must have the same size and SHA-256.
+  `--source` with a manifest that needs no source is an error. An output that is the source package is refused.
+- `pack` does not open a `sourceFullPath` that is a network or device path: one that starts with two slashes or
+  backslashes (`\\server\share\...`, `//server/share/...`, `\\?\...`, `\\.\...`). An unpack folder can come from
+  another person, and on Windows such a path makes the tool contact a server that the manifest chose, which can send
+  your credentials. It also refuses a path that is not absolute on the system that packs. In both cases give the
+  package with `--source`. So a package that was unpacked from a network share needs `--source` at `pack`. This check
+  is on the text of the path and is the same on every system. A path that you give with `--source` is not restricted.
+- A resource that was not unpacked is copied with its stored stream as it is, also a damaged zlib stream. `unpack`
+  does not read it, so it gives no warning for it and `repaired-reads.txt` does not list it, and `pack` does not
+  repair it.
 - A resource that was not unpacked has no file, so you cannot drop it by deleting a file. To drop it, unpack its type
-  too and delete its file. A file in `resources/` with the key of such a resource is added as a duplicate, with a
-  warning. Added files of any type are added as usual.
+  too and delete its file.
+- A file in `resources/` with the key of exactly one resource that was not unpacked takes the place of the copy: you
+  extracted it, edited it and put it back. It counts as edited, keeps the place, the compression label and Unknown2
+  of the entry, and is compressed as an edited file with that label is (a RefPack label becomes ZLIB, as for every
+  edited file). `pack` writes a `replaced:` line on stderr. When several resources that were not unpacked have that
+  key, `pack` stops with an error that names the key: unpack that type. When two files have the key, the first in
+  name order takes the place and the second is added as a duplicate, with a warning. Added files of other keys are
+  added as usual.
+- A resource with no data place in the index (chunk offset `0xFFFFFFFF`) packs as an empty resource with the label of
+  the manifest, as in a full unpack and pack.
 - The output line counts the copies: `(... 0 dropped, 53895 copied from the source package)`.
 - Packing an unchanged directory yields a package identical resource-for-resource to the original (`ts4tools compare` proves it), with one exception: RefPack (`0xFFFF`) resources are re-encoded as ZLIB (`0x5A42`) because, like legacy, TS4Tools has no RefPack compressor; `pack` warns and `compare` reports the label change. A ZLIB entry with equal sizes (see `GetResourceDataAsync` above) can also come back labelled `0x0000`, because the writer keeps zlib data only when it is smaller; `compare` reports that label change and the data is the same.
 - An existing output package is refused unless `--force`; output goes to a temp file first. Manifest paths that escape the directory are rejected. File names may also use the legacy `S4_` export prefix.

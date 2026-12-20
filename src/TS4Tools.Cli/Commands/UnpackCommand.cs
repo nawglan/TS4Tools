@@ -55,6 +55,10 @@ internal static class UnpackCommand
                          the package where it is, or give its new place to 'pack --source'. To
                          drop a resource of a type that was not written, unpack that type too and
                          delete its file. A type with no resource in the package gives a note.
+                         manifest.json then holds the absolute path of the package, which can
+                         show your profile folder and account name. Look at it before you share
+                         the folder. A resource that was not written is not read, so a damaged
+                         zlib stream in it gives no warning and 'pack' copies it as it is.
           --force        Allow a non-empty <outdir>; its manifest.json and resources/ are replaced.
           --parallel N   Resources decompressed/written concurrently (default: CPU count, max 16).
           --use-s4s-filenames
@@ -101,7 +105,12 @@ internal static class UnpackCommand
 
         var sw = Stopwatch.StartNew();
         // Open (and so validate) the package before removing a previous unpack, so a bad input keeps it.
-        await using var package = await PackageFiles.OpenReadAsync(packagePath, ct).ConfigureAwait(false);
+        // With --type the hash of the manifest must describe the bytes that are read, so the hash and the reads use
+        // one handle (SourcePackage).
+        await using var source = types is null ? null
+            : await SourcePackage.OpenAsync(packagePath, checkSize: null, ct).ConfigureAwait(false);
+        await using var opened = source is null ? await PackageFiles.OpenReadAsync(packagePath, ct).ConfigureAwait(false) : null;
+        DbpfPackage package = source?.Package ?? opened ?? throw new InvalidOperationException("no package was opened");
         if (clearOutput)
         {
             // Only remove what unpack itself writes, never anything else in the directory.
@@ -182,8 +191,15 @@ internal static class UnpackCommand
         }
 
         ManifestFilter? filter = null;
-        if (types is not null)
-            filter = await DescribeSourceAsync(packagePath, typeText!, ct).ConfigureAwait(false);
+        if (source is not null)
+        {
+            // Linux and macOS let another program write the file while it is open. The files are then a mix of two
+            // packages, and the hash names neither.
+            if (source.ChangedSinceOpen())
+                throw new CliException(
+                    $"the package {packagePath} changed during the unpack, so nothing that was written can be trusted; run 'unpack' again");
+            filter = DescribeSource(source, typeText!);
+        }
         var manifest = new PackageManifest
         {
             FormatVersion = filter is not null ? PackageManifest.FilteredFormatVersion
@@ -236,7 +252,7 @@ internal static class UnpackCommand
     /// package. <c>pack</c> checks the size and the SHA-256 of the whole file before it copies a resource from it,
     /// because a package with the same name and other contents would give other resources.
     /// </summary>
-    private static async Task<ManifestFilter> DescribeSourceAsync(string packagePath, string typeText, CancellationToken ct)
+    private static ManifestFilter DescribeSource(SourcePackage source, string typeText)
     {
         var types = new List<string>();
         foreach (string part in typeText.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
@@ -246,24 +262,14 @@ internal static class UnpackCommand
             string hex = KeyFormat.Hex32(type);
             if (!types.Contains(hex)) types.Add(hex);
         }
-        var (size, sha256) = await HashFileAsync(packagePath, ct).ConfigureAwait(false);
         return new ManifestFilter
         {
             Types = types,
-            SourcePath = packagePath,
-            SourceFullPath = Path.GetFullPath(packagePath),
-            SourceSize = size,
-            SourceSha256 = sha256,
+            SourcePath = source.Path,
+            SourceFullPath = Path.GetFullPath(source.Path),
+            SourceSize = source.Size,
+            SourceSha256 = source.Sha256,
         };
-    }
-
-    /// <summary>The length and the SHA-256 (lowercase hex) of a file, read once in blocks.</summary>
-    internal static async Task<(long Size, string Sha256)> HashFileAsync(string path, CancellationToken ct)
-    {
-        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1 << 20,
-            FileOptions.Asynchronous | FileOptions.SequentialScan);
-        byte[] hash = await SHA256.HashDataAsync(stream, ct).ConfigureAwait(false);
-        return (stream.Length, Convert.ToHexStringLower(hash));
     }
 
     /// <summary>The file in the unpack directory that lists each SimData that stays binary, with the reason.</summary>

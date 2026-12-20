@@ -77,18 +77,35 @@ internal sealed class PackageManifest
         manifest.Resources ??= [];
         if (manifest.Resources.Count > PackageLimits.MaxResourceCount)
             throw new CliException($"{path}: too many resources ({manifest.Resources.Count})");
+        var sourceIndexes = new HashSet<int>();
         foreach (var resource in manifest.Resources)
         {
             if (resource.Form is not (null or ManifestResource.SimDataXmlForm))
                 throw new CliException($"{path}: resource '{resource.File}' has an unknown form '{resource.Form}'");
+            string entry = $"{resource.Type}/{resource.Group}/{resource.Instance}";
             if (resource.Unpacked == false)
             {
                 if (manifest.Filter is null)
                     throw new CliException(
-                        $"{path}: resource {resource.Type}/{resource.Group}/{resource.Instance} was not unpacked, but the manifest has no \"filter\" that names the source package");
+                        $"{path}: resource {entry} was not unpacked, but the manifest has no \"filter\" that names the source package");
                 if (resource.SourceIndex is not { } index || index < 0 || index >= PackageLimits.MaxResourceCount)
                     throw new CliException(
-                        $"{path}: resource {resource.Type}/{resource.Group}/{resource.Instance} was not unpacked, but it has no valid \"sourceIndex\"");
+                        $"{path}: resource {entry} was not unpacked, but it has no valid \"sourceIndex\"");
+                if (!sourceIndexes.Add(index))
+                    throw new CliException($"{path}: resource {entry} has sourceIndex {index}, which another resource has too");
+                if (!string.IsNullOrEmpty(resource.File) || resource.Form is not null || resource.Sha256 is not null)
+                    throw new CliException(
+                        $"{path}: resource {entry} was not unpacked, so it must not have \"file\", \"form\" or \"sha256\"");
+            }
+            else
+            {
+                if (resource.SourceIndex is not null)
+                    throw new CliException(
+                        $"{path}: resource {entry} has \"sourceIndex\", but only a resource with \"unpacked\": false has one");
+                // Version 1 and 2 keep what released builds accept: 'pack' refuses an empty file when it reads the
+                // entry, and the message names the entry.
+                if (manifest.FormatVersion >= FilteredFormatVersion && string.IsNullOrWhiteSpace(resource.File))
+                    throw new CliException($"{path}: resource {entry} was unpacked, but it has no \"file\"");
             }
         }
         manifest.Filter?.Validate(path);
@@ -128,8 +145,10 @@ internal sealed class ManifestFilter
     public void Validate(string path)
     {
         Types ??= [];
-        if (string.IsNullOrEmpty(SourceFullPath) || !Path.IsPathRooted(SourceFullPath))
-            throw new CliException($"{path}: filter.sourceFullPath must be an absolute path");
+        // Whether the path is absolute on this system, and not a network or device path, is checked by 'pack' when it
+        // opens the source without --source: a manifest can move between systems, and --source replaces the path.
+        if (string.IsNullOrWhiteSpace(SourceFullPath))
+            throw new CliException($"{path}: filter.sourceFullPath must not be empty");
         if (SourceSize < 0)
             throw new CliException($"{path}: filter.sourceSize must not be negative");
         if (SourceSha256 is not { Length: 64 } || !SourceSha256.All(char.IsAsciiHexDigit))

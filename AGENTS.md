@@ -437,11 +437,17 @@ Notes:
   package with its path, size and SHA-256 (manifest `formatVersion` 3, which an older `ts4tools` refuses). `pack` copies
   the resources that were not written from that package as they are: the same stored bytes, compression label and
   order. If the package is missing or is not the same file, `pack` stops before it writes anything; give its new place
-  with `pack --source <package>`. Such a resource has no file, so you cannot drop it by deleting a file: unpack its
-  type too. Added files of any type pack as usual. A type with no resource in the package gives a `note:` line.
+  with `pack --source <package>`. `pack` does not open a network or device path from the manifest (one that starts
+  with two slashes or backslashes, for example a package that was unpacked from a network share): give it with
+  `--source`. Such a resource has no file, so you cannot drop it by deleting a file: unpack its type too. A file with
+  the key of exactly one such resource takes its place (it counts as edited); when several have that key, `pack` stops
+  and you unpack that type. Added files of other keys pack as usual. A type with no resource in the package gives a
+  `note:` line. The manifest holds the absolute path of the source, which can show your account name.
+  A resource that was not unpacked is not read: a damaged zlib stream in it gives no warning, is not in
+  `repaired-reads.txt`, and is copied as it is.
 - Unchanged unpack -> pack is resource-for-resource identical, except RefPack-compressed (0xFFFF) resources, which are re-encoded as ZLIB (0x5A42); `pack` warns and `compare` reports the label change. A ZLIB entry whose zlib stream is as long as its data (some mods) can come back labelled 0x0000 with the same data.
-- A resource whose stored zlib stream is damaged (wrong or missing checksum, or shorter than its index size) is read as repaired data. `pack`, a replace and a changed compression label (`SetCompression`) store that data with a correct checksum; a save that does not touch the entry keeps the damaged stream. `unpack` and `extract` warn (`unpack` lists every such file in `<dir>/repaired-reads.txt`), `compare` prints a `note:` line and `scan` counts it as `repaired-read`.
-- `pack` holds all resource data in memory (~3.5 GB peak for the 750 MB ClientFullBuild0).
+- A resource whose stored zlib stream is damaged (wrong or missing checksum, or shorter than its index size) is read as repaired data. `pack`, a replace and a changed compression label (`SetCompression`) store that data with a correct checksum; a save that does not touch the entry keeps the damaged stream, and so does `pack` for a resource that `unpack --type` did not write. `unpack` and `extract` warn (`unpack` lists every such file in `<dir>/repaired-reads.txt`), `compare` prints a `note:` line and `scan` counts it as `repaired-read`.
+- `pack` holds all resource data of the files in memory (~3 GB peak for the 750 MB ClientFullBuild0). A resource that it copies from the source of `unpack --type` is read when it is written, one at a time.
 - `pack`, `replace --output` and the `asm` edits write to a temporary file beside the output
   (`<output>.tmp-xxxxxxxx`, the part of the output name cut when the whole name would have more than 255 bytes) and
   rename it. `replace` without `--output` writes such a file beside the package and copies it back over the package.

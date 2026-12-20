@@ -85,8 +85,9 @@ internal sealed class PackageWriter
         if (groups.Count <= 1) indexType |= 0x02;
         if (instanceHighs.Count <= 1) indexType |= 0x04;
 
-        // Prepare new entries with updated offsets
-        var newEntries = new List<(ResourceIndexEntry Entry, byte[] Data)>();
+        // Prepare new entries with updated offsets. Only the entries are kept: the data of each resource is written and
+        // then dropped, so a save holds one chunk at a time beyond what the package holds in memory.
+        var newEntries = new List<ResourceIndexEntry>();
 
         // No legacy counterpart: progress is reported after each resource is written (thinned out by the throttle).
         var progress = new SaveProgressThrottle(_progress, PackageSavePhase.WritingResources, resourcesToWrite);
@@ -104,7 +105,16 @@ internal sealed class PackageWriter
             {
                 // A stored copy of a chunk of another package (DbpfPackage.AddStoredCopy): copied as it is, like a
                 // clean chunk of the own file below, with its sizes and label.
-                dataToWrite = await chunkSource.ReadStoredChunkAsync(entry, cancellationToken).ConfigureAwait(false);
+                // A failed read is marked, so that a caller can tell it from a failed write of the output.
+                try
+                {
+                    dataToWrite = await chunkSource.ReadStoredChunkAsync(entry, cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is PackageFormatException or IOException or ObjectDisposedException
+                                               or UnauthorizedAccessException)
+                {
+                    throw new StoredCopyReadException(entry.Key, ex);
+                }
             }
             else if (entry.IsDirty || entry.ResourceData.HasValue || _sourceStream == null)
             {
@@ -142,7 +152,7 @@ internal sealed class PackageWriter
 
             // Write resource data
             await output.WriteAsync(dataToWrite, cancellationToken).ConfigureAwait(false);
-            newEntries.Add((newEntry, dataToWrite));
+            newEntries.Add(newEntry);
             progress.Report(newEntries.Count);
         }
 
@@ -151,7 +161,7 @@ internal sealed class PackageWriter
 
         // Write index
         long indexPosition = output.Position;
-        int indexSize = await WriteIndexAsync(output, indexType, newEntries.Select(x => x.Entry).ToList(), buffer, cancellationToken).ConfigureAwait(false);
+        int indexSize = await WriteIndexAsync(output, indexType, newEntries, buffer, cancellationToken).ConfigureAwait(false);
 
         // Record final file length before seeking back to update header
         long finalLength = output.Position;
@@ -199,7 +209,16 @@ internal sealed class PackageWriter
         // A stored copy of another package: the package reads the chunk from the file of that package.
         if (entry.ChunkSource is null && (_sourceStream == null || entry.ChunkOffset == 0xFFFFFFFF))
             return [];
-        return (await _package.ReadResourceDataAsync(entry, cancellationToken).ConfigureAwait(false)).ToArray();
+        try
+        {
+            return (await _package.ReadResourceDataAsync(entry, cancellationToken).ConfigureAwait(false)).ToArray();
+        }
+        catch (Exception ex) when (entry.ChunkSource is not null &&
+                                   ex is PackageFormatException or IOException or ObjectDisposedException
+                                       or UnauthorizedAccessException)
+        {
+            throw new StoredCopyReadException(entry.Key, ex);
+        }
     }
 
     /// <summary>Reads the stored chunk of <paramref name="entry"/> from <paramref name="sourceStream"/>, as it is.</summary>

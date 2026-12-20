@@ -219,18 +219,93 @@ public class UnpackTypeFilterTests
     }
 
     [Fact]
-    public async Task UnpackTypeThenPack_FileOfAResourceThatWasNotUnpacked_IsAddedAsADuplicate()
+    public async Task UnpackTypeThenPack_FileOfAResourceThatWasNotUnpacked_ReplacesItInPlace()
     {
-        // The entry that was not unpacked has no file, so a file with its key does not replace it: pack warns.
+        // The user extracts one resource, edits it and puts it in resources/: it takes the place of the copy.
         using var scratch = new Scratch();
         string original = await CreateSampleAsync(scratch);
         string dir = await UnpackAsync(original, scratch.PathOf("work"), "--type", "0x03B33DDF");
-        await File.WriteAllBytesAsync(Path.Combine(dir, "resources", KeyFormat.FileName(PlainKey, 0)), [1]);
+        await File.WriteAllBytesAsync(Path.Combine(dir, "resources", KeyFormat.FileName(PlainKey, 0)), [1, 2, 3]);
+        string rebuilt = scratch.PathOf("rebuilt.package");
 
-        var run = await CliRunner.RunAsync("pack", dir, scratch.PathOf("rebuilt.package"));
+        var run = await CliRunner.RunAsync("pack", dir, rebuilt);
         run.ExitCode.Should().Be(0, run.Err);
-        run.Err.Should().Contain("already in the package, added as a duplicate");
-        run.Out.Should().Contain("Packed 8 resources");
+        run.Err.Should().Contain("replaced: resources/" + KeyFormat.FileName(PlainKey, 0)).And.NotContain("duplicate");
+        run.Out.Should().Contain("Packed 7 resources").And.Contain("(2 from manifest, 1 edited, 0 added, 0 dropped, 5 copied from the source package)");
+
+        await using var a = await DbpfPackage.OpenAsync(original);
+        await using var b = await DbpfPackage.OpenAsync(rebuilt);
+        b.Resources.Select(e => e.Key).Should().Equal(a.Resources.Select(e => e.Key));
+        var replaced = b.Resources[2];
+        replaced.Key.Should().Be(PlainKey);
+        replaced.CompressionType.Should().Be(0x0000);
+        (await b.GetResourceDataAsync(replaced)).ToArray().Should().Equal(1, 2, 3);
+    }
+
+    [Fact]
+    public async Task UnpackTypeThenPack_ReplacementKeepsUnknown2_AndTwoFilesKeepTheDuplicateRule()
+    {
+        using var scratch = new Scratch();
+        var key = new ResourceKey(0x0333406C, 0, 0x55);
+        string original = await TestPackages.CreateAsync(scratch.PathOf("u2.package"),
+        [
+            new(StblKey, TestPackages.ValidStbl()),
+            new(key, TestPackages.Compressible(300), Unknown2: 7),
+        ]);
+        string dir = await UnpackAsync(original, scratch.PathOf("work"), "--type", "0x220557DA");
+        string name = KeyFormat.FileName(key, 0);
+        await File.WriteAllBytesAsync(Path.Combine(dir, "resources", name), [9]);
+        await File.WriteAllBytesAsync(Path.Combine(dir, "resources", name + ".bak"), [8]);
+        string rebuilt = scratch.PathOf("rebuilt.package");
+
+        var run = await CliRunner.RunAsync("pack", dir, rebuilt);
+        run.ExitCode.Should().Be(0, run.Err);
+        run.Err.Should().Contain("replaced: resources/" + name + " ")
+            .And.Contain(name + ".bak: key").And.Contain("already in the package, added as a duplicate");
+
+        await using var b = await DbpfPackage.OpenAsync(rebuilt);
+        b.ResourceCount.Should().Be(3);
+        DbpfPackage.GetUnknown2(b.Resources[1]).Should().Be(7);
+        (await b.GetResourceDataAsync(b.Resources[1])).ToArray().Should().Equal(9);
+        (await b.GetResourceDataAsync(b.Resources[2])).ToArray().Should().Equal(8);
+    }
+
+    [Fact]
+    public async Task UnpackTypeThenPack_ReplacementOfARefPackCopy_IsStoredAsZlib()
+    {
+        using var scratch = new Scratch();
+        string original = scratch.PathOf("refpack.package");
+        await File.WriteAllBytesAsync(original, RawPackage(
+        [
+            (StblKey, TestPackages.ValidStbl(), (uint)TestPackages.ValidStbl().Length, 0x0000),
+            (RefPackKey, RefPackStored, (uint)RefPackPlain.Length, 0xFFFF),
+        ]));
+        string dir = await UnpackAsync(original, scratch.PathOf("work"), "--type", "0x220557DA");
+        await File.WriteAllBytesAsync(Path.Combine(dir, "resources", KeyFormat.FileName(RefPackKey, 0)), TestPackages.Compressible(2000));
+        string rebuilt = scratch.PathOf("rebuilt.package");
+
+        var run = await CliRunner.RunAsync("pack", dir, rebuilt);
+        run.ExitCode.Should().Be(0, run.Err);
+        run.Err.Should().Contain("1 RefPack (0xFFFF) resource(s) re-encoded as ZLIB");
+        await using var b = await DbpfPackage.OpenAsync(rebuilt);
+        b.Resources[1].CompressionType.Should().Be(0x5A42);
+        (await b.GetResourceDataAsync(b.Resources[1])).ToArray().Should().Equal(TestPackages.Compressible(2000));
+    }
+
+    [Fact]
+    public async Task UnpackTypeThenPack_FileWithTheKeyOfSeveralResourcesThatWereNotUnpacked_IsRefused()
+    {
+        using var scratch = new Scratch();
+        string original = await CreateSampleAsync(scratch);
+        string dir = await UnpackAsync(original, scratch.PathOf("work"), "--type", "0x03B33DDF");
+        await File.WriteAllBytesAsync(Path.Combine(dir, "resources", KeyFormat.FileName(DupKey, 0)), [1]);
+        string rebuilt = scratch.PathOf("rebuilt.package");
+
+        var run = await CliRunner.RunAsync("pack", dir, rebuilt);
+        run.ExitCode.Should().Be(1);
+        run.Err.Should().Contain("3 resources with the key").And.Contain(KeyFormat.Compact(DupKey))
+            .And.Contain("Unpack type 0x12345678");
+        File.Exists(rebuilt).Should().BeFalse();
     }
 
     [Fact]
@@ -438,11 +513,244 @@ public class UnpackTypeFilterTests
         var unpack = await CliRunner.RunAsync("unpack", "--help");
         unpack.Out.Should().Contain("--type 0xT").And.Contain("\"unpacked\": false").And.Contain("pack --source");
         var pack = await CliRunner.RunAsync("pack", "--help");
-        pack.Out.Should().Contain("--source <package>").And.Contain("unpack its type too");
+        pack.Out.Should().Contain("--source <package>").And.Contain("unpack its type too").And.Contain("place of the copy");
+        unpack.Out.Should().Contain("absolute path");
+    }
+
+    // ---- Review round 1 ----
+
+    [Fact]
+    public async Task Pack_ChunkBeyondTheEndOfTheSource_NamesTheSource_AndWritesNothing()
+    {
+        // The index of the source points past the end of the file for the resource that is copied.
+        using var scratch = new Scratch();
+        string original = scratch.PathOf("cut.package");
+        await File.WriteAllBytesAsync(original, RawPackage(
+        [
+            (StblKey, TestPackages.ValidStbl(), (uint)TestPackages.ValidStbl().Length, 0x0000),
+            (PlainKey, [1, 2, 3, 4], 4, 0x0000),
+        ], (i, offset) => i == 1 ? 0x7FFF0000u : offset));
+        string dir = await UnpackAsync(original, scratch.PathOf("work"), "--type", "0x220557DA");
+        string rebuilt = scratch.PathOf("rebuilt.package");
+
+        var run = await CliRunner.RunAsync("pack", dir, rebuilt);
+        run.ExitCode.Should().Be(1);
+        run.Err.Should().Contain("cannot copy resource " + KeyFormat.Compact(PlainKey)).And.Contain(Path.GetFullPath(original))
+            .And.Contain("Nothing was written");
+        File.Exists(rebuilt).Should().BeFalse();
+        Directory.GetFiles(scratch.Root).Should().NotContain(f => f.Contains("rebuilt", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Pack_ErrorOfTheOutput_IsNotBlamedOnTheSource()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Skip("read-only modes are those of Unix");
+            return;
+        }
+        using var scratch = new Scratch();
+        string original = await CreateSampleAsync(scratch);
+        string dir = await UnpackAsync(original, scratch.PathOf("work"), "--type", "0x220557DA");
+        string outDir = scratch.PathOf("locked");
+        Directory.CreateDirectory(outDir);
+        File.SetUnixFileMode(outDir, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        try
+        {
+            var run = await CliRunner.RunAsync("pack", dir, Path.Combine(outDir, "out.package"));
+            if (Environment.UserName == "root") return; // root writes anyway
+            run.ExitCode.Should().Be(1);
+            run.Err.Should().NotContain("source package");
+        }
+        finally
+        {
+            File.SetUnixFileMode(outDir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+    }
+
+    [Fact]
+    public async Task UnpackTypeThenPack_EntryWithNoChunkOffset_GivesTheResultOfAFullRoundTrip()
+    {
+        using var scratch = new Scratch();
+        string original = scratch.PathOf("nooffset.package");
+        await File.WriteAllBytesAsync(original, RawPackage(
+        [
+            (PlainKey, [1, 2, 3, 4], 4, 0x5A42),
+            (StblKey, TestPackages.ValidStbl(), (uint)TestPackages.ValidStbl().Length, 0x0000),
+        ], (i, offset) => i == 0 ? 0xFFFFFFFFu : offset));
+
+        string full = await UnpackAsync(original, scratch.PathOf("full"));
+        var run = await CliRunner.RunAsync("pack", full, scratch.PathOf("full.package"));
+        run.ExitCode.Should().Be(0, run.Err);
+
+        string filtered = await UnpackAsync(original, scratch.PathOf("filtered"), "--type", "0x220557DA");
+        run = await CliRunner.RunAsync("pack", filtered, scratch.PathOf("filtered.package"));
+        run.ExitCode.Should().Be(0, run.Err);
+
+        var compare = await CompareAsync(scratch.PathOf("full.package"), scratch.PathOf("filtered.package"));
+        compare.ExitCode.Should().Be(0, compare.Out);
+        await using var b = await DbpfPackage.OpenAsync(scratch.PathOf("filtered.package"));
+        (await b.GetResourceDataAsync(b.Resources[0])).Length.Should().Be(0);
+    }
+
+    [Theory]
+    [InlineData(@"\\server\share\in.package")]
+    [InlineData("//server/share/in.package")]
+    [InlineData(@"\\?\C:\in.package")]
+    [InlineData(@"\\.\PhysicalDrive0")]
+    [InlineData(@"/\server\in.package")]
+    public async Task Pack_ManifestWithANetworkOrDevicePath_IsRefused_AndSourceWorks(string sourcePath)
+    {
+        using var scratch = new Scratch();
+        string original = await CreateSampleAsync(scratch);
+        string dir = await UnpackAsync(original, scratch.PathOf("work"), "--type", "0x220557DA");
+        await EditManifestAsync(dir, m => m["filter"]!["sourceFullPath"] = sourcePath);
+
+        var run = await CliRunner.RunAsync("pack", dir, scratch.PathOf("rebuilt.package"));
+        run.ExitCode.Should().Be(1);
+        run.Err.Should().Contain("a network or device path").And.Contain("--source");
+
+        run = await CliRunner.RunAsync("pack", dir, scratch.PathOf("rebuilt.package"), "--source", original);
+        run.ExitCode.Should().Be(0, run.Err);
+    }
+
+    [Fact]
+    public async Task Pack_ManifestWithARelativeSourcePath_IsRefused()
+    {
+        using var scratch = new Scratch();
+        string original = await CreateSampleAsync(scratch);
+        string dir = await UnpackAsync(original, scratch.PathOf("work"), "--type", "0x220557DA");
+        await EditManifestAsync(dir, m => m["filter"]!["sourceFullPath"] = "original.package");
+
+        var run = await CliRunner.RunAsync("pack", dir, scratch.PathOf("rebuilt.package"));
+        run.ExitCode.Should().Be(1);
+        run.Err.Should().Contain("not an absolute path on this system").And.Contain("--source");
+    }
+
+    public static TheoryData<string, string> InvalidManifests() => new()
+    {
+        // An entry that was not unpacked (index 0, the string table is the only type that was unpacked: index 0 is not).
+        { "file-on-not-unpacked", "must not have \"file\", \"form\" or \"sha256\"" },
+        { "sha256-on-not-unpacked", "must not have \"file\", \"form\" or \"sha256\"" },
+        { "form-on-not-unpacked", "must not have \"file\", \"form\" or \"sha256\"" },
+        { "sourceIndex-on-unpacked", "only a resource with \"unpacked\": false has one" },
+        { "same-sourceIndex", "which another resource has too" },
+        { "no-file-v3", "was unpacked, but it has no \"file\"" },
+        { "no-sourceIndex", "has no valid \"sourceIndex\"" },
+        { "negative-sourceIndex", "has no valid \"sourceIndex\"" },
+        { "sourceIndex-other-key", "there" },
+        { "sourceIndex-beyond", "has 7 resource(s)" },
+        { "negative-size", "filter.sourceSize must not be negative" },
+        { "bad-sha", "filter.sourceSha256 must be 64 hex digits" },
+        { "empty-path", "filter.sourceFullPath must not be empty" },
+        { "no-filter", "has no \"filter\"" },
+    };
+
+    [Theory]
+    [MemberData(nameof(InvalidManifests))]
+    public async Task Pack_InvalidManifestState_IsRefused(string change, string message)
+    {
+        using var scratch = new Scratch();
+        string original = await CreateSampleAsync(scratch);
+        // The tuning (index 5) is unpacked; the others are not.
+        string dir = await UnpackAsync(original, scratch.PathOf("work"), "--type", "0x03B33DDF");
+        await EditManifestAsync(dir, m =>
+        {
+            var r = m["resources"]!.AsArray();
+            var filter = m["filter"]!;
+            switch (change)
+            {
+                case "file-on-not-unpacked": r[0]!["file"] = "resources/x.bnry"; break;
+                case "sha256-on-not-unpacked": r[0]!["sha256"] = new string('0', 64); break;
+                case "form-on-not-unpacked": r[0]!["form"] = "simdata-xml"; break;
+                case "sourceIndex-on-unpacked": r[5]!["sourceIndex"] = 5; break;
+                case "same-sourceIndex": r[1]!["sourceIndex"] = 0; break;
+                case "no-file-v3": r[5]!.AsObject().Remove("file"); break;
+                case "no-sourceIndex": r[0]!.AsObject().Remove("sourceIndex"); break;
+                case "negative-sourceIndex": r[0]!["sourceIndex"] = -1; break;
+                case "sourceIndex-other-key": r[0]!["sourceIndex"] = 1; r[1]!["sourceIndex"] = 0; break;
+                case "sourceIndex-beyond": r[0]!["sourceIndex"] = 999; break;
+                case "negative-size": filter["sourceSize"] = -1; break;
+                case "bad-sha": filter["sourceSha256"] = "xyz"; break;
+                case "empty-path": filter["sourceFullPath"] = ""; break;
+                case "no-filter": m.Remove("filter"); break;
+            }
+        });
+
+        string rebuilt = scratch.PathOf("rebuilt.package");
+        var run = await CliRunner.RunAsync("pack", dir, rebuilt);
+        run.ExitCode.Should().Be(1, run.Out);
+        run.Err.Should().Contain(message);
+        // The message names the entry.
+        if (change is "sourceIndex-other-key" or "sourceIndex-beyond" or "no-sourceIndex" or "file-on-not-unpacked")
+            run.Err.Should().Contain("0123456789ABCDEF");
+        File.Exists(rebuilt).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Pack_OldManifestEntryWithAnEmptyFile_NamesTheEntry()
+    {
+        using var scratch = new Scratch();
+        string original = await CreateSampleAsync(scratch);
+        string dir = await UnpackAsync(original, scratch.PathOf("work"));
+        await EditManifestAsync(dir, m => m["resources"]![0]!["file"] = "");
+
+        var run = await CliRunner.RunAsync("pack", dir, scratch.PathOf("rebuilt.package"));
+        run.ExitCode.Should().Be(1);
+        run.Err.Should().Contain("manifest resource 0x220557DA/0x80000000/0x0123456789ABCDEF has no file");
+    }
+
+    [Fact]
+    public async Task SourcePackage_ChangedSinceOpen_SeesAWriteOfAnotherProgram()
+    {
+        using var scratch = new Scratch();
+        string original = await CreateSampleAsync(scratch);
+        await using var source = await SourcePackage.OpenAsync(original, checkSize: null, CancellationToken.None);
+        source.Sha256.Should().Be(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(original))));
+        source.Size.Should().Be(new FileInfo(original).Length);
+        source.Package.ResourceCount.Should().Be(7);
+        source.ChangedSinceOpen().Should().BeFalse();
+
+        if (OperatingSystem.IsWindows())
+        {
+            // Windows enforces FileShare.Read: no other program can open the file for writing.
+            var act = () => File.AppendAllText(original, "x");
+            act.Should().Throw<IOException>();
+            return;
+        }
+        // Linux and macOS do not enforce it, so the length and write time must tell.
+        await File.AppendAllTextAsync(original, "x");
+        source.ChangedSinceOpen().Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task SourcePackage_CheckSize_StopsBeforeTheHash()
+    {
+        using var scratch = new Scratch();
+        string original = await CreateSampleAsync(scratch);
+        long seen = -1;
+        var act = async () => await SourcePackage.OpenAsync(original, size =>
+        {
+            seen = size;
+            throw new CliException("size refused");
+        }, CancellationToken.None);
+        (await act.Should().ThrowAsync<CliException>()).WithMessage("size refused");
+        seen.Should().Be(new FileInfo(original).Length);
+        // The handle is closed again: the file can be deleted.
+        File.Delete(original);
+    }
+
+    private static async Task EditManifestAsync(string dir, Action<System.Text.Json.Nodes.JsonObject> edit)
+    {
+        string path = Path.Combine(dir, "manifest.json");
+        var node = System.Text.Json.Nodes.JsonNode.Parse(await File.ReadAllTextAsync(path))!.AsObject();
+        edit(node);
+        await File.WriteAllTextAsync(path, node.ToJsonString());
     }
 
     /// <summary>A DBPF 2.1 package with full index entries and the stored chunks as given.</summary>
-    private static byte[] RawPackage(IReadOnlyList<(ResourceKey Key, byte[] Stored, uint MemSize, ushort Compression)> entries)
+    private static byte[] RawPackage(IReadOnlyList<(ResourceKey Key, byte[] Stored, uint MemSize, ushort Compression)> entries,
+        Func<int, uint, uint>? offsetOf = null)
     {
         using var ms = new MemoryStream();
         ms.Write(new byte[PackageLimits.HeaderSize]);
@@ -463,7 +771,7 @@ public class UnpackTypeFilterTests
             W32(e.Key.ResourceGroup);
             W32((uint)(e.Key.Instance >> 32));
             W32((uint)e.Key.Instance);
-            W32(offsets[i]);
+            W32(offsetOf?.Invoke(i, offsets[i]) ?? offsets[i]);
             W32((uint)e.Stored.Length | 0x80000000);
             W32(e.MemSize);
             BinaryPrimitives.WriteUInt16LittleEndian(buf, e.Compression);

@@ -1005,8 +1005,10 @@ public sealed class DbpfPackage : IMutablePackage
     /// <remarks>
     /// Planned difference from legacy: s4pe imports a resource of another package as its decompressed data
     /// (s4pe/Import/Import.cs lines 418-424), and the save compresses it again (s4pi/Package/Package.cs lines 559-573).
-    /// This copy keeps the bytes of the source, also a RefPack chunk, for which no compressor exists, and holds no
-    /// data in memory. <c>ts4tools pack</c> uses it for the resources that <c>unpack --type</c> did not write.
+    /// This copy keeps the bytes of the source, also a RefPack chunk, for which no compressor exists. The entry holds
+    /// no data: the save reads each chunk when it writes it, and keeps only one chunk at a time.
+    /// <c>ts4tools pack</c> uses it for the resources that <c>unpack --type</c> did not write. A failed read of the
+    /// source during the save throws <see cref="StoredCopyReadException"/>.
     /// Only a package with no file (<see cref="CreateNew"/>) takes such an entry, because an in-place save of a
     /// package file does not know chunks of another file.
     /// </remarks>

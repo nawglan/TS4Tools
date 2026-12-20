@@ -131,4 +131,34 @@ public sealed class StoredCopyTests : IDisposable
         var act = () => target.AddStoredCopy(source, source.Resources[0]);
         act.Should().Throw<ArgumentException>();
     }
+    [Fact]
+    public async Task Save_WhenTheSourceIsClosed_ThrowsStoredCopyReadException()
+    {
+        var source = await DbpfPackage.OpenAsync(WriteSource());
+        using var target = DbpfPackage.CreateNew();
+        target.AddStoredCopy(source, source.Resources[1]);
+        await source.DisposeAsync();
+
+        var act = async () => await target.SaveToStreamAsync(new MemoryStream());
+        (await act.Should().ThrowAsync<StoredCopyReadException>()).Which.Key.Should().Be(new ResourceKey(TypeA, 2, 20));
+    }
+
+    [Fact]
+    public async Task Save_WhenTheSourceWasCut_ThrowsStoredCopyReadException()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Skip("the package file is open, and Windows does not let another handle cut it");
+            return;
+        }
+        string sourcePath = WriteSource();
+        await using var source = await DbpfPackage.OpenAsync(sourcePath);
+        using var target = DbpfPackage.CreateNew();
+        target.AddStoredCopy(source, source.Resources[1]);
+        await using (var cut = new FileStream(sourcePath, FileMode.Open, FileAccess.Write, FileShare.ReadWrite))
+            cut.SetLength(PackageLimits.HeaderSize);
+
+        var act = async () => await target.SaveToStreamAsync(new MemoryStream());
+        (await act.Should().ThrowAsync<StoredCopyReadException>()).WithInnerException<PackageFormatException>();
+    }
 }
