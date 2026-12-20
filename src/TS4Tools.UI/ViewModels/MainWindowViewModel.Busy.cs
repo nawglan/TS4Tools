@@ -849,13 +849,16 @@ public partial class MainWindowViewModel
     /// and the end of the state when it is disposed.
     /// </summary>
     /// <remarks>
-    /// Reports and Stop are made on the UI thread. A report from another thread is posted to the synchronization
-    /// context the holder was created on (the UI thread); with none (tests) it is applied at once.
+    /// Reports and Stop are made on the UI thread, and a report is applied at once. Before, a report from another thread
+    /// was posted to the synchronization context of the holder, but no caller reports from another thread: the work
+    /// that runs off the UI thread (Task.Run) reports nothing, and the progress of a save goes through
+    /// <see cref="SaveSession.Report"/>, which posts itself (issue #172 point 6).
     /// </remarks>
     internal sealed class BusyOperation : IDisposable
     {
         private readonly MainWindowViewModel _owner;
         private readonly CancellationTokenSource _stop = new();
+        // The context the holder was created on: only the yield between two items uses it, to find the dispatcher.
         private readonly SynchronizationContext? _context = SynchronizationContext.Current;
         private TaskCompletionSource _finished = NewFinished();
         private bool _canStop = true;
@@ -937,7 +940,7 @@ public partial class MainWindowViewModel
             Unit = unit;
 
             // A phase with no count must not leave the count of the phase before on screen.
-            Post(static op => op._owner.ResetBusyProgress(op));
+            _owner.ResetBusyProgress(this);
             Report(0, total);
         }
 
@@ -1085,7 +1088,7 @@ public partial class MainWindowViewModel
             set
             {
                 _canStop = value;
-                Post(static op => op._owner.ApplyCanStop(op));
+                _owner.ApplyCanStop(this);
             }
         }
 
@@ -1094,7 +1097,7 @@ public partial class MainWindowViewModel
         {
             Total = Math.Max(total, 0);
             Completed = Math.Clamp(completed, 0, Total);
-            Post(static op => op._owner.ApplyBusyProgress(op));
+            _owner.ApplyBusyProgress(this);
         }
 
         /// <summary>
@@ -1172,8 +1175,8 @@ public partial class MainWindowViewModel
             {
                 // Background is below Input and Render, so the pending key presses, clicks and repaints run first.
                 // With no dispatcher (view model tests) nothing waits for a turn, and there is nothing to yield to.
-                await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(static () => { },
-                    Avalonia.Threading.DispatcherPriority.Background);
+                // Dispatcher.Yield says this directly; before, an empty InvokeAsync did the same (issue #172 point 7).
+                await Avalonia.Threading.Dispatcher.Yield(Avalonia.Threading.DispatcherPriority.Background);
             }
 
             _lastYield = Stopwatch.GetTimestamp();
@@ -1219,21 +1222,6 @@ public partial class MainWindowViewModel
                 // Always release the work that waits for the state (WaitUntilIdleAsync).
                 _finished.TrySetResult();
             }
-        }
-
-        private void Post(Action<BusyOperation> apply)
-        {
-            if (_context == null || ReferenceEquals(SynchronizationContext.Current, _context))
-            {
-                apply(this);
-                return;
-            }
-
-            _context.Post(static state =>
-            {
-                var (op, action) = ((BusyOperation, Action<BusyOperation>))state!;
-                action(op);
-            }, (this, apply));
         }
     }
 }

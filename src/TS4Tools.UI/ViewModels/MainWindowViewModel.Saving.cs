@@ -71,8 +71,8 @@ namespace TS4Tools.UI.ViewModels;
 /// (HelperExecutionResult.UnreadFile); every run of a helper has its own file name too. Data that a program
 /// returned and that is the data that it received is no edit: nothing is kept for it (IsUnchanged).</item>
 /// <item><see cref="_packageSession"/> tells "the same package, saved meanwhile" from "a different package" after
-/// such an await. <see cref="_savesStarted"/> tells whether a save ran during a read (<see cref="ReadWithNoSaveAsync"/>):
-/// a read that a save overlaps can use offsets from before the save.</item>
+/// such an await. <see cref="_busyStarted"/> tells whether a save or a batch ran during a read
+/// (<see cref="ReadWithNoSaveAsync"/>): a read that a save overlaps can use offsets from before the save.</item>
 /// <item><c>_package</c> and <see cref="_packageSession"/> change together, in <see cref="SetPackage"/> only. Save As
 /// attaches the saved file with the session of the package it was saved from, with no moment in between at which
 /// no package is open, so work that waits for the save goes on in the saved file.</item>
@@ -655,10 +655,12 @@ public partial class MainWindowViewModel
             if (!await WaitUntilIdleInSamePackageAsync(packageSession) || _package is not { } package) return null;
             if (find() is not { } entry) return null;
 
-            var saves = _savesStarted;
+            // The read starts with no holder (the wait above, and no await since). So every save that starts during it
+            // takes the busy state itself or runs under a holder that took the state after the read started, and both
+            // count in _busyStarted: a count of the saves tells nothing more (issue #172 point 5).
             var holders = _busyStarted;
             var data = await package.GetResourceDataAsync(entry);
-            if (BusyHolder == null && saves == _savesStarted && holders == _busyStarted && packageSession == _packageSession)
+            if (BusyHolder == null && holders == _busyStarted && packageSession == _packageSession)
             {
                 return (entry, data);
             }
