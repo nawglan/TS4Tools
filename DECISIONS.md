@@ -13,9 +13,9 @@ The design documents stay in `docs/superpowers/specs/`. An entry links to its de
 - An entry does not change after it is accepted, except for its status and for a link that no longer leads to its
   target. A new decision gets a new entry that names the entry it replaces. The status of the old entry then says
   `replaced by D-xxxx`.
-- An entry describes the code on the day the entry was written, which can be later than the day of the decision
-  (the `Date` line). A fact that became true after the day of the decision has its date. The code and `AGENTS.md`
-  describe the code as it is now.
+- An entry describes the code on the day the entry was written (the `Written` line), which can be later than the
+  day of the decision (the `Date` line). A fact that became true between those two days has its date and is in the
+  paragraph `Later facts`. The code and `AGENTS.md` describe the code as it is now.
 - A change needs an entry when it changes a contract (an API, a command line option, a file format), a rule of the
   project, or the direction of the project, and the reason is not clear from the code alone. `AGENTS.md` states the
   same rule.
@@ -28,11 +28,15 @@ The design documents stay in `docs/superpowers/specs/`. An entry links to its de
 ## D-0000: short title
 
 - Date: the day of the decision
+- Written: the day the entry was written
 - Status: accepted, replaced by D-xxxx, or withdrawn
 
 Context: the problem, in two or three sentences.
 
 Decision: what was decided.
+
+Later facts: what became true between the day of the decision and the day the entry was written, each fact with its
+date. Leave this paragraph out when there is no such fact.
 
 Options that were not taken:
 
@@ -48,6 +52,7 @@ Links:
 ## D-0006: the game folder rules stay as copies in the editor code
 
 - Date: 2026-12-09
+- Written: 2026-12-19
 - Status: accepted
 
 Context: The settings of the application can name the game folder. The clip scan of the editor
@@ -62,6 +67,10 @@ Decision: The editor keeps its own copy of each rule and does not change the loc
 `MacPacksFolder` is not exact: it accepts `.app` and `Contents` in any letter case, and the rule of the locator
 accepts them only in exactly the letter case that is written here.
 
+Later facts: On 2026-12-11 the branch `feat/blender-clip-exchange` merged (pull request
+[#275](https://github.com/nawglan/TS4Tools/pull/275)). On 2026-12-19 the locator had no public entry for a named
+folder.
+
 Options that were not taken:
 
 - Make the rules of the locator public in the same work. Issue
@@ -72,9 +81,7 @@ Consequences: Two places hold each of these rules, and a change of one place nee
 The save rules of the editor (`AsmSaveRules`) use the copies too. The clip scan has two rules for the folder of the
 settings that the locator does not have: a folder that ends in `.app` stands for its `Contents`, and the scan refuses
 a path that is not full. When the locator file is no longer on another branch, the reason for the copies ends. A
-public entry of the locator for a named folder, with the copies removed, is then worth a new look. On 2026-12-11 the
-branch merged (pull request [#275](https://github.com/nawglan/TS4Tools/pull/275)), and on 2026-12-19, the day of
-this entry, the locator had no such entry.
+public entry of the locator for a named folder, with the copies removed, is then worth a new look.
 
 Links:
 
@@ -91,6 +98,7 @@ Links:
 ## D-0005: the editor keeps two safeguards for the bytes of a save
 
 - Date: 2026-12-10
+- Written: 2026-12-19
 - Status: accepted
 
 Context: A save of a state machine in the editor has awaits. An edit during them could be marked as saved without
@@ -124,6 +132,7 @@ Links:
 ## D-0004: a window handler that adds a status line lets the exception go on
 
 - Date: 2026-12-10
+- Written: 2026-12-19
 - Status: accepted
 
 Context: The handler that asks "save, discard or cancel" when the state machine window closes can throw. The
@@ -157,6 +166,7 @@ Links:
 ## D-0003: `add-parameter` in `scripts/asm_batch.py` accepts `"labels"` and `"values"`
 
 - Date: 2026-12-10
+- Written: 2026-12-19
 - Status: accepted
 
 Context: The batch key for the labels of a new parameter was `"labels"`. The command line option of the same action,
@@ -186,6 +196,7 @@ Links:
 ## D-0002: `ts4tools asm` edits count the tuning errors
 
 - Date: 2026-12-10
+- Written: 2026-12-19
 - Status: accepted
 
 Context: A rename or a remove in a state machine can leave tuning behind that names a state or an actor that is gone.
@@ -197,9 +208,11 @@ Decision: Each edit action of `ts4tools asm` reads the tuning files of the folde
 ASM071 or ASM072. `--force` writes it anyway. `--no-tuning` is an option of each edit action: it reads no tuning, so
 those errors do not count and a rename changes no tuning file.
 
-Later facts (2026-12-11, commit `fd41e3c6`, one day after the decision): When an added error comes from tuning, the
-refusal names the tuning files and `--no-tuning`. `asm check` finds ASM071 and ASM072 with the same rule of the
-library as an edit (`AsmValidator.TuningFindings`).
+Later facts: Since 2026-12-11 (commit `fd41e3c6`), when an added error comes from tuning, the refusal names the
+tuning files and `--no-tuning`, and `asm check` finds ASM071 and ASM072 with the same rule of the library as an edit
+(`AsmValidator.TuningFindings`). Since 2026-12-11, the tuning cache (`ts4tools asm cache`, pull request
+[#277](https://github.com/nawglan/TS4Tools/pull/277)) makes the second run on an unchanged folder read no tuning
+file.
 
 Options that were not taken:
 
@@ -209,22 +222,22 @@ Options that were not taken:
 - Count the errors with no way out. The decision keeps two ways out, `--force` and `--no-tuning`. No record gives
   a further reason for them.
 
-Consequences: Each edit reads the tuning files of the folder. Since 2026-12-11, the tuning cache
-(`ts4tools asm cache`, pull request [#277](https://github.com/nawglan/TS4Tools/pull/277)) makes the second run on an
-unchanged folder read none of them.
+Consequences: Each edit reads the tuning files of the folder. The tuning cache of the later facts removes that
+cost for a folder that did not change.
 
 Links:
 
 - [`docs/agent-guide.md`](docs/agent-guide.md), the section on `asm` edits and `--force`
 - [`docs/superpowers/specs/2026-12-09-asm-editor-design.md`](docs/superpowers/specs/2026-12-09-asm-editor-design.md),
   the section "Tuning"
-- Commit `e765e70b`, and commit `fd41e3c6` for the two later facts
+- Commit `e765e70b`, and commit `fd41e3c6` for the later facts of the refusal and of `asm check`
 - Pull request [#274](https://github.com/nawglan/TS4Tools/pull/274), pull request
   [#277](https://github.com/nawglan/TS4Tools/pull/277)
 
 ## D-0001: a package below the setting `GameInstallFolder` is a game package
 
 - Date: 2026-12-09
+- Written: 2026-12-19
 - Status: accepted
 
 Context: The state machine editor must never write into the game folder. It decides one time, when it opens, which
