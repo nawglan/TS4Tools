@@ -3041,8 +3041,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// </remarks>
     private async Task<SaveOutcome> SavePackageAsync(BusyOperation? owner = null)
     {
+        if (owner != null) ThrowIfNotHolder(owner);
         if (_package == null) return SaveOutcome.NotSaved(failure: null);
-        if (RefuseWhileBusy(owner) || RefuseWhileSaving()) return SaveNotDone();
+        if ((owner == null && RefuseWhileBusy()) || RefuseWhileSaving()) return SaveNotDone();
         if (string.IsNullOrEmpty(PackagePath)) return await SavePackageAsAsync(owner, editsAsked: null);
 
         var package = _package;
@@ -3166,8 +3167,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// </remarks>
     private async Task<SaveOutcome> SavePackageAsWithResultAsync(BusyOperation? owner, EditToken? editsAsked)
     {
+        if (owner != null) ThrowIfNotHolder(owner);
         if (_package == null) return SaveOutcome.NotSaved(failure: null);
-        if (RefuseWhileBusy(owner) || RefuseWhileSaving()) return SaveNotDone();
+        if ((owner == null && RefuseWhileBusy()) || RefuseWhileSaving()) return SaveNotDone();
 
         // An owner save cannot ask about uncommitted edits (see the remarks), so it refuses before the picker.
         if (owner != null && RefuseUnaskedEditsInOwnerSave(editsAsked)) return SaveNotDone();

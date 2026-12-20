@@ -57,10 +57,11 @@ namespace TS4Tools.UI.ViewModels;
 /// described in MainWindowViewModel.Saving.cs.
 /// </para>
 /// <para>
-/// Helpers that a batch calls while it holds the state take the holder as <c>owner</c>
-/// (<see cref="RefuseWhileBusy"/>, EnsureWritable, NewResource, MergeNameMapAsync): a check passes for an owner
-/// that holds the state and throws for an owner that does not (suspended, released or ended), and a helper with an
-/// owner never waits for the state to be released (it would wait for itself). A selection change that the holder
+/// Helpers that a batch calls while it holds the state take the holder as <c>owner</c> (EnsureWritable,
+/// NewResource, MergeNameMapAsync, the saves): their first step is <see cref="ThrowIfNotHolder"/>, which passes for an
+/// owner that holds the state and throws for an owner that does not (suspended, released or ended, or the holder of
+/// another view model), and a helper with an owner never waits for the state to be released (it would wait for
+/// itself). A selection change that the holder
 /// makes (an import selects the resource it added) goes through <see cref="SelectAsHolder"/>; any other selection
 /// change is undone while the state is held.
 /// </para>
@@ -231,44 +232,47 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>
-    /// The gate of the busy state. With no <paramref name="owner"/>: if an operation holds the busy state, says so in
-    /// the status bar and returns true; the caller then does nothing. With an <paramref name="owner"/>: returns false
-    /// if the owner holds the state, and throws if it does not.
+    /// The gate of the busy state for a command (no holder): if an operation holds the busy state, says so in the
+    /// status bar and returns true; the caller then does nothing. A helper that a batch calls with its holder uses
+    /// <see cref="ThrowIfNotHolder"/> instead.
     /// </summary>
-    /// <param name="owner">The holder of the caller, for a helper that a batch calls while it holds the state.</param>
-    /// <returns>True if the caller must not continue. Never true for an <paramref name="owner"/>.</returns>
+    /// <returns>True if the caller must not continue.</returns>
     /// <remarks>
-    /// Every check that accepts an owner calls this method (EnsureWritable, the one add NewResourceResult.TryAdd,
-    /// MergeNameMapAsync, SavePackageAsync, SavePackageAsWithResultAsync, <see cref="TryBeginSave"/>, the DBC clean
-    /// up), so the rule for an owner is here only. Some of them test the package first: with no open package (and,
-    /// for MergeNameMapAsync, with a package that is open read-only) they refuse before this call, so an owner that
-    /// does not hold the state gets a plain refusal there and no throw. Nothing is written in those cases. An
-    /// owner that does not hold the state is suspended (<see cref="BusyOperation.Suspend"/>), released for good (a
-    /// resume that failed, <see cref="BusyOperation.Abandon"/>) or ended. Before, the gate let such an owner pass when
-    /// no operation held the state, and the caller could change the package with no busy state held: a save, a close
-    /// or a commit prompt could run at the same time. No path passes such an owner on purpose: an import whose
-    /// questions stopped it returns before it writes (ImportEnd.NotStarted). So it is a defect of the
-    /// caller, and the throw ends the command as a failure before anything is changed, as
-    /// <see cref="BusyOperation.Suspend"/> does for its rules.
+    /// Before issue #249 this method had a second contract under the same name: with an owner it returned false or
+    /// threw, and never returned true, so each refusal value after a call with an owner could not be used.
     /// </remarks>
-    /// <exception cref="InvalidOperationException"><paramref name="owner"/> does not hold the busy state.</exception>
-    private bool RefuseWhileBusy(BusyOperation? owner = null)
+    private bool RefuseWhileBusy()
     {
-        if (owner != null)
-        {
-            if (!owner.HoldsBusyState)
-            {
-                throw new InvalidOperationException(
-                    "Only the operation that holds the busy state can change the package as its owner.");
-            }
-            return false;
-        }
         if (_busy is not { } busy) return false;
         StatusMessage = _activeSave is { } save
             ? $"Saving {save.FileName}... Wait for the save to finish."
             : busy.DescribeForRefusal();
         return true;
     }
+
+    /// <summary>
+    /// The check of a helper that a batch calls with its holder as <paramref name="owner"/>: the owner must hold the
+    /// busy state of this view model. Each such helper calls it as its first step, before its tests of the package
+    /// (EnsureWritable, the one add NewResourceResult.TryAdd, MergeNameMapAsync, SavePackageAsync,
+    /// SavePackageAsWithResultAsync, <see cref="TryBeginSave"/>, the DBC clean up), so a defect of the caller fails in
+    /// the same way in every state of the package (issue #249).
+    /// </summary>
+    /// <param name="owner">The holder that the caller passed.</param>
+    /// <remarks>
+    /// An owner that does not hold the state is suspended (<see cref="BusyOperation.Suspend"/>), released for good (a
+    /// resume that failed, <see cref="BusyOperation.Abandon"/>), ended, or the holder of another view model. Before
+    /// issue #245, the gate let such an owner pass when no operation held the state, and the caller could change the
+    /// package with no busy state held: a save, a close or a commit prompt could run at the same time. No path passes
+    /// such an owner on purpose: an import whose questions stopped it returns before it writes
+    /// (ImportEnd.NotStarted). So it is a defect of the caller, and the throw ends the command as a failure before
+    /// anything is changed, as <see cref="BusyOperation.Suspend"/> does for its rules. Before issue #249, the helpers
+    /// tested the package first, so with no open package (and, for MergeNameMapAsync, a package open read-only) such
+    /// an owner got a plain refusal and no throw.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException"><paramref name="owner"/> does not hold the busy state of this view
+    /// model.</exception>
+    private void ThrowIfNotHolder(BusyOperation owner) =>
+        owner.ThrowIfNotHolding(this, "Only the operation that holds the busy state can change the package as its owner.");
 
     /// <summary>
     /// The first close of the window that was refused while Stop could not end the holder (<see cref="CannotStop"/>)
@@ -738,6 +742,21 @@ public partial class MainWindowViewModel
         internal bool HoldsBusyState => _state == HolderState.Holding && ReferenceEquals(_owner._busy, this);
 
         /// <summary>
+        /// Throws unless this object holds the busy state (<see cref="HoldsBusyState"/>) of
+        /// <paramref name="viewModel"/>. The one test of the gate for an owner (<see cref="ThrowIfNotHolder"/>) and of
+        /// <see cref="Suspend"/>. It checks the view model too: the test of <see cref="HoldsBusyState"/> asks the view
+        /// model of this object, and a holder of another view model must not pass the gate of this one.
+        /// </summary>
+        /// <param name="viewModel">The view model whose state the caller changes.</param>
+        /// <param name="message">The message of the exception.</param>
+        /// <exception cref="InvalidOperationException">This object does not hold the busy state of
+        /// <paramref name="viewModel"/>.</exception>
+        internal void ThrowIfNotHolding(MainWindowViewModel viewModel, string message)
+        {
+            if (!ReferenceEquals(_owner, viewModel) || !HoldsBusyState) throw new InvalidOperationException(message);
+        }
+
+        /// <summary>
         /// Records the count of package changes when the holder takes the busy state (<see cref="BeginBusy"/>), for the
         /// test in <see cref="Suspend"/>.
         /// </summary>
@@ -807,10 +826,7 @@ public partial class MainWindowViewModel
         /// since it took the state.</exception>
         internal void Suspend()
         {
-            if (!HoldsBusyState)
-            {
-                throw new InvalidOperationException("Only the operation that holds the busy state can be suspended.");
-            }
+            ThrowIfNotHolding(_owner, "Only the operation that holds the busy state can be suspended.");
             if (_owner._activeSave != null)
             {
                 throw new InvalidOperationException("The busy state cannot be suspended while a save runs.");

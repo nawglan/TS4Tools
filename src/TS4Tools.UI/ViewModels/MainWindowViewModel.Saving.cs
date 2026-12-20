@@ -323,8 +323,8 @@ public partial class MainWindowViewModel
 
     /// <summary>
     /// If a save is running, says so in the status bar and returns true; the caller then does nothing. It is checked
-    /// with <see cref="RefuseWhileBusy"/>(owner): a helper that a batch calls while it holds the busy state passes
-    /// the check for its own holder, and must still not change the package while the batch's own save runs.
+    /// after <see cref="ThrowIfNotHolder"/> too: a helper that a batch calls while it holds the busy state passes that
+    /// check for its own holder, and must still not change the package while the batch's own save runs.
     /// </summary>
     /// <returns>True if the caller must not continue.</returns>
     private bool RefuseWhileSaving()
@@ -653,11 +653,11 @@ public partial class MainWindowViewModel
     /// <see cref="RefuseWhileBusy"/>) if any operation holds it: a caller that showed a file picker after its own
     /// check can get here while another operation runs, and two saves must never write one package at the same time.
     /// With the <paramref name="owner"/> that holds the busy state, the save runs as a phase of that holder. An owner
-    /// that does not hold the state makes <see cref="RefuseWhileBusy"/> throw, as for every other check: before, the
+    /// that does not hold the state makes <see cref="ThrowIfNotHolder"/> throw, as for every other check: before, the
     /// save took the state itself for such an owner. Both callers that pass an owner (SavePackageAsync and
-    /// SavePackageAsWithResultAsync) call the gate with it first, so this call is a second guard: for such an owner
-    /// the tests see the throw of those callers, not of this call. Every session returned must be passed to <see cref="EndSave"/>
-    /// in a finally block.
+    /// SavePackageAsWithResultAsync) make the check first, so this call is a second guard: for such an owner the
+    /// tests see the throw of those callers, not of this call. Every session returned must be passed to
+    /// <see cref="EndSave"/> in a finally block.
     /// </summary>
     /// <param name="fileName">The file name shown in the status message.</param>
     /// <param name="owner">The holder of the batch that saves (an import with auto-save), or null.</param>
@@ -665,18 +665,18 @@ public partial class MainWindowViewModel
     /// <exception cref="InvalidOperationException"><paramref name="owner"/> does not hold the busy state.</exception>
     private SaveSession? TryBeginSave(string fileName, BusyOperation? owner = null)
     {
-        if (RefuseWhileBusy(owner) || RefuseWhileSaving()) return null;
+        if (owner != null) ThrowIfNotHolder(owner);
+        else if (RefuseWhileBusy()) return null;
+        if (RefuseWhileSaving()) return null;
 
-        // The gate passed: an owner holds the state here.
-        var parent = owner;
-        var busy = parent ?? new BusyOperation(this, "Saving", null);
-        var session = new SaveSession(this, fileName, busy, ownsBusy: parent == null);
+        var busy = owner ?? new BusyOperation(this, "Saving", null);
+        var session = new SaveSession(this, fileName, busy, ownsBusy: owner == null);
         _savesStarted++;
         _packageChangesAtSaveStart = _packageChanges;
         _activeSave = session;
         try
         {
-            if (parent == null)
+            if (owner == null)
             {
                 BeginBusy(busy, $"Saving {fileName}...");
             }

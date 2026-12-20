@@ -153,10 +153,12 @@ public partial class MainWindowViewModel
     /// <param name="owner">The holder of a batch that calls this while it holds the busy state; null for a
     /// command.</param>
     /// <exception cref="InvalidOperationException"><paramref name="owner"/> does not hold the busy state (see
-    /// <see cref="RefuseWhileBusy"/>).</exception>
+    /// <see cref="ThrowIfNotHolder"/>).</exception>
     private bool EnsureWritable(BusyOperation? owner = null)
     {
-        if (RefuseWhileBusy(owner) || RefuseWhileSaving()) return false;
+        if (owner != null) ThrowIfNotHolder(owner);
+        else if (RefuseWhileBusy()) return false;
+        if (RefuseWhileSaving()) return false;
         if (_package is { IsReadOnly: false }) return true;
         StatusMessage = "Package is read-only";
         return false;
@@ -619,7 +621,9 @@ public partial class MainWindowViewModel
             // Only the holder of the busy state may add, and not while its own save writes the package. A package
             // that is open read-only is refused here too, before the mark of the replaced entry, which the package
             // would refuse with an exception: the commit of the text editor or a helper into a live entry then says
-            // that it was not committed, as its write in place does (ReplaceInPlace).
+            // that it was not committed, as its write in place does (ReplaceInPlace). The check of the owner comes
+            // first, so that an owner that does not hold the state throws also with no open package (issue #249).
+            if (owner != null) vm.ThrowIfNotHolder(owner);
             if (vm._package is not { } package || !vm.EnsureWritable(owner)) return null;
 
             var existing = replacing ?? package.Find(key);
@@ -691,7 +695,10 @@ public partial class MainWindowViewModel
     {
         if (owner != null)
         {
-            if (_package == null || _package.IsReadOnly || RefuseWhileBusy(owner)) return false;
+            // The check of the owner comes first, so that an owner that does not hold the state throws also with no
+            // package or a package that is open read-only (issue #249).
+            ThrowIfNotHolder(owner);
+            if (_package == null || _package.IsReadOnly) return false;
             Debug.Assert(_activeSave == null, "an import does not merge names while its own save runs");
         }
         else
@@ -2272,10 +2279,17 @@ public partial class MainWindowViewModel
     /// <remarks>Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 228-285 (DBC clean up)</remarks>
     internal async Task<DbcCleanUpResult> CleanUpDbcImportAsync(BusyOperation busy, string title)
     {
-        // The clean up runs inside the busy state of its caller. The gate throws for a holder that does not hold it
+        // The clean up runs inside the busy state of its caller. The check throws for a holder that does not hold it
         // (a caller that goes on after its import did not start): the deletes of the manifests below do not pass
-        // through NewResource, so the clean up asks the gate before its first change.
-        if (_package is not { } package || RefuseWhileBusy(busy)) return new(0, 0, false, false);
+        // through NewResource, so the clean up makes the check before its first change, and before its test of the
+        // package (issue #249).
+        ThrowIfNotHolder(busy);
+
+        // Every caller opened the package before it took the state, and the package cannot be closed while the state
+        // is held. Before, this case returned a result "not stopped, not failed", and Import DBC then said that it
+        // finished.
+        var package = _package
+            ?? throw new UnreachableException("The package cannot be closed while the busy state is held.");
 
         var packageSession = _packageSession;
         var merged = 0;
