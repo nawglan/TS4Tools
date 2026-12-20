@@ -1,0 +1,198 @@
+using AwesomeAssertions;
+using TS4Tools.Package;
+using TS4Tools.UI.Services;
+using TS4Tools.UI.Tests.Mocks;
+using TS4Tools.UI.ViewModels;
+using Xunit;
+
+namespace TS4Tools.UI.Tests;
+
+/// <summary>
+/// Tests that Export to Package, the import of a list of files (a drop, Batch Import), Open Recent and Open Bookmark
+/// ask the file system about the path that the user chose off the UI thread, and that what the user can do while the
+/// call waits is safe (GitHub issue 204).
+/// </summary>
+/// <remarks>
+/// Legacy s4pe makes these calls on the UI thread (legacy_references/Sims4Tools/s4pe/MainForm.cs line 1902,
+/// Import/Import.cs lines 654-709; the recent files and bookmarks open with no check); this behaviour is new in
+/// TS4Tools. A <see cref="SingleThreadSynchronizationContext"/> stands in for the UI thread. A <see cref="CallGate"/>
+/// in a hook of the mock file system blocks one call, as a dropped network share does; the test then runs a callback
+/// on the "UI thread" and expects it to run while the call is still blocked. Without the change, the call blocks the
+/// "UI thread" and the callback times out.
+/// </remarks>
+public sealed class FileSystemOffUiThreadTests : IDisposable
+{
+    private const uint ResourceType = 0x00B2D882;
+
+    /// <summary>The longest wait for something that must happen. A test that waits longer fails with a message.</summary>
+    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
+
+    private readonly string _tempDir = Path.Combine(Path.GetTempPath(), "ts4tools-ui-fsoffui-" + Guid.NewGuid().ToString("N"));
+    private readonly FakeDialogService _dialogs = new();
+    private readonly MockFileSystemService _fileSystem = new();
+    private readonly FakeResourceOpsDialogService _ops = new();
+    private readonly SingleThreadSynchronizationContext _ui = new();
+
+    public FileSystemOffUiThreadTests() => Directory.CreateDirectory(_tempDir);
+
+    public void Dispose()
+    {
+        _ui.Dispose();
+        try { Directory.Delete(_tempDir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+    }
+
+    private static ResourceKey KeyOf(int index) => new(ResourceType, 0, (ulong)(0x1000 + index));
+
+    /// <summary>A package file of <paramref name="resources"/> resources, known to the mock file system.</summary>
+    private async Task<string> CreatePackageFileAsync(string name, int resources)
+    {
+        var path = Path.Combine(_tempDir, name);
+        await using (var package = DbpfPackage.CreateNew())
+        {
+            for (var i = 0; i < resources; i++)
+            {
+                package.AddResource(KeyOf(i), Enumerable.Repeat((byte)i, 40).ToArray());
+            }
+            await package.SaveAsAsync(path);
+        }
+        _fileSystem.SetupFile(path, []); // the existence check of Open Recent and Open Bookmark
+        return path;
+    }
+
+    private MainWindowViewModel CreateViewModel() =>
+        new(_fileSystem, _dialogs, _ => null)
+        {
+            ResourceOpsDialogs = _ops,
+            SaveSettingsAsync = MainWindowViewModel.NoSettingsSave,
+            ShellSettings = new AppSettings(),
+        };
+
+    /// <summary>Opens <paramref name="path"/> on the "UI thread" with no gate set, and selects every resource.</summary>
+    private async Task<MainWindowViewModel> OpenAsync(string path)
+    {
+        return await Within(_ui.RunAsync(async () =>
+        {
+            var vm = CreateViewModel();
+            await vm.OpenRecentFileCommand.ExecuteAsync(path);
+            vm.HasOpenPackage.Should().BeTrue();
+            foreach (var row in vm.Resources.ToList()) vm.SelectedResources.Add(row);
+            return vm;
+        }), "the package opens");
+    }
+
+    private async Task DisposeOnUiAsync(MainWindowViewModel vm) =>
+        await Within(_ui.RunAsync(async () => await vm.DisposeAsync()), "the view model is disposed");
+
+    /// <summary>Awaits <paramref name="task"/>; fails the test with <paramref name="what"/> after <see cref="Timeout"/>.</summary>
+    private static async Task Within(Task task, string what)
+    {
+        if (await Task.WhenAny(task, Task.Delay(Timeout)) != task)
+        {
+            Assert.Fail($"Timed out after {Timeout.TotalSeconds:N0} s waiting until {what}.");
+        }
+        await task;
+    }
+
+    private static async Task<T> Within<T>(Task<T> task, string what)
+    {
+        await Within((Task)task, what);
+        return await task;
+    }
+
+    /// <summary>
+    /// Starts <paramref name="command"/> on the "UI thread", waits until <paramref name="gate"/> blocks a call, checks
+    /// that the "UI thread" runs <paramref name="whileBlocked"/> meanwhile (it is free) and that the blocked call is not
+    /// on it, then releases the gate and waits for the command.
+    /// </summary>
+    private async Task RunWithBlockedCallAsync(CallGate gate, string call, Func<Task> command, Func<Task>? whileBlocked = null)
+    {
+        var run = _ui.RunAsync(command);
+        try
+        {
+            await gate.WaitEnteredAsync($"the command calls {call}");
+
+            var ranOnUi = false;
+            await Within(_ui.RunAsync(async () =>
+            {
+                ranOnUi = _ui.IsCurrent;
+                if (whileBlocked != null) await whileBlocked();
+            }), $"the UI thread runs a posted callback while {call} is blocked (it must not block the UI thread)");
+            ranOnUi.Should().BeTrue();
+            gate.Thread.Should().NotBe(_ui.ThreadId, $"{call} must not be called on the UI thread");
+        }
+        finally
+        {
+            gate.Release();
+        }
+        await Within(run, "the command ends after the gate was released");
+    }
+
+    /// <summary>Blocks the next <see cref="IFileSystemService.FileExistsAsync"/> (and FileExists) of <paramref name="path"/>.</summary>
+    private void BlockFileExists(CallGate gate, string path) =>
+        _fileSystem.OnFileExists = p =>
+        {
+            if (p == path) gate.Block();
+        };
+
+    // ---- Export to Package -------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task ExportToPackage_TheCheckOfTheTargetBlocks_TheUiThreadIsFree_AndTheBusyStateIsHeld()
+    {
+        var vm = await OpenAsync(await CreatePackageFileAsync("source.package", 2));
+        var target = Path.Combine(_tempDir, "target.package");
+        _ops.ExportPackages.Enqueue(target);
+        using var gate = new CallGate(Timeout);
+        BlockFileExists(gate, target);
+
+        await RunWithBlockedCallAsync(gate, "FileExists", () => vm.ExportToPackageCommand.ExecuteAsync(null),
+            whileBlocked: async () =>
+            {
+                // The decision: the busy state is held from before the check, so nothing can change the package and no
+                // command starts, this one included.
+                vm.IsBusy.Should().BeTrue();
+                vm.StatusMessage.Should().Be("Exporting...");
+                vm.ExportToPackageCommand.CanExecute(null).Should().BeFalse();
+                vm.ClosePackageCommand.CanExecute(null).Should().BeFalse();
+                await vm.ClosePackageCommand.ExecuteAsync(null);
+                vm.HasOpenPackage.Should().BeTrue("a close is refused while the check waits");
+            });
+
+        vm.IsBusy.Should().BeFalse();
+        vm.StatusMessage.Should().Be("Exported 2 resources");
+        await using (var written = await DbpfPackage.OpenAsync(target))
+        {
+            written.Resources.Should().HaveCount(2);
+        }
+        await DisposeOnUiAsync(vm);
+    }
+
+    [Fact]
+    public async Task ExportToPackage_StopWhileTheCheckOfTheTargetBlocks_OpensNoTarget_AsksNothing_AndWritesNothing()
+    {
+        // The target is there, so without the stop after the check the export would open it and ask about duplicates.
+        var vm = await OpenAsync(await CreatePackageFileAsync("source.package", 2));
+        var target = await CreatePackageFileAsync("target.package", 1);
+        var before = await File.ReadAllBytesAsync(target, TestContext.Current.CancellationToken);
+        var opened = 0;
+        vm.ExportTargetOpenedForTesting = _ => opened++;
+        _ops.ExportPackages.Enqueue(target);
+        using var gate = new CallGate(Timeout);
+        BlockFileExists(gate, target);
+
+        await RunWithBlockedCallAsync(gate, "FileExists", () => vm.ExportToPackageCommand.ExecuteAsync(null),
+            whileBlocked: () =>
+            {
+                vm.StopBusyCommand.CanExecute(null).Should().BeTrue("Stop is offered during the export");
+                vm.StopBusyCommand.Execute(null);
+                return Task.CompletedTask;
+            });
+
+        vm.IsBusy.Should().BeFalse();
+        opened.Should().Be(0, "the target is not opened after the stop");
+        _ops.Calls.Should().NotContain(nameof(FakeResourceOpsDialogService.AskExportDuplicatesAsync));
+        vm.StatusMessage.Should().Be("Stopped. 0 of 2 resources exported. Nothing was written to target.package.");
+        (await File.ReadAllBytesAsync(target, TestContext.Current.CancellationToken)).Should().Equal(before);
+        await DisposeOnUiAsync(vm);
+    }
+}

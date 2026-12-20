@@ -3909,10 +3909,41 @@ public partial class MainWindowViewModel
         var exported = 0;
         var total = 0;
         var targetName = Path.GetFileName(targetPath);
+        string StoppedText() => exported > 0
+            ? $"Stopped. {exported:N0} of {total:N0} resources written to {targetName}."
+            : $"Stopped. 0 of {total:N0} resources exported. Nothing was written to {targetName}.";
+
+        // Off the UI thread: the target is a path that the user chose, and on a dropped share the check can block for
+        // seconds (GitHub issue 204). What the user can do while it waits: the busy state is held from before it, so
+        // nothing can save, close or replace the package, and no other command (this one included) can start; the
+        // status bar shows "Exporting..." as for the rest of the export. Stop can be pressed: nothing was opened or
+        // written yet, so it takes effect after the check, before the target is opened (which reads the same share
+        // again) and before the question about duplicates, and it ends as a stop before the first resource does, with
+        // the same text. Legacy has no counterpart: ResourceExportToPackage (legacy_references/Sims4Tools/s4pe/MainForm.cs
+        // line 1902) calls File.Exists on the UI thread.
+        bool isNew;
+        bool stoppedAtCheck;
+        try
+        {
+            isNew = !await _fileSystem.FileExistsAsync(targetPath);
+            stoppedAtCheck = busy.IsStopRequested;
+            if (stoppedAtCheck) total = ResolveForExport(items).Count;
+        }
+        catch
+        {
+            busy.Dispose();
+            throw;
+        }
+        if (stoppedAtCheck)
+        {
+            busy.Dispose();
+            await ReportBatchStoppedAsync("Export to package", StoppedText(), null);
+            return;
+        }
+
         PackageSaveDamagedException? damaged = null;
         try
         {
-            var isNew = !_fileSystem.FileExists(targetPath);
             DbpfPackage target;
             try
             {
@@ -4015,9 +4046,7 @@ public partial class MainWindowViewModel
         if (stopped)
         {
             // The open package is not changed, so the message goes to the status bar only.
-            await ReportBatchStoppedAsync("Export to package", exported > 0
-                ? $"Stopped. {exported:N0} of {total:N0} resources written to {targetName}."
-                : $"Stopped. 0 of {total:N0} resources exported. Nothing was written to {targetName}.", null);
+            await ReportBatchStoppedAsync("Export to package", StoppedText(), null);
         }
     }
 
