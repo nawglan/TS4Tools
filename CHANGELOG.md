@@ -30,6 +30,23 @@ The file of a helper program that works on a file (#179):
 - After a normal exit, when the write time of the file cannot be read, the file is read as one that can hold
   changes, and a change goes to the commit prompt. 0.6.2 stopped with an error and deleted the file.
 
+Blend geometry (BGEO, type `0x067CAA11`, issue #104):
+
+- `BlendMapEntry.ToString()` and `BlendVector.ToString()` return the raw values in hex, for example
+  `0x0E49 (position, offset +914)` and `(0x8000, 0x8001, 0x7FFF)`. 0.6.2 returned the text that C# makes for a
+  record, with decimal numbers (`BlendMapEntry { Value = 3657, HasPositionDelta = True, ... }`). The value view of
+  the application shows the new text. Code that parses the old text must read `Value`, `X`, `Y` and `Z` instead.
+- `HasPositionDelta`, `HasNormalDelta` and `IndexOffset` keep their meaning. Game data and TS4 MorphMaker now confirm
+  it, so their documentation no longer calls them unverified. The documentation now states the index rule: at the
+  start of each LOD after the first, the running index also gets the vector count of the LOD before it. The remarks
+  of 0.6.2 described one running index over all LODs with no such step. That rule gives an index outside its LOD in
+  4,704 of the 4,776 BGEO resources of the game.
+
+### Additions
+
+- `BlendGeometryResource.ResolveVectorIndexes()` returns, for each blend map entry, the index of its first delta
+  vector in `Vectors`, or -1 for an entry with no flag.
+
 ## 0.6.2
 
 ### Changes in behavior

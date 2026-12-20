@@ -12,6 +12,8 @@ namespace TS4Tools.Wrappers.Tests.CasPartResource;
 /// - legacy_references/Sims4Tools/s4pi Extras/Extensions/Extensions.txt line 40: 0x067CAA11 = BGEO (.blendgeom); no legacy wrapper
 /// - Outer header = ContexData (legacy_references/Sims4Tools/s4pi Wrappers/MiscellaneousResource/SimModifierResource.cs lines 89-143)
 /// - Body layout verified against all 2,388 BGEO resources in the installed game (see the class remarks).
+/// - Blend map bits and index rule: legacy_references/TS4MorphMaker/src/BGEO.cs lines 126-140 and 196-206, confirmed by
+///   game data (BlendGeometryRealDataTests).
 /// Fixtures are synthetic and built with the same shape as game data (ContexData v3, one self key, one object, BGEO v0x600).
 /// </summary>
 public class BlendGeometryResourceTests
@@ -124,18 +126,69 @@ public class BlendGeometryResourceTests
         r.Data.ToArray().Should().Equal(data);
     }
 
-    [Fact]
-    public void BlendMapEntry_DecodesPackedFields()
-    {
-        var e = new BlendMapEntry(0x0E49);
-        e.HasPositionDelta.Should().BeTrue();
-        e.HasNormalDelta.Should().BeFalse();
-        e.IndexOffset.Should().Be(914);
+    /// <summary>
+    /// Two LODs built with the rule of legacy_references/TS4MorphMaker/src/BGEO.cs lines 126-140 (the reader) and
+    /// MakeBGEO.cs lines 299-305 (the writer), which game data confirms (see <see cref="BlendMapEntry"/>). Each value
+    /// is <c>(offset &lt;&lt; 2) | flags</c>:
+    /// LOD 0 has 3 vertices and 4 vectors (the last one not referenced, as in game files):
+    ///   0x0003 = offset 0, position and normal: running 0, position at 0, normal at 1.
+    ///   0x0000 = no flag: running stays 0.
+    ///   0x000A = offset +2, normal only: running 2, normal at 2.
+    /// LOD 1 has 2 vertices and 2 vectors (indexes 4 and 5). At the boundary the running index gets the 4 vectors of
+    /// LOD 0: 2 + 4 = 6.
+    ///   0xFFF9 = offset -2, position only: running 4.
+    ///   0x0005 = offset +1, position only: running 5.
+    /// With one running index and no step at the boundary, the first entry of LOD 1 would point at 0, inside LOD 0.
+    /// </summary>
+    private static Lod[] RuleLods() =>
+    [
+        new(0, [0x0003, 0x0000, 0x000A], [(0x8001, 0x8000, 0x8000), (0x8000, 0x8002, 0x8000), (0x8000, 0x8000, 0x8003), (0x8000, 0x8000, 0x8000)]),
+        new(2986, [0xFFF9, 0x0005], [(0x8004, 0x8000, 0x8000), (0x8005, 0x8000, 0x8000)]),
+    ];
 
-        var neg = new BlendMapEntry(0xFFFB);
-        neg.HasPositionDelta.Should().BeTrue();
-        neg.HasNormalDelta.Should().BeTrue();
-        neg.IndexOffset.Should().Be(-2);
+    [Fact]
+    public void BlendMapEntry_DecodesFlagsAndOffset_ByTheVerifiedRule()
+    {
+        var r = new BlendGeometryResource(TestKey, Build(RuleLods()));
+
+        r.BlendMap.Select(e => (e.HasPositionDelta, e.HasNormalDelta, e.IndexOffset)).Should().Equal(
+            (true, true, 0), (false, false, 0), (false, true, 2), (true, false, -2), (true, false, 1));
+        r.ResolveVectorIndexes().Should().Equal(0, -1, 2, 4, 5);
+    }
+
+    [Fact]
+    public void ResolveVectorIndexes_PointsAtTheVectorsOfTheOwnLod()
+    {
+        var r = new BlendGeometryResource(TestKey, Build(RuleLods()));
+        var indexes = r.ResolveVectorIndexes();
+
+        // LOD 1, first entry: the position delta is the first vector of LOD 1.
+        r.Vectors[indexes[3]].Should().Be(r.GetLodVectors(1)[0]);
+        // LOD 0, first entry: position at the index, normal at the index + 1.
+        r.Vectors[indexes[0]].Should().Be(new BlendVector(0x8001, 0x8000, 0x8000));
+        r.Vectors[indexes[0] + 1].Should().Be(new BlendVector(0x8000, 0x8002, 0x8000));
+        // A normal-only entry has its normal delta at the index itself.
+        r.Vectors[indexes[2]].Should().Be(new BlendVector(0x8000, 0x8000, 0x8003));
+    }
+
+    [Fact]
+    public void ResolveVectorIndexes_LodCountsDoNotMatchBlendMap_Throws()
+    {
+        var r = new BlendGeometryResource(TestKey, Build(RuleLods()));
+        r.BlendMap.RemoveAt(4);
+
+        var act = () => r.ResolveVectorIndexes();
+        act.Should().Throw<InvalidOperationException>().WithMessage("*vertex counts (5)*blend map count (4)*");
+    }
+
+    [Fact]
+    public void ToString_ShowsRawValuesInHex()
+    {
+        new BlendMapEntry(0x0E49).ToString().Should().Be("0x0E49 (position, offset +914)");
+        new BlendMapEntry(0xFFFB).ToString().Should().Be("0xFFFB (position, normal, offset -2)");
+        new BlendMapEntry(0x000A).ToString().Should().Be("0x000A (normal, offset +2)");
+        new BlendMapEntry(0x0000).ToString().Should().Be("0x0000 (no delta, offset 0)");
+        new BlendVector(0x8000, 0x8001, 0x7FFF).ToString().Should().Be("(0x8000, 0x8001, 0x7FFF)");
     }
 
     [Fact]

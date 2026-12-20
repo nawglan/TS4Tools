@@ -53,6 +53,23 @@ public sealed class ValueAndPropertyGridTests
     }
 
     [Fact]
+    public void ValueBuilder_ShowsBlendGeometryEntriesInHex()
+    {
+        // Issue #104: the entries and vectors of a BGEO showed the synthesized record text in decimal.
+        var bgeo = new TS4Tools.Wrappers.CasPartResource.BlendGeometryResource(
+            new ResourceKey(0x067CAA11, 0, 0x1), ReadOnlyMemory<byte>.Empty);
+        bgeo.Lods.Add(new TS4Tools.Wrappers.CasPartResource.BlendGeometryLod(0, 1, 1));
+        bgeo.BlendMap.Add(new TS4Tools.Wrappers.CasPartResource.BlendMapEntry(0x0001));
+        bgeo.Vectors.Add(new TS4Tools.Wrappers.CasPartResource.BlendVector(0x8000, 0x8001, 0x7FFF));
+
+        var text = ValueBuilder.Build(bgeo);
+
+        text.Should().Contain("[0]: 0x0001 (position, offset 0)");
+        text.Should().Contain("[0]: (0x8000, 0x8001, 0x7FFF)");
+        text.Should().NotContain("Value = ");
+    }
+
+    [Fact]
     public void ValueBuilder_BoundsHugeLists()
     {
         var holder = new { Items = Enumerable.Range(0, ValueBuilder.MaxListElements + 10).ToArray() };
