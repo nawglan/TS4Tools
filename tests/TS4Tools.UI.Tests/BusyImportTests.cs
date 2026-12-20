@@ -1220,6 +1220,57 @@ public sealed class BusyImportTests : IDisposable
         await vm.DisposeAsync();
     }
 
+    /// <summary>A list that counts how often it is enumerated.</summary>
+    private sealed class CountingList<T>(IReadOnlyList<T> items) : IReadOnlyList<T>
+    {
+        public int Enumerations { get; private set; }
+
+        public T this[int index] => items[index];
+
+        public int Count => items.Count;
+
+        public IEnumerator<T> GetEnumerator()
+        {
+            Enumerations++;
+            return items.GetEnumerator();
+        }
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    [Fact]
+    public async Task ImportThumbnails_ManyThumbnails_FindsTheDataOfAllRowsInOnePass()
+    {
+        // Issue #173 point 4: the data of each row of the dialog was found with FirstOrDefault over the whole list.
+        var path = await CreateTargetAsync(0);
+        var vm = await OpenAsync(path);
+        var converted = new CountingList<(string FileName, byte[] Data)>(
+            [.. Enumerable.Range(0, 50).Select(n => ($"t{n}.png", new byte[] { (byte)n }))]);
+        _ops.OnImportBatch = b => { b.Settings.UseName = false; return true; };
+
+        await vm.ImportThumbnailsAsync(converted);
+
+        vm.StatusMessage.Should().Be("Imported 50 thumbnails");
+        converted.Enumerations.Should().Be(2, "once for the rows of the dialog and once for their data");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public void MatchByName_GivesTheFirstItemOfEachName_InTheOrderOfTheNames_AndBuildsEachNameOnce()
+    {
+        var builds = 0;
+        var items = new[] { ("a", 1), ("b", 2), ("a", 3), ("c", 4) };
+
+        var result = MainWindowViewModel.MatchByName(["c", "x", "a", "b", "a"], items, i =>
+        {
+            builds++;
+            return i.Item1;
+        });
+
+        result.Should().Equal(("c", 4), ("a", 1), ("b", 2), ("a", 1));
+        builds.Should().Be(items.Length, "the name of each item is built once, not once for each comparison");
+    }
+
     [Fact]
     public async Task ImportThumbnails_StopBetweenTwoThumbnails_KeepsTheThumbnailsBefore_AndDisabledCommandsDoNothing()
     {

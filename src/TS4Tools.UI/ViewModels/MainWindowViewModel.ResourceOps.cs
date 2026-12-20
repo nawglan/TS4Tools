@@ -1636,15 +1636,7 @@ public partial class MainWindowViewModel
             var batch = new ImportBatchViewModel(ldata.Select(d => d.Tgin.ToFileName()), ImportBatchMode.Paste, title);
             if (!await ResourceOpsDialogs.ShowImportBatchAsync(batch)) return;
 
-            var output = new List<CopiedResource>();
-            foreach (var name in batch.Items)
-            {
-                var match = ldata.FirstOrDefault(d => d.Tgin.ToFileName() == name);
-                if (match != null)
-                {
-                    output.Add(match);
-                }
-            }
+            var output = MatchByName(batch.Items, ldata, d => d.Tgin.ToFileName());
 
             if (output.Count == 0) return;
             if (output.Count == 1)
@@ -1682,6 +1674,30 @@ public partial class MainWindowViewModel
         }
 
         StatusMessage = $"Pasted {added} resource(s)";
+    }
+
+    /// <summary>
+    /// For each name of <paramref name="names"/>, in its order, the first item of <paramref name="items"/> with that
+    /// name (ordinal); a name with no item gives nothing. Paste and Import Thumbnails find the data of the rows of
+    /// their Import Batch dialog with it.
+    /// </summary>
+    /// <remarks>
+    /// Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 711-761 (ImportBatch: the data of each name
+    /// of the dialog). Issue #173 point 4: before, each name searched the whole list with <c>FirstOrDefault</c> and
+    /// built the name of each item for each comparison, so a paste of n resources built n² names. The names are built
+    /// once now, and <c>TryAdd</c> keeps the first item of a name, as <c>FirstOrDefault</c> did. Internal for tests.
+    /// </remarks>
+    internal static List<T> MatchByName<T>(IEnumerable<string> names, IEnumerable<T> items, Func<T, string> nameOf)
+    {
+        var byName = new Dictionary<string, T>(StringComparer.Ordinal);
+        foreach (var item in items) byName.TryAdd(nameOf(item), item);
+
+        var result = new List<T>();
+        foreach (var name in names)
+        {
+            if (byName.TryGetValue(name, out var match)) result.Add(match);
+        }
+        return result;
     }
 
     /// <summary>
@@ -2560,8 +2576,7 @@ public partial class MainWindowViewModel
             if (!await ResourceOpsDialogs.ShowImportBatchAsync(batch)) return;
 
             var s = batch.Settings;
-            var items = batch.Items
-                .Select(name => converted.FirstOrDefault(c => c.FileName == name))
+            var items = MatchByName(batch.Items, converted, c => c.FileName)
                 .Where(match => match.Data != null)
                 .ToList();
             total = items.Count;
