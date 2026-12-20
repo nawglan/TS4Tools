@@ -220,13 +220,21 @@ public class BlendGeometryResourceTests
     }
 
     [Fact]
-    public void ResolveVectorIndexes_FifthLod_StepsOverTheVectorsOfTheFourth()
+    public void ResolveVectorIndexes_FifthLodLargerThanTheFourth_KeepsItsOwnBoundary()
     {
+        // MorphMaker caps its LOD counter at 3, so in a fifth LOD it tests for a boundary with the vertex count of
+        // the fourth. The fifth LOD here has 2 vertices and the fourth has 1: MorphMaker steps once more at the
+        // second vertex and gives 6, which is outside the 6 vectors. Five LODs of one size give the same indexes
+        // both ways, so they do not show the difference.
         var one = ((ushort)1, (ushort)2, (ushort)3);
-        var lods = Enumerable.Range(0, 5).Select(_ => new Lod(0, [0x0001], [one])).ToArray();
+        Lod[] lods =
+        [
+            .. Enumerable.Range(0, 4).Select(_ => new Lod(0, [0x0001], [one])),
+            new Lod(0, [0x0001, 0x0005], [one, one]),
+        ];
         var r = new BlendGeometryResource(TestKey, Build(lods));
 
-        r.ResolveVectorIndexes().Should().Equal(0, 1, 2, 3, 4);
+        r.ResolveVectorIndexes().Should().Equal(0, 1, 2, 3, 4, 5);
     }
 
     [Fact]
