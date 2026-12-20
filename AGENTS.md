@@ -511,8 +511,8 @@ reference, next to s4pi.
   the signing key (`*.pfx`) and the native DLLs (`*.dll`). `--source <path>` clones from a local checkout.
 - What it is the reference for: morph generation (`MakeDMAP.cs`, `MakeBGEO.cs`, `MakeBoneDelta.cs`), and the
   formats that it reads and writes: GEOM, BGEO, DMAP, BOND, SMOD, SIMO, CPRE, SPRE, HOTC, RIG, LRLE, Sculpt, OBJ and
-  MS3D. It is the starting point, not the last word: for a format that s4pi or an existing wrapper also covers, the
-  rule below on a disagreement applies, and the game decides.
+  MS3D. It is the starting point, not the last word: the current game decides what is correct for every format.
+  When s4pi also covers a format and the two disagree, the rule below applies.
 - The same rules as for s4pi: port, do not copy. Cite the file and the lines in a `// Source:` comment, for example
   `// Source: legacy_references/TS4MorphMaker/src/BGEO.cs lines 126-140`. Never modify the reference.
 - When s4pi and MorphMaker disagree about how to read or write a package resource, s4pi wins, and the difference
