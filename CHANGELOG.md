@@ -67,9 +67,11 @@ Blend geometry (BGEO, type `0x067CAA11`, issue #104):
 - `pack` of such a directory stops with an error, and writes nothing, when the source package is missing or is not the
   same file (another size or SHA-256), when it changes or cannot be read during the pack, or when the manifest names it
   by a network or device path (a path that starts with two separators, or a separator and `?`) or by a path that is
-  not absolute on this system. In the last two cases give the package with `--source`. `unpack --type` and such a
-  `pack` refuse a package that another program has open for writing. The output line of `pack` ends with `, N copied from the source package` when it copied resources.
-  Without such resources the line is as before.
+  not absolute on this system. In the last two cases give the package with `--source`. No other program may
+  have the package open for writing while `unpack --type` or such a `pack` runs. On Windows the two commands refuse
+  such a package. On Linux and macOS they open it, and they stop when its length or its write time changes during
+  the run. The output line of `pack` ends with `, N copied from the source package` when it copied resources. Without
+  such resources the line is as before.
 - A file in `resources/` with the name that a full unpack gives a resource that `unpack --type` did not write takes
   the place of that resource. The `.n` suffix picks the resource: no suffix is the first with the key in index order,
   `.1` the second, and so on. A suffix beyond the resources with the key adds a duplicate, as before.
