@@ -522,19 +522,20 @@ public class SimDataXmlCliTests
     }
 
     [Fact]
-    public async Task Pack_ManifestVersion3_IsRefused()
+    public async Task Pack_ManifestVersion4_IsRefused()
     {
         using var scratch = new Scratch();
         string dir = await UnpackAsync(scratch, await SamplePackageAsync(scratch), "--use-s4s-filenames");
         string manifestPath = Path.Combine(dir, "manifest.json");
         string json = await File.ReadAllTextAsync(manifestPath);
         json.Should().Contain("\"formatVersion\": 2");
-        await File.WriteAllTextAsync(manifestPath, json.Replace("\"formatVersion\": 2", "\"formatVersion\": 3", StringComparison.Ordinal));
+        await File.WriteAllTextAsync(manifestPath, json.Replace("\"formatVersion\": 2", "\"formatVersion\": 4", StringComparison.Ordinal));
 
+        // Version 3 is the manifest of 'unpack --type'; a version that this build does not know is refused.
         string output = scratch.PathOf("out.package");
         var run = await CliRunner.RunAsync("pack", dir, output);
         run.ExitCode.Should().Be(1);
-        run.Err.Should().Contain("formatVersion 3");
+        run.Err.Should().Contain("formatVersion 4");
         File.Exists(output).Should().BeFalse();
     }
 

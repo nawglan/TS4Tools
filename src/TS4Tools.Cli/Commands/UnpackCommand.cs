@@ -1,6 +1,8 @@
 // Source: legacy_references/Sims4Tools/s4pi/Package/Package.cs lines 649-673 (GetResource: decompressed resource bytes)
 // Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1796-1880 (ExportBatch/ExportFile: decompressed bytes, one file per
 //   resource, named by TGIN; here the S4_ prefix and resource name are dropped and a manifest is added)
+// --type has no legacy counterpart: s4pe exports the resources that the user selects in its list, and has no type
+//   filter for an export. The filter uses the type list of 'list --type' (KeyFormat.ParseTypeList).
 
 using TS4Tools.Package;
 
@@ -34,7 +36,7 @@ internal static class UnpackCommand
 
     public static readonly CommandSpec Spec = new(
         "unpack",
-        "ts4tools unpack <package> <outdir> [--force] [--parallel N] [--use-s4s-filenames]",
+        "ts4tools unpack <package> <outdir> [--type 0xT[,0xT..]] [--force] [--parallel N] [--use-s4s-filenames]",
         "Extract every resource (decompressed) plus a manifest.json that 'pack' can rebuild from.",
         """
         Layout:
@@ -44,6 +46,15 @@ internal static class UnpackCommand
         (1, 2, ...) only appears on the second and later entries that share a key.
 
         Options:
+          --type 0xT[,0xT..]
+                         Write only the resources of these types (the syntax of 'list --type').
+                         manifest.json still lists every resource of the package in index order,
+                         and marks each resource that was not written with "unpacked": false. It
+                         also names the package (path, size and SHA-256). 'pack' copies the
+                         resources that were not written from that package, as they are. So keep
+                         the package where it is, or give its new place to 'pack --source'. To
+                         drop a resource of a type that was not written, unpack that type too and
+                         delete its file. A type with no resource in the package gives a note.
           --force        Allow a non-empty <outdir>; its manifest.json and resources/ are replaced.
           --parallel N   Resources decompressed/written concurrently (default: CPU count, max 16).
           --use-s4s-filenames
@@ -62,7 +73,7 @@ internal static class UnpackCommand
         than its index size (at most 20 by name). Its file holds the repaired data (missing bytes
         are zeros). <outdir>/repaired-reads.txt lists every such file; 'pack' does not read it.
         """,
-        2, 2, ["--force", "--use-s4s-filenames"], ["--parallel"]);
+        2, 2, ["--force", "--use-s4s-filenames"], ["--parallel", "--type"]);
 
     public static async Task<int> RunAsync(ParsedArgs args, CliContext context)
     {
@@ -70,6 +81,10 @@ internal static class UnpackCommand
         string outDir = args.Positionals[1];
         int parallel = ParseParallel(args.Get("--parallel"), Math.Min(Environment.ProcessorCount, 16));
         bool s4sNames = args.Has("--use-s4s-filenames");
+        // Parsed before anything is removed, so a bad value keeps a previous unpack. The order of the option is kept
+        // for the manifest.
+        string? typeText = args.Get("--type");
+        HashSet<uint>? types = typeText is null ? null : KeyFormat.ParseTypeList(typeText);
         var ct = context.CancellationToken;
 
         string manifestPath = Path.Combine(outDir, PackageManifest.FileName);
@@ -112,6 +127,11 @@ internal static class UnpackCommand
             names[i] = KeyFormat.FileName(key, dup);
         }
 
+        // The entries to write: all of them, or those of the --type list.
+        var selected = types is null
+            ? Enumerable.Range(0, entries.Count).ToList()
+            : Enumerable.Range(0, entries.Count).Where(i => types.Contains(entries[i].Key.ResourceType)).ToList();
+
         var hashes = new string[entries.Count];
         var converted = new bool[entries.Count];
         var binaryReasons = new string?[entries.Count];
@@ -119,7 +139,7 @@ internal static class UnpackCommand
         long totalBytes = 0;
         try
         {
-            await Parallel.ForEachAsync(Enumerable.Range(0, entries.Count),
+            await Parallel.ForEachAsync(selected,
                 new ParallelOptions { MaxDegreeOfParallelism = parallel, CancellationToken = ct },
                 async (i, token) =>
                 {
@@ -161,12 +181,20 @@ internal static class UnpackCommand
             WarnRepaired(context, names, repairs, repairedPath);
         }
 
+        ManifestFilter? filter = null;
+        if (types is not null)
+            filter = await DescribeSourceAsync(packagePath, typeText!, ct).ConfigureAwait(false);
         var manifest = new PackageManifest
         {
-            FormatVersion = converted.Contains(true) ? PackageManifest.ConvertedFormatVersion : PackageManifest.CurrentFormatVersion,
+            FormatVersion = filter is not null ? PackageManifest.FilteredFormatVersion
+                : converted.Contains(true) ? PackageManifest.ConvertedFormatVersion
+                : PackageManifest.CurrentFormatVersion,
             Source = Path.GetFileName(packagePath),
+            Filter = filter,
             Header = ManifestHeader.From(package),
         };
+        var written = new bool[entries.Count];
+        foreach (int i in selected) written[i] = true;
         for (int i = 0; i < entries.Count; i++)
         {
             var e = entries[i];
@@ -175,7 +203,9 @@ internal static class UnpackCommand
                 Type = KeyFormat.Hex32(e.Key.ResourceType),
                 Group = KeyFormat.Hex32(e.Key.ResourceGroup),
                 Instance = KeyFormat.Hex64(e.Key.Instance),
-                File = PackageManifest.ResourcesDirectory + "/" + names[i],
+                File = written[i] ? PackageManifest.ResourcesDirectory + "/" + names[i] : null,
+                Unpacked = written[i] ? null : false,
+                SourceIndex = written[i] ? null : i,
                 CompressionType = KeyFormat.Hex16(e.CompressionType),
                 Unknown2 = DbpfPackage.GetUnknown2(e),
                 MemSize = e.MemorySize,
@@ -186,9 +216,54 @@ internal static class UnpackCommand
         await manifest.WriteAsync(manifestPath, ct).ConfigureAwait(false);
         await NoteBinarySimDataAsync(context, names, binaryReasons, binarySimDataPath, ct).ConfigureAwait(false);
 
-        context.Out.WriteLine(string.Create(CultureInfo.InvariantCulture,
-            $"Unpacked {entries.Count} resources ({totalBytes:N0} bytes) to {outDir} in {sw.Elapsed.TotalSeconds:F1}s"));
+        if (types is not null)
+        {
+            foreach (uint type in types.Where(t => !entries.Any(e => e.Key.ResourceType == t)).Order())
+                context.Err.WriteLine($"note: the package holds no resource of type {KeyFormat.Hex32(type)}");
+            context.Out.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                $"Unpacked {selected.Count} of {entries.Count} resources ({totalBytes:N0} bytes) to {outDir} in {sw.Elapsed.TotalSeconds:F1}s; 'pack' copies the other {entries.Count - selected.Count} from {packagePath}"));
+        }
+        else
+        {
+            context.Out.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                $"Unpacked {entries.Count} resources ({totalBytes:N0} bytes) to {outDir} in {sw.Elapsed.TotalSeconds:F1}s"));
+        }
         return ExitCodes.Success;
+    }
+
+    /// <summary>
+    /// The record of a filtered unpack: the types in the order of the option, and the facts that identify the source
+    /// package. <c>pack</c> checks the size and the SHA-256 of the whole file before it copies a resource from it,
+    /// because a package with the same name and other contents would give other resources.
+    /// </summary>
+    private static async Task<ManifestFilter> DescribeSourceAsync(string packagePath, string typeText, CancellationToken ct)
+    {
+        var types = new List<string>();
+        foreach (string part in typeText.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            // ParseTypeList accepted the list, so each part is a valid type.
+            if (!KeyFormat.TryParseHex32(part, out uint type)) continue;
+            string hex = KeyFormat.Hex32(type);
+            if (!types.Contains(hex)) types.Add(hex);
+        }
+        var (size, sha256) = await HashFileAsync(packagePath, ct).ConfigureAwait(false);
+        return new ManifestFilter
+        {
+            Types = types,
+            SourcePath = packagePath,
+            SourceFullPath = Path.GetFullPath(packagePath),
+            SourceSize = size,
+            SourceSha256 = sha256,
+        };
+    }
+
+    /// <summary>The length and the SHA-256 (lowercase hex) of a file, read once in blocks.</summary>
+    internal static async Task<(long Size, string Sha256)> HashFileAsync(string path, CancellationToken ct)
+    {
+        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1 << 20,
+            FileOptions.Asynchronous | FileOptions.SequentialScan);
+        byte[] hash = await SHA256.HashDataAsync(stream, ct).ConfigureAwait(false);
+        return (stream.Length, Convert.ToHexStringLower(hash));
     }
 
     /// <summary>The file in the unpack directory that lists each SimData that stays binary, with the reason.</summary>

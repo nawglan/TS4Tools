@@ -51,6 +51,23 @@ Blend geometry (BGEO, type `0x067CAA11`, issue #104):
   `InvalidOperationException` when the vertex counts of `Lods` do not add up to the number of `BlendMap` entries,
   or the vector counts do not add up to the number of `Vectors`, as a save does.
 
+### Additions
+
+- `ts4tools unpack --type 0xT[,0xT]` writes only the files of those types (#154). `ts4tools pack` copies the other
+  resources from the package that was unpacked, as they are. `pack --source <package>` gives the new place of that
+  package.
+
+### Changes in behavior
+
+- The manifest of `unpack --type` has `formatVersion` 3. It has a `filter` object (the types, and the path, size and
+  SHA-256 of the source package), and each resource that was not written has `"unpacked": false`, a `sourceIndex` and
+  no `file`. 0.6.2 and older refuse a manifest of version 3 with "unsupported manifest formatVersion 3". A script that
+  reads the manifest must expect resources with no `file`. An unpack without `--type` writes the manifest as before
+  (version 1, or 2 with a converted SimData file).
+- `pack` of such a directory stops with an error, and writes nothing, when the source package is missing or is not the
+  same file (another size or SHA-256). The output line of `pack` ends with `, N copied from the source package` when it
+  copied resources. Without such resources the line is as before.
+
 ## 0.6.2
 
 ### Changes in behavior

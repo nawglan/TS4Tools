@@ -100,7 +100,13 @@ internal sealed class PackageWriter
             newEntry.ChunkOffset = ToUInt32Checked(output.Position, "Chunk offset");
             byte[] dataToWrite;
 
-            if (entry.IsDirty || entry.ResourceData.HasValue || _sourceStream == null)
+            if (entry.ChunkSource is { } chunkSource && !entry.IsDirty && !entry.ResourceData.HasValue)
+            {
+                // A stored copy of a chunk of another package (DbpfPackage.AddStoredCopy): copied as it is, like a
+                // clean chunk of the own file below, with its sizes and label.
+                dataToWrite = await chunkSource.ReadStoredChunkAsync(entry, cancellationToken).ConfigureAwait(false);
+            }
+            else if (entry.IsDirty || entry.ResourceData.HasValue || _sourceStream == null)
             {
                 // Dirty (new/modified/compression-changed) resource. Legacy only compresses when
                 // the entry's Compressed flag is non-zero, and keeps the result only if smaller;
@@ -131,7 +137,7 @@ internal sealed class PackageWriter
                 // (SaveAs lines 127-138); preserving the original label is the faithful choice
                 // for bytes we did not change.
                 // Source: s4pi/Package/Package.cs packedChunk() lines 574-583
-                dataToWrite = await ReadStoredChunkAsync(entry, cancellationToken).ConfigureAwait(false);
+                dataToWrite = await ReadChunkAsync(_sourceStream, _sourceLock, entry, cancellationToken).ConfigureAwait(false);
             }
 
             // Write resource data
@@ -190,30 +196,33 @@ internal sealed class PackageWriter
         // Dirty entry without replacement data (e.g. compression type changed on a clean entry):
         // read and decompress the stored chunk, as legacy packedChunk does via GetResource(ie).
         // Source: s4pi/Package/Package.cs lines 561-565, 649-673
-        if (_sourceStream == null || entry.ChunkOffset == 0xFFFFFFFF)
+        // A stored copy of another package: the package reads the chunk from the file of that package.
+        if (entry.ChunkSource is null && (_sourceStream == null || entry.ChunkOffset == 0xFFFFFFFF))
             return [];
         return (await _package.ReadResourceDataAsync(entry, cancellationToken).ConfigureAwait(false)).ToArray();
     }
 
-    private async Task<byte[]> ReadStoredChunkAsync(ResourceIndexEntry entry, CancellationToken cancellationToken)
+    /// <summary>Reads the stored chunk of <paramref name="entry"/> from <paramref name="sourceStream"/>, as it is.</summary>
+    internal static async Task<byte[]> ReadChunkAsync(Stream sourceStream, SemaphoreSlim? sourceLock,
+        ResourceIndexEntry entry, CancellationToken cancellationToken)
     {
         if (entry.FileSize > PackageLimits.MaxResourceSize)
             throw new PackageFormatException(
                 $"Resource file size ({entry.FileSize:N0}) exceeds maximum ({PackageLimits.MaxResourceSize:N0}).");
 
-        if (_sourceLock != null)
-            await _sourceLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        if (sourceLock != null)
+            await sourceLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            if ((ulong)entry.ChunkOffset + entry.FileSize > (ulong)_sourceStream!.Length)
+            if ((ulong)entry.ChunkOffset + entry.FileSize > (ulong)sourceStream.Length)
                 throw new PackageFormatException(
                     $"Resource at 0x{entry.ChunkOffset:X8} extends beyond end of file.");
 
-            _sourceStream.Position = entry.ChunkOffset;
+            sourceStream.Position = entry.ChunkOffset;
             var data = new byte[entry.FileSize];
             try
             {
-                await _sourceStream.ReadExactlyAsync(data, cancellationToken).ConfigureAwait(false);
+                await sourceStream.ReadExactlyAsync(data, cancellationToken).ConfigureAwait(false);
             }
             catch (EndOfStreamException ex)
             {
@@ -224,7 +233,7 @@ internal sealed class PackageWriter
         }
         finally
         {
-            _sourceLock?.Release();
+            sourceLock?.Release();
         }
     }
 

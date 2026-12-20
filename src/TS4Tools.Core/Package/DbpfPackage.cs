@@ -847,6 +847,10 @@ public sealed class DbpfPackage : IMutablePackage
     /// <remarks>Source: legacy_references/Sims4Tools/s4pi/Package/Package.cs lines 649-673</remarks>
     private async ValueTask<ResourceReadResult> ReadResourceAsync(ResourceIndexEntry rie, CancellationToken cancellationToken)
     {
+        // An entry of AddStoredCopy: its chunk is in the file of the other package.
+        if (rie.ChunkSource is { } chunkSource && !ReferenceEquals(chunkSource, this))
+            return await chunkSource.ReadResourceAsync(rie, cancellationToken).ConfigureAwait(false);
+
         ThrowIfBackingDamaged();
 
         // Check for invalid offset (new resource not yet written)
@@ -990,6 +994,64 @@ public sealed class DbpfPackage : IMutablePackage
         _resources.Add(entry);
         IsDirty = true;
         return entry;
+    }
+
+    /// <summary>
+    /// Adds an entry that holds the stored chunk of <paramref name="sourceEntry"/>, an entry of the file of
+    /// <paramref name="source"/>, as it is: the same compressed bytes, compression label, sizes and Unknown2. The
+    /// chunk is not read now. A save reads it from the file of <paramref name="source"/>, so that package must stay
+    /// open until the save ends.
+    /// </summary>
+    /// <remarks>
+    /// Planned difference from legacy: s4pe imports a resource of another package as its decompressed data
+    /// (s4pe/Import/Import.cs lines 418-424), and the save compresses it again (s4pi/Package/Package.cs lines 559-573).
+    /// This copy keeps the bytes of the source, also a RefPack chunk, for which no compressor exists, and holds no
+    /// data in memory. <c>ts4tools pack</c> uses it for the resources that <c>unpack --type</c> did not write.
+    /// Only a package with no file (<see cref="CreateNew"/>) takes such an entry, because an in-place save of a
+    /// package file does not know chunks of another file.
+    /// </remarks>
+    /// <param name="source">An open package with a file.</param>
+    /// <param name="sourceEntry">An entry of <paramref name="source"/> that is not changed in memory.</param>
+    /// <returns>The new entry, at the end of the index.</returns>
+    /// <exception cref="InvalidOperationException">This package has a file, or it is read-only.</exception>
+    /// <exception cref="ArgumentException">The source has no file, or the entry is changed in memory or deleted.</exception>
+    internal IResourceIndexEntry AddStoredCopy(DbpfPackage source, IResourceIndexEntry sourceEntry)
+    {
+        ThrowIfNotWritable();
+        ArgumentNullException.ThrowIfNull(source);
+        if (_stream != null)
+            throw new InvalidOperationException("A stored copy can only be added to a package that has no file.");
+        var src = source.OwnEntry(sourceEntry);
+        if (source._stream == null)
+            throw new ArgumentException("The source package has no file.", nameof(source));
+        if (src.IsDirty || src.ResourceData.HasValue || src.IsDeleted || src.ChunkSource != null ||
+            src.ChunkOffset == 0xFFFFFFFF)
+            throw new ArgumentException("The source entry is changed in memory, so its stored chunk is not its data.",
+                nameof(sourceEntry));
+
+        var entry = new ResourceIndexEntry(src.Key)
+        {
+            ChunkOffset = src.ChunkOffset,
+            FileSize = src.FileSize,
+            MemorySize = src.MemorySize,
+            CompressionTypeInit = src.CompressionType,
+            Unknown2 = src.Unknown2,
+            ChunkSource = source,
+            ElementChanged = OnEntryChanged,
+        };
+        _resources.Add(entry);
+        IsDirty = true;
+        return entry;
+    }
+
+    /// <summary>Reads the stored chunk of an entry whose chunk is in the file of this package, as it is.</summary>
+    internal Task<byte[]> ReadStoredChunkAsync(ResourceIndexEntry entry, CancellationToken cancellationToken)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ThrowIfBackingDamaged();
+        if (_stream == null)
+            throw new InvalidOperationException("Package has no backing stream.");
+        return PackageWriter.ReadChunkAsync(_stream, _streamLock, entry, cancellationToken);
     }
 
     /// <summary>Adds an empty resource (legacy <c>AddResource(rk, null, rejectDups)</c>).</summary>

@@ -1,6 +1,9 @@
 // Source: legacy_references/Sims4Tools/s4pi/Package/Package.cs lines 96-147 (SaveAs: header written verbatim, index rebuilt,
 //   dirty resources compressed only when Compressed != 0 and kept only if smaller), lines 464-471 (AddResource)
 // Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 810-826 (ImportStream: new resources, "compress" option)
+// Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 398-424 (import from another package: the resources
+//   that 'unpack --type' did not write are copied from the source package; see DbpfPackage.AddStoredCopy for the
+//   planned difference from legacy, which imports the decompressed data)
 
 using TS4Tools.Package;
 using TS4Tools.Wrappers;
@@ -15,7 +18,7 @@ internal static class PackCommand
 {
     public static readonly CommandSpec Spec = new(
         "pack",
-        "ts4tools pack <dir> <package> [--force] [--no-compress-new]",
+        "ts4tools pack <dir> <package> [--source <package>] [--force] [--no-compress-new]",
         "Rebuild a package from an unpack directory (manifest.json + resources/).",
         """
         With <dir>/manifest.json:
@@ -24,7 +27,13 @@ internal static class PackCommand
           - files under resources/ that the manifest does not list are ADDED, their key parsed from
             the file name (TTTTTTTT_GGGGGGGG_IIIIIIIIIIIIIIII[.n][.ext], or an S4S name
             TTTTTTTT!GGGGGGGG!IIIIIIIIIIIIIIII[.n][.Name][.Factory][.ext]);
-          - manifest entries whose file is missing are DROPPED (with a warning).
+          - manifest entries whose file is missing are DROPPED (with a warning);
+          - entries that 'unpack --type' did not write ("unpacked": false) are COPIED from the
+            package that was unpacked, as they are: the same stored bytes, compression label and
+            place in the order. The manifest names that package. If it is missing, or its size
+            or SHA-256 is not the same as at the unpack, 'pack' stops before it writes anything.
+            Such an entry has no file, so it cannot be dropped: to drop it, unpack its type too
+            and delete its file.
         Without a manifest every file in <dir>/resources/ is packed, keyed by its file name. Files in
         subfolders of resources/ are not read. Files whose names
         'unpack --use-s4s-filenames' wrote pack back to their own key.
@@ -40,13 +49,16 @@ internal static class PackCommand
         entries are re-encoded as ZLIB (no RefPack compressor exists in s4pi).
 
         Options:
+          --source <package> The package that 'unpack --type' read, when it is no longer at the
+                             path that the manifest gives. It must be the same file.
           --force            Overwrite <package> if it exists.
           --no-compress-new  Store added files uncompressed (default: ZLIB, 0x5A42).
         """,
-        2, 2, ["--force", "--no-compress-new"], []);
+        2, 2, ["--force", "--no-compress-new"], ["--source"]);
 
     /// <summary>Counts reported after a pack.</summary>
-    internal sealed record PackResult(int Written, int FromManifest, int Edited, int Added, int Dropped, int Reencoded);
+    internal sealed record PackResult(int Written, int FromManifest, int Edited, int Added, int Dropped, int Reencoded,
+        int Copied = 0);
 
     public static async Task<int> RunAsync(ParsedArgs args, CliContext context)
     {
@@ -56,14 +68,19 @@ internal static class PackCommand
             throw new CliException($"output package exists: {output} (use --force to overwrite)");
 
         var sw = Stopwatch.StartNew();
-        var result = await PackAsync(dir, output, compressNew: !args.Has("--no-compress-new"), context).ConfigureAwait(false);
+        var result = await PackAsync(dir, output, compressNew: !args.Has("--no-compress-new"), context,
+            args.Get("--source")).ConfigureAwait(false);
+        string copied = result.Copied > 0
+            ? string.Create(CultureInfo.InvariantCulture, $", {result.Copied} copied from the source package")
+            : string.Empty;
         context.Out.WriteLine(string.Create(CultureInfo.InvariantCulture,
             $"Packed {result.Written} resources into {output} in {sw.Elapsed.TotalSeconds:F1}s " +
-            $"({result.FromManifest} from manifest, {result.Edited} edited, {result.Added} added, {result.Dropped} dropped)"));
+            $"({result.FromManifest} from manifest, {result.Edited} edited, {result.Added} added, {result.Dropped} dropped{copied})"));
         return ExitCodes.Success;
     }
 
-    internal static async Task<PackResult> PackAsync(string dir, string output, bool compressNew, CliContext context)
+    internal static async Task<PackResult> PackAsync(string dir, string output, bool compressNew, CliContext context,
+        string? sourceOption = null)
     {
         var ct = context.CancellationToken;
         if (!Directory.Exists(dir))
@@ -80,7 +97,10 @@ internal static class PackCommand
 
         var pathComparer = OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
         var used = new HashSet<string>(pathComparer);
-        int fromManifest = 0, edited = 0, added = 0, dropped = 0, reencoded = 0, converted = 0;
+        int fromManifest = 0, edited = 0, added = 0, dropped = 0, reencoded = 0, converted = 0, copied = 0;
+
+        // The package that 'unpack --type' read; it stays open until the save, which copies its chunks.
+        await using var source = await OpenSourceAsync(manifest, manifestPath, sourceOption, output, ct).ConfigureAwait(false);
 
         using var package = DbpfPackage.CreateNew(manifest?.Header.Major ?? 2);
         manifest?.Header.ApplyTo(package);
@@ -92,7 +112,19 @@ internal static class PackCommand
                 ct.ThrowIfCancellationRequested();
                 var key = res.GetKey();
                 var (compression, unknown2) = res.GetIndexFields();
-                string full = ResolveInside(fullDir, res.File);
+                if (res.Unpacked == false)
+                {
+                    // OpenSourceAsync opened the source, because the manifest has such an entry.
+                    int index = res.SourceIndex!.Value;
+                    if (index >= source!.ResourceCount || source.Resources[index].Key != key)
+                        throw new CliException(
+                            $"{manifestPath}: resource {KeyFormat.Compact(key)} has sourceIndex {index}, but the source package has another resource there");
+                    package.AddStoredCopy(source, source.Resources[index]);
+                    copied++;
+                    continue;
+                }
+                string file = res.File ?? string.Empty;
+                string full = ResolveInside(fullDir, file);
                 used.Add(full);
                 if (!File.Exists(full))
                 {
@@ -112,8 +144,8 @@ internal static class PackCommand
                 if (!unchanged || res.Form == ManifestResource.SimDataXmlForm)
                 {
                     if (res.Form == ManifestResource.SimDataXmlForm)
-                        CheckConvertedFile(key, data, res.File);
-                    byte[] stored = ToResourceData(key, data, res.File);
+                        CheckConvertedFile(key, data, file);
+                    byte[] stored = ToResourceData(key, data, file);
                     if (!ReferenceEquals(stored, data)) converted++;
                     data = stored;
                 }
@@ -185,7 +217,57 @@ internal static class PackCommand
         await SaveAtomicallyAsync(package, output, ct).ConfigureAwait(false);
         if (converted > 0)
             context.Err.WriteLine(string.Create(CultureInfo.InvariantCulture, $"note: converted {converted} SimData file(s) from XML"));
-        return new PackResult(package.ResourceCount, fromManifest, edited, added, dropped, reencoded);
+        return new PackResult(package.ResourceCount, fromManifest, edited, added, dropped, reencoded, copied);
+    }
+
+    /// <summary>
+    /// Opens the source package of a manifest of <c>unpack --type</c>, after it checks that the file is the one that
+    /// was unpacked (the same size and SHA-256). Returns null when the manifest needs no source.
+    /// </summary>
+    /// <exception cref="CliException">The source is missing or another file, or <paramref name="sourceOption"/> is
+    /// given for a manifest that needs no source, or the output is the source.</exception>
+    private static async Task<DbpfPackage?> OpenSourceAsync(PackageManifest? manifest, string manifestPath,
+        string? sourceOption, string output, CancellationToken ct)
+    {
+        int needed = manifest?.Resources.Count(r => r.Unpacked == false) ?? 0;
+        if (manifest?.Filter is not { } filter || needed == 0)
+        {
+            if (sourceOption != null)
+                throw new CliException(
+                    $"--source is only for a directory of 'unpack --type' with resources that were not unpacked; {manifestPath} needs no source package");
+            return null;
+        }
+
+        string path = sourceOption ?? filter.SourceFullPath;
+        string hint = sourceOption != null
+            ? "Give the package that was unpacked."
+            : "If the package moved, give its new place with --source <package>.";
+        if (!File.Exists(path))
+            throw new CliException(
+                $"source package not found: {path}. {manifestPath} needs it for {needed} resource(s) that 'unpack --type' did not write. {hint}");
+
+        var match = FileIdentity.Compare(Path.GetFullPath(output), Path.GetFullPath(path));
+        if (match == FileMatch.Unknown)
+            throw new CliException($"cannot tell whether <package> is the source package {path}; write to another file");
+        if (match == FileMatch.Same)
+            throw new CliException($"<package> is the source package {path}, which 'pack' reads; write to another file");
+
+        var (size, sha256) = await UnpackCommand.HashFileAsync(path, ct).ConfigureAwait(false);
+        if (size != filter.SourceSize)
+            throw new CliException(
+                $"{path} is not the package that was unpacked: its size is {size:N0} bytes, and the manifest gives {filter.SourceSize:N0}. {hint}");
+        if (!string.Equals(sha256, filter.SourceSha256, StringComparison.OrdinalIgnoreCase))
+            throw new CliException(
+                $"{path} is not the package that was unpacked: its SHA-256 differs from the one in the manifest. {hint}");
+
+        var source = await PackageFiles.OpenReadAsync(path, ct).ConfigureAwait(false);
+        // The hash proves the file; this check catches a manifest that was edited by hand.
+        if (manifest.Resources.Any(r => r.Unpacked == false && r.SourceIndex >= source.ResourceCount))
+        {
+            await source.DisposeAsync().ConfigureAwait(false);
+            throw new CliException($"{manifestPath}: a sourceIndex is beyond the {source.ResourceCount} resources of {path}");
+        }
+        return source;
     }
 
     // Index compression labels (Core's Compressor constants are internal).

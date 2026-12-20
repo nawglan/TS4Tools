@@ -122,8 +122,8 @@ which needs a Blender install (4.5 or later). No other command may depend on Ble
 |---|---|
 | `$T info <package> [--json]` | DBPF header fields and resource count |
 | `$T list <package> [--type 0xT[,0xT]] [--json]` | resources in index order (`T G I tag memsize compression`) |
-| `$T unpack <package> <dir> [--force] [--parallel N] [--use-s4s-filenames]` | write `<dir>/manifest.json` + `<dir>/resources/<T>_<G>_<I>[.<n>]<ext>` (decompressed); `--use-s4s-filenames` names tuning and SimData files as the Sims 4 Studio export does (see below) |
-| `$T pack <dir> <package> [--force] [--no-compress-new]` | rebuild a package from an unpack directory, or build a new one from a bare `<dir>/resources/`; file names in both the `_` and the S4S form pack |
+| `$T unpack <package> <dir> [--type 0xT[,0xT]] [--force] [--parallel N] [--use-s4s-filenames]` | write `<dir>/manifest.json` + `<dir>/resources/<T>_<G>_<I>[.<n>]<ext>` (decompressed); `--type` writes only the files of those types (see below); `--use-s4s-filenames` names tuning and SimData files as the Sims 4 Studio export does (see below) |
+| `$T pack <dir> <package> [--source <package>] [--force] [--no-compress-new]` | rebuild a package from an unpack directory, or build a new one from a bare `<dir>/resources/`; file names in both the `_` and the S4S form pack; `--source` gives the new place of the package that `unpack --type` read |
 | `$T compare <a.package> <b.package> [--parallel N]` | resource-for-resource diff; exit 1 if different |
 | `$T extract <package> <key> [<file>] [--use-s4s-filenames]` | write one resource's decompressed bytes; with `--use-s4s-filenames` `<file>` is optional and the output takes an S4S name in the current directory |
 | `$T replace <package> <key> <file> [--output <new.package>] [--force]` | replace one resource (in place unless `--output`) |
@@ -195,6 +195,7 @@ export can differ from the game in the last digits. The XML of `unpack` keeps ev
 | Dump a package | `$T info p.package`, `$T list p.package [--json]`, then `$T unpack p.package work/` for every resource as a file |
 | Read one resource | `$T extract p.package <key> out.bin` |
 | Edit a text resource (tuning XML, ...) | `unpack`, edit the file as text (keep UTF-8 and line endings), `pack`; or `extract`, edit, `replace --output` |
+| Edit many XML resources at once | `$T unpack p.package work/ --type 0x03B33DDF` (only the types to edit), change the files with an external tool (`xsltproc`, `sed`, Python), `$T pack work/ out.package`, then `compare` and `scan --roundtrip`. Keep the bytes that you do not mean to change: see `docs/agent-guide.md`, "Edit many XML resources at once" |
 | Edit SimData as XML text | `$T unpack p.package work/ --use-s4s-filenames`, edit `work/resources/*.SimData.xml` as text, `$T pack work/ out.package`: `pack` converts the XML to binary. A SimData whose XML would not give back the same bytes stays binary (`.SimData.data`) |
 | Edit a binary resource (STBL, CASP, images, ...) | through the library, see "Typed edits" below; the CLI only moves raw bytes |
 | Replace one resource with a file | `$T replace p.package <key> new.bin --output out.package` |
@@ -431,6 +432,13 @@ documents the API (opening, finding, each wrapper type, adding, deleting, re-key
 the test suite compiles and runs.
 
 Notes:
+- `unpack --type 0xT[,0xT]` writes only the files of those types (the syntax of `list --type`). `manifest.json` still
+  lists every resource in index order, marks each one that was not written `"unpacked": false`, and names the source
+  package with its path, size and SHA-256 (manifest `formatVersion` 3, which an older `ts4tools` refuses). `pack` copies
+  the resources that were not written from that package as they are: the same stored bytes, compression label and
+  order. If the package is missing or is not the same file, `pack` stops before it writes anything; give its new place
+  with `pack --source <package>`. Such a resource has no file, so you cannot drop it by deleting a file: unpack its
+  type too. Added files of any type pack as usual. A type with no resource in the package gives a `note:` line.
 - Unchanged unpack -> pack is resource-for-resource identical, except RefPack-compressed (0xFFFF) resources, which are re-encoded as ZLIB (0x5A42); `pack` warns and `compare` reports the label change. A ZLIB entry whose zlib stream is as long as its data (some mods) can come back labelled 0x0000 with the same data.
 - A resource whose stored zlib stream is damaged (wrong or missing checksum, or shorter than its index size) is read as repaired data. `pack`, a replace and a changed compression label (`SetCompression`) store that data with a correct checksum; a save that does not touch the entry keeps the damaged stream. `unpack` and `extract` warn (`unpack` lists every such file in `<dir>/repaired-reads.txt`), `compare` prints a `note:` line and `scan` counts it as `repaired-read`.
 - `pack` holds all resource data in memory (~3.5 GB peak for the 750 MB ClientFullBuild0).

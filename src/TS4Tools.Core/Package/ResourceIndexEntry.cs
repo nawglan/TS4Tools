@@ -136,6 +136,13 @@ internal sealed class ResourceIndexEntry : IMutableResourceIndexEntry
     /// </summary>
     internal bool IsDirty { get; set; }
 
+    /// <summary>
+    /// The package whose file holds the stored chunk of this entry, when that is another package than the owner
+    /// (<see cref="DbpfPackage.AddStoredCopy"/>); null when the chunk is in the owner's own file. Legacy has no
+    /// counterpart: s4pe imports the decompressed data of another package (s4pe/Import/Import.cs lines 418-424).
+    /// </summary>
+    internal DbpfPackage? ChunkSource { get; init; }
+
     public ResourceIndexEntry() { }
 
     public ResourceIndexEntry(ResourceKey key)
@@ -161,7 +168,8 @@ internal sealed class ResourceIndexEntry : IMutableResourceIndexEntry
             _isDeleted = _isDeleted,
             ResourceData = ResourceData,
             StoredKey = StoredKey,
-            IsDirty = IsDirty
+            IsDirty = IsDirty,
+            ChunkSource = ChunkSource
         };
     }
 
