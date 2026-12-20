@@ -75,7 +75,6 @@ published by their projects as permissively licensed, and both are reproduced in
 | RefPack compression (`src/TS4Tools.Core/Compression`) | Ported from legacy `s4pi/Package/Compression.cs`, GPLv3-or-later | `// Source:` comments | OK |
 | FNV hashing | Ported from legacy; the FNV algorithm itself is public domain | Legacy code | OK |
 | Third-party binaries in the legacy tree (`System.Custom.dll`, `squishinterface_*.dll`) | `System.Custom.dll` is built from the GPLv3 "CS System Classes" folder; libsquish is MIT | Legacy tree | OK. `legacy_references/` is git-ignored: none of it is tracked, built or shipped. The native libsquish DLLs are not called or bundled; see the DXT compressor row for the managed translation. |
-
 | TS4 MorphMaker (the reference for the morph work of epic #137, in `legacy_references/TS4MorphMaker/`) | GPL "version 3 of the License, or (at your option) any later version", Copyright (C) 2014 C. Marinetti (cmar, CmarNYC) | `LICENSE` and the file headers at the pinned commit | OK. Porting into GPLv3 code is permitted. See "TS4 MorphMaker" below for the details, the dependencies and the files that are never copied. |
 
 GPL-3.0-only versus GPL-3.0-or-later: the legacy code allows either. The project declares `GPL-3.0-only`
@@ -120,7 +119,7 @@ Origin:
 | Other names in the code | `src/LRLE.cs` starts with "by cmarNYC and tau534 on MTS". The project file gives `PublisherName` cmarNYC and "Copyright © 2017". | `src/LRLE.cs` line 1, `src/TS4MorphMaker.csproj` |
 | Files with no notice | 15 `.cs` files: 9 designer files, `DisableButtonColumn.cs`, `GetIDStartNumber.cs`, `LRLE.cs`, `MorphPreview.xaml.cs`, `NameMap.cs`, `Program.cs`. They are part of the same GPLv3 repository. | Search of `src/*.cs` for "copyright" |
 | Original author | cmar (CmarNYC), who has died. The repository does not say so. | Issue #137 (not in the checkout) |
-| Later maintainer | Andrew (GitHub user andrews4s). All 20 commits of the repository, from 2024-04-08 to 2025-09-06, are by this person. The first two import cmar's last source release, `MTS_CmarNYC_1896914_TS4MorphMakerSource_4-19-23` (version 4.5.2). No commit adds a copyright notice. | `git log`, `git shortlog` |
+| Later maintainer | Andrew (GitHub user andrews4s). All 20 commits of the repository, from 2024-04-08 to 2025-09-06, are by this person. The first commit (`de188cd`) adds only `LICENSE` and `README.md`. The second (`dc7ce40`) imports cmar's last source release, `MTS_CmarNYC_1896914_TS4MorphMakerSource_4-19-23` (version 4.5.2). No commit adds a copyright notice. | `git log`, `git shortlog` |
 
 Dependencies of MorphMaker. None of them is ported, called or shipped by TS4Tools:
 

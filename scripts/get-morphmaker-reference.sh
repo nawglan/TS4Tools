@@ -56,26 +56,50 @@ if [[ -e "$target" ]]; then
     echo "       (it holds: ${current:-no git commit}). Give --force to replace it." >&2
     exit 1
   fi
-  rm -rf -- "$target"
 fi
 
+# Build the new checkout in a temporary folder. The existing folder stays as it is until the new checkout holds the
+# pinned commit, so a failed fetch loses nothing.
 mkdir -p "$repo/legacy_references"
 work="$(mktemp -d "$repo/legacy_references/.TS4MorphMaker.tmp-XXXXXXXX")"
-trap 'rm -rf -- "$work"' EXIT
+old=""
+cleanup() {
+  rm -rf -- "$work"
+  # The old folder was moved aside but the new one is not in place: put the old one back.
+  if [[ -n "$old" && -e "$old" && ! -e "$target" ]]; then
+    mv -- "$old" "$target"
+  fi
+}
+trap cleanup EXIT
 
-git -C "$work" init --quiet
-git -C "$work" remote add origin "$source_url"
-# A sparse checkout with patterns (not cone mode): everything, except the files that are never copied.
-git -C "$work" sparse-checkout set --no-cone '/*' '!*.pfx' '!*.dll' '!bin/' '!obj/'
-git -C "$work" fetch --quiet --depth 1 origin "$pinned"
-git -C "$work" checkout --quiet --detach FETCH_HEAD
-
-got="$(git -C "$work" rev-parse HEAD)"
-if [[ "$got" != "$pinned" ]]; then
-  echo "error: the fetch gave commit $got, not the pinned commit $pinned" >&2
+fail() {
+  echo "error: $1 (source: $source_url, pinned commit: $pinned)" >&2
   exit 1
+}
+
+git -C "$work" init --quiet || fail "git init failed"
+git -C "$work" remote add origin "$source_url" || fail "git remote add failed"
+# A sparse checkout with patterns (not cone mode): everything, except the files that are never copied.
+git -C "$work" sparse-checkout set --no-cone '/*' '!*.pfx' '!*.dll' '!bin/' '!obj/' \
+  || fail "git sparse-checkout failed (it needs git 2.25 or later)"
+git -C "$work" fetch --quiet --depth 1 origin "$pinned" || fail "could not fetch the pinned commit"
+git -C "$work" checkout --quiet --detach FETCH_HEAD || fail "could not check out the pinned commit"
+
+got="$(git -C "$work" rev-parse HEAD)" || fail "could not read the commit of the new checkout"
+if [[ "$got" != "$pinned" ]]; then
+  fail "the fetch gave commit $got, not the pinned commit"
 fi
 
-mv -- "$work" "$target"
+# Replace the old folder: move it aside, move the new one in, then delete the old one.
+if [[ -e "$target" ]]; then
+  old="$(mktemp -d "$repo/legacy_references/.TS4MorphMaker.old-XXXXXXXX")"
+  rmdir -- "$old"
+  mv -- "$target" "$old" || fail "could not move the old folder aside"
+fi
+mv -- "$work" "$target" || fail "could not move the new checkout into place"
+if [[ -n "$old" ]]; then
+  rm -rf -- "$old"
+  old=""
+fi
 trap - EXIT
 echo "legacy_references/TS4MorphMaker now holds the pinned commit $pinned (no *.pfx, *.dll, bin/ or obj/)"

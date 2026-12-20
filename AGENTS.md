@@ -448,7 +448,7 @@ Notes:
 
 - Legacy first: find the legacy implementation, port its algorithm faithfully, cite it in a `// Source: file lines N-M` comment (required for every file in `src/TS4Tools.Wrappers`).
 - Legacy is the default, not a hard rule. The current game decides what is correct, and a difference from legacy is right when it is a material benefit to the product. State each planned difference from legacy in a comment, with the reason. Avoid breaking changes in `TS4Tools.Compatibility`, the legacy API for plugins, if possible.
-- For CAS morphs and the formats of TS4 MorphMaker, `legacy_references/TS4MorphMaker/` is the second reference, with the same rules (port, cite `// Source:` lines, never modify it). s4pi wins when the two disagree about a package resource, and the difference becomes an issue.
+- For CAS morphs and the formats of TS4 MorphMaker, `legacy_references/TS4MorphMaker/` is the second reference, with the same rules (port, cite `// Source:` lines, never modify it). When the two disagree about a package resource, s4pi wins and the difference becomes an issue, unless game data shows which one is right: then the game decides.
 - Never add `using System.*` to `.cs` files. Add a `<Using Include="..."/>` to the `.csproj`.
 - Run `scripts/check-format.sh` before you commit (`--fix` corrects the files). CI fails on a formatting problem.
 - Validate every count, offset and size read from a package before using it.
