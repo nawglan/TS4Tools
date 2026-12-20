@@ -76,6 +76,8 @@ published by their projects as permissively licensed, and both are reproduced in
 | FNV hashing | Ported from legacy; the FNV algorithm itself is public domain | Legacy code | OK |
 | Third-party binaries in the legacy tree (`System.Custom.dll`, `squishinterface_*.dll`) | `System.Custom.dll` is built from the GPLv3 "CS System Classes" folder; libsquish is MIT | Legacy tree | OK. `legacy_references/` is git-ignored: none of it is tracked, built or shipped. The native libsquish DLLs are not called or bundled; see the DXT compressor row for the managed translation. |
 
+| TS4 MorphMaker (the reference for the morph work of epic #137, in `legacy_references/TS4MorphMaker/`) | GPL "version 3 of the License, or (at your option) any later version", Copyright (C) 2014 C. Marinetti (cmar, CmarNYC) | `LICENSE` and the file headers at the pinned commit | OK. Porting into GPLv3 code is permitted. See "TS4 MorphMaker" below for the details, the dependencies and the files that are never copied. |
+
 GPL-3.0-only versus GPL-3.0-or-later: the legacy code allows either. The project declares `GPL-3.0-only`
 (`PackageLicenseExpression`, README and `NOTICE` all say version 3). **Decide**: switching to "or later" is permitted
 and would mean changing those three places.
@@ -96,6 +98,65 @@ All 397 `.cs` files in the legacy tree (outside `bin/` and `obj/`) were searched
 
 No further non-GPL code reaches TS4Tools through the legacy tree. The libsquish translation (above) did not come
 through legacy source: legacy only called the native DLL.
+
+### TS4 MorphMaker
+
+Reviewed on 2026-12-19 for issue #138 (part of epic #137). The facts below come from the files of the pinned commit,
+unless a row says otherwise. Where those files do not give a fact, the table says "not found".
+
+TS4 MorphMaker is a Windows tool to make CAS morphs (sliders, presets, deformer maps, blend geometry, bone deltas).
+TS4Tools uses it as a read-only reference: `legacy_references/TS4MorphMaker/`, which `scripts/get-morphmaker-reference.sh`
+fetches. AGENTS.md gives the rules.
+
+Origin:
+
+| Fact | Value | Read from |
+|---|---|---|
+| Upstream repository | https://github.com/CmarNYC-Tools/TS4MorphMaker | `git remote` of a checkout |
+| Pinned commit | `a229c8a01bcd5fea2dae54a9b8cfca2b41a948d3` ("Add fairy occult type", 2025-09-06), the upstream head on the review date | `git log`, and a fetch of that commit from GitHub on 2026-12-19 |
+| Licence | GNU GPL version 3 | `LICENSE` (the full GPLv3 text) |
+| Licence of the code | GPL "version 3 of the License, or (at your option) any later version" | The header of 35 of the 50 `.cs` files in `src/` |
+| Copyright holder | "Copyright (C) 2014 C. Marinetti". The header says that the author is user cmarNYC on modthesims.info. | The same 35 headers |
+| Other names in the code | `src/LRLE.cs` starts with "by cmarNYC and tau534 on MTS". The project file gives `PublisherName` cmarNYC and "Copyright © 2017". | `src/LRLE.cs` line 1, `src/TS4MorphMaker.csproj` |
+| Files with no notice | 15 `.cs` files: 9 designer files, `DisableButtonColumn.cs`, `GetIDStartNumber.cs`, `LRLE.cs`, `MorphPreview.xaml.cs`, `NameMap.cs`, `Program.cs`. They are part of the same GPLv3 repository. | Search of `src/*.cs` for "copyright" |
+| Original author | cmar (CmarNYC), who has died. The repository does not say so. | Issue #137 (not in the checkout) |
+| Later maintainer | Andrew (GitHub user andrews4s). All 20 commits of the repository, from 2024-04-08 to 2025-09-06, are by this person. The first two import cmar's last source release, `MTS_CmarNYC_1896914_TS4MorphMakerSource_4-19-23` (version 4.5.2). No commit adds a copyright notice. | `git log`, `git shortlog` |
+
+Dependencies of MorphMaker. None of them is ported, called or shipped by TS4Tools:
+
+| Dependency | Licence | Read from | Decision |
+|---|---|---|---|
+| `s4pi.Interfaces`, `s4pi.Package`, `s4pi.ImageResource`, `s4pi.Settings` (DLLs from `$(S4PI_LIB)`) | Not found in the checkout: it holds no copy of the DLLs. The legacy s4pi source is GPLv3-or-later (section 3 above). | `src/TS4MorphMaker.csproj` and the legacy tree | Not used. TS4Tools has its own code for these parts. |
+| `DDSPanel` (DLL from `$(S4PI_LIB)`) | Not found in the checkout. In the legacy tree, `s4pi Extras/DDSPanel` is GPLv3-or-later and derives from Dean Ashton's MIT-licensed Paint.NET DDS plugin (section 3 above). | `src/TS4MorphMaker.csproj` and `ViewDDS-Licence.htm` in the legacy tree | Not used. TS4Tools has its own DDS code. |
+| `System.Custom` (DLL from `$(S4PI_LIB)`) | Not found in the checkout. In the legacy tree it is built from "CS System Classes", which is GPLv3-or-later. | `src/TS4MorphMaker.csproj`, and the headers and `gpl-3.0.txt` of `CS System Classes` in the legacy tree | Not used. |
+| `squishinterface_Win32.dll`, `squishinterface_x64.dll` (native libsquish for DXT compression) | Not found in the checkout: the DLLs carry no licence text. Each file is byte for byte the same as the copy in the legacy tree (`s4pi Extras/DDSPanel/`, same SHA-256). libsquish is MIT (see the DXT compressor row above). No `.cs` file of MorphMaker calls them. The project copies every `*.dll` to its output, for DDSPanel. | `src/`, `src/TS4MorphMaker.NET.csproj`, `sha256sum` | Never copied or shipped. Phase 5 of #137 uses the managed DDS code of TS4Tools (`DxtEncoder.cs`) in their place. |
+| `Ookii.Dialogs.Wpf` 5.0.1 (NuGet) | Not found in the checkout. It gives only the name and the version. | `src/TS4MorphMaker.NET.csproj` | Not used. The Avalonia UI has its own dialogs. Read the licence before any use. |
+| `WinForms.DataVisualization` 1.9.2 (NuGet) | Not found in the checkout. It gives only the name and the version. | `src/TS4MorphMaker.NET.csproj` | Not used. Read the licence before any use. |
+| `System.IO.Compression` 4.3.0, `System.Resources.Extensions` 5.0.0, `System.Management` 8.0.0 (NuGet) | Not found in the checkout. | `src/TS4MorphMaker.NET.csproj` | Not used. TS4Tools uses the .NET 10 base libraries. |
+
+Files of MorphMaker that are not code:
+
+| Files | Finding | Read from | Decision |
+|---|---|---|---|
+| `src/TS4MorphMaker_TemporaryKey.pfx` | A signing key. | The file name | Never copied. The fetch script leaves it out. |
+| 13 `src/*.grannyrig` files (one rig for each age and species) | Game data. 4 of them (`S4_Adult_RIG`, `S4_Child_RIG`, `S4_AdultFox_RIG`, `S4_Werewolf_RIG`) are byte for byte the same as RIG resources (type `0x8EAF13DE`) of the game install of 2026-12-19 (game version 1.130.60.1030). The other 9 have no byte-for-byte match in that install. They were not checked further. MorphMaker loads them from its own folder (`src/Form1.cs` lines 297-305). | SHA-256 compared with every RIG resource of the install | Never copied or shipped. TS4Tools reads rigs from the game install of the user. |
+| `src/Resources/*.simgeom` (110 files), `src/Resources/*.deformermap` (8 files) | Meshes in the game's GEOM format and deformer maps in the game's DMAP format. None is byte for byte the same as a GEOM or DMAP resource of `Data/Client` of the install. MorphMaker embeds them as resources (`src/Properties/Resources.resx`) and uses them as base meshes (for example `src/MakeBGEO.cs` lines 52-103). Where they come from is not found. | The file headers, and SHA-256 compared with the GEOM and DMAP resources of `Data/Client` | Never copied or shipped. TS4Tools reads base meshes from the game install of the user. |
+| `src/Resources/*.png`, `*.jpg` (skin textures), `src/Resources/yfRobeBase.obj`, `src/iconMorphs.ico` | Where they come from is not found. | The checkout | Never copied or shipped. |
+| `src/DMapList.txt` (293 entries), `src/HotSpotList.txt` (296), `src/ModifierList.txt` (957), `src/PresetList.txt` (24) | Each line is a resource key and a name. Every key is a resource of the game install (1,570 of 1,570). For 293 of 293 DMap names and 947 of 957 modifier names, the instance is the FNV-64 hash of the lower-case name (`FnvHash.Fnv64Lower`), so the names are the game's own resource names. The hotspot and preset instances are small numbers, so their names cannot be checked by hash. So the lists are compiled from game data. Whether a tool or a person wrote the files is not found. | A script that looked up each key in the install and hashed each name | Not copied. A TS4Tools feature that needs such a list builds it from the game install of the user. |
+
+The decisions in the tables follow from the rules of this project: TS4Tools ships no game data, no third-party binary
+and no key. `legacy_references/` is git-ignored, so the reference itself is never part of the repository or of a
+release.
+
+Questions that only the owner of the repository can decide:
+
+1. Contact with upstream. GPLv3 permits the port without permission. Do we tell the maintainer of CmarNYC-Tools
+   (Andrew, andrews4s) about the port, as a courtesy (#137, #138)?
+2. Where MorphMaker lives after the port. Option A: it stays its own app in CmarNYC-Tools and uses the TS4Tools
+   libraries. Option B: its features move into the TS4Tools app and CLI (#137, phases 6 and 7). This needs an answer
+   from the upstream maintainer too.
+3. Where the credit to cmar goes in the docs and the UI (#137 asks for `NOTICE`, the docs and the UI). `NOTICE` has
+   it now. The text and the place in the app are open.
 
 ## 4. Formats, names and data
 
@@ -122,7 +183,8 @@ Avalonia.Fonts.Inter (section 1).
   (packed from `Directory.Build.props`).
 - **Attribution policy**: one `NOTICE` file at the repository root instead of per-file headers. It carries the
   copyright and licence notices of the s4pi/s4pe code and of the non-GPL code that reached this project through it
-  (the zlib-licensed RLE code, the MIT-licensed DDS code and the MIT-licensed libsquish translation). Each ported source file names its legacy origin in a
+  (the zlib-licensed RLE code, the MIT-licensed DDS code and the MIT-licensed libsquish translation), and the
+  attribution of TS4 MorphMaker. Each ported source file names its legacy origin in a
   `// Source:` comment. `NOTICE` is shipped in the release archives and the NuGet packages. When porting from one of the
   legacy files listed as not ported in section 3 (SharpZipLib, LizardTech), add its notice to `NOTICE` first.
 - **Third-party notices**: `scripts/third_party_notices.py notices` writes `THIRD-PARTY-NOTICES.txt` from the restored
