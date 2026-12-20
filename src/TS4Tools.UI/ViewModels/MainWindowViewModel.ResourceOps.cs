@@ -2754,10 +2754,32 @@ public partial class MainWindowViewModel
     {
         if (paths.Count == 0 || RefuseWhileBusy()) return;
 
-        const string title = "File(s)->Drop";
-        if (paths.Count > 1 || Directory.Exists(paths[0]))
+        // What each dropped path is, off the UI thread and in one hop for the whole drop: on a dropped share the check
+        // can block for seconds (GitHub issue 204). The Import Batch that follows takes these kinds and does not check
+        // the same paths again. What the user can do while it waits: the busy state is held for the check alone, so
+        // the window repaints but nothing can save, close or replace the package, and no other command (another drop
+        // included) can start. The status shows "Importing..." while it waits and the status from before when it
+        // ends. Stop is not offered: the check changes nothing, and a stop could not end the wait sooner. The state is
+        // released before the import, which takes its own as before. Legacy has no counterpart: browserWidget1_DragDrop
+        // (legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 561-590) calls Directory.Exists on the UI thread.
+        var status = StatusMessage;
+        if (TryBeginBusy("Importing") is not { } busy) return;
+        IReadOnlyList<PathKind> kinds;
+        try
         {
-            await ImportBatchFilesAsync(paths, title);
+            busy.CanStop = false;
+            kinds = await _fileSystem.GetPathKindsAsync(paths);
+        }
+        finally
+        {
+            busy.Dispose();
+            StatusMessage = status;
+        }
+
+        const string title = "File(s)->Drop";
+        if (paths.Count > 1 || kinds[0] == PathKind.Directory)
+        {
+            await ImportBatchFilesAsync(paths, title, kinds);
         }
         else
         {
@@ -2832,8 +2854,18 @@ public partial class MainWindowViewModel
     /// suspend it, and a Stop pressed before them stays): first the packages of the list are imported (see
     /// <see cref="ImportPackagesCommonAsync"/>), then the other files, and Stop takes effect between two of them.
     /// </remarks>
-    internal async Task ImportBatchFilesAsync(IReadOnlyList<string> batchPaths, string title)
+    /// <param name="batchPaths">The files and folders.</param>
+    /// <param name="title">The dialog title (the command name).</param>
+    /// <param name="knownKinds">What each path is, when the caller checked it already (a drop): the paths are not
+    /// checked again. Null: the import checks them.</param>
+    internal async Task ImportBatchFilesAsync(IReadOnlyList<string> batchPaths, string title,
+        IReadOnlyList<PathKind>? knownKinds = null)
     {
+        if (knownKinds != null && knownKinds.Count != batchPaths.Count)
+        {
+            throw new ArgumentException("One kind is needed for each path.", nameof(knownKinds));
+        }
+
         if (_package == null)
         {
             await NewPackageAsync();
@@ -2857,7 +2889,7 @@ public partial class MainWindowViewModel
             // first package or file, after the dialog). Legacy has no counterpart: ImportBatch
             // (legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 654-709) calls Directory.Exists and
             // File.Exists on the UI thread.
-            var kinds = await _fileSystem.GetPathKindsAsync(batchPaths);
+            var kinds = knownKinds ?? await _fileSystem.GetPathKindsAsync(batchPaths);
             var allFiles = new List<string>();
             for (var i = 0; i < batchPaths.Count; i++)
             {

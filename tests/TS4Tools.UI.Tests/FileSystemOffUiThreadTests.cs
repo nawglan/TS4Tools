@@ -271,6 +271,67 @@ public sealed class FileSystemOffUiThreadTests : IDisposable
         await DisposeOnUiAsync(vm);
     }
 
+    [Fact]
+    public async Task ImportDroppedFiles_TheCheckOfADroppedFileBlocks_TheUiThreadIsFree_AndTheFileGoesToResourceDetails()
+    {
+        var vm = await OpenAsync(await CreatePackageFileAsync("open.package", 1));
+        var file = ImportFile("/loose", 5);
+        using var gate = new CallGate(Timeout);
+        _fileSystem.OnGetPathKinds = _ => gate.Block();
+
+        await RunWithBlockedCallAsync(gate, "GetPathKindsAsync", () => vm.ImportDroppedFilesAsync([file]));
+
+        vm.IsBusy.Should().BeFalse();
+        _ops.DetailsShown.Should().ContainSingle("one dropped file goes to Resource Details, as before")
+            .Which.Filename.Should().Be(file);
+        await DisposeOnUiAsync(vm);
+    }
+
+    [Fact]
+    public async Task ImportDroppedFiles_WhileTheCheckOfADroppedFolderBlocks_NothingElseRuns_AndTheImportChecksItOnce()
+    {
+        var vm = await OpenAsync(await CreatePackageFileAsync("open.package", 1));
+        var folder = Directory.CreateDirectory(Path.Combine(_tempDir, "drop")).FullName;
+        var inFolder = ImportFile(folder, 5);
+        await File.WriteAllBytesAsync(inFolder, [0xEE], TestContext.Current.CancellationToken);
+        _fileSystem.SetupDirectory(folder);
+        var other = ImportFile("/loose", 6);
+        var calls = new ConcurrentQueue<IReadOnlyList<string>>();
+        using var gate = new CallGate(Timeout);
+        _fileSystem.OnGetPathKinds = paths =>
+        {
+            calls.Enqueue(paths);
+            if (paths.Contains(folder)) gate.Block();
+        };
+        var before = vm.StatusMessage;
+        string? statusAtDialog = null;
+        _ops.WhileImportBatchIsShown = () =>
+        {
+            statusAtDialog = vm.StatusMessage;
+            return Task.CompletedTask;
+        };
+
+        await RunWithBlockedCallAsync(gate, "GetPathKindsAsync", () => vm.ImportDroppedFilesAsync([folder]),
+            whileBlocked: async () =>
+            {
+                // The decision: the busy state is held for the check, with no Stop; no other command starts.
+                vm.IsBusy.Should().BeTrue();
+                vm.CanStopBusy.Should().BeFalse("the check changes nothing, and a stop could not end the wait sooner");
+                vm.StatusMessage.Should().Be("Importing...");
+                await vm.ImportDroppedFilesAsync([other]);
+                await vm.ClosePackageCommand.ExecuteAsync(null);
+                vm.HasOpenPackage.Should().BeTrue("a close is refused while the check waits");
+            });
+
+        calls.Should().ContainSingle("one check serves the drop and the Import Batch after it, and the second drop was refused")
+            .Which.Should().Equal(folder);
+        statusAtDialog.Should().Be(before, "the status of the wait goes with it");
+        _ops.BatchesShown.Should().ContainSingle().Which.Items.Should().Equal(inFolder);
+        _ops.DetailsShown.Should().BeEmpty("the refused drop of the other file did not start");
+        vm.StatusMessage.Should().Be("Imported 1 of 1 file(s)");
+        await DisposeOnUiAsync(vm);
+    }
+
     // ---- Open Recent and Open Bookmark -------------------------------------------------------------------------
 
     /// <summary>
