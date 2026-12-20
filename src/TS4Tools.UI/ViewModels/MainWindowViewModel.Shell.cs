@@ -455,6 +455,11 @@ public partial class MainWindowViewModel
 
             RestoreSelection(selected, listed);
             if (changed) SettleSelectedResource(primary, primaryRemains, result);
+
+            // The selection state is announced once, at the end of the deferral, also when the selection did not
+            // change: a rebuild follows changes of the rows (a delete, a compression), and before issue #173 each
+            // rebuild selected every row again, which announced it.
+            OnSelectionStateChanged();
         }
         finally
         {

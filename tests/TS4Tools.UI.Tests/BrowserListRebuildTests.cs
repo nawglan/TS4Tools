@@ -153,6 +153,38 @@ public sealed class BrowserListRebuildTests
         await vm.DisposeAsync();
     }
 
+    [Fact]
+    public async Task Rebuild_ASelectedRowChangedItsState_AnnouncesTheNewSelectionState()
+    {
+        // A row whose resource was deleted outside a command of the view model, then a rebuild with no change of the
+        // list or the selection: the selection state must follow the rows, as it did when each rebuild selected every
+        // row again.
+        var (vm, package) = await OpenAsync(4);
+        var rows = vm.FilteredResources.ToList();
+        vm.SelectedResources.Add(rows[1]);
+        vm.SelectedResources.Add(rows[2]);
+        vm.SelectionDeletedState.Should().BeFalse();
+        package.DeleteResource(rows[1].Entry!);
+        rows[1].Refresh();
+        var announced = new List<bool?>();
+        PropertyChangedEventHandler onVm = (_, e) =>
+        {
+            if (e.PropertyName == nameof(MainWindowViewModel.SelectionDeletedState)) announced.Add(vm.SelectionDeletedState);
+        };
+        vm.PropertyChanged += onVm;
+        try
+        {
+            vm.RebuildBrowserList();
+        }
+        finally
+        {
+            vm.PropertyChanged -= onVm;
+        }
+
+        announced.Should().Equal([null], "one of the two selected rows is deleted");
+        await vm.DisposeAsync();
+    }
+
     /// <summary>
     /// Runs <paramref name="test"/> with the main window shown on a package of <paramref name="rows"/> rows, so that
     /// the real browser grid and its selection sync take part.
