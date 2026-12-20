@@ -429,7 +429,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         // the answer is used only if no operation holds the state then (see below). Every holder today releases the
         // state right after its selection, with no await in between, so the state is released before the user can
         // answer. No legacy counterpart: legacy batches and saves block the UI thread.
-        if (_busy is { } busy && (_activeSave != null || !ReferenceEquals(_selectingHolder, busy)))
+        if (BusyHolder is { } busy && (ActiveSave != null || !ReferenceEquals(_selectingHolder, busy)))
         {
             if (!ReferenceEquals(target, previous)) SetSelectedResourceSilently(previous);
             return;
@@ -491,7 +491,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             // emptied the editor already committed, discarded or dropped its edits. A selected row with no editor
             // would be worse: selecting the same row again does not load it. The editor cannot be loaded here,
             // because the batch holds the state.
-            if (_busy is { } startedMeanwhile && !ReferenceEquals(_selectingHolder, startedMeanwhile))
+            if (BusyHolder is { } startedMeanwhile && !ReferenceEquals(_selectingHolder, startedMeanwhile))
             {
                 SetSelectedResourceSilently(_loadedResourceItem);
                 if (_loadedResourceItem == null) ClearSelectionDetails();
@@ -2334,7 +2334,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         if (!ReferenceEquals(SelectedResource, emptied.Row) || !Resources.Contains(emptied.Row)) return;
         if (_loadedResourceItem != null || _detailsLoadVersion != emptied.LoadVersion) return;
 
-        if (_busy != null)
+        if (BusyHolder != null)
         {
             Debug.WriteLine(
                 "[TS4Tools] A stopped command found the busy state: the selection and the details are cleared.");
@@ -2540,10 +2540,10 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// <returns>True if the window must stay open.</returns>
     private async Task<bool> RefuseWindowCloseAsync()
     {
-        if (_busy is { } busy && await RefuseWindowCloseWhileBusyAsync(busy)) return true;
+        if (BusyHolder is { } busy && await RefuseWindowCloseWhileBusyAsync(busy)) return true;
         // The state can change while the question of the check above is open: the operation that it asked about
         // ended, and another one holds the busy state now. That one gets its first refusal, with no question.
-        if (_busy is { } busyNow)
+        if (BusyHolder is { } busyNow)
         {
             RefuseCloseFirstTime(busyNow);
             return true;

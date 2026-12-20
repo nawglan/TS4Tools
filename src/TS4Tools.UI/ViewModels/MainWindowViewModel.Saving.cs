@@ -1,4 +1,3 @@
-using CommunityToolkit.Mvvm.ComponentModel;
 using TS4Tools.Package;
 
 namespace TS4Tools.UI.ViewModels;
@@ -81,9 +80,6 @@ namespace TS4Tools.UI.ViewModels;
 /// </remarks>
 public partial class MainWindowViewModel
 {
-    /// <summary>The save that is running, or null. Its reports are the only ones shown.</summary>
-    private SaveSession? _activeSave;
-
     /// <summary>
     /// Counts the saves that started. A value that did not change across an await, with no save running, shows that
     /// the entries of the package are the same objects as before the await.
@@ -181,14 +177,6 @@ public partial class MainWindowViewModel
         SaveEnd.PackageGone => AwaitedStepResult.PackageGone,
         _ => throw new UnreachableException($"Unknown save end: {outcome.End}"),
     };
-
-    /// <summary>
-    /// Whether a save (Save, Save As, Save Copy As, or the save offered when closing or importing) is running, on its
-    /// own or as a phase of a batch that holds the busy state. While it is set, the whole window is disabled and the
-    /// package cannot be changed, closed, replaced or saved again.
-    /// </summary>
-    [ObservableProperty]
-    private bool _isSaving;
 
     /// <summary>
     /// The last number given to a package session (see <see cref="_packageSession"/>). Numbers are never reused.
@@ -329,8 +317,8 @@ public partial class MainWindowViewModel
     /// <returns>True if the caller must not continue.</returns>
     private bool RefuseWhileSaving()
     {
-        if (_activeSave == null) return false;
-        StatusMessage = $"Saving {_activeSave.FileName}... Wait for the save to finish.";
+        if (ActiveSave == null) return false;
+        StatusMessage = $"Saving {ActiveSave.FileName}... Wait for the save to finish.";
         return true;
     }
 
@@ -386,7 +374,7 @@ public partial class MainWindowViewModel
     /// </summary>
     private async Task WaitUntilIdleAsync()
     {
-        while (_busy is { } busy)
+        while (BusyHolder is { } busy)
         {
             WaitingForBusyForTesting?.Invoke();
             await busy.Finished;
@@ -626,7 +614,7 @@ public partial class MainWindowViewModel
             var saves = _savesStarted;
             var holders = _busyStarted;
             var data = await package.GetResourceDataAsync(entry);
-            if (_busy == null && saves == _savesStarted && holders == _busyStarted && packageSession == _packageSession)
+            if (BusyHolder == null && saves == _savesStarted && holders == _busyStarted && packageSession == _packageSession)
             {
                 return (entry, data);
             }
@@ -673,20 +661,20 @@ public partial class MainWindowViewModel
         var session = new SaveSession(this, fileName, busy, ownsBusy: owner == null);
         _savesStarted++;
         _packageChangesAtSaveStart = _packageChanges;
-        _activeSave = session;
         try
         {
             if (owner == null)
             {
-                BeginBusy(busy, $"Saving {fileName}...");
+                // Idle to saving, with the holder of the save.
+                BeginBusy(busy, $"Saving {fileName}...", session);
             }
             else
             {
+                // Running to saving, under the holder of the batch.
                 ResetProgress();
+                SetBusyState(BusyState.Saving(session));
                 StatusMessage = $"Saving {fileName}...";
             }
-            CanStopBusy = true;
-            IsSaving = true;
         }
         catch
         {
@@ -700,23 +688,20 @@ public partial class MainWindowViewModel
     /// <summary>
     /// Ends the save state. Reports of the session that arrive later (they are posted to the UI thread) are ignored,
     /// so they can neither show the progress bar again nor change the final status message. A save that took the
-    /// busy state releases it; a save that ran as a phase of a batch gives the progress bar back to the batch.
+    /// busy state releases it (saving to idle, in the Dispose of its holder); a save that ran as a phase of a batch
+    /// gives the state and the progress bar back to the batch (saving to running).
     /// </summary>
     private void EndSave(SaveSession session)
     {
         session.StopReporting();
         try
         {
-            if (!ReferenceEquals(_activeSave, session)) return;
+            if (!ReferenceEquals(ActiveSave, session) || session.OwnsBusy) return;
 
-            _activeSave = null;
-            IsSaving = false;
-            if (!session.OwnsBusy && ReferenceEquals(_busy, session.Busy))
-            {
-                ResetProgress();
-                ApplyBusyProgress(session.Busy);
-                CanStopBusy = session.Busy.CanStop;
-            }
+            // The state is saving with the holder of the session (BusyState.Saving), so the holder holds the state.
+            SetBusyState(BusyState.Running(session.Busy));
+            ResetProgress();
+            ApplyBusyProgress(session.Busy);
         }
         finally
         {
@@ -735,7 +720,7 @@ public partial class MainWindowViewModel
         session.StopReporting();
         IsProgressIndeterminate = true;
         ProgressText = string.Empty;
-        CanStopBusy = false;
+        session.CanStop = false;
     }
 
     /// <summary>
@@ -744,14 +729,14 @@ public partial class MainWindowViewModel
     /// </summary>
     private void ApplySaveProgress(SaveSession session, PackageSaveProgress progress)
     {
-        if (!session.IsReporting || !ReferenceEquals(_activeSave, session)) return;
+        if (!session.IsReporting || !ReferenceEquals(ActiveSave, session)) return;
 
         var total = Math.Max(progress.Total, 0);
         var completed = Math.Clamp(progress.Completed, 0, total);
         ProgressMaximum = Math.Max(total, 1);
         ProgressValue = completed;
         IsProgressIndeterminate = false;
-        CanStopBusy = progress.Phase == PackageSavePhase.WritingResources;
+        session.CanStop = progress.Phase == PackageSavePhase.WritingResources;
         ProgressText = progress.Phase switch
         {
             PackageSavePhase.WritingResources => $"{completed:N0} / {total:N0} resources",
@@ -771,11 +756,27 @@ public partial class MainWindowViewModel
     /// the progress the package reports to. Reports are posted to the synchronization context the session was
     /// created on (the UI thread); without one (tests) they are applied at once.
     /// </summary>
-    private sealed class SaveSession(MainWindowViewModel owner, string fileName, BusyOperation busy, bool ownsBusy)
+    internal sealed class SaveSession(MainWindowViewModel owner, string fileName, BusyOperation busy, bool ownsBusy)
         : IProgress<PackageSaveProgress>
     {
         private readonly SynchronizationContext? _context = SynchronizationContext.Current;
         private volatile bool _reporting = true;
+        private bool _canStop = true;
+
+        /// <summary>
+        /// Whether Stop can cancel the save now (<see cref="BusyState.CanStop"/> while it runs): true until it starts
+        /// to replace the file, and false after the write (Save As then opens the saved file, which must not be cut
+        /// off). Set on the UI thread.
+        /// </summary>
+        public bool CanStop
+        {
+            get => _canStop;
+            set
+            {
+                _canStop = value;
+                if (ReferenceEquals(owner.ActiveSave, this)) owner.NotifyBusyStateChanged();
+            }
+        }
 
         public string FileName { get; } = fileName;
 

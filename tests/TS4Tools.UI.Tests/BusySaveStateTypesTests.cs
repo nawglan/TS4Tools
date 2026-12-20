@@ -1,4 +1,6 @@
 using AwesomeAssertions;
+using TS4Tools.Package;
+using TS4Tools.UI.Tests.Mocks;
 using TS4Tools.UI.ViewModels;
 using Xunit;
 
@@ -8,8 +10,157 @@ namespace TS4Tools.UI.Tests;
 /// The rules that the types of the busy and save state enforce (issues #161, #172, #248 and #249). The tests of the
 /// commands that use these types are in SaveProgressTests, BusyStateTests, BusyImportTests and SaveAsPickerEditsTests.
 /// </summary>
-public sealed class BusySaveStateTypesTests
+public sealed class BusySaveStateTypesTests : IDisposable
 {
+    private readonly string _tempDir = Path.Combine(Path.GetTempPath(), "ts4tools-ui-state-" + Guid.NewGuid().ToString("N"));
+    private readonly FakeDialogService _dialogs = new();
+    private readonly MockFileSystemService _fileSystem = new();
+
+    public BusySaveStateTypesTests() => Directory.CreateDirectory(_tempDir);
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_tempDir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+    }
+
+    private async Task<MainWindowViewModel> OpenAsync()
+    {
+        var path = Path.Combine(_tempDir, "test.package");
+        await using (var package = DbpfPackage.CreateNew())
+        {
+            package.AddResource(new ResourceKey(0x00B2D882, 0, 0x1000), new byte[] { 1, 2 });
+            await package.SaveAsAsync(path);
+        }
+        _fileSystem.SetupFile(path, []); // the recent-file existence check
+        var vm = new MainWindowViewModel(_fileSystem, _dialogs, _ => null)
+        {
+            SaveSettingsAsync = MainWindowViewModel.NoSettingsSave
+        };
+        await vm.OpenRecentFileCommand.ExecuteAsync(path);
+        vm.HasOpenPackage.Should().BeTrue();
+        return vm;
+    }
+
+    [Fact]
+    public void BusyState_Idle_IsTheDefault_AndHasNoHolderNoSaveAndNoStop()
+    {
+        var idle = MainWindowViewModel.BusyState.Idle;
+
+        idle.Should().Be(default(MainWindowViewModel.BusyState));
+        idle.Phase.Should().Be(MainWindowViewModel.BusyPhase.Idle);
+        idle.Holder.Should().BeNull();
+        idle.Save.Should().BeNull("an idle state cannot say that a save runs");
+        idle.CanStop.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task BusyState_RunningNeedsAHolder_AndASavingStateTakesTheHolderOfItsSave()
+    {
+        FluentActions.Invoking(() => MainWindowViewModel.BusyState.Running(null!))
+            .Should().Throw<ArgumentNullException>();
+        FluentActions.Invoking(() => MainWindowViewModel.BusyState.Saving(null!))
+            .Should().Throw<ArgumentNullException>();
+
+        var vm = await OpenAsync();
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        vm.SaveStartingForTesting = _ =>
+        {
+            started.TrySetResult();
+            return gate.Task;
+        };
+        var save = vm.SaveCommand.ExecuteAsync(null);
+        await started.Task;
+
+        var state = vm.BusyStateForTesting;
+        state.Phase.Should().Be(MainWindowViewModel.BusyPhase.Saving);
+        state.Save.Should().NotBeNull();
+        state.Holder.Should().BeSameAs(state.Save!.Busy, "a saving state has the holder of its save");
+        MainWindowViewModel.BusyState.Saving(state.Save).Should().Be(state);
+        (vm.IsBusy, vm.IsSaving, vm.CanStopBusy).Should().Be((true, true, true));
+
+        gate.SetResult();
+        await save;
+        vm.BusyStateForTesting.Should().Be(MainWindowViewModel.BusyState.Idle);
+        (vm.IsBusy, vm.IsSaving, vm.CanStopBusy).Should().Be((false, false, false));
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task BusyState_ASaveOfAHolder_GoesFromRunningToSavingAndBack_AndStopFollowsThePhase()
+    {
+        var vm = await OpenAsync();
+        using var busy = vm.TryBeginBusy("Importing", "packages")!;
+        busy.CanStop = false;
+        vm.BusyStateForTesting.Should().Be(MainWindowViewModel.BusyState.Running(busy));
+        vm.CanStopBusy.Should().BeFalse("the holder cannot be stopped now");
+
+        IProgress<PackageSaveProgress>? progress = null;
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        vm.SaveStartingForTesting = p =>
+        {
+            progress = p;
+            started.TrySetResult();
+            return gate.Task;
+        };
+        var save = vm.SaveCurrentPackageAsync(busy);
+        await started.Task;
+
+        vm.BusyStateForTesting.Phase.Should().Be(MainWindowViewModel.BusyPhase.Saving);
+        vm.BusyStateForTesting.Holder.Should().BeSameAs(busy);
+        vm.CanStopBusy.Should().BeTrue("Stop cancels the save while it writes the resources");
+        progress!.Report(new PackageSaveProgress(PackageSavePhase.ReplacingFile, 1, 2));
+        vm.CanStopBusy.Should().BeFalse("the save replaces the file");
+
+        gate.SetResult();
+        (await save).Should().BeTrue();
+        vm.BusyStateForTesting.Should().Be(MainWindowViewModel.BusyState.Running(busy), "the batch keeps the state");
+        (vm.IsBusy, vm.IsSaving, vm.CanStopBusy).Should().Be((true, false, false));
+        busy.CanStop = true;
+        vm.CanStopBusy.Should().BeTrue("Stop follows the holder again");
+        await vm.DisposeAsync();
+    }
+
+    /// <summary>
+    /// Issue #161 point 2: before, the end of the busy state and of a save made several writes (the holder or the
+    /// save, the progress, IsSaving, IsBusy), and a subscriber that threw between two of them left IsBusy or IsSaving
+    /// set, and the window disabled for good. The properties are now computed from one state value, which is set
+    /// before any announcement. Here the subscriber throws at the reset of the progress bar, which came before IsBusy
+    /// was cleared.
+    /// </summary>
+    [Fact]
+    public async Task BusyState_ASubscriberThatThrowsWhenTheStateIsReleased_LeavesTheStateIdle()
+    {
+        var vm = await OpenAsync();
+        var busy = vm.TryBeginBusy("Duplicating", "resources")!;
+        busy.Report(1, 3);
+        vm.ProgressValue.Should().Be(1);
+        PropertyChangedEventHandler handler = (_, e) =>
+        {
+            // Only the reset at the release sets the value back to 0.
+            if (e.PropertyName == nameof(MainWindowViewModel.ProgressValue) && vm.ProgressValue == 0)
+            {
+                throw new InvalidOperationException("subscriber failed");
+            }
+        };
+        vm.PropertyChanged += handler;
+        try
+        {
+            busy.Invoking(b => b.Dispose()).Should().Throw<InvalidOperationException>().WithMessage("subscriber failed");
+        }
+        finally
+        {
+            vm.PropertyChanged -= handler;
+        }
+
+        vm.BusyStateForTesting.Should().Be(MainWindowViewModel.BusyState.Idle);
+        (vm.IsBusy, vm.IsSaving, vm.CanStopBusy).Should().Be((false, false, false));
+        vm.SaveCommand.CanExecute(null).Should().BeTrue("the window is not left disabled");
+        busy.Finished.IsCompleted.Should().BeTrue("the work that waits for the state is released");
+        await vm.DisposeAsync();
+    }
+
     [Fact]
     public void SaveOutcome_Saved_HasNoReason()
     {

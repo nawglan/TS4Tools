@@ -699,7 +699,7 @@ public partial class MainWindowViewModel
             // package or a package that is open read-only (issue #249).
             ThrowIfNotHolder(owner);
             if (_package == null || _package.IsReadOnly) return false;
-            Debug.Assert(_activeSave == null, "an import does not merge names while its own save runs");
+            Debug.Assert(ActiveSave == null, "an import does not merge names while its own save runs");
         }
         else
         {
@@ -1880,7 +1880,7 @@ public partial class MainWindowViewModel
     private async Task<ImportAutoSave?> AskBeforeAutoSaveAsNeededAsync(BusyOperation busy, string title,
         AutoSaveState autoSaveState)
     {
-        Debug.Assert(ReferenceEquals(_busy, busy) && !busy.IsStopRequested,
+        Debug.Assert(ReferenceEquals(BusyHolder, busy) && !busy.IsStopRequested,
             "the import holds the busy state, and it was not stopped");
         if (!MustAskBeforeAutoSave(autoSaveState, editsAsked: null))
         {
@@ -3134,7 +3134,7 @@ public partial class MainWindowViewModel
         bool useNames = false, bool rename = false, IReadOnlyCollection<ResourceKey>? selection = null,
         HashSet<uint>? dupsList = null)
     {
-        Debug.Assert(ReferenceEquals(_busy, busy), "the import runs inside the busy state of its caller");
+        Debug.Assert(ReferenceEquals(BusyHolder, busy), "the import runs inside the busy state of its caller");
         var result = new PackageImportResult(packageList.Count);
         if (_package == null) return result;
 
