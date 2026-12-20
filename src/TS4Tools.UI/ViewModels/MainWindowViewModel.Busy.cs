@@ -1,3 +1,4 @@
+using TS4Tools.Package;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
@@ -1224,6 +1225,100 @@ public partial class MainWindowViewModel
         }
 
         /// <summary>
+        /// The entries whose rows a batch of <see cref="RunLoopAsync"/> changed and did not refresh yet; null outside
+        /// such a batch. <see cref="SupersedeEntry"/> adds to it when an add of the batch replaces a resource
+        /// (<see cref="NewResourceResult.TryAdd"/>), and the rows are refreshed at each point where the window can
+        /// show them (<see cref="ApplyPendingRows"/>) and at the end of the batch.
+        /// </summary>
+        /// <remarks>
+        /// Issue #173: before, each replaced resource of a paste or an import refreshed its rows at once, with a pass
+        /// over all rows and an announcement of the selection state (five properties, each a pass over the selection
+        /// when it is read). A Replace paste of 20,000 resources took 10 seconds of that. The rows and the selection
+        /// state hold the same values as before at every point where the window can paint or a dialog can open.
+        /// </remarks>
+        internal HashSet<IResourceIndexEntry>? RowsToRefresh { get; private set; }
+
+        /// <summary>The live entries by key for the adds of this operation (<see cref="LiveEntries"/>).</summary>
+        private LiveEntryIndex? _liveEntries;
+
+        /// <summary>
+        /// The first live entry of a key in the open package, as <see cref="DbpfPackage.Find(ResourceKey)"/> gives it,
+        /// with no pass over the index for each add of a batch (issue #173). Built at the first use, and it follows
+        /// the changes of the package (<see cref="LiveEntryIndex"/>).
+        /// </summary>
+        internal LiveEntryIndex LiveEntries(DbpfPackage package)
+        {
+            if (_liveEntries == null || !_liveEntries.IsFor(package)) _liveEntries = new LiveEntryIndex(package);
+            return _liveEntries;
+        }
+
+        /// <summary>The index of <see cref="LiveEntries"/> if it was built, else null (for tests).</summary>
+        internal LiveEntryIndex? LiveEntriesIfBuilt => _liveEntries;
+
+        /// <summary>Keeps <see cref="LiveEntries"/>, if it was built, in step with an add of this operation.</summary>
+        internal void EntryAdded(DbpfPackage package, IResourceIndexEntry entry)
+        {
+            if (_liveEntries != null && _liveEntries.IsFor(package)) _liveEntries.Added(entry);
+        }
+
+        private IDisposable? _selectionStateDeferral;
+        private int _batchDepth;
+
+        /// <summary>Starts the deferred refresh of rows of a batch (<see cref="RowsToRefresh"/>); batches can nest.</summary>
+        private void BeginBatchRows()
+        {
+            if (_batchDepth++ > 0) return;
+            RowsToRefresh = new HashSet<IResourceIndexEntry>(ReferenceEqualityComparer.Instance);
+            _selectionStateDeferral = _owner.DeferSelectionState();
+        }
+
+        /// <summary>
+        /// Refreshes the rows of <see cref="RowsToRefresh"/> and announces a pending selection state: at a point where
+        /// the window can show them.
+        /// </summary>
+        private void ApplyPendingRows()
+        {
+            if (RowsToRefresh is { Count: > 0 } rows)
+            {
+                try
+                {
+                    _owner.RefreshItemsFor(rows);
+                }
+                finally
+                {
+                    rows.Clear();
+                }
+            }
+
+            if (_selectionStateDeferral != null) _owner.ApplyPendingSelectionState();
+        }
+
+        /// <summary>Ends the deferred refresh of <see cref="BeginBatchRows"/>, and applies what is pending.</summary>
+        private void EndBatchRows()
+        {
+            if (--_batchDepth > 0) return;
+            try
+            {
+                ApplyPendingRows();
+            }
+            finally
+            {
+                RowsToRefresh = null;
+                var deferral = _selectionStateDeferral;
+                _selectionStateDeferral = null;
+                deferral?.Dispose();
+            }
+        }
+
+        /// <summary>Shows the pending count and rows (<see cref="ApplyPendingProgress"/>, <see cref="ApplyPendingRows"/>).</summary>
+        private void ApplyPending()
+        {
+            ApplyPendingProgress();
+            ApplyPendingRows();
+        }
+
+
+        /// <summary>
         /// Call before each item of a batch (never inside one), with the index of the item in the batch.
         /// </summary>
         /// <remarks>
@@ -1242,8 +1337,8 @@ public partial class MainWindowViewModel
             {
                 if (_owner.BetweenItemsForTesting is { } hook)
                 {
-                    // The seam stands for a turn of the window: the count is shown there, as at a yield.
-                    ApplyPendingProgress();
+                    // The seam stands for a turn of the window: the count and the rows are shown there, as at a yield.
+                    ApplyPending();
                     await hook(this);
                 }
                 await YieldIfDueAsync();
@@ -1282,6 +1377,8 @@ public partial class MainWindowViewModel
 
         private async ValueTask<BatchEnd> RunLoopAsync(int count, Func<int, ValueTask<bool>> runItem)
         {
+            BeginBatchRows();
+            var failed = false;
             try
             {
                 for (var i = 0; i < count; i++)
@@ -1290,31 +1387,58 @@ public partial class MainWindowViewModel
                     var item = runItem(i);
 
                     // An item that awaits gives the window a turn, and it can show a dialog: the window shows the
-                    // count before the item, as it did when each item applied its report.
-                    if (!item.IsCompleted) ApplyPendingProgress();
+                    // count and the rows before the item, as it did when each item applied its report.
+                    if (!item.IsCompleted) ApplyPending();
                     if (!await item) return new(Stopped: false, Index: i);
                     ReportDeferred(i + 1, count);
                 }
                 return new(Stopped: false, Index: count);
             }
+            catch
+            {
+                failed = true;
+                throw;
+            }
             finally
             {
-                // The last count of the batch is always shown, also after a stop or an exception.
-                ApplyPendingProgress();
+                // The last count and the rows of the batch are always shown, also after a stop or an exception. After
+                // an exception, an exception of these steps does not replace it.
+                if (failed)
+                {
+                    KeepFirstException(ApplyPendingProgress);
+                    KeepFirstException(EndBatchRows);
+                }
+                else
+                {
+                    try
+                    {
+                        ApplyPendingProgress();
+                    }
+                    finally
+                    {
+                        EndBatchRows();
+                    }
+                }
             }
         }
 
         /// <summary>
         /// Lets the window handle input and repaint when <see cref="BusyYieldInterval"/> passed since the last yield,
-        /// and shows the count of the batch first. It does not check Stop: a caller that may stop calls
-        /// <see cref="ContinueAsync"/>. The import of packages calls it while it adds the resources of one source
+        /// and shows the count and the pending rows of the batch first. It does not check Stop: a caller that may stop
+        /// calls <see cref="ContinueAsync"/>. The import of packages calls it while it adds the resources of one source
         /// package, where a stop is not wanted (issue #173 point 2).
         /// </summary>
+        /// <remarks>
+        /// Call it only while this object holds the busy state, and only at a point where the package and the rows may
+        /// be shown as they are: the user gets a turn there (paint, and input that the busy state does not refuse,
+        /// such as Stop), so no change of the package may be half done.
+        /// </remarks>
         internal async ValueTask YieldIfDueAsync()
         {
+            Debug.Assert(HoldsBusyState, "only the holder of the busy state yields from its batch");
             if (Stopwatch.GetElapsedTime(_lastYield) < _owner.BusyYieldInterval) return;
 
-            ApplyPendingProgress();
+            ApplyPending();
 
             if (_owner.YieldForTesting is { } yield)
             {

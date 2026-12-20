@@ -453,6 +453,22 @@ public partial class MainWindowViewModel
     /// </summary>
     internal Task ReplacedEditsNoticeTask => _replacedEditsNoticeTask;
 
+    /// <summary>
+    /// Runs <paramref name="step"/> at the end of a batch that failed: an exception of the step is written to the debug
+    /// output and does not replace the exception of the batch, which is the one to report.
+    /// </summary>
+    private static void KeepFirstException(Action step)
+    {
+        try
+        {
+            step();
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[TS4Tools] A step at the end of a failed batch failed too: {ErrorText.Full(ex)}");
+        }
+    }
+
     private void RefreshItemsFor(IResourceIndexEntry entry)
     {
         var refreshed = new List<ResourceItemViewModel>();
@@ -713,12 +729,19 @@ public partial class MainWindowViewModel
             // With Allow the existing resource is neither rejected nor replaced, so it is not looked up: a scan of the
             // index for each resource of a batch with Allow (an Import DBC, its clean up) costs time for nothing
             // (issue #173 point 3).
-            var existing = dups == ImportDuplicateHandling.Allow ? null : replacing ?? package.Find(key);
+            // With Allow, replacing is not read either: Allow neither rejects nor replaces an existing resource.
+            // A holder finds the existing resource in the live entries of its operation, built once for its batch,
+            // not with a pass over the index for each add (issue #173).
+            var existing = dups == ImportDuplicateHandling.Allow
+                ? null
+                : replacing ?? (owner != null ? owner.LiveEntries(package).Find(key) : package.Find(key));
             if (existing != null && dups == ImportDuplicateHandling.Reject) return null;
 
-            // Source: MainForm.cs lines 1725-1728 (the replaced entry is marked deleted before the add).
+            // Source: MainForm.cs lines 1725-1728 (the replaced entry is marked deleted before the add). In a batch
+            // the rows of the replaced entry are refreshed at the next point where the window can show them
+            // (BusyOperation.RowsToRefresh), not with a pass over all rows for each add (issue #173).
             var editsDroppedOf = existing != null && dups == ImportDuplicateHandling.Replace
-                ? vm.SupersedeEntry(package, existing, owner)
+                ? vm.SupersedeEntry(package, existing, owner, refreshLater: owner?.RowsToRefresh)
                 : null;
 
             // DbpfPackage.AddResource returns null only for a rejected duplicate, and rejectDuplicates is false here.
@@ -726,6 +749,7 @@ public partial class MainWindowViewModel
             // reported as an add.
             var entry = package.AddResource(key, data, rejectDuplicates: false)
                 ?? throw new UnreachableException("AddResource returned no entry with rejectDuplicates: false");
+            owner?.EntryAdded(package, entry);
 
             // Source: MainForm.cs line 1737 (rie.Compressed = compress ? 0x5A42 : 0)
             package.SetCompression(entry, compress ? ZlibCompression : (ushort)0);

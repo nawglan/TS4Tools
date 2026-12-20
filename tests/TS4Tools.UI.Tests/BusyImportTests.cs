@@ -1255,6 +1255,84 @@ public sealed class BusyImportTests : IDisposable
         await vm.DisposeAsync();
     }
 
+    /// <summary>Opens a package of <paramref name="resources"/> resources, selects and copies them all.</summary>
+    private async Task<MainWindowViewModel> OpenAndCopyAllAsync(int resources)
+    {
+        var vm = await OpenAsync(await CreateTargetAsync(resources));
+        foreach (var row in vm.Resources.ToList()) vm.SelectedResources.Add(row);
+        await vm.CopyResourceCommand.ExecuteAsync(null);
+        _ops.OnImportBatch = b => { b.Settings.Replace = true; return true; };
+        return vm;
+    }
+
+    [Fact]
+    public async Task PasteReplace_TenThousandResources_RefreshesEachReplacedRowOnce_AndAnnouncesTheSelectionStateOnce()
+    {
+        // Issue #173: each replaced resource refreshed its rows with a pass over all rows and announced the selection
+        // state (a pass over the selection for each bound property). The rows are refreshed at the yields and at the
+        // end of the batch now; no yield is due in this test.
+        var vm = await OpenAndCopyAllAsync(10_000);
+        vm.BusyYieldInterval = TimeSpan.FromHours(1);
+        var oldRows = vm.Resources.ToList();
+        var refreshes = 0;
+        var refreshedBeforeTheLastAdd = 0;
+        PropertyChangedEventHandler onRow = (_, e) =>
+        {
+            if (e.PropertyName != nameof(ResourceItemViewModel.IsDeleted)) return;
+            refreshes++;
+            if (vm.Resources.Count < 20_000) refreshedBeforeTheLastAdd++;
+        };
+        var announcements = 0;
+        PropertyChangedEventHandler onState = (_, e) =>
+        {
+            if (e.PropertyName == nameof(MainWindowViewModel.SelectionDeletedState)) announcements++;
+        };
+        foreach (var row in oldRows) row.PropertyChanged += onRow;
+        vm.PropertyChanged += onState;
+        try
+        {
+            await vm.PasteResourceCommand.ExecuteAsync(null);
+        }
+        finally
+        {
+            foreach (var row in oldRows) row.PropertyChanged -= onRow;
+            vm.PropertyChanged -= onState;
+        }
+
+        vm.StatusMessage.Should().Be("Pasted 10000 resource(s)");
+        vm.Resources.Should().HaveCount(20_000);
+        oldRows.Should().OnlyContain(r => r.IsDeleted, "each pasted resource replaced its old one");
+        refreshes.Should().Be(10_000, "each replaced row is refreshed once");
+        refreshedBeforeTheLastAdd.Should().Be(0,
+            "the replaced rows are refreshed in one pass over the rows at the end, not with a pass for each add");
+        announcements.Should().BeLessThanOrEqualTo(3, "before, each of the 10,000 replaced rows announced it");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task PasteReplace_FindsTheExistingResourcesInAnIndexBuiltOnce()
+    {
+        // Issue #173: each resource of a Replace paste searched the whole index for the resource that it replaces.
+        var vm = await OpenAndCopyAllAsync(1_000);
+        MainWindowViewModel.BusyOperation? holder = null;
+        vm.BetweenItemsForTesting = busy =>
+        {
+            holder ??= busy;
+            return Task.CompletedTask;
+        };
+
+        await vm.PasteResourceCommand.ExecuteAsync(null);
+
+        vm.StatusMessage.Should().Be("Pasted 1000 resource(s)");
+        vm.Resources.Count(r => r.IsDeleted).Should().Be(1_000);
+        holder.Should().NotBeNull();
+        var index = holder!.LiveEntriesIfBuilt;
+        index.Should().NotBeNull("the paste finds the existing resources in the index of its operation");
+        index!.Builds.Should().Be(1, "one pass over the index for the batch");
+        index.Finds.Should().Be(1_000);
+        await vm.DisposeAsync();
+    }
+
     [Fact]
     public void MatchByName_GivesTheFirstItemOfEachName_InTheOrderOfTheNames_AndBuildsEachNameOnce()
     {
