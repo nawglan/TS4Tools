@@ -682,6 +682,12 @@ public sealed class HelperInstance
     /// helper is read, else the edit is not counted as pending during that read. The UI thread does not wait for
     /// this method synchronously, so the send cannot block it. With no context (a test, a console) the callback
     /// runs where it is called. No legacy counterpart: legacy blocks its window while the helper runs.
+    /// <para>
+    /// The test with <see cref="object.ReferenceEquals"/> is only a shortcut. Avalonia gives a different context
+    /// object for each dispatcher priority, so code on the UI thread can find another context object than the one
+    /// captured here. The code then relies on the <c>Send</c> of the context: called on the thread of the context
+    /// (the Avalonia dispatcher checks the thread), it runs the callback in place and does not wait for itself.
+    /// </para>
     /// </remarks>
     internal static Action? OnCallerContext(Action? callback)
     {
@@ -712,18 +718,26 @@ public sealed class HelperInstance
         var changed = false;
         HelperUnreadFile? keptFile = null;
 
+        // True while the processExited callback runs. The program has ended, so its file can hold its changes, and
+        // nothing has read them: a callback that throws (a Send of OnCallerContext at shutdown, for example) must not
+        // make the finally block delete the file (issue #179).
+        var inExitCallback = false;
+        var lastWriteTime = DateTime.MinValue;
+
         try
         {
             // Write resource data to temp file
             await File.WriteAllBytesAsync(tempFile, resourceData.ToArray());
-            var lastWriteTime = File.GetLastWriteTimeUtc(tempFile);
+            lastWriteTime = File.GetLastWriteTimeUtc(tempFile);
 
             // Expand command line
             var (cmd, args) = ExpandArgumentList(tempFile, properties);
 
             // Execute the helper
             var success = await ExecuteProcessAsync(cmd, args);
+            inExitCallback = true;
             processExited?.Invoke();
+            inExitCallback = false;
 
             if (!success)
             {
@@ -759,6 +773,7 @@ public sealed class HelperInstance
         {
             // The file was the only copy of the changes of the helper: it is kept, not deleted (as the file of the
             // text and the hex editor, issue #160).
+            if (inExitCallback) unread = CanHoldUnreadChanges(tempFile, lastWriteTime, out changed);
             if (unread && File.Exists(tempFile)) keptFile = new HelperUnreadFile(tempFile, changed);
             return new HelperExecutionResult
             {
@@ -782,6 +797,30 @@ public sealed class HelperInstance
                 // Ignore cleanup errors
             }
         }
+    }
+
+    /// <summary>
+    /// Whether the file of a helper that ended can hold changes that were not read, when the step that reads it did
+    /// not run (the processExited callback threw): the same test as the read, the write time changed or the helper
+    /// ignores it. A file whose write time cannot be read counts as one that can hold changes.
+    /// </summary>
+    /// <param name="file">The file of the helper.</param>
+    /// <param name="writtenTime">The write time of the file when it was written for the helper.</param>
+    /// <param name="changed">Set to whether the write time changed.</param>
+    private bool CanHoldUnreadChanges(string file, DateTime writtenTime, out bool changed)
+    {
+        changed = false;
+        if (IsReadOnly) return false;
+        try
+        {
+            changed = File.GetLastWriteTimeUtc(file) != writtenTime;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return true;
+        }
+
+        return changed || IgnoreWriteTimestamp;
     }
 
     private async Task<HelperExecutionResult> ExecuteWithClipboardAsync(

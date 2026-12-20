@@ -621,9 +621,12 @@ public sealed class ShellHelperTests : IDisposable
         // Issue #179: the view model counts a pending edit in this callback with a field that only the UI thread
         // may change. This context posts its continuations to the thread pool, so the code after the exit of the
         // helper runs on a thread that is not the context: the call must go through Send, before the result is read.
+        // The fake clipboard yields when it gets the data, so that the code after it always continues through the
+        // posting context, also when the program has already ended when its exit is awaited.
         Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
         var context = new PoolPostingContext();
         var clipboard = HelperClipboard([9]);
+        clipboard.OnSetHelperData = async _ => await Task.Yield();
         var calls = 0;
         var sent = false;
         var readBeforeTheCall = true;
@@ -671,7 +674,9 @@ public sealed class ShellHelperTests : IDisposable
             SynchronizationContext.SetSynchronizationContext(previous);
         }
 
-        // On the context itself the callback runs at once, with no Send; from another thread it is sent.
+        // When the current context is the captured object, the callback runs at once, with no Send (a shortcut: in
+        // the application the context object can differ on the UI thread, and the Send of Avalonia then runs the
+        // callback in place). From another thread it is sent.
         var context = new PoolPostingContext();
         var sentFlags = new List<bool>();
         Action? wrapped;
@@ -689,6 +694,33 @@ public sealed class ShellHelperTests : IDisposable
         await Task.Run(() => wrapped());
 
         sentFlags.Should().Equal(false, true);
+    }
+
+    [Fact]
+    public async Task ProcessExited_Throws_TheFileWithTheChangesOfTheHelperIsKept_AndTheResultNamesIt()
+    {
+        // Issue #179: the callback ran inside the try block before the file was marked as unread, so a throw made
+        // the finally block delete the file, which held the changes of the helper.
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var helper = Instance("sh", "-c \"echo y >> \\\"$0\\\"\" \"{}\"");
+        var name = UniqueResourceName("exit-throws");
+        try
+        {
+            var result = await helper.ExecuteAsync(new byte[] { (byte)'x', (byte)'\n' }, name,
+                processExited: () => throw new InvalidOperationException("the window is gone"));
+
+            result.Success.Should().BeFalse();
+            result.ErrorMessage.Should().Contain("the window is gone");
+            result.UnreadFile.Should().NotBeNull();
+            var kept = result.UnreadFile!;
+            kept.Changed.Should().BeTrue("the helper changed its file");
+            HelperFiles(name).Should().ContainSingle().Which.Should().Be(kept.Path);
+            File.ReadAllText(kept.Path).Should().Be("x\ny\n");
+        }
+        finally
+        {
+            DeleteHelperFiles(name);
+        }
     }
 
     /// <summary>

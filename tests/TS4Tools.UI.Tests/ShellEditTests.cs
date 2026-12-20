@@ -1081,4 +1081,112 @@ public sealed class ShellEditTests
         hex.LoadData(new byte[] { 0xAB });
         MainWindowViewModel.GetPreviewTextFor(hex).Should().Contain("AB");
     }
+
+    // Issue #179, review of the edit runner: the setting to ignore the timestamp is read after the editor ended, from
+    // the live settings, as before the runner. The Settings window can change it while the editor runs.
+
+    [Fact]
+    public async Task EditInTextEditor_IgnoreTimestampTurnedOnWhileTheEditorRuns_TheEditIsCommitted()
+    {
+        var edited = "<I n=\"edited\"/>"u8.ToArray();
+        var settings = new AppSettings { TextEditorCommand = "ed" };
+        MockFileSystemService? fs = null;
+        var launcher = new FakeLauncher(async (_, args) =>
+        {
+            var written = fs!.GetLastWriteTimeUtc(args);
+            await fs.WriteAllBytesAsync(args, edited);
+            fs.SetupLastWriteTime(args, written);
+            settings.TextEditorIgnoreTimestamp = true;
+        });
+        var dialogs = new FakeDialogService();
+        dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        var (vm, mockFs, _) = await CreateAsync(settings, launcher, dialogs);
+        fs = mockFs;
+        await SelectAsync(vm, TextKey);
+
+        await vm.EditInTextEditorCommand.ExecuteAsync(null);
+
+        dialogs.CommitPrompts.Should().ContainSingle();
+        vm.StatusMessage.Should().Be("Resource updated from text editor");
+        (await LiveDataAsync(vm, TextKey)).Should().Equal(edited);
+    }
+
+    [Fact]
+    public async Task HexEditor_IgnoreTimestampTurnedOnWhileTheEditorRuns_TheEditIsApplied()
+    {
+        byte[] edited = [7, 7, 7];
+        var settings = new AppSettings { HexEditorCommand = "hexed" };
+        MockFileSystemService? fs = null;
+        var launcher = new FakeLauncher(async (_, args) =>
+        {
+            var written = fs!.GetLastWriteTimeUtc(args);
+            await fs.WriteAllBytesAsync(args, edited);
+            fs.SetupLastWriteTime(args, written);
+            settings.HexEditorIgnoreTimestamp = true;
+        });
+        var (vm, mockFs, _) = await CreateAsync(settings, launcher);
+        fs = mockFs;
+        await SelectAsync(vm, TextKey);
+
+        await vm.ExecuteHexEditorAsync();
+
+        vm.StatusMessage.Should().Be("Resource updated from hex editor");
+        (await LiveDataAsync(vm, TextKey)).Should().Equal(edited);
+    }
+
+    // Issue #179: the "not applied" state of an edit is cleared in the write. Code after the commit that throws then
+    // does not make the edit count as kept: the data is in the package.
+
+    [Fact]
+    public async Task EditInTextEditor_CodeAfterTheCommitThrows_TheEditIsInThePackage_AndNoCopyIsKept()
+    {
+        var edited = "<I n=\"edited\"/>"u8.ToArray();
+        MockFileSystemService? fs = null;
+        var launcher = new FakeLauncher(async (_, args) =>
+        {
+            await Task.Delay(5);
+            await fs!.WriteAllBytesAsync(args, edited);
+        });
+        var dialogs = new FakeDialogService();
+        dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        var (vm, mockFs, _) = await CreateAsync(new AppSettings { TextEditorCommand = "ed" }, launcher, dialogs);
+        fs = mockFs;
+        await SelectAsync(vm, TextKey);
+        vm.OutsideChangeWrittenForTesting = () => throw new InvalidOperationException("after the commit");
+
+        await vm.EditInTextEditorCommand.ExecuteAsync(null);
+
+        vm.StatusMessage.Should().Be("Text editor error: after the commit");
+        (await LiveDataAsync(vm, TextKey)).Should().Equal(edited);
+        mockFs.WrittenFiles.Should().BeEmpty("the edit is in the package, so its file is deleted and no copy is kept");
+    }
+
+    [Fact]
+    public async Task Helper_CodeAfterTheCommitThrows_TheEditIsInThePackage_AndNoCopyIsKept()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        byte[] edited = [7, 7, 7];
+        var dialogs = new FakeDialogService();
+        dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        var (vm, mockFs, clipboard) = await CreateAsync(dialogs: dialogs);
+        clipboard.HelperResult = edited;
+        await SelectAsync(vm, TextKey);
+        vm.OutsideChangeWrittenForTesting = () => throw new InvalidOperationException("after the commit");
+
+        await vm.ExecuteHelperAsync(new HelperInstance(
+            new HelperDefinition { Id = "test", Label = "Test helper", Command = "sh", Arguments = "-c \"exit 0\"" },
+            TextKey.ResourceType, TextKey.ResourceGroup, TextKey.Instance));
+
+        vm.StatusMessage.Should().Be("Helper error: after the commit");
+        (await LiveDataAsync(vm, TextKey)).Should().Equal(edited);
+        mockFs.WrittenFiles.Should().BeEmpty("the edit is in the package, so no copy is kept");
+    }
+
+    /// <summary>The data of the live entry of <paramref name="key"/> in the open package.</summary>
+    private static async Task<byte[]> LiveDataAsync(MainWindowViewModel vm, ResourceKey key)
+    {
+        var package = vm.CurrentPackageForTesting!;
+        var entry = package.FindAll(e => e.Key == key && !e.IsDeleted).Should().ContainSingle().Subject;
+        return (await package.GetResourceDataAsync(entry)).ToArray();
+    }
 }

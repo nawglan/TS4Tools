@@ -282,8 +282,10 @@ public partial class MainWindowViewModel
             return;
         }
 
-        var editor = new ExternalEditor("Text editor", settings.TextEditorCommand!, settings.TextEditorWantsQuotes,
-            settings.TextEditorIgnoreTimestamp, ".txt");
+        // The settings are read where the steps need them, from the live object: the Settings window can change them
+        // while the editor runs (it runs outside the busy state).
+        var editor = new ExternalEditor("Text editor", () => settings.TextEditorCommand!,
+            () => settings.TextEditorWantsQuotes, () => settings.TextEditorIgnoreTimestamp, ".txt");
 
         // AfterEditAsync sets the status. The edit ends (the data is applied or declined) before the details are
         // loaded again, so a load that fails does not make the edit count as not applied (as in the hex editor).
@@ -294,16 +296,18 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>
-    /// An external editor program that works on a file: the text editor or the hex editor, with its settings as
-    /// they were when the edit started.
+    /// An external editor program that works on a file: the text editor or the hex editor. Its settings are read
+    /// through functions, at the step that needs each one, because the editor runs outside the busy state and the
+    /// Settings window can change them meanwhile. The command and the quotes are read when the editor starts, and
+    /// the setting to ignore the timestamp after it ended, as before the runner (issue #179).
     /// </summary>
     /// <param name="Name">The name in the status texts, with a capital letter: "Text editor" or "Hex editor".</param>
-    /// <param name="Command">The command that starts the program.</param>
-    /// <param name="WantsQuotes">Whether the path of the file is put in quotes on the command line.</param>
-    /// <param name="IgnoreTimestamp">Whether the file is read also when its write time did not change.</param>
+    /// <param name="Command">Reads the command that starts the program.</param>
+    /// <param name="WantsQuotes">Reads whether the path of the file is put in quotes on the command line.</param>
+    /// <param name="IgnoreTimestamp">Reads whether the file is read also when its write time did not change.</param>
     /// <param name="Extension">The extension of the file, with its dot.</param>
     private readonly record struct ExternalEditor(
-        string Name, string Command, bool WantsQuotes, bool IgnoreTimestamp, string Extension);
+        string Name, Func<string> Command, Func<bool> WantsQuotes, Func<bool> IgnoreTimestamp, string Extension);
 
     /// <summary>
     /// The state of one external edit (the text editor, the hex editor or a helper) from the start of its program to
@@ -414,9 +418,9 @@ public partial class MainWindowViewModel
         await _fileSystem.WriteAllBytesAsync(file, data.ToArray());
         var writtenTime = _fileSystem.GetLastWriteTimeUtc(file);
 
-        var quote = editor.WantsQuotes ? "\"" : "";
+        var quote = editor.WantsQuotes() ? "\"" : "";
         StatusMessage = $"Opening {editor.Name.ToLowerInvariant()}...";
-        await ProcessLauncher.RunAsync(editor.Command, quote + file + quote);
+        await ProcessLauncher.RunAsync(editor.Command(), quote + file + quote);
 
         // From the exit of the editor until the change is applied or kept, the package is not closed or replaced
         // (RefuseWhileExternalEditPending): the edit is pending from here, not from the commit prompt. From here the
@@ -437,7 +441,7 @@ public partial class MainWindowViewModel
         {
             edit.Content = EditorFileContent.Edit;
         }
-        else if (!editor.IgnoreTimestamp)
+        else if (!editor.IgnoreTimestamp())
         {
             edit.Content = EditorFileContent.Original;
             StatusMessage = $"{editor.Name} closed (no changes)";

@@ -3951,12 +3951,15 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             return;
         }
 
+        // Shown during the read of the resource and the write of its file, which take time for a large resource. The
+        // shared step sets the same text again right before the editor starts.
         StatusMessage = "Opening hex editor...";
 
         // Through the launcher seam, as the text editor: UseShellExecute = false. Data that is not applied is kept
         // (issue #165, FinishEditorEditAsync).
-        var editor = new ExternalEditor("Hex editor", settings.HexEditorCommand, settings.HexEditorWantsQuotes,
-            settings.HexEditorIgnoreTimestamp, ".bin");
+        // The settings are read where the steps need them, from the live object (see ExternalEditor).
+        var editor = new ExternalEditor("Hex editor", () => settings.HexEditorCommand!,
+            () => settings.HexEditorWantsQuotes, () => settings.HexEditorIgnoreTimestamp, ".bin");
         await RunEditorEditAsync(editor, package, item.Key, entry, (edit, edited) =>
             // A batch or a save may run now: wait until no operation holds the busy state, then change the
             // package with no await in between. A save may also have run while the editor was open. A save
