@@ -220,6 +220,41 @@ public sealed class BusyImportTests : IDisposable
     }
 
     [Fact]
+    public async Task ImportPackages_ALargeSource_YieldsToTheWindowWhileItIsAdded_AndAStopThereEndsAfterTheSource()
+    {
+        // Issue #173 point 2: the resources of one source are added with no await, so the window did not repaint
+        // until the source was done. The add now yields from time to time, with no stop check inside one source.
+        var big = Path.Combine(_tempDir, "big.package");
+        await using (var package = DbpfPackage.CreateNew())
+        {
+            for (var n = 0; n < 5; n++) package.AddResource(new ResourceKey(DataType, 0, (ulong)(0x3000 + n)), new[] { (byte)n });
+            await package.SaveAsAsync(big);
+        }
+        var sources = await CreateSourcesAsync(1);
+        var path = await CreateTargetAsync(1);
+        var vm = await OpenAsync(path);
+        _ops.Packages.Enqueue([big, .. sources]);
+        _ops.YesNoCancelAnswer = YesNoCancelResult.No;
+        vm.BusyYieldInterval = TimeSpan.Zero;
+        var rowsAtYields = new List<int>();
+        vm.YieldForTesting = _ =>
+        {
+            rowsAtYields.Add(vm.Resources.Count);
+            if (rowsAtYields.Count == 2) vm.StopBusyCommand.Execute(null);
+            return Task.CompletedTask;
+        };
+
+        await vm.ImportFromPackageCommand.ExecuteAsync(null);
+
+        rowsAtYields.Should().Contain(rows => rows > 1 && rows < 6, "the window gets turns while the source is added");
+        vm.Resources.Should().HaveCount(6, "the source of the stop is added as a whole, the next one is not");
+        vm.Resources.Select(r => r.Key).Should().NotContain(SourceKey(1));
+        _ops.Messages.Should().ContainSingle().Which.Should().Be(
+            "Stopped. 1 of 2 source packages imported.\n\nThe package has unsaved changes. Nothing was written to the file.");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
     public async Task ImportPackages_StoppedBeforeAnySourceWasImported_SaysSoInTheStatusBarOnly()
     {
         var sources = await CreateSourcesAsync(2);

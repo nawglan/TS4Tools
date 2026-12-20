@@ -3249,6 +3249,12 @@ public partial class MainWindowViewModel
 
                     foreach (var (key, data) in toAdd)
                     {
+                        // The resources are in memory, so this loop does not await by itself: for a large source
+                        // package the window would not repaint and Stop would get no turn until the source is done.
+                        // It yields to the window from time to time, and it does not check Stop: a source package is
+                        // added as a whole, and a stop takes effect before the next one (issue #173 point 2).
+                        await busy.YieldIfDueAsync();
+
                         // Source: Import.cs lines 426-433 (with Allow, only types in dupsList may be duplicated;
                         // other types replace)
                         var dupThis = dups == ImportDuplicateHandling.Allow && dupsList != null && !dupsList.Contains(key.ResourceType)

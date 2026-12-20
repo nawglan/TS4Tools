@@ -1307,9 +1307,10 @@ public partial class MainWindowViewModel
         /// <summary>
         /// Lets the window handle input and repaint when <see cref="BusyYieldInterval"/> passed since the last yield,
         /// and shows the count of the batch first. It does not check Stop: a caller that may stop calls
-        /// <see cref="ContinueAsync"/>.
+        /// <see cref="ContinueAsync"/>. The import of packages calls it while it adds the resources of one source
+        /// package, where a stop is not wanted (issue #173 point 2).
         /// </summary>
-        private async ValueTask YieldIfDueAsync()
+        internal async ValueTask YieldIfDueAsync()
         {
             if (Stopwatch.GetElapsedTime(_lastYield) < _owner.BusyYieldInterval) return;
 
