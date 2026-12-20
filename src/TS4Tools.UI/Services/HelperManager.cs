@@ -853,8 +853,12 @@ public sealed class HelperInstance
         {
             if (WriteTimeReader(file) != writtenTime) return HelperFileState.Changed;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception)
         {
+            // Every failure, not only IOException and UnauthorizedAccessException (issue #179): an exception that
+            // left this method would make the caller delete a file that can hold the change of the helper, or leave
+            // ExecuteAsync from its catch block with no result. The time is then not known, so the file can hold
+            // changes. No cancellation token exists here, so no OperationCanceledException is expected to pass.
             return HelperFileState.MaybeChanged;
         }
 
@@ -881,7 +885,7 @@ public sealed class HelperInstance
     /// known to differ, and false when the file can hold changes but its content was not compared or could not be
     /// read.
     /// </returns>
-    private static async Task<HelperUnreadFile?> KeepFileAsync(string file, HelperFileState state,
+    private async Task<HelperUnreadFile?> KeepFileAsync(string file, HelperFileState state,
         ReadOnlyMemory<byte>? given)
     {
         if (state is not (HelperFileState.Changed or HelperFileState.MaybeChanged) || !File.Exists(file)) return null;
@@ -891,15 +895,20 @@ public sealed class HelperInstance
         {
             // The length first, so that a file of another size is not read.
             if (new FileInfo(file).Length != data.Length) return new HelperUnreadFile(file, true);
-            var content = await File.ReadAllBytesAsync(file);
+            var content = await ContentReader(file);
             return content.AsSpan().SequenceEqual(data.Span) ? null : new HelperUnreadFile(file, true);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception)
         {
-            // The content is not known: the file can hold changes.
+            // The content is not known: the file can hold changes. Every failure counts, as in CheckFile: this method
+            // also runs in the catch block of ExecuteWithFileAsync, where an exception would leave ExecuteAsync with
+            // no result and the file would be deleted. No cancellation token exists here.
             return new HelperUnreadFile(file, false);
         }
     }
+
+    /// <summary>Reads the content of the helper file for the comparison after an error exit (replaceable for tests).</summary>
+    internal Func<string, Task<byte[]>> ContentReader { get; set; } = path => File.ReadAllBytesAsync(path);
 
     /// <summary>Reads the write time of the helper file after the helper ended (replaceable for tests).</summary>
     internal Func<string, DateTime> WriteTimeReader { get; set; } = File.GetLastWriteTimeUtc;

@@ -914,6 +914,100 @@ public sealed class ShellHelperTests : IDisposable
         }
     }
 
+    // Issue #179: every exception from the read of the write time counts as "can hold changes", not only an
+    // IOException or an UnauthorizedAccessException.
+
+    [Fact]
+    public async Task FileHelper_WriteTimeReadThrowsAnotherException_AfterANormalExit_ReadsTheFile()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var helper = Instance("sh", "-c \"echo y >> \\\"$0\\\"\" \"{}\"");
+        helper.WriteTimeReader = _ => throw new NotSupportedException("no time here");
+        var name = UniqueResourceName("other-normal");
+        try
+        {
+            var result = await helper.ExecuteAsync(new byte[] { (byte)'x', (byte)'\n' }, name);
+
+            result.Success.Should().BeTrue(result.ErrorMessage);
+            Encoding.UTF8.GetString(result.ModifiedData!).Should().Be("x\ny\n");
+        }
+        finally
+        {
+            DeleteHelperFiles(name);
+        }
+    }
+
+    [Fact]
+    public async Task FileHelper_WriteTimeReadThrowsAnotherException_ErrorExitWithAChange_KeepsTheFile()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var helper = Instance("sh", "-c \"echo y >> \\\"$0\\\"; exit 3\" \"{}\"");
+        helper.WriteTimeReader = _ => throw new NotSupportedException("no time here");
+        var name = UniqueResourceName("other-error");
+        try
+        {
+            var result = await helper.ExecuteAsync(new byte[] { (byte)'x', (byte)'\n' }, name);
+
+            result.Success.Should().BeFalse();
+            result.ModifiedData.Should().BeNull();
+            result.UnreadFile.Should().NotBeNull();
+            File.ReadAllText(result.UnreadFile!.Path).Should().Be("x\ny\n");
+        }
+        finally
+        {
+            DeleteHelperFiles(name);
+        }
+    }
+
+    [Fact]
+    public async Task FileHelper_WriteTimeReadThrowsAnotherException_ExitCallbackThrows_KeepsTheFile_AndReturnsAResult()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var helper = Instance("sh", "-c \"echo y >> \\\"$0\\\"\" \"{}\"");
+        helper.WriteTimeReader = _ => throw new NotSupportedException("no time here");
+        var name = UniqueResourceName("other-callback");
+        try
+        {
+            var result = await helper.ExecuteAsync(new byte[] { (byte)'x', (byte)'\n' }, name,
+                processExited: () => throw new InvalidOperationException("the window is gone"));
+
+            result.Success.Should().BeFalse();
+            result.ErrorMessage.Should().Contain("the window is gone");
+            result.UnreadFile.Should().NotBeNull();
+            result.UnreadFile!.Changed.Should().BeFalse("the time is not known and the content was not compared");
+            File.ReadAllText(result.UnreadFile.Path).Should().Be("x\ny\n");
+        }
+        finally
+        {
+            DeleteHelperFiles(name);
+        }
+    }
+
+    [Fact]
+    public async Task FileHelper_IgnoresWriteTime_ErrorExit_TheContentReadThrowsAnotherException_KeepsTheFile()
+    {
+        // The comparison of the content cannot run, so the file can hold changes. An exception that left the
+        // comparison made the run delete the file.
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var helper = Instance("sh", "-c \"exit 3\" \"{}\"", ignoreTs: true);
+        helper.ContentReader = _ => throw new NotSupportedException("no content here");
+        var name = UniqueResourceName("other-content");
+        try
+        {
+            var result = await helper.ExecuteAsync(new byte[] { 1 }, name);
+
+            result.Success.Should().BeFalse();
+            result.ErrorMessage.Should().Be("Helper process exited with code 3");
+            result.UnreadFile.Should().NotBeNull();
+            result.UnreadFile!.Changed.Should().BeFalse("the content is not known");
+            File.Exists(result.UnreadFile.Path).Should().BeTrue();
+        }
+        finally
+        {
+            DeleteHelperFiles(name);
+        }
+    }
+
     [Fact]
     public void CheckFile_FileIsGone_GivesGone()
     {
