@@ -307,12 +307,32 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 799-839 (FileOpen)
     /// </remarks>
     /// <returns>Whether the package is now open.</returns>
-    private async Task<bool> LoadPackageAsync(string path, bool readOnly = false)
+    private async Task<bool> LoadPackageAsync(string path, bool readOnly = false) =>
+        await LoadPackageWithResultAsync(path, readOnly) == PackageLoad.Opened;
+
+    /// <summary>How <see cref="LoadPackageWithResultAsync"/> ended.</summary>
+    private enum PackageLoad
+    {
+        /// <summary>The package is open.</summary>
+        Opened,
+
+        /// <summary>Nothing was opened: the command was refused, the user kept the old package, or the open failed.</summary>
+        NotOpened,
+
+        /// <summary>The user pressed Stop during the close of the old package or during the open.</summary>
+        Stopped
+    }
+
+    /// <summary>
+    /// <see cref="LoadPackageAsync"/>, with the reason when the package is not open. The command line needs it: a
+    /// Stop of the open of its package also stops its import (<see cref="OpenFromCommandLineAsync"/>).
+    /// </summary>
+    private async Task<PackageLoad> LoadPackageWithResultAsync(string path, bool readOnly)
     {
         // Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 576-594 (Filename setter
         // closes the current package first, which prompts and can be cancelled)
-        if (RefuseWhileBusy()) return false;
-        if (!await ConfirmClosePackageAsync()) return false;
+        if (RefuseWhileBusy()) return PackageLoad.NotOpened;
+        if (!await ConfirmClosePackageAsync()) return PackageLoad.NotOpened;
 
         // The close and the open run under the busy state, which is taken after the question about unsaved changes
         // (that question can save, under a state of its own). The open runs off the UI thread: the path is one that
@@ -325,7 +345,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         // the command before the open: the file is not asked, and the status says that nothing was opened. The state is released before
         // the package is attached, with no await between the two, as the attach ran before. Legacy has no
         // counterpart: it opens the file on the UI thread.
-        if (TryBeginBusy($"Loading {_fileSystem.GetFileName(path)}") is not { } busy) return false;
+        if (TryBeginBusy($"Loading {_fileSystem.GetFileName(path)}") is not { } busy) return PackageLoad.NotOpened;
         DbpfPackage package;
         try
         {
@@ -337,7 +357,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             {
                 busy.Dispose();
                 StatusMessage = LoadStoppedStatus;
-                return false;
+                return PackageLoad.Stopped;
             }
 
             // Read-write unless opened read-only: DbpfPackage defaults to read-only, which
@@ -348,7 +368,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             if (open.Stopped)
             {
                 StatusMessage = OpenNoAnswerStatus(path);
-                return false;
+                return PackageLoad.Stopped;
             }
             package = open.Value;
         }
@@ -356,7 +376,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         {
             busy.Dispose();
             StatusMessage = $"Error: {ErrorText.Of(ex)}";
-            return false;
+            return PackageLoad.NotOpened;
         }
 
         try
@@ -368,12 +388,12 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             StatusMessage = nameCount > 0
                 ? $"Loaded {ResourceCount} resources ({nameCount} named)" + (readOnly ? " [Read Only]" : "")
                 : $"Loaded {ResourceCount} resources" + (readOnly ? " [Read Only]" : "");
-            return true;
+            return PackageLoad.Opened;
         }
         catch (Exception ex)
         {
             StatusMessage = $"Error: {ErrorText.Of(ex)}";
-            return false;
+            return PackageLoad.NotOpened;
         }
     }
 

@@ -177,7 +177,11 @@ public partial class MainWindowViewModel
 
         if (options.PackagePath != null)
         {
-            await LoadPackageAsync(options.PackagePath);
+            // A Stop of this open also ends the command line: the import below does not run. The user asked to stop,
+            // and an import would then go into a new package that the user did not ask for. Legacy has no Stop here.
+            // An open that fails does not end it: legacy imports into a new package then (MainForm.cs lines 209-226),
+            // and so does this code.
+            if (await LoadPackageWithResultAsync(options.PackagePath, readOnly: false) == PackageLoad.Stopped) return;
         }
 
         // Source: MainForm.cs lines 214-226 (MainForm_Shown: ImportBatch(cmdLineBatch, "-import"),

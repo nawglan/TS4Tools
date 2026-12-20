@@ -1085,4 +1085,72 @@ public sealed class FileSystemOffUiThreadTests : IDisposable
         vm.StatusMessage.Should().Be(before);
         await DisposeOnUiAsync(vm);
     }
+
+    // ---- The command line: a Stop of the open of its package also stops its import ------------------------------
+
+    [Fact]
+    public async Task CommandLine_StopWhileTheOpenOfThePackageBlocks_TheImportDoesNotRun()
+    {
+        // Before, the import ran after the Stop: with no package open it made a new package and imported into it.
+        var package = await CreatePackageFileAsync("startup.package", 1);
+        var source = await CreateSourcePackageAsync();
+        var options = CommandLineOptions.Parse([package, "-import", source]);
+        options.Errors.Should().BeEmpty();
+        var vm = await Within(_ui.RunAsync(() => Task.FromResult(CreateViewModel())), "the view model is made");
+        using var gate = new CallGate(Timeout);
+        BlockPackageOpen(vm, gate, package);
+
+        var late = await StopWhileBlockedAsync(vm, gate, "DbpfPackage.OpenAsync",
+            () => vm.OpenFromCommandLineAsync(options));
+
+        vm.StatusMessage.Should().Be(MainWindowViewModel.OpenNoAnswerStatus(package));
+        vm.HasOpenPackage.Should().BeFalse("the import did not make a new package");
+        vm.Resources.Should().BeEmpty();
+        await ReleaseLateAsync(gate, late);
+        vm.HasOpenPackage.Should().BeFalse("the late package is not attached");
+        await DisposeOnUiAsync(vm);
+    }
+
+    [Fact]
+    public async Task CommandLine_TheOpenOfThePackageFails_TheImportStillRuns_AsLegacy()
+    {
+        // Legacy imports into a new package when the open failed (MainForm.cs lines 209-226). Only a Stop ends the
+        // command line.
+        var broken = Path.Combine(_tempDir, "broken.package");
+        await File.WriteAllBytesAsync(broken, [1, 2, 3], TestContext.Current.CancellationToken);
+        var source = await CreateSourcePackageAsync();
+        var options = CommandLineOptions.Parse([broken, "-import", source]);
+        options.Errors.Should().BeEmpty();
+        var vm = await Within(_ui.RunAsync(() => Task.FromResult(CreateViewModel())), "the view model is made");
+
+        await Within(_ui.RunAsync(() => vm.OpenFromCommandLineAsync(options)), "the command line is handled");
+
+        vm.HasOpenPackage.Should().BeTrue("the import made a new package");
+        await DisposeOnUiAsync(vm);
+    }
+
+    // ---- Save As: the reopen of the saved file runs off the UI thread --------------------------------------------
+
+    [Fact]
+    public async Task SaveAs_TheReopenOfTheSavedFileBlocks_TheUiThreadIsFree_ThenTheNewFileIsOpen()
+    {
+        var first = await CreatePackageFileAsync("first.package", 2);
+        var target = Path.Combine(_tempDir, "saved-as.package");
+        var vm = await OpenAsync(first);
+        _dialogs.SavePaths.Enqueue(target);
+        using var gate = new CallGate(Timeout);
+        BlockPackageOpen(vm, gate, target);
+
+        await RunWithBlockedCallAsync(gate, "DbpfPackage.OpenAsync", () => vm.SaveAsCommand.ExecuteAsync(null),
+            whileBlocked: () =>
+            {
+                vm.IsSaving.Should().BeTrue("the save state stays on until the new file is open");
+                return Task.CompletedTask;
+            });
+
+        vm.IsSaving.Should().BeFalse();
+        vm.PackagePath.Should().Be(target);
+        vm.ResourceCount.Should().Be(2);
+        await DisposeOnUiAsync(vm);
+    }
 }
