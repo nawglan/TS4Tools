@@ -26,7 +26,7 @@ library plus Avalonia UI 12 app for reading and editing Sims 4 `.package` (DBPF)
   `docs/real-data-validation.md`)
 - `legacy_references/Sims4Tools/`: read-only s4pi/s4pe reference code, the starting point for every feature (see
   "Development philosophy"). Never modify it or `git add` it.
-- `legacy_references/TS4MorphMaker/`: read-only TS4 MorphMaker reference code at a pinned commit, the source of truth
+- `legacy_references/TS4MorphMaker/`: read-only TS4 MorphMaker reference code at a pinned commit, the reference
   for CAS morphs (see "TS4 MorphMaker is the reference for morphs"). `scripts/get-morphmaker-reference.sh` fetches it.
   Never modify it or `git add` it.
 
@@ -509,9 +509,10 @@ reference, next to s4pi.
   `legacy_references/` is git-ignored, so the folder is not in the repository. Run
   `scripts/get-morphmaker-reference.sh` to get it. The script clones the pinned commit and leaves out `bin/`, `obj/`,
   the signing key (`*.pfx`) and the native DLLs (`*.dll`). `--source <path>` clones from a local checkout.
-- What it is the source of truth for: morph generation (`MakeDMAP.cs`, `MakeBGEO.cs`, `MakeBoneDelta.cs`), and the
+- What it is the reference for: morph generation (`MakeDMAP.cs`, `MakeBGEO.cs`, `MakeBoneDelta.cs`), and the
   formats that it reads and writes: GEOM, BGEO, DMAP, BOND, SMOD, SIMO, CPRE, SPRE, HOTC, RIG, LRLE, Sculpt, OBJ and
-  MS3D.
+  MS3D. It is the starting point, not the last word: for a format that s4pi or an existing wrapper also covers, the
+  rule below on a disagreement applies, and the game decides.
 - The same rules as for s4pi: port, do not copy. Cite the file and the lines in a `// Source:` comment, for example
   `// Source: legacy_references/TS4MorphMaker/src/BGEO.cs lines 126-140`. Never modify the reference.
 - When s4pi and MorphMaker disagree about how to read or write a package resource, s4pi wins, and the difference
