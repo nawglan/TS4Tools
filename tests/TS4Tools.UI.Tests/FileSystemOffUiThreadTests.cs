@@ -1047,4 +1047,42 @@ public sealed class FileSystemOffUiThreadTests : IDisposable
         _ops.Messages.Should().ContainSingle().Which.Should().Contain("the network share went away");
         await DisposeOnUiAsync(vm);
     }
+
+    [Fact]
+    public async Task OpenRecentFile_StopInTheMomentTheCheckFailed_TheStatusFromBeforeComesBack()
+    {
+        // The check fails, and Stop is pressed before the command sees the failure: the status at the end of the wait
+        // is the Stop text of the holder, and the status from before must come back over it.
+        var first = await CreatePackageFileAsync("first.package", 1);
+        var other = await CreatePackageFileAsync("other.package", 3);
+        var vm = await OpenAsync(first);
+        using var gate = new CallGate(Timeout);
+        _fileSystem.OnFileExists = p =>
+        {
+            if (p != other) return;
+            gate.Block();
+            throw new IOException("the network share went away");
+        };
+        var before = await _ui.RunAsync(() => Task.FromResult(vm.StatusMessage));
+        var run = _ui.RunAsync(() => vm.OpenRecentFileCommand.ExecuteAsync(other));
+        await gate.WaitEnteredAsync("the check blocks");
+
+        await Within(_ui.RunAsync(() =>
+        {
+            // The "UI thread" waits here until the failed check posted the continuation of the command, then presses
+            // Stop: the continuation runs after this callback.
+            var posts = _ui.PostCount;
+            gate.Release();
+            SpinWait.SpinUntil(() => _ui.PostCount > posts, Timeout).Should().BeTrue("the failed check posts its continuation");
+            vm.StopBusyCommand.Execute(null);
+            vm.StatusMessage.Should().Be("Stopping: opening other.package...");
+            return Task.CompletedTask;
+        }), "Stop is pressed");
+        await Within(run, "the command ends");
+
+        _ops.Messages.Should().ContainSingle().Which.Should().Contain("the network share went away");
+        vm.IsBusy.Should().BeFalse();
+        vm.StatusMessage.Should().Be(before);
+        await DisposeOnUiAsync(vm);
+    }
 }
