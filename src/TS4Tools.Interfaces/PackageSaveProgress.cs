@@ -36,12 +36,14 @@ public enum PackageSavePhase
 /// reports progress, through its overloads of <c>SaveAsync</c>, <c>SaveAsAsync</c> and <c>SaveToStreamAsync</c>;
 /// <see cref="IMutablePackage"/> has no member for it.
 /// Each phase starts with a report of 0. A phase that completes ends with a report where <see cref="Completed"/>
-/// equals <see cref="Total"/>. A save that fails or is cancelled sends no last report. A write error, a cancel or a
-/// receiver that throws ends <see cref="PackageSavePhase.WritingResources"/> with no last report. In
+/// equals <see cref="Total"/>. A phase that stops before it completes sends no last report: a write error, a cancel
+/// or a receiver that throws ends <see cref="PackageSavePhase.WritingResources"/> in that way. In
 /// <see cref="PackageSavePhase.ReplacingFile"/> the save ignores an exception of the receiver and sends no more
-/// reports. So a receiver must not wait for <c>Completed == Total</c> to learn that the save ended: the end of the
-/// save is the end of the call. In between, reports are thinned out (about one per 0.1 %), so a package with tens of
-/// thousands of resources does not produce one report per resource.
+/// reports. A save can also fail or be cancelled after a phase reported <c>Completed == Total</c>: the index and
+/// the header are written, and the file is moved into place or copied, after the last report of the resources.
+/// So a report never says that the save ended or that it worked. The end of the save is the end of the call, and
+/// only a call that returns with no exception is a save that worked. In between, reports are thinned out (about one
+/// per 0.1 %), so a package with tens of thousands of resources does not produce one report per resource.
 /// No legacy counterpart: legacy s4pi saves without reporting progress (Package.cs lines 54-174).
 /// The three positional members are fixed. A later version adds data only as properties with an init accessor, so
 /// that the constructor and the deconstruction that callers use do not change.
