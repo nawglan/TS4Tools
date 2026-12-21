@@ -16,9 +16,10 @@ namespace TS4Tools.Wrappers.CasPartResource;
 /// (legacy_references/Sims4Tools/s4pi Wrappers/MiscellaneousResource/SimModifierResource.cs lines 89-143),
 /// read and written by the shared <see cref="ContextData"/> type.</para>
 /// <para>The BGEO body layout follows the community-documented blend geometry format and was verified by walking
-/// every BGEO resource in the installed game (2,388 resources in Data/Client/ClientDeltaBuild0,
-/// Data/Client/ClientFullBuild0, EP04/ClientFullBuild0 and GP12/ClientFullBuild0): all have ContexData version 3
-/// with one public key (the resource's own key) and one object entry pointing at the body, BGEO version 0x600 and
+/// every BGEO resource of four packages of the installed game: 2,388 resources in Data/Client/ClientDeltaBuild0,
+/// Data/Client/ClientFullBuild0, EP04/ClientFullBuild0 and GP12/ClientFullBuild0, game version 1.130.60.1030. (All
+/// packages of that install hold 4,776 BGEO resources. Issue #104 checked those, see <see cref="BlendMapEntry"/>.)
+/// All 2,388 have ContexData version 3 with one public key (the resource's own key) and one object entry pointing at the body, BGEO version 0x600 and
 /// 4 LODs, and every body size equals exactly <c>20 + 12 * LodCount + 2 * TotalVertexCount + 6 * TotalVectorCount</c>
 /// with the per-LOD counts summing to the header totals.</para>
 /// <code>
@@ -99,6 +100,83 @@ public sealed class BlendGeometryResource : TypedResource
     {
         var (start, count) = LodRange(lodIndex, static l => l.VectorCount, Vectors.Count);
         return Vectors.GetRange(start, count);
+    }
+
+    /// <summary>
+    /// For each entry of <see cref="BlendMap"/>, the index in <see cref="Vectors"/> of its first delta vector, or -1 when
+    /// the entry has no flag. Every other value is a valid index: the vectors that the flags of the entry use lie inside
+    /// <see cref="Vectors"/>. A position delta is at the returned index. A normal delta is at the index + 1 when the
+    /// entry also has a position delta, else at the index. The rule is in the remarks of <see cref="BlendMapEntry"/>.
+    /// </summary>
+    /// <remarks>
+    /// <para>Source: legacy_references/TS4MorphMaker/src/BGEO.cs lines 126-140 (the running index of the reader).
+    /// Legacy s4pi has no BGEO parser.</para>
+    /// <para>The method checks each index against the whole <see cref="Vectors"/> list, not against the vector range
+    /// of the LOD. In game data every index also lies inside its own LOD (issue #104).</para>
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">The vertex counts of <see cref="Lods"/> do not add up to the
+    /// number of <see cref="BlendMap"/> entries, or the vector counts do not add up to the number of
+    /// <see cref="Vectors"/> (after an edit; a parsed resource always adds up). <see cref="Serialize"/> refuses the
+    /// same state.</exception>
+    /// <exception cref="ResourceFormatException">A flagged entry gives an index whose vectors do not lie inside
+    /// <see cref="Vectors"/> (damaged data). The message names the entry.</exception>
+    public int[] ResolveVectorIndexes()
+    {
+        long vertexSum = 0, vectorSum = 0;
+        foreach (var lod in Lods)
+        {
+            vertexSum += lod.VertexCount;
+            vectorSum += lod.VectorCount;
+        }
+        if (vertexSum != BlendMap.Count)
+            throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture,
+                $"BGEO LOD vertex counts ({vertexSum}) must add up to the blend map count ({BlendMap.Count})"));
+        // The index steps over the vectors of each LOD before. With vector counts that do not add up to the list, an
+        // index can lie inside the list and still point at a vector of another LOD, so no result is given.
+        if (vectorSum != Vectors.Count)
+            throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture,
+                $"BGEO LOD vector counts ({vectorSum}) must add up to the vector count ({Vectors.Count})"));
+
+        var result = new int[BlendMap.Count];
+        long running = 0;
+        int entry = 0;
+        // Planned difference from MorphMaker (BGEO.cs lines 129-137): MorphMaker tests for a LOD boundary once per
+        // vertex, and it caps its LOD counter at 3. After a LOD with 0 vertices that is not the first LOD, its test is
+        // never true again, so it takes no later LOD step. After the fourth LOD, it takes the vertex count and the
+        // vector count of the fourth LOD at each boundary. So it can give other indexes in two cases: a LOD with 0
+        // vertices that has vectors or that a LOD with vertices follows, and a LOD after the fourth whose counts differ
+        // from the fourth (five LODs of one size give the same indexes both ways). This loop steps over the vectors of
+        // each LOD before, also of a LOD with 0 vertices, because the vectors of each LOD follow the vectors of the LOD
+        // before it in the file. No game resource reaches either case: all 4,776 have 4 LODs, and in the 50 resources
+        // that have LODs with 0 vertices, those LODs have 0 vectors and come after the last LOD with vertices. So both
+        // ways give the same indexes.
+        for (int l = 0; l < Lods.Count; l++)
+        {
+            // MorphMaker BGEO.cs lines 131-137: at each LOD boundary the index steps over the vectors of the LOD before.
+            if (l > 0)
+                running += Lods[l - 1].VectorCount;
+            for (uint k = 0; k < Lods[l].VertexCount; k++, entry++)
+            {
+                var b = BlendMap[entry];
+                running += b.IndexOffset;
+                // Planned difference from MorphMaker (BGEO.cs line 330): MorphMaker gives an index to an entry with
+                // no flag too. That index points at no vector, so this method returns -1, and a caller can tell such
+                // an entry from a valid index. In game data such an entry is always 0 (offset 0).
+                int used = (b.HasPositionDelta ? 1 : 0) + (b.HasNormalDelta ? 1 : 0);
+                if (used == 0)
+                {
+                    result[entry] = -1;
+                    continue;
+                }
+                if (running < 0 || running + used > Vectors.Count)
+                    // The invariant culture: the index can be negative, and some cultures write another minus sign.
+                    throw new ResourceFormatException(string.Create(CultureInfo.InvariantCulture,
+                        $"BGEO blend map entry {entry} (0x{b.Value:X4}, LOD {l}) gives vector index {running}, " +
+                        $"but its {used} vector(s) must lie inside the {Vectors.Count} vectors"));
+                result[entry] = (int)running;
+            }
+        }
+        return result;
     }
 
     private (int Start, int Count) LodRange(int lodIndex, Func<BlendGeometryLod, uint> count, int available)
@@ -287,25 +365,59 @@ public readonly record struct BlendGeometryLod(uint FirstVertexId, uint VertexCo
 
 /// <summary>
 /// One packed blend map entry (raw <c>uint16</c>, written back unchanged).
-/// Source: no legacy parser; layout verified against game data (see <see cref="BlendGeometryResource"/> remarks).
+/// Source: legacy s4pi has no BGEO parser. The meaning of the bits follows
+/// legacy_references/TS4MorphMaker/src/BGEO.cs lines 196-206 (<c>BlendMapFlags</c>, <c>packIndexShift</c>) and
+/// lines 324-331 (<c>Blend(BinaryReader, int)</c>).
 /// </summary>
 /// <remarks>
-/// The accessors follow the community description of the format and are not verified field by field: bit 0 flags a
-/// position delta, bit 1 a normal delta, and bits 2-15 are a signed offset added to a running vector index. Read that
-/// way (one running index across all LODs, offset added before use), every flagged entry of every game resource
-/// points inside <see cref="BlendGeometryResource.Vectors"/>; how many vectors each flag consumes is not confirmed.
+/// <para>Bit 0 flags a position delta and bit 1 a normal delta. The value as a signed 16-bit number, shifted right by 2,
+/// is an offset that changes a running vector index. <see cref="BlendGeometryResource.ResolveVectorIndexes"/> applies
+/// the rule:</para>
+/// <list type="bullet">
+/// <item>The running index starts at 0. Each entry adds its offset, also an entry with no flag. In game data, an entry
+/// with no flag is always 0.</item>
+/// <item>At the start of each LOD after the first, the running index also gets the
+/// <see cref="BlendGeometryLod.VectorCount"/> of the LOD before it (MorphMaker BGEO.cs lines 126-140, and the writer
+/// in MakeBGEO.cs lines 299-305).</item>
+/// <item>A flagged entry has its position delta at <c>Vectors[index]</c>. Its normal delta is at
+/// <c>Vectors[index + 1]</c> when both flags are set, else at <c>Vectors[index]</c> (MorphMaker PreviewControl.cs
+/// lines 305-316).</item>
+/// </list>
+/// <para>Game data proves the rule (issue #104, game version 1.130.60.1030, 4,776 BGEO resources in all packages of
+/// the install). With the rule, every vector of every flagged entry lies inside the vector range of its own LOD, in all
+/// 4,776 resources. With one running index and no step at a LOD boundary, 4,704 resources have an index outside the
+/// range of its LOD. The 15,277,632 flags (one vector each) point at 15,277,632 different vectors, so no vector is
+/// shared. The game files differ from what MorphMaker writes in two ways. The vectors of a LOD are not in vertex order,
+/// so offsets are often negative. And 2,321,564 of the 17,599,196 vectors are not referenced by any entry, so the flags
+/// of a LOD do not always use all of its <see cref="BlendGeometryLod.VectorCount"/> vectors.</para>
 /// </remarks>
 /// <param name="Value">The raw packed value.</param>
 public readonly record struct BlendMapEntry(ushort Value)
 {
-    /// <summary>Bit 0: the vertex has a position delta (community description, unverified).</summary>
+    /// <summary>Bit 0: the vertex has a position delta.</summary>
     public bool HasPositionDelta => (Value & 1) != 0;
 
-    /// <summary>Bit 1: the vertex has a normal delta (community description, unverified).</summary>
+    /// <summary>Bit 1: the vertex has a normal delta.</summary>
     public bool HasNormalDelta => (Value & 2) != 0;
 
-    /// <summary>Bits 2-15 as a signed 14-bit vector index offset (community description, unverified).</summary>
+    /// <summary>
+    /// The value as a signed 16-bit number, shifted right by 2 (bits 2-15, signed): the change of the running vector
+    /// index (see the remarks of <see cref="BlendMapEntry"/>).
+    /// </summary>
     public int IndexOffset => (short)Value >> 2;
+
+    /// <summary>The raw value in hex, then the flags and the offset, for example <c>0x0E49 (position, offset +914)</c>.</summary>
+    public override string ToString()
+    {
+        string flags = (HasPositionDelta, HasNormalDelta) switch
+        {
+            (true, true) => "position, normal",
+            (true, false) => "position",
+            (false, true) => "normal",
+            _ => "no delta",
+        };
+        return string.Create(CultureInfo.InvariantCulture, $"0x{Value:X4} ({flags}, offset {IndexOffset:+0;-0;0})");
+    }
 }
 
 /// <summary>
@@ -314,10 +426,15 @@ public readonly record struct BlendMapEntry(ushort Value)
 /// </summary>
 /// <remarks>
 /// In game data the components cluster tightly around 0x8000 (about 90% in 0x8000-0x8FFF, about 10% in
-/// 0x7000-0x7FFF), which suggests an offset-binary encoding of small signed deltas; the scale is not known, so no
-/// decoded value is offered.
+/// 0x7000-0x7FFF). TS4 MorphMaker decodes each component as <c>value ^ 0x8000</c>, sign-extended from 16 bits and
+/// divided by 8000 (legacy_references/TS4MorphMaker/src/BGEO.cs lines 351-365). TS4Tools offers no decoded value yet,
+/// because the factor is not checked against game meshes.
 /// </remarks>
 /// <param name="X">Raw X component.</param>
 /// <param name="Y">Raw Y component.</param>
 /// <param name="Z">Raw Z component.</param>
-public readonly record struct BlendVector(ushort X, ushort Y, ushort Z);
+public readonly record struct BlendVector(ushort X, ushort Y, ushort Z)
+{
+    /// <summary>The three raw components in hex, for example <c>(0x8000, 0x8001, 0x7FFF)</c>.</summary>
+    public override string ToString() => $"(0x{X:X4}, 0x{Y:X4}, 0x{Z:X4})";
+}
