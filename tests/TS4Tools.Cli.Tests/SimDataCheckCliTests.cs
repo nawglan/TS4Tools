@@ -463,7 +463,9 @@ public class SimDataCheckCliTests
 
         run.ExitCode.Should().Be(1);
         run.Err.Should().Contain($"error: {Q(mods)}: the folder is no unpack folder: no file name in it holds a resource key. It holds 1 package file(s): give each package as a path");
-        run.Err.Should().Contain($"error: {Q(empty)}: the folder is no unpack folder: no file name in it holds a resource key\n");
+        // The line of the empty folder ends after "key" (the line end is \r\n on Windows).
+        run.Err.ReplaceLineEndings("\n").Should()
+            .Contain($"error: {Q(empty)}: the folder is no unpack folder: no file name in it holds a resource key\n");
         run.Err.Should().Contain("errors: 2");
 
         // An unpack folder with no file (unpack --type with no match) is an input with nothing to check.

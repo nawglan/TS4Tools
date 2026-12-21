@@ -220,6 +220,10 @@ public sealed class SimDataCheckInput
             // A set of the classes that are in the list: a search of the list for each name is quadratic in the number
             // of instances, which a file decides (a SimData with 160,000 instances took 18 s there).
             var added = new HashSet<TuningInstance>(ReferenceEqualityComparer.Instance);
+            // The module of each name is found one time: the rows of a table can share one long name, and a file
+            // decides how many rows there are.
+            var moduleOf = new Dictionary<string, string?>(StringComparer.Ordinal);
+            int longestModuleName = moduleNames.Count == 0 ? 0 : moduleNames.Keys.Max(k => k.Length);
             foreach (var name in names)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -231,7 +235,7 @@ public sealed class SimDataCheckInput
                         tuningSource ??= moduleClass.Source;
                     }
                 }
-                else if (ModuleOf(name, moduleNames) is { } module)
+                else if (ModuleOf(name, moduleNames, longestModuleName, moduleOf) is { } module)
                 {
                     // The module tuning states nothing for this class: every column holds a default.
                     tuning.Add(TuningInstance.EmptyModuleClass(name));
@@ -248,16 +252,29 @@ public sealed class SimDataCheckInput
         }
     }
 
-    /// <summary>The source of the module whose name is the longest prefix of <paramref name="className"/> (<c>module.Class</c>), or null.</summary>
-    private static string? ModuleOf(string className, Dictionary<string, string> moduleNames)
+    /// <summary>
+    /// The source of the module whose name is the longest prefix of <paramref name="className"/>
+    /// (<c>module.Class</c>), or null. A name can have 4,096 bytes and about 2,000 dots, and a small file can repeat
+    /// it in thousands of rows. So the search keeps its answer for each name in <paramref name="known"/>, tries no
+    /// prefix that is longer than the longest module name, and makes no string for a prefix.
+    /// </summary>
+    private static string? ModuleOf(string className, Dictionary<string, string> moduleNames, int longestModuleName,
+        Dictionary<string, string?> known)
     {
-        for (int dot = className.LastIndexOf('.'); dot > 0; dot = className.LastIndexOf('.', dot - 1))
+        if (longestModuleName == 0)
+            return null;
+        if (known.TryGetValue(className, out var answer))
+            return answer;
+        var lookup = moduleNames.GetAlternateLookup<ReadOnlySpan<char>>();
+        int from = Math.Min(className.Length - 1, longestModuleName);
+        for (int dot = className.LastIndexOf('.', from); dot > 0; dot = className.LastIndexOf('.', dot - 1))
         {
-            if (moduleNames.TryGetValue(className[..dot], out var source))
-                return source;
+            if (lookup.TryGetValue(className.AsSpan(0, dot), out answer))
+                break;
         }
 
-        return null;
+        known.Add(className, answer);
+        return answer;
     }
 
     /// <summary>

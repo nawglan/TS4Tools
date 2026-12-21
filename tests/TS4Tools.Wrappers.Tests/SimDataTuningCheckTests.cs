@@ -1044,6 +1044,36 @@ public class SimDataTuningCheckTests
     }
 
     [Fact]
+    public async Task Input_ModuleTuning_PairsAClassByItsName_AndAClassThatTheModuleDoesNotStateWithDefaults()
+    {
+        // The SimData of module tuning pairs by the name of its instance (module.Class), not by its key.
+        var input = new SimDataCheckInput();
+        var module = "<M n=\"a.b\" s=\"7\"><C n=\"K\"><T n=\"c\">2</T></C></M>"u8.ToArray();
+        input.Add(new ResourceKey(SimDataCheckInput.ModuleTuningTypeId, 0, 7), "module", module.Length, Bytes(module));
+        input.Add(new ResourceKey(0x545AC67A, 1, 100), "stated", -1, Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">3</T>", name: "a.b.K")));
+        input.Add(new ResourceKey(0x545AC67A, 1, 101), "not stated", -1, Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">3</T>", name: "a.b.Other")));
+        input.Add(new ResourceKey(0x545AC67A, 1, 102), "other module", -1, Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">3</T>", name: "a.bb.K")));
+        // A name of nearly the greatest length (4,096 bytes) with a dot after each letter: the search for its module must not take long.
+        string dots = string.Join(".", Enumerable.Repeat("a", 2040));
+        input.Add(new ResourceKey(0x545AC67A, 1, 103), "dots", -1, Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">3</T>", name: dots)));
+        input.Add(new ResourceKey(0x545AC67A, 1, 104), "dots in the module", -1, Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">3</T>", name: "a.b." + dots)));
+
+        var results = await RunAsync(input);
+
+        results.Select(r => r.SimDataSource).Should().Equal("stated", "not stated", "other module", "dots", "dots in the module");
+        results[0].Outcome.Should().Be(SimDataPairOutcome.Compared, results[0].Error);
+        results[0].TuningSource.Should().Be("module");
+        results[0].Findings.Should().ContainSingle(f => f.Status == SimDataCellStatus.Differ && f.Path == "c");
+        results[1].Outcome.Should().Be(SimDataPairOutcome.Compared, results[1].Error);
+        results[1].TuningSource.Should().Be("module");
+        results[1].Findings.Should().NotContain(f => f.Status == SimDataCellStatus.Differ);
+        results[2].Outcome.Should().Be(SimDataPairOutcome.NoTuning);
+        results[3].Outcome.Should().Be(SimDataPairOutcome.NoTuning);
+        results[4].Outcome.Should().Be(SimDataPairOutcome.Compared, results[4].Error);
+        results[4].TuningSource.Should().Be("module");
+    }
+
+    [Fact]
     public async Task Input_PairsByInstanceAndGoesOnAfterAnError()
     {
         var input = new SimDataCheckInput();
