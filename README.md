@@ -156,10 +156,10 @@ The work on CAS morphs (sliders, presets, deformer maps, blend geometry and bone
 The MorphMaker source credits these people for parts of MorphMaker that concern morphs and their formats:
 
 - **tau534** - The LRLE image code of MorphMaker (`LRLE.cs`), together with cmar
-- **EA / SimGuruModSquad** - The file description and the code that MorphMaker's deformer map code (`DMAP.cs`) comes
-  from
+- **EA / SimGuruModSquad** - The description of the deformer map file format, and the code that MorphMaker's deformer
+  map code (`DMAP.cs`) comes from
 - **Kuree** - The first translation of that deformer map code into C#
-- **Peter Jones** - The BoneDelta format, which comes from s3pe (`BOND.cs`)
+- **Peter Jones** - s3pe, which MorphMaker's BoneDelta code (`BOND.cs`) takes the BoneDelta format from
 - **R. Potter** - The article "A Vector Type for C#" on codeproject.com. Parts of MorphMaker's `Geometry.cs` are adapted
   from it
 
@@ -188,8 +188,9 @@ by ChaosMageX). See `NOTICE`.
 
 This project is licensed under GPLv3, consistent with the original s4pe/s4pi project.
 
-The licence text is in [`LICENSE`](LICENSE). [`NOTICE`](NOTICE) carries the copyright notices of the code this project
-derives from or uses as a reference (s4pi/s4pe, TS4 MorphMaker and others). Third-party components and their licences are listed in [`docs/licensing.md`](docs/licensing.md).
+The licence text is in [`LICENSE`](LICENSE). [`NOTICE`](NOTICE) carries the copyright notices and attribution for the
+code this project derives from, and for code it uses as a reference (s4pi/s4pe, TS4 MorphMaker and others). Third-party
+components and their licences are listed in [`docs/licensing.md`](docs/licensing.md).
 
 ### Disclaimer
 
