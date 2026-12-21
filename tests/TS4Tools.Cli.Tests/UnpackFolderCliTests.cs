@@ -372,4 +372,34 @@ public class UnpackFolderCliTests
         Directory.GetFiles(diagrams).Select(Path.GetFileName).Should().BeEquivalentTo(
             "02D5DF13_00000000_0123456789ABCDEF.mmd", "02D5DF13_00000000_0123456789ABCDEF.1.mmd");
     }
+
+    [Fact]
+    public async Task AsmToXmlAndGraph_OnTwoFilesOfOneKeyWithNoNumber_WriteBoth()
+    {
+        // A file and a copy of it with another name in the Sims 4 Studio form: one key, and no number in a name.
+        // The second one keeps the name of its file. With the name of the key alone, it was skipped with a warning
+        // and exit code 0.
+        using var scratch = new Scratch();
+        string folder = scratch.PathOf("copies");
+        Directory.CreateDirectory(folder);
+        foreach (string name in new[] { "02D5DF13!00000000!0123456789ABCDEF.Test_Wave.xml", "02D5DF13!00000000!0123456789ABCDEF.Test_Wave2.xml" })
+        {
+            await File.WriteAllBytesAsync(Path.Combine(folder, name), AsmCommandTests.Bytes(AsmCommandTests.Machine),
+                TestContext.Current.CancellationToken);
+        }
+        string xml = scratch.PathOf("xml");
+        string diagrams = scratch.PathOf("diagrams");
+
+        var toXml = await CliRunner.RunAsync("asm", "to-xml", folder, "--output", xml);
+        var graph = await CliRunner.RunAsync("asm", "graph", folder, "--output", diagrams);
+
+        toXml.ExitCode.Should().Be(0);
+        toXml.Err.Should().NotContain("skipped");
+        Directory.GetFiles(xml).Select(Path.GetFileName).Should().BeEquivalentTo(
+            "02D5DF13_00000000_0123456789ABCDEF.jazz", "02D5DF13!00000000!0123456789ABCDEF.Test_Wave2.xml");
+        graph.ExitCode.Should().Be(0);
+        graph.Err.Should().NotContain("skipped");
+        Directory.GetFiles(diagrams).Select(Path.GetFileName).Should().BeEquivalentTo(
+            "02D5DF13_00000000_0123456789ABCDEF.mmd", "02D5DF13!00000000!0123456789ABCDEF.Test_Wave2.mmd");
+    }
 }

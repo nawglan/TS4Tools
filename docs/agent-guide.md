@@ -767,7 +767,7 @@ between the clips of one state.
 Actions that read. A `<path>` is a package, an unpack folder or one state machine file:
 
 A folder is read as an unpack folder when it has a `resources/` folder, when a file name in it holds a key (the `_`
-form or the S4S form), or when a file in it is a state machine or tuning by its content. Any other folder is an error
+form or the S4S form), or when a file in it is, by its content, a state machine or tuning that names one (it has an `asm_key`). Any other folder is an error
 with exit code 1, for each action that reads and each edit, as in `simdata check`. A folder of packages (a Mods
 folder) then does not pass as a check that found nothing: give each package as a path. The error gives the number of
 package files, as `simdata check` does (see "simdata check"). When the subfolders hold files whose names are keys (the

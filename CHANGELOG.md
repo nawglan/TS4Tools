@@ -70,7 +70,7 @@ Blend geometry (BGEO, type `0x067CAA11`, issue #104):
 `ts4tools asm` on a folder (#320):
 
 - A folder that no `asm` action can read is now an error with exit code 1: it has no `resources/` folder, no file name
-  in it holds a key (the `_` form or the S4S form), and no file in it is a state machine or tuning by its content.
+  in it holds a key (the `_` form or the S4S form), and no file in it is a state machine, or tuning that names one (it has an `asm_key`), by its content.
   This is the rule of `simdata check`. 0.6.2 read nothing from such a folder and ended with exit code 0, so `asm check`
   on a folder of packages (a Mods folder) printed "Checked 0 state machine(s)" and `asm list` printed nothing. A script
   that gives such a folder must give each package as a path. The error gives the number of package files in the folder
@@ -83,15 +83,16 @@ Blend geometry (BGEO, type `0x067CAA11`, issue #104):
   read the key from the `_` form only. It did not read a binary state machine or a clip with an S4S name. It read an
   XML state machine or a tuning file with an S4S name by its content, with no key. Such a file now has its key, as a
   file in the `_` form has, and that changes these results:
-  - `asm check` reports ASM060 for the state machine and checks the tuning that names it (ASM071, ASM072). A folder
-    that gave exit code 0 can give 1.
+  - `asm check` checks the tuning that names the state machine (ASM071, ASM072), so a folder that gave exit code 0
+    can give 1. It also writes the note ASM060 when the instance of the state machine is not the hash of its name.
   - An edit counts the ASM071 and ASM072 errors that it adds, so for example `remove-state` is refused for a state
     that tuning names. `rename-state` and `rename-actor` also change the tuning files.
-  - `asm to-xml` and `asm graph --output` name the output file by the key (`<T>_<G>_<I>.jazz`, `.mmd`), not by the
-    name of the file.
+  - `asm to-xml` and `asm graph --output` name the output file by the key (`<T>_<G>_<I>[.<n>].jazz`, `.mmd`), not by
+    the name of the file. `.<n>` is the number of a second or later file of one key. When two files of one key have
+    no such number (a file and a copy with another name), the second one keeps the name of its file.
 - `asm to-xml` and `asm graph --output` keep the number of a second or later file of one key (`.1`, `.2`) in the name
-  of the output file, for both name forms. 0.6.2 gave such a file the name of the first one, wrote a warning and did
-  not write it.
+  of the output file. For a file in the `_` form, 0.6.2 gave such a file the name of the first one, wrote a warning
+  and did not write it.
 
 Style looks (STLK, type `0x71BDB8A2`, issue #325):
 

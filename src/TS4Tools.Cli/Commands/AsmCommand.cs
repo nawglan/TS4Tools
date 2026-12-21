@@ -20,8 +20,9 @@ internal static class AsmCommand
         """
         Actions that read (a <path> is a package, an unpack folder or one state machine file).
         A folder with no resources folder, in which no file name holds a key and no file is a state
-        machine or tuning, is an error for each action: give each package of a folder of packages
-        as a path. A folder that is read and also holds package files gets a warning.
+        machine or tuning that names one (it has an asm_key), is an error for each action: give
+        each package of a folder of packages as a path. A folder that is read and also holds
+        package files gets a warning.
           asm list  <path>...   One line per state machine: key, form, name and counts.
           asm check <path>...   Report references that do not resolve. Exit 1 when there is an error.
           asm graph <path>...   Write a state machine as a diagram in Mermaid text: a box for each
@@ -358,6 +359,29 @@ internal static class AsmCommand
                 throw new UsageException($"option {option} is not used by 'asm {action}'");
         }
     }
+
+    /// <summary>
+    /// The names that <c>to-xml</c> and <c>graph</c> can give the output file of a state machine, the first choice
+    /// first: the name of its key, with the number of a second file of one key, then the name of its own file. A
+    /// state machine with no key has the name of its file only. The second choice is for two files of one key
+    /// whose names give no number (a file and a copy of it with another name in the Sims 4 Studio form): each one
+    /// is written, as before the key was read from such a name.
+    /// </summary>
+    private static IEnumerable<string> OutputNames(Machine machine, string? extension)
+    {
+        string own = Path.GetFileName(machine.FilePath ?? machine.Source);
+        string[] names = machine.Key is { } key
+            ? machine.FilePath is null ? [KeyFormat.FileName(key, machine.Duplicate)] : [KeyFormat.FileName(key, machine.Duplicate), own]
+            : [own];
+        return extension is null ? names : names.Select(n => Path.ChangeExtension(n, extension));
+    }
+
+    /// <summary>
+    /// The first name of <see cref="OutputNames"/> that no earlier state machine of the run took, added to
+    /// <paramref name="taken"/>, or null when each one is taken.
+    /// </summary>
+    private static string? OutputName(Machine machine, HashSet<string> taken, string? extension) =>
+        OutputNames(machine, extension).FirstOrDefault(taken.Add);
 
     // ---- what the paths hold ----
 
@@ -1021,12 +1045,9 @@ internal static class AsmCommand
                 context.Err.WriteLine($"error: {machine.Source}: {machine.Error ?? "not readable"}");
                 continue;
             }
-            string name = machine.Key is { } key
-                ? KeyFormat.FileName(key, machine.Duplicate)
-                : Path.GetFileName(machine.FilePath ?? machine.Source);
-            if (!names.Add(name))
+            if (OutputName(machine, names, null) is not { } name)
             {
-                context.Warn($"{machine.Source}: a state machine with the name {name} was written already, skipped");
+                context.Warn($"{machine.Source}: a state machine with the name {OutputNames(machine, null).First()} was written already, skipped");
                 continue;
             }
             string target = Path.Combine(output, name);
@@ -1239,12 +1260,9 @@ internal static class AsmCommand
                 context.Err.WriteLine($"error: {machine.Source}: {machine.Error ?? "not readable"}");
                 continue;
             }
-            string name = Path.ChangeExtension(
-                machine.Key is { } key ? KeyFormat.FileName(key, machine.Duplicate) : Path.GetFileName(machine.FilePath ?? machine.Source),
-                ".mmd");
-            if (!names.Add(name))
+            if (OutputName(machine, names, ".mmd") is not { } name)
             {
-                context.Warn($"{machine.Source}: a diagram with the name {name} was written already, skipped");
+                context.Warn($"{machine.Source}: a diagram with the name {OutputNames(machine, ".mmd").First()} was written already, skipped");
                 continue;
             }
             string target = Path.Combine(output, name);
