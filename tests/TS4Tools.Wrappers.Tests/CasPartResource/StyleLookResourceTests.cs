@@ -343,7 +343,7 @@ public class StyleLookResourceTests
     [Fact]
     public void Version0B_ShouldNotReadExtraHeaderByte()
     {
-        // Pre-0x0C data must keep the legacy layout: no extra byte, so the outfit reference follows Unknown1.
+        // Version 0x0B has no extra header byte (only 0x0C has it), so the outfit reference follows Unknown1.
         byte[] data = CreateStyleLookDataWithFields(0x0B, AgeGenderFlags.Adult, 1, 7, 0x1122334455667788, 0, 0, 0, 0, 0);
 
         var resource = new StyleLookResource(TestKey, data);
@@ -353,6 +353,78 @@ public class StyleLookResourceTests
         resource.SimOutfitReference.Should().Be(0x1122334455667788);
         resource.Data.ToArray().Should().Equal(data);
     }
+
+    [Fact]
+    public void Version0B_RealLook_ShouldReadWideFlags_AndRoundTrip()
+    {
+        byte[] data = Convert.FromHexString(RealVersion0BLookHex);
+
+        var resource = new StyleLookResource(TestKey, data);
+
+        resource.IsValid.Should().BeTrue();
+        resource.Version.Should().Be(0x0B);
+        resource.AgeGender.Should().Be((AgeGenderFlags)0x2030);
+        resource.GroupingId.Should().Be(0x1B72B);
+        resource.Unknown1.Should().Be(0);
+        resource.Unknown4.Should().Be(0);
+        resource.SimOutfitReference.Should().Be(0x6BDE41665D5B6923);
+        resource.TextureReference.Should().Be(0x8B2E103C861EFFE3);
+        resource.SimDataReference.Should().Be(0xBA3CE8D6FC6DD282);
+        resource.NameHash.Should().Be(0xBB2D8B5E);
+        resource.AnimationStateName1.Should().Be("FeaturedLook_HighEnd");
+        resource.AnimationStateName2.Should().Be("FeaturedLook_F_Indie");
+        resource.ColorList.Should().HaveCount(1);
+        resource.FlagList.Should().Equal(new CaspFlag(0x6D, 0x51E), new CaspFlag(0x46, 0x4D));
+        resource.TrailingData.ToArray().Should().Equal(0x00);
+        resource.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void Version0B_EditedFlagList_ShouldWriteWideFlags_AndKeepTheTrailingByte()
+    {
+        byte[] data = Convert.FromHexString(RealVersion0BLookHex);
+        var resource = new StyleLookResource(TestKey, data);
+        var edited = new List<CaspFlag> { new(0x6F, 0x12345), new(0x46, 0x4D), new(0x70, 0x7) };
+
+        resource.FlagList[0] = edited[0];
+        resource.FlagList.Add(edited[2]);
+
+        byte[] written = resource.Data.ToArray();
+        var reparsed = new StyleLookResource(TestKey, written);
+
+        reparsed.IsValid.Should().BeTrue();
+        reparsed.Version.Should().Be(0x0B);
+        reparsed.FlagList.Should().Equal(edited);
+        reparsed.TrailingData.ToArray().Should().Equal(0x00);
+        written.Length.Should().Be(data.Length + 6);
+    }
+
+    [Fact]
+    public void Version0A_ShouldKeepNarrowFlags()
+    {
+        // The real 0x0B look above, patched to the 0x0A layout: version 0x0A, 4 bytes per flag, trailing byte 0x01.
+        byte[] real = Convert.FromHexString(RealVersion0BLookHex);
+        int flagStart = real.Length - 1 - 4 - 12; // trailing byte, count, two 6-byte flags
+        using var ms = new MemoryStream();
+        ms.Write(real, 0, flagStart);
+        ms.Write(Convert.FromHexString("020000006D001E0546004D00"));
+        ms.WriteByte(0x01);
+        byte[] data = ms.ToArray();
+        BinaryPrimitives.WriteUInt32LittleEndian(data, 0x0A);
+
+        var resource = new StyleLookResource(TestKey, data);
+
+        resource.IsValid.Should().BeTrue();
+        resource.Version.Should().Be(0x0A);
+        resource.FlagList.Should().Equal(new CaspFlag(0x6D, 0x51E), new CaspFlag(0x46, 0x4D));
+        resource.TrailingData.ToArray().Should().Equal(0x01);
+        resource.Data.ToArray().Should().Equal(data);
+    }
+
+    // The complete bytes of a real version 0x0B look: EP02/ClientFullBuild0.package,
+    // key 71BDB8A2:00000000:000000000001B770 (153 bytes).
+    private const string RealVersion0BLookHex =
+        "0B000000302000002BB70100000000000023695B5D6641DE6BE3FF1E863C102E8B82D26DFCD6E83CBA5E8B2DBB00000000000000000000000000000000000000000400DC7FA96B18C1D5D81400000046656174757265644C6F6F6B5F48696768456E64400AD81B573DFD921400000046656174757265644C6F6F6B5F465F496E646965018CA4AAFF020000006D001E05000046004D00000000";
 
     [Fact]
     public void VersionAboveMax_ShouldBeRefused()
