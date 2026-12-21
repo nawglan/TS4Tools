@@ -297,4 +297,79 @@ public class UnpackFolderCliTests
         run.ExitCode.Should().Be(0);
         run.Err.Should().NotContain("--clips folder");
     }
+
+    private const string S4sMachineName = "02D5DF13!00000000!0123456789ABCDEF.Test_Wave.xml";
+    private const string S4sTuningName = "EE17C6AD!00000000!0000000000000011.Test_Wave.AnimationElement.xml";
+
+    /// <summary>A folder with the state machine and its tuning as XML files in the Sims 4 Studio name form.</summary>
+    private static async Task<string> S4sFolderAsync(Scratch scratch, string tuning)
+    {
+        string folder = scratch.PathOf("AnimationStateMachine");
+        Directory.CreateDirectory(folder);
+        await File.WriteAllBytesAsync(Path.Combine(folder, S4sMachineName), AsmCommandTests.Bytes(AsmCommandTests.Machine),
+            TestContext.Current.CancellationToken);
+        await File.WriteAllBytesAsync(Path.Combine(folder, S4sTuningName), AsmCommandTests.Bytes(tuning),
+            TestContext.Current.CancellationToken);
+        return folder;
+    }
+
+    [Fact]
+    public async Task AsmCheck_OnXmlFilesInTheSims4StudioNameForm_ChecksTheTuningAgainstTheStateMachine()
+    {
+        // The key of the name pairs the tuning with the state machine. With no key (the _ form alone), the tuning
+        // counted as one that names a state machine outside the checked paths, and the wrong state gave no error.
+        using var scratch = new Scratch();
+        string folder = await S4sFolderAsync(scratch, AsmCommandTests.Tuning.Replace("<T>Wave<", "<T>NoSuchState<", StringComparison.Ordinal));
+
+        var run = await CliRunner.RunAsync("asm", "check", folder);
+
+        run.ExitCode.Should().Be(1);
+        run.Out.Should().Contain("error ASM071").And.Contain("NoSuchState");
+    }
+
+    [Fact]
+    public async Task AsmRenameState_OnXmlFilesInTheSims4StudioNameForm_ChangesTheTuningFileToo()
+    {
+        using var scratch = new Scratch();
+        string folder = await S4sFolderAsync(scratch, AsmCommandTests.Tuning);
+
+        var run = await CliRunner.RunAsync("asm", "rename-state", folder, "Wave", "Hello");
+
+        run.ExitCode.Should().Be(0);
+        string tuning = await File.ReadAllTextAsync(Path.Combine(folder, S4sTuningName), TestContext.Current.CancellationToken);
+        tuning.Should().Contain("<T>Hello<").And.NotContain("<T>Wave<");
+        string machine = await File.ReadAllTextAsync(Path.Combine(folder, S4sMachineName), TestContext.Current.CancellationToken);
+        machine.Should().Contain("<State name=\"Hello\"").And.NotContain("<State name=\"Wave\"");
+    }
+
+    [Theory]
+    [InlineData("02D5DF13!00000000!0123456789ABCDEF.Test_Wave.xml", "02D5DF13!00000000!0123456789ABCDEF.1.Test_Wave.xml")]
+    [InlineData("02D5DF13_00000000_0123456789ABCDEF.jazz", "02D5DF13_00000000_0123456789ABCDEF.1.jazz")]
+    public async Task AsmToXmlAndGraph_OnTwoFilesOfOneKey_WriteBoth(string first, string second)
+    {
+        // The name of the output file keeps the number of the second file. Without it, both files got one name, and
+        // the second one was skipped with a warning and exit code 0.
+        using var scratch = new Scratch();
+        string folder = scratch.PathOf("two");
+        Directory.CreateDirectory(folder);
+        foreach (string name in new[] { first, second })
+        {
+            await File.WriteAllBytesAsync(Path.Combine(folder, name), AsmCommandTests.Bytes(AsmCommandTests.Machine),
+                TestContext.Current.CancellationToken);
+        }
+        string xml = scratch.PathOf("xml");
+        string diagrams = scratch.PathOf("diagrams");
+
+        var toXml = await CliRunner.RunAsync("asm", "to-xml", folder, "--output", xml);
+        var graph = await CliRunner.RunAsync("asm", "graph", folder, "--output", diagrams);
+
+        toXml.ExitCode.Should().Be(0);
+        toXml.Err.Should().NotContain("skipped");
+        Directory.GetFiles(xml).Select(Path.GetFileName).Should().BeEquivalentTo(
+            "02D5DF13_00000000_0123456789ABCDEF.jazz", "02D5DF13_00000000_0123456789ABCDEF.1.jazz");
+        graph.ExitCode.Should().Be(0);
+        graph.Err.Should().NotContain("skipped");
+        Directory.GetFiles(diagrams).Select(Path.GetFileName).Should().BeEquivalentTo(
+            "02D5DF13_00000000_0123456789ABCDEF.mmd", "02D5DF13_00000000_0123456789ABCDEF.1.mmd");
+    }
 }

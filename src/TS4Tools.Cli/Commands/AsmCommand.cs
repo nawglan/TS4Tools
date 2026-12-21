@@ -365,6 +365,12 @@ internal static class AsmCommand
     {
         public required string Source { get; init; }
         public ResourceKey? Key { get; init; }
+
+        /// <summary>
+        /// The number that the file name gives a second or later file of one key (<c>.1</c>, <c>.2</c>), or 0. The
+        /// names that <c>to-xml</c> and <c>graph</c> write keep it, so that two files of one key give two files.
+        /// </summary>
+        public int Duplicate { get; init; }
         public string? FilePath { get; init; }
         public AsmForm Form { get; init; }
         public AsmDocument? Document { get; init; }
@@ -503,7 +509,7 @@ internal static class AsmCommand
                 }
                 else if (isMachine)
                 {
-                    Machines.Add(ReadMachine(source, key, null, data, context.Redactor));
+                    Machines.Add(ReadMachine(source, key, 0, null, data, context.Redactor));
                 }
                 else
                 {
@@ -595,7 +601,7 @@ internal static class AsmCommand
             var ct = context.CancellationToken;
             // Both name forms give the key (the _ form of unpack and the form of a Sims 4 Studio export), as the folder
             // rule takes both: a binary state machine or a clip with a Sims 4 Studio name is read, not skipped.
-            ResourceKey? key = UnpackFolder.KeyOf(Path.GetFileName(file));
+            ResourceKey? key = UnpackFolder.KeyOf(Path.GetFileName(file), out int duplicate);
             if (key?.ResourceType == AsmDocument.ClipTypeId)
             {
                 Clips.Add(key.Value.Instance);
@@ -649,7 +655,7 @@ internal static class AsmCommand
             else if (isMachine)
             {
                 // A state machine is never recorded: the cache holds tuning only.
-                Machines.Add(ReadMachine(source, key, file, data, context.Redactor));
+                Machines.Add(ReadMachine(source, key, duplicate, file, data, context.Redactor));
             }
             else
             {
@@ -661,18 +667,18 @@ internal static class AsmCommand
             }
         }
 
-        private static Machine ReadMachine(string source, ResourceKey? key, string? file, ReadOnlyMemory<byte> data, PathRedactor redactor)
+        private static Machine ReadMachine(string source, ResourceKey? key, int duplicate, string? file, ReadOnlyMemory<byte> data, PathRedactor redactor)
         {
             var form = AsmDocument.DetectForm(data.Span);
             if (form == AsmForm.Unknown)
-                return new Machine { Source = source, Key = key, FilePath = file, Form = form, Error = "not XML and not the binary DATA form" };
+                return new Machine { Source = source, Key = key, Duplicate = duplicate, FilePath = file, Form = form, Error = "not XML and not the binary DATA form" };
             try
             {
-                return new Machine { Source = source, Key = key, FilePath = file, Form = form, Document = AsmDocument.Parse(data) };
+                return new Machine { Source = source, Key = key, Duplicate = duplicate, FilePath = file, Form = form, Document = AsmDocument.Parse(data) };
             }
             catch (ResourceFormatException ex)
             {
-                return new Machine { Source = source, Key = key, FilePath = file, Form = form, Error = redactor.Redact(ex.Message) };
+                return new Machine { Source = source, Key = key, Duplicate = duplicate, FilePath = file, Form = form, Error = redactor.Redact(ex.Message) };
             }
         }
 
@@ -1016,7 +1022,7 @@ internal static class AsmCommand
                 continue;
             }
             string name = machine.Key is { } key
-                ? KeyFormat.FileName(key, 0)
+                ? KeyFormat.FileName(key, machine.Duplicate)
                 : Path.GetFileName(machine.FilePath ?? machine.Source);
             if (!names.Add(name))
             {
@@ -1234,7 +1240,7 @@ internal static class AsmCommand
                 continue;
             }
             string name = Path.ChangeExtension(
-                machine.Key is { } key ? KeyFormat.FileName(key, 0) : Path.GetFileName(machine.FilePath ?? machine.Source),
+                machine.Key is { } key ? KeyFormat.FileName(key, machine.Duplicate) : Path.GetFileName(machine.FilePath ?? machine.Source),
                 ".mmd");
             if (!names.Add(name))
             {

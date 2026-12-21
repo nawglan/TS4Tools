@@ -47,8 +47,14 @@ internal static class UnpackFolder
     /// export, or null. A command that uses the rule reads its files by this key, so that the rule accepts no name
     /// form that the command does not read.
     /// </summary>
-    public static ResourceKey? KeyOf(string fileName) =>
-        KeyFormat.TryParseFileName(fileName, out var key, out _) || S4sName.TryParse(fileName, out key, out _) ? key : null;
+    public static ResourceKey? KeyOf(string fileName) => KeyOf(fileName, out _);
+
+    /// <summary>
+    /// As <see cref="KeyOf(string)"/>, with the number that the name gives a second or later file of one key
+    /// (<c>.1</c>, <c>.2</c>), or 0.
+    /// </summary>
+    public static ResourceKey? KeyOf(string fileName, out int duplicateIndex) =>
+        KeyFormat.TryParseFileName(fileName, out var key, out duplicateIndex) || S4sName.TryParse(fileName, out key, out duplicateIndex) ? key : null;
 
     /// <summary>True when a file name holds a resource key (<see cref="KeyOf"/>).</summary>
     public static bool HoldsKey(string fileName) => KeyOf(fileName) is not null;

@@ -80,7 +80,18 @@ Blend geometry (BGEO, type `0x067CAA11`, issue #104):
   `warning:` line with their number, because the packages are not read. The exit code does not change.
 - A `--clips` folder that holds no package file and no clip file gets a `warning:` line. The exit code does not change.
 - A file of a folder gives its key in the S4S name form too (`<T>!<G>!<I>...`), for the path and for `--clips`. 0.6.2
-  read the key from the `_` form only, so it did not read a binary state machine or a clip with an S4S name.
+  read the key from the `_` form only. It did not read a binary state machine or a clip with an S4S name. It read an
+  XML state machine or a tuning file with an S4S name by its content, with no key. Such a file now has its key, as a
+  file in the `_` form has, and that changes these results:
+  - `asm check` reports ASM060 for the state machine and checks the tuning that names it (ASM071, ASM072). A folder
+    that gave exit code 0 can give 1.
+  - An edit counts the ASM071 and ASM072 errors that it adds, so for example `remove-state` is refused for a state
+    that tuning names. `rename-state` and `rename-actor` also change the tuning files.
+  - `asm to-xml` and `asm graph --output` name the output file by the key (`<T>_<G>_<I>.jazz`, `.mmd`), not by the
+    name of the file.
+- `asm to-xml` and `asm graph --output` keep the number of a second or later file of one key (`.1`, `.2`) in the name
+  of the output file, for both name forms. 0.6.2 gave such a file the name of the first one, wrote a warning and did
+  not write it.
 
 Style looks (STLK, type `0x71BDB8A2`, issue #325):
 
