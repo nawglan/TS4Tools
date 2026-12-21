@@ -41,7 +41,18 @@ public class StyleLookRealDataTests(ITestOutputHelper output)
 
                 total++;
                 string where = $"{RealDataCorpus.Display(path)} {entry.Key}";
-                var resource = new StyleLookResource(entry.Key, bytes);
+                StyleLookResource resource;
+                try
+                {
+                    resource = new StyleLookResource(entry.Key, bytes);
+                }
+                catch (UnsupportedResourceVersionException ex)
+                {
+                    // A version that the wrapper does not know (a game update): report it with its place.
+                    failures.Add($"{where}: {ex.Message}");
+                    continue;
+                }
+
                 perVersion[resource.Version] = perVersion.GetValueOrDefault(resource.Version) + 1;
 
                 if (!resource.IsValid)
