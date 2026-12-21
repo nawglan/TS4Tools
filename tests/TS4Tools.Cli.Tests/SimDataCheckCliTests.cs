@@ -446,6 +446,34 @@ public class SimDataCheckCliTests
     }
 
     [Fact]
+    public async Task FolderWithNoResourceFile_IsAnError_AndNamesThePackageFilesInIt()
+    {
+        // A Mods folder holds packages, not resource files. "Checked 0 SimData" with exit code 0 would read as a
+        // check that found nothing.
+        using var scratch = new Scratch();
+        string mods = scratch.PathOf("mods");
+        string empty = scratch.PathOf("empty");
+        Directory.CreateDirectory(mods);
+        Directory.CreateDirectory(empty);
+        await TestPackages.CreateAsync(Path.Combine(mods, "a.package"),
+            [new(new ResourceKey(TuningType, 0, 1), Tuning("buff_a", 1, Members))]);
+        await File.WriteAllTextAsync(Path.Combine(mods, "readme.txt"), "x", TestContext.Current.CancellationToken);
+
+        var run = await CliRunner.RunAsync("simdata", "check", mods, empty);
+
+        run.ExitCode.Should().Be(1);
+        run.Err.Should().Contain($"error: {Q(mods)}: the folder is no unpack folder: no file name in it holds a resource key. It holds 1 package file(s): give each package as a path");
+        run.Err.Should().Contain($"error: {Q(empty)}: the folder is no unpack folder: no file name in it holds a resource key\n");
+        run.Err.Should().Contain("errors: 2");
+
+        // An unpack folder with no file (unpack --type with no match) is an input with nothing to check.
+        Directory.CreateDirectory(Path.Combine(empty, "resources"));
+        var unpacked = await CliRunner.RunAsync("simdata", "check", empty);
+        unpacked.ExitCode.Should().Be(0);
+        unpacked.Err.Should().Contain("Checked 0 SimData").And.Contain("errors: 0");
+    }
+
+    [Fact]
     public async Task SourceWithASpace_IsQuoted()
     {
         using var scratch = new Scratch();

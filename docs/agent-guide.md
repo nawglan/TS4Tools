@@ -1181,7 +1181,9 @@ What it reads:
 
 - A `<path>` is a package, an unpack folder, or a file whose name is a key. In an unpack folder, the files in
   `resources/` can have names in the `_` form or the S4S form, and SimData can be binary or S4S XML. All files that you
-  give on their own form one input.
+  give on their own form one input. A folder with no `resources/` folder in which no file name holds a key is an
+  error, so a folder of packages (a Mods folder) does not pass as a check that found nothing: give each package as a
+  path (`Mods/*.package`).
 - Each SimData (type `0x545AC67A`) pairs with the tuning of the same instance in the same input. The tuning is a tuning
   file or the combined tuning (`0x62E94D38`) of a game package. The check expands the shared nodes of combined tuning.
 - The group of a SimData is the FNV-24 hash of the instance type of its tuning (`buff` gives `0x0017E8F6`). When more
@@ -1235,16 +1237,16 @@ differ <source> <tuning name> <column path> tuning=<value> simdata=<value>
 The source is the file, or `<package>:<T>:<G>:<I>`. In each part, a backslash is written as `\\`, and a line end, a
 tab and other control or format characters as `\r`, `\n`, `\t`, `\uXXXX`, or `\UXXXXXXXX` above U+FFFF. A part with a
 space, a `"` or a `=` is in double quotes, and each `"` in it is written as `\"`. Paths on `error:` and `warning:`
-lines follow the same rule, after the profile folder is hidden. A path
-has column names joined by `.`, `[n]` for item n of a list in the tuning, and `/option` for the value of a variant.
-The summary on stderr counts the compared cells, the differences, the lists in another order and the cells that were
-not judged, by reason. `--json` writes `{"findings": [...], "summary": {...}}` on stdout. A finding has `status`
-(`differ`, `error`, `warning`, and with `--all` also `order-only`, `not-judged`, `no-tuning`), `source`, `key`,
-`tuningSource`, `instance`, `tuning`, `path`, `type`, `reason`, `tuningValue`, `simDataValue`, and `text` for an
-error or a warning. `source` and `tuningSource` hold the path as it is, because a script opens it. `text` hides the
-profile folder, as the lines on stderr do. A field with no value is left out: an error of a path has only `status`, `source` and `text`,
-and only a `not-judged` finding has `reason`. The summary has `complete`: false when the run stopped (cancelled or failed), and the document
-is still valid JSON. Exit code 1 means a difference, or a path or resource that cannot be read.
+lines follow the same rule, after the profile folder is hidden. A path has column names joined by `.`, `[n]` for item
+n of a list in the tuning, and `/option` for the value of a variant. The summary on stderr counts the compared cells,
+the differences, the lists in another order and the cells that were not judged, by reason. `--json` writes
+`{"findings": [...], "summary": {...}}` on stdout. A finding has `status` (`differ`, `error`, `warning`, and with
+`--all` also `order-only`, `not-judged`, `no-tuning`), `source`, `key`, `tuningSource`, `instance`, `tuning`, `path`,
+`type`, `reason`, `tuningValue`, `simDataValue`, and `text` for an error or a warning. `source` and `tuningSource`
+hold the path as it is, because a script opens it. `text` hides the profile folder, as the lines on stderr do. A field
+with no value is left out: an error of a path has only `status`, `source` and `text`, and only a `not-judged` finding
+has `reason`. The summary has `complete`: false when the run stopped (cancelled or failed), and the document is still
+valid JSON. Exit code 1 means a difference, or a path or resource that cannot be read.
 
 Limits:
 

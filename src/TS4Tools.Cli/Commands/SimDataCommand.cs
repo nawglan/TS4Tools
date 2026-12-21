@@ -151,7 +151,15 @@ internal static class SimDataCommand
             {
                 if (isFolder)
                 {
-                    inputs.Add(new InputSpec(path, FolderInput(path), null));
+                    // A folder with no resource file is an error. Without it, a folder of packages (a Mods folder)
+                    // gives "Checked 0 SimData" and exit code 0, which reads as a check that found nothing. A folder
+                    // with a resources folder is an unpack folder, also with no file (unpack --type with no match).
+                    var folder = FolderInput(path, out int packageFiles);
+                    inputs.Add(folder.Count > 0 || Directory.Exists(Path.Combine(path, PackageManifest.ResourcesDirectory))
+                        ? new InputSpec(path, folder, null)
+                        : new InputSpec(path, null, packageFiles > 0
+                            ? $"the folder is no unpack folder: no file name in it holds a resource key. It holds {packageFiles} package file(s): give each package as a path"
+                            : "the folder is no unpack folder: no file name in it holds a resource key"));
                 }
                 else if (IsPackage(path))
                 {
@@ -227,8 +235,13 @@ internal static class SimDataCommand
         return input;
     }
 
-    private static SimDataCheckInput FolderInput(string path)
+    /// <summary>
+    /// The resource files of an unpack folder. <paramref name="packageFiles"/> is the number of package files that
+    /// lie in the folder, for the message about a folder with no resource file.
+    /// </summary>
+    private static SimDataCheckInput FolderInput(string path, out int packageFiles)
     {
+        packageFiles = 0;
         string resources = Path.Combine(path, PackageManifest.ResourcesDirectory);
         string folder = Directory.Exists(resources) ? resources : path;
         var input = new SimDataCheckInput();
@@ -237,6 +250,8 @@ internal static class SimDataCommand
             // Files whose names are not keys (manifest.json, the lists of unpack) are not resources.
             if (KeyOf(Path.GetFileName(file)) is { } key)
                 AddFile(input, key, file);
+            else if (file.EndsWith(".package", StringComparison.OrdinalIgnoreCase))
+                packageFiles++; // by the name only: this loop opens no file
         }
 
         return input;

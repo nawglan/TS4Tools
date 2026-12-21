@@ -217,11 +217,15 @@ public sealed class SimDataCheckInput
                 }
             }
 
+            // A set of the classes that are in the list: a search of the list for each name is quadratic in the number
+            // of instances, which a file decides (a SimData with 160,000 instances took 18 s there).
+            var added = new HashSet<TuningInstance>(ReferenceEqualityComparer.Instance);
             foreach (var name in names)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 if (modules.TryGetValue(name, out var moduleClass))
                 {
-                    if (!tuning.Contains(moduleClass.Class))
+                    if (added.Add(moduleClass.Class))
                     {
                         tuning.Add(moduleClass.Class);
                         tuningSource ??= moduleClass.Source;
