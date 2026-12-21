@@ -3,6 +3,7 @@
 // that is given as a path (GitHub issues 295 and 320).
 
 using TS4Tools.Package;
+using TS4Tools.Wrappers;
 
 namespace TS4Tools.Cli;
 
@@ -65,8 +66,11 @@ internal static class UnpackFolder
         var (subfolders, first, allSubfolders) = CountKeySubfolders(path, cancellationToken);
         if (subfolders > 0)
         {
+            // The name comes from the disk. A name with a line end or an escape sequence must not break the line of
+            // the message or draw on the terminal, so it takes the form of every message that repeats a text.
+            string example = MessageText.Printable(first!);
             text += string.Create(CultureInfo.InvariantCulture,
-                $". {subfolders}{(allSubfolders ? "" : " or more")} subfolder(s) hold files whose names are keys, as the folders of a Sims 4 Studio export do (for example '{first}'): give each such subfolder as a path");
+                $". {subfolders}{(allSubfolders ? "" : " or more")} subfolder(s) hold files whose names are keys, as the folders of a Sims 4 Studio export do (for example '{example}'): give each such subfolder as a path");
         }
 
         return text;

@@ -538,6 +538,9 @@ internal static class AsmCommand
         /// as a check that found nothing. A folder that is read and also holds package files gets a warning.
         /// The decision comes after the walk, because a file without a key name can be a state machine (the content
         /// decides, see <see cref="AddFileAsync"/>): a folder of such files was read before this rule and still is.
+        /// The rule is the same for each action. An action that reads no tuning (<paramref name="withTuning"/> false)
+        /// still takes a folder whose files are tuning by their content (<see cref="HoldsTuningAsync"/>), as
+        /// <c>check</c> does: one folder must not be fine for <c>check</c> and an error for <c>list</c>.
         /// </summary>
         private async Task AddFolderAsync(string path, bool withTuning, CliContext context)
         {
@@ -554,12 +557,37 @@ internal static class AsmCommand
                 await AddFileAsync(file, file, alwaysMachine: false, withTuning, cache, context).ConfigureAwait(false);
             }
             bool read = Machines.Count + TuningFiles.Count + Clips.Count + Empty > before;
-            if (!hasResources && !keyName && !read)
+            if (!hasResources && !keyName && !read && !(!withTuning && await HoldsTuningAsync(folder, ct).ConfigureAwait(false)))
                 throw new CliException($"{path}: {UnpackFolder.NoUnpackFolderError(path, ct)}");
             // The cache is saved only for a folder that is read: a folder of packages gets no record.
             cache?.Save();
             if (UnpackFolder.PackageFilesNotReadWarning(path, hasResources, ct) is { } warning)
                 context.Warn($"{context.Redactor.Redact(path)}: {warning}");
+        }
+
+        /// <summary>
+        /// True when a file of the folder is tuning that names a state machine, by the test of
+        /// <see cref="AddFileAsync"/> for a run with tuning: at most <see cref="AsmTuningFile.MaxSize"/> bytes, XML,
+        /// and <see cref="AsmTuningFile.TryRead"/> takes it. It stops at the first such file. It runs only for a
+        /// folder that the walk of a run without tuning found nothing in, so no usual run pays for it.
+        /// </summary>
+        private static async Task<bool> HoldsTuningAsync(string folder, CancellationToken ct)
+        {
+            var head = new byte[512];
+            foreach (var file in Directory.EnumerateFiles(folder))
+            {
+                ct.ThrowIfCancellationRequested();
+                if (new FileInfo(file).Length > AsmTuningFile.MaxSize)
+                    continue;
+                int read;
+                await using (var fs = OpenShared(file))
+                    read = await fs.ReadAtLeastAsync(head, head.Length, throwOnEndOfStream: false, ct).ConfigureAwait(false);
+                if (AsmDocument.DetectForm(head.AsSpan(0, read)) != AsmForm.Xml)
+                    continue;
+                if (AsmTuningFile.TryRead(file, null, await ReadSharedAsync(file, ct).ConfigureAwait(false)) is not null)
+                    return true;
+            }
+            return false;
         }
 
         private async Task AddFileAsync(string file, string source, bool alwaysMachine, bool withTuning, AsmFolderTuningCache? cache, CliContext context)

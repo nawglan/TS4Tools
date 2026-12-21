@@ -212,4 +212,46 @@ public class UnpackFolderCliTests
         run.ExitCode.Should().Be(0);
         run.Err.Should().Contain($"warning: --clips folder {empty} holds no package file and no clip file");
     }
+
+    [Theory]
+    [InlineData("list", 0)]
+    [InlineData("check", 0)]
+    [InlineData("graph", 1)] // it has its own error for a path with no state machine
+    [InlineData("selectors", 0)]
+    public async Task AsmRead_OnAFolderOfTuningFilesWithNoKeyNames_IsNoFolderErrorForAnyAction(string action, int exitCode)
+    {
+        // The rule is one rule: a folder that check reads by the content of its tuning is no error for an action
+        // that reads no tuning.
+        using var scratch = new Scratch();
+        string folder = scratch.PathOf("tuning");
+        Directory.CreateDirectory(folder);
+        await File.WriteAllBytesAsync(Path.Combine(folder, "my_wave.xml"), AsmCommandTests.Bytes(AsmCommandTests.Tuning),
+            TestContext.Current.CancellationToken);
+
+        var run = await CliRunner.RunAsync("asm", action, folder);
+
+        run.ExitCode.Should().Be(exitCode);
+        run.Err.Should().NotContain("is no unpack folder");
+    }
+
+    [Fact]
+    public async Task TheHintForSubfolders_ShowsASubfolderNameWithALineEndOnOneLine()
+    {
+        if (OperatingSystem.IsWindows())
+            Assert.Skip("a folder name of Windows cannot hold a line end");
+        using var scratch = new Scratch();
+        string export = scratch.PathOf("export");
+        string subfolder = Path.Combine(export, "sub\nFAKE error: x");
+        Directory.CreateDirectory(subfolder);
+        await File.WriteAllTextAsync(Path.Combine(subfolder, "6017E896!00000000!0000000000000001.buff_a.BuffTuning.xml"), "<I/>",
+            TestContext.Current.CancellationToken);
+
+        var asm = await CliRunner.RunAsync("asm", "check", export);
+        var simdata = await CliRunner.RunAsync("simdata", "check", export);
+
+        asm.ExitCode.Should().Be(1);
+        asm.Err.Should().Contain("(for example 'sub\\nFAKE error: x')").And.NotContain("\nFAKE");
+        simdata.ExitCode.Should().Be(1);
+        simdata.Err.Should().NotContain("\nFAKE");
+    }
 }
