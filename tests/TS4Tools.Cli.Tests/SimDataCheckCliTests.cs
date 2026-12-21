@@ -482,6 +482,48 @@ public class SimDataCheckCliTests
     }
 
     [Fact]
+    public void CountPackageFiles_StopsAtACancel_AlsoInAFolderWithNoPackage()
+    {
+        // Review round 8: the cancel test ran only for a package file, so Ctrl+C had no effect during the walk of a
+        // large tree with no package (4 s for /proc).
+        using var scratch = new Scratch();
+        string folder = scratch.PathOf("plain");
+        Directory.CreateDirectory(Path.Combine(folder, "sub"));
+        File.WriteAllText(Path.Combine(folder, "readme.txt"), "x");
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+
+        var count = () => Commands.SimDataCommand.CountPackageFiles(folder, cancelled.Token);
+
+        count.Should().Throw<OperationCanceledException>();
+    }
+
+    [Fact]
+    public void CountPackageFiles_SaysWhenTheCountCanBeTooLow()
+    {
+        using var scratch = new Scratch();
+        string folder = scratch.PathOf("deep");
+        string level5 = Path.Combine(folder, "1", "2", "3", "4", "5");
+        Directory.CreateDirectory(level5);
+        File.WriteAllText(Path.Combine(folder, "a.package"), "x");
+        File.WriteAllText(Path.Combine(level5, "b.package"), "x");
+        var none = TestContext.Current.CancellationToken;
+
+        // The files of the folder and of 5 levels of subfolders count, and nothing is left out.
+        Commands.SimDataCommand.CountPackageFiles(folder, none).Should().Be((2, true));
+
+        // A sixth level is left out, so the count can be too low.
+        Directory.CreateDirectory(Path.Combine(level5, "6"));
+        File.WriteAllText(Path.Combine(level5, "6", "c.package"), "x");
+        Commands.SimDataCommand.CountPackageFiles(folder, none).Should().Be((2, false));
+
+        // The walk looks at a limited number of files and folders.
+        var (count, all) = Commands.SimDataCommand.CountPackageFiles(folder, none, maxEntries: 1);
+        count.Should().BeLessThan(2);
+        all.Should().BeFalse();
+    }
+
+    [Fact]
     public async Task SourceWithASpace_IsQuoted()
     {
         using var scratch = new Scratch();

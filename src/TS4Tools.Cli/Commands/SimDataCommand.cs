@@ -164,9 +164,9 @@ internal static class SimDataCommand
                     }
                     else
                     {
-                        int packageFiles = CountPackageFiles(path, context.CancellationToken);
+                        var (packageFiles, all) = CountPackageFiles(path, context.CancellationToken);
                         inputs.Add(new InputSpec(path, null, "the folder is no unpack folder: no file name in it holds a resource key. " + (packageFiles > 0
-                            ? $"It holds {packageFiles}{(packageFiles == MaxCountedPackageFiles ? " or more" : "")} package file(s), its subfolders included: give each package as a path"
+                            ? $"It holds {packageFiles}{(all ? "" : " or more")} package file(s), its subfolders included: give each package as a path"
                             : "Give a package, an unpack folder, or a file whose name is a key")));
                     }
                 }
@@ -247,47 +247,67 @@ internal static class SimDataCommand
     /// <summary>The count of package files stops at this number: the message needs no exact count of a large tree.</summary>
     private const int MaxCountedPackageFiles = 1000;
 
+    /// <summary>The count of package files looks at this many files and folders at most (a home folder given by mistake).</summary>
+    internal const int MaxCountedEntries = 100_000;
+
     /// <summary>
     /// The number of package files in a folder and its subfolders, for the message about a folder with no resource
     /// file. A Mods folder keeps most packages in subfolders, and the game reads them 5 levels deep. The count goes by
-    /// the name only and opens no file, skips a folder that it cannot read, and stops at
-    /// <see cref="MaxCountedPackageFiles"/>. It does not go into a link to a folder, so a link back to a parent
-    /// counts no file two times. The test is the target of the link and not the reparse point attribute, because a
-    /// folder that a cloud service keeps (OneDrive) has that attribute too and is no link. (Not tested on such a
-    /// folder.)
+    /// the name only and opens no file. <c>All</c> is false when the count can be too low: it stopped at
+    /// <see cref="MaxCountedPackageFiles"/> or after <paramref name="maxEntries"/> entries, it left out a folder
+    /// below the fifth level, or it could not read a folder or a link. The message then says "or more".
+    /// The count does not go into a link to a folder, so a link back to a parent counts no file two times. The test
+    /// is the target of the link and not the reparse point attribute, because a folder that a cloud service keeps
+    /// (OneDrive) has that attribute too and is no link. (Not tested on such a folder.)
+    /// The cancel test runs for each entry: the walk of a large tree with no package must end at Ctrl+C.
     /// </summary>
-    private static int CountPackageFiles(string path, CancellationToken cancellationToken)
+    internal static (int Count, bool All) CountPackageFiles(string path, CancellationToken cancellationToken,
+        int maxEntries = MaxCountedEntries)
     {
-        var options = new EnumerationOptions
-        {
-            RecurseSubdirectories = true,
-            MaxRecursionDepth = 5,
-            IgnoreInaccessible = true,
-            AttributesToSkip = 0,
-        };
-        var files = new System.IO.Enumeration.FileSystemEnumerable<bool>(path, (ref _) => true, options)
-        {
-            ShouldIncludePredicate = (ref entry) =>
-                !entry.IsDirectory && entry.FileName.EndsWith(".package", StringComparison.OrdinalIgnoreCase),
-            ShouldRecursePredicate = (ref entry) =>
-                (entry.Attributes & FileAttributes.ReparsePoint) == 0 || entry.ToFileSystemInfo().LinkTarget is null,
-        };
+        const int MaxDepth = 5;
         int count = 0;
-        try
+        int entries = 0;
+        bool all = true;
+        var folders = new Stack<(string Path, int Depth)>();
+        folders.Push((path, 0));
+        while (folders.TryPop(out var folder))
         {
-            foreach (bool _ in files)
+            try
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (++count == MaxCountedPackageFiles)
-                    break;
+                // No option to skip what cannot be read: such a folder throws here, and the count then says "or more".
+                var options = new EnumerationOptions { IgnoreInaccessible = false, AttributesToSkip = 0 };
+                foreach (var entry in new DirectoryInfo(folder.Path).EnumerateFileSystemInfos("*", options))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (++entries > maxEntries)
+                        return (count, false);
+                    if ((entry.Attributes & FileAttributes.Directory) == 0)
+                    {
+                        if (entry.Name.EndsWith(".package", StringComparison.OrdinalIgnoreCase) && ++count == MaxCountedPackageFiles)
+                            return (count, false);
+                    }
+                    else if ((entry.Attributes & FileAttributes.ReparsePoint) != 0 && entry.LinkTarget is not null)
+                    {
+                        // A link to a folder: not entered.
+                    }
+                    else if (folder.Depth == MaxDepth)
+                    {
+                        all = false;
+                    }
+                    else
+                    {
+                        folders.Push((entry.FullName, folder.Depth + 1));
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // The count is only a hint in an error message: it goes on with the other folders.
+                all = false;
             }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // The count is only a hint in an error message: what was counted so far is enough.
-        }
 
-        return count;
+        return (count, all);
     }
 
     /// <summary>The resource files of an unpack folder.</summary>
