@@ -373,6 +373,78 @@ public class SimDataCheckCliTests
         err.Should().NotContain("al");
     }
 
+    /// <summary>
+    /// The name of a fake profile folder whose path holds a backslash on every system. On Windows each path has
+    /// one. On Linux and macOS a backslash is a plain character of a name, so the folder gets one. The command
+    /// doubles each backslash on its lines, and the profile folder must be hidden before that: afterwards the text of
+    /// the line no longer holds the folder as the redactor knows it.
+    /// </summary>
+    private static string MarkerFolder => OperatingSystem.IsWindows() ? "MARKER_ACCOUNT" : @"MARKER\ACCOUNT";
+
+    [Fact]
+    public async Task ProfileFolder_IsHiddenOnNoteAndWarningLines_AndStandardOutputKeepsThePath()
+    {
+        // Every line on standard error hides the profile folder, not only the error line of the test above, and it
+        // is hidden before the escape (see MarkerFolder). Standard output keeps the path as it is, because scripts
+        // read it.
+        const string marker = "MARKER";
+        using var scratch = new Scratch();
+        string profile = scratch.PathOf(MarkerFolder);
+        Directory.CreateDirectory(profile);
+        var redactor = new TS4Tools.Privacy.PathRedactor(profile, null, TS4Tools.Privacy.PathRules.Current);
+        // The instance type of the first tuning holds a line break, which gives a warning about the group.
+        var odd = Encoding.UTF8.GetBytes("""<I c="Buff" i="buff&#10;x" m="buffs.buff" n="buff_a" s="1"><T n="mood_weight">3</T></I>""");
+        var package = await TestPackages.CreateAsync(Path.Combine(profile, "mod.package"),
+        [
+            new(new ResourceKey(TuningType, 0, 1), odd),
+            new(new ResourceKey(SimDataTuningCheck.SimDataTypeId, BuffGroup, 1), SimData("buff_a", 3)),
+            new(new ResourceKey(TuningType, 0, 2), Tuning("buff_b", 2, Members)),
+            new(new ResourceKey(SimDataTuningCheck.SimDataTypeId, BuffGroup, 2), SimData("buff_b", 20)),
+            new(new ResourceKey(SimDataTuningCheck.SimDataTypeId, BuffGroup, 3), SimData("buff_c", 3)),
+        ]);
+
+        var run = await CliRunner.RunAsync(redactor, "simdata", "check", package, package, "--all");
+
+        run.ExitCode.Should().Be(1);
+        string token = TS4Tools.Privacy.PathRules.Current.ProfileToken;
+        string[] lines = run.Err.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        lines.Should().Contain(l => l.StartsWith("warning: simdata: path ", StringComparison.Ordinal) && l.Contains("checked one time"),
+            "the same path two times");
+        lines.Should().Contain(l => l.StartsWith("warning: ", StringComparison.Ordinal) && l.Contains(":545AC67A:"), "a warning of a pair");
+        lines.Should().Contain(l => l.StartsWith("note: ", StringComparison.Ordinal) && l.Contains("no tuning in the input"));
+        lines.Should().Contain(l => l.StartsWith("note: ", StringComparison.Ordinal) && l.Contains("not judged"));
+        lines.Where(l => l.StartsWith("warning: ", StringComparison.Ordinal) || l.StartsWith("note: ", StringComparison.Ordinal))
+            .Should().AllSatisfy(l => l.Should().Contain(token));
+        run.Err.Should().NotContain(marker);
+        run.Out.Should().StartWith("differ ").And.Contain(marker, "standard output keeps the path as it is");
+    }
+
+    [Fact]
+    public async Task Json_SourceKeepsThePath_AndTheTextOfAnErrorHidesTheProfileFolder()
+    {
+        const string marker = "MARKER";
+        using var scratch = new Scratch();
+        string profile = scratch.PathOf(MarkerFolder);
+        Directory.CreateDirectory(profile);
+        var redactor = new TS4Tools.Privacy.PathRedactor(profile, null, TS4Tools.Privacy.PathRules.Current);
+        // The test holds the package open with FileShare.None, so the open of the command fails with a message that
+        // holds the full path (on Linux and macOS too, in one process).
+        string broken = await TestPackages.CreateAsync(Path.Combine(profile, "locked.package"),
+            [new(new ResourceKey(TuningType, 0, 1), Tuning("buff_a", 1, Members))]);
+        CliRun run;
+        await using (new FileStream(broken, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            run = await CliRunner.RunAsync(redactor, "simdata", "check", broken, "--json");
+
+        run.ExitCode.Should().Be(1);
+        using var doc = JsonDocument.Parse(run.Out);
+        var finding = doc.RootElement.GetProperty("findings")[0];
+        finding.GetProperty("status").GetString().Should().Be("error");
+        finding.GetProperty("source").GetString().Should().Be(broken, "a script opens this path");
+        string text = finding.GetProperty("text").GetString()!;
+        text.Should().Contain("locked.package", "the message of the failure names the file");
+        text.Should().NotContain(marker).And.Contain(TS4Tools.Privacy.PathRules.Current.ProfileToken);
+    }
+
     [Fact]
     public async Task SourceWithASpace_IsQuoted()
     {

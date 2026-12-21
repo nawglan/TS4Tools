@@ -1205,9 +1205,11 @@ What it compares:
   lists such a list as an `order only` note, because the game itself ships lists in another order. When only cells
   that the check does not judge (an enum key, for example) allow the new order, the list is not judged (type
   `Vector order`).
-- A list with other items gives one `differ` line for each tuning item that matches no SimData item. That item is
+- A list with other items gives `differ` lines for each tuning item that matches no SimData item. That item is
   compared with a SimData item that is left over, in order, under `path[n]`, where n is the place of the item in the
-  tuning. For example, tuning `[1,2,4]` against SimData `[2,3,1]` gives `nums[2] tuning=4 simdata=3`. Only when an item
+  tuning, and each cell of it that differs is one line. So an item with two changed columns gives two lines
+  (`l[0].k` and `l[0].v`), and the number of lines is not the number of items. For example, tuning `[1,2,4]`
+  against SimData `[2,3,1]` gives `nums[2] tuning=4 simdata=3`. Only when an item
   moved on a guess (an enum key, for example) and other items found no match, the list is one difference of type
   `Vector items`, with the SimData value `(no order of the items agrees)`.
 - The name of the instance against the name of the tuning (path `(name)`).
@@ -1239,7 +1241,8 @@ The summary on stderr counts the compared cells, the differences, the lists in a
 not judged, by reason. `--json` writes `{"findings": [...], "summary": {...}}` on stdout. A finding has `status`
 (`differ`, `error`, `warning`, and with `--all` also `order-only`, `not-judged`, `no-tuning`), `source`, `key`,
 `tuningSource`, `instance`, `tuning`, `path`, `type`, `reason`, `tuningValue`, `simDataValue`, and `text` for an
-error or a warning. A field with no value is left out: an error of a path has only `status`, `source` and `text`,
+error or a warning. `source` and `tuningSource` hold the path as it is, because a script opens it. `text` hides the
+profile folder, as the lines on stderr do. A field with no value is left out: an error of a path has only `status`, `source` and `text`,
 and only a `not-judged` finding has `reason`. The summary has `complete`: false when the run stopped (cancelled or failed), and the document
 is still valid JSON. Exit code 1 means a difference, or a path or resource that cannot be read.
 

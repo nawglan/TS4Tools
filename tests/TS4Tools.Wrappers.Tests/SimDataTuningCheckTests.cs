@@ -713,6 +713,21 @@ public class SimDataTuningCheckTests
             "test", null, All);
 
     [Fact]
+    public void ListItemWithTwoChangedColumns_GivesOneDifferenceForEachColumn()
+    {
+        // The guide: an item that matches no SimData item is compared with a SimData item that is left over, and
+        // each cell of it that differs is one difference.
+        const string tuned = "<L n=\"l\"><U><T n=\"k\">5</T><L n=\"l\"/><T n=\"v\">6</T></U></L>";
+        const string stored = "<L name=\"l\"><U type=\"Object\" schema=\"N\"><T name=\"k\">2</T><L name=\"l\"/><T name=\"v\">3</T></U></L>";
+
+        var result = SimDataTuningCheck.Compare([Tuning(tuned)], Tree(SimData(Column("l", "Vector"), stored, NodeSchema)), "test", null, All);
+
+        result.Outcome.Should().Be(SimDataPairOutcome.Compared, result.Error);
+        result.Findings.Where(f => f.Status == SimDataCellStatus.Differ).Select(f => f.Path)
+            .Should().BeEquivalentTo(["l[0].k", "l[0].v"]);
+    }
+
+    [Fact]
     public void NestedLists_WithADifferenceAtTheDeepestLevel_ReportItInFewSteps()
     {
         // Review round 3: a difference deep down made each level compare its items again (the first pass was not in
