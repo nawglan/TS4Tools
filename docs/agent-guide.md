@@ -617,6 +617,12 @@ and two fields on each resource that was not written:
   0), and no `file` or `sha256`.
 - An older `ts4tools` refuses a manifest of version 3. Without that refusal it would drop each resource that was not
   written as a missing file.
+  For the same reason, `pack` refuses a manifest of version 1 or 2 that has a `filter`, or a resource with
+  `unpacked` or `sourceIndex`.
+- `unpack --type` hashes and reads the package through one handle. If the length or the write time of the package
+  changes during the unpack, it stops with an error and writes no `manifest.json`. The folder then holds files of a
+  package that changed, so run `unpack` again with `--force`. `unpack --type` and the `pack` of its folder refuse a
+  package whose length and write time cannot be read, because they could not see such a change.
 - `pack` refuses a manifest whose fields do not fit together: a resource with `"unpacked": false` and a `file`,
   `form` or `sha256`, a `sourceIndex` on any other resource, one `sourceIndex` on two resources, a resource of a
   version 3 manifest that was unpacked and has no `file`, and a `sourceIndex` at which the source package holds

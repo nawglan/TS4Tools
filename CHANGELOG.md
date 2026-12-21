@@ -42,22 +42,7 @@ Blend geometry (BGEO, type `0x067CAA11`, issue #104):
   of 0.6.2 described one running index over all LODs with no such step. That rule gives an index outside its LOD in
   4,704 of the 4,776 BGEO resources of the game.
 
-### Additions
-
-- `BlendGeometryResource.ResolveVectorIndexes()` returns, for each blend map entry, the index of its first delta
-  vector in `Vectors`, or -1 for an entry with no flag. Every other value is a valid index: the one or two vectors
-  that the flags of the entry use lie inside `Vectors`. For damaged data, where a flagged entry gives an index
-  outside `Vectors`, the method throws `ResourceFormatException` with the number of the entry. It throws
-  `InvalidOperationException` when the vertex counts of `Lods` do not add up to the number of `BlendMap` entries,
-  or the vector counts do not add up to the number of `Vectors`, as a save does.
-
-### Additions
-
-- `ts4tools unpack --type 0xT[,0xT]` writes only the files of those types (#154). `ts4tools pack` copies the other
-  resources from the package that was unpacked, as they are. `pack --source <package>` gives the new place of that
-  package.
-
-### Changes in behavior
+`ts4tools unpack --type` and the `pack` of its directory (#154):
 
 - The manifest of `unpack --type` has `formatVersion` 3. It has a `filter` object (the types, and the path, size and
   SHA-256 of the source package), and each resource that was not written has `"unpacked": false`, a `sourceIndex` and
@@ -65,7 +50,8 @@ Blend geometry (BGEO, type `0x067CAA11`, issue #104):
   reads the manifest must expect resources with no `file`. An unpack without `--type` writes the manifest as before
   (version 1, or 2 with a converted SimData file).
 - `pack` of such a directory stops with an error, and writes nothing, when the source package is missing or is not the
-  same file (another size or SHA-256), when it changes or cannot be read during the pack, or when the manifest names it
+  same file (another size or SHA-256), when it changes or cannot be read during the pack, when its length and write
+  time cannot be read, or when the manifest names it
   by a network or device path (a path that starts with two separators, or a separator and `?`) or by a path that is
   not absolute on this system. In the last two cases give the package with `--source`. No other program may
   have the package open for writing while `unpack --type` or such a `pack` runs. On Windows the two commands refuse
@@ -77,7 +63,21 @@ Blend geometry (BGEO, type `0x067CAA11`, issue #104):
   `.1` the second, and so on. A suffix beyond the resources with the key adds a duplicate, as before.
 - The save of a package (`DbpfPackage.SaveAsync`, `SaveAsAsync`, `SaveToStreamAsync`, and so `pack`) no longer keeps the
   stored bytes of each resource until it ends. The peak memory of `pack` on the 750 MB `ClientFullBuild0.package` fell
-  from 3.17 GB to 3.04 GB. The output does not change.
+  by about 4 % (it is about 3 GB). The output does not change.
+- `pack` refuses a manifest of version 1 or 2 that has a `filter`, or a resource with `unpacked` or `sourceIndex`.
+  These fields need version 3, the number that makes 0.6.2 and older refuse the manifest.
+
+### Additions
+
+- `BlendGeometryResource.ResolveVectorIndexes()` returns, for each blend map entry, the index of its first delta
+  vector in `Vectors`, or -1 for an entry with no flag. Every other value is a valid index: the one or two vectors
+  that the flags of the entry use lie inside `Vectors`. For damaged data, where a flagged entry gives an index
+  outside `Vectors`, the method throws `ResourceFormatException` with the number of the entry. It throws
+  `InvalidOperationException` when the vertex counts of `Lods` do not add up to the number of `BlendMap` entries,
+  or the vector counts do not add up to the number of `Vectors`, as a save does.
+- `ts4tools unpack --type 0xT[,0xT]` writes only the files of those types (#154). `ts4tools pack` copies the other
+  resources from the package that was unpacked, as they are. `pack --source <package>` gives the new place of that
+  package.
 
 ## 0.6.2
 

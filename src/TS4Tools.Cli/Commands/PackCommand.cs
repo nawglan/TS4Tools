@@ -158,8 +158,9 @@ internal static class PackCommand
             byte[] data = await ReadResourceFileAsync(full, ct).ConfigureAwait(false);
             if (replaced)
             {
-                // A file with the key of one resource that was not unpacked: the user extracted it, edited it and put
-                // it back. It takes the place of the copy, with the label and Unknown2 of the entry.
+                // A file with the name that a full unpack gives a resource that was not unpacked (the key, and the
+                // .n suffix for a duplicate; see FindReplacements): the user extracted it, edited it and put it back.
+                // It takes the place of the copy, with the label and Unknown2 of the entry.
                 edited++;
                 context.Err.WriteLine($"replaced: {file} takes the place of {KeyFormat.Compact(key)} of the source package");
                 byte[] stored = ToResourceData(key, data, file);

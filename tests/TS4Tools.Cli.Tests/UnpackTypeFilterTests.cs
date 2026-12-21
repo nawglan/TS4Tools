@@ -703,6 +703,12 @@ public class UnpackTypeFilterTests
         { "bad-sha", "filter.sourceSha256 must be 64 hex digits" },
         { "empty-path", "filter.sourceFullPath must not be empty" },
         { "no-filter", "has no \"filter\"" },
+        // The fields of 'unpack --type' under an older version number: 0.6.2 would read such a manifest and drop
+        // each resource that was not unpacked.
+        { "version-1", "has a \"filter\", which needs formatVersion 3, but its formatVersion is 1" },
+        { "version-2-no-filter", "has \"unpacked\" or \"sourceIndex\", which need formatVersion 3" },
+        { "version-1-sourceIndex-only", "has \"unpacked\" or \"sourceIndex\", which need formatVersion 3" },
+        { "version-1-unpacked-true", "has \"unpacked\" or \"sourceIndex\", which need formatVersion 3" },
     };
 
     [Theory]
@@ -733,6 +739,23 @@ public class UnpackTypeFilterTests
                 case "bad-sha": filter["sourceSha256"] = "xyz"; break;
                 case "empty-path": filter["sourceFullPath"] = ""; break;
                 case "no-filter": m.Remove("filter"); break;
+                case "version-1": m["formatVersion"] = 1; break;
+                case "version-2-no-filter": m["formatVersion"] = 2; m.Remove("filter"); break;
+                case "version-1-sourceIndex-only":
+                    m["formatVersion"] = 1;
+                    m.Remove("filter");
+                    foreach (var entry in r) entry!.AsObject().Remove("unpacked");
+                    break;
+                case "version-1-unpacked-true":
+                    m["formatVersion"] = 1;
+                    m.Remove("filter");
+                    foreach (var entry in r)
+                    {
+                        entry!.AsObject().Remove("unpacked");
+                        entry.AsObject().Remove("sourceIndex");
+                    }
+                    r[5]!["unpacked"] = true;
+                    break;
             }
         });
 
@@ -780,6 +803,37 @@ public class UnpackTypeFilterTests
         // Linux and macOS do not enforce it, so the length and write time must tell.
         await File.AppendAllTextAsync(original, "x");
         source.ChangedSinceOpen().Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task SourcePackage_StampCannotBeReadAtTheOpen_IsRefused()
+    {
+        // Two stamps that cannot be read compare as equal, so the check for a change would say "unchanged".
+        using var scratch = new Scratch();
+        string original = await CreateSampleAsync(scratch);
+
+        var act = async () => await SourcePackage.OpenAsync(original, checkSize: null, PathRedactor.None,
+            CancellationToken.None, readStamp: _ => null);
+
+        (await act.Should().ThrowAsync<CliException>()).Which.Message.Should()
+            .Contain("the length and the write time of the open file cannot be read");
+        // The handle is closed: the file can be opened for writing again (Windows refuses that for an open source).
+        await File.AppendAllTextAsync(original, "x");
+    }
+
+    [Fact]
+    public async Task SourcePackage_StampCannotBeReadLater_CountsAsChanged()
+    {
+        using var scratch = new Scratch();
+        string original = await CreateSampleAsync(scratch);
+        bool fail = false;
+        await using var source = await SourcePackage.OpenAsync(original, checkSize: null, PathRedactor.None,
+            CancellationToken.None, readStamp: handle => fail ? null : FileStamp.Of(handle));
+        source.ChangedSinceOpen().Should().BeFalse();
+
+        fail = true;
+
+        source.ChangedSinceOpen().Should().BeTrue("a file that cannot be watched counts as changed");
     }
 
     [Fact]

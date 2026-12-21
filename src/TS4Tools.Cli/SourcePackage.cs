@@ -19,13 +19,16 @@ namespace TS4Tools.Cli;
 internal sealed class SourcePackage : IAsyncDisposable
 {
     private readonly FileStream _stream;
-    private readonly FileStamp? _stamp;
+    private readonly FileStamp _stamp;
+    private readonly Func<Microsoft.Win32.SafeHandles.SafeFileHandle, FileStamp?> _readStamp;
 
-    private SourcePackage(string path, FileStream stream, FileStamp? stamp, DbpfPackage package, string sha256)
+    private SourcePackage(string path, FileStream stream, FileStamp stamp,
+        Func<Microsoft.Win32.SafeHandles.SafeFileHandle, FileStamp?> readStamp, DbpfPackage package, string sha256)
     {
         Path = path;
         _stream = stream;
         _stamp = stamp;
+        _readStamp = readStamp;
         Package = package;
         Sha256 = sha256;
     }
@@ -37,7 +40,7 @@ internal sealed class SourcePackage : IAsyncDisposable
     public DbpfPackage Package { get; }
 
     /// <summary>The length of the file in bytes when it was opened.</summary>
-    public long Size => _stamp?.Length ?? _stream.Length;
+    public long Size => _stamp.Length;
 
     /// <summary>SHA-256 of the whole file, lowercase hex.</summary>
     public string Sha256 { get; }
@@ -51,9 +54,14 @@ internal sealed class SourcePackage : IAsyncDisposable
     /// refused the length.</exception>
     /// <exception cref="CliException">The file cannot be opened, for example because another program has it open for
     /// writing; the message ends with a hint.</exception>
+    /// <exception cref="CliException">The length and the write time of the open file cannot be read. Without them
+    /// <see cref="ChangedSinceOpen"/> cannot tell a change, so the file is not used.</exception>
+    /// <param name="readStamp">Reads the length and the write time of the open file (replaceable for tests); null
+    /// for <see cref="FileStamp.Of(Microsoft.Win32.SafeHandles.SafeFileHandle)"/>.</param>
     public static async Task<SourcePackage> OpenAsync(string path, Action<long>? checkSize, PathRedactor redactor,
-        CancellationToken ct)
+        CancellationToken ct, Func<Microsoft.Win32.SafeHandles.SafeFileHandle, FileStamp?>? readStamp = null)
     {
+        readStamp ??= FileStamp.Of;
         if (!File.Exists(path))
             throw new CliException($"package not found: {path}");
         FileStream stream;
@@ -73,12 +81,16 @@ internal sealed class SourcePackage : IAsyncDisposable
         }
         try
         {
-            var stamp = FileStamp.Of(stream.SafeFileHandle);
-            checkSize?.Invoke(stamp?.Length ?? stream.Length);
+            // The check for a change fails closed: two stamps that cannot be read would compare as equal, and the
+            // run would go on with a file that it cannot watch.
+            if (readStamp(stream.SafeFileHandle) is not { } stamp)
+                throw new CliException(
+                    $"{path}: the length and the write time of the open file cannot be read, so a change of the file during the run cannot be seen. Copy the package to another folder and use the copy.");
+            checkSize?.Invoke(stamp.Length);
             byte[] hash = await SHA256.HashDataAsync(stream, ct).ConfigureAwait(false);
             stream.Position = 0;
             var package = await PackageFiles.OpenReadAsync(stream, path, ct).ConfigureAwait(false);
-            return new SourcePackage(path, stream, stamp, package, Convert.ToHexStringLower(hash));
+            return new SourcePackage(path, stream, stamp, readStamp, package, Convert.ToHexStringLower(hash));
         }
         catch
         {
@@ -89,9 +101,10 @@ internal sealed class SourcePackage : IAsyncDisposable
 
     /// <summary>
     /// True when the length or the write time of the open file is not what it was at <see cref="OpenAsync"/>: another
-    /// program wrote the file, and what was read from it is not the file of the hash.
+    /// program wrote the file, and what was read from it is not the file of the hash. Also true when the length and
+    /// the write time can no longer be read: the file then counts as changed, because nothing shows that it is not.
     /// </summary>
-    public bool ChangedSinceOpen() => FileStamp.Of(_stream.SafeFileHandle) != _stamp;
+    public bool ChangedSinceOpen() => _readStamp(_stream.SafeFileHandle) != _stamp;
 
     public async ValueTask DisposeAsync()
     {

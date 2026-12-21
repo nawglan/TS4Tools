@@ -77,12 +77,22 @@ internal sealed class PackageManifest
         manifest.Resources ??= [];
         if (manifest.Resources.Count > PackageLimits.MaxResourceCount)
             throw new CliException($"{path}: too many resources ({manifest.Resources.Count})");
+        // The fields of 'unpack --type' need version 3. The number is what makes an older ts4tools refuse the
+        // manifest: 0.6.2 does not know these fields, so under version 1 or 2 it would take each resource that was
+        // not unpacked for a missing file and drop it.
+        bool filtered = manifest.FormatVersion >= FilteredFormatVersion;
+        if (!filtered && manifest.Filter is not null)
+            throw new CliException(
+                $"{path}: the manifest has a \"filter\", which needs formatVersion {FilteredFormatVersion}, but its formatVersion is {manifest.FormatVersion}");
         var sourceIndexes = new HashSet<int>();
         foreach (var resource in manifest.Resources)
         {
             if (resource.Form is not (null or ManifestResource.SimDataXmlForm))
                 throw new CliException($"{path}: resource '{resource.File}' has an unknown form '{resource.Form}'");
             string entry = $"{resource.Type}/{resource.Group}/{resource.Instance}";
+            if (!filtered && (resource.Unpacked is not null || resource.SourceIndex is not null))
+                throw new CliException(
+                    $"{path}: resource {entry} has \"unpacked\" or \"sourceIndex\", which need formatVersion {FilteredFormatVersion}, but the formatVersion of the manifest is {manifest.FormatVersion}");
             if (resource.Unpacked == false)
             {
                 if (manifest.Filter is null)
