@@ -1181,12 +1181,14 @@ What it reads:
 
 - A `<path>` is a package, an unpack folder, or a file whose name is a key. In an unpack folder, the files in
   `resources/` can have names in the `_` form or the S4S form, and SimData can be binary or S4S XML. All files that you
-  give on their own form one input. A folder with no `resources/` folder in which no file name holds a key is an
-  error, so a folder of packages (a Mods folder) does not pass as a check that found nothing: give each package as a
-  path. The packages of a Mods folder lie in subfolders too, so use
-  `find Mods -iname '*.package' -exec ts4tools simdata check {} +`. The error gives the number of package files in the
-  folder and its subfolders, 5 levels deep. It says "or more" when the count can be too low: it stops at 1,000 package
-  files or after 100,000 files and folders, and it leaves out a deeper folder, a link to a folder and a folder that it cannot read.
+  give on their own form one input. A folder with no `resources/` folder in which no file name holds a key is an error,
+  so a folder of packages (a Mods folder) does not pass as a check that found nothing: give each package as a path. The
+  packages of a Mods folder lie in subfolders too, so use
+  `find Mods -iname '*.package' -exec ts4tools simdata check {} +`.
+  The error gives the number of package files in the folder and its subfolders, 5 levels deep. It says "or more"
+  when the count can be too low: it stops at 1,000 package files or after 100,000 files and folders, and it leaves out a
+  deeper folder, a link to a folder and a folder that it cannot read. When such a search finds no package file, the
+  error gives no number and says that the search did not read all of the folder.
 - Each SimData (type `0x545AC67A`) pairs with the tuning of the same instance in the same input. The tuning is a tuning
   file or the combined tuning (`0x62E94D38`) of a game package. The check expands the shared nodes of combined tuning.
 - The group of a SimData is the FNV-24 hash of the instance type of its tuning (`buff` gives `0x0017E8F6`). When more

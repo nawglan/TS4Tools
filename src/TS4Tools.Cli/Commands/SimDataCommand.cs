@@ -168,7 +168,7 @@ internal static class SimDataCommand
                         inputs.Add(new InputSpec(path, null, "the folder is no unpack folder: no file name in it holds a resource key. " + (packageFiles > 0
                             ? $"It holds {packageFiles}{(all ? "" : " or more")} package file(s), its subfolders included: give each package as a path"
                             : "Give a package, an unpack folder, or a file whose name is a key"
-                                + (all ? "" : ". The search for package files did not read all of the folder"))));
+                                + (all ? "" : ". The search for package files did not read all of the folder: it stops at a limit, and it leaves out a link to a folder, a folder below the fifth level and a folder that it cannot read"))));
                     }
                 }
                 else if (IsPackage(path))
