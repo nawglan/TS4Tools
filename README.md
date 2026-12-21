@@ -90,8 +90,8 @@ and `osx-arm64`). The Windows archives are `.zip` files, and the others are `.ta
 Both executables are self-contained single files that need no installed .NET runtime. The `ts4tools` file is the
 same in the two archives of a platform.
 
-From v0.2.0 each archive also contains `LICENSE` (GPLv3), `NOTICE` (attribution for the s4pi/s4pe code this project
-derives from) and `THIRD-PARTY-NOTICES.txt` (licences of the bundled .NET runtime, Avalonia and other libraries).
+From v0.2.0 each archive also contains `LICENSE` (GPLv3), `NOTICE` (attribution for the code this project derives from
+or uses as a reference) and `THIRD-PARTY-NOTICES.txt` (licences of the bundled .NET runtime, Avalonia and other libraries).
 
 Releases after v0.6.1 also have a `SHA256SUMS` file with the SHA-256 hash of each archive. To make sure that a
 download is complete, put the file beside the archive and run `sha256sum --check --ignore-missing SHA256SUMS` (on
@@ -126,7 +126,7 @@ This only concerns building from source. The release executables above are self-
 
 ## Original Project Credits
 
-This project builds upon the foundation laid by the original s4pe/s4pi contributors. Without their pioneering work on Sims modding tools, this project would not exist.
+This project builds upon the foundation laid by the original s4pe/s4pi contributors. Without their pioneering work on Sims modding tools, this project would not exist. The sections below also credit the other projects that TS4Tools uses as a reference.
 
 ### Original Contributors
 
@@ -147,18 +147,21 @@ This project builds upon the foundation laid by the original s4pe/s4pi contribut
 ### TS4 MorphMaker
 
 The work on CAS morphs (sliders, presets, deformer maps, blend geometry and bone deltas) uses
-[TS4 MorphMaker](https://github.com/CmarNYC-Tools/TS4MorphMaker) as its reference.
+[TS4 MorphMaker](https://github.com/CmarNYC-Tools/TS4MorphMaker) as a reference.
 
-- **cmar ([CmarNYC](https://github.com/cmarNYC))** - Wrote TS4 MorphMaker and the Xmods Data Library inside it
-- **[Andrew](https://github.com/andrews4s)** - Maintains the CmarNYC-Tools repository, which holds the last source
-  release of cmar (version 4.5.2) and later changes
+- **cmar (CmarNYC)** - Wrote TS4 MorphMaker and the Xmods Data Library code in it
+- **[Andrew](https://github.com/andrews4s)** - Maintains the CmarNYC-Tools repository, which holds cmar's last source
+  release (version 4.5.2) and later changes
 
-The MorphMaker source gives credit to these people, and so does this project:
+The MorphMaker source credits these people for parts of MorphMaker that concern morphs and their formats:
 
-- **tau534** - The LRLE image code, together with cmar
-- **EA / SimGuruModSquad** - The file description and the code of the deformer map (DMAP)
-- **[Kuree](https://github.com/Kuree)** - The first translation of the deformer map code into C#
-- **R. Potter** - The article "A Vector Type for C#" on codeproject.com, which the vector code adapts in parts
+- **tau534** - The LRLE image code of MorphMaker (`LRLE.cs`), together with cmar
+- **EA / SimGuruModSquad** - The file description and the code that MorphMaker's deformer map code (`DMAP.cs`) comes
+  from
+- **Kuree** - The first translation of that deformer map code into C#
+- **Peter Jones** - The BoneDelta format, which comes from s3pe (`BOND.cs`)
+- **R. Potter** - The article "A Vector Type for C#" on codeproject.com. Parts of MorphMaker's `Geometry.cs` are adapted
+  from it
 
 TS4Tools takes no game data, binaries or signing key from TS4 MorphMaker. `NOTICE` has the copyright notice, and
 `docs/licensing.md` has the licence review.
@@ -177,7 +180,7 @@ by ChaosMageX). See `NOTICE`.
 
 - [s4pe/s4pi (Sims4Tools)](https://github.com/s4ptacle/Sims4Tools) - The original project this is based on
 - [s3pi/s3pe](http://s3pi.sourceforge.net/) - The Sims 3 predecessor
-- [TS4 MorphMaker](https://github.com/CmarNYC-Tools/TS4MorphMaker) - The reference for CAS morphs
+- [TS4 MorphMaker](https://github.com/CmarNYC-Tools/TS4MorphMaker) - A reference for CAS morphs
 
 ## License
 
@@ -185,8 +188,8 @@ by ChaosMageX). See `NOTICE`.
 
 This project is licensed under GPLv3, consistent with the original s4pe/s4pi project.
 
-The licence text is in [`LICENSE`](LICENSE). [`NOTICE`](NOTICE) carries the copyright notices of the s4pi/s4pe code this
-project derives from. Third-party components and their licences are listed in [`docs/licensing.md`](docs/licensing.md).
+The licence text is in [`LICENSE`](LICENSE). [`NOTICE`](NOTICE) carries the copyright notices of the code this project
+derives from or uses as a reference (s4pi/s4pe, TS4 MorphMaker and others). Third-party components and their licences are listed in [`docs/licensing.md`](docs/licensing.md).
 
 ### Disclaimer
 
