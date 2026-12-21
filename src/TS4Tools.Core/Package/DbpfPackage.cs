@@ -847,6 +847,10 @@ public sealed class DbpfPackage : IMutablePackage
     /// <remarks>Source: legacy_references/Sims4Tools/s4pi/Package/Package.cs lines 649-673</remarks>
     private async ValueTask<ResourceReadResult> ReadResourceAsync(ResourceIndexEntry rie, CancellationToken cancellationToken)
     {
+        // An entry of AddStoredCopy: its chunk is in the file of the other package.
+        if (rie.ChunkSource is { } chunkSource && !ReferenceEquals(chunkSource, this))
+            return await chunkSource.ReadResourceAsync(rie, cancellationToken).ConfigureAwait(false);
+
         ThrowIfBackingDamaged();
 
         // Check for invalid offset (new resource not yet written)
@@ -990,6 +994,66 @@ public sealed class DbpfPackage : IMutablePackage
         _resources.Add(entry);
         IsDirty = true;
         return entry;
+    }
+
+    /// <summary>
+    /// Adds an entry that holds the stored chunk of <paramref name="sourceEntry"/>, an entry of the file of
+    /// <paramref name="source"/>, as it is: the same compressed bytes, compression label, sizes and Unknown2. The
+    /// chunk is not read now. A save reads it from the file of <paramref name="source"/>, so that package must stay
+    /// open until the save ends.
+    /// </summary>
+    /// <remarks>
+    /// Planned difference from legacy: s4pe imports a resource of another package as its decompressed data
+    /// (s4pe/Import/Import.cs lines 418-424), and the save compresses it again (s4pi/Package/Package.cs lines 559-573).
+    /// This copy keeps the bytes of the source, also a RefPack chunk, for which no compressor exists. The entry holds
+    /// no data: the save reads each chunk when it writes it, and keeps only one chunk at a time.
+    /// <c>ts4tools pack</c> uses it for the resources that <c>unpack --type</c> did not write. A failed read of the
+    /// source during the save throws <see cref="StoredCopyReadException"/>.
+    /// Only a package with no file (<see cref="CreateNew"/>) takes such an entry, because an in-place save of a
+    /// package file does not know chunks of another file.
+    /// </remarks>
+    /// <param name="source">An open package with a file.</param>
+    /// <param name="sourceEntry">An entry of <paramref name="source"/> that is not changed in memory.</param>
+    /// <returns>The new entry, at the end of the index.</returns>
+    /// <exception cref="InvalidOperationException">This package has a file, or it is read-only.</exception>
+    /// <exception cref="ArgumentException">The source has no file, or the entry is changed in memory or deleted.</exception>
+    internal IResourceIndexEntry AddStoredCopy(DbpfPackage source, IResourceIndexEntry sourceEntry)
+    {
+        ThrowIfNotWritable();
+        ArgumentNullException.ThrowIfNull(source);
+        if (_stream != null)
+            throw new InvalidOperationException("A stored copy can only be added to a package that has no file.");
+        var src = source.OwnEntry(sourceEntry);
+        if (source._stream == null)
+            throw new ArgumentException("The source package has no file.", nameof(source));
+        if (src.IsDirty || src.ResourceData.HasValue || src.IsDeleted || src.ChunkSource != null ||
+            src.ChunkOffset == 0xFFFFFFFF)
+            throw new ArgumentException("The source entry is changed in memory, so its stored chunk is not its data.",
+                nameof(sourceEntry));
+
+        var entry = new ResourceIndexEntry(src.Key)
+        {
+            ChunkOffset = src.ChunkOffset,
+            FileSize = src.FileSize,
+            MemorySize = src.MemorySize,
+            CompressionTypeInit = src.CompressionType,
+            Unknown2 = src.Unknown2,
+            ChunkSource = source,
+            ElementChanged = OnEntryChanged,
+        };
+        _resources.Add(entry);
+        IsDirty = true;
+        return entry;
+    }
+
+    /// <summary>Reads the stored chunk of an entry whose chunk is in the file of this package, as it is.</summary>
+    internal Task<byte[]> ReadStoredChunkAsync(ResourceIndexEntry entry, CancellationToken cancellationToken)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ThrowIfBackingDamaged();
+        if (_stream == null)
+            throw new InvalidOperationException("Package has no backing stream.");
+        return PackageWriter.ReadChunkAsync(_stream, _streamLock, entry, cancellationToken);
     }
 
     /// <summary>Adds an empty resource (legacy <c>AddResource(rk, null, rejectDups)</c>).</summary>
@@ -1286,7 +1350,20 @@ public sealed class DbpfPackage : IMutablePackage
     /// The package is written to a temporary file next to the target and moved into place. If the folder does not
     /// allow new files, the save throws <see cref="UnauthorizedAccessException"/> and writes nothing.
     /// </remarks>
-    public async ValueTask SaveAsAsync(string path, IProgress<PackageSaveProgress>? progress, CancellationToken cancellationToken = default)
+    public ValueTask SaveAsAsync(string path, IProgress<PackageSaveProgress>? progress, CancellationToken cancellationToken = default)
+        => SaveAsAsync(path, progress, beforeReplace: null, cancellationToken);
+
+    /// <summary>
+    /// <see cref="SaveAsAsync(string, IProgress{PackageSaveProgress}?, CancellationToken)"/>, and runs
+    /// <paramref name="beforeReplace"/> after the temporary file is written and closed, and before it becomes
+    /// <paramref name="path"/>. An exception of <paramref name="beforeReplace"/> ends the save like any other failure:
+    /// the temporary file is removed, and an existing file at <paramref name="path"/> is kept. <c>ts4tools pack</c>
+    /// checks there that the package it copies chunks from did not change. Legacy has no counterpart.
+    /// </summary>
+    /// <exception cref="ArgumentException"><paramref name="beforeReplace"/> is given for a save onto the package's own
+    /// file, which is done in place and has no temporary file to check.</exception>
+    internal async ValueTask SaveAsAsync(string path, IProgress<PackageSaveProgress>? progress, Action? beforeReplace,
+        CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(path);
@@ -1303,6 +1380,8 @@ public sealed class DbpfPackage : IMutablePackage
                 $"Cannot tell whether {fullPath} is this package's own file; not saving.");
         if (match == FileMatch.Same)
         {
+            if (beforeReplace != null)
+                throw new ArgumentException("A save onto the package's own file has no temporary file to check.", nameof(beforeReplace));
             if (!_stream!.CanWrite)
                 throw new InvalidOperationException(
                     $"Cannot save over {fullPath}: the package is open read-only from that file.");
@@ -1334,6 +1413,7 @@ public sealed class DbpfPackage : IMutablePackage
             {
                 await SaveToStreamAsync(tempStream, progress, cancellationToken).ConfigureAwait(false);
             }
+            beforeReplace?.Invoke();
             File.Move(tmpFile, fullPath, overwrite: true);
         }
         finally

@@ -48,6 +48,13 @@ internal sealed record CliContext(TextWriter Out, RedactingTextWriter Err, Cance
     /// </summary>
     public Stream? StandardOutput { get; init; }
 
+    /// <summary>
+    /// Test seam: runs with the path of the source package just before <c>unpack --type</c> and <c>pack</c> check that
+    /// the source did not change since it was opened. A test writes to the file there. Null (the program) runs
+    /// nothing. A field of the context, not a static, because the tests run in parallel.
+    /// </summary>
+    public Action<string>? BeforeSourceCheck { get; init; }
+
     public void Warn(string message) => Err.WriteLine("warning: " + message);
 }
 
@@ -133,7 +140,7 @@ internal static class CliApp
     /// </summary>
     internal static async Task<int> RunAsync(IReadOnlyList<string> args, TextWriter stdout, TextWriter stderr,
         PathRedactor redactor, AsmTuningCache? tuningCache, string? tuningCacheProblem, Stream? standardOutput,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, Action<string>? beforeSourceCheck = null)
     {
         ArgumentNullException.ThrowIfNull(redactor);
         var context = CreateContext(stdout, stderr, redactor, cancellationToken) with
@@ -141,6 +148,7 @@ internal static class CliApp
             TuningCache = tuningCache ?? AsmTuningCache.None,
             TuningCacheProblem = tuningCacheProblem,
             StandardOutput = standardOutput,
+            BeforeSourceCheck = beforeSourceCheck,
         };
         try
         {

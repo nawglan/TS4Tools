@@ -509,8 +509,8 @@ Run it with `dotnet run --project src/TS4Tools.Cli -- <command> ...`, or build i
 ```
 ts4tools info    <package> [--json]
 ts4tools list    <package> [--type 0xTTTTTTTT[,..]] [--json]
-ts4tools unpack  <package> <outdir> [--force] [--parallel N] [--use-s4s-filenames]
-ts4tools pack    <dir> <package> [--force] [--no-compress-new]
+ts4tools unpack  <package> <outdir> [--type 0xTTTTTTTT[,..]] [--force] [--parallel N] [--use-s4s-filenames]
+ts4tools pack    <dir> <package> [--source <package>] [--force] [--no-compress-new]
 ts4tools compare <a.package> <b.package> [--parallel N]
 ts4tools scan    <path>... [--json <file>] [--markdown <file>] [--roundtrip] [--parallel N] [--types 0xT,0xT] [--all] [--quiet]
 ts4tools extract <package> <key> [<file>] [--use-s4s-filenames]
@@ -577,6 +577,60 @@ Manifest (formatVersion 1; version 2 when it lists a converted SimData file, see
 
 `type`, `group` and `instance` are hex strings. Resources are listed in index order. `compressionType` is the index label as a hex string (`0x0000` raw, `0x5A42` ZLIB, `0xFFFF` RefPack, `0xFFE0` deletion record). `unused5` is the 28 header bytes at offset 68 as 56 hex digits. The index fields (`indexCount`, `indexSize`, `indexPosition`, `indexType`, `indexRecordPositionLow`) are informational; `pack` recomputes them.
 
+#### unpack --type
+
+`ts4tools unpack in.package out/ --type 0x03B33DDF,0x545AC67A` writes only the files of those types. The type list
+has the syntax of `list --type`. A value that is not a hex type is a usage error (exit code 2), and a previous unpack
+in `out/` stays as it was. A type with no resource in the package gives a `note:` line on stderr, and the command
+still succeeds. The files have the names of a full unpack, also the `.<n>` suffix of a duplicate key. With
+`--use-s4s-filenames`, `binary-simdata.txt` and `repaired-reads.txt` list only the files that were written.
+
+The manifest still lists every resource of the package in index order. It has `formatVersion` 3, a `filter` object,
+and two fields on each resource that was not written:
+
+```json
+{
+  "formatVersion": 3,
+  "source": "in.package",
+  "filter": {
+    "types": [ "0x03B33DDF" ],
+    "sourcePath": "in.package",
+    "sourceFullPath": "/home/me/mods/in.package",
+    "sourceSize": 123456,
+    "sourceSha256": "<lowercase hex of the whole package file>"
+  },
+  "header": { "...": "as above" },
+  "resources": [
+    { "type": "0x220557DA", "group": "0x00000000", "instance": "0x00000000DEADBEEF",
+      "unpacked": false, "sourceIndex": 0,
+      "compressionType": "0x5A42", "unknown2": 1, "memSize": 1234 },
+    { "type": "0x03B33DDF", "group": "0x00000000", "instance": "0x0000000000002027",
+      "file": "resources/03B33DDF_00000000_0000000000002027.xml",
+      "compressionType": "0x5A42", "unknown2": 1, "memSize": 88, "sha256": "<...>" }
+  ]
+}
+```
+
+- `sourcePath` is the path as the command line gave it. `sourceFullPath` is its absolute path. `pack` reads the
+  package at `sourceFullPath`.
+- A resource that was not written has `"unpacked": false`, its place in the index of the source (`sourceIndex`, from
+  0), and no `file` or `sha256`.
+- An older `ts4tools` refuses a manifest of version 3. Without that refusal it would drop each resource that was not
+  written as a missing file.
+  For the same reason, `pack` refuses a manifest of version 1 or 2 that has a `filter`, or a resource with
+  `unpacked` or `sourceIndex`.
+- `unpack --type` hashes and reads the package through one handle. If the length or the write time of the package
+  changes during the unpack, it stops with an error and writes no `manifest.json`. The folder then holds files of a
+  package that changed, so run `unpack` again with `--force`. `unpack --type` and the `pack` of its folder refuse a
+  package whose length and write time cannot be read, because they could not see such a change.
+- `pack` refuses a manifest whose fields do not fit together: a resource with `"unpacked": false` and a `file`,
+  `form` or `sha256`, a `sourceIndex` on any other resource, one `sourceIndex` on two resources, a resource of a
+  version 3 manifest that was unpacked and has no `file`, and a `sourceIndex` at which the source package holds
+  another key. The error names the manifest and the resource.
+- `sourceFullPath` is the absolute path of the source package, and `sourcePath` can be one too. Such a path can show
+  your profile folder and your account name (for example `/home/<name>/...` or `C:\Users\<name>\...`). Look at
+  `manifest.json` before you share an unpack folder of `unpack --type`.
+
 ### pack behavior
 
 - Resources are written in manifest order. Edited files are picked up. The header is restored from the manifest.
@@ -588,6 +642,47 @@ Manifest (formatVersion 1; version 2 when it lists a converted SimData file, see
 - A manifest that lists a converted file has `formatVersion` 2, and the entry has `"form": "simdata-xml"`. An older tool refuses such a manifest. Without a converted file the manifest stays version 1.
 - The XML that S4S exports has rounded decimals, so a package built from an S4S export can differ from the game in the last digits. The XML of `unpack` keeps every digit.
 - Manifest entries whose file is missing are dropped, with a warning.
+- A manifest of `unpack --type` (see above): `pack` copies each resource with `"unpacked": false` from the source
+  package as it is. The copy has the same stored bytes, the same compression label (also RefPack `0xFFFF`), the same
+  Unknown2 and the same place in the order. It reads each chunk from the source package when it writes it to the
+  output, and keeps one chunk at a time in memory: a pack that copied all 105,457 resources of the 754 MB
+  `ClientFullBuild0.package` peaked at 236 MB.
+- Before it reads a resource file, `pack` checks that the package at `sourceFullPath` exists and has the size and the
+  SHA-256 of the manifest. If not, it stops with an error that names the file and `--source`, and it writes nothing.
+  The hash and the copies read the file through one handle, and other programs cannot open it for writing while it is
+  open on Windows. Linux and macOS do not stop them, so `pack` compares the length and the write time of the source
+  again after it wrote the temporary file and before that file becomes the output. If they changed, or a chunk cannot
+  be read (the file was cut or cannot be read), `pack` stops with an error that names the source, and it leaves no
+  output and no temporary file.
+- `pack --source <package>` reads the source from another place. That file must have the same size and SHA-256.
+  `--source` with a manifest that needs no source is an error. An output that is the source package is refused.
+- `pack` does not open a `sourceFullPath` that is a network or device path: one that starts with two separators, or
+  a separator and `?` (`\\server\share\...`, `//server/share/...`, `\\?\...`, `\\.\...`, `\??\UNC\...`). An unpack folder can come from
+  another person, and on Windows such a path makes the tool contact a server that the manifest chose, which can send
+  your credentials. It also refuses a path that is not absolute on the system that packs. In both cases give the
+  package with `--source`. So a package that was unpacked from a network share needs `--source` at `pack`. This check
+  is on the text of the path and is the same on every system. A path that you give with `--source` is not restricted.
+- A resource that was not unpacked is copied with its stored stream as it is, also a damaged zlib stream. `unpack`
+  does not read it, so it gives no warning for it and `repaired-reads.txt` does not list it, and `pack` does not
+  repair it.
+- A resource that was not unpacked has no file, so you cannot drop it by deleting a file. To drop it, unpack its type
+  too and delete its file.
+- A file in `resources/` with the name that a full unpack gives a resource that was not unpacked takes the place of
+  the copy: you extracted it, edited it and put it back. It counts as edited, keeps the place, the compression label
+  and Unknown2 of the entry, and is compressed as an edited file with that label is (a RefPack label becomes ZLIB, as
+  for every edited file). `pack` writes a `replaced:` line on stderr. The `.n` suffix picks the resource, as in the
+  names of a full unpack: no suffix (or `.0`) is the first resource with the key in index order, `.1` the second, and
+  so on. A suffix beyond the resources with the key adds the file as a duplicate, with a warning: that is how you add
+  a wanted duplicate. When two files pick one resource (for example `x.bnry` and `x.bnry.bak`), the first in name
+  order takes the place and the other is added as a duplicate, with a warning. Files of other keys are added as
+  usual.
+- `unpack --type` and a `pack` that copies read the source through one handle that does not share writing. So no
+  other program may have the package open for writing (Windows refuses the open, and the error says to close that
+  program or to copy the package and use the copy). A plain unpack opens the package so that others can still write
+  it, and does not need this.
+- A resource with no data place in the index (chunk offset `0xFFFFFFFF`) packs as an empty resource with the label of
+  the manifest, as in a full unpack and pack.
+- The output line counts the copies: `(... 0 dropped, 53895 copied from the source package)`.
 - Packing an unchanged directory yields a package identical resource-for-resource to the original (`ts4tools compare` proves it), with one exception: RefPack (`0xFFFF`) resources are re-encoded as ZLIB (`0x5A42`) because, like legacy, TS4Tools has no RefPack compressor; `pack` warns and `compare` reports the label change. A ZLIB entry with equal sizes (see `GetResourceDataAsync` above) can also come back labelled `0x0000`, because the writer keeps zlib data only when it is smaller; `compare` reports that label change and the data is the same.
 - An existing output package is refused unless `--force`; output goes to a temp file first. Manifest paths that escape the directory are rejected. File names may also use the legacy `S4_` export prefix.
 - `--force` (on `unpack` and `pack`) allows overwriting existing output.
@@ -1270,6 +1365,42 @@ my_mod
    - other binary: hex-edit with care, keeping sizes consistent with the format.
 4. `ts4tools pack work/ out.package` (add new files named `<T>_<G>_<I>.<ext>` to add resources).
 5. Verify: `ts4tools compare my.package out.package` to review exactly what changed, then `ts4tools scan out.package --roundtrip`. Note that scan exits 1 whenever any resource is merely unwrapped or newer than legacy, which is normal for game data; compare its per-type counts against a scan of the original rather than relying on the exit code.
+
+### Edit many XML resources at once
+
+`ts4tools` has no XML transform of its own. Use `unpack`, any tool that changes files, and `pack`. That reads the
+package one time and writes it one time, however many resources change. Give `unpack` the types that you edit, so that
+a large package needs no full unpack:
+
+```bash
+T=ts4tools
+$T unpack in.package work/ --type 0x03B33DDF        # only the types to edit
+for f in work/resources/*.xml; do
+  xsltproc fix.xsl "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+done
+$T pack work/ out.package                           # the other resources come from in.package
+$T compare in.package out.package                   # each changed resource
+$T scan out.package --roundtrip
+```
+
+`xsltproc` is on macOS and on most Linux systems. Saxon, `sed`, Python or any other tool works the same way. Keep
+`in.package` where it is until `pack` ends, or give its new place with `pack --source`.
+
+`compare` reports each resource whose bytes changed, also when only the form of the XML changed. An XML tool reads the
+XML and writes it again, and that can change bytes that you did not mean to change. Check these points so that
+`compare` shows only the real changes:
+
+- Encoding: keep UTF-8. Tell the tool to write UTF-8 (in XSLT, `<xsl:output encoding="utf-8"/>`).
+- The byte order mark (BOM, the bytes `EF BB BF` at the start): keep it if the file had one, and do not add one. Look
+  with `head -c 3 file | xxd`.
+- Line endings: tuning files in the game and in mods often have CRLF line endings. An XML parser turns CRLF into LF,
+  so the output has LF. Write CRLF again if the file had it (for example `sed -i 's/$/\r/'` on the LF output, or
+  `unix2dos`).
+- The XML declaration, the quotes around attribute values, the order of attributes, empty elements (`<T/>` or
+  `<T></T>`) and the space between elements can change. Copy the declaration of the input, and use an XSLT with
+  `<xsl:output method="xml" indent="no"/>` and an identity template that copies each node that you do not change.
+- Change only the files that need a change. A file that the tool rewrites with no real change still shows in
+  `compare` when its bytes differ. Test with `grep -l` first, and run the tool on those files only.
 
 ## 15. Further reading
 

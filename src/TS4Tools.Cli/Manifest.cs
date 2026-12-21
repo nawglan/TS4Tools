@@ -19,6 +19,15 @@ internal sealed class PackageManifest
     /// </summary>
     public const int ConvertedFormatVersion = 2;
 
+    /// <summary>
+    /// The format version of a manifest of <c>unpack --type</c>, which lists entries that were not unpacked
+    /// (<see cref="ManifestResource.Unpacked"/> false) and names the source package (<see cref="Filter"/>). A version
+    /// of the tool that does not know these fields refuses such a manifest. Without the refusal it would drop each
+    /// entry that was not unpacked as a missing file, and the package that it writes would lose those resources. A
+    /// manifest of this version can also list a converted file (<see cref="ManifestResource.Form"/>).
+    /// </summary>
+    public const int FilteredFormatVersion = 3;
+
     public const string FileName = "manifest.json";
     public const string ResourcesDirectory = "resources";
 
@@ -26,6 +35,12 @@ internal sealed class PackageManifest
 
     /// <summary>File name (no directory) of the package that was unpacked.</summary>
     public string? Source { get; set; }
+
+    /// <summary>
+    /// What <c>unpack --type</c> wrote and where the other resources are; null for an unpack of every resource.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ManifestFilter? Filter { get; set; }
 
     public ManifestHeader Header { get; set; } = new();
 
@@ -55,18 +70,55 @@ internal sealed class PackageManifest
         }
         if (manifest is null)
             throw new CliException($"{path}: empty manifest");
-        if (manifest.FormatVersion is not (CurrentFormatVersion or ConvertedFormatVersion))
+        if (manifest.FormatVersion is not (CurrentFormatVersion or ConvertedFormatVersion or FilteredFormatVersion))
             throw new CliException(
-                $"{path}: unsupported manifest formatVersion {manifest.FormatVersion} (expected {CurrentFormatVersion} or {ConvertedFormatVersion})");
+                $"{path}: unsupported manifest formatVersion {manifest.FormatVersion} (expected {CurrentFormatVersion}, {ConvertedFormatVersion} or {FilteredFormatVersion})");
         manifest.Header ??= new ManifestHeader();
         manifest.Resources ??= [];
         if (manifest.Resources.Count > PackageLimits.MaxResourceCount)
             throw new CliException($"{path}: too many resources ({manifest.Resources.Count})");
+        // The fields of 'unpack --type' need version 3. The number is what makes an older ts4tools refuse the
+        // manifest: 0.6.2 does not know these fields, so under version 1 or 2 it would take each resource that was
+        // not unpacked for a missing file and drop it.
+        bool filtered = manifest.FormatVersion >= FilteredFormatVersion;
+        if (!filtered && manifest.Filter is not null)
+            throw new CliException(
+                $"{path}: the manifest has a \"filter\", which needs formatVersion {FilteredFormatVersion}, but its formatVersion is {manifest.FormatVersion}");
+        var sourceIndexes = new HashSet<int>();
         foreach (var resource in manifest.Resources)
         {
             if (resource.Form is not (null or ManifestResource.SimDataXmlForm))
                 throw new CliException($"{path}: resource '{resource.File}' has an unknown form '{resource.Form}'");
+            string entry = $"{resource.Type}/{resource.Group}/{resource.Instance}";
+            if (!filtered && (resource.Unpacked is not null || resource.SourceIndex is not null))
+                throw new CliException(
+                    $"{path}: resource {entry} has \"unpacked\" or \"sourceIndex\", which need formatVersion {FilteredFormatVersion}, but the formatVersion of the manifest is {manifest.FormatVersion}");
+            if (resource.Unpacked == false)
+            {
+                if (manifest.Filter is null)
+                    throw new CliException(
+                        $"{path}: resource {entry} was not unpacked, but the manifest has no \"filter\" that names the source package");
+                if (resource.SourceIndex is not { } index || index < 0 || index >= PackageLimits.MaxResourceCount)
+                    throw new CliException(
+                        $"{path}: resource {entry} was not unpacked, but it has no valid \"sourceIndex\"");
+                if (!sourceIndexes.Add(index))
+                    throw new CliException($"{path}: resource {entry} has sourceIndex {index}, which another resource has too");
+                if (!string.IsNullOrEmpty(resource.File) || resource.Form is not null || resource.Sha256 is not null)
+                    throw new CliException(
+                        $"{path}: resource {entry} was not unpacked, so it must not have \"file\", \"form\" or \"sha256\"");
+            }
+            else
+            {
+                if (resource.SourceIndex is not null)
+                    throw new CliException(
+                        $"{path}: resource {entry} has \"sourceIndex\", but only a resource with \"unpacked\": false has one");
+                // Version 1 and 2 keep what released builds accept: 'pack' refuses an empty file when it reads the
+                // entry, and the message names the entry.
+                if (manifest.FormatVersion >= FilteredFormatVersion && string.IsNullOrWhiteSpace(resource.File))
+                    throw new CliException($"{path}: resource {entry} was unpacked, but it has no \"file\"");
+            }
         }
+        manifest.Filter?.Validate(path);
         return manifest;
     }
 
@@ -75,6 +127,42 @@ internal sealed class PackageManifest
         await using var stream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 65536, useAsync: true);
         await JsonSerializer.SerializeAsync(stream, this, Options, cancellationToken).ConfigureAwait(false);
         await stream.WriteAsync("\n"u8.ToArray(), cancellationToken).ConfigureAwait(false);
+    }
+}
+
+/// <summary>
+/// The record of <c>unpack --type</c>: the types it wrote, and the package that holds the resources it did not write.
+/// <c>pack</c> copies those resources from that package, and first checks that it is the same file.
+/// </summary>
+internal sealed class ManifestFilter
+{
+    /// <summary>The resource types that were unpacked, as <c>0xTTTTTTTT</c>, in the order of the option.</summary>
+    public List<string> Types { get; set; } = [];
+
+    /// <summary>The path of the source package as the command line gave it.</summary>
+    public string SourcePath { get; set; } = string.Empty;
+
+    /// <summary>The absolute path of the source package at the time of the unpack.</summary>
+    public string SourceFullPath { get; set; } = string.Empty;
+
+    /// <summary>The length of the source package in bytes.</summary>
+    public long SourceSize { get; set; }
+
+    /// <summary>SHA-256 of the whole source package, lowercase hex.</summary>
+    public string SourceSha256 { get; set; } = string.Empty;
+
+    /// <exception cref="CliException">A field is missing or not valid.</exception>
+    public void Validate(string path)
+    {
+        Types ??= [];
+        // Whether the path is absolute on this system, and not a network or device path, is checked by 'pack' when it
+        // opens the source without --source: a manifest can move between systems, and --source replaces the path.
+        if (string.IsNullOrWhiteSpace(SourceFullPath))
+            throw new CliException($"{path}: filter.sourceFullPath must not be empty");
+        if (SourceSize < 0)
+            throw new CliException($"{path}: filter.sourceSize must not be negative");
+        if (SourceSha256 is not { Length: 64 } || !SourceSha256.All(char.IsAsciiHexDigit))
+            throw new CliException($"{path}: filter.sourceSha256 must be 64 hex digits");
     }
 }
 
@@ -164,8 +252,23 @@ internal sealed class ManifestResource
     public string Group { get; set; } = string.Empty;
     public string Instance { get; set; } = string.Empty;
 
-    /// <summary>Path relative to the unpack directory, with '/' separators (e.g. <c>resources/....stbl</c>).</summary>
-    public string File { get; set; } = string.Empty;
+    /// <summary>
+    /// Path relative to the unpack directory, with '/' separators (e.g. <c>resources/....stbl</c>). Null for an entry
+    /// that was not unpacked.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? File { get; set; } = string.Empty;
+
+    /// <summary>
+    /// False for an entry that <c>unpack --type</c> did not write; <c>pack</c> copies it from the source package
+    /// (<see cref="PackageManifest.Filter"/>). Null (not written) for an entry that was unpacked.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? Unpacked { get; set; }
+
+    /// <summary>The position of an entry that was not unpacked in the index of the source package, from 0.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? SourceIndex { get; set; }
 
     /// <summary>Index compression label: "0x5A42" (ZLIB), "0x0000" (stored), "0xFFFF" (RefPack), "0xFFE0" (deletion record).</summary>
     public string CompressionType { get; set; } = KeyFormat.Hex16(0);

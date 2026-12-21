@@ -61,14 +61,21 @@ internal static class CliRunner
     public static Task<CliRun> RunWithCacheProblemAsync(string? tuningCacheProblem, AsmTuningCache cache, params string[] args) =>
         RunAsync(PathRedactor.None, cache, args, tuningCacheProblem);
 
+    /// <summary>
+    /// Runs the CLI with <paramref name="beforeSourceCheck"/> as <see cref="CliContext.BeforeSourceCheck"/>: a test
+    /// changes the source package just before the check of <c>unpack --type</c> or <c>pack</c>.
+    /// </summary>
+    public static Task<CliRun> RunWithSourceCheckAsync(Action<string> beforeSourceCheck, params string[] args) =>
+        RunAsync(PathRedactor.None, AsmTuningCache.None, args, beforeSourceCheck: beforeSourceCheck);
+
     private static async Task<CliRun> RunAsync(PathRedactor redactor, AsmTuningCache cache, string[] args,
-        string? tuningCacheProblem = null)
+        string? tuningCacheProblem = null, Action<string>? beforeSourceCheck = null)
     {
         using var stdout = new StringWriter();
         using var stderr = new StringWriter();
         using var data = new MemoryStream();
         int code = await CliApp.RunAsync(args, stdout, stderr, redactor, cache, tuningCacheProblem, data,
-            CancellationToken.None);
+            CancellationToken.None, beforeSourceCheck);
         return new CliRun(code, stdout.ToString(), stderr.ToString(), data.ToArray());
     }
 }

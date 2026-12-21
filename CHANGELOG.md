@@ -42,6 +42,31 @@ Blend geometry (BGEO, type `0x067CAA11`, issue #104):
   of 0.6.2 described one running index over all LODs with no such step. That rule gives an index outside its LOD in
   4,704 of the 4,776 BGEO resources of the game.
 
+`ts4tools unpack --type` and the `pack` of its directory (#154):
+
+- The manifest of `unpack --type` has `formatVersion` 3. It has a `filter` object (the types, and the path, size and
+  SHA-256 of the source package), and each resource that was not written has `"unpacked": false`, a `sourceIndex` and
+  no `file`. 0.6.2 and older refuse a manifest of version 3 with "unsupported manifest formatVersion 3". A script that
+  reads the manifest must expect resources with no `file`. An unpack without `--type` writes the manifest as before
+  (version 1, or 2 with a converted SimData file).
+- `pack` of such a directory stops with an error, and writes nothing, when the source package is missing or is not the
+  same file (another size or SHA-256), when it changes or cannot be read during the pack, when its length and write
+  time cannot be read, or when the manifest names it
+  by a network or device path (a path that starts with two separators, or a separator and `?`) or by a path that is
+  not absolute on this system. In the last two cases give the package with `--source`. No other program may
+  have the package open for writing while `unpack --type` or such a `pack` runs. On Windows the two commands refuse
+  such a package. On Linux and macOS they open it, and they stop when its length or its write time changes during
+  the run. The output line of `pack` ends with `, N copied from the source package` when it copied resources. Without
+  such resources the line is as before.
+- A file in `resources/` with the name that a full unpack gives a resource that `unpack --type` did not write takes
+  the place of that resource. The `.n` suffix picks the resource: no suffix is the first with the key in index order,
+  `.1` the second, and so on. A suffix beyond the resources with the key adds a duplicate, as before.
+- The save of a package (`DbpfPackage.SaveAsync`, `SaveAsAsync`, `SaveToStreamAsync`, and so `pack`) no longer keeps the
+  stored bytes of each resource until it ends. The peak memory of `pack` on the 750 MB `ClientFullBuild0.package` fell
+  by about 4 % (it is about 3 GB). The output does not change.
+- `pack` refuses a manifest of version 1 or 2 that has a `filter`, or a resource with `unpacked` or `sourceIndex`.
+  These fields need version 3, the number that makes 0.6.2 and older refuse the manifest.
+
 ### Additions
 
 - `BlendGeometryResource.ResolveVectorIndexes()` returns, for each blend map entry, the index of its first delta
@@ -50,6 +75,9 @@ Blend geometry (BGEO, type `0x067CAA11`, issue #104):
   outside `Vectors`, the method throws `ResourceFormatException` with the number of the entry. It throws
   `InvalidOperationException` when the vertex counts of `Lods` do not add up to the number of `BlendMap` entries,
   or the vector counts do not add up to the number of `Vectors`, as a save does.
+- `ts4tools unpack --type 0xT[,0xT]` writes only the files of those types (#154). `ts4tools pack` copies the other
+  resources from the package that was unpacked, as they are. `pack --source <package>` gives the new place of that
+  package.
 
 ## 0.6.2
 

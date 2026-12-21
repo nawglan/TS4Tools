@@ -80,9 +80,24 @@ internal static class PackageFiles
     {
         if (!File.Exists(path))
             throw new CliException($"package not found: {path}");
+        return await OpenCheckedAsync(path, ct => DbpfPackage.OpenAsync(path, readWrite: false, ct), cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>Opens the package in <paramref name="stream"/>, which stays open after the package is disposed.</summary>
+    /// <param name="stream">The open file of the package, positioned anywhere.</param>
+    /// <param name="path">The path of the file, for the error text.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <exception cref="CliException">The file is not a valid package.</exception>
+    public static Task<DbpfPackage> OpenReadAsync(Stream stream, string path, CancellationToken cancellationToken) =>
+        OpenCheckedAsync(path, ct => DbpfPackage.OpenAsync(stream, leaveOpen: true, ct), cancellationToken);
+
+    private static async Task<DbpfPackage> OpenCheckedAsync(string path, Func<CancellationToken, Task<DbpfPackage>> open,
+        CancellationToken cancellationToken)
+    {
         try
         {
-            return await DbpfPackage.OpenAsync(path, readWrite: false, cancellationToken).ConfigureAwait(false);
+            return await open(cancellationToken).ConfigureAwait(false);
         }
         catch (PackageFormatException ex)
         {
