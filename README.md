@@ -153,7 +153,7 @@ The work on CAS morphs (sliders, presets, deformer maps, blend geometry and bone
 - **[Andrew](https://github.com/andrews4s)** - Maintains the CmarNYC-Tools repository, which holds cmar's last source
   release (version 4.5.2) and later changes
 
-The MorphMaker source credits these people for parts of MorphMaker that concern morphs and their formats:
+The MorphMaker source credits these people and groups for parts of MorphMaker that concern morphs and their formats:
 
 - **tau534** - The LRLE image code of MorphMaker (`LRLE.cs`), together with cmar
 - **EA / SimGuruModSquad** - The description of the deformer map file format, and the code that MorphMaker's deformer
@@ -189,8 +189,8 @@ by ChaosMageX). See `NOTICE`.
 This project is licensed under GPLv3, consistent with the original s4pe/s4pi project.
 
 The licence text is in [`LICENSE`](LICENSE). [`NOTICE`](NOTICE) carries the copyright notices and attribution for the
-code this project derives from, and for code it uses as a reference (s4pi/s4pe, TS4 MorphMaker and others). Third-party
-components and their licences are listed in [`docs/licensing.md`](docs/licensing.md).
+code this project derives from (s4pi/s4pe and others), and for code it uses as a reference (TS4 MorphMaker and others).
+Third-party components and their licences are listed in [`docs/licensing.md`](docs/licensing.md).
 
 ### Disclaimer
 
