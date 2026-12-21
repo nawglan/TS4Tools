@@ -167,7 +167,8 @@ internal static class SimDataCommand
                         var (packageFiles, all) = CountPackageFiles(path, context.CancellationToken);
                         inputs.Add(new InputSpec(path, null, "the folder is no unpack folder: no file name in it holds a resource key. " + (packageFiles > 0
                             ? $"It holds {packageFiles}{(all ? "" : " or more")} package file(s), its subfolders included: give each package as a path"
-                            : "Give a package, an unpack folder, or a file whose name is a key")));
+                            : "Give a package, an unpack folder, or a file whose name is a key"
+                                + (all ? "" : ". The search for package files did not read all of the folder"))));
                     }
                 }
                 else if (IsPackage(path))
@@ -245,26 +246,39 @@ internal static class SimDataCommand
     }
 
     /// <summary>The count of package files stops at this number: the message needs no exact count of a large tree.</summary>
-    private const int MaxCountedPackageFiles = 1000;
+    internal const int MaxCountedPackageFiles = 1000;
 
     /// <summary>The count of package files looks at this many files and folders at most (a home folder given by mistake).</summary>
     internal const int MaxCountedEntries = 100_000;
+
+    private enum CountedEntry
+    {
+        Other,
+        Package,
+        Folder,
+        FolderLink,
+    }
 
     /// <summary>
     /// The number of package files in a folder and its subfolders, for the message about a folder with no resource
     /// file. A Mods folder keeps most packages in subfolders, and the game reads them 5 levels deep. The count goes by
     /// the name only and opens no file. <c>All</c> is false when the count can be too low: it stopped at
-    /// <see cref="MaxCountedPackageFiles"/> or after <paramref name="maxEntries"/> entries, it left out a folder
-    /// below the fifth level, or it could not read a folder or a link. The message then says "or more".
+    /// <paramref name="maxPackageFiles"/> or after <paramref name="maxEntries"/> entries, it left out a folder
+    /// below the fifth level or a link to a folder, or it could not read a folder or a link. The message then says
+    /// "or more".
     /// The count does not go into a link to a folder, so a link back to a parent counts no file two times. The test
     /// is the target of the link and not the reparse point attribute, because a folder that a cloud service keeps
     /// (OneDrive) has that attribute too and is no link. (Not tested on such a folder.)
     /// The cancel test runs for each entry: the walk of a large tree with no package must end at Ctrl+C.
+    /// The walk reads each folder with a <c>FileSystemEnumerable</c>: on Unix, a <c>FileSystemInfo</c> for each
+    /// entry costs one more system call and an object for each file.
     /// </summary>
     internal static (int Count, bool All) CountPackageFiles(string path, CancellationToken cancellationToken,
-        int maxEntries = MaxCountedEntries)
+        int maxEntries = MaxCountedEntries, int maxPackageFiles = MaxCountedPackageFiles)
     {
         const int MaxDepth = 5;
+        // No option to skip what cannot be read: such a folder throws, and the count then says "or more".
+        var options = new EnumerationOptions { IgnoreInaccessible = false, AttributesToSkip = 0 };
         int count = 0;
         int entries = 0;
         bool all = true;
@@ -274,29 +288,28 @@ internal static class SimDataCommand
         {
             try
             {
-                // No option to skip what cannot be read: such a folder throws here, and the count then says "or more".
-                var options = new EnumerationOptions { IgnoreInaccessible = false, AttributesToSkip = 0 };
-                foreach (var entry in new DirectoryInfo(folder.Path).EnumerateFileSystemInfos("*", options))
+                var content = new System.IO.Enumeration.FileSystemEnumerable<(CountedEntry Kind, string? Path)>(
+                    folder.Path, ClassifyCountedEntry, options);
+                foreach (var (kind, entryPath) in content)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     if (++entries > maxEntries)
                         return (count, false);
-                    if ((entry.Attributes & FileAttributes.Directory) == 0)
+                    switch (kind)
                     {
-                        if (entry.Name.EndsWith(".package", StringComparison.OrdinalIgnoreCase) && ++count == MaxCountedPackageFiles)
-                            return (count, false);
-                    }
-                    else if ((entry.Attributes & FileAttributes.ReparsePoint) != 0 && entry.LinkTarget is not null)
-                    {
-                        // A link to a folder: not entered.
-                    }
-                    else if (folder.Depth == MaxDepth)
-                    {
-                        all = false;
-                    }
-                    else
-                    {
-                        folders.Push((entry.FullName, folder.Depth + 1));
+                        case CountedEntry.Package:
+                            if (++count >= maxPackageFiles)
+                                return (count, false);
+                            break;
+                        case CountedEntry.FolderLink:
+                            all = false; // not entered, and it can lead to package files
+                            break;
+                        case CountedEntry.Folder when folder.Depth == MaxDepth:
+                            all = false;
+                            break;
+                        case CountedEntry.Folder:
+                            folders.Push((entryPath!, folder.Depth + 1));
+                            break;
                     }
                 }
             }
@@ -308,6 +321,15 @@ internal static class SimDataCommand
         }
 
         return (count, all);
+    }
+
+    private static (CountedEntry Kind, string? Path) ClassifyCountedEntry(ref System.IO.Enumeration.FileSystemEntry entry)
+    {
+        if (!entry.IsDirectory)
+            return (entry.FileName.EndsWith(".package", StringComparison.OrdinalIgnoreCase) ? CountedEntry.Package : CountedEntry.Other, null);
+        if ((entry.Attributes & FileAttributes.ReparsePoint) != 0 && entry.ToFileSystemInfo().LinkTarget is not null)
+            return (CountedEntry.FolderLink, null);
+        return (CountedEntry.Folder, entry.ToFullPath());
     }
 
     /// <summary>The resource files of an unpack folder.</summary>

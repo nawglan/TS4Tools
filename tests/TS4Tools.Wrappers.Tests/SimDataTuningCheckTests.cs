@@ -1058,7 +1058,8 @@ public class SimDataTuningCheckTests
         input.Add(new ResourceKey(0x545AC67A, 1, 101), "not stated", -1, Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">3</T>", name: "a.b.Other")));
         input.Add(new ResourceKey(0x545AC67A, 1, 102), "other module", -1, Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">3</T>", name: "a.bb.K")));
         // A name of nearly the greatest length (4,096 bytes) with a dot after each letter. The tests of ModuleOf below
-        // cover the cost of the search for its module.
+        // cover two parts of the cost of the search for its module: no string for a prefix, and one search for each
+        // name. No test covers the third part, the limit by the longest module name, which only saves time.
         string dots = string.Join(".", Enumerable.Repeat("a", 2040));
         input.Add(new ResourceKey(0x545AC67A, 1, 103), "dots", -1, Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">3</T>", name: dots)));
         input.Add(new ResourceKey(0x545AC67A, 1, 104), "dots in the module", -1, Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">3</T>", name: "a.b." + dots)));
@@ -1076,6 +1077,33 @@ public class SimDataTuningCheckTests
         results[3].Outcome.Should().Be(SimDataPairOutcome.NoTuning);
         results[4].Outcome.Should().Be(SimDataPairOutcome.Compared, results[4].Error);
         results[4].TuningSource.Should().Be("module");
+    }
+
+    [Fact]
+    public async Task Input_ModuleName_PairsAClassThatIsNotStated_FromEachPlaceThatReadsAModule()
+    {
+        // A module name comes from three places: the combined tuning, the tuning file with the instance of the
+        // SimData, and the module files that are read when a SimData needs one (the test above). Each place must
+        // also raise the length of the longest module name, or the search for the module ends too early.
+        var simData = Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">3</T>", name: "a.b.Other"));
+
+        var fromCombined = new SimDataCheckInput();
+        var combined = Encoding.UTF8.GetBytes("<?xml version=\"1.0\" encoding=\"utf-8\"?><combined>" +
+            "<R n=\"module\"><M n=\"a.b\" s=\"7\"><C n=\"K\"><T n=\"c\">2</T></C></M></R></combined>");
+        fromCombined.Add(new ResourceKey(0x62E94D38, 0, 1), "combined", combined.Length, Bytes(combined));
+        fromCombined.Add(new ResourceKey(0x545AC67A, 1, 100), "simdata", -1, simData);
+
+        var fromSameInstance = new SimDataCheckInput();
+        var module = "<M n=\"a.b\" s=\"7\"><C n=\"K\"><T n=\"c\">2</T></C></M>"u8.ToArray();
+        fromSameInstance.Add(new ResourceKey(SimDataCheckInput.ModuleTuningTypeId, 0, 7), "module", module.Length, Bytes(module));
+        fromSameInstance.Add(new ResourceKey(0x545AC67A, 1, 7), "simdata", -1, simData);
+
+        var first = (await RunAsync(fromCombined)).Should().ContainSingle().Which;
+        first.Outcome.Should().Be(SimDataPairOutcome.Compared, first.Error);
+        first.TuningSource.Should().Be("combined");
+        var second = (await RunAsync(fromSameInstance)).Should().ContainSingle().Which;
+        second.Outcome.Should().Be(SimDataPairOutcome.Compared, second.Error);
+        second.TuningSource.Should().Be("module");
     }
 
     [Fact]

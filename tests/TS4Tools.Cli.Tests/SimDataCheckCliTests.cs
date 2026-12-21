@@ -461,14 +461,19 @@ public class SimDataCheckCliTests
         Directory.CreateDirectory(Path.Combine(mods, "sub", "deeper"));
         File.Copy(Path.Combine(mods, "a.package"), Path.Combine(mods, "sub", "deeper", "B.PACKAGE"));
         await File.WriteAllTextAsync(Path.Combine(mods, "readme.txt"), "x", TestContext.Current.CancellationToken);
-        // A link back to the folder is not followed, so the count ends and counts each file one time.
+        // A link back to the folder is not followed, so the count ends and counts each file one time. The count
+        // then says "or more", because a link can lead to other package files.
+        string orMore = "";
         if (!OperatingSystem.IsWindows())
+        {
             Directory.CreateSymbolicLink(Path.Combine(mods, "sub", "loop"), mods);
+            orMore = " or more";
+        }
 
         var run = await CliRunner.RunAsync("simdata", "check", mods, empty);
 
         run.ExitCode.Should().Be(1);
-        run.Err.Should().Contain($"error: {Q(mods)}: the folder is no unpack folder: no file name in it holds a resource key. It holds 2 package file(s), its subfolders included: give each package as a path");
+        run.Err.Should().Contain($"error: {Q(mods)}: the folder is no unpack folder: no file name in it holds a resource key. It holds 2{orMore} package file(s), its subfolders included: give each package as a path");
         // The line of the empty folder says what to give (the line end is \r\n on Windows).
         run.Err.ReplaceLineEndings("\n").Should()
             .Contain($"error: {Q(empty)}: the folder is no unpack folder: no file name in it holds a resource key. Give a package, an unpack folder, or a file whose name is a key\n");
@@ -521,6 +526,52 @@ public class SimDataCheckCliTests
         var (count, all) = Commands.SimDataCommand.CountPackageFiles(folder, none, maxEntries: 1);
         count.Should().BeLessThan(2);
         all.Should().BeFalse();
+
+        // The count stops at a limited number of package files.
+        Directory.Delete(Path.Combine(level5, "6"), recursive: true);
+        Commands.SimDataCommand.CountPackageFiles(folder, none, maxPackageFiles: 2).Should().Be((2, false));
+        Commands.SimDataCommand.CountPackageFiles(folder, none, maxPackageFiles: 1).Should().Be((1, false));
+    }
+
+    [Fact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public async Task CountPackageFiles_SaysOrMore_ForAFolderThatCannotBeReadAndForALinkToAFolder()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the test takes the permissions of a folder away and makes a link");
+        Assert.SkipWhen(Environment.IsPrivilegedProcess, "a privileged process reads every folder");
+        using var scratch = new Scratch();
+        string folder = scratch.PathOf("mods");
+        string locked = Path.Combine(folder, "locked");
+        string elsewhere = scratch.PathOf("elsewhere");
+        Directory.CreateDirectory(locked);
+        Directory.CreateDirectory(elsewhere);
+        File.WriteAllText(Path.Combine(folder, "a.package"), "x");
+        File.WriteAllText(Path.Combine(locked, "b.package"), "x");
+        File.WriteAllText(Path.Combine(elsewhere, "c.package"), "x");
+        var none = TestContext.Current.CancellationToken;
+        Commands.SimDataCommand.CountPackageFiles(folder, none).Should().Be((2, true));
+
+        // The walk does not go into a link to a folder, and the packages behind it are not in the count.
+        string link = Path.Combine(folder, "link");
+        Directory.CreateSymbolicLink(link, elsewhere);
+        Commands.SimDataCommand.CountPackageFiles(folder, none).Should().Be((2, false));
+        Directory.Delete(link);
+
+        File.SetUnixFileMode(locked, UnixFileMode.None);
+        try
+        {
+            Commands.SimDataCommand.CountPackageFiles(folder, none).Should().Be((1, false));
+
+            // With no package found, the message says that the search was not complete.
+            File.Delete(Path.Combine(folder, "a.package"));
+            var run = await CliRunner.RunAsync("simdata", "check", folder);
+            run.ExitCode.Should().Be(1);
+            run.Err.Should().Contain("Give a package, an unpack folder, or a file whose name is a key. The search for package files did not read all of the folder");
+        }
+        finally
+        {
+            File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
     }
 
     [Fact]
