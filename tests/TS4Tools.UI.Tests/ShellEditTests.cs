@@ -1548,4 +1548,105 @@ public sealed class ShellEditTests
         foreach (var editor in editors) editor.Exit.SetResult(null);
         await Task.WhenAll(runs);
     }
+
+    // Issue #324, review: a program that exits while the question is open.
+
+    [Fact]
+    public async Task EditorExitsDuringTheQuestion_KeepOpen_TheStatusOfTheEditStays()
+    {
+        var editor = new HeldEditor();
+        var (vm, _, dialogs, ops) = await CreateWithHeldEditorsAsync(new([editor]));
+        await SelectAsync(vm, TextKey);
+        var run = vm.EditInTextEditorCommand.ExecuteAsync(null);
+        await editor.FileAsync();
+        ops.WhileChoiceIsShown = async () =>
+        {
+            // The user saves in the editor, closes it, and answers Cancel at the commit prompt: the data is kept.
+            dialogs.CommitAnswers.Enqueue(CommitPromptResult.Cancel);
+            editor.Exit.SetResult("<I n=\"edited\"/>"u8.ToArray());
+            await run;
+        };
+
+        var canClose = await vm.PrepareWindowCloseAsync();
+
+        canClose.Should().BeFalse("the user kept the window open");
+        vm.ExternalProgramsRunningForTesting.Should().Be(0);
+        vm.StatusMessage.Should().StartWith("Text editor changes not committed")
+            .And.Contain("The edited data was kept: ")
+            .And.NotContain("Still open");
+    }
+
+    [Fact]
+    public async Task EditorExitsDuringAQuestionThatFails_TheStatusDoesNotSayThatItIsOpen()
+    {
+        var editor = new HeldEditor();
+        var (vm, _, _, ops) = await CreateWithHeldEditorsAsync(new([editor]));
+        await SelectAsync(vm, TextKey);
+        var run = vm.EditInTextEditorCommand.ExecuteAsync(null);
+        await editor.FileAsync();
+        ops.ChoiceFailure = new InvalidOperationException("no dialog");
+        ops.WhileChoiceIsShown = async () =>
+        {
+            editor.Exit.SetResult(null);
+            await run;
+        };
+
+        var canClose = await vm.PrepareWindowCloseAsync();
+
+        canClose.Should().BeFalse();
+        vm.StatusMessage.Should().Be("The window stays open. The question failed: no dialog");
+    }
+
+    [Fact]
+    public async Task OneOfTwoEditorsExitsDuringTheQuestion_KeepOpen_TheStatusNamesOnlyTheOneThatIsOpen()
+    {
+        var text = new HeldEditor();
+        var hex = new HeldEditor();
+        var (vm, _, _, ops) = await CreateWithHeldEditorsAsync(new([text, hex]));
+        await SelectAsync(vm, TextKey);
+        var textRun = vm.EditInTextEditorCommand.ExecuteAsync(null);
+        await text.FileAsync();
+        await SelectAsync(vm, StblKey);
+        var hexRun = vm.ExecuteHexEditorAsync();
+        await hex.FileAsync();
+        ops.WhileChoiceIsShown = async () =>
+        {
+            text.Exit.SetResult(null);
+            await textRun;
+        };
+
+        var canClose = await vm.PrepareWindowCloseAsync();
+
+        canClose.Should().BeFalse();
+        ops.Choices.Should().ContainSingle().Which.Message.Should().Contain("Text editor for").And.Contain("Hex editor for");
+        vm.StatusMessage.Should().Be($"The window stays open. Still open: Hex editor for {DisplayName(vm, StblKey)}");
+
+        hex.Exit.SetResult(null);
+        await hexRun;
+    }
+
+    [Fact]
+    public async Task EditorExitsDuringTheQuestion_CloseAnyway_TheAppliedEditGetsTheSaveQuestion()
+    {
+        var editor = new HeldEditor();
+        var (vm, _, dialogs, ops) = await CreateWithHeldEditorsAsync(new([editor]));
+        await SelectAsync(vm, TextKey);
+        var run = vm.EditInTextEditorCommand.ExecuteAsync(null);
+        await editor.FileAsync();
+        var edited = "<I n=\"edited\"/>"u8.ToArray();
+        ops.ChoiceAnswer = MainWindowViewModel.CloseAnywayAnswer;
+        ops.WhileChoiceIsShown = async () =>
+        {
+            dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+            editor.Exit.SetResult(edited);
+            await run;
+        };
+        dialogs.SaveAnswers.Enqueue(SavePromptResult.Cancel);
+
+        var canClose = await vm.PrepareWindowCloseAsync();
+
+        canClose.Should().BeFalse("the user cancelled at the save question of the applied edit");
+        dialogs.SavePromptCount.Should().Be(1);
+        (await LiveDataAsync(vm, TextKey)).Should().Equal(edited);
+    }
 }

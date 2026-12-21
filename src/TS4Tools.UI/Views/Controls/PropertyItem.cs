@@ -41,6 +41,27 @@ public enum PropertyEditorKind
 public readonly record struct PropertyNotice(string Text, string? KeptFile = null);
 
 /// <summary>
+/// An external program that a command of a property grid row starts on a file: the hex editor of a binary row
+/// (issue #324).
+/// </summary>
+/// <param name="Program">The name of the program, with a capital letter, such as "Hex editor".</param>
+/// <param name="Property">The name of the row.</param>
+/// <param name="File">The full path of the file that the program works on.</param>
+public readonly record struct ExternalProgramStart(string Program, string Property, string File);
+
+/// <summary>
+/// The record of an external program of a property grid row (<see cref="ExternalProgramStart"/>) in its host, from
+/// right before the program starts until the data that it returned is applied or kept. Dispose it at the end.
+/// </summary>
+public interface IExternalProgramRecord : IDisposable
+{
+    /// <summary>
+    /// The program exited. It is no longer open, and its data is applied or kept until <see cref="IDisposable.Dispose"/>.
+    /// </summary>
+    void ProgramExited();
+}
+
+/// <summary>
 /// One row of the property grid: a property of an object, an element of a list or one bit of a flags enum.
 /// Rows for nested objects, lists and flags have <see cref="Children"/>, built when first requested.
 /// </summary>
@@ -105,8 +126,24 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
     /// <param name="notice">Receives a text for the user from this row or a descendant row (<see cref="Notify"/>),
     /// also after the row is disposed. Null drops the notices.</param>
     public PropertyItem(object target, PropertyInfo property, Action<PropertyNotice>? notice)
+        : this(target, property, notice, externalProgram: null)
+    {
+    }
+
+    /// <summary>
+    /// Creates a top-level row as <see cref="PropertyItem(object, PropertyInfo, Action{PropertyNotice})"/> does, with
+    /// a host that records the external programs that the rows of the tree start
+    /// (<see cref="BeginExternalProgram"/>).
+    /// </summary>
+    /// <param name="target">The object that has the property.</param>
+    /// <param name="property">The property that the row shows.</param>
+    /// <param name="notice">See <see cref="PropertyItem(object, PropertyInfo, Action{PropertyNotice})"/>.</param>
+    /// <param name="externalProgram">Records an external program of a row of the tree, also after the row is
+    /// disposed. Null records nothing.</param>
+    public PropertyItem(object target, PropertyInfo property, Action<PropertyNotice>? notice,
+        Func<ExternalProgramStart, IExternalProgramRecord>? externalProgram)
         : this(new PropertyAccessor(() => target, property, null), parent: null, elementIndex: -1, target,
-            CreateTree(target, notice))
+            CreateTree(target, notice, externalProgram))
     {
     }
 
@@ -153,10 +190,11 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
         return type.GetCustomAttribute<ReadOnlyAttribute>(inherit: true)?.IsReadOnly == true;
     }
 
-    private static TreeState CreateTree(object target, Action<PropertyNotice>? notice)
+    private static TreeState CreateTree(object target, Action<PropertyNotice>? notice,
+        Func<ExternalProgramStart, IExternalProgramRecord>? externalProgram)
     {
         ArgumentNullException.ThrowIfNull(target);
-        return new TreeState(IsReadOnlyType(target.GetType()), notice);
+        return new TreeState(IsReadOnlyType(target.GetType()), notice, externalProgram);
     }
 
     /// <inheritdoc/>
@@ -370,6 +408,18 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
             System.Diagnostics.Debug.WriteLine($"[TS4Tools] A notice was not shown ({ErrorText.Of(ex)}): {text}");
         }
     }
+
+    /// <summary>
+    /// Records an external program that a command of this row starts on <paramref name="file"/> in the host of the
+    /// tree, such as the main window, which asks before it closes while the program is open (issue #324). Call it
+    /// right before the program starts.
+    /// </summary>
+    /// <param name="program">The name of the program, with a capital letter, such as "Hex editor".</param>
+    /// <param name="file">The file that the program works on.</param>
+    /// <returns>The record, or null when the tree has no host (a test row, a design-time grid).</returns>
+    /// <remarks>No legacy counterpart: the s4pe grid is a modal form, so its window cannot close during the wait.</remarks>
+    internal IExternalProgramRecord? BeginExternalProgram(string program, string file) =>
+        _tree.ExternalProgram?.Invoke(new ExternalProgramStart(program, Name, file));
 
     /// <summary>
     /// Writes the data that a command of the binary editor got after a wait (the file picker of Import, the external
@@ -1444,10 +1494,14 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
     /// <see cref="Depth"/> counts the writes that run through the tree (<see cref="IsEditing"/>), and
     /// <see cref="IsReadOnly"/> says that no row of the tree writes (<see cref="IsTreeReadOnly"/>).
     /// </summary>
-    private sealed class TreeState(bool isReadOnly, Action<PropertyNotice>? notice)
+    private sealed class TreeState(bool isReadOnly, Action<PropertyNotice>? notice,
+        Func<ExternalProgramStart, IExternalProgramRecord>? externalProgram)
     {
         /// <summary>The receiver of the notices of the tree (<see cref="PropertyItem.Notify"/>), or null.</summary>
         public Action<PropertyNotice>? Notice { get; } = notice;
+
+        /// <summary>The host that records the external programs of the tree (<see cref="BeginExternalProgram"/>), or null.</summary>
+        public Func<ExternalProgramStart, IExternalProgramRecord>? ExternalProgram { get; } = externalProgram;
 
         public int Depth;
 

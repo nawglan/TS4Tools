@@ -728,8 +728,9 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>
-    /// The external programs of edits (the text editor, the hex editor, a helper that can return an edit) that are
-    /// still open: from right before the start of each program until its exit. Only
+    /// The external programs of edits (the text editor, the hex editor, a helper that can return an edit, the hex
+    /// editor of a binary row in the property grid) that are still open: from right before the start of each program
+    /// until its exit. Only
     /// <see cref="RunningExternalProgramScope"/> changes the list. At its exit the edit of a program becomes
     /// pending (<see cref="ExternalEditRun.ProgramExited"/>). The close of the window asks while a program is in the
     /// list (<see cref="RefuseWindowCloseWhileProgramRunsAsync"/>).
@@ -780,6 +781,53 @@ public partial class MainWindowViewModel
             if (_program is not { } program) return;
             _program = null;
             _owner._externalProgramsRunning.Remove(program);
+        }
+    }
+
+    /// <summary>
+    /// Records an external program of a property grid row (<see cref="PropertyGridViewModel.ExternalProgram"/>): the
+    /// hex editor of a binary row. It is open from right before its start until it exits, and the close of the window
+    /// asks about it as "Hex editor for the property Data of my_tuning". From its exit until the row has its data
+    /// (or a notice names the file that keeps it), the edit is pending, as for the other external edits
+    /// (<see cref="ExternalEditRun.ProgramExited"/>): the read of the file is an await, and a close during it would
+    /// lose the edit.
+    /// </summary>
+    /// <param name="resource">The display name of the resource of the grid, or null.</param>
+    /// <param name="start">The program, the row and the file.</param>
+    /// <remarks>
+    /// No legacy counterpart: the s4pe grid is a modal form
+    /// (legacy_references/Sims4Tools/s4pe/s4pePropertyGrid/ReaderEditorPanel.cs lines 181-236), so the window
+    /// cannot close while its hex editor runs.
+    /// </remarks>
+    private PropertyGridProgramRecord BeginPropertyGridProgram(string? resource, ExternalProgramStart start)
+    {
+        var subject = resource == null ? $"the property {start.Property}" : $"the property {start.Property} of {resource}";
+        return new PropertyGridProgramRecord(this, BeginRunningProgram(new RunningExternalProgram(start.Program, subject, start.File)));
+    }
+
+    /// <summary>One external program of a property grid row; see <see cref="BeginPropertyGridProgram"/>.</summary>
+    private sealed class PropertyGridProgramRecord(MainWindowViewModel owner, RunningExternalProgramScope running)
+        : IExternalProgramRecord
+    {
+        private RunningExternalProgramScope? _running = running;
+        private PendingExternalEdit? _pending;
+
+        public void ProgramExited()
+        {
+            // After Dispose nothing is left to apply, so the edit does not become pending.
+            if (_running is not { } running) return;
+            // Pending first, then not open: a close finds one of the two at every moment.
+            _pending = owner.BeginExternalEdit();
+            running.Dispose();
+            _running = null;
+        }
+
+        public void Dispose()
+        {
+            _running?.Dispose();
+            _running = null;
+            _pending?.Dispose();
+            _pending = null;
         }
     }
 
@@ -842,7 +890,9 @@ public partial class MainWindowViewModel
             // The caller is the close handler of the window (async void): an exception would end the application,
             // and the edit with it. So it counts as "Keep open", as for the question of RefuseWindowCloseWhileBusyAsync.
             Debug.WriteLine($"Close question failed: {ErrorText.Full(ex)}");
-            StatusMessage = $"{ProgramsStillOpenMessage(programs)} (The question failed: {ErrorText.Of(ex)})";
+            StatusMessage = StillOpen() is { Count: > 0 } open
+                ? $"{ProgramsStillOpenMessage(open)} (The question failed: {ErrorText.Of(ex)})"
+                : $"The window stays open. The question failed: {ErrorText.Of(ex)}";
             return null;
         }
         finally
@@ -852,10 +902,17 @@ public partial class MainWindowViewModel
 
         if (answer != CloseAnywayAnswer)
         {
-            StatusMessage = ProgramsStillOpenMessage(programs);
+            // A program that exited while the question was open set the status of its edit, such as the file that
+            // keeps its data. That status stays. Only the programs that are still open are named.
+            if (StillOpen() is { Count: > 0 } open) StatusMessage = ProgramsStillOpenMessage(open);
             return null;
         }
+        // A named program that exited during the question needs no answer: its edit is pending
+        // (RefuseWhileExternalEditPending), or it was applied (the save question) or kept in a file that its status
+        // named.
         return programs.ToHashSet();
+
+        List<RunningExternalProgram> StillOpen() => programs.Where(_externalProgramsRunning.Contains).ToList();
     }
 
     /// <summary>

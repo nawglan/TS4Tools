@@ -4283,7 +4283,11 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         // The notice names the resource: it comes after a wait, when another resource can be on screen.
         var label = _loadedResourceItem is { } loaded ? GetResourceDisplayName(loaded) : null;
-        var vm = new PropertyGridViewModel { Notice = notice => ShowPropertyGridNotice(label, notice) };
+        var vm = new PropertyGridViewModel
+        {
+            Notice = notice => ShowPropertyGridNotice(label, notice),
+            ExternalProgram = start => BeginPropertyGridProgram(label, start),
+        };
         try
         {
             // A bridged legacy wrapper is edited through its own s4pi object, like the s4pe grid; its ResourceChanged
