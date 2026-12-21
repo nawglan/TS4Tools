@@ -752,7 +752,9 @@ The resource has two forms, and `asm` reads both into the same model:
 
 `asm` does not write the binary form. An edit of a binary state machine writes it as XML, which the game reads for
 this resource type. `ts4tools asm to-xml <path>... --output <folder>` writes each state machine of a package, a folder
-or a file as XML, named by its key. For a binary state machine, a line number in `check` is a line of that XML. A
+or a file as XML. A resource of a package and a file with a name in the `_` form of `unpack` get the name of the key
+(`<T>_<G>_<I>[.<n>].jazz`, where `.<n>` is the number of a second or later file of one key). Any other file keeps its
+file name: a file with no key in its name, and a file with an S4S name. For a binary state machine, a line number in `check` is a line of that XML. A
 delta build removes a resource with an entry that has no data; `asm` counts those and skips them.
 
 `ts4tools asm graph <path>...` writes a state machine as a diagram in Mermaid text (a text format for diagrams that
@@ -760,7 +762,7 @@ GitHub, many Markdown viewers and https://mermaid.live draw). The diagram is a f
 one box for each state with the clips that its controllers play (four at most, then a count), `exit`, and one arrow
 for each connection. A state that a connection names and that is not declared has a dashed border. Without
 `--output`, the text goes to standard output and the paths must hold one state machine, or `--asm <name|key>` must
-choose one. With `--output <folder>`, each state machine gets a file named by its key with the extension `.mmd`
+choose one. With `--output <folder>`, each state machine gets a file with the extension `.mmd`, named as `to-xml` names it
 (`--force` overwrites). `--no-clips` leaves the clip names out. The diagram does not show the selectors that choose
 between the clips of one state.
 

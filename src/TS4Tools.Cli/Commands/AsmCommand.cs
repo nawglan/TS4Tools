@@ -29,7 +29,7 @@ internal static class AsmCommand
                                 state with its clips, an arrow for each connection. Without --output
                                 the text goes to standard output, for one state machine (--asm
                                 chooses it). With --output <folder>, each state machine gets a file
-                                named by its key, with the extension .mmd.
+                                with the extension .mmd, named as 'asm to-xml' names it.
           asm selectors <path>... List the selectors of each state (the elements that choose which
                                 clip plays) with their choices, and the controllers of the state that
                                 are not in a selector. --asm and --state narrow the list.
@@ -110,7 +110,10 @@ internal static class AsmCommand
         In an XML file, text that is not changed keeps its bytes: line ends, quotes, '<X/>' or '<X />'.
 
           asm to-xml <path>... --output <folder>
-                                Write each state machine as XML into <folder>, named by its key.
+                                Write each state machine as XML into <folder>. A resource of a
+                                package and a file with a name in the _ form of unpack get the
+                                name of the key (<T>_<G>_<I>[.<n>].jazz). Any other file keeps
+                                its file name.
 
           asm cache [--clear]   Show the folder of the tuning cache, the number and size of its files,
                                 and whether it is in use. --clear removes the files. It takes no path.
@@ -361,27 +364,24 @@ internal static class AsmCommand
     }
 
     /// <summary>
-    /// The names that <c>to-xml</c> and <c>graph</c> can give the output file of a state machine, the first choice
-    /// first: the name of its key, with the number of a second file of one key, then the name of its own file. A
-    /// state machine with no key has the name of its file only. The second choice is for two files of one key
-    /// whose names give no number (a file and a copy of it with another name in the Sims 4 Studio form): each one
-    /// is written, as before the key was read from such a name.
+    /// The name that <c>to-xml</c> and <c>graph</c> give the output file of a state machine, with
+    /// <paramref name="extension"/> in place of its extension when one is given.
+    /// A resource of a package, and a file with a name in the <c>_</c> form of <c>unpack</c>, takes the name of its
+    /// key, with the number of a second or later file of one key (<c>.1</c>). Every other file keeps the name of
+    /// the file: a file with no key in its name, and a file with a name in the Sims 4 Studio form. Such a name
+    /// holds more than the key (the name of the resource), so two files of one key can differ in it, and the name
+    /// of the key would give both one output name. The names of the files of one folder differ, so with this rule
+    /// each file of a folder gets its own output name. Two paths can still give one name (a file and a resource of
+    /// a package with one key): the second one is skipped with a warning, as before.
     /// </summary>
-    private static IEnumerable<string> OutputNames(Machine machine, string? extension)
+    private static string OutputName(Machine machine, string? extension)
     {
-        string own = Path.GetFileName(machine.FilePath ?? machine.Source);
-        string[] names = machine.Key is { } key
-            ? machine.FilePath is null ? [KeyFormat.FileName(key, machine.Duplicate)] : [KeyFormat.FileName(key, machine.Duplicate), own]
-            : [own];
-        return extension is null ? names : names.Select(n => Path.ChangeExtension(n, extension));
+        string? own = machine.FilePath is { } file ? Path.GetFileName(file) : null;
+        string name = machine.Key is { } key && (own is null || KeyFormat.TryParseFileName(own, out _, out _))
+            ? KeyFormat.FileName(key, machine.Duplicate)
+            : own ?? Path.GetFileName(machine.Source);
+        return extension is null ? name : Path.ChangeExtension(name, extension);
     }
-
-    /// <summary>
-    /// The first name of <see cref="OutputNames"/> that no earlier state machine of the run took, added to
-    /// <paramref name="taken"/>, or null when each one is taken.
-    /// </summary>
-    private static string? OutputName(Machine machine, HashSet<string> taken, string? extension) =>
-        OutputNames(machine, extension).FirstOrDefault(taken.Add);
 
     // ---- what the paths hold ----
 
@@ -1045,9 +1045,10 @@ internal static class AsmCommand
                 context.Err.WriteLine($"error: {machine.Source}: {machine.Error ?? "not readable"}");
                 continue;
             }
-            if (OutputName(machine, names, null) is not { } name)
+            string name = OutputName(machine, null);
+            if (!names.Add(name))
             {
-                context.Warn($"{machine.Source}: a state machine with the name {OutputNames(machine, null).First()} was written already, skipped");
+                context.Warn($"{machine.Source}: a state machine with the name {name} was written already, skipped");
                 continue;
             }
             string target = Path.Combine(output, name);
@@ -1260,9 +1261,10 @@ internal static class AsmCommand
                 context.Err.WriteLine($"error: {machine.Source}: {machine.Error ?? "not readable"}");
                 continue;
             }
-            if (OutputName(machine, names, ".mmd") is not { } name)
+            string name = OutputName(machine, ".mmd");
+            if (!names.Add(name))
             {
-                context.Warn($"{machine.Source}: a diagram with the name {OutputNames(machine, ".mmd").First()} was written already, skipped");
+                context.Warn($"{machine.Source}: a diagram with the name {name} was written already, skipped");
                 continue;
             }
             string target = Path.Combine(output, name);

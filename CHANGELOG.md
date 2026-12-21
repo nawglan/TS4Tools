@@ -87,11 +87,10 @@ Blend geometry (BGEO, type `0x067CAA11`, issue #104):
     can give 1. It also writes the note ASM060 when the instance of the state machine is not the hash of its name.
   - An edit counts the ASM071 and ASM072 errors that it adds, so for example `remove-state` is refused for a state
     that tuning names. `rename-state` and `rename-actor` also change the tuning files.
-  - `asm to-xml` and `asm graph --output` name the output file by the key (`<T>_<G>_<I>[.<n>].jazz`, `.mmd`), not by
-    the name of the file. `.<n>` is the number of a second or later file of one key. When two files of one key have
-    no such number (a file and a copy with another name), the second one keeps the name of its file.
-- `asm to-xml` and `asm graph --output` keep the number of a second or later file of one key (`.1`, `.2`) in the name
-  of the output file. For a file in the `_` form, 0.6.2 gave such a file the name of the first one, wrote a warning
+  - `asm to-xml` and `asm graph --output` do not change for such a file: the output file keeps the name of the
+    file, as in 0.6.2 (with the extension `.mmd` for `graph`).
+- For a file in the `_` form, `asm to-xml` and `asm graph --output` keep the number of a second or later file of one
+  key (`.1`, `.2`) in the name of the output file. 0.6.2 gave such a file the name of the first one, wrote a warning
   and did not write it.
 
 Style looks (STLK, type `0x71BDB8A2`, issue #325):

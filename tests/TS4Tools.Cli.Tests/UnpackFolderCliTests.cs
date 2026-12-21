@@ -343,20 +343,31 @@ public class UnpackFolderCliTests
     }
 
     [Theory]
-    [InlineData("02D5DF13!00000000!0123456789ABCDEF.Test_Wave.xml", "02D5DF13!00000000!0123456789ABCDEF.1.Test_Wave.xml")]
-    [InlineData("02D5DF13_00000000_0123456789ABCDEF.jazz", "02D5DF13_00000000_0123456789ABCDEF.1.jazz")]
-    public async Task AsmToXmlAndGraph_OnTwoFilesOfOneKey_WriteBoth(string first, string second)
+    // The _ form: the name of the key, with the number of the second file.
+    [InlineData("02D5DF13_00000000_0123456789ABCDEF.jazz", "02D5DF13_00000000_0123456789ABCDEF.1.jazz",
+        "02D5DF13_00000000_0123456789ABCDEF.jazz", "02D5DF13_00000000_0123456789ABCDEF.1.jazz")]
+    // The Sims 4 Studio form: each file keeps its name, with a number in it or not.
+    [InlineData("02D5DF13!00000000!0123456789ABCDEF.Test_Wave.xml", "02D5DF13!00000000!0123456789ABCDEF.1.Test_Wave.xml",
+        "02D5DF13!00000000!0123456789ABCDEF.Test_Wave.xml", "02D5DF13!00000000!0123456789ABCDEF.1.Test_Wave.xml")]
+    [InlineData("02D5DF13!00000000!0123456789ABCDEF.Test_Wave.xml", "02D5DF13!00000000!0123456789ABCDEF.Test_Wave2.xml",
+        "02D5DF13!00000000!0123456789ABCDEF.Test_Wave.xml", "02D5DF13!00000000!0123456789ABCDEF.Test_Wave2.xml")]
+    // A file of unpack and a Sims 4 Studio copy of it. The copy comes first in the order of the names. With the
+    // name of the key for both, the copy took the name of the file of unpack, and that file was skipped.
+    [InlineData("02D5DF13_00000000_0123456789ABCDEF.jazz", "02D5DF13!00000000!0123456789ABCDEF.Test_Wave.xml",
+        "02D5DF13_00000000_0123456789ABCDEF.jazz", "02D5DF13!00000000!0123456789ABCDEF.Test_Wave.xml")]
+    public async Task AsmToXmlAndGraph_OnTwoFilesOfOneKey_WriteEachUnderItsOwnName(string first, string second,
+        string firstOutput, string secondOutput)
     {
-        // The name of the output file keeps the number of the second file. Without it, both files got one name, and
-        // the second one was skipped with a warning and exit code 0.
+        // Each file has its own state machine name, so that the test sees which content went to which output.
         using var scratch = new Scratch();
         string folder = scratch.PathOf("two");
         Directory.CreateDirectory(folder);
-        foreach (string name in new[] { first, second })
-        {
-            await File.WriteAllBytesAsync(Path.Combine(folder, name), AsmCommandTests.Bytes(AsmCommandTests.Machine),
-                TestContext.Current.CancellationToken);
-        }
+        await File.WriteAllBytesAsync(Path.Combine(folder, first),
+            AsmCommandTests.Bytes(AsmCommandTests.Machine.Replace("Test_Wave", "Machine_One", StringComparison.Ordinal)),
+            TestContext.Current.CancellationToken);
+        await File.WriteAllBytesAsync(Path.Combine(folder, second),
+            AsmCommandTests.Bytes(AsmCommandTests.Machine.Replace("Test_Wave", "Machine_Two", StringComparison.Ordinal)),
+            TestContext.Current.CancellationToken);
         string xml = scratch.PathOf("xml");
         string diagrams = scratch.PathOf("diagrams");
 
@@ -365,41 +376,14 @@ public class UnpackFolderCliTests
 
         toXml.ExitCode.Should().Be(0);
         toXml.Err.Should().NotContain("skipped");
-        Directory.GetFiles(xml).Select(Path.GetFileName).Should().BeEquivalentTo(
-            "02D5DF13_00000000_0123456789ABCDEF.jazz", "02D5DF13_00000000_0123456789ABCDEF.1.jazz");
+        Directory.GetFiles(xml).Select(Path.GetFileName).Should().BeEquivalentTo(firstOutput, secondOutput);
+        (await File.ReadAllTextAsync(Path.Combine(xml, firstOutput), TestContext.Current.CancellationToken))
+            .Should().Contain("Machine_One");
+        (await File.ReadAllTextAsync(Path.Combine(xml, secondOutput), TestContext.Current.CancellationToken))
+            .Should().Contain("Machine_Two");
         graph.ExitCode.Should().Be(0);
         graph.Err.Should().NotContain("skipped");
         Directory.GetFiles(diagrams).Select(Path.GetFileName).Should().BeEquivalentTo(
-            "02D5DF13_00000000_0123456789ABCDEF.mmd", "02D5DF13_00000000_0123456789ABCDEF.1.mmd");
-    }
-
-    [Fact]
-    public async Task AsmToXmlAndGraph_OnTwoFilesOfOneKeyWithNoNumber_WriteBoth()
-    {
-        // A file and a copy of it with another name in the Sims 4 Studio form: one key, and no number in a name.
-        // The second one keeps the name of its file. With the name of the key alone, it was skipped with a warning
-        // and exit code 0.
-        using var scratch = new Scratch();
-        string folder = scratch.PathOf("copies");
-        Directory.CreateDirectory(folder);
-        foreach (string name in new[] { "02D5DF13!00000000!0123456789ABCDEF.Test_Wave.xml", "02D5DF13!00000000!0123456789ABCDEF.Test_Wave2.xml" })
-        {
-            await File.WriteAllBytesAsync(Path.Combine(folder, name), AsmCommandTests.Bytes(AsmCommandTests.Machine),
-                TestContext.Current.CancellationToken);
-        }
-        string xml = scratch.PathOf("xml");
-        string diagrams = scratch.PathOf("diagrams");
-
-        var toXml = await CliRunner.RunAsync("asm", "to-xml", folder, "--output", xml);
-        var graph = await CliRunner.RunAsync("asm", "graph", folder, "--output", diagrams);
-
-        toXml.ExitCode.Should().Be(0);
-        toXml.Err.Should().NotContain("skipped");
-        Directory.GetFiles(xml).Select(Path.GetFileName).Should().BeEquivalentTo(
-            "02D5DF13_00000000_0123456789ABCDEF.jazz", "02D5DF13!00000000!0123456789ABCDEF.Test_Wave2.xml");
-        graph.ExitCode.Should().Be(0);
-        graph.Err.Should().NotContain("skipped");
-        Directory.GetFiles(diagrams).Select(Path.GetFileName).Should().BeEquivalentTo(
-            "02D5DF13_00000000_0123456789ABCDEF.mmd", "02D5DF13!00000000!0123456789ABCDEF.Test_Wave2.mmd");
+            Path.ChangeExtension(firstOutput, ".mmd"), Path.ChangeExtension(secondOutput, ".mmd"));
     }
 }
