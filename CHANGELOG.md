@@ -79,6 +79,8 @@ Blend geometry (BGEO, type `0x067CAA11`, issue #104):
 - A folder with no `resources/` folder that is read and also holds package files (also in its subfolders) gets a
   `warning:` line with their number, because the packages are not read. The exit code does not change.
 - A `--clips` folder that holds no package file and no clip file gets a `warning:` line. The exit code does not change.
+- A file of a folder gives its key in the S4S name form too (`<T>!<G>!<I>...`), for the path and for `--clips`. 0.6.2
+  read the key from the `_` form only, so it did not read a binary state machine or a clip with an S4S name.
 
 Style looks (STLK, type `0x71BDB8A2`, issue #325):
 

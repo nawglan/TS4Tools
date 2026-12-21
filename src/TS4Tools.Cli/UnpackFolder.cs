@@ -3,7 +3,6 @@
 // that is given as a path (GitHub issues 295 and 320).
 
 using TS4Tools.Package;
-using TS4Tools.Wrappers;
 
 namespace TS4Tools.Cli;
 
@@ -44,17 +43,23 @@ internal static class UnpackFolder
     }
 
     /// <summary>
-    /// True when a file name holds a resource key in the <c>_</c> form of <c>unpack</c> or in the form of a Sims 4
-    /// Studio export. Both commands that use this rule read files in both forms.
+    /// The resource key of a file name in the <c>_</c> form of <c>unpack</c> or in the form of a Sims 4 Studio
+    /// export, or null. A command that uses the rule reads its files by this key, so that the rule accepts no name
+    /// form that the command does not read.
     /// </summary>
-    public static bool HoldsKey(string fileName) =>
-        KeyFormat.TryParseFileName(fileName, out _, out _) || S4sName.TryParse(fileName, out _, out _);
+    public static ResourceKey? KeyOf(string fileName) =>
+        KeyFormat.TryParseFileName(fileName, out var key, out _) || S4sName.TryParse(fileName, out key, out _) ? key : null;
+
+    /// <summary>True when a file name holds a resource key (<see cref="KeyOf"/>).</summary>
+    public static bool HoldsKey(string fileName) => KeyOf(fileName) is not null;
 
     /// <summary>
     /// The text of the error for a folder that is no unpack folder: what the folder holds and what to give. It
     /// counts the package files of the tree (<see cref="CountPackageFiles"/>), and it says so when subfolders hold
     /// files with key names, as the root folder of a Sims 4 Studio export does (<see cref="CountKeySubfolders"/>).
-    /// The text has no path: the caller puts the path in front of it.
+    /// The text has no path: the caller puts the path in front of it. The text holds the name of a subfolder as it
+    /// is on the disk, so the caller gives the text the form of a message (<c>MessageText.Printable</c>) before it
+    /// prints it: a name with a line end or an escape sequence must not break the line or draw on the terminal.
     /// </summary>
     public static string NoUnpackFolderError(string path, CancellationToken cancellationToken)
     {
@@ -66,11 +71,8 @@ internal static class UnpackFolder
         var (subfolders, first, allSubfolders) = CountKeySubfolders(path, cancellationToken);
         if (subfolders > 0)
         {
-            // The name comes from the disk. A name with a line end or an escape sequence must not break the line of
-            // the message or draw on the terminal, so it takes the form of every message that repeats a text.
-            string example = MessageText.Printable(first!);
             text += string.Create(CultureInfo.InvariantCulture,
-                $". {subfolders}{(allSubfolders ? "" : " or more")} subfolder(s) hold files whose names are keys, as the folders of a Sims 4 Studio export do (for example '{example}'): give each such subfolder as a path");
+                $". {subfolders}{(allSubfolders ? "" : " or more")} subfolder(s) hold files whose names are keys, as the folders of a Sims 4 Studio export do (for example '{first}'): give each such subfolder as a path");
         }
 
         return text;

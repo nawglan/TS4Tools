@@ -251,7 +251,50 @@ public class UnpackFolderCliTests
 
         asm.ExitCode.Should().Be(1);
         asm.Err.Should().Contain("(for example 'sub\\nFAKE error: x')").And.NotContain("\nFAKE");
+        // One escape, not two: the shared text holds the name as it is, and each command escapes its message once.
         simdata.ExitCode.Should().Be(1);
-        simdata.Err.Should().NotContain("\nFAKE");
+        simdata.Err.Should().Contain("(for example 'sub\\nFAKE error: x')").And.NotContain("\nFAKE");
+
+        // The JSON text holds the name as it is on the disk: JSON has its own escape.
+        var json = await CliRunner.RunAsync("simdata", "check", export, "--json");
+        using var document = System.Text.Json.JsonDocument.Parse(json.Out);
+        document.RootElement.GetProperty("findings")[0].GetProperty("text").GetString()
+            .Should().Contain("(for example 'sub\nFAKE error: x')");
+    }
+
+    [Fact]
+    public async Task AsmCheck_OnASubfolderOfASims4StudioExport_ReadsABinaryStateMachineByItsName()
+    {
+        // The hint for an export root says to give a subfolder. A file of such a folder has a name in the Sims 4
+        // Studio form, and a binary state machine has no content that says what it is: only the name does. With
+        // the key read from the _ form alone, the run ended with "Checked 0" and exit code 0.
+        using var scratch = new Scratch();
+        string subfolder = scratch.PathOf("AnimationStateMachine");
+        Directory.CreateDirectory(subfolder);
+        await File.WriteAllBytesAsync(Path.Combine(subfolder, "02D5DF13!00000000!0000000000000003.my_asm.bnry"), [1, 2, 3, 4],
+            TestContext.Current.CancellationToken);
+
+        var run = await CliRunner.RunAsync("asm", "check", subfolder);
+
+        run.ExitCode.Should().Be(1);
+        run.Out.Should().Contain("02D5DF13!00000000!0000000000000003.my_asm.bnry: error ASM001: not XML and not the binary DATA form");
+        run.Out.Should().Contain("1 error(s)");
+    }
+
+    [Fact]
+    public async Task AsmClips_AFolderWithAClipInTheSims4StudioNameForm_GivesNoWarning()
+    {
+        using var scratch = new Scratch();
+        string unpack = scratch.PathOf("new");
+        Directory.CreateDirectory(Path.Combine(unpack, "resources"));
+        string clips = scratch.PathOf("clips");
+        Directory.CreateDirectory(clips);
+        await File.WriteAllBytesAsync(Path.Combine(clips, "6B20C4F3!00000000!0000000000000001.a_wave.clip"), [1],
+            TestContext.Current.CancellationToken);
+
+        var run = await CliRunner.RunAsync("asm", "check", unpack, "--clips", clips);
+
+        run.ExitCode.Should().Be(0);
+        run.Err.Should().NotContain("--clips folder");
     }
 }

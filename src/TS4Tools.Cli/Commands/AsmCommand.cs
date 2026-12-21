@@ -558,7 +558,7 @@ internal static class AsmCommand
             }
             bool read = Machines.Count + TuningFiles.Count + Clips.Count + Empty > before;
             if (!hasResources && !keyName && !read && !(!withTuning && await HoldsTuningAsync(folder, ct).ConfigureAwait(false)))
-                throw new CliException($"{path}: {UnpackFolder.NoUnpackFolderError(path, ct)}");
+                throw new CliException($"{path}: {MessageText.Printable(UnpackFolder.NoUnpackFolderError(path, ct))}");
             // The cache is saved only for a folder that is read: a folder of packages gets no record.
             cache?.Save();
             if (UnpackFolder.PackageFilesNotReadWarning(path, hasResources, ct) is { } warning)
@@ -593,7 +593,9 @@ internal static class AsmCommand
         private async Task AddFileAsync(string file, string source, bool alwaysMachine, bool withTuning, AsmFolderTuningCache? cache, CliContext context)
         {
             var ct = context.CancellationToken;
-            ResourceKey? key = KeyFormat.TryParseFileName(Path.GetFileName(file), out var parsed, out _) ? parsed : null;
+            // Both name forms give the key (the _ form of unpack and the form of a Sims 4 Studio export), as the folder
+            // rule takes both: a binary state machine or a clip with a Sims 4 Studio name is read, not skipped.
+            ResourceKey? key = UnpackFolder.KeyOf(Path.GetFileName(file));
             if (key?.ResourceType == AsmDocument.ClipTypeId)
             {
                 Clips.Add(key.Value.Instance);
@@ -687,7 +689,7 @@ internal static class AsmCommand
                 {
                     foreach (var file in Directory.EnumerateFiles(path))
                     {
-                        if (KeyFormat.TryParseFileName(Path.GetFileName(file), out var key, out _) && key.ResourceType == AsmDocument.ClipTypeId)
+                        if (UnpackFolder.KeyOf(Path.GetFileName(file)) is { } key && key.ResourceType == AsmDocument.ClipTypeId)
                         {
                             Clips.Add(key.Instance);
                             found++;
@@ -698,7 +700,7 @@ internal static class AsmCommand
                     {
                         foreach (var file in Directory.EnumerateFiles(resources))
                         {
-                            if (KeyFormat.TryParseFileName(Path.GetFileName(file), out var key, out _) && key.ResourceType == AsmDocument.ClipTypeId)
+                            if (UnpackFolder.KeyOf(Path.GetFileName(file)) is { } key && key.ResourceType == AsmDocument.ClipTypeId)
                             {
                                 Clips.Add(key.Instance);
                                 found++;
@@ -726,7 +728,7 @@ internal static class AsmCommand
                     }
                 }
                 if (found == 0 && Directory.Exists(path))
-                    context.Warn($"--clips folder {context.Redactor.Redact(path)} holds no package file and no clip file (a name in the _ form of type {AsmDocument.ClipTypeId:X8}): no clip is read from it");
+                    context.Warn($"--clips folder {context.Redactor.Redact(path)} holds no package file and no clip file (a file name with a key of type {AsmDocument.ClipTypeId:X8}): no clip is read from it");
             }
         }
 
