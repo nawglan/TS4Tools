@@ -67,6 +67,18 @@ Blend geometry (BGEO, type `0x067CAA11`, issue #104):
 - `pack` refuses a manifest of version 1 or 2 that has a `filter`, or a resource with `unpacked` or `sourceIndex`.
   These fields need version 3, the number that makes 0.6.2 and older refuse the manifest.
 
+Style looks (STLK, type `0x71BDB8A2`, issue #325):
+
+- `StyleLookResource` reads and writes the flags of a version `0x0B` look with 6 bytes for each flag (a 32-bit
+  value), as the game stores them. 0.6.2 read 4 bytes for each flag, as legacy does for every version. `FlagList`
+  of such a look then held wrong flags after the first one, and `TrailingData` held 2 bytes for each flag plus the
+  one byte that follows the list.
+- Now `FlagList` holds the flags of the game and `TrailingData` holds that one byte. Code that read the flags of a
+  version `0x0B` look from `TrailingData` must read `FlagList` instead.
+- A version `0x0B` look that is not edited is written with the same bytes as before. An edit of `FlagList` now
+  writes 6-byte flags. 0.6.2 wrote 4-byte flags in front of the old `TrailingData`, which damaged the look.
+- Versions `0x0A` (4 bytes for each flag) and `0x0C` do not change.
+
 ### Additions
 
 - `BlendGeometryResource.ResolveVectorIndexes()` returns, for each blend map entry, the index of its first delta

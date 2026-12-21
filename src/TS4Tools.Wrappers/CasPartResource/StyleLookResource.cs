@@ -29,14 +29,17 @@ public sealed class StyleLookResource : TypedResource
 
     /// <summary>
     /// Highest supported version. Legacy has no version branches (StyleLookResource.cs lines 61-82);
-    /// versions up to 0x0B use the legacy layout. Version 0x0C inserts one byte after
-    /// <see cref="Unknown1"/> and stores flags with 32-bit values (see <see cref="Unknown4"/>). This
-    /// layout is derived from Sims 4 Studio field names plus byte analysis and was verified against the
-    /// installed game: all 11,820 version 0x0C looks walk to their exact end.
+    /// version 0x0A uses the legacy layout. Version 0x0B stores flags with 32-bit values (see
+    /// <see cref="UsesWideFlags"/>). Version 0x0C also inserts one byte after <see cref="Unknown1"/> (see
+    /// <see cref="Unknown4"/>). The 0x0C layout is derived from Sims 4 Studio field names plus byte analysis and
+    /// was verified against the installed game: all 11,820 version 0x0C looks walk to their exact end.
     /// </summary>
     public const uint MaxSupportedVersion = 0x0C;
 
-    /// <summary>First version with the extra header byte and 32-bit flag values.</summary>
+    /// <summary>First version with 32-bit flag values.</summary>
+    private const uint Version0B = 0x0B;
+
+    /// <summary>First version with the extra header byte.</summary>
     private const uint Version0C = 0x0C;
 
     /// <summary>Resource version.</summary>
@@ -209,8 +212,8 @@ public sealed class StyleLookResource : TypedResource
             offset += colorBytesRead;
 
             // Read flag list
-            // Source: StyleLookResource.cs line 81. Version 0x0C stores 32-bit flag values (6 bytes per
-            // flag); verified against all 11,820 version 0x0C looks in the installed game.
+            // Source: StyleLookResource.cs line 81. From version 0x0B a flag has a 32-bit value (6 bytes per
+            // flag); see UsesWideFlags.
             FlagList = CaspFlagList.Parse(data, ref offset, UsesWideFlags);
 
             _trailingData = data[offset..].ToArray();
@@ -224,10 +227,21 @@ public sealed class StyleLookResource : TypedResource
     }
 
     /// <summary>
-    /// Whether flags carry 32-bit values. Only enabled from version 0x0C so that versions 0x0A/0x0B keep
-    /// their existing (16-bit, rest kept in <see cref="TrailingData"/>) behaviour.
+    /// Whether a flag has a 32-bit value (6 bytes per flag): from version 0x0B. Version 0x0A stores 16-bit
+    /// values (4 bytes per flag).
     /// </summary>
-    private bool UsesWideFlags => Version >= Version0C;
+    /// <remarks>
+    /// Planned difference from legacy: legacy reads 4 bytes per flag in every version (StyleLookResource.cs
+    /// line 81, Lists/FlagList.cs lines 41-61 with the 16-bit Flag of Handlers/Flag.cs), and has no version
+    /// branch. The game stores 6 bytes per flag from version 0x0B (issue #325). Evidence from the installed
+    /// game: with 6-byte flags, each of the 562 version 0x0B looks ends one byte after its flag list, as the
+    /// 1,204 version 0x0A looks do with 4-byte flags and the 11,970 version 0x0C looks do with 6-byte flags.
+    /// With 4-byte flags a version 0x0B look left 2 bytes per flag plus that byte, and an edit of the flag list
+    /// wrote 4-byte flags in front of those bytes, a layout that the game does not have. In the three pairs
+    /// that were compared, the 6-byte flags of a version 0x0B look are also flags of the version 0x0C look
+    /// with the same instance, in the same order. No flag of the game has a value above 0xFFFF.
+    /// </remarks>
+    private bool UsesWideFlags => Version >= Version0B;
 
     /// <summary>
     /// Reads a length-prefixed ASCII string.
