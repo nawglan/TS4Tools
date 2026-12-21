@@ -87,11 +87,14 @@ Blend geometry (BGEO, type `0x067CAA11`, issue #104):
     can give 1. It also writes the note ASM060 when the instance of the state machine is not the hash of its name.
   - An edit counts the ASM071 and ASM072 errors that it adds, so for example `remove-state` is refused for a state
     that tuning names. `rename-state` and `rename-actor` also change the tuning files.
-  - `asm to-xml` and `asm graph --output` do not change for such a file: the output file keeps the name of the
-    file, as in 0.6.2 (with the extension `.mmd` for `graph`).
+  - `asm to-xml` and `asm graph --output` do not change for such an XML file: the output file keeps the name of the
+    file, as in 0.6.2 (with the extension `.mmd` for `graph`). A binary state machine with an S4S name, which 0.6.2
+    did not read, keeps the name of its file too.
 - For a file in the `_` form, `asm to-xml` and `asm graph --output` keep the number of a second or later file of one
-  key (`.1`, `.2`) in the name of the output file. 0.6.2 gave such a file the name of the first one, wrote a warning
-  and did not write it.
+  key (`.1`, `.2`) in the name of the output file: `<T>_<G>_<I>.<n>.jazz`. 0.6.2 gave such a file the name of the key
+  without the number (`<T>_<G>_<I>.jazz`). In a folder, the file with the number comes first in the order of the
+  names, so 0.6.2 wrote its content under that name, wrote a warning and did not write the file without a number. A
+  script that reads the output of a file with a number must take the new name.
 
 Style looks (STLK, type `0x71BDB8A2`, issue #325):
 
