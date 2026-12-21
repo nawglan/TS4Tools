@@ -70,9 +70,9 @@ Blend geometry (BGEO, type `0x067CAA11`, issue #104):
 Style looks (STLK, type `0x71BDB8A2`, issue #325):
 
 - `StyleLookResource` reads and writes the flags of a version `0x0B` look with 6 bytes for each flag (a 32-bit
-  value), as the game stores them. 0.6.2 read 4 bytes for each flag, as legacy does for every version. `FlagList`
-  of such a look then held wrong flags after the first one, and `TrailingData` held 2 bytes for each flag plus the
-  one byte that follows the list.
+  value), as the game stores them and as legacy (s4pi) reads them. 0.6.2 read 4 bytes for each flag. `FlagList` of
+  such a look then held wrong flags after the first one, and `TrailingData` held 2 bytes for each flag plus the one
+  byte that follows the list.
 - Now `FlagList` holds the flags of the game and `TrailingData` holds that one byte. Code that read the flags of a
   version `0x0B` look from `TrailingData` must read `FlagList` instead.
 - A version `0x0B` look that is not edited is written with the same bytes as before. An edit of `FlagList` now
