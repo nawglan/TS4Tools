@@ -67,6 +67,19 @@ Blend geometry (BGEO, type `0x067CAA11`, issue #104):
 - `pack` refuses a manifest of version 1 or 2 that has a `filter`, or a resource with `unpacked` or `sourceIndex`.
   These fields need version 3, the number that makes 0.6.2 and older refuse the manifest.
 
+`ts4tools asm` on a folder (#320):
+
+- A folder that no `asm` action can read is now an error with exit code 1: it has no `resources/` folder, no file name
+  in it holds a key (the `_` form or the S4S form), and no file in it is a state machine or tuning by its content.
+  This is the rule of `simdata check`. 0.6.2 read nothing from such a folder and ended with exit code 0, so `asm check`
+  on a folder of packages (a Mods folder) printed "Checked 0 state machine(s)" and `asm list` printed nothing. A script
+  that gives such a folder must give each package as a path. The error gives the number of package files in the folder
+  and its subfolders. When the subfolders hold files whose names are keys (the root of a Sims 4 Studio export), the
+  error says to give each subfolder. The edit actions give the same error in place of "no state machine in '<path>'".
+- A folder with no `resources/` folder that is read and also holds package files (also in its subfolders) gets a
+  `warning:` line with their number, because the packages are not read. The exit code does not change.
+- A `--clips` folder that holds no package file and no clip file gets a `warning:` line. The exit code does not change.
+
 Style looks (STLK, type `0x71BDB8A2`, issue #325):
 
 - `StyleLookResource` reads and writes the flags of a version `0x0B` look with 6 bytes for each flag (a 32-bit
@@ -92,7 +105,9 @@ Style looks (STLK, type `0x71BDB8A2`, issue #325):
   package.
 - `ts4tools simdata check <path>... [--json] [--all]` lists the SimData values that differ from the tuning of the
   same instance (#295). It only reads. It does not judge enum values and defaults. Exit code 1 means a difference, or
-  a path or resource that cannot be read. A folder of packages (a Mods folder) is such a path: give each package. The
+  a path or resource that cannot be read. A folder of packages (a Mods folder) is such a path: give each package. For
+  the root of a Sims 4 Studio export, the error says to give each subfolder. A folder that is read by its file names and
+  also holds package files gets a `warning:` line with their number (#320). The
   library has the same check: `SimDataCheckInput`, `SimDataTuningCheck`,
   `TuningXml` in `TS4Tools.Wrappers`.
 

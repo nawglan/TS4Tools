@@ -18,7 +18,10 @@ internal static class AsmCommand
         "ts4tools asm <action> <path>... [options]",
         "List, check and edit animation state machines (type 0x02D5DF13).",
         """
-        Actions that read (a <path> is a package, an unpack folder or one state machine file):
+        Actions that read (a <path> is a package, an unpack folder or one state machine file).
+        A folder with no resources folder, in which no file name holds a key and no file is a state
+        machine or tuning, is an error for each action: give each package of a folder of packages
+        as a path. A folder that is read and also holds package files gets a warning.
           asm list  <path>...   One line per state machine: key, form, name and counts.
           asm check <path>...   Report references that do not resolve. Exit 1 when there is an error.
           asm graph <path>...   Write a state machine as a diagram in Mermaid text: a box for each
@@ -144,7 +147,8 @@ internal static class AsmCommand
           --clips <path>[,..]  Packages or folders (searched for *.package, for example the game
                                folder) whose clips exist. With it, 'check' reports each clip that is
                                in none of them and not in the checked paths, and 'replace-clip'
-                               refuses a new clip that is not found.
+                               refuses a new clip that is not found. A folder with no package
+                               and no clip file gets a warning.
           --asm <name|key>     Edit or draw only this state machine: its name, its instance ID in
                                hex, or its file name. Required when an edit other than replace-clip
                                finds more than one state machine.
@@ -526,18 +530,36 @@ internal static class AsmCommand
         private static void WarnNotTuning(CliContext context, string source, string message) =>
             context.Warn($"{source}: cannot be read, not checked as tuning: {message}");
 
+        /// <summary>
+        /// Reads the files of an unpack folder. A folder that is no unpack folder is an error (the rule of
+        /// <c>simdata check</c>, see <see cref="UnpackFolder"/>): it has no <c>resources</c> folder, no file name in it
+        /// holds a key, and no file in it was read by its content (a state machine, a clip or tuning). Without the
+        /// rule, a folder of packages (a Mods folder) gives "Checked 0 state machine(s)" and exit code 0, which reads
+        /// as a check that found nothing. A folder that is read and also holds package files gets a warning.
+        /// The decision comes after the walk, because a file without a key name can be a state machine (the content
+        /// decides, see <see cref="AddFileAsync"/>): a folder of such files was read before this rule and still is.
+        /// </summary>
         private async Task AddFolderAsync(string path, bool withTuning, CliContext context)
         {
-            string resources = Path.Combine(path, PackageManifest.ResourcesDirectory);
-            string folder = Directory.Exists(resources) ? resources : path;
+            var ct = context.CancellationToken;
+            string folder = UnpackFolder.ResourceFolder(path, out bool hasResources);
+            int before = Machines.Count + TuningFiles.Count + Clips.Count + Empty;
+            bool keyName = false;
             // A run without tuning reads no tuning file, so it does not open the cache.
             var cache = withTuning ? context.TuningCache.OpenFolder(folder) : null;
             foreach (var file in Directory.EnumerateFiles(folder).Order(StringComparer.Ordinal))
             {
-                context.CancellationToken.ThrowIfCancellationRequested();
+                ct.ThrowIfCancellationRequested();
+                keyName = keyName || UnpackFolder.HoldsKey(Path.GetFileName(file));
                 await AddFileAsync(file, file, alwaysMachine: false, withTuning, cache, context).ConfigureAwait(false);
             }
+            bool read = Machines.Count + TuningFiles.Count + Clips.Count + Empty > before;
+            if (!hasResources && !keyName && !read)
+                throw new CliException($"{path}: {UnpackFolder.NoUnpackFolderError(path, ct)}");
+            // The cache is saved only for a folder that is read: a folder of packages gets no record.
             cache?.Save();
+            if (UnpackFolder.PackageFilesNotReadWarning(path, hasResources, ct) is { } warning)
+                context.Warn($"{context.Redactor.Redact(path)}: {warning}");
         }
 
         private async Task AddFileAsync(string file, string source, bool alwaysMachine, bool withTuning, AsmFolderTuningCache? cache, CliContext context)
@@ -629,12 +651,19 @@ internal static class AsmCommand
             var ct = context.CancellationToken;
             foreach (var path in list.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
             {
+                // A --clips folder with no clip file and no package gives no clip. That is a warning and no error:
+                // 'check' then reports each clip as not found (ASM041, a warning), and an edit refuses a clip that
+                // is not found. Without the warning, those lines do not say that the folder was the cause.
+                int found = 0;
                 if (Directory.Exists(path))
                 {
                     foreach (var file in Directory.EnumerateFiles(path))
                     {
                         if (KeyFormat.TryParseFileName(Path.GetFileName(file), out var key, out _) && key.ResourceType == AsmDocument.ClipTypeId)
+                        {
                             Clips.Add(key.Instance);
+                            found++;
+                        }
                     }
                     string resources = Path.Combine(path, PackageManifest.ResourcesDirectory);
                     if (Directory.Exists(resources))
@@ -642,7 +671,10 @@ internal static class AsmCommand
                         foreach (var file in Directory.EnumerateFiles(resources))
                         {
                             if (KeyFormat.TryParseFileName(Path.GetFileName(file), out var key, out _) && key.ResourceType == AsmDocument.ClipTypeId)
+                            {
                                 Clips.Add(key.Instance);
+                                found++;
+                            }
                         }
                     }
                 }
@@ -650,6 +682,7 @@ internal static class AsmCommand
                 foreach (var file in PackageFiles.PackagesOf(path, "--clips"))
                 {
                     ct.ThrowIfCancellationRequested();
+                    found++;
                     try
                     {
                         await using var package = await DbpfPackage.OpenAsync(file, readWrite: false, ct).ConfigureAwait(false);
@@ -664,6 +697,8 @@ internal static class AsmCommand
                         context.Warn($"{file}: not a valid package, skipped: {context.Redactor.Redact(ex.Message)}");
                     }
                 }
+                if (found == 0 && Directory.Exists(path))
+                    context.Warn($"--clips folder {context.Redactor.Redact(path)} holds no package file and no clip file (a name in the _ form of type {AsmDocument.ClipTypeId:X8}): no clip is read from it");
             }
         }
 

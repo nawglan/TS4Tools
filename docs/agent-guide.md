@@ -766,6 +766,16 @@ between the clips of one state.
 
 Actions that read. A `<path>` is a package, an unpack folder or one state machine file:
 
+A folder is read as an unpack folder when it has a `resources/` folder, when a file name in it holds a key (the `_`
+form or the S4S form), or when a file in it is a state machine or tuning by its content. Any other folder is an error
+with exit code 1, for each action that reads and each edit, as in `simdata check`. A folder of packages (a Mods
+folder) then does not pass as a check that found nothing: give each package as a path. The error gives the number of
+package files, as `simdata check` does (see "simdata check"). When the subfolders hold files whose names are keys (the
+root of a Sims 4 Studio export, with one subfolder for each type), the error says so: give each subfolder. A folder
+with no `resources/` folder that is read and also holds package files gets a `warning:` line with their number,
+because its packages are not read. A `--clips` folder that holds no package file and no clip file gets a `warning:`
+line too.
+
 - `ts4tools asm list <path>... [--json]`: one line per state machine with its key, form, name and counts. `--json` adds
   the names of the actors, parameters, states, connections and clips.
 - `ts4tools asm check <path>... [--clips <path>[,..]] [--json]`: reports each reference that does not resolve. It exits
@@ -1188,7 +1198,13 @@ What it reads:
   The error gives the number of package files in the folder and its subfolders, 5 levels deep. It says "or more"
   when the count can be too low: it stops at 1,000 package files or after 100,000 files and folders, and it leaves out a
   deeper folder, a link to a folder and a folder that it cannot read. When such a search finds no package file, the
-  error gives no number and says that the search did not read all of the folder.
+  error gives no number and says that the search did not read all of the folder. When the subfolders of the folder
+  hold files whose names are keys (the root of a Sims 4 Studio export, with one subfolder for each type), the error
+  says so: give each subfolder as a path.
+- A folder with no `resources/` folder in which a file name holds a key is read as an unpack folder, and its package
+  files are not read. When it holds package files (also in its subfolders), a `warning:` line gives their number, and
+  the warning counts in the summary. A package beside a `resources/` folder gives no warning: it is the output of
+  `pack`.
 - Each SimData (type `0x545AC67A`) pairs with the tuning of the same instance in the same input. The tuning is a tuning
   file or the combined tuning (`0x62E94D38`) of a game package. The check expands the shared nodes of combined tuning.
 - The group of a SimData is the FNV-24 hash of the instance type of its tuning (`buff` gives `0x0017E8F6`). When more
