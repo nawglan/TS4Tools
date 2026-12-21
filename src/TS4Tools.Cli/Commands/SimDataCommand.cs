@@ -18,7 +18,9 @@ internal static class SimDataCommand
         A <path> is a package, an unpack folder (file names in the _ form or the S4S form), or a
         file whose name is a key. All files that are given on their own form one input. A folder
         with no resources folder in which no file name holds a key is an error: give each package of
-        a folder of packages as a path.
+        a folder of packages as a path, or each subfolder of a Sims 4 Studio export. Such a folder in
+        which a file name holds a key is read, and its package files are not: a warning gives their
+        number.
 
         Each SimData pairs with the tuning of the same instance in the same input: a tuning file, or
         the combined tuning (0x62E94D38) of a game package. The group of the SimData is the FNV-24
@@ -42,8 +44,8 @@ internal static class SimDataCommand
         A path has column names joined by '.', [n] for item n of a list in the tuning, /option for
         the value of a variant, and (name) for the name of the instance.
         Standard error gets an error line for each path or resource that cannot be read (the check
-        goes on with the others), a warning line for a pairing that looks wrong or a path given two
-        times, and a summary.
+        goes on with the others), a warning line for a pairing that looks wrong, a path given two
+        times or a folder whose package files are not read, and a summary.
 
         What the check does not judge (it counts each cell, and --all lists it as a note: line):
           default        the tuning does not state the tunable (also a column with no tunable)
@@ -82,10 +84,10 @@ internal static class SimDataCommand
         try
         {
             List<InputSpec> inputs;
-            int duplicates;
+            int warnings;
             try
             {
-                (inputs, duplicates) = await BuildInputsAsync(args.Positionals.Skip(1).ToList(), packages, context).ConfigureAwait(false);
+                (inputs, warnings) = await BuildInputsAsync(args.Positionals.Skip(1).ToList(), packages, context).ConfigureAwait(false);
             }
             catch (Exception) when (asJson)
             {
@@ -103,7 +105,7 @@ internal static class SimDataCommand
                 throw;
             }
 
-            return await CheckAsync(inputs, duplicates, asJson, all, context).ConfigureAwait(false);
+            return await CheckAsync(inputs, warnings, asJson, all, context).ConfigureAwait(false);
         }
         finally
         {
@@ -123,10 +125,10 @@ internal static class SimDataCommand
     /// the same folder or file as an earlier one is checked one time, with a warning, as <c>scan</c> does. The packages
     /// that it opens go to <paramref name="packages"/>, which the caller closes.
     /// </summary>
-    private static async Task<(List<InputSpec> Inputs, int Duplicates)> BuildInputsAsync(IReadOnlyList<string> paths,
+    private static async Task<(List<InputSpec> Inputs, int Warnings)> BuildInputsAsync(IReadOnlyList<string> paths,
         List<DbpfPackage> packages, CliContext context)
     {
-        int duplicates = 0;
+        int warnings = 0;
         var inputs = new List<InputSpec>();
         SimDataCheckInput? files = null;
         var canonicalizer = new PathCanonicalizer();
@@ -145,7 +147,7 @@ internal static class SimDataCommand
             if (seen.TryGetValue(identity, out var first))
             {
                 context.Warn($"simdata: path {Quote(context.Redactor.Redact(path))} is the same {(isFolder ? "folder" : "file")} as path {Quote(context.Redactor.Redact(first))} and is checked one time");
-                duplicates++;
+                warnings++;
                 continue;
             }
 
@@ -157,18 +159,20 @@ internal static class SimDataCommand
                     // A folder with no resource file is an error. Without it, a folder of packages (a Mods folder)
                     // gives "Checked 0 SimData" and exit code 0, which reads as a check that found nothing. A folder
                     // with a resources folder is an unpack folder, also with no file (unpack --type with no match).
-                    var folder = FolderInput(path);
-                    if (folder.Count > 0 || Directory.Exists(Path.Combine(path, PackageManifest.ResourcesDirectory)))
+                    // The rule is shared with 'asm' (UnpackFolder).
+                    var folder = FolderInput(path, out bool hasResources);
+                    if (folder.Count > 0 || hasResources)
                     {
                         inputs.Add(new InputSpec(path, folder, null));
+                        if (UnpackFolder.PackageFilesNotReadWarning(path, hasResources, context.CancellationToken) is { } warning)
+                        {
+                            context.Warn($"simdata: {Quote(context.Redactor.Redact(path))}: {warning}");
+                            warnings++;
+                        }
                     }
                     else
                     {
-                        var (packageFiles, all) = CountPackageFiles(path, context.CancellationToken);
-                        inputs.Add(new InputSpec(path, null, "the folder is no unpack folder: no file name in it holds a resource key. " + (packageFiles > 0
-                            ? $"It holds {packageFiles}{(all ? "" : " or more")} package file(s), its subfolders included: give each package as a path"
-                            : "Give a package, an unpack folder, or a file whose name is a key"
-                                + (all ? "" : ". The search for package files did not read all of the folder: it stops at a limit, and it leaves out a link to a folder, a folder below the fifth level and a folder that it cannot read"))));
+                        inputs.Add(new InputSpec(path, null, UnpackFolder.NoUnpackFolderError(path, context.CancellationToken)));
                     }
                 }
                 else if (IsPackage(path))
@@ -196,7 +200,7 @@ internal static class SimDataCommand
 
         if (files is not null)
             inputs.Add(new InputSpec("(files)", files, null));
-        return (inputs, duplicates);
+        return (inputs, warnings);
     }
 
     /// <summary>The identity of a path, as <c>scan</c> decides it (<see cref="Scan.ScanPaths.Identity"/>), or its full path when the file system does not tell.</summary>
@@ -245,98 +249,10 @@ internal static class SimDataCommand
         return input;
     }
 
-    /// <summary>The count of package files stops at this number: the message needs no exact count of a large tree.</summary>
-    internal const int MaxCountedPackageFiles = 1000;
-
-    /// <summary>The count of package files looks at this many files and folders at most (a home folder given by mistake).</summary>
-    internal const int MaxCountedEntries = 100_000;
-
-    private enum CountedEntry
-    {
-        Other,
-        Package,
-        Folder,
-        FolderLink,
-    }
-
-    /// <summary>
-    /// The number of package files in a folder and its subfolders, for the message about a folder with no resource
-    /// file. A Mods folder keeps most packages in subfolders, and the game reads them 5 levels deep. The count goes by
-    /// the name only and opens no file. <c>All</c> is false when the count can be too low: it stopped at
-    /// <paramref name="maxPackageFiles"/> or after <paramref name="maxEntries"/> entries, it left out a folder
-    /// below the fifth level or a link to a folder, or it could not read a folder or a link. The message then says
-    /// "or more".
-    /// The count does not go into a link to a folder, so a link back to a parent counts no file two times. The test
-    /// is the target of the link and not the reparse point attribute, because a folder that a cloud service keeps
-    /// (OneDrive) has that attribute too and is no link. (Not tested on such a folder.)
-    /// The cancel test runs for each entry: the walk of a large tree with no package must end at Ctrl+C.
-    /// The walk reads each folder with a <c>FileSystemEnumerable</c>: on Unix, a <c>FileSystemInfo</c> for each
-    /// entry costs one more system call and an object for each file.
-    /// </summary>
-    internal static (int Count, bool All) CountPackageFiles(string path, CancellationToken cancellationToken,
-        int maxEntries = MaxCountedEntries, int maxPackageFiles = MaxCountedPackageFiles)
-    {
-        const int MaxDepth = 5;
-        // No option to skip what cannot be read: such a folder throws, and the count then says "or more".
-        var options = new EnumerationOptions { IgnoreInaccessible = false, AttributesToSkip = 0 };
-        int count = 0;
-        int entries = 0;
-        bool all = true;
-        var folders = new Stack<(string Path, int Depth)>();
-        folders.Push((path, 0));
-        while (folders.TryPop(out var folder))
-        {
-            try
-            {
-                var content = new System.IO.Enumeration.FileSystemEnumerable<(CountedEntry Kind, string? Path)>(
-                    folder.Path, ClassifyCountedEntry, options);
-                foreach (var (kind, entryPath) in content)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    if (++entries > maxEntries)
-                        return (count, false);
-                    switch (kind)
-                    {
-                        case CountedEntry.Package:
-                            if (++count >= maxPackageFiles)
-                                return (count, false);
-                            break;
-                        case CountedEntry.FolderLink:
-                            all = false; // not entered, and it can lead to package files
-                            break;
-                        case CountedEntry.Folder when folder.Depth == MaxDepth:
-                            all = false;
-                            break;
-                        case CountedEntry.Folder:
-                            folders.Push((entryPath!, folder.Depth + 1));
-                            break;
-                    }
-                }
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                // The count is only a hint in an error message: it goes on with the other folders.
-                all = false;
-            }
-        }
-
-        return (count, all);
-    }
-
-    private static (CountedEntry Kind, string? Path) ClassifyCountedEntry(ref System.IO.Enumeration.FileSystemEntry entry)
-    {
-        if (!entry.IsDirectory)
-            return (entry.FileName.EndsWith(".package", StringComparison.OrdinalIgnoreCase) ? CountedEntry.Package : CountedEntry.Other, null);
-        if ((entry.Attributes & FileAttributes.ReparsePoint) != 0 && entry.ToFileSystemInfo().LinkTarget is not null)
-            return (CountedEntry.FolderLink, null);
-        return (CountedEntry.Folder, entry.ToFullPath());
-    }
-
     /// <summary>The resource files of an unpack folder.</summary>
-    private static SimDataCheckInput FolderInput(string path)
+    private static SimDataCheckInput FolderInput(string path, out bool hasResources)
     {
-        string resources = Path.Combine(path, PackageManifest.ResourcesDirectory);
-        string folder = Directory.Exists(resources) ? resources : path;
+        string folder = UnpackFolder.ResourceFolder(path, out hasResources);
         var input = new SimDataCheckInput();
         foreach (var file in Directory.EnumerateFiles(folder).Order(StringComparer.Ordinal))
         {
@@ -351,8 +267,8 @@ internal static class SimDataCommand
     private static void AddFile(SimDataCheckInput input, ResourceKey key, string file) =>
         input.Add(key, file, new FileInfo(file).Length, async ct => await ReadSharedAsync(file, ct).ConfigureAwait(false));
 
-    private static ResourceKey? KeyOf(string fileName) =>
-        KeyFormat.TryParseFileName(fileName, out var key, out _) || S4sName.TryParse(fileName, out key, out _) ? key : null;
+    /// <summary>The key of a file name, by the rule that the folder rule uses (<see cref="UnpackFolder.KeyOf(string)"/>).</summary>
+    private static ResourceKey? KeyOf(string fileName) => UnpackFolder.KeyOf(fileName);
 
     private static bool IsPackage(string path)
     {
@@ -390,10 +306,10 @@ internal static class SimDataCommand
         public int Warnings { get; set; }
     }
 
-    private static async Task<int> CheckAsync(List<InputSpec> inputs, int duplicates, bool asJson, bool all, CliContext context)
+    private static async Task<int> CheckAsync(List<InputSpec> inputs, int warnings, bool asJson, bool all, CliContext context)
     {
         var options = new SimDataCheckOptions { KeepAll = all };
-        var totals = new Totals { Warnings = duplicates };
+        var totals = new Totals { Warnings = warnings };
         JsonOutput? json = asJson ? new JsonOutput(context.Out) : null;
         bool complete = false;
         try

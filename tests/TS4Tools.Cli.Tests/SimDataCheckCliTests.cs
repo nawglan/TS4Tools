@@ -498,7 +498,7 @@ public class SimDataCheckCliTests
         using var cancelled = new CancellationTokenSource();
         cancelled.Cancel();
 
-        var count = () => Commands.SimDataCommand.CountPackageFiles(folder, cancelled.Token);
+        var count = () => UnpackFolder.CountPackageFiles(folder, cancelled.Token);
 
         count.Should().Throw<OperationCanceledException>();
     }
@@ -515,22 +515,22 @@ public class SimDataCheckCliTests
         var none = TestContext.Current.CancellationToken;
 
         // The files of the folder and of 5 levels of subfolders count, and nothing is left out.
-        Commands.SimDataCommand.CountPackageFiles(folder, none).Should().Be((2, true));
+        UnpackFolder.CountPackageFiles(folder, none).Should().Be((2, true));
 
         // A sixth level is left out, so the count can be too low.
         Directory.CreateDirectory(Path.Combine(level5, "6"));
         File.WriteAllText(Path.Combine(level5, "6", "c.package"), "x");
-        Commands.SimDataCommand.CountPackageFiles(folder, none).Should().Be((2, false));
+        UnpackFolder.CountPackageFiles(folder, none).Should().Be((2, false));
 
         // The walk looks at a limited number of files and folders.
-        var (count, all) = Commands.SimDataCommand.CountPackageFiles(folder, none, maxEntries: 1);
+        var (count, all) = UnpackFolder.CountPackageFiles(folder, none, maxEntries: 1);
         count.Should().BeLessThan(2);
         all.Should().BeFalse();
 
         // The count stops at a limited number of package files.
         Directory.Delete(Path.Combine(level5, "6"), recursive: true);
-        Commands.SimDataCommand.CountPackageFiles(folder, none, maxPackageFiles: 2).Should().Be((2, false));
-        Commands.SimDataCommand.CountPackageFiles(folder, none, maxPackageFiles: 1).Should().Be((1, false));
+        UnpackFolder.CountPackageFiles(folder, none, maxPackageFiles: 2).Should().Be((2, false));
+        UnpackFolder.CountPackageFiles(folder, none, maxPackageFiles: 1).Should().Be((1, false));
     }
 
     [Fact]
@@ -549,18 +549,18 @@ public class SimDataCheckCliTests
         File.WriteAllText(Path.Combine(locked, "b.package"), "x");
         File.WriteAllText(Path.Combine(elsewhere, "c.package"), "x");
         var none = TestContext.Current.CancellationToken;
-        Commands.SimDataCommand.CountPackageFiles(folder, none).Should().Be((2, true));
+        UnpackFolder.CountPackageFiles(folder, none).Should().Be((2, true));
 
         // The walk does not go into a link to a folder, and the packages behind it are not in the count.
         string link = Path.Combine(folder, "link");
         Directory.CreateSymbolicLink(link, elsewhere);
-        Commands.SimDataCommand.CountPackageFiles(folder, none).Should().Be((2, false));
+        UnpackFolder.CountPackageFiles(folder, none).Should().Be((2, false));
         Directory.Delete(link);
 
         File.SetUnixFileMode(locked, UnixFileMode.None);
         try
         {
-            Commands.SimDataCommand.CountPackageFiles(folder, none).Should().Be((1, false));
+            UnpackFolder.CountPackageFiles(folder, none).Should().Be((1, false));
 
             // With no package found, the message says that the search was not complete.
             File.Delete(Path.Combine(folder, "a.package"));

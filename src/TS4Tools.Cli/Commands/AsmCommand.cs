@@ -18,14 +18,18 @@ internal static class AsmCommand
         "ts4tools asm <action> <path>... [options]",
         "List, check and edit animation state machines (type 0x02D5DF13).",
         """
-        Actions that read (a <path> is a package, an unpack folder or one state machine file):
+        Actions that read (a <path> is a package, an unpack folder or one state machine file).
+        A folder with no resources folder, in which no file name holds a key and no file is a state
+        machine or tuning that names one (it has an asm_key), is an error for each action: give
+        each package of a folder of packages as a path. A folder that is read and also holds
+        package files gets a warning.
           asm list  <path>...   One line per state machine: key, form, name and counts.
           asm check <path>...   Report references that do not resolve. Exit 1 when there is an error.
           asm graph <path>...   Write a state machine as a diagram in Mermaid text: a box for each
                                 state with its clips, an arrow for each connection. Without --output
                                 the text goes to standard output, for one state machine (--asm
                                 chooses it). With --output <folder>, each state machine gets a file
-                                named by its key, with the extension .mmd.
+                                with the extension .mmd, named as 'asm to-xml' names it.
           asm selectors <path>... List the selectors of each state (the elements that choose which
                                 clip plays) with their choices, and the controllers of the state that
                                 are not in a selector. --asm and --state narrow the list.
@@ -106,7 +110,10 @@ internal static class AsmCommand
         In an XML file, text that is not changed keeps its bytes: line ends, quotes, '<X/>' or '<X />'.
 
           asm to-xml <path>... --output <folder>
-                                Write each state machine as XML into <folder>, named by its key.
+                                Write each state machine as XML into <folder>. A resource of a
+                                package and a file with a name in the _ form of unpack get the
+                                name of the key (<T>_<G>_<I>[.<n>].jazz). Any other file keeps
+                                its file name.
 
           asm cache [--clear]   Show the folder of the tuning cache, the number and size of its files,
                                 and whether it is in use. --clear removes the files. It takes no path.
@@ -144,7 +151,8 @@ internal static class AsmCommand
           --clips <path>[,..]  Packages or folders (searched for *.package, for example the game
                                folder) whose clips exist. With it, 'check' reports each clip that is
                                in none of them and not in the checked paths, and 'replace-clip'
-                               refuses a new clip that is not found.
+                               refuses a new clip that is not found. A folder with no package
+                               and no clip file gets a warning.
           --asm <name|key>     Edit or draw only this state machine: its name, its instance ID in
                                hex, or its file name. Required when an edit other than replace-clip
                                finds more than one state machine.
@@ -355,12 +363,38 @@ internal static class AsmCommand
         }
     }
 
+    /// <summary>
+    /// The name that <c>to-xml</c> and <c>graph</c> give the output file of a state machine, with
+    /// <paramref name="extension"/> in place of its extension when one is given.
+    /// A resource of a package, and a file with a name in the <c>_</c> form of <c>unpack</c>, takes the name of its
+    /// key, with the number of a second or later file of one key (<c>.1</c>). Every other file keeps the name of
+    /// the file: a file with no key in its name, and a file with a name in the Sims 4 Studio form. Such a name
+    /// holds more than the key (the name of the resource), so two files of one key can differ in it, and the name
+    /// of the key would give both one output name. The names of the files of one folder differ, so with this rule
+    /// each file of a folder gets its own output name. Two paths can still give one name (a file and a resource of
+    /// a package with one key): the second one is skipped with a warning, as before.
+    /// </summary>
+    private static string OutputName(Machine machine, string? extension)
+    {
+        string? own = machine.FilePath is { } file ? Path.GetFileName(file) : null;
+        string name = machine.Key is { } key && (own is null || KeyFormat.TryParseFileName(own, out _, out _))
+            ? KeyFormat.FileName(key, machine.Duplicate)
+            : own ?? Path.GetFileName(machine.Source);
+        return extension is null ? name : Path.ChangeExtension(name, extension);
+    }
+
     // ---- what the paths hold ----
 
     private sealed class Machine
     {
         public required string Source { get; init; }
         public ResourceKey? Key { get; init; }
+
+        /// <summary>
+        /// The number that the file name gives a second or later file of one key (<c>.1</c>, <c>.2</c>), or 0. The
+        /// names that <c>to-xml</c> and <c>graph</c> write keep it, so that two files of one key give two files.
+        /// </summary>
+        public int Duplicate { get; init; }
         public string? FilePath { get; init; }
         public AsmForm Form { get; init; }
         public AsmDocument? Document { get; init; }
@@ -499,7 +533,7 @@ internal static class AsmCommand
                 }
                 else if (isMachine)
                 {
-                    Machines.Add(ReadMachine(source, key, null, data, context.Redactor));
+                    Machines.Add(ReadMachine(source, key, 0, null, data, context.Redactor));
                 }
                 else
                 {
@@ -526,24 +560,72 @@ internal static class AsmCommand
         private static void WarnNotTuning(CliContext context, string source, string message) =>
             context.Warn($"{source}: cannot be read, not checked as tuning: {message}");
 
+        /// <summary>
+        /// Reads the files of an unpack folder. A folder that is no unpack folder is an error (the rule of
+        /// <c>simdata check</c>, see <see cref="UnpackFolder"/>): it has no <c>resources</c> folder, no file name in it
+        /// holds a key, and no file in it was read by its content (a state machine, a clip or tuning). Without the
+        /// rule, a folder of packages (a Mods folder) gives "Checked 0 state machine(s)" and exit code 0, which reads
+        /// as a check that found nothing. A folder that is read and also holds package files gets a warning.
+        /// The decision comes after the walk, because a file without a key name can be a state machine (the content
+        /// decides, see <see cref="AddFileAsync"/>): a folder of such files was read before this rule and still is.
+        /// The rule is the same for each action. An action that reads no tuning (<paramref name="withTuning"/> false)
+        /// still takes a folder whose files are tuning by their content (<see cref="HoldsTuningAsync"/>), as
+        /// <c>check</c> does: one folder must not be fine for <c>check</c> and an error for <c>list</c>.
+        /// </summary>
         private async Task AddFolderAsync(string path, bool withTuning, CliContext context)
         {
-            string resources = Path.Combine(path, PackageManifest.ResourcesDirectory);
-            string folder = Directory.Exists(resources) ? resources : path;
+            var ct = context.CancellationToken;
+            string folder = UnpackFolder.ResourceFolder(path, out bool hasResources);
+            int before = Machines.Count + TuningFiles.Count + Clips.Count + Empty;
+            bool keyName = false;
             // A run without tuning reads no tuning file, so it does not open the cache.
             var cache = withTuning ? context.TuningCache.OpenFolder(folder) : null;
             foreach (var file in Directory.EnumerateFiles(folder).Order(StringComparer.Ordinal))
             {
-                context.CancellationToken.ThrowIfCancellationRequested();
+                ct.ThrowIfCancellationRequested();
+                keyName = keyName || UnpackFolder.HoldsKey(Path.GetFileName(file));
                 await AddFileAsync(file, file, alwaysMachine: false, withTuning, cache, context).ConfigureAwait(false);
             }
+            bool read = Machines.Count + TuningFiles.Count + Clips.Count + Empty > before;
+            if (!hasResources && !keyName && !read && !(!withTuning && await HoldsTuningAsync(folder, ct).ConfigureAwait(false)))
+                throw new CliException($"{path}: {MessageText.Printable(UnpackFolder.NoUnpackFolderError(path, ct))}");
+            // The cache is saved only for a folder that is read: a folder of packages gets no record.
             cache?.Save();
+            if (UnpackFolder.PackageFilesNotReadWarning(path, hasResources, ct) is { } warning)
+                context.Warn($"{context.Redactor.Redact(path)}: {warning}");
+        }
+
+        /// <summary>
+        /// True when a file of the folder is tuning that names a state machine, by the test of
+        /// <see cref="AddFileAsync"/> for a run with tuning: at most <see cref="AsmTuningFile.MaxSize"/> bytes, XML,
+        /// and <see cref="AsmTuningFile.TryRead"/> takes it. It stops at the first such file. It runs only for a
+        /// folder that the walk of a run without tuning found nothing in, so no usual run pays for it.
+        /// </summary>
+        private static async Task<bool> HoldsTuningAsync(string folder, CancellationToken ct)
+        {
+            var head = new byte[512];
+            foreach (var file in Directory.EnumerateFiles(folder))
+            {
+                ct.ThrowIfCancellationRequested();
+                if (new FileInfo(file).Length > AsmTuningFile.MaxSize)
+                    continue;
+                int read;
+                await using (var fs = OpenShared(file))
+                    read = await fs.ReadAtLeastAsync(head, head.Length, throwOnEndOfStream: false, ct).ConfigureAwait(false);
+                if (AsmDocument.DetectForm(head.AsSpan(0, read)) != AsmForm.Xml)
+                    continue;
+                if (AsmTuningFile.TryRead(file, null, await ReadSharedAsync(file, ct).ConfigureAwait(false)) is not null)
+                    return true;
+            }
+            return false;
         }
 
         private async Task AddFileAsync(string file, string source, bool alwaysMachine, bool withTuning, AsmFolderTuningCache? cache, CliContext context)
         {
             var ct = context.CancellationToken;
-            ResourceKey? key = KeyFormat.TryParseFileName(Path.GetFileName(file), out var parsed, out _) ? parsed : null;
+            // Both name forms give the key (the _ form of unpack and the form of a Sims 4 Studio export), as the folder
+            // rule takes both: a binary state machine or a clip with a Sims 4 Studio name is read, not skipped.
+            ResourceKey? key = UnpackFolder.KeyOf(Path.GetFileName(file), out int duplicate);
             if (key?.ResourceType == AsmDocument.ClipTypeId)
             {
                 Clips.Add(key.Value.Instance);
@@ -597,7 +679,7 @@ internal static class AsmCommand
             else if (isMachine)
             {
                 // A state machine is never recorded: the cache holds tuning only.
-                Machines.Add(ReadMachine(source, key, file, data, context.Redactor));
+                Machines.Add(ReadMachine(source, key, duplicate, file, data, context.Redactor));
             }
             else
             {
@@ -609,18 +691,18 @@ internal static class AsmCommand
             }
         }
 
-        private static Machine ReadMachine(string source, ResourceKey? key, string? file, ReadOnlyMemory<byte> data, PathRedactor redactor)
+        private static Machine ReadMachine(string source, ResourceKey? key, int duplicate, string? file, ReadOnlyMemory<byte> data, PathRedactor redactor)
         {
             var form = AsmDocument.DetectForm(data.Span);
             if (form == AsmForm.Unknown)
-                return new Machine { Source = source, Key = key, FilePath = file, Form = form, Error = "not XML and not the binary DATA form" };
+                return new Machine { Source = source, Key = key, Duplicate = duplicate, FilePath = file, Form = form, Error = "not XML and not the binary DATA form" };
             try
             {
-                return new Machine { Source = source, Key = key, FilePath = file, Form = form, Document = AsmDocument.Parse(data) };
+                return new Machine { Source = source, Key = key, Duplicate = duplicate, FilePath = file, Form = form, Document = AsmDocument.Parse(data) };
             }
             catch (ResourceFormatException ex)
             {
-                return new Machine { Source = source, Key = key, FilePath = file, Form = form, Error = redactor.Redact(ex.Message) };
+                return new Machine { Source = source, Key = key, Duplicate = duplicate, FilePath = file, Form = form, Error = redactor.Redact(ex.Message) };
             }
         }
 
@@ -629,20 +711,30 @@ internal static class AsmCommand
             var ct = context.CancellationToken;
             foreach (var path in list.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
             {
+                // A --clips folder with no clip file and no package gives no clip. That is a warning and no error:
+                // 'check' then reports each clip as not found (ASM041, a warning), and an edit refuses a clip that
+                // is not found. Without the warning, those lines do not say that the folder was the cause.
+                int found = 0;
                 if (Directory.Exists(path))
                 {
                     foreach (var file in Directory.EnumerateFiles(path))
                     {
-                        if (KeyFormat.TryParseFileName(Path.GetFileName(file), out var key, out _) && key.ResourceType == AsmDocument.ClipTypeId)
+                        if (UnpackFolder.KeyOf(Path.GetFileName(file)) is { } key && key.ResourceType == AsmDocument.ClipTypeId)
+                        {
                             Clips.Add(key.Instance);
+                            found++;
+                        }
                     }
                     string resources = Path.Combine(path, PackageManifest.ResourcesDirectory);
                     if (Directory.Exists(resources))
                     {
                         foreach (var file in Directory.EnumerateFiles(resources))
                         {
-                            if (KeyFormat.TryParseFileName(Path.GetFileName(file), out var key, out _) && key.ResourceType == AsmDocument.ClipTypeId)
+                            if (UnpackFolder.KeyOf(Path.GetFileName(file)) is { } key && key.ResourceType == AsmDocument.ClipTypeId)
+                            {
                                 Clips.Add(key.Instance);
+                                found++;
+                            }
                         }
                     }
                 }
@@ -650,6 +742,7 @@ internal static class AsmCommand
                 foreach (var file in PackageFiles.PackagesOf(path, "--clips"))
                 {
                     ct.ThrowIfCancellationRequested();
+                    found++;
                     try
                     {
                         await using var package = await DbpfPackage.OpenAsync(file, readWrite: false, ct).ConfigureAwait(false);
@@ -664,6 +757,8 @@ internal static class AsmCommand
                         context.Warn($"{file}: not a valid package, skipped: {context.Redactor.Redact(ex.Message)}");
                     }
                 }
+                if (found == 0 && Directory.Exists(path))
+                    context.Warn($"--clips folder {context.Redactor.Redact(path)} holds no package file and no clip file (a file name with a key of type {AsmDocument.ClipTypeId:X8}): no clip is read from it");
             }
         }
 
@@ -950,9 +1045,7 @@ internal static class AsmCommand
                 context.Err.WriteLine($"error: {machine.Source}: {machine.Error ?? "not readable"}");
                 continue;
             }
-            string name = machine.Key is { } key
-                ? KeyFormat.FileName(key, 0)
-                : Path.GetFileName(machine.FilePath ?? machine.Source);
+            string name = OutputName(machine, null);
             if (!names.Add(name))
             {
                 context.Warn($"{machine.Source}: a state machine with the name {name} was written already, skipped");
@@ -1168,9 +1261,7 @@ internal static class AsmCommand
                 context.Err.WriteLine($"error: {machine.Source}: {machine.Error ?? "not readable"}");
                 continue;
             }
-            string name = Path.ChangeExtension(
-                machine.Key is { } key ? KeyFormat.FileName(key, 0) : Path.GetFileName(machine.FilePath ?? machine.Source),
-                ".mmd");
+            string name = OutputName(machine, ".mmd");
             if (!names.Add(name))
             {
                 context.Warn($"{machine.Source}: a diagram with the name {name} was written already, skipped");

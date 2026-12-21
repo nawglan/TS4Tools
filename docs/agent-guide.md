@@ -752,7 +752,9 @@ The resource has two forms, and `asm` reads both into the same model:
 
 `asm` does not write the binary form. An edit of a binary state machine writes it as XML, which the game reads for
 this resource type. `ts4tools asm to-xml <path>... --output <folder>` writes each state machine of a package, a folder
-or a file as XML, named by its key. For a binary state machine, a line number in `check` is a line of that XML. A
+or a file as XML. A resource of a package and a file with a name in the `_` form of `unpack` get the name of the key
+(`<T>_<G>_<I>[.<n>].jazz`, where `.<n>` is the number of a second or later file of one key). Any other file keeps its
+file name: a file with no key in its name, and a file with an S4S name. For a binary state machine, a line number in `check` is a line of that XML. A
 delta build removes a resource with an entry that has no data; `asm` counts those and skips them.
 
 `ts4tools asm graph <path>...` writes a state machine as a diagram in Mermaid text (a text format for diagrams that
@@ -760,11 +762,21 @@ GitHub, many Markdown viewers and https://mermaid.live draw). The diagram is a f
 one box for each state with the clips that its controllers play (four at most, then a count), `exit`, and one arrow
 for each connection. A state that a connection names and that is not declared has a dashed border. Without
 `--output`, the text goes to standard output and the paths must hold one state machine, or `--asm <name|key>` must
-choose one. With `--output <folder>`, each state machine gets a file named by its key with the extension `.mmd`
+choose one. With `--output <folder>`, each state machine gets a file with the extension `.mmd`, named as `to-xml` names it
 (`--force` overwrites). `--no-clips` leaves the clip names out. The diagram does not show the selectors that choose
 between the clips of one state.
 
 Actions that read. A `<path>` is a package, an unpack folder or one state machine file:
+
+A folder is read as an unpack folder when it has a `resources/` folder, when a file name in it holds a key (the `_`
+form or the S4S form), or when a file in it is, by its content, a state machine or tuning that names one (it has an `asm_key`). Any other folder is an error
+with exit code 1, for each action that reads and each edit, as in `simdata check`. A folder of packages (a Mods
+folder) then does not pass as a check that found nothing: give each package as a path. The error gives the number of
+package files, as `simdata check` does (see "simdata check"). When the subfolders hold files whose names are keys (the
+root of a Sims 4 Studio export, with one subfolder for each type), the error says so: give each subfolder. A folder
+with no `resources/` folder that is read and also holds package files gets a `warning:` line with their number,
+because its packages are not read. A `--clips` folder that holds no package file and no clip file gets a `warning:`
+line too.
 
 - `ts4tools asm list <path>... [--json]`: one line per state machine with its key, form, name and counts. `--json` adds
   the names of the actors, parameters, states, connections and clips.
@@ -1188,7 +1200,13 @@ What it reads:
   The error gives the number of package files in the folder and its subfolders, 5 levels deep. It says "or more"
   when the count can be too low: it stops at 1,000 package files or after 100,000 files and folders, and it leaves out a
   deeper folder, a link to a folder and a folder that it cannot read. When such a search finds no package file, the
-  error gives no number and says that the search did not read all of the folder.
+  error gives no number and says that the search did not read all of the folder. When the subfolders of the folder
+  hold files whose names are keys (the root of a Sims 4 Studio export, with one subfolder for each type), the error
+  says so: give each subfolder as a path.
+- A folder with no `resources/` folder in which a file name holds a key is read as an unpack folder, and its package
+  files are not read. When it holds package files (also in its subfolders), a `warning:` line gives their number, and
+  the warning counts in the summary. A package beside a `resources/` folder gives no warning: it is the output of
+  `pack`.
 - Each SimData (type `0x545AC67A`) pairs with the tuning of the same instance in the same input. The tuning is a tuning
   file or the combined tuning (`0x62E94D38`) of a game package. The check expands the shared nodes of combined tuning.
 - The group of a SimData is the FNV-24 hash of the instance type of its tuning (`buff` gives `0x0017E8F6`). When more
