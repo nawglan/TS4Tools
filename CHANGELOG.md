@@ -78,11 +78,6 @@ Blend geometry (BGEO, type `0x067CAA11`, issue #104):
 - `ts4tools unpack --type 0xT[,0xT]` writes only the files of those types (#154). `ts4tools pack` copies the other
   resources from the package that was unpacked, as they are. `pack --source <package>` gives the new place of that
   package.
-
-### New commands
-
-### Additions
-
 - `ts4tools simdata check <path>... [--json] [--all]` lists the SimData values that differ from the tuning of the
   same instance (#295). It only reads. It does not judge enum values and defaults. Exit code 1 means a difference, or
   a path or resource that cannot be read. The library has the same check: `SimDataCheckInput`, `SimDataTuningCheck`,
