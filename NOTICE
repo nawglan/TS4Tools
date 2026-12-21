@@ -48,7 +48,9 @@ MorphMaker file in a "// Source:" comment or in its documentation.
 
 cmar (CmarNYC) wrote TS4 MorphMaker. Andrew (andrews4s) maintains the
 CmarNYC-Tools repository, which holds cmar's last source release (version
-4.5.2) and later changes. The original files carry this notice:
+4.5.2) and later changes. Most of the original files carry this notice.
+Seven files carry it under the name "Xmods Data Library, a library to
+support tools for The Sims 4", and one under the name "TS4 CAS Mesh Tools":
 
     TS4 MorphMaker, a tool for creating custom content for The Sims 4,
     Copyright (C) 2014  C. Marinetti
