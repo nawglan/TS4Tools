@@ -1,0 +1,330 @@
+// Source: legacy s4pi and s4pe have no counterpart: legacy does not pair a tuning with its SimData. The nearest legacy
+// code is the resource index of a package (legacy_references/Sims4Tools/s4pi/Package/Package.cs, FindAll by key).
+// The pairing rule comes from game data of December 2026 (GitHub issue 295, step 1): a SimData pairs with the tuning
+// of the same instance, and module SimData (group 0x006CA304) with the module class of the name of its table.
+
+namespace TS4Tools.Wrappers;
+
+/// <summary>
+/// The resources of one input of <c>simdata check</c> (a package, an unpack folder, or a set of files), and the check
+/// of each SimData of the input against the tuning of the same input.
+/// </summary>
+/// <remarks>
+/// <para>Pairing: a SimData (type 0x545AC67A) pairs with a tuning file (XML with a root <c>&lt;I&gt;</c> or
+/// <c>&lt;M&gt;</c>) of the same instance, else with the instance of the same ID in the combined tuning (0x62E94D38)
+/// of the input. An instance of a SimData whose name is <c>module.Class</c> pairs with that class of module tuning
+/// (tuning files of type 0x03B33DDF, and combined tuning). A tuning with no SimData is not reported, and the check never
+/// makes a SimData.</para>
+/// <para>A resource that cannot be read gives an error result for its pair, and the check goes on with the others.</para>
+/// </remarks>
+public sealed class SimDataCheckInput
+{
+    /// <summary>The type of combined tuning.</summary>
+    public const uint CombinedTuningTypeId = CombinedTuningResource.TypeId;
+
+    /// <summary>The type of module tuning files.</summary>
+    public const uint ModuleTuningTypeId = 0x03B33DDF;
+
+    private readonly List<Entry> _entries = [];
+
+    /// <summary>Reads the data of a resource. It throws <see cref="InvalidDataException"/> or <see cref="IOException"/> for data that cannot be read.</summary>
+    public delegate ValueTask<ReadOnlyMemory<byte>> DataReader(CancellationToken cancellationToken);
+
+    private sealed record Entry(ResourceKey Key, string Source, long Size, DataReader Read);
+
+    /// <summary>The number of resources added.</summary>
+    public int Count => _entries.Count;
+
+    /// <summary>Adds a resource of the input.</summary>
+    /// <param name="key">The key of the resource.</param>
+    /// <param name="source">The name of the resource in messages.</param>
+    /// <param name="size">The size of its data in bytes, or -1 when it is not known. A larger tuning file than
+    /// <see cref="TuningXml.MaxTuningFileSize"/> is not read.</param>
+    /// <param name="read">Reads its data, only when the check needs it.</param>
+    public void Add(ResourceKey key, string source, long size, DataReader read)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(read);
+        _entries.Add(new Entry(key, source, size, read));
+    }
+
+    /// <summary>
+    /// Checks each SimData of the input, in the order of the resources, and gives one result for each. A combined
+    /// tuning that cannot be read gives one result with <see cref="SimDataPairOutcome.Error"/> for that resource first.
+    /// </summary>
+    /// <param name="options">The options, or null for the defaults.</param>
+    /// <param name="cancellationToken">Cancels the check.</param>
+    public async IAsyncEnumerable<SimDataPairResult> CheckAsync(SimDataCheckOptions? options = null,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        var simData = _entries.Where(e => e.Key.ResourceType == SimDataTuningCheck.SimDataTypeId).ToList();
+        if (simData.Count == 0)
+            yield break;
+        var wanted = simData.Select(e => e.Key.Instance).ToHashSet();
+        var candidates = new Dictionary<ulong, List<Entry>>();
+        foreach (var entry in _entries)
+        {
+            uint type = entry.Key.ResourceType;
+            if (type is SimDataTuningCheck.SimDataTypeId or CombinedTuningTypeId || !wanted.Contains(entry.Key.Instance))
+                continue;
+            if (!candidates.TryGetValue(entry.Key.Instance, out var list))
+                candidates.Add(entry.Key.Instance, list = []);
+            list.Add(entry);
+        }
+
+        // The combined tuning of the input: the instances of the SimData, and all module classes.
+        var combinedInstances = new Dictionary<ulong, List<(TuningInstance Instance, string Source)>>();
+        var modules = new Dictionary<string, (TuningInstance Class, string Source)>(StringComparer.Ordinal);
+        var moduleNames = new Dictionary<string, string>(StringComparer.Ordinal); // module name -> source
+        // The length of the longest module name. A scan of the names for each SimData would cost the number of module
+        // names times the number of SimData, and a file decides both. So every module name goes in through
+        // AddModuleName, which keeps the length up to date.
+        int longestModuleName = 0;
+        void AddModuleName(string name, string source)
+        {
+            moduleNames.TryAdd(name, source);
+            longestModuleName = Math.Max(longestModuleName, name.Length);
+        }
+
+        foreach (var entry in _entries.Where(e => e.Key.ResourceType == CombinedTuningTypeId))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            CombinedTuningInstances? combined = null;
+            string? error = null;
+            try
+            {
+                var data = await entry.Read(cancellationToken).ConfigureAwait(false);
+                if (data.IsEmpty)
+                    continue;
+                combined = TuningXml.ReadCombined(new CombinedTuningResource(entry.Key, data), wanted);
+            }
+            catch (Exception ex) when (IsReadFailure(ex))
+            {
+                error = "the combined tuning cannot be read: " + ex.Message;
+            }
+
+            if (combined is null)
+            {
+                yield return ErrorResult(entry, error ?? "the combined tuning cannot be read");
+                continue;
+            }
+
+            foreach (var (id, list) in combined.Instances)
+            {
+                if (!combinedInstances.TryGetValue(id, out var known))
+                    combinedInstances.Add(id, known = []);
+                known.AddRange(list.Select(i => (i, entry.Source)));
+            }
+            foreach (var (name, moduleClass) in combined.ModuleClasses)
+                modules.TryAdd(name, (moduleClass, entry.Source));
+            foreach (var name in combined.ModuleNames)
+                AddModuleName(name, entry.Source);
+        }
+
+        bool moduleFilesRead = false;
+        var read = new HashSet<Entry>(ReferenceEqualityComparer.Instance);
+        foreach (var entry in simData)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            ReadOnlyMemory<byte> data;
+            string? readError = null;
+            try
+            {
+                data = await entry.Read(cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (IsReadFailure(ex))
+            {
+                data = default;
+                readError = "the SimData cannot be read: " + ex.Message;
+            }
+
+            if (readError is not null)
+            {
+                yield return ErrorResult(entry, readError);
+                continue;
+            }
+
+            if (data.IsEmpty)
+            {
+                yield return new SimDataPairResult(entry.Source, entry.Key) { Outcome = SimDataPairOutcome.Empty };
+                continue;
+            }
+
+            // The instance tunings of the same instance: tuning files first, then combined tuning.
+            var found = new List<(TuningInstance Instance, string Source)>();
+            string? tuningError = null;
+            if (candidates.TryGetValue(entry.Key.Instance, out var files))
+            {
+                foreach (var file in files)
+                {
+                    var (instances, error) = await ReadTuningAsync(file, cancellationToken).ConfigureAwait(false);
+                    read.Add(file);
+                    if (error is not null)
+                    {
+                        tuningError ??= $"the tuning {file.Source} cannot be read: {error}";
+                        continue;
+                    }
+
+                    if (instances?.ModuleName is { } moduleName)
+                        AddModuleName(moduleName, file.Source);
+                    foreach (var instance in instances?.Instances ?? [])
+                    {
+                        if (instance.IsModuleClass)
+                            modules.TryAdd(instance.Name, (instance, file.Source));
+                        else
+                            found.Add((instance, file.Source));
+                    }
+                }
+            }
+
+            if (combinedInstances.TryGetValue(entry.Key.Instance, out var fromCombined))
+                found.AddRange(fromCombined);
+
+            // The group of a SimData is the FNV-24 hash of the instance type of its tuning. It chooses between
+            // instances of one ID. A single instance pairs also with another group, with a warning of the comparison.
+            var tuning = new List<TuningInstance>();
+            string? tuningSource = null;
+            string? pairingWarning = null;
+            var byGroup = found.Where(f => f.Instance.InstanceType is { Length: > 0 } t
+                && SimDataTuningCheck.Fnv24Lower(t) == entry.Key.ResourceGroup).ToList();
+            if (byGroup.Count > 0 || found.Count == 1)
+            {
+                var chosen = byGroup.Count > 0 ? byGroup[0] : found[0];
+                tuning.Add(chosen.Instance);
+                tuningSource = chosen.Source;
+            }
+            else if (found.Count > 1)
+            {
+                pairingWarning = string.Create(CultureInfo.InvariantCulture,
+                    $"{found.Count} tunings have the instance of the SimData, and the instance type of none of them gives the group 0x{entry.Key.ResourceGroup:X8}");
+            }
+
+            if (tuningSource is null && pairingWarning is null && tuningError is not null)
+            {
+                yield return ErrorResult(entry, tuningError);
+                continue;
+            }
+
+            if (!SimDataTuningCheck.TryReadTree(data, out var tree, out var treeError))
+            {
+                yield return ErrorResult(entry, treeError);
+                continue;
+            }
+
+            // Module classes: by the names of the instances of the SimData. The module tuning files are read the first
+            // time that a SimData needs one.
+            var names = tree.Instances.Select(i => i.Name).ToList();
+            if (!moduleFilesRead && tuningSource is null && names.Any(n => !modules.ContainsKey(n)))
+            {
+                moduleFilesRead = true;
+                foreach (var file in _entries.Where(e => e.Key.ResourceType == ModuleTuningTypeId && !read.Contains(e)))
+                {
+                    var (instances, _) = await ReadTuningAsync(file, cancellationToken).ConfigureAwait(false);
+                    if (instances?.ModuleName is { } moduleName)
+                        AddModuleName(moduleName, file.Source);
+                    foreach (var instance in instances?.Instances.Where(i => i.IsModuleClass) ?? [])
+                        modules.TryAdd(instance.Name, (instance, file.Source));
+                }
+            }
+
+            // A set of the classes that are in the list: a search of the list for each name is quadratic in the number
+            // of instances, which a file decides (a SimData with 160,000 instances took 18 s there).
+            var added = new HashSet<TuningInstance>(ReferenceEqualityComparer.Instance);
+            // The module of each name is found one time: the rows of a table can share one long name, and a file
+            // decides how many rows there are.
+            var moduleOf = new Dictionary<string, string?>(StringComparer.Ordinal);
+            foreach (var name in names)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (modules.TryGetValue(name, out var moduleClass))
+                {
+                    if (added.Add(moduleClass.Class))
+                    {
+                        tuning.Add(moduleClass.Class);
+                        tuningSource ??= moduleClass.Source;
+                    }
+                }
+                else if (ModuleOf(name, moduleNames, longestModuleName, moduleOf) is { } module)
+                {
+                    // The module tuning states nothing for this class: every column holds a default.
+                    tuning.Add(TuningInstance.EmptyModuleClass(name));
+                    tuningSource ??= module;
+                }
+            }
+
+            var result = SimDataTuningCheck.Compare(tuning, tree, entry.Source, entry.Key, options, cancellationToken: cancellationToken);
+            if (result.Outcome == SimDataPairOutcome.Compared)
+                result.TuningSource = tuningSource;
+            if (pairingWarning is not null)
+                result.Warn(pairingWarning);
+            yield return result;
+        }
+    }
+
+    /// <summary>
+    /// The source of the module whose name is the longest prefix of <paramref name="className"/>
+    /// (<c>module.Class</c>), or null. A name can have 4,096 bytes and about 2,000 dots, and a small file can repeat
+    /// it in thousands of rows. So the search keeps its answer for each name in <paramref name="known"/>, tries no
+    /// prefix that is longer than the longest module name, and makes no string for a prefix.
+    /// </summary>
+    internal static string? ModuleOf(string className, Dictionary<string, string> moduleNames, int longestModuleName,
+        Dictionary<string, string?> known)
+    {
+        if (longestModuleName == 0)
+            return null;
+        if (known.TryGetValue(className, out var answer))
+            return answer;
+        var lookup = moduleNames.GetAlternateLookup<ReadOnlySpan<char>>();
+        int from = Math.Min(className.Length - 1, longestModuleName);
+        for (int dot = className.LastIndexOf('.', from); dot > 0; dot = className.LastIndexOf('.', dot - 1))
+        {
+            if (lookup.TryGetValue(className.AsSpan(0, dot), out answer))
+                break;
+        }
+
+        known.Add(className, answer);
+        return answer;
+    }
+
+    /// <summary>
+    /// True for an exception that a reader of resource data can throw for one resource: damaged or unreadable data, a
+    /// file that is gone or locked, or no permission. The check reports it for that resource and goes on.
+    /// </summary>
+    internal static bool IsReadFailure(Exception ex) =>
+        ex is InvalidDataException or IOException or UnauthorizedAccessException or ResourceFormatException
+            or PackageFormatException;
+
+    private static SimDataPairResult ErrorResult(Entry entry, string error) =>
+        new(entry.Source, entry.Key) { Outcome = SimDataPairOutcome.Error, Error = error };
+
+    /// <summary>
+    /// Reads a resource that can be a tuning file. Null instances and a null error: it is not a tuning file (another
+    /// resource of the same instance, for example an image).
+    /// </summary>
+    private static async ValueTask<(TuningDocument? Instances, string? Error)> ReadTuningAsync(Entry file,
+        CancellationToken cancellationToken)
+    {
+        if (file.Size > TuningXml.MaxTuningFileSize)
+            return (null, null);
+        ReadOnlyMemory<byte> data;
+        try
+        {
+            data = await file.Read(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (IsReadFailure(ex))
+        {
+            return (null, ex.Message);
+        }
+
+        if (data.Length > TuningXml.MaxTuningFileSize || !TuningXml.LooksLikeTuning(data.Span))
+            return (null, null);
+        try
+        {
+            return (TuningXml.Read(data), null);
+        }
+        catch (ResourceFormatException ex)
+        {
+            return (null, ex.Message);
+        }
+    }
+}

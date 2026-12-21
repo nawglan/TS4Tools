@@ -517,6 +517,7 @@ ts4tools extract <package> <key> [<file>] [--use-s4s-filenames]
 ts4tools replace <package> <key> <file> [--output <package>] [--force]
 ts4tools hash    <text>... [--json | --algorithm fnv24|fnv32|fnv64 [--high-bit] [--decimal]]
 ts4tools asm     <action> <path>... [--clips <path>[,..]] [--asm <name|key>] [--json] [--dry-run] [--force] [--no-tuning]
+ts4tools simdata check <path>... [--json] [--all]
 ts4tools blender check
 ts4tools blender export [<package>] <clip> <out.blend> [--rig <name|key>] [--rigs <path>[,..]] [--force]
 ts4tools blender export-rig <rig> <out.blend> [--rigs <path>[,..]] [--force]
@@ -1168,6 +1169,106 @@ that file in the folder first.
 The script works on a copy. It runs `ts4tools asm check` before and after the edits, and it copies the changed files
 back only when the edits add no error. With `--clips`, a clip that the edits add and that is not found counts as an
 error too. An edit that selects or changes nothing stops the batch, because it is probably a mistake in the list.
+
+### simdata check
+
+`ts4tools simdata check <path>... [--json] [--all]` lists the SimData values that differ from the tuning XML of the
+same instance. A mod that changes a tuning and keeps an old SimData gives such a difference. The game reads the
+SimData, so the change of the tuning does not take effect. The command only reads. `ts4tools simdata --help` gives the
+full rules and wins over this section if they disagree.
+
+What it reads:
+
+- A `<path>` is a package, an unpack folder, or a file whose name is a key. In an unpack folder, the files in
+  `resources/` can have names in the `_` form or the S4S form, and SimData can be binary or S4S XML. All files that you
+  give on their own form one input. A folder with no `resources/` folder in which no file name holds a key is an error,
+  so a folder of packages (a Mods folder) does not pass as a check that found nothing: give each package as a path. The
+  packages of a Mods folder lie in subfolders too, so use
+  `find Mods -iname '*.package' -exec ts4tools simdata check {} +`.
+  The error gives the number of package files in the folder and its subfolders, 5 levels deep. It says "or more"
+  when the count can be too low: it stops at 1,000 package files or after 100,000 files and folders, and it leaves out a
+  deeper folder, a link to a folder and a folder that it cannot read. When such a search finds no package file, the
+  error gives no number and says that the search did not read all of the folder.
+- Each SimData (type `0x545AC67A`) pairs with the tuning of the same instance in the same input. The tuning is a tuning
+  file or the combined tuning (`0x62E94D38`) of a game package. The check expands the shared nodes of combined tuning.
+- The group of a SimData is the FNV-24 hash of the instance type of its tuning (`buff` gives `0x0017E8F6`). When more
+  than one tuning has the instance, the group chooses. A group that is not that hash gives a `warning:` line.
+- The SimData of module tuning (group `0x006CA304`) pairs with the class of the name of its table, for example
+  `ui.ui_tuning.UiTuning` in the module `ui.ui_tuning`.
+- A package does not see the tuning of another package. The check does not read the game when you check a mod.
+
+What it compares:
+
+- Only the tunables that the tuning states. It finds each column by its name in the schema of the SimData.
+- Numbers, booleans, strings, localization keys (32 bits) and floats. Floats must be equal as 32-bit floats, with no
+  tolerance. A negative number agrees with the same bits in an unsigned column (-1 and 4294967295 in a 32-bit
+  column), but a number outside the range of the column never agrees.
+- References. A name in a `TableSetReference` or a `UInt64` column is the FNV-64 hash of the lower-case name.
+- Resource keys with the same instance, in the type and group forms that the game data has (for example a tuning
+  `2f7d0004:00000000:<i>` and a SimData `00B2D882-00000000-<i>`).
+- Variants by the FNV-32 hash of the lower-case option, with their value. An optional value in both forms: as a
+  variant, and flattened into the column.
+- Tuples by column name, and lists as multisets. The same items in another order are not a difference. `--all`
+  lists such a list as an `order only` note, because the game itself ships lists in another order. When only cells
+  that the check does not judge (an enum key, for example) allow the new order, the list is not judged (type
+  `Vector order`).
+- A list with other items gives `differ` lines for each tuning item that matches no SimData item. That item is
+  compared with a SimData item that is left over, in order, under `path[n]`, where n is the place of the item in the
+  tuning, and each cell of it that differs is one line. So an item with two changed columns gives two lines
+  (`l[0].k` and `l[0].v`), and the number of lines is not the number of items. For example, tuning `[1,2,4]`
+  against SimData `[2,3,1]` gives `nums[2] tuning=4 simdata=3`. Only when an item
+  moved on a guess (an enum key, for example) and other items found no match, the list is one difference of type
+  `Vector items`, with the SimData value `(no order of the items agrees)`.
+- The name of the instance against the name of the tuning (path `(name)`).
+
+What it does not judge. It counts each such cell in the summary, and `--all` lists it as a `note:` line with the
+reason:
+
+- Enum values. The tuning holds a name and the SimData holds a number, and the check does not know the numbers.
+- Defaults. The tuning does not state the tunable, or it holds `<T/>`. The check does not know the defaults of the
+  game scripts.
+- A tuning with another shape than the column, a resource key in a form that the game data does not have, a value
+  that it cannot read, and a list with too many items in another place to match.
+- A value that it cannot read is never a difference. A path, a tuning or a SimData that cannot be read gives one
+  `error:` line, and the check goes on with the others. A path that names the same folder or file as an earlier path
+  is checked one time, and a `warning:` line says so.
+
+Output. Each difference is one line on stdout:
+
+```
+differ <source> <tuning name> <column path> tuning=<value> simdata=<value>
+```
+
+The source is the file, or `<package>:<T>:<G>:<I>`. In each part, a backslash is written as `\\`, and a line end, a
+tab and other control or format characters as `\r`, `\n`, `\t`, `\uXXXX`, or `\UXXXXXXXX` above U+FFFF. A part with a
+space, a `"` or a `=` is in double quotes, and each `"` in it is written as `\"`. Paths on `error:` and `warning:`
+lines follow the same rule, after the profile folder is hidden. A path has column names joined by `.`, `[n]` for item
+n of a list in the tuning, and `/option` for the value of a variant. The summary on stderr counts the compared cells,
+the differences, the lists in another order and the cells that were not judged, by reason. `--json` writes
+`{"findings": [...], "summary": {...}}` on stdout. A finding has `status` (`differ`, `error`, `warning`, and with
+`--all` also `order-only`, `not-judged`, `no-tuning`), `source`, `key`, `tuningSource`, `instance`, `tuning`, `path`,
+`type`, `reason`, `tuningValue`, `simDataValue`, and `text` for an error or a warning. `source` and `tuningSource`
+hold the path as it is, because a script opens it. `text` hides the profile folder, as the lines on stderr do. A field
+with no value is left out: an error of a path has only `status`, `source` and `text`, and only a `not-judged` finding
+has `reason`. The summary has `complete`: false when the run stopped (cancelled or failed), and the document is still
+valid JSON. Exit code 1 means a difference, or a path or resource that cannot be read.
+
+Limits:
+
+- It does not judge enums or defaults, so a difference there is not found.
+- The multiset comparison hides a list that a mod reordered on purpose.
+- An item that states no value for a column (a default) can pair with any value of that column. So a difference in
+  such a column can show as order only.
+- A list of very many wide items can end as "too complex": the comparison of one SimData stops at a step limit
+  (`SimDataTuningCheck.MaxSteps`) and gives an `error:` line.
+- It does not read the game, so a mod SimData whose tuning is in the game, or in another package, has no tuning.
+- On the game data of December 2026 (413 `Simulation*.package` files, each one input) it found no difference and no
+  error in 208,579 pairs. It compared 1,624,127 cells and did not judge 1,148,090. The real-data test
+  `SimDataTuningCheckRealDataTests` runs this check. Nothing that the command reports was checked in the game.
+
+In the library, `SimDataCheckInput` (in `TS4Tools.Wrappers`) takes the resources of one input and gives one
+`SimDataPairResult` for each SimData. `SimDataTuningCheck.Compare` compares one SimData with the tuning instances
+that `TuningXml.Read` or `TuningXml.ReadCombined` gives.
 
 ### Animations in Blender
 
