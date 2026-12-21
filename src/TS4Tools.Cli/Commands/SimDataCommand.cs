@@ -16,11 +16,14 @@ internal static class SimDataCommand
         "Check that SimData (type 0x545AC67A) holds the values of its tuning XML. It only reads.",
         """
         A <path> is a package, an unpack folder (file names in the _ form or the S4S form), or a
-        file whose name is a key. All files that are given on their own form one input. Each SimData
-        pairs with the tuning of the same instance in the same input: a tuning file, or the combined
-        tuning (0x62E94D38) of a game package. The group of the SimData is the FNV-24 hash of the
-        instance type of the tuning: it chooses between tunings of one instance. The SimData of
-        module tuning pairs with the class of the name of its table (module.Class).
+        file whose name is a key. All files that are given on their own form one input. A folder
+        with no resources folder in which no file name holds a key is an error: give each package of
+        a folder of packages as a path.
+
+        Each SimData pairs with the tuning of the same instance in the same input: a tuning file, or
+        the combined tuning (0x62E94D38) of a game package. The group of the SimData is the FNV-24
+        hash of the instance type of the tuning: it chooses between tunings of one instance. The
+        SimData of module tuning pairs with the class of the name of its table (module.Class).
 
         The check compares only the tunables that the tuning states. It finds each column by its
         name in the schema of the SimData. A list is compared as a multiset: the same items in
@@ -154,12 +157,18 @@ internal static class SimDataCommand
                     // A folder with no resource file is an error. Without it, a folder of packages (a Mods folder)
                     // gives "Checked 0 SimData" and exit code 0, which reads as a check that found nothing. A folder
                     // with a resources folder is an unpack folder, also with no file (unpack --type with no match).
-                    var folder = FolderInput(path, out int packageFiles);
-                    inputs.Add(folder.Count > 0 || Directory.Exists(Path.Combine(path, PackageManifest.ResourcesDirectory))
-                        ? new InputSpec(path, folder, null)
-                        : new InputSpec(path, null, packageFiles > 0
-                            ? $"the folder is no unpack folder: no file name in it holds a resource key. It holds {packageFiles} package file(s): give each package as a path"
-                            : "the folder is no unpack folder: no file name in it holds a resource key"));
+                    var folder = FolderInput(path);
+                    if (folder.Count > 0 || Directory.Exists(Path.Combine(path, PackageManifest.ResourcesDirectory)))
+                    {
+                        inputs.Add(new InputSpec(path, folder, null));
+                    }
+                    else
+                    {
+                        int packageFiles = CountPackageFiles(path, context.CancellationToken);
+                        inputs.Add(new InputSpec(path, null, "the folder is no unpack folder: no file name in it holds a resource key. " + (packageFiles > 0
+                            ? $"It holds {packageFiles}{(packageFiles == MaxCountedPackageFiles ? " or more" : "")} package file(s), its subfolders included: give each package as a path"
+                            : "Give a package, an unpack folder, or a file whose name is a key")));
+                    }
                 }
                 else if (IsPackage(path))
                 {
@@ -235,13 +244,55 @@ internal static class SimDataCommand
         return input;
     }
 
+    /// <summary>The count of package files stops at this number: the message needs no exact count of a large tree.</summary>
+    private const int MaxCountedPackageFiles = 1000;
+
     /// <summary>
-    /// The resource files of an unpack folder. <paramref name="packageFiles"/> is the number of package files that
-    /// lie in the folder, for the message about a folder with no resource file.
+    /// The number of package files in a folder and its subfolders, for the message about a folder with no resource
+    /// file. A Mods folder keeps most packages in subfolders, and the game reads them 5 levels deep. The count goes by
+    /// the name only and opens no file, skips a folder that it cannot read, and stops at
+    /// <see cref="MaxCountedPackageFiles"/>. It does not go into a link to a folder, so a link back to a parent
+    /// counts no file two times. The test is the target of the link and not the reparse point attribute, because a
+    /// folder that a cloud service keeps (OneDrive) has that attribute too and is no link. (Not tested on such a
+    /// folder.)
     /// </summary>
-    private static SimDataCheckInput FolderInput(string path, out int packageFiles)
+    private static int CountPackageFiles(string path, CancellationToken cancellationToken)
     {
-        packageFiles = 0;
+        var options = new EnumerationOptions
+        {
+            RecurseSubdirectories = true,
+            MaxRecursionDepth = 5,
+            IgnoreInaccessible = true,
+            AttributesToSkip = 0,
+        };
+        var files = new System.IO.Enumeration.FileSystemEnumerable<bool>(path, (ref _) => true, options)
+        {
+            ShouldIncludePredicate = (ref entry) =>
+                !entry.IsDirectory && entry.FileName.EndsWith(".package", StringComparison.OrdinalIgnoreCase),
+            ShouldRecursePredicate = (ref entry) =>
+                (entry.Attributes & FileAttributes.ReparsePoint) == 0 || entry.ToFileSystemInfo().LinkTarget is null,
+        };
+        int count = 0;
+        try
+        {
+            foreach (bool _ in files)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (++count == MaxCountedPackageFiles)
+                    break;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The count is only a hint in an error message: what was counted so far is enough.
+        }
+
+        return count;
+    }
+
+    /// <summary>The resource files of an unpack folder.</summary>
+    private static SimDataCheckInput FolderInput(string path)
+    {
         string resources = Path.Combine(path, PackageManifest.ResourcesDirectory);
         string folder = Directory.Exists(resources) ? resources : path;
         var input = new SimDataCheckInput();
@@ -250,8 +301,6 @@ internal static class SimDataCommand
             // Files whose names are not keys (manifest.json, the lists of unpack) are not resources.
             if (KeyOf(Path.GetFileName(file)) is { } key)
                 AddFile(input, key, file);
-            else if (file.EndsWith(".package", StringComparison.OrdinalIgnoreCase))
-                packageFiles++; // by the name only: this loop opens no file
         }
 
         return input;

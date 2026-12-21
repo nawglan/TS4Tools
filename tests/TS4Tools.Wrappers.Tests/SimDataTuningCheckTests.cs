@@ -717,14 +717,18 @@ public class SimDataTuningCheckTests
     {
         // The guide: an item that matches no SimData item is compared with a SimData item that is left over, and
         // each cell of it that differs is one difference.
-        const string tuned = "<L n=\"l\"><U><T n=\"k\">5</T><L n=\"l\"/><T n=\"v\">6</T></U></L>";
-        const string stored = "<L name=\"l\"><U type=\"Object\" schema=\"N\"><T name=\"k\">2</T><L name=\"l\"/><T name=\"v\">3</T></U></L>";
+        // The list has two items, so the first one finds its match at another place and the second one is compared
+        // with the item that is left over. (A list of one item takes a shorter way with no matching.)
+        const string tuned = "<L n=\"l\"><U><T n=\"k\">1</T><L n=\"l\"/><T n=\"v\">1</T></U>" +
+            "<U><T n=\"k\">5</T><L n=\"l\"/><T n=\"v\">6</T></U></L>";
+        const string stored = "<L name=\"l\"><U type=\"Object\" schema=\"N\"><T name=\"k\">2</T><L name=\"l\"/><T name=\"v\">3</T></U>" +
+            "<U type=\"Object\" schema=\"N\"><T name=\"k\">1</T><L name=\"l\"/><T name=\"v\">1</T></U></L>";
 
         var result = SimDataTuningCheck.Compare([Tuning(tuned)], Tree(SimData(Column("l", "Vector"), stored, NodeSchema)), "test", null, All);
 
         result.Outcome.Should().Be(SimDataPairOutcome.Compared, result.Error);
         result.Findings.Where(f => f.Status == SimDataCellStatus.Differ).Select(f => f.Path)
-            .Should().BeEquivalentTo(["l[0].k", "l[0].v"]);
+            .Should().BeEquivalentTo(["l[1].k", "l[1].v"]);
     }
 
     [Fact]
@@ -1053,7 +1057,8 @@ public class SimDataTuningCheckTests
         input.Add(new ResourceKey(0x545AC67A, 1, 100), "stated", -1, Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">3</T>", name: "a.b.K")));
         input.Add(new ResourceKey(0x545AC67A, 1, 101), "not stated", -1, Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">3</T>", name: "a.b.Other")));
         input.Add(new ResourceKey(0x545AC67A, 1, 102), "other module", -1, Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">3</T>", name: "a.bb.K")));
-        // A name of nearly the greatest length (4,096 bytes) with a dot after each letter: the search for its module must not take long.
+        // A name of nearly the greatest length (4,096 bytes) with a dot after each letter. The tests of ModuleOf below
+        // cover the cost of the search for its module.
         string dots = string.Join(".", Enumerable.Repeat("a", 2040));
         input.Add(new ResourceKey(0x545AC67A, 1, 103), "dots", -1, Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">3</T>", name: dots)));
         input.Add(new ResourceKey(0x545AC67A, 1, 104), "dots in the module", -1, Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">3</T>", name: "a.b." + dots)));
@@ -1071,6 +1076,42 @@ public class SimDataTuningCheckTests
         results[3].Outcome.Should().Be(SimDataPairOutcome.NoTuning);
         results[4].Outcome.Should().Be(SimDataPairOutcome.Compared, results[4].Error);
         results[4].TuningSource.Should().Be("module");
+    }
+
+    [Fact]
+    public void ModuleOf_MakesNoStringForAPrefix()
+    {
+        // A name can have about 2,000 dots. One string for each prefix was 8 MB for one name (review round 6: 16 GB
+        // for a 12 KB file with 2,000 rows). The module name is long, so the search tries every prefix.
+        string name = string.Join(".", Enumerable.Repeat("a", 2040));
+        var moduleNames = new Dictionary<string, string>(StringComparer.Ordinal) { [new string('z', 4000)] = "module" };
+        var known = new Dictionary<string, string?>(StringComparer.Ordinal);
+        known.EnsureCapacity(4);
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        string? module = SimDataCheckInput.ModuleOf(name, moduleNames, 4000, known);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        module.Should().BeNull();
+        allocated.Should().BeLessThan(64 * 1024);
+    }
+
+    [Fact]
+    public void ModuleOf_KeepsTheAnswerOfAName()
+    {
+        // The rows of a table can share one long name, so the search runs one time for each name. The second call
+        // does not search: it gives the kept answer, also after the module names changed.
+        var moduleNames = new Dictionary<string, string>(StringComparer.Ordinal) { ["a.b"] = "module" };
+        var known = new Dictionary<string, string?>(StringComparer.Ordinal);
+
+        SimDataCheckInput.ModuleOf("a.b.K", moduleNames, 3, known).Should().Be("module");
+        SimDataCheckInput.ModuleOf("x.K", moduleNames, 3, known).Should().BeNull();
+        moduleNames.Clear();
+        moduleNames.Add("x", "other");
+
+        SimDataCheckInput.ModuleOf("a.b.K", moduleNames, 3, known).Should().Be("module");
+        SimDataCheckInput.ModuleOf("x.K", moduleNames, 3, known).Should().BeNull();
+        known.Should().HaveCount(2);
     }
 
     [Fact]

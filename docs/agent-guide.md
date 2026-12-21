@@ -1183,7 +1183,9 @@ What it reads:
   `resources/` can have names in the `_` form or the S4S form, and SimData can be binary or S4S XML. All files that you
   give on their own form one input. A folder with no `resources/` folder in which no file name holds a key is an
   error, so a folder of packages (a Mods folder) does not pass as a check that found nothing: give each package as a
-  path (`Mods/*.package`).
+  path. The packages of a Mods folder lie in subfolders too, so use
+  `find Mods -name '*.package' -exec ts4tools simdata check {} +`. The error gives the number of package files in the
+  folder and its subfolders (up to 5 levels deep, and at most 1,000).
 - Each SimData (type `0x545AC67A`) pairs with the tuning of the same instance in the same input. The tuning is a tuning
   file or the combined tuning (`0x62E94D38`) of a game package. The check expands the shared nodes of combined tuning.
 - The group of a SimData is the FNV-24 hash of the instance type of its tuning (`buff` gives `0x0017E8F6`). When more

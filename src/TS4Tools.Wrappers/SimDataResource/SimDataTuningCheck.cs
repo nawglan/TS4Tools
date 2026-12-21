@@ -847,7 +847,7 @@ public static class SimDataTuningCheck
             // In a test of equality the matching gives the answer: every item matched, or not. The matching used the
             // same mode as the test, so in a strict test a match never rests on a cell that is not judged, and the
             // check of the moved items below finds nothing. The reason of a failed strict test is the one that the
-            // first pass found.
+            // first pass found, and when the first pass found none, the one that the matching found.
             if (_quiet > 0)
             {
                 if (missing > 0)

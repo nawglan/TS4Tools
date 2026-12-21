@@ -457,15 +457,21 @@ public class SimDataCheckCliTests
         Directory.CreateDirectory(empty);
         await TestPackages.CreateAsync(Path.Combine(mods, "a.package"),
             [new(new ResourceKey(TuningType, 0, 1), Tuning("buff_a", 1, Members))]);
+        // A Mods folder keeps most packages in subfolders, and the count includes them.
+        Directory.CreateDirectory(Path.Combine(mods, "sub", "deeper"));
+        File.Copy(Path.Combine(mods, "a.package"), Path.Combine(mods, "sub", "deeper", "B.PACKAGE"));
         await File.WriteAllTextAsync(Path.Combine(mods, "readme.txt"), "x", TestContext.Current.CancellationToken);
+        // A link back to the folder is not followed, so the count ends and counts each file one time.
+        if (!OperatingSystem.IsWindows())
+            Directory.CreateSymbolicLink(Path.Combine(mods, "sub", "loop"), mods);
 
         var run = await CliRunner.RunAsync("simdata", "check", mods, empty);
 
         run.ExitCode.Should().Be(1);
-        run.Err.Should().Contain($"error: {Q(mods)}: the folder is no unpack folder: no file name in it holds a resource key. It holds 1 package file(s): give each package as a path");
-        // The line of the empty folder ends after "key" (the line end is \r\n on Windows).
+        run.Err.Should().Contain($"error: {Q(mods)}: the folder is no unpack folder: no file name in it holds a resource key. It holds 2 package file(s), its subfolders included: give each package as a path");
+        // The line of the empty folder says what to give (the line end is \r\n on Windows).
         run.Err.ReplaceLineEndings("\n").Should()
-            .Contain($"error: {Q(empty)}: the folder is no unpack folder: no file name in it holds a resource key\n");
+            .Contain($"error: {Q(empty)}: the folder is no unpack folder: no file name in it holds a resource key. Give a package, an unpack folder, or a file whose name is a key\n");
         run.Err.Should().Contain("errors: 2");
 
         // An unpack folder with no file (unpack --type with no match) is an input with nothing to check.

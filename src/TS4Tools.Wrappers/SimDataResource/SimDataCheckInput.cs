@@ -76,6 +76,9 @@ public sealed class SimDataCheckInput
         var combinedInstances = new Dictionary<ulong, List<(TuningInstance Instance, string Source)>>();
         var modules = new Dictionary<string, (TuningInstance Class, string Source)>(StringComparer.Ordinal);
         var moduleNames = new Dictionary<string, string>(StringComparer.Ordinal); // module name -> source
+        // The length of the longest module name, kept up to date at each place that adds one. A scan of the names for
+        // each SimData would cost the number of module names times the number of SimData, and a file decides both.
+        int longestModuleName = 0;
         foreach (var entry in _entries.Where(e => e.Key.ResourceType == CombinedTuningTypeId))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -108,7 +111,10 @@ public sealed class SimDataCheckInput
             foreach (var (name, moduleClass) in combined.ModuleClasses)
                 modules.TryAdd(name, (moduleClass, entry.Source));
             foreach (var name in combined.ModuleNames)
+            {
                 moduleNames.TryAdd(name, entry.Source);
+                longestModuleName = Math.Max(longestModuleName, name.Length);
+            }
         }
 
         bool moduleFilesRead = false;
@@ -156,7 +162,10 @@ public sealed class SimDataCheckInput
                     }
 
                     if (instances?.ModuleName is { } moduleName)
+                    {
                         moduleNames.TryAdd(moduleName, file.Source);
+                        longestModuleName = Math.Max(longestModuleName, moduleName.Length);
+                    }
                     foreach (var instance in instances?.Instances ?? [])
                     {
                         if (instance.IsModuleClass)
@@ -211,7 +220,10 @@ public sealed class SimDataCheckInput
                 {
                     var (instances, _) = await ReadTuningAsync(file, cancellationToken).ConfigureAwait(false);
                     if (instances?.ModuleName is { } moduleName)
+                    {
                         moduleNames.TryAdd(moduleName, file.Source);
+                        longestModuleName = Math.Max(longestModuleName, moduleName.Length);
+                    }
                     foreach (var instance in instances?.Instances.Where(i => i.IsModuleClass) ?? [])
                         modules.TryAdd(instance.Name, (instance, file.Source));
                 }
@@ -223,7 +235,6 @@ public sealed class SimDataCheckInput
             // The module of each name is found one time: the rows of a table can share one long name, and a file
             // decides how many rows there are.
             var moduleOf = new Dictionary<string, string?>(StringComparer.Ordinal);
-            int longestModuleName = moduleNames.Count == 0 ? 0 : moduleNames.Keys.Max(k => k.Length);
             foreach (var name in names)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -258,7 +269,7 @@ public sealed class SimDataCheckInput
     /// it in thousands of rows. So the search keeps its answer for each name in <paramref name="known"/>, tries no
     /// prefix that is longer than the longest module name, and makes no string for a prefix.
     /// </summary>
-    private static string? ModuleOf(string className, Dictionary<string, string> moduleNames, int longestModuleName,
+    internal static string? ModuleOf(string className, Dictionary<string, string> moduleNames, int longestModuleName,
         Dictionary<string, string?> known)
     {
         if (longestModuleName == 0)
