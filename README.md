@@ -144,6 +144,25 @@ This project builds upon the foundation laid by the original s4pe/s4pi contribut
 - **[pbox](https://github.com/pboxx)** - Continued contributions
 - **[Buzzler](https://github.com/BrutalBuzzler)** - Continued contributions
 
+### TS4 MorphMaker
+
+The work on CAS morphs (sliders, presets, deformer maps, blend geometry and bone deltas) uses
+[TS4 MorphMaker](https://github.com/CmarNYC-Tools/TS4MorphMaker) as its reference.
+
+- **cmar ([CmarNYC](https://github.com/cmarNYC))** - Wrote TS4 MorphMaker and the Xmods Data Library inside it
+- **[Andrew](https://github.com/andrews4s)** - Maintains the CmarNYC-Tools repository, which holds the last source
+  release of cmar (version 4.5.2) and later changes
+
+The MorphMaker source gives credit to these people, and so does this project:
+
+- **tau534** - The LRLE image code, together with cmar
+- **EA / SimGuruModSquad** - The file description and the code of the deformer map (DMAP)
+- **[Kuree](https://github.com/Kuree)** - The first translation of the deformer map code into C#
+- **R. Potter** - The article "A Vector Type for C#" on codeproject.com, which the vector code adapts in parts
+
+TS4Tools takes no game data, binaries or signing key from TS4 MorphMaker. `NOTICE` has the copyright notice, and
+`docs/licensing.md` has the licence review.
+
 ### Special Thanks
 
 Without Peter Jones' work on s3pe/s3pi, this project would not exist. His philosophy to share and distribute this as an open source project will be carried on.
@@ -158,6 +177,7 @@ by ChaosMageX). See `NOTICE`.
 
 - [s4pe/s4pi (Sims4Tools)](https://github.com/s4ptacle/Sims4Tools) - The original project this is based on
 - [s3pi/s3pe](http://s3pi.sourceforge.net/) - The Sims 3 predecessor
+- [TS4 MorphMaker](https://github.com/CmarNYC-Tools/TS4MorphMaker) - The reference for CAS morphs
 
 ## License
 
