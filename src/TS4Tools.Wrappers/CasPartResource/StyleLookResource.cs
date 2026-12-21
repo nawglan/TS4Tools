@@ -29,11 +29,12 @@ public sealed class StyleLookResource : TypedResource
 
     /// <summary>
     /// Highest supported version. Legacy has no version branches (StyleLookResource.cs lines 61-82) and reads
-    /// flags with 32-bit values. Version 0x0B has the legacy layout. Version 0x0A stores flags with 16-bit
-    /// values (see <see cref="UsesWideFlags"/>). Version 0x0C inserts one byte after <see cref="Unknown1"/>
-    /// (see <see cref="Unknown4"/>). The 0x0C layout is derived from Sims 4 Studio field names plus byte
-    /// analysis and was verified against the installed game: each of the 11,970 version 0x0C looks ends one
-    /// byte after its flag list (see <see cref="TrailingData"/>).
+    /// flags with 32-bit values. Version 0x0B has the legacy layout. The versions below 0x0B store flags with
+    /// 16-bit values (see <see cref="UsesWideFlags"/>). Version 0x0C inserts one byte after
+    /// <see cref="Unknown1"/> (see <see cref="Unknown4"/>). The 0x0C layout is derived from Sims 4 Studio field
+    /// names plus byte analysis and was verified against the installed game: each of the 11,970 version 0x0C
+    /// entries ends one byte after its flag list (see <see cref="TrailingData"/>). The counts in this file are
+    /// entries of all packages of the install. Most looks are in more than one package.
     /// </summary>
     public const uint MaxSupportedVersion = 0x0C;
 
@@ -57,7 +58,7 @@ public sealed class StyleLookResource : TypedResource
 
     /// <summary>
     /// Unknown byte that version 0x0C inserts directly after <see cref="Unknown1"/> (1 in 11,906 of the
-    /// 11,970 version 0x0C looks in the game, 0 in the rest). Not present (and not written) before 0x0C.
+    /// 11,970 version 0x0C entries of the game, 0 in the rest). Not present (and not written) before 0x0C.
     /// Sims 4 Studio exposes three unnamed bytes B1/B2/B3 for this resource; by value this one is most
     /// likely its B3, but the mapping is not certain, so a neutral name is used.
     /// </summary>
@@ -163,7 +164,7 @@ public sealed class StyleLookResource : TypedResource
             Unknown1 = data[offset++];
 
             // Version 0x0C extra byte. No legacy equivalent; derived from S4S field names plus byte
-            // analysis, verified against all 11,970 version 0x0C looks in the installed game.
+            // analysis, verified against all 11,970 version 0x0C entries in the installed game.
             Unknown4 = 0;
             if (Version >= Version0C)
                 Unknown4 = data[offset++];
@@ -228,23 +229,26 @@ public sealed class StyleLookResource : TypedResource
     }
 
     /// <summary>
-    /// Whether a flag has a 32-bit value (6 bytes per flag): from version 0x0B. Version 0x0A stores 16-bit
-    /// values (4 bytes per flag).
+    /// Whether a flag has a 32-bit value (6 bytes per flag): from version 0x0B. The versions below 0x0B store
+    /// 16-bit values (4 bytes per flag).
     /// </summary>
     /// <remarks>
     /// Legacy reads 6 bytes per flag in every version: StyleLookResource.cs line 81 makes a FlagList, whose
     /// Parse (Lists/FlagList.cs lines 44-52) reads each Flag as a uint16 category and a uint32 value
     /// (Handlers/Flag.cs lines 39-46). Versions 0x0B and 0x0C follow legacy.
-    /// Planned difference from legacy: version 0x0A reads and writes 4 bytes per flag (a uint16 value), because
-    /// the game stores them so. Evidence from the installed game: with 4-byte flags, each of the 1,204 version
-    /// 0x0A looks ends one byte after its flag list. With 6-byte flags, each of the 562 version 0x0B looks and
-    /// of the 11,970 version 0x0C looks ends one byte after its flag list too. A version 0x0A look with one
-    /// flag has 5 bytes after the flag count, too few for one 6-byte flag.
+    /// Planned difference from legacy: the versions below 0x0B read and write 4 bytes per flag (a uint16
+    /// value). The game has only version 0x0A of them, and it stores its flags so. No look of a lower version
+    /// was seen, so nothing but version 0x0A supports the 4 bytes there.
+    /// Evidence from the installed game, counted as entries of all packages (most looks are in more than one
+    /// package): with 4-byte flags, each of the 1,204 version 0x0A entries (602 looks) ends one byte after its
+    /// flag list. With 6-byte flags, each of the 562 version 0x0B entries (281 looks) and of the 11,970 version
+    /// 0x0C entries (3,818 looks) ends one byte after its flag list too. A version 0x0A look with one flag has
+    /// 5 bytes after the flag count, too few for one 6-byte flag.
     /// Until issue #325 this code read version 0x0B with 4 bytes per flag. A version 0x0B look then left 2
     /// bytes per flag plus that byte, and an edit of the flag list wrote 4-byte flags in front of those bytes,
-    /// a layout that the game does not have. In the three pairs that were compared, the flags of a version
-    /// 0x0B look are also flags of the version 0x0C look with the same instance, in the same order. No flag of
-    /// the game has a value above 0xFFFF.
+    /// a layout that the game does not have. Each of the 281 version 0x0B looks is also in the game as a
+    /// version 0x0C look with the same instance, and its flags are flags of that look, in the same order. No
+    /// flag of the game has a value above 0xFFFF.
     /// </remarks>
     private bool UsesWideFlags => Version >= Version0B;
 
