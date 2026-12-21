@@ -115,17 +115,27 @@ public sealed class BlendGeometryResource : TypedResource
     /// of the LOD. In game data every index also lies inside its own LOD (issue #104).</para>
     /// </remarks>
     /// <exception cref="InvalidOperationException">The vertex counts of <see cref="Lods"/> do not add up to the
-    /// number of <see cref="BlendMap"/> entries.</exception>
+    /// number of <see cref="BlendMap"/> entries, or the vector counts do not add up to the number of
+    /// <see cref="Vectors"/> (after an edit; a parsed resource always adds up). <see cref="Serialize"/> refuses the
+    /// same state.</exception>
     /// <exception cref="ResourceFormatException">A flagged entry gives an index whose vectors do not lie inside
     /// <see cref="Vectors"/> (damaged data). The message names the entry.</exception>
     public int[] ResolveVectorIndexes()
     {
-        long vertexSum = 0;
+        long vertexSum = 0, vectorSum = 0;
         foreach (var lod in Lods)
+        {
             vertexSum += lod.VertexCount;
+            vectorSum += lod.VectorCount;
+        }
         if (vertexSum != BlendMap.Count)
-            throw new InvalidOperationException(
-                $"BGEO LOD vertex counts ({vertexSum}) must add up to the blend map count ({BlendMap.Count})");
+            throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture,
+                $"BGEO LOD vertex counts ({vertexSum}) must add up to the blend map count ({BlendMap.Count})"));
+        // The index steps over the vectors of each LOD before. With vector counts that do not add up to the list, an
+        // index can lie inside the list and still point at a vector of another LOD, so no result is given.
+        if (vectorSum != Vectors.Count)
+            throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture,
+                $"BGEO LOD vector counts ({vectorSum}) must add up to the vector count ({Vectors.Count})"));
 
         var result = new int[BlendMap.Count];
         long running = 0;
@@ -159,9 +169,10 @@ public sealed class BlendGeometryResource : TypedResource
                     continue;
                 }
                 if (running < 0 || running + used > Vectors.Count)
-                    throw new ResourceFormatException(
+                    // The invariant culture: the index can be negative, and some cultures write another minus sign.
+                    throw new ResourceFormatException(string.Create(CultureInfo.InvariantCulture,
                         $"BGEO blend map entry {entry} (0x{b.Value:X4}, LOD {l}) gives vector index {running}, " +
-                        $"but its {used} vector(s) must lie inside the {Vectors.Count} vectors");
+                        $"but its {used} vector(s) must lie inside the {Vectors.Count} vectors"));
                 result[entry] = (int)running;
             }
         }

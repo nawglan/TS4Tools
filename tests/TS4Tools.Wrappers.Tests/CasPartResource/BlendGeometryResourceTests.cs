@@ -182,6 +182,50 @@ public class BlendGeometryResourceTests
         act.Should().Throw<InvalidOperationException>().WithMessage("*vertex counts (5)*blend map count (4)*");
     }
 
+    [Fact]
+    public void ResolveVectorIndexes_LodVectorCountsDoNotMatchVectors_Throws()
+    {
+        // Without the check, the indexes lie inside the list but point at vectors of another LOD: 0, -1, 2, 4.
+        var r = new BlendGeometryResource(TestKey, Build(RuleLods()));
+        r.Vectors.RemoveAt(5);
+        r.BlendMap.RemoveAt(4);
+        r.Lods[1] = r.Lods[1] with { VertexCount = 1 };
+
+        var act = () => r.ResolveVectorIndexes();
+        act.Should().Throw<InvalidOperationException>().WithMessage("*vector counts (6)*vector count (5)*");
+    }
+
+    [Fact]
+    public void ResolveVectorIndexes_NegativeIndex_TheMessageUsesTheInvariantCulture()
+    {
+        // A culture that writes another minus sign (U+2212) must not change the message.
+        var culture = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+        culture.NumberFormat.NegativeSign = "\u2212";
+        var before = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = culture;
+        try
+        {
+            var r = new BlendGeometryResource(TestKey, Build([new(0, [0xFFFD], [(0x8000, 0x8000, 0x8000)])]));
+
+            var act = () => r.ResolveVectorIndexes();
+            act.Should().Throw<ResourceFormatException>().WithMessage("*vector index -1,*");
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = before;
+        }
+    }
+
+    [Fact]
+    public void ResolveVectorIndexes_EntryWithNoFlag_IndexOutsideVectors_IsMinusOneAndDoesNotThrow()
+    {
+        // 0x0014: no flag, offset +5, so the running index is 5 and the list has 1 vector. The entry uses no vector,
+        // so it is not damaged data. 0xFFED: position only, offset -5, back at index 0.
+        var r = new BlendGeometryResource(TestKey, Build([new(0, [0x0014, 0xFFED], [(0x8000, 0x8000, 0x8000)])]));
+
+        r.ResolveVectorIndexes().Should().Equal(-1, 0);
+    }
+
     /// <summary>Flagged entries whose vectors do not lie inside <see cref="BlendGeometryResource.Vectors"/>.</summary>
     public static TheoryData<ushort[], int> DamagedMaps => new()
     {

@@ -24,7 +24,7 @@ public class BlendGeometryRealDataTests(ITestOutputHelper output)
         var files = dirs.SelectMany(d => Directory.EnumerateFiles(d, "*.package", SearchOption.AllDirectories))
             .Distinct().ToList();
 
-        int resources = 0, oneRunningIndexFails = 0;
+        int resources = 0, oneRunningIndexFails = 0, threw = 0;
         long flags = 0, vectors = 0, unreferenced = 0;
         var failures = new List<string>();
         foreach (var file in files)
@@ -35,11 +35,25 @@ public class BlendGeometryRealDataTests(ITestOutputHelper output)
                 var data = await package.GetResourceDataAsync(entry);
                 if (data.Length == 0)
                     continue;
-                var bgeo = new BlendGeometryResource(entry.Key, data);
                 resources++;
+                BlendGeometryResource bgeo;
+                int[] indexes;
+                try
+                {
+                    bgeo = new BlendGeometryResource(entry.Key, data);
+                    indexes = bgeo.ResolveVectorIndexes();
+                }
+                catch (Exception ex)
+                {
+                    // The run goes on, so that one resource that throws does not hide the others, and the failure
+                    // names the package and the key. The names are of game packages only.
+                    threw++;
+                    if (failures.Count < 5)
+                        failures.Add($"{Path.GetFileName(file)} {entry.Key}: {ex.GetType().Name}: {ex.Message}");
+                    continue;
+                }
                 vectors += bgeo.Vectors.Count;
 
-                var indexes = bgeo.ResolveVectorIndexes();
                 var used = new bool[bgeo.Vectors.Count];
                 int i = 0;
                 long lodStart = 0;
@@ -81,7 +95,7 @@ public class BlendGeometryRealDataTests(ITestOutputHelper output)
         Assert.SkipWhen(resources == 0, "no BGEO resource found in the game folders");
         output.WriteLine($"{files.Count} packages, {resources} BGEO resources, {flags} flags, {vectors} vectors, " +
             $"{unreferenced} not referenced; one running index leaves its LOD in {oneRunningIndexFails} resources");
-        failures.Should().BeEmpty();
+        failures.Should().BeEmpty($"{threw} resources threw, and the list shows at most 5 failures");
         // The other rule that issue #104 compared (one running index over all LODs, no step at a LOD boundary) leaves
         // the range of the LOD in most game resources (4,704 of 4,776 in game version 1.130.60.1030).
         oneRunningIndexFails.Should().BePositive();

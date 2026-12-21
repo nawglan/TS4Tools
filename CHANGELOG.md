@@ -48,7 +48,8 @@ Blend geometry (BGEO, type `0x067CAA11`, issue #104):
   vector in `Vectors`, or -1 for an entry with no flag. Every other value is a valid index: the one or two vectors
   that the flags of the entry use lie inside `Vectors`. For damaged data, where a flagged entry gives an index
   outside `Vectors`, the method throws `ResourceFormatException` with the number of the entry. It throws
-  `InvalidOperationException` when the vertex counts of `Lods` do not add up to the number of `BlendMap` entries.
+  `InvalidOperationException` when the vertex counts of `Lods` do not add up to the number of `BlendMap` entries,
+  or the vector counts do not add up to the number of `Vectors`, as a save does.
 
 ## 0.6.2
 
