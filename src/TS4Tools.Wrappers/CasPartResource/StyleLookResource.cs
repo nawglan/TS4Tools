@@ -56,7 +56,7 @@ public sealed class StyleLookResource : TypedResource
     public byte Unknown1 { get; set; }
 
     /// <summary>
-    /// Unknown byte that version 0x0C inserts directly after <see cref="Unknown1"/> (1 in 11,756 of the
+    /// Unknown byte that version 0x0C inserts directly after <see cref="Unknown1"/> (1 in 11,906 of the
     /// 11,970 version 0x0C looks in the game, 0 in the rest). Not present (and not written) before 0x0C.
     /// Sims 4 Studio exposes three unnamed bytes B1/B2/B3 for this resource; by value this one is most
     /// likely its B3, but the mapping is not certain, so a neutral name is used.
