@@ -249,6 +249,8 @@ public sealed class StyleLookResource : TypedResource
     /// a layout that the game does not have. Each of the 281 version 0x0B looks is also in the game as a
     /// version 0x0C look with the same instance, and its flags are flags of that look, in the same order. No
     /// flag of the game has a value above 0xFFFF.
+    /// Sims 4 Studio shows the same flags as this code for the two version 0x0B looks that were compared
+    /// (instances 0x1B770 of EP02 and 0x1FFF7 of SP07, each from its ClientFullBuild0.package).
     /// </remarks>
     private bool UsesWideFlags => Version >= Version0B;
 
