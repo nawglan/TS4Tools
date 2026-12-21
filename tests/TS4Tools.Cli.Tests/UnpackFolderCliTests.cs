@@ -100,7 +100,7 @@ public class UnpackFolderCliTests
     }
 
     [Fact]
-    public async Task AsmCheck_OnAFolderOfStateMachineFilesWithNoKeyNames_StillReadsThem()
+    public async Task AsmList_OnAFolderOfStateMachineFilesWithNoKeyNames_StillReadsThem()
     {
         // The content decides for a file without a key name: such a folder was read before the rule and still is.
         using var scratch = new Scratch();
@@ -114,6 +114,23 @@ public class UnpackFolderCliTests
         run.ExitCode.Should().Be(0);
         run.Out.Should().Contain("Test_Wave");
         run.Err.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AsmCheck_OnAFolderReadByContentWithPackages_WarnsAboutThePackages()
+    {
+        // No file name holds a key: the content of wave.xml makes the folder one that asm reads. Its packages are
+        // not read, so the warning is the same as for a folder that is read by a file name.
+        using var scratch = new Scratch();
+        string mods = await ModsAsync(scratch);
+        await File.WriteAllBytesAsync(Path.Combine(mods, "wave.xml"), AsmCommandTests.Bytes(AsmCommandTests.Machine),
+            TestContext.Current.CancellationToken);
+
+        var run = await CliRunner.RunAsync("asm", "check", mods);
+
+        run.ExitCode.Should().Be(0);
+        run.Err.Should().Contain($"warning: {mods}: the folder is read as an unpack folder, and its 2 package file(s), its subfolders included, are not read: give each package as a path");
+        run.Out.Should().Contain("Checked 1 state machine(s)");
     }
 
     [Fact]
@@ -271,14 +288,15 @@ public class UnpackFolderCliTests
         using var scratch = new Scratch();
         string subfolder = scratch.PathOf("AnimationStateMachine");
         Directory.CreateDirectory(subfolder);
-        await File.WriteAllBytesAsync(Path.Combine(subfolder, "02D5DF13!00000000!0000000000000003.my_asm.bnry"), [1, 2, 3, 4],
-            TestContext.Current.CancellationToken);
+        await File.WriteAllBytesAsync(Path.Combine(subfolder, "02D5DF13!00000000!0123456789ABCDEF.Test_Wave.bnry"),
+            PackedXmlFixture.Encode(AsmCommandTests.Machine), TestContext.Current.CancellationToken);
 
-        var run = await CliRunner.RunAsync("asm", "check", subfolder);
+        var check = await CliRunner.RunAsync("asm", "check", subfolder);
+        var list = await CliRunner.RunAsync("asm", "list", subfolder);
 
-        run.ExitCode.Should().Be(1);
-        run.Out.Should().Contain("02D5DF13!00000000!0000000000000003.my_asm.bnry: error ASM001: not XML and not the binary DATA form");
-        run.Out.Should().Contain("1 error(s)");
+        check.Out.Should().Contain("Checked 1 state machine(s) (0 XML, 1 binary)");
+        list.ExitCode.Should().Be(0);
+        list.Out.Should().Contain("Test_Wave");
     }
 
     [Fact]

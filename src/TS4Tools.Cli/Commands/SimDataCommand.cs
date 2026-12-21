@@ -267,8 +267,8 @@ internal static class SimDataCommand
     private static void AddFile(SimDataCheckInput input, ResourceKey key, string file) =>
         input.Add(key, file, new FileInfo(file).Length, async ct => await ReadSharedAsync(file, ct).ConfigureAwait(false));
 
-    private static ResourceKey? KeyOf(string fileName) =>
-        KeyFormat.TryParseFileName(fileName, out var key, out _) || S4sName.TryParse(fileName, out key, out _) ? key : null;
+    /// <summary>The key of a file name, by the rule that the folder rule uses (<see cref="UnpackFolder.KeyOf(string)"/>).</summary>
+    private static ResourceKey? KeyOf(string fileName) => UnpackFolder.KeyOf(fileName);
 
     private static bool IsPackage(string path)
     {
