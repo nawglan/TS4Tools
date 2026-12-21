@@ -651,6 +651,14 @@ public sealed class HelperInstance
     /// The clock for the time in the name of the helper file, so that it is the clock of the other files of
     /// external edits; null for the clock of the system.
     /// </param>
+    /// <param name="processStarted">
+    /// Called right before the helper program starts, with the path of the helper file, or null for a helper that
+    /// uses the clipboard. The caller can record the program as open until <paramref name="processExited"/>, so that
+    /// a close of its window can ask first (issue #324). It is called on the synchronization context of the caller,
+    /// as <paramref name="processExited"/> is (<see cref="OnCallerContext{T}"/>). If it throws, the helper does not
+    /// start: the result is a failure with the message of the exception, and the file is deleted, as for a helper
+    /// that cannot start. No legacy counterpart: legacy blocks its window.
+    /// </param>
     /// <returns>
     /// The result. After a normal exit it holds data when the helper can have changed it: the write time of its file
     /// changed or cannot be read, the helper ignores the write time, or it uses the clipboard. That data can be the
@@ -669,12 +677,14 @@ public sealed class HelperInstance
         IReadOnlyDictionary<string, string>? properties = null,
         IClipboardService? clipboard = null,
         Action? processExited = null,
-        TimeProvider? clock = null)
+        TimeProvider? clock = null,
+        Action<string?>? processStarted = null)
     {
         var exited = OnCallerContext(processExited);
+        var started = OnCallerContext(processStarted);
         return UsesFileExport
-            ? await ExecuteWithFileAsync(resourceData, resourceName, properties, exited, clock)
-            : await ExecuteWithClipboardAsync(resourceData, properties, clipboard, exited);
+            ? await ExecuteWithFileAsync(resourceData, resourceName, properties, started, exited, clock)
+            : await ExecuteWithClipboardAsync(resourceData, properties, clipboard, started, exited);
     }
 
     /// <summary>
@@ -711,10 +721,48 @@ public sealed class HelperInstance
         };
     }
 
+    /// <summary>
+    /// <see cref="OnCallerContext(Action?)"/> for a callback with a value: it runs on the synchronization context of
+    /// the caller and returns when it ran. An exception of the callback reaches the code that called it.
+    /// </summary>
+    /// <param name="callback">The callback of the caller; null for none.</param>
+    /// <typeparam name="T">The type of the value.</typeparam>
+    /// <returns>A callback that runs <paramref name="callback"/> on the context of the caller, or null.</returns>
+    /// <remarks>No legacy counterpart: legacy blocks its window while the helper runs.</remarks>
+    internal static Action<T>? OnCallerContext<T>(Action<T>? callback)
+    {
+        if (callback == null) return null;
+        var context = SynchronizationContext.Current;
+        if (context == null) return callback;
+        return value =>
+        {
+            if (ReferenceEquals(SynchronizationContext.Current, context))
+            {
+                callback(value);
+                return;
+            }
+
+            ExceptionDispatchInfo? failure = null;
+            context.Send(_ =>
+            {
+                try
+                {
+                    callback(value);
+                }
+                catch (Exception ex)
+                {
+                    failure = ExceptionDispatchInfo.Capture(ex);
+                }
+            }, null);
+            failure?.Throw();
+        };
+    }
+
     private async Task<HelperExecutionResult> ExecuteWithFileAsync(
         ReadOnlyMemory<byte> resourceData,
         string? resourceName,
         IReadOnlyDictionary<string, string>? properties,
+        Action<string?>? processStarted,
         Action? processExited,
         TimeProvider? clock)
     {
@@ -742,6 +790,10 @@ public sealed class HelperInstance
 
             // Expand command line
             var (cmd, args) = ExpandArgumentList(tempFile, properties);
+
+            // The caller records the helper as open (issue #324). A callback that throws stops the run here: the
+            // state is still NoChanges, so the catch block keeps no file and the finally block deletes it.
+            processStarted?.Invoke(tempFile);
 
             // Execute the helper
             var exitCode = await ExecuteProcessAsync(cmd, args);
@@ -914,6 +966,7 @@ public sealed class HelperInstance
         ReadOnlyMemory<byte> resourceData,
         IReadOnlyDictionary<string, string>? properties,
         IClipboardService? clipboard,
+        Action<string?>? processStarted,
         Action? processExited)
     {
         if (clipboard == null)
@@ -930,6 +983,10 @@ public sealed class HelperInstance
             await clipboard.SetHelperDataAsync(resourceData.ToArray());
 
             var (cmd, args) = ExpandArgumentList(null, properties);
+
+            // The caller records the helper as open (issue #324). A callback that throws stops the run here, before
+            // the start, and the catch block reports it.
+            processStarted?.Invoke(null);
             var exitCode = await ExecuteProcessAsync(cmd, args);
             processExited?.Invoke();
             if (exitCode != 0)

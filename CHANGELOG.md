@@ -108,6 +108,25 @@ Style looks (STLK, type `0x71BDB8A2`, issue #325):
   writes 6-byte flags. 0.6.2 wrote 4-byte flags in front of the old `TrailingData`, which damaged the look.
 - Versions `0x0A` (4 bytes for each flag) and `0x0C` do not change.
 
+The close of the main window while an external program is open (#324):
+
+- 0.6.2 and older closed the window with no message when the external text editor, the external hex editor or a
+  helper program was still open on a resource. A change that the program saved later stayed in a temporary file that
+  nothing named, and the package did not get it. s4pe disabled its window while the program ran, so it could not be
+  closed then.
+- Now the close of the window asks first. The dialog has the title "Close TS4Tools". Its question starts with "An
+  external program is still open:" (or "External programs are still open:") and names each program with its resource
+  and its file, for example "Text editor for <resource>: <file>". A helper that uses the clipboard has no file, and
+  its line says "(it uses the clipboard)". The question lists at most five programs and counts the others.
+- The answers are "Close anyway" and "Keep open". "Keep open" is the default and the answer of Escape. After it, the
+  window stays open and the status is "The window stays open. Still open: <program> for <resource>".
+- After "Close anyway" the window closes. The file stays where it is. TS4Tools does not apply changes that the
+  program saves later. Import the file later to use them.
+- A helper that is read-only (it cannot return changes) gets no question.
+- A program that starts while the close is in progress stops the close. The status is "The window stays open. An
+  external program started while the window was closing: <program> for <resource>. Try again."
+- The close of only the package (not the window) does not change.
+
 ### Additions
 
 - `BlendGeometryResource.ResolveVectorIndexes()` returns, for each blend map entry, the index of its first delta
