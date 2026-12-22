@@ -1219,7 +1219,7 @@ public sealed class FileSystemOffUiThreadTests : IDisposable
     }
 
     [Fact]
-    public async Task ImportSingleFile_AfterTheRead_StopIsNotOfferedAgain()
+    public async Task ImportSingleFile_StopIsOfferedWhileTheFileIsRead_NotAtTheDialogBeforeIt()
     {
         var vm = await OpenAsync(await CreatePackageFileAsync("open.package", 1));
         var file = ImportFile("/loose", 5);
@@ -1240,9 +1240,38 @@ public sealed class FileSystemOffUiThreadTests : IDisposable
 
         canStopAtTheDialog.Should().BeFalse("the dialog comes before the read");
         canStopInTheRead.Should().BeTrue("Stop is offered while the file is read");
-        vm.CanStopBusy.Should().BeFalse();
         vm.Resources.Select(r => r.Key).Should().Contain(KeyOf(5));
         vm.StatusMessage.Should().Be("Imported 16 bytes");
+        await DisposeOnUiAsync(vm);
+    }
+
+    [Fact]
+    public async Task ImportDdsAsDst_AfterTheRead_StopIsNotOfferedAgain_WhileTheBusyStateIsStillHeld()
+    {
+        // The Resource Details dialog comes after the read and before the end of the import: the state is still held.
+        var vm = await OpenAsync(await CreatePackageFileAsync("open.package", 1));
+        const string file = "/loose/image.dds";
+        _fileSystem.SetupFile(file, TS4Tools.Wrappers.DdsImage.CreateSolid(0xFF336699, 8, 8).SaveToDds());
+        bool? busyAtTheDialog = null;
+        bool? canStopAtTheDialog = null;
+        _ops.OnResourceDetails = _ =>
+        {
+            busyAtTheDialog = vm.IsBusy;
+            canStopAtTheDialog = vm.CanStopBusy;
+            return true;
+        };
+        var canStopInTheRead = false;
+        _fileSystem.BeforeReadBytes = _ =>
+        {
+            canStopInTheRead = vm.CanStopBusy;
+            return Task.CompletedTask;
+        };
+
+        await Within(_ui.RunAsync(() => vm.ImportDdsAsDstFileAsync(file)), "the import ends");
+
+        canStopInTheRead.Should().BeTrue("Stop is offered while the file is read");
+        busyAtTheDialog.Should().BeTrue("the dialog is shown while the import holds the busy state");
+        canStopAtTheDialog.Should().BeFalse("Stop is not offered again after the read");
         await DisposeOnUiAsync(vm);
     }
 

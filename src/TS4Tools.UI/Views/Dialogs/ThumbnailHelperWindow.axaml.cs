@@ -57,6 +57,12 @@ public partial class ThumbnailHelperWindow : Window
     /// <summary>Whether the files are being read and converted (<see cref="ImportButton_Click"/>).</summary>
     private bool _converting;
 
+    /// <summary>Whether the handler of Import still runs. For tests: they wait until it has ended.</summary>
+    internal bool IsConverting => _converting;
+
+    /// <summary>The conversion of one PNG. A test replaces it, because it needs no real image to see what the window does.</summary>
+    internal Func<byte[], byte[]?> Converter { get; init; } = ConvertPngToJfifAlfa;
+
     /// <summary>Whether the window was closed: a conversion that is still running then uses nothing it reads.</summary>
     private bool _closed;
 
@@ -107,7 +113,7 @@ public partial class ThumbnailHelperWindow : Window
                 var pngBytes = await FileSystem.ReadAllBytesAsync(file);
                 if (_closed) return;
                 // Decode/encode is CPU-bound, so keep it off the UI thread.
-                var convertedData = await Task.Run(() => ConvertPngToJfifAlfa(pngBytes));
+                var convertedData = await Task.Run(() => Converter(pngBytes));
                 if (_closed) return;
                 if (convertedData != null)
                 {
@@ -156,9 +162,15 @@ public partial class ThumbnailHelperWindow : Window
     /// 3. Create grayscale PNG from alpha channel (R=G=B=Alpha)
     /// 4. Embed alpha PNG in JFIF APP0 extension after the initial APP0 marker
     /// </remarks>
-    private static byte[]? ConvertPngToJfifAlfa(byte[] pngData)
+    internal static byte[]? ConvertPngToJfifAlfa(byte[] pngData)
     {
-        using var bitmap = SKBitmap.Decode(pngData);
+        // Decode without premultiplied alpha: the default decode multiplies each colour by its alpha, which would darken
+        // the colours of a soft edge and lose the colour of a fully transparent pixel. The legacy code reads
+        // non-premultiplied ARGB pixels, and so does this.
+        using var codec = SKCodec.Create(new MemoryStream(pngData));
+        if (codec == null)
+            return null;
+        using var bitmap = SKBitmap.Decode(codec, codec.Info.WithColorType(SKColorType.Rgba8888).WithAlphaType(SKAlphaType.Unpremul));
 
         if (bitmap == null)
             return null;
@@ -166,8 +178,9 @@ public partial class ThumbnailHelperWindow : Window
         int width = bitmap.Width;
         int height = bitmap.Height;
 
-        // Create RGB image for JPEG (no alpha)
-        using var rgbBitmap = new SKBitmap(width, height, SKColorType.Rgb888x, SKAlphaType.Opaque);
+        // Create RGB image for JPEG (no alpha). Skia cannot encode Rgb888x as JPEG (Encode returns false and writes
+        // nothing), so the colour image is Rgba8888 with an opaque alpha type: the encoder then drops the alpha.
+        using var rgbBitmap = new SKBitmap(width, height, SKColorType.Rgba8888, SKAlphaType.Opaque);
         // Create grayscale image for alpha channel
         using var alphaBitmap = new SKBitmap(width, height, SKColorType.Gray8, SKAlphaType.Opaque);
 
@@ -188,30 +201,47 @@ public partial class ThumbnailHelperWindow : Window
 
         // Encode JPEG
         using var jpegStream = new MemoryStream();
-        rgbBitmap.Encode(jpegStream, SKEncodedImageFormat.Jpeg, 90);
+        if (!rgbBitmap.Encode(jpegStream, SKEncodedImageFormat.Jpeg, 90))
+            throw new InvalidOperationException("The image could not be encoded as JPEG.");
         var jpegData = jpegStream.ToArray();
 
         // Encode alpha as PNG
         using var alphaStream = new MemoryStream();
-        alphaBitmap.Encode(alphaStream, SKEncodedImageFormat.Png, 100);
+        if (!alphaBitmap.Encode(alphaStream, SKEncodedImageFormat.Png, 100))
+            throw new InvalidOperationException("The alpha channel of the image could not be encoded as PNG.");
         var alphaPngData = alphaStream.ToArray();
 
         // Build JFIF+ALFA format
-        // Source: ThumbnailResource.cs lines 69-100 (ToJFIF)
-        // Format: First 12 bytes of JPEG, then ALFA segment, then rest of JPEG
+        // Source: ThumbnailResource.cs lines 69-100 (ToJFIF, the commented-out writer) and lines 119-132 (the reader).
+        // Format: the JPEG up to the end of its JFIF header, then the ALFA segment, then the rest of the JPEG.
+        // Planned difference from legacy: the legacy writer copies 12 bytes and then writes the constants of the
+        // remaining 8 header bytes itself. This code copies the whole 20-byte header of the encoder, after it checks
+        // that the header has the expected shape, so that "ALFA" is at offset 24 where the reader looks for it.
+        const int jfifHeaderLength = 20; // FF D8, FF E0, length 16, "JFIF\0", version, units, densities, thumbnail size
+        if (jpegData.Length < jfifHeaderLength
+            || jpegData[0] != 0xFF || jpegData[1] != 0xD8 || jpegData[2] != 0xFF || jpegData[3] != 0xE0
+            || jpegData[4] != 0x00 || jpegData[5] != 0x10
+            || jpegData[6] != (byte)'J' || jpegData[7] != (byte)'F' || jpegData[8] != (byte)'I'
+            || jpegData[9] != (byte)'F' || jpegData[10] != 0x00)
+        {
+            throw new InvalidOperationException("The JPEG of the image has no JFIF header that a thumbnail can use.");
+        }
+
         using var outputStream = new MemoryStream();
         using var writer = new BinaryWriter(outputStream);
 
-        // Write first 12 bytes of JPEG (SOI + APP0 header)
-        writer.Write(jpegData, 0, 12);
+        // Write the SOI marker and the JFIF APP0 segment
+        writer.Write(jpegData, 0, jfifHeaderLength);
 
         // Write ALFA APP0 extension
         // APP0 marker: FF E0
         writer.Write((byte)0xFF);
         writer.Write((byte)0xE0);
 
-        // Length of APP0 segment (big-endian): "ALFA" (4) + length field (4) + alpha PNG data
-        int app0Length = 4 + 4 + alphaPngData.Length + 2; // +2 for length field itself
+        // Length of APP0 segment (big-endian): length field (2) + "ALFA" (4) + PNG length field (4) + alpha PNG data
+        int app0Length = 2 + 4 + 4 + alphaPngData.Length;
+        if (app0Length > ushort.MaxValue)
+            throw new InvalidOperationException("The image is too large for a thumbnail.");
         writer.Write((byte)((app0Length >> 8) & 0xFF));
         writer.Write((byte)(app0Length & 0xFF));
 
@@ -231,8 +261,9 @@ public partial class ThumbnailHelperWindow : Window
         // Alpha PNG data
         writer.Write(alphaPngData);
 
-        // Rest of JPEG data (skip first 12 bytes already written)
-        writer.Write(jpegData, 12, jpegData.Length - 12);
+        // Rest of JPEG data (skip the header already written)
+        writer.Write(jpegData, jfifHeaderLength, jpegData.Length - jfifHeaderLength);
+        writer.Flush();
 
         return outputStream.ToArray();
     }

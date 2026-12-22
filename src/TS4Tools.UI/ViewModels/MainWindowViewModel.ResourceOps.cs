@@ -1810,7 +1810,7 @@ public partial class MainWindowViewModel
     /// does not block the window on every platform, so the package may have been closed or replaced meanwhile, and
     /// then the import does not start. A command with no await since its check passes the current session.</param>
     /// <param name="canStop">False for an import of one resource: one item is never cut off, so Stop is not
-    /// offered.</param>
+    /// offered, except while it reads its file (<see cref="ReadFileUnlessStoppedAsync"/>).</param>
     /// <returns>The holder; null if the import must not start (the status bar says why).</returns>
     private BusyOperation? TryBeginImport(string name, string? unit, int packageSession, bool canStop = true)
     {
