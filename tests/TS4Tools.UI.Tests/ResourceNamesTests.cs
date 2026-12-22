@@ -140,6 +140,30 @@ public sealed class ResourceNamesTests : IDisposable
         opsDialogs.Messages.Should().BeEmpty("a damaged resource shows no dialog");
     });
 
+    /// <summary>
+    /// A read of names that starts in the flow of a holder of the busy state (an import adds rows) is no step of that
+    /// holder: nobody waits for it. So it leaves the flow of the holder, and a dialog in it would not mark the holder
+    /// as waiting for an answer (issue #319, MainWindowViewModel.AnswerWait.cs).
+    /// </summary>
+    [Fact]
+    public Task NameRead_StartedByAHolder_DoesNotCarryTheFlowOfTheHolder() => _ui.RunAsync(async () =>
+    {
+        await using var vm = CreateViewModel();
+        await vm.AttachPackageAsync(ModPackage(), "");
+        await vm.ResourceNamesTask;
+        var flows = new List<MainWindowViewModel.BusyOperation?>();
+        vm.NameReadStartingForTesting = flows.Add;
+
+        using (vm.TryBeginBusy("Importing", "files"))
+        {
+            vm.RequestResourceNames([Row(vm, Tuning)]);
+        }
+        await vm.ResourceNamesTask;
+
+        flows.Should().ContainSingle().Which.Should().BeNull("the read is no step of the holder");
+        NameOf(vm, Tuning).Should().Be("mod:Buff_Happy");
+    });
+
     [Fact]
     public async Task WithNoSynchronizationContext_NoNameIsRead()
     {

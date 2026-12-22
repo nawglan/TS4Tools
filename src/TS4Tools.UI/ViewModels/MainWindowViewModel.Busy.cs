@@ -574,13 +574,32 @@ public partial class MainWindowViewModel
     /// close, its Stop text) and records it as <see cref="BusyOperation.LastOwnStatus"/>: at its end a command puts
     /// back the status from before only over such a text (<see cref="IsStatusOfHolder"/>).
     /// </summary>
-    private void SetStatusOf(BusyOperation busy, string text)
+    /// <param name="busy">The holder.</param>
+    /// <param name="text">The text.</param>
+    /// <param name="trueInEitherWaitState">
+    /// True for a text that stays true when the holder starts or ends a wait for an answer (the Stop text: the
+    /// operation still stops). Every other text of the holder is true only in the wait state in which it was written:
+    /// a refusal while the holder waits says to answer the dialog, and a refusal while it works can say to press Stop.
+    /// </param>
+    /// <remarks>
+    /// It also records the status that the text of the holder replaces (<see cref="BusyOperation.StatusBeforeOwn"/>):
+    /// the status of the moment, unless that is a text of the holder already. A change of the wait state puts that
+    /// status back over a text that is false then (<see cref="AnswerWaitChanged"/>).
+    /// </remarks>
+    private void SetStatusOf(BusyOperation busy, string text, bool trueInEitherWaitState = false)
     {
+        var shown = StatusMessage;
+        var shownIsOwn = shown == busy.LastOwnStatus;
+        // A refusal after a refusal keeps the status from before the first one. A text that is true in either wait
+        // state (the Stop text) is the status from before for the texts after it, so a restore shows it again.
+        if (!shownIsOwn || busy.LastOwnStatusWhileWaiting is null)
+        {
+            busy.StatusBeforeOwn = shown;
+            busy.StatusBeforeOwnIsOwn = shownIsOwn;
+        }
         StatusMessage = text;
         busy.LastOwnStatus = StatusMessage;
-        // Every text that the holder causes while it waits for an answer names the open dialog. The end of the wait
-        // replaces such a text, because it is false then (AnswerWaitChanged).
-        busy.LastOwnStatusNamesTheDialog = busy.AwaitsAnswer;
+        busy.LastOwnStatusWhileWaiting = trueInEitherWaitState ? null : busy.AwaitsAnswer;
     }
 
     /// <summary>
@@ -594,18 +613,36 @@ public partial class MainWindowViewModel
     /// wait in it. When Stop comes back with the answer, NotifyBusyStateChanged clears the record too.
     /// </para>
     /// <para>
-    /// At the end, a status text of the holder that names the open dialog (a refusal while it waited) would stay for
-    /// the rest of the operation, and it is false then. It is replaced with the text of a holder that works, as the
-    /// start of the holder sets it ("Importing..."), with its count when it has one. A status that something else
-    /// wrote since stays.
+    /// A status text of the holder is true only in the wait state in which it was written (<see cref="SetStatusOf"/>).
+    /// A refusal while the holder waited says to answer the open dialog, and it is false after the answer. A refusal
+    /// while the holder worked can say to press Stop, and Stop is hidden while a dialog is open. So when the status
+    /// bar still shows such a text at a change of the wait state, the status from before that text comes back
+    /// (<see cref="BusyOperation.StatusBeforeOwn"/>): the bar shows what it would show with no refusal. After a Cancel
+    /// that is the status from before the command, which a command that holds the state from before its dialog puts
+    /// back at its start (TryBeginImport). When the holder goes on, it is its start text ("Importing...") or that
+    /// status from before. This guesses nothing about what comes after the dialog. A status that something else wrote
+    /// since stays.
+    /// </para>
+    /// <para>
+    /// After a restore the status is a text of the holder only when it is its start text, or the Stop text that the
+    /// restore shows again. That is what a command needs at its end (<see cref="IsStatusOfHolder"/>): it puts back the
+    /// status from before over a text of the holder, and the status from before is on the bar already otherwise. The
+    /// commands that use that rule (FileExistsBeforeOpenAsync, ImportDroppedFilesAsync, the check of the target of
+    /// ExportToPackageAsync) show no dialog under the state before the rule is applied.
     /// </para>
     /// </remarks>
     private void AnswerWaitChanged(BusyOperation busy, bool ended)
     {
         if (ReferenceEquals(_closeRefusedWithNoStop?.Busy, busy)) _closeRefusedWithNoStop = null;
-        if (ended && busy.HoldsBusyState && busy.LastOwnStatusNamesTheDialog && StatusMessage == busy.LastOwnStatus)
+        if (busy.HoldsBusyState && StatusMessage == busy.LastOwnStatus
+            && busy.LastOwnStatusWhileWaiting is { } written && written != busy.AwaitsAnswer)
         {
-            SetStatusOf(busy, $"{DescribeBusyForClose(busy)}...");
+            Debug.Assert(written == ended, "a text written while waiting is false after the wait, and the reverse");
+            var before = busy.StatusBeforeOwn ?? string.Empty;
+            StatusMessage = before;
+            // The Stop text stays a text of the holder. Any other status from before is not one.
+            busy.LastOwnStatus = busy.StatusBeforeOwnIsOwn ? before : null;
+            busy.LastOwnStatusWhileWaiting = null;
         }
     }
 
@@ -1011,7 +1048,8 @@ public partial class MainWindowViewModel
 
         // The text first: a command that waits for the token (WaitUnlessStoppedAsync) can end inside RequestStop,
         // because the continuation of its await runs inline on this thread, and its last status must stay.
-        SetStatusOf(busy, ActiveSave != null ? "Stopping the save..." : $"Stopping: {busy.Name.ToLowerInvariant()}...");
+        SetStatusOf(busy, ActiveSave != null ? "Stopping the save..." : $"Stopping: {busy.Name.ToLowerInvariant()}...",
+            trueInEitherWaitState: true);
         busy.RequestStop();
     }
 
@@ -1167,10 +1205,20 @@ public partial class MainWindowViewModel
         internal string? LastOwnStatus { get; set; }
 
         /// <summary>
-        /// Whether <see cref="LastOwnStatus"/> was set while this holder waited for an answer, so that it names the
-        /// open dialog (see SetStatusOf and AnswerWaitChanged).
+        /// Whether <see cref="LastOwnStatus"/> was written while this holder waited for an answer (true) or while it
+        /// worked (false), or null for a text that is true in either state (the Stop text). A text is false in the
+        /// other state (see SetStatusOf and AnswerWaitChanged).
         /// </summary>
-        internal bool LastOwnStatusNamesTheDialog { get; set; }
+        internal bool? LastOwnStatusWhileWaiting { get; set; }
+
+        /// <summary>
+        /// The status that the bar showed before the text of this holder replaced it (see SetStatusOf). A change of
+        /// the wait state puts it back over a text of the holder that is false then (AnswerWaitChanged).
+        /// </summary>
+        internal string? StatusBeforeOwn { get; set; }
+
+        /// <summary>Whether <see cref="StatusBeforeOwn"/> is a text of this holder too (the Stop text).</summary>
+        internal bool StatusBeforeOwnIsOwn { get; set; }
 
         /// <summary>
         /// Whether this object holds the busy state now: it is not suspended, released or ended. The gate

@@ -306,8 +306,8 @@ public sealed class BusyAnswerWaitTests : IDisposable
     [Fact]
     public async Task AnswerWait_ADialogThatIsNotOfTheHolder_KeepsStopAndTheBar()
     {
-        // For example the message of the update check at startup during the open of the package of the command line:
-        // the operation still works while it is open.
+        // For example the commit prompt of the selection change that an import causes when it selects the resource it
+        // added: the import does not wait for it and goes on while it is open.
         var vm = await OpenAsync(await CreatePackageAsync(1));
         MainWindowViewModel.BusyOperation? busy = null;
 
@@ -336,8 +336,8 @@ public sealed class BusyAnswerWaitTests : IDisposable
     /// The guard over more commands: each dialog or picker that a command shows while it holds the busy state (its
     /// options dialog, its questions, a picker of an auto-save) marks the holder. A new call of one of the three
     /// services of the view model is covered with no code of its own; this test fails if one is shown with no mark.
-    /// A dialog shown with Window.ShowDialog directly is not covered: see
-    /// <see cref="Guard_DialogsShownWithShowDialog_AreShownOnlyByMenuCommands"/>.
+    /// A dialog shown with Window.ShowDialog directly, or by a helper outside the view models, is not covered: see
+    /// <see cref="Guard_DialogsWithNoMark_AreShownOnlyByMenuCommands"/>.
     /// </summary>
     [Fact]
     public async Task Guard_EveryDialogOfAHolder_IsShownWithNoStop()
@@ -468,50 +468,210 @@ public sealed class BusyAnswerWaitTests : IDisposable
     }
 
     /// <summary>
-    /// A refusal that says "Answer the open dialog first." is false after the answer. It is replaced with the text of
-    /// a holder that works, with its count. A status that something else wrote meanwhile stays.
+    /// A refusal is true only in the wait state in which it was written. A refusal that says "Answer the open dialog
+    /// first." is false after the answer, so the answer puts back the status from before the refusal: the start text
+    /// of the holder, or the status from before the command that a holder put back at its start (TryBeginImport). It
+    /// guesses nothing about what comes after the dialog. A status that something else wrote meanwhile stays.
     /// </summary>
     [Theory]
-    [InlineData(0, 0, "Importing...")]
-    [InlineData(2, 5, "Importing 2 of 5...")]
-    public async Task Refusal_InADialog_IsReplacedWhenTheAnswerComes(int completed, int total, string working)
+    [InlineData(null)]
+    [InlineData("Ready for the import")]
+    public async Task Refusal_InADialog_TheAnswerPutsBackTheStatusFromBeforeTheRefusal(string? putBack)
     {
         var otherPath = await CreatePackageAsync(1, "other.package");
         var vm = await OpenAsync(await CreatePackageAsync(1));
+        void Took(MainWindowViewModel.BusyOperation b)
+        {
+            if (putBack != null) vm.StatusMessage = putBack;
+        }
 
         // A refused command.
         var answer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _ops.WhileMessageIsShown = () => answer.Task;
         MainWindowViewModel.BusyOperation? busy = null;
-        var holder = HoldWithAnOpenDialogAsync(vm, b => busy = b, completed: completed, total: total);
+        var holder = HoldWithAnOpenDialogAsync(vm, b => { busy = b; Took(b); }, completed: 2, total: 5);
+        var before = vm.StatusMessage;
+        before.Should().Be(putBack ?? "Importing...");
         await vm.OpenRecentFileCommand.ExecuteAsync(otherPath);
-        vm.StatusMessage.Should().EndWith(". Answer the open dialog first.");
+        vm.StatusMessage.Should().Be("Importing 2 of 5. Answer the open dialog first.");
         answer.SetResult();
         await holder;
-        vm.StatusMessage.Should().Be(working);
+        vm.StatusMessage.Should().Be(before);
         busy!.Dispose();
 
-        // A refused close.
+        // A refused close, then a refused command: the status from before the first refusal comes back.
         answer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _ops.WhileMessageIsShown = () => answer.Task;
-        holder = HoldWithAnOpenDialogAsync(vm, b => busy = b, completed: completed, total: total);
+        holder = HoldWithAnOpenDialogAsync(vm, b => { busy = b; Took(b); }, completed: 2, total: 5);
+        before = vm.StatusMessage;
         (await vm.PrepareWindowCloseAsync()).Should().BeFalse();
         vm.StatusMessage.Should().EndWith(CloseAgainHint);
+        await vm.OpenRecentFileCommand.ExecuteAsync(otherPath);
         answer.SetResult();
         await holder;
-        vm.StatusMessage.Should().Be(working);
+        vm.StatusMessage.Should().Be(before);
         busy.Dispose();
 
         // A status that something else wrote after the refusal.
         answer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _ops.WhileMessageIsShown = () => answer.Task;
-        holder = HoldWithAnOpenDialogAsync(vm, b => busy = b, completed: completed, total: total);
+        holder = HoldWithAnOpenDialogAsync(vm, b => { busy = b; Took(b); }, completed: 2, total: 5);
         await vm.OpenRecentFileCommand.ExecuteAsync(otherPath);
         vm.StatusMessage = "Something else";
         answer.SetResult();
         await holder;
         vm.StatusMessage.Should().Be("Something else");
         busy.Dispose();
+        await vm.DisposeAsync();
+    }
+
+    /// <summary>
+    /// Issue #319, review: a refusal in the dialog of a command, then Cancel. Before the fix the end of the wait wrote
+    /// "Pasting..." or "Importing..." (the text of a holder that works), the command then ended, and that false text
+    /// stayed while nothing ran. Now the status from before the command comes back.
+    /// </summary>
+    [Fact]
+    public async Task Refusal_InTheDialogOfACommand_ThenCancel_LeavesTheStatusFromBeforeTheCommand()
+    {
+        var path = await CreatePackageAsync(2);
+        var otherPath = await CreatePackageAsync(1, "other.package");
+        var vm = await OpenAsync(path);
+
+        // Paste of two resources: the Import Batch dialog, then Cancel.
+        foreach (var row in vm.Resources.ToList()) vm.SelectedResources.Add(row);
+        await vm.CopyResourceCommand.ExecuteAsync(null);
+        vm.StatusMessage = "Status before the paste";
+        _ops.WhileImportBatchIsShown = async () =>
+        {
+            await vm.OpenRecentFileCommand.ExecuteAsync(otherPath);
+            vm.StatusMessage.Should().Be("Pasting. Answer the open dialog first.");
+        };
+        _ops.OnImportBatch = _ => false;
+        await vm.PasteResourceCommand.ExecuteAsync(null);
+        vm.IsBusy.Should().BeFalse();
+        vm.StatusMessage.Should().Be("Status before the paste");
+
+        // Paste of one resource: the Resource Details dialog of a single import, a refused close, then Cancel.
+        vm.SelectedResources.Clear();
+        vm.SelectedResources.Add(vm.Resources[0]);
+        await vm.CopyResourceCommand.ExecuteAsync(null);
+        vm.StatusMessage = "Status before the single import";
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _ops.DetailsGate = gate.Task;
+        _ops.OnResourceDetails = _ => false;
+        var paste = vm.PasteResourceCommand.ExecuteAsync(null);
+        vm.IsBusyAwaitingAnswer.Should().BeTrue();
+        (await vm.PrepareWindowCloseAsync()).Should().BeFalse();
+        vm.StatusMessage.Should().Be($"Importing. Answer the open dialog first. {CloseAgainHint}");
+        gate.SetResult();
+        await paste;
+        vm.IsBusy.Should().BeFalse();
+        vm.StatusMessage.Should().Be("Status before the single import");
+        vm.Resources.Should().HaveCount(2);
+        _unmarked.Should().BeEmpty();
+        await vm.DisposeAsync();
+    }
+
+    /// <summary>
+    /// A refusal in the dialog of a command, then OK: the batch goes on, and the status no longer names the dialog.
+    /// It shows what it showed before the refusal (here the status from before the command, which the paste put back
+    /// at its start), not a text that claims what comes next.
+    /// </summary>
+    [Fact]
+    public async Task Refusal_InTheDialogOfACommand_ThenOk_TheBatchGoesOnWithTheStatusFromBefore()
+    {
+        var path = await CreatePackageAsync(2);
+        var otherPath = await CreatePackageAsync(1, "other.package");
+        var vm = await OpenAsync(path);
+        foreach (var row in vm.Resources.ToList()) vm.SelectedResources.Add(row);
+        await vm.CopyResourceCommand.ExecuteAsync(null);
+        vm.StatusMessage = "Status before the paste";
+        _ops.WhileImportBatchIsShown = () => vm.OpenRecentFileCommand.ExecuteAsync(otherPath);
+        var during = new List<string>();
+        vm.BetweenItemsForTesting = _ =>
+        {
+            during.Add(vm.StatusMessage);
+            return Task.CompletedTask;
+        };
+
+        await vm.PasteResourceCommand.ExecuteAsync(null);
+
+        during.Should().NotBeEmpty().And.OnlyContain(s => s == "Status before the paste");
+        vm.Resources.Should().HaveCount(4);
+        vm.IsBusy.Should().BeFalse();
+        await vm.DisposeAsync();
+    }
+
+    /// <summary>
+    /// The reverse: a refusal while the holder works can say to press Stop. When the holder then opens a dialog, Stop
+    /// is hidden, so that text is false: the status from before the refusal comes back. A status that something else
+    /// wrote after the refusal stays.
+    /// </summary>
+    [Fact]
+    public async Task Refusal_WhileTheHolderWorks_ThenItsDialogOpens_NoLongerSaysPressStop()
+    {
+        var otherPath = await CreatePackageAsync(1, "other.package");
+        var vm = await OpenAsync(await CreatePackageAsync(1));
+        var inTheDialog = new List<string>();
+
+        // The holder works, a command and a close are refused, then the holder shows a dialog.
+        async Task HolderAsync(Func<Task> whileItWorks)
+        {
+            using var busy = vm.TryBeginBusy("Importing", "files")!;
+            busy.Report(3, 10);
+            await whileItWorks();
+            _ops.WhileMessageIsShown = () =>
+            {
+                inTheDialog.Add(vm.StatusMessage);
+                return Task.CompletedTask;
+            };
+            await vm.ResourceOpsDialogs.ShowMessageAsync("A question of the holder", "Title");
+        }
+
+        await HolderAsync(async () =>
+        {
+            await vm.OpenRecentFileCommand.ExecuteAsync(otherPath);
+            vm.StatusMessage.Should().Be("Importing 3 of 10. Wait, or press Stop.");
+        });
+        await HolderAsync(async () =>
+        {
+            (await vm.PrepareWindowCloseAsync()).Should().BeFalse();
+            vm.StatusMessage.Should().Be("Importing 3 of 10. Close the window after it ends, or press Stop.");
+        });
+        await HolderAsync(async () =>
+        {
+            await vm.OpenRecentFileCommand.ExecuteAsync(otherPath);
+            vm.StatusMessage = "Something else";
+        });
+
+        inTheDialog.Should().Equal("Importing...", "Importing...", "Something else");
+        await vm.DisposeAsync();
+    }
+
+    /// <summary>
+    /// The Stop text stays true when the holder then shows a dialog (it still stops), so the start of the wait keeps
+    /// it, and the answer after a refusal in that dialog shows it again.
+    /// </summary>
+    [Fact]
+    public async Task StopText_StaysWhenTheHolderShowsADialog_AndComesBackAfterARefusalInIt()
+    {
+        var otherPath = await CreatePackageAsync(1, "other.package");
+        var vm = await OpenAsync(await CreatePackageAsync(1));
+        var inTheDialog = new List<string>();
+        _ops.WhileMessageIsShown = async () =>
+        {
+            inTheDialog.Add(vm.StatusMessage);
+            await vm.OpenRecentFileCommand.ExecuteAsync(otherPath);
+            inTheDialog.Add(vm.StatusMessage);
+        };
+
+        using var busy = vm.TryBeginBusy("Importing", "files")!;
+        vm.StopBusyCommand.Execute(null);
+        vm.StatusMessage.Should().Be("Stopping: importing...");
+        await vm.ResourceOpsDialogs.ShowMessageAsync("Stopped", "Title");
+
+        inTheDialog.Should().Equal("Stopping: importing...", "Importing. Answer the open dialog first.");
+        vm.StatusMessage.Should().Be("Stopping: importing...");
         await vm.DisposeAsync();
     }
 
@@ -574,72 +734,154 @@ public sealed class BusyAnswerWaitTests : IDisposable
     }
 
     /// <summary>
-    /// The guard of the dialogs that do not go through a service of the view model: they are shown with
-    /// <c>Window.ShowDialog</c> directly, so they get no mark of the wait for an answer (MainWindowViewModel.AnswerWait.cs).
-    /// Each one is shown only by a command of the menus (or, for the text of the command line, before the open of
-    /// the package), never by code of a holder, and none of those methods takes the busy state. A new direct call, or
-    /// a call of one of these methods from other code, fails here: route the dialog through a service, or mark it.
+    /// The guard of the dialogs that get no mark of the wait for an answer (MainWindowViewModel.AnswerWait.cs): those
+    /// that do not go through one of the three services of the view model. It reads the source.
     /// </summary>
+    /// <remarks>
+    /// <para>
+    /// What it checks. It builds the list of the dialog helpers from the source: each type under
+    /// <c>src/TS4Tools.UI</c>, outside the view models, that calls <c>ShowDialog</c>, a picker of a
+    /// <c>StorageProvider</c> or a static method of such a type, other than the implementations of the three services.
+    /// It finds each method of the view models that calls <c>ShowDialog</c> or a picker directly, or names a helper
+    /// type. Each such method must be in the list below, and only its allowed callers may call it (by its name, or
+    /// through its generated command, <c>SettingsCommand.Execute</c>). None of these methods and callers may take the
+    /// busy state.
+    /// </para>
+    /// <para>
+    /// What it does not check. It checks one level of callers: a caller of an allowed caller is not checked. It does
+    /// not see a call through a delegate or an event, a property whose getter shows a dialog, or a dialog that code
+    /// outside <c>src/TS4Tools.UI</c> shows. It reads lines with regular expressions, not the syntax of C#.
+    /// </para>
+    /// </remarks>
     [Fact]
-    public void Guard_DialogsShownWithShowDialog_AreShownOnlyByMenuCommands()
+    public void Guard_DialogsWithNoMark_AreShownOnlyByMenuCommands()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir != null && !File.Exists(Path.Combine(dir.FullName, "TS4Tools.sln"))) dir = dir.Parent;
         dir.Should().NotBeNull("the tests run below the checkout");
-        var files = Directory.GetFiles(Path.Combine(dir!.FullName, "src", "TS4Tools.UI", "ViewModels"), "MainWindowViewModel*.cs");
-        var declaration = new Regex(@"^\s*(?:public|private|internal|protected)\b[^=(]*?\b(\w+)\s*(?:<[^>]*>)?\(");
+        var ui = Path.Combine(dir!.FullName, "src", "TS4Tools.UI");
+        var viewModels = Path.Combine(ui, "ViewModels");
+        var sep = Path.DirectorySeparatorChar;
+        var sources = Directory.EnumerateFiles(ui, "*.cs", SearchOption.AllDirectories)
+            .Where(f => !f.Contains($"{sep}obj{sep}", StringComparison.Ordinal) && !f.Contains($"{sep}bin{sep}", StringComparison.Ordinal))
+            .ToList();
+        static IEnumerable<string> CodeLines(string file) =>
+            File.ReadLines(file).Where(l => !l.TrimStart().StartsWith("//", StringComparison.Ordinal));
+        var opens = new Regex(@"\bShowDialog\s*[<(]|\bStorageProvider\s*\.\s*(?:OpenFilePickerAsync|SaveFilePickerAsync|OpenFolderPickerAsync)\b");
+        var typeDeclaration = new Regex(@"\b(?:class|record|struct)\s+(\w+)");
 
-        // Each method with a direct ShowDialog, with the lines of its body.
-        var methods = new List<(string Name, List<string> Body)>();
-        var direct = new SortedSet<string>(StringComparer.Ordinal);
-        foreach (var file in files)
+        // The dialog helpers: the types outside the view models that open a dialog or a picker, or that call a static
+        // method of such a type (a helper of a helper, as ButtonsDialog for another helper). The three services are
+        // behind the decorators of the view model, which mark. A type that only creates a helper is no helper: a
+        // window that gives its editor a helper object (AsmViewerWindow) shows the dialogs at the actions of the user
+        // in that window, not when it is created.
+        string[] services = ["DialogService", "ResourceOpsDialogService", "AvaloniaStorageService"];
+        var helperFiles = sources.Where(f => !f.StartsWith(viewModels + sep, StringComparison.Ordinal))
+            .Select(f => (Types: CodeLines(f).SelectMany(l => typeDeclaration.Matches(l)).Select(m => m.Groups[1].Value)
+                .Where(t => !services.Contains(t)).ToList(), Lines: CodeLines(f).ToList()))
+            .Where(f => f.Types.Count > 0)
+            .ToList();
+        var helpers = new SortedSet<string>(StringComparer.Ordinal);
+        string HelperNames() => string.Join("|", helpers.Select(Regex.Escape));
+        Regex CallsAHelper() => new($@"(?<![\w.])(?:{HelperNames()})\s*\.\s*\w+\s*[<(]");
+        bool added;
+        do
         {
-            (string Name, List<string> Body)? current = null;
-            foreach (var line in File.ReadLines(file))
+            added = false;
+            var names = helpers.Count > 0 ? CallsAHelper() : null;
+            foreach (var (types, lines) in helperFiles)
             {
-                if (line.TrimStart().StartsWith("//", StringComparison.Ordinal)) continue;
-                if (declaration.Match(line) is { Success: true } m)
+                if (types.All(helpers.Contains)) continue;
+                if (lines.Any(l => opens.IsMatch(l) || (names?.IsMatch(l) ?? false)))
                 {
-                    current = (m.Groups[1].Value, []);
-                    methods.Add(current.Value);
-                }
-                current?.Body.Add(line);
-                if (current is { } c && (line.Contains(".ShowDialog(", StringComparison.Ordinal)
-                    || line.Contains(".ShowDialog<", StringComparison.Ordinal)))
-                {
-                    direct.Add(c.Name);
+                    foreach (var t in types) added |= helpers.Add(t);
                 }
             }
         }
+        while (added);
+        helpers.Should().Contain(["ButtonsDialog", "AsmInputDialog", "AsmClipPickerDialog"],
+            "the guard must find the helpers that show a dialog; if this fails, the search of the helpers is broken");
+        // In a view model, any use of a helper counts: a static member, or a new object (a dialog window that the
+        // view model creates is shown by a call on it).
+        var namesAHelper = new Regex($@"(?<![\w.])(?:{HelperNames()})\s*\.\s*\w+|\bnew\s+(?:[\w.]+\.)?(?:{HelperNames()})\s*[({{]");
+
+        // The methods of the view models, with the lines of their bodies. A declaration is a member of the view model
+        // (4 spaces, with or without an access modifier) or of a type nested in it (8 spaces, with an access modifier).
+        // A local function (8 spaces or more, no access modifier) belongs to the method around it.
+        var declaration = new Regex(@"^(?<indent> *)(?!(?:return|await|throw|new|if|while|for|foreach|using|lock|switch|case|else|yield|var|catch|when|get|set|init|base|this)\b)"
+            + @"(?<mods>(?:(?:public|private|internal|protected|static|async|override|virtual|sealed|partial|extern|unsafe|readonly|abstract)\s+)*)"
+            + @"(?:(?<type>[\w.]+(?:<[^=;]*?>)?(?:\[\])?\??)\s+)?(?<name>\w+)\s*(?:<[^<>()]*>)?\(");
+        var access = new Regex(@"\b(?:public|private|internal|protected)\b");
+        var methods = new List<(string Name, List<string> Body)>();
+        var direct = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var file in sources.Where(f => f.StartsWith(viewModels + sep, StringComparison.Ordinal)))
+        {
+            (string Name, List<string> Body)? current = null;
+            foreach (var line in CodeLines(file))
+            {
+                if (declaration.Match(line) is { Success: true } m)
+                {
+                    var indent = m.Groups["indent"].Length;
+                    var mods = m.Groups["mods"].Value;
+                    var member = indent == 4 ? mods.Length > 0 || m.Groups["type"].Success : indent == 8 && access.IsMatch(mods);
+                    if (member)
+                    {
+                        current = (m.Groups["name"].Value, []);
+                        methods.Add(current.Value);
+                    }
+                }
+                current?.Body.Add(line);
+                if (current is { } c && (opens.IsMatch(line) || namesAHelper.IsMatch(line))) direct.Add(c.Name);
+            }
+        }
+        methods.Select(m => m.Name).Should().Contain(["RunGuardedAsync", "ShowUpdateCheckFailedAsync", "SettingsAsync"],
+            "the guard must find the methods; if this fails, the search of the declarations is broken");
 
         direct.Should().BeEquivalentTo(
-            ["AboutAsync", "CheckForUpdatesAsync", "SettingsAsync", "HashCalculatorAsync", "PackageStatsAsync",
-                "SearchAsync", "OrganiseBookmarksAsync", "CustomPlacesAsync", "SetMaxRecentFilesAsync",
+            ["AboutAsync", "CheckForUpdatesAsync", "ShowUpdateCheckFailedAsync", "SettingsAsync", "HashCalculatorAsync",
+                "PackageStatsAsync", "SearchAsync", "OrganiseBookmarksAsync", "CustomPlacesAsync", "SetMaxRecentFilesAsync",
                 "SetMaxBookmarksAsync", "ShowTextAsync", "ManageWrappersAsync"],
-            "a dialog of a holder must go through a service of the view model (MainWindowViewModel.AnswerWait.cs)");
+            "a dialog with no mark is shown by these methods only. A dialog that a holder of the busy state shows must "
+            + "go through IDialogService, IResourceOpsDialogService or IStorageService of the view model, or take the "
+            + "mark with AwaitAnswerAsync (MainWindowViewModel.AnswerWait.cs). Add a method here only if no holder can "
+            + "run it, and list its callers below");
 
-        // Who calls each of them: a command method is named only at its declaration (the [RelayCommand] generator
-        // calls it). ShowTextAsync is called by the two help commands and by the command line before its open.
+        // Who calls each of them. A command method is named only at its declaration: the [RelayCommand] generator
+        // calls it, and other code calls it through its command. ShowTextAsync is called by the two help commands and
+        // by the command line before its open. ShowUpdateCheckFailedAsync is called by the command Check for Updates.
         var allowedCallers = new Dictionary<string, string[]>
         {
             ["ShowTextAsync"] = ["HelpWarrantyAsync", "HelpLicenceAsync", "OpenFromCommandLineAsync"],
+            ["ShowUpdateCheckFailedAsync"] = ["CheckForUpdatesAsync"],
         };
+        Regex CallOf(string name)
+        {
+            var command = name.EndsWith("Async", StringComparison.Ordinal) ? name[..^"Async".Length] : name;
+            // "(?<!\.)": a member of another object with the same name (UpdateCheckerService.CheckForUpdatesAsync) is
+            // no call.
+            return new Regex($@"(?:(?<!\.)|(?<=\bthis\.))\b{name}\b|\b{command}Command\s*\.\s*Execute(?:Async)?\s*\(");
+        }
+        List<string> CallersOf(string name)
+        {
+            var call = CallOf(name);
+            return methods.Where(m => m.Name != name && m.Body.Skip(1).Any(call.IsMatch)).Select(m => m.Name).Distinct().ToList();
+        }
         foreach (var name in direct)
         {
-            // "(?<!\.)": a member of another object with the same name (UpdateCheckerService.CheckForUpdatesAsync) is no call.
-            var callers = methods.Where(m => m.Body.Skip(1).Any(l => Regex.IsMatch(l, $@"(?<!\.)\b{name}\b")))
-                .Select(m => m.Name).Distinct().ToList();
-            callers.Should().BeSubsetOf(allowedCallers.GetValueOrDefault(name, []), $"{name} shows a dialog with no mark");
+            var callers = CallersOf(name);
+            callers.Should().BeSubsetOf(allowedCallers.GetValueOrDefault(name, []),
+                $"{name} shows a dialog with no mark, so only a command of the menus may run it. A caller that can run "
+                + "under the busy state needs the dialog through a service of the view model (MainWindowViewModel.AnswerWait.cs)");
             foreach (var body in methods.Where(m => m.Name == name || callers.Contains(m.Name)).Select(m => m.Body))
             {
                 body.Should().NotContain(l => l.Contains("BeginBusy(", StringComparison.Ordinal)
-                    || l.Contains("TryBeginSave(", StringComparison.Ordinal), $"{name} must not take the busy state");
+                    || l.Contains("TryBeginSave(", StringComparison.Ordinal), $"{name} shows a dialog with no mark, so "
+                    + "it and its callers must not take the busy state");
             }
         }
         foreach (var caller in new[] { "HelpWarrantyAsync", "HelpLicenceAsync" })
         {
-            methods.Where(m => m.Body.Skip(1).Any(l => Regex.IsMatch(l, $@"\b{caller}\b"))).Should().BeEmpty(
-                $"{caller} is a command of the menus");
+            CallersOf(caller).Should().BeEmpty($"{caller} is a command of the menus, and it shows a dialog with no mark");
         }
     }
 }

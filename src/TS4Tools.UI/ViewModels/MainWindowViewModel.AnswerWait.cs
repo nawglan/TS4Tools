@@ -15,25 +15,42 @@ namespace TS4Tools.UI.ViewModels;
 /// <see cref="ResourceOpsDialogs"/> (<see cref="IResourceOpsDialogService"/>) and <see cref="Storage"/>
 /// (<see cref="IStorageService"/>). The view model keeps each one behind a decorator, and each call of a decorator
 /// marks the holder as waiting for the answer (<see cref="BusyOperation.BeginAnswerWait"/>) until the call ends, also
-/// when it throws. A new call of one of these services gets the mark with no code of its own. Some dialogs of the
-/// menus (About, Settings, Search and others) are shown with <c>Window.ShowDialog</c> directly and get no mark. None
-/// of them runs under a holder today, and a test keeps it so
-/// (BusyAnswerWaitTests.Guard_DialogsShownWithShowDialog_AreShownOnlyByMenuCommands). A dialog that a holder shows
-/// must go through one of the three services, or take the mark itself with <see cref="AwaitAnswerAsync{T}"/>.
+/// when it throws. A new call of one of these services gets the mark with no code of its own.
+/// </para>
+/// <para>
+/// Other code can open a dialog with no mark: a direct call of <c>Window.ShowDialog</c> in a view model (About,
+/// Settings, Search and the other dialogs of the menus), and a helper outside the view models that shows a dialog or a
+/// file picker itself (<c>ButtonsDialog.ShowMessageAsync</c> in <see cref="ShowUpdateCheckFailedAsync"/>, for example).
+/// None of them runs under a holder today, and a test keeps it so
+/// (BusyAnswerWaitTests.Guard_DialogsWithNoMark_AreShownOnlyByMenuCommands). What the test checks: it builds the list
+/// of the helpers from the source (each type under <c>src/TS4Tools.UI</c> that calls <c>ShowDialog</c>, a picker of a
+/// <c>StorageProvider</c> or a static method of such a type, other than the implementations of the three services). It
+/// finds each method of the view models that calls <c>ShowDialog</c> or a picker, or uses such a type. It checks that
+/// only the allowed methods call such a method, also through its generated command (<c>SettingsCommand.Execute</c>),
+/// and that none of these methods takes the busy state. It checks one level of callers only. It does not see a caller of a caller, a call through a
+/// delegate or an event, or a dialog that code outside <c>src/TS4Tools.UI</c> shows. A dialog that a holder shows must
+/// go through one of the three services, or take the mark itself with <see cref="AwaitAnswerAsync{T}"/>.
 /// </para>
 /// <para>
 /// Only a call from the code of the holder marks it. That code is the flow of the method that took the state
 /// (<see cref="BeginBusy"/> sets <see cref="_holderFlow"/>) and every method that it calls or awaits: an
 /// <see cref="AsyncLocal{T}"/> follows the awaits of that method and is not seen by its callers. It also flows into a
-/// task that the holder starts and does not wait for. The view model starts such work through
-/// <see cref="RunGuardedAsync"/> and a few notices (ShowReplacedEditsDroppedAsync, ShowKeptFileNoticeAsync,
-/// DiscardLateAsync), and each of them clears the flow, because that work is not a step of the holder: for example the
-/// commit prompt of the selection change that an import causes when it selects the resource it added. A new way to
-/// start work with no wait must clear the flow too. A dialog that
-/// something else shows while the state is held keeps the bar as it is, because the operation still works then: for
-/// example the message of the update check at startup, which can come during the open of the package of the command
-/// line. The question to exit while an operation does not end (<see cref="RefuseWindowCloseWhileBusyAsync"/>) is
-/// never one of the holder, so it does not go through the decorator at all (<see cref="UndecoratedResourceOpsDialogs"/>).
+/// task that the holder starts and does not wait for, and that work is no step of the holder: for example the commit
+/// prompt of the selection change that an import causes when it selects the resource it added. So the rule is: each
+/// async method that the view model starts with no wait, and that can start in the flow of a holder, leaves that flow
+/// as its first step (<see cref="LeaveHolderFlow"/>). These methods do it: <see cref="RunGuardedAsync"/> (the change of
+/// the selection, the reload after a change of the wrappers, the hex view, the preview), the notices
+/// ShowReplacedEditsDroppedAsync and ShowKeptFileNoticeAsync, DiscardLateAsync, the read of the names RunNameReadAsync
+/// (an import adds rows), the reads for a state machine editor SetGameClipsWhenScannedAsync and ReadAsmPackageAsync,
+/// and RunEditorAndDeleteAsync. Two starts with no wait cannot start in the flow of a holder: LoadRecentFilesAsync runs
+/// from the constructor, and ShowValueView (async void, from a button) is refused while the state is held. A new start
+/// with no wait must call <see cref="LeaveHolderFlow"/> too.
+/// </para>
+/// <para>
+/// A dialog that something else shows while the state is held keeps the bar as it is, because the operation still
+/// works then: for example that commit prompt of the selection change that an import causes. The question to exit
+/// while an operation does not end (<see cref="RefuseWindowCloseWhileBusyAsync"/>) is never one of the holder, so it
+/// does not go through the decorator at all (<see cref="UndecoratedResourceOpsDialogs"/>).
 /// </para>
 /// <para>
 /// No legacy counterpart: s4pe has no busy bar and no Stop. It shows a wait cursor and runs its batches on the UI
@@ -50,6 +67,14 @@ public partial class MainWindowViewModel
     /// that ended: only a holder that holds the state now is marked.
     /// </summary>
     private readonly AsyncLocal<BusyOperation?> _holderFlow = new();
+
+    /// <summary>
+    /// The first step of a method that the view model starts and does not wait for (see the remarks of this file):
+    /// the work of that method is no step of the holder, so its dialogs do not mark the holder. Call it only in an
+    /// <c>async</c> method: there the change stays in that method and in what it calls, and its caller keeps its own
+    /// flow. In a method that is not async the change would reach the caller.
+    /// </summary>
+    private void LeaveHolderFlow() => _holderFlow.Value = null;
 
     /// <summary>
     /// Marks the holder of the busy state as waiting for an answer, if the current flow is its code. The caller
