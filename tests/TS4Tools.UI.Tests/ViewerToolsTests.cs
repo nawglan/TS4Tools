@@ -291,6 +291,27 @@ public sealed class ViewerToolsTests
     }
 
     [Fact]
+    public async Task ImportDds_AnotherResourceIsStillLoadingWhenTheFileReturns_SaysThatAnotherResourceWasLoaded()
+    {
+        // The load of a new selection empties the editor first, so while its data is read no row is loaded yet, but the
+        // selected row is the other resource. The text must not say that the resource was closed.
+        var (vm, _, _, second, read) = await SelectWithBlockedReadAsync();
+        var load = new TaskCompletionSource();
+        var import = vm.ImportIntoCurrentAsync(ResourceImportKind.Dds, "/in/late.dds");
+        vm.ResourceReadStartingForTesting = () => load.Task;
+        vm.SelectedResource = vm.Resources.Single(r => r.Key == second);
+        read.SetResult();
+
+        (await import).Should().BeFalse();
+        var expected = MainWindowViewModel.ImportOtherResourceLoadedStatus("late.dds");
+        vm.StatusMessage.Should().Be(expected);
+
+        load.SetResult();
+        await vm.PendingSelectionTask;
+        vm.StatusMessage.Should().Be(expected, "the end of the load sets no status");
+    }
+
+    [Fact]
     public async Task ImportDds_TheSameResourceIsLoadedAgainWhileTheFileIsRead_SaysThatItWasLoadedAgain()
     {
         var (vm, package, first, second, read) = await SelectWithBlockedReadAsync();

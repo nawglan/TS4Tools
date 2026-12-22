@@ -491,10 +491,14 @@ public partial class MainWindowViewModel
         {
             // Decide by the loaded row, not by the wrapper: a resource that cannot be wrapped (damaged data) is
             // loaded with an error view and no wrapper.
-            StatusMessage = _loadedResourceItem == null ? ImportResourceClosedStatus(fileName)
-                : !IsSameResource(_loadedResourceItem, row) ? ImportOtherResourceLoadedStatus(fileName)
-                : ReferenceEquals(_currentResourceWrapper, wrapper) ? ImportResourceChangedStatus(fileName)
-                : ImportResourceReloadedStatus(fileName);
+            // While a load reads its data no row is loaded (the load empties the editor first), so the selected row
+            // is the one that is being loaded: then the text follows that row, not "closed".
+            var current = _loadedResourceItem ?? SelectedResource;
+            StatusMessage = current == null ? ImportResourceClosedStatus(fileName)
+                : !IsSameResource(current, row) ? ImportOtherResourceLoadedStatus(fileName)
+                : _loadedResourceItem == null || !ReferenceEquals(_currentResourceWrapper, wrapper)
+                    ? ImportResourceReloadedStatus(fileName)
+                : ImportResourceChangedStatus(fileName);
             return null;
         }
         if (BusyHolder is { } busy)

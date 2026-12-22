@@ -81,8 +81,26 @@ public sealed class ThumbnailHelperWindowTests
                 window.ImportButton.IsEnabled.Should().BeFalse("the conversion still runs");
 
                 read.SetResult();
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+
+    [Fact]
+    public Task APickerThatReturnsAfterTheWindowIsClosed_AddsNothing() =>
+        HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(() =>
+        {
+            var window = new ThumbnailHelperWindow { FileSystem = new MockFileSystemService() };
+            try
+            {
+                window.Show();
+                window.AddFiles(["/png/a.png"]);
                 Click(window.CancelButton);
+
                 window.AddPickedFiles(["/png/X.png"]);
+
                 window.FileCountLabel.Text.Should().Be("1 file selected", "the window is closed");
             }
             finally
