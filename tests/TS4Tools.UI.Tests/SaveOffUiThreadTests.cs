@@ -504,7 +504,19 @@ public sealed class SaveOffUiThreadTests : IDisposable
             if (p == target) gate.Block();
         };
 
+        var recorder = await RecordStatusesOnUiAsync(vm);
         var late = await StopWhileBlockedAsync(vm, gate, "the open of the saved file", () => vm.SaveAsCommand.ExecuteAsync(null));
+        await Within(_ui.RunAsync(() =>
+        {
+            recorder.Dispose();
+            return Task.CompletedTask;
+        }), "the recorder stops");
+
+        // The file is written, so the wait and the Stop name the wait for the open, not the save.
+        recorder.Statuses.Should().ContainInOrder(
+            MainWindowViewModel.ReopeningStatus("saved.package"), MainWindowViewModel.StoppingTheWaitStatus);
+        recorder.Statuses.Should().NotContain("Stopping the save...");
+        MainWindowViewModel.StoppingTheWaitStatus.Should().Be("Stopping the wait...");
 
         var stoppedText = MainWindowViewModel.ReopenNoAnswerStatus("saved.package", target);
         stoppedText.Should().Be($"Saved saved.package, but stopped waiting for {ErrorText.Redact(target)} to open. " +
@@ -1009,8 +1021,9 @@ public sealed class SaveOffUiThreadTests : IDisposable
         try
         {
             await opening.WaitEnteredAsync("Save As opens the saved file");
-            (await Within(_ui.RunAsync(() => Task.FromResult(vm.StatusMessage)), "the status is read"))
-                .Should().Be("Saving saved.package...", "the first form of the wait has no text of its own");
+            var opensText = await Within(_ui.RunAsync(() => Task.FromResult(vm.StatusMessage)), "the status is read");
+            opensText.Should().Be(MainWindowViewModel.ReopeningStatus("saved.package"), "the file is written");
+            opensText.Should().Be("Saved saved.package. Opening it...");
             var refusal = await RefuseOnUiAsync(vm, close);
             ShouldBeTheReopenRefusal(refusal, target, close);
             refusal.Should().Be(ReopenRefusal(target, close));
@@ -1034,7 +1047,7 @@ public sealed class SaveOffUiThreadTests : IDisposable
 
         // The refusal named Stop, which ends nothing after the open: the status from before it comes back first.
         recorder!.Statuses.Should().NotBeEmpty().And.NotContain(t => t.Contains("press Stop", StringComparison.OrdinalIgnoreCase));
-        recorder.Statuses[0].Should().Be("Saving saved.package...");
+        recorder.Statuses[0].Should().Be(MainWindowViewModel.ReopeningStatus("saved.package"));
         vm.StatusMessage.Should().Be("Package saved");
         vm.PackagePath.Should().Be(target);
         vm.IsBusy.Should().BeFalse();
@@ -1075,9 +1088,11 @@ public sealed class SaveOffUiThreadTests : IDisposable
         }), "the recorder stops");
 
         // The offer ends with no Stop: the refusal goes, then the text of the offer goes as for an offer with no
-        // refusal (the status from before the offer comes back), and the save ends as usual.
+        // refusal (the status from before the offer comes back), and the save ends as usual. The status from before
+        // the offer says that the file is written: "Stopping the save..." would be false while the file is shown.
         recorder!.Statuses.Should().Equal(
-            MainWindowViewModel.ReopenWaitStatus("saved.package", target), "Stopping the save...", "Package saved");
+            MainWindowViewModel.ReopenWaitStatus("saved.package", target), MainWindowViewModel.ReopeningStatus("saved.package"),
+            "Package saved");
 
         vm.StatusMessage.Should().Be("Package saved");
         vm.PackagePath.Should().Be(target);
@@ -1119,11 +1134,9 @@ public sealed class SaveOffUiThreadTests : IDisposable
 
     // ---- The auto-save of a batch ------------------------------------------------------------------------------
 
-    [Fact]
-    public async Task ImportWithAutoSave_StopWhileTheSaveBlocks_EndsTheWait_TheImportStops_AndTheFileIsNotChanged()
+    /// <summary>Two source packages of one resource each (keys 101 and 102).</summary>
+    private async Task<List<string>> CreateSourcesAsync()
     {
-        var path = await CreatePackageFileAsync("open.package", 1);
-        var before = await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken);
         var sources = new List<string>();
         for (var n = 1; n <= 2; n++)
         {
@@ -1135,6 +1148,82 @@ public sealed class SaveOffUiThreadTests : IDisposable
             }
             sources.Add(source);
         }
+        return sources;
+    }
+
+    [Fact]
+    public async Task ImportWithAutoSave_RefusalWhileTheSaveAsOpensTheSavedFile_NamesTheImport_ThenTheImportGoesOn()
+    {
+        // The auto-save of a package with no file is a Save As under the holder of the import. After the open the
+        // import goes on, and Stop stops the import: the refusal names the import, not only the wait.
+        var sources = await CreateSourcesAsync();
+        var target = Path.Combine(_tempDir, "saved.package");
+        var vm = await Within(_ui.RunAsync(async () =>
+        {
+            var vm = CreateViewModel();
+            await vm.NewPackageCommand.ExecuteAsync(null);
+            return vm;
+        }), "the new package is made");
+        _ops.Packages.Enqueue(sources);
+        _ops.YesNoCancelAnswer = YesNoCancelResult.Yes;
+        _dialogs.SavePaths.Enqueue(target);
+        using var opening = new CallGate(Timeout);
+        vm.BeforePackageOpenForTesting = p =>
+        {
+            if (p == target) opening.Block();
+        };
+
+        var run = _ui.RunAsync(() => vm.ImportFromPackageCommand.ExecuteAsync(null));
+        StatusRecorder? recorder = null;
+        try
+        {
+            await opening.WaitEnteredAsync("the auto-save opens the saved file");
+            var refusal = await RefuseOnUiAsync(vm, close: false);
+            refusal.Should().Be(MainWindowViewModel.OwnerReopenRefusedStatus("Importing 1 of 2", "saved.package", target));
+            refusal.Should().Be(
+                $"Saved saved.package. Waiting for {ErrorText.Redact(target)} to open. Importing 1 of 2. Wait, or press Stop.");
+
+            var closeRefusal = await RefuseOnUiAsync(vm, close: true);
+            closeRefusal.Should().Be(
+                MainWindowViewModel.OwnerReopenCloseRefusedStatus("Importing 1 of 2", "saved.package", target));
+            closeRefusal.Should().Be($"Saved saved.package. Waiting for {ErrorText.Redact(target)} to open. " +
+                "Importing 1 of 2. Close the window after it ends, or press Stop.");
+            (await RefuseOnUiAsync(vm, close: true)).Should().Be(closeRefusal, "Stop is offered, so a second close is the same");
+            vm.CanStopBusy.Should().BeTrue();
+            _ops.Messages.Should().BeEmpty();
+            recorder = await RecordStatusesOnUiAsync(vm);
+        }
+        finally
+        {
+            opening.Release();
+        }
+        await Within(run, "the import ends after the open");
+        await Within(_ui.RunAsync(() =>
+        {
+            recorder?.Dispose();
+            return Task.CompletedTask;
+        }), "the recorder stops");
+
+        // The refusal named Stop, which ends nothing after the open: the status from before it comes back, then the
+        // import goes on and ends with its usual message.
+        recorder!.Statuses.Should().NotBeEmpty().And.NotContain(t => t.Contains("press Stop", StringComparison.OrdinalIgnoreCase));
+        recorder.Statuses[0].Should().Be(MainWindowViewModel.ReopeningStatus("saved.package"));
+        vm.StatusMessage.Should().Be("Imported 2 resource(s)");
+        vm.IsBusy.Should().BeFalse();
+        vm.PackagePath.Should().Be(target);
+        vm.IsPackageDirty.Should().BeFalse();
+        vm.Resources.Select(r => r.Key).Should().BeEquivalentTo([KeyOf(101), KeyOf(102)]);
+        _ops.Messages.Should().BeEmpty();
+        await DisposeOnUiAsync(vm);
+        (await CountResourcesAsync(target)).Should().Be(2, "the second auto-save wrote the second source");
+    }
+
+    [Fact]
+    public async Task ImportWithAutoSave_StopWhileTheSaveBlocks_EndsTheWait_TheImportStops_AndTheFileIsNotChanged()
+    {
+        var path = await CreatePackageFileAsync("open.package", 1);
+        var before = await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken);
+        var sources = await CreateSourcesAsync();
         var vm = await Within(_ui.RunAsync(async () =>
         {
             var vm = CreateViewModel();

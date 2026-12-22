@@ -58,7 +58,10 @@ namespace TS4Tools.UI.ViewModels;
 /// <see cref="BusyOperation.OfferStopAgain"/> (GitHub issue 316). The next press of Stop ends that wait and changes
 /// nothing else of the holder. A text of the holder that tells the user to press Stop during such a wait (a refusal)
 /// goes through <see cref="SetStatusOf"/> with <c>namesStop</c> true, so that it goes away when the offer ends with no
-/// Stop. The text of the offer itself is written with false, because the scope removes it at its Dispose.</item>
+/// Stop. The text of the offer itself is written with false, because the scope removes it at its Dispose. Inside a
+/// save session a refusal names Stop only for the wait whose caller sets <see cref="SaveSession.ReopenPath"/>
+/// (<see cref="StoppableReopenWait"/>). Every other refusal during a save keeps the save text of issue #158. A new
+/// wait inside a save session that Stop can end extends <see cref="StoppableReopenWait"/>.</item>
 /// </list>
 /// <para>
 /// Inside the holder the package cannot be closed, replaced or saved by anything else, so the batch does not need to
@@ -833,16 +836,43 @@ public partial class MainWindowViewModel
     /// The file that the running save waits for to open while Stop can end that wait, or null: the open of the file
     /// that Save As wrote (<see cref="SaveSession.ReopenPath"/>, GitHub issue 316). The file is written already then,
     /// so a refusal that says that the save runs and names no Stop is false. A refusal and a refusal of a close name
-    /// the wait and Stop in its place (<see cref="ReopenRefusedStatus"/>, <see cref="ReopenCloseRefusedStatus"/>).
+    /// the wait and Stop in its place (<see cref="ReopenRefusalOf"/>).
     /// </summary>
     /// <remarks>
+    /// It is the one place that lets a refusal inside a save session name Stop. A new wait inside a save session that
+    /// Stop can end extends it: every other refusal during a save keeps the save text of issue #158.
+    /// <para>
     /// The stage of a save before its temporary file is open keeps the refusal of issue #158 ("Wait for the save to
     /// finish."): the save has not written its file yet, and Stop there stops the save. That stage never runs under
     /// an offer of Stop once more inside a save: a save whose holder was stopped throws before it starts
     /// (SavePackageFileAsync), because its token is the token of the holder.
+    /// </para>
     /// </remarks>
     private string? StoppableReopenWait(BusyOperation busy) =>
         ActiveSave is { ReopenPath: { } path } && !busy.AwaitsAnswer && !CannotStop(busy) ? path : null;
+
+    /// <summary>
+    /// The refusal of a command or of a close during the wait of <see cref="StoppableReopenWait"/>. For a plain Save As
+    /// it names the wait and Stop (<see cref="ReopenRefusedStatus"/>, <see cref="ReopenCloseRefusedStatus"/>). For
+    /// the Save As of a batch (the auto-save of an import, <see cref="SaveSession.OwnsBusy"/> false) the batch goes on
+    /// after the open and Stop stops the batch, so the text also names the batch
+    /// (<see cref="OwnerReopenRefusedStatus"/>, <see cref="OwnerReopenCloseRefusedStatus"/>).
+    /// </summary>
+    /// <param name="busy">The holder.</param>
+    /// <param name="path">The file that the save waits for (<see cref="StoppableReopenWait"/>).</param>
+    /// <param name="close">True for a refusal of a close.</param>
+    private string ReopenRefusalOf(BusyOperation busy, string path, bool close)
+    {
+        var save = ActiveSave!;
+        if (save.OwnsBusy)
+        {
+            return close ? ReopenCloseRefusedStatus(save.FileName, path) : ReopenRefusedStatus(save.FileName, path);
+        }
+        var progress = busy.DescribeProgress();
+        return close
+            ? OwnerReopenCloseRefusedStatus(progress, save.FileName, path)
+            : OwnerReopenRefusedStatus(progress, save.FileName, path);
+    }
 
     /// <summary>What holds the busy state, for a text about a close: the file of a save, or the operation with its count.</summary>
     private string DescribeBusyForClose(BusyOperation busy) =>
@@ -876,7 +906,7 @@ public partial class MainWindowViewModel
         // While Save As waits for the open of the file that it wrote, Stop ends that wait: the text names both.
         if (exitOfferIn == null && StoppableReopenWait(busy) is { } reopen)
         {
-            return ReopenCloseRefusedStatus(ActiveSave!.FileName, reopen);
+            return ReopenRefusalOf(busy, reopen, close: true);
         }
 
         var wait = $"{DescribeBusyForClose(busy)}. Close the window after {(ActiveSave != null ? "the save" : "it ends")}";
@@ -1144,8 +1174,12 @@ public partial class MainWindowViewModel
 
         // The text first: a command that waits for the token (WaitUnlessStoppedAsync) can end inside RequestStop,
         // because the continuation of its await runs inline on this thread, and its last status must stay.
+        // While Save As waits for the open of the file that it wrote (SaveSession.ReopenPath), the save is done: Stop
+        // ends that wait, and for the auto-save of a batch it stops the batch too.
         SetStatusOf(busy,
             busy.OffersStopAgain ? StoppingTheWaitStatus
+            : ActiveSave is { ReopenPath: not null, OwnsBusy: true } ? StoppingTheWaitStatus
+            : ActiveSave is { ReopenPath: not null } ? $"Stopping: {busy.Name.ToLowerInvariant()}..."
             : ActiveSave != null ? "Stopping the save..."
             : $"Stopping: {busy.Name.ToLowerInvariant()}...",
             trueInEitherWaitState: true);
@@ -1858,7 +1892,7 @@ public partial class MainWindowViewModel
             else if (_owner.StoppableReopenWait(this) is { } reopen)
             {
                 // The file is written, and Stop ends the wait for its open: the text names both (GitHub issue 316).
-                _owner.SetStatusOf(this, ReopenRefusedStatus(_owner.ActiveSave!.FileName, reopen), namesStop: true);
+                _owner.SetStatusOf(this, _owner.ReopenRefusalOf(this, reopen, close: false), namesStop: true);
             }
             else if (_owner.ActiveSave is { } save)
             {
@@ -1982,7 +2016,10 @@ public partial class MainWindowViewModel
         /// of the holder. The scope shows <paramref name="status"/>, which names what the wait is for and says that Stop
         /// ends it. Its Dispose puts back the status from before, unless something else wrote the status since. A
         /// refusal or a refusal of a close that the user caused during the offer says to press Stop, so the Dispose
-        /// removes it first when no Stop came (ForgetStopTextOfHolder). Only one
+        /// removes it first when no Stop came (ForgetStopTextOfHolder). Inside a save session that holds only for the
+        /// wait whose caller sets <see cref="SaveSession.ReopenPath"/> (StoppableReopenWait). Every other refusal during
+        /// a save keeps the save text of issue #158. A new wait inside a save session that Stop can end extends
+        /// StoppableReopenWait. Only one
         /// scope at a time. Call it and dispose the scope on the UI thread. No legacy counterpart: s4pe has no Stop.
         /// </remarks>
         /// <param name="status">The status for the time of the wait.</param>

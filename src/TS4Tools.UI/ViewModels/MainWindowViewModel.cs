@@ -3466,6 +3466,11 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         // anyway: Stop is then offered once more for the open (BusyOperation.OfferStopAgain), with a status that says
         // what the wait is for.
         ShowSaveBusyWithoutCount(session, canStop: !session.Busy.IsStopRequested);
+
+        // The file is written, so "Saving" and a Stop text of the write are false from here. This text stays true
+        // while the saved file opens and while it is shown (ReplaceWithSavedPackageAsync). An offer of Stop once more
+        // puts it back when the file opens.
+        StatusMessage = ReopeningStatus(fileName);
         DbpfPackage reopened;
         try
         {
@@ -3550,6 +3555,12 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         $"Saved {fileName}, but stopped waiting for {ErrorText.Redact(path)} to open. The package from before the save is still open.";
 
     /// <summary>
+    /// The status while Save As opens and shows the file that it wrote (<see cref="ReopenSavedPackageAsync"/>). An
+    /// offer of Stop once more for that open shows <see cref="ReopenWaitStatus"/> in its place.
+    /// </summary>
+    internal static string ReopeningStatus(string fileName) => $"Saved {fileName}. Opening it...";
+
+    /// <summary>
     /// The status while Save As waits for the open of the file that it wrote, after a Stop late in the write that the
     /// save did not honour. Stop is offered once more for that wait (<see cref="ReopenSavedPackageAsync"/>).
     /// </summary>
@@ -3569,6 +3580,26 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// </summary>
     internal static string ReopenCloseRefusedStatus(string fileName, string path) =>
         $"Saved {fileName}. Waiting for {ErrorText.Redact(path)} to open. Close the window after it opens, or press Stop.";
+
+    /// <summary>
+    /// <see cref="ReopenRefusedStatus"/> for the Save As of a batch (the auto-save of an import). After the open the
+    /// batch goes on, and Stop stops the batch too, so the text names the batch.
+    /// </summary>
+    /// <param name="progress">The progress of the batch (BusyOperation.DescribeProgress).</param>
+    /// <param name="fileName">The name of the saved file.</param>
+    /// <param name="path">The saved file.</param>
+    internal static string OwnerReopenRefusedStatus(string progress, string fileName, string path) =>
+        $"Saved {fileName}. Waiting for {ErrorText.Redact(path)} to open. {progress}. Wait, or press Stop.";
+
+    /// <summary>
+    /// <see cref="ReopenCloseRefusedStatus"/> for the Save As of a batch (the auto-save of an import). The window can
+    /// close after the batch ends, not after the open.
+    /// </summary>
+    /// <param name="progress">The progress of the batch (BusyOperation.DescribeProgress).</param>
+    /// <param name="fileName">The name of the saved file.</param>
+    /// <param name="path">The saved file.</param>
+    internal static string OwnerReopenCloseRefusedStatus(string progress, string fileName, string path) =>
+        $"Saved {fileName}. Waiting for {ErrorText.Redact(path)} to open. {progress}. Close the window after it ends, or press Stop.";
 
     /// <summary>The text of the dialog after the Stop of <see cref="ReopenNoAnswerStatus"/>.</summary>
     internal static string ReopenNoAnswerMessage(string path) => ErrorText.Redact(
