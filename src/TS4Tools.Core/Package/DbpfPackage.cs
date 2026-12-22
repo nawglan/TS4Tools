@@ -1237,6 +1237,11 @@ public sealed class DbpfPackage : IMutablePackage
             }
             await using (tempStream)
             {
+                // The open above is synchronous, and on a share that does not answer it can block for minutes. A
+                // caller can stop waiting for it and cancel the token (the application does, GitHub issue 316). Such
+                // a save must end here, before it reads a resource or writes anything: the stream is disposed and the
+                // finally below deletes the temporary file.
+                cancellationToken.ThrowIfCancellationRequested();
                 await SaveToStreamAsync(tempStream, progress, cancellationToken).ConfigureAwait(false);
                 await tempStream.FlushAsync(cancellationToken).ConfigureAwait(false);
             }
@@ -1411,6 +1416,10 @@ public sealed class DbpfPackage : IMutablePackage
         {
             await using (tempStream)
             {
+                // As in SaveAsync: a caller that stopped waiting for the open above cancelled the token. The save ends
+                // here, before it reads a resource or writes anything, and the finally below deletes the temporary
+                // file.
+                cancellationToken.ThrowIfCancellationRequested();
                 await SaveToStreamAsync(tempStream, progress, cancellationToken).ConfigureAwait(false);
             }
             beforeReplace?.Invoke();

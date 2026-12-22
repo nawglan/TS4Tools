@@ -267,6 +267,49 @@ public sealed class PackageSaveProgressTests : IDisposable
     }
 
     [Fact]
+    public async Task SaveAsync_TokenCancelledWhenTheTemporaryFileOpens_EndsBeforeAnyReport_AndChangesNothing()
+    {
+        // The application stops waiting for a save whose open of the temporary file blocks, and cancels the token
+        // (GitHub issue 316). When the open returns at last, the save must end at once: no report, no change of the
+        // package or of its file, and no temporary file left.
+        var path = await CreatePackageFileAsync(5);
+        var before = await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken);
+        await using var package = await DbpfPackage.OpenAsync(path, readWrite: true);
+        package.ReplaceResource(package.Find(new ResourceKey(TypeA, 0, 1))!, Data(5, 4000));
+        var recorder = new Recorder();
+
+        var save = async () => await package.SaveAsync(recorder, new CancellationToken(canceled: true));
+
+        await save.Should().ThrowAsync<OperationCanceledException>();
+        recorder.Reports.Should().BeEmpty("the save ends before it writes the first resource");
+        (await ReadWhileOpenAsync(path)).Should().Equal(before);
+        Directory.GetFiles(_tempDir, "*.tmp-*").Should().BeEmpty("the temporary file is removed");
+        package.IsDirty.Should().BeTrue();
+        (await package.GetResourceDataAsync(package.Find(new ResourceKey(TypeA, 0, 1))!)).ToArray().Should().Equal(Data(5, 4000));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SaveAsAsync_TokenCancelledWhenTheTemporaryFileOpens_EndsBeforeAnyReport_AndWritesNoTarget(bool targetExists)
+    {
+        // As above, for a save to another file: an existing target stays as it was, and no new target appears.
+        var target = targetExists ? await CreatePackageFileAsync(2) : Path.Combine(_tempDir, "new.package");
+        var before = targetExists ? await File.ReadAllBytesAsync(target, TestContext.Current.CancellationToken) : null;
+        using var package = CreatePackage(5);
+        var recorder = new Recorder();
+
+        var save = async () => await package.SaveAsAsync(target, recorder, new CancellationToken(canceled: true));
+
+        await save.Should().ThrowAsync<OperationCanceledException>();
+        recorder.Reports.Should().BeEmpty("the save ends before it writes the first resource");
+        if (before != null) (await File.ReadAllBytesAsync(target, TestContext.Current.CancellationToken)).Should().Equal(before);
+        else File.Exists(target).Should().BeFalse();
+        Directory.GetFiles(_tempDir, "*.tmp-*").Should().BeEmpty("the temporary file is removed");
+        package.IsDirty.Should().BeTrue();
+    }
+
+    [Fact]
     public async Task SaveToStreamAsync_ReporterThrows_PassesTheExceptionOn()
     {
         using var package = CreatePackage(5);
