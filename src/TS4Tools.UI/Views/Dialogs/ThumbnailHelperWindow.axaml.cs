@@ -241,7 +241,7 @@ public partial class ThumbnailHelperWindow : Window
         // Length of APP0 segment (big-endian): length field (2) + "ALFA" (4) + PNG length field (4) + alpha PNG data
         int app0Length = 2 + 4 + 4 + alphaPngData.Length;
         if (app0Length > ushort.MaxValue)
-            {
+        {
             // The limit is the 16-bit length of a JPEG segment, so it is about the size of the alpha PNG, not
             // about the width and height: a small image with a noisy alpha channel can reach it too.
             throw new InvalidOperationException(
