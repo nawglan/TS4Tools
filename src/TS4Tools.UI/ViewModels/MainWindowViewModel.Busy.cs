@@ -629,7 +629,10 @@ public partial class MainWindowViewModel
     /// restore shows again. That is what a command needs at its end (<see cref="IsStatusOfHolder"/>): it puts back the
     /// status from before over a text of the holder, and the status from before is on the bar already otherwise. The
     /// commands that use that rule (FileExistsBeforeOpenAsync, ImportDroppedFilesAsync, the check of the target of
-    /// ExportToPackageAsync) show no dialog under the state before the rule is applied.
+    /// ExportToPackageAsync) show no dialog under the state before the rule is applied. ExportToPackageAsync also
+    /// applies it after a dialog, while it still holds the state: after the Abandon answer of its duplicates question.
+    /// That works because the restore at the end of the wait leaves its start text ("Exporting...") on the bar, and
+    /// the rule accepts the start text.
     /// </para>
     /// </remarks>
     private void AnswerWaitChanged(BusyOperation busy, bool ended)
