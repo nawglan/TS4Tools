@@ -4155,7 +4155,13 @@ public partial class MainWindowViewModel
                 if (!isNew)
                 {
                     var answer = await ResourceOpsDialogs.AskExportDuplicatesAsync();
-                    if (answer == ExportDuplicatesPromptResult.Abandon) return;
+                    if (answer == ExportDuplicatesPromptResult.Abandon)
+                    {
+                        // Nothing runs after an Abandon: the bar must not keep "Exporting...". The status from before
+                        // comes back over a text of the holder only, so a newer status of another command stays.
+                        if (IsStatusOfHolder(busy, StatusMessage, "Exporting...")) StatusMessage = status;
+                        return;
+                    }
                     replace = answer == ExportDuplicatesPromptResult.Replace;
                 }
 

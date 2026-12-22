@@ -573,6 +573,40 @@ public sealed class BusyAnswerWaitTests : IDisposable
     }
 
     /// <summary>
+    /// Export to Package into an existing target shows "Exporting..." during its duplicates question. Abandon ends the
+    /// command with nothing running, so the status from before the command must come back, with or without a refusal
+    /// while the question was open.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ExportToPackage_AbandonAtTheDuplicatesQuestion_LeavesTheStatusFromBeforeTheCommand(bool withRefusal)
+    {
+        var path = await CreatePackageAsync(2);
+        var otherPath = await CreatePackageAsync(1, "other.package");
+        var target = await CreatePackageAsync(1, "target.package");
+        var vm = await OpenAsync(path);
+        foreach (var row in vm.Resources.ToList()) vm.SelectedResources.Add(row);
+        _ops.ExportPackages.Enqueue(target);
+        _ops.ExportDuplicatesAnswer = ExportDuplicatesPromptResult.Abandon;
+        vm.StatusMessage = "Status before the export";
+        _ops.WhileExportDuplicatesIsShown = async () =>
+        {
+            if (!withRefusal) return;
+            await vm.OpenRecentFileCommand.ExecuteAsync(otherPath);
+            vm.StatusMessage.Should().Be("Exporting. Answer the open dialog first.");
+        };
+
+        await vm.ExportToPackageCommand.ExecuteAsync(null);
+
+        _ops.Calls.Should().Contain(nameof(_ops.AskExportDuplicatesAsync));
+        vm.IsBusy.Should().BeFalse();
+        vm.StatusMessage.Should().Be("Status before the export");
+        _unmarked.Should().BeEmpty();
+        await vm.DisposeAsync();
+    }
+
+    /// <summary>
     /// A refusal in the dialog of a command, then OK: the batch goes on, and the status no longer names the dialog.
     /// It shows what it showed before the refusal (here the status from before the command, which the paste put back
     /// at its start), not a text that claims what comes next.
@@ -750,7 +784,14 @@ public sealed class BusyAnswerWaitTests : IDisposable
     /// <para>
     /// What it does not check. It checks one level of callers: a caller of an allowed caller is not checked. It does
     /// not see a call through a delegate or an event, a property whose getter shows a dialog, or a dialog that code
-    /// outside <c>src/TS4Tools.UI</c> shows. It reads lines with regular expressions, not the syntax of C#.
+    /// outside <c>src/TS4Tools.UI</c> shows. It does not see a call through a dialog interface other than the three
+    /// services either (the third kind of dialog with no mark): <c>IAsmEditorDialogs</c> of the state machine editor is
+    /// implemented by a helper (<c>AsmEditorDialogs</c>), but the test matches the names of helper types, not the
+    /// interfaces that they implement. <c>MainWindowViewModel.AsmEditor.cs</c> and the <c>AsmViewerViewModel</c> files
+    /// use it, and none runs under a holder today. The test was not extended to it: nearly every method of the editor
+    /// would need an entry in the list, which would make the list long and fragile. A new use of that interface (or of
+    /// a new one like it) in code that a holder runs needs a mark of its own (<c>AwaitAnswerAsync</c>). It reads lines
+    /// with regular expressions, not the syntax of C#.
     /// </para>
     /// </remarks>
     [Fact]

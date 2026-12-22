@@ -617,9 +617,10 @@ public partial class MainWindowViewModel
     /// A refusal while the holder waited says to answer the open dialog, and it is false after the answer. A refusal
     /// while the holder worked can say to press Stop, and Stop is hidden while a dialog is open. So when the status
     /// bar still shows such a text at a change of the wait state, the status from before that text comes back
-    /// (<see cref="BusyOperation.StatusBeforeOwn"/>): the bar shows what it would show with no refusal. After a Cancel
-    /// that is the status from before the command, which a command that holds the state from before its dialog puts
-    /// back at its start (TryBeginImport). When the holder goes on, it is its start text ("Importing...") or that
+    /// (<see cref="BusyOperation.StatusBeforeOwn"/>): the bar shows what it would show with no refusal. The restore
+    /// gives the status from before the refusal. After a Cancel that is the status from before the command only for a
+    /// command that put it back at its start (TryBeginImport). A command that shows its start text during its dialog
+    /// (Export to Package) puts the status back itself when the user abandons. When the holder goes on, it is its start text ("Importing...") or that
     /// status from before. This guesses nothing about what comes after the dialog. A status that something else wrote
     /// since stays.
     /// </para>

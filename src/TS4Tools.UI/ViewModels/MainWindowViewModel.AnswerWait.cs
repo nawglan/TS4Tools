@@ -21,8 +21,13 @@ namespace TS4Tools.UI.ViewModels;
 /// Other code can open a dialog with no mark: a direct call of <c>Window.ShowDialog</c> in a view model (About,
 /// Settings, Search and the other dialogs of the menus), and a helper outside the view models that shows a dialog or a
 /// file picker itself (<c>ButtonsDialog.ShowMessageAsync</c> in <see cref="ShowUpdateCheckFailedAsync"/>, for example).
-/// None of them runs under a holder today, and a test keeps it so
-/// (BusyAnswerWaitTests.Guard_DialogsWithNoMark_AreShownOnlyByMenuCommands). What the test checks: it builds the list
+/// A third kind is a call through a dialog interface other than the three services, which a helper implements:
+/// <c>IAsmEditorDialogs</c> of the state machine editor (<c>AsmEditorDialogs</c>), used by
+/// <c>MainWindowViewModel.AsmEditor.cs</c> and by the <c>AsmViewerViewModel</c> files. None of them runs under a
+/// holder today. A test keeps it so for the first two kinds
+/// (BusyAnswerWaitTests.Guard_DialogsWithNoMark_AreShownOnlyByMenuCommands), and it does not see the third: it matches
+/// the names of helper types, not the interfaces that they implement, and a list of the many methods of the editor
+/// would be fragile. What the test checks: it builds the list
 /// of the helpers from the source (each type under <c>src/TS4Tools.UI</c> that calls <c>ShowDialog</c>, a picker of a
 /// <c>StorageProvider</c> or a static method of such a type, other than the implementations of the three services). It
 /// finds each method of the view models that calls <c>ShowDialog</c> or a picker, or uses such a type. It checks that
