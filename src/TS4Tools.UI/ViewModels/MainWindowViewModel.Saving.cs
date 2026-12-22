@@ -842,6 +842,13 @@ public partial class MainWindowViewModel
 
         public string FileName { get; } = fileName;
 
+        /// <summary>
+        /// The file that Save As wrote and now waits for to open (ReopenSavedPackageAsync), or null. While Stop can end
+        /// that wait, a refusal and a refusal of a close name the wait and Stop, not the save (StoppableReopenWait).
+        /// Set on the UI thread.
+        /// </summary>
+        public string? ReopenPath { get; set; }
+
         /// <summary>The holder of the busy state that this save runs under.</summary>
         public BusyOperation Busy { get; } = busy;
 

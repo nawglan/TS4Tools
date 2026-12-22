@@ -3469,22 +3469,31 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         DbpfPackage reopened;
         try
         {
-            if (ReopeningSavedPackageForTesting is { } reopening) await reopening(path);
             // Off the UI thread (OpenPackageFileAsync). Stop ends the wait at once, also when the open does not
             // return (a share that dropped): the file was saved, and the package from before the save stays open. A
             // package that opens after the Stop is closed again (DisposeLatePackageAsync). An owner save (the
-            // auto-save of a batch) ends in the same way, and the Stop of its holder stops the batch too.
+            // auto-save of a batch) ends in the same way, and the Stop of its holder stops the batch too. While the
+            // wait runs, a refusal names it and Stop (SaveSession.ReopenPath), because the save itself is done.
             WaitOutcome<DbpfPackage> open;
-            if (!session.Busy.IsStopRequested)
+            session.ReopenPath = path;
+            try
             {
-                open = await WaitUnlessStoppedAsync(OpenPackageFileAsync(path, readWrite: true), session.Busy,
-                    DisposeLatePackageAsync);
+                if (ReopeningSavedPackageForTesting is { } reopening) await reopening(path);
+                if (!session.Busy.IsStopRequested)
+                {
+                    open = await WaitUnlessStoppedAsync(OpenPackageFileAsync(path, readWrite: true), session.Busy,
+                        DisposeLatePackageAsync);
+                }
+                else
+                {
+                    using var again = session.Busy.OfferStopAgain(ReopenWaitStatus(fileName, path));
+                    open = await WaitUnlessCancelledAsync(OpenPackageFileAsync(path, readWrite: true), again.Token,
+                        DisposeLatePackageAsync);
+                }
             }
-            else
+            finally
             {
-                using var again = session.Busy.OfferStopAgain(ReopenWaitStatus(fileName, path));
-                open = await WaitUnlessCancelledAsync(OpenPackageFileAsync(path, readWrite: true), again.Token,
-                    DisposeLatePackageAsync);
+                session.ReopenPath = null;
             }
             if (open.Stopped)
             {
@@ -3546,6 +3555,20 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// </summary>
     internal static string ReopenWaitStatus(string fileName, string path) =>
         $"Saved {fileName}. Waiting for {ErrorText.Redact(path)} to open. Press Stop to stop waiting.";
+
+    /// <summary>
+    /// The status of a command that is refused while Save As waits for the open of the file that it wrote and Stop can
+    /// end that wait (<see cref="ReopenSavedPackageAsync"/>).
+    /// </summary>
+    internal static string ReopenRefusedStatus(string fileName, string path) =>
+        $"Saved {fileName}. Waiting for {ErrorText.Redact(path)} to open. Wait, or press Stop.";
+
+    /// <summary>
+    /// The status of a close of the window that is refused while Save As waits for the open of the file that it wrote
+    /// and Stop can end that wait (<see cref="ReopenSavedPackageAsync"/>).
+    /// </summary>
+    internal static string ReopenCloseRefusedStatus(string fileName, string path) =>
+        $"Saved {fileName}. Waiting for {ErrorText.Redact(path)} to open. Close the window after it opens, or press Stop.";
 
     /// <summary>The text of the dialog after the Stop of <see cref="ReopenNoAnswerStatus"/>.</summary>
     internal static string ReopenNoAnswerMessage(string path) => ErrorText.Redact(

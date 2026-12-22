@@ -56,7 +56,9 @@ namespace TS4Tools.UI.ViewModels;
 /// <item>A holder whose Stop was pressed, and that then waits for a file that may not answer (the write of an export
 /// target, the open of the file that Save As wrote), offers Stop once more for that wait alone with
 /// <see cref="BusyOperation.OfferStopAgain"/> (GitHub issue 316). The next press of Stop ends that wait and changes
-/// nothing else of the holder.</item>
+/// nothing else of the holder. A text of the holder that tells the user to press Stop during such a wait (a refusal)
+/// goes through <see cref="SetStatusOf"/> with <c>namesStop</c> true, so that it goes away when the offer ends with no
+/// Stop. The text of the offer itself is written with false, because the scope removes it at its Dispose.</item>
 /// </list>
 /// <para>
 /// Inside the holder the package cannot be closed, replaced or saved by anything else, so the batch does not need to
@@ -596,9 +598,11 @@ public partial class MainWindowViewModel
     /// a refusal while the holder waits says to answer the dialog, and a refusal while it works can say to press Stop.
     /// </param>
     /// <param name="namesStop">
-    /// True for a text that says to press Stop (a refusal or a refusal of a close, written while Stop can end the
-    /// holder). Such a text is false when Stop can no longer end the holder, and the status from before it comes back
-    /// then (<see cref="ForgetStopTextOfHolder"/>).
+    /// True for a text that tells the user to press Stop and that nothing else removes when Stop can no longer end the
+    /// holder: a refusal or a refusal of a close, written while Stop can end the holder. The status from before such a
+    /// text comes back then (<see cref="ForgetStopTextOfHolder"/>). The text of an offer of Stop once more
+    /// (<see cref="BusyOperation.OfferStopAgain"/>) also says to press Stop, but it is written with false: the scope of
+    /// the offer removes it at its Dispose.
     /// </param>
     /// <remarks>
     /// It also records the status that the text of the holder replaces (<see cref="BusyOperation.StatusBeforeOwn"/>):
@@ -825,6 +829,21 @@ public partial class MainWindowViewModel
     /// </summary>
     private bool CannotStop(BusyOperation busy) => !CanStopBusy || (busy.IsStopRequested && !busy.OffersStopAgain);
 
+    /// <summary>
+    /// The file that the running save waits for to open while Stop can end that wait, or null: the open of the file
+    /// that Save As wrote (<see cref="SaveSession.ReopenPath"/>, GitHub issue 316). The file is written already then,
+    /// so a refusal that says that the save runs and names no Stop is false. A refusal and a refusal of a close name
+    /// the wait and Stop in its place (<see cref="ReopenRefusedStatus"/>, <see cref="ReopenCloseRefusedStatus"/>).
+    /// </summary>
+    /// <remarks>
+    /// The stage of a save before its temporary file is open keeps the refusal of issue #158 ("Wait for the save to
+    /// finish."): the save has not written its file yet, and Stop there stops the save. That stage never runs under
+    /// an offer of Stop once more inside a save: a save whose holder was stopped throws before it starts
+    /// (SavePackageFileAsync), because its token is the token of the holder.
+    /// </remarks>
+    private string? StoppableReopenWait(BusyOperation busy) =>
+        ActiveSave is { ReopenPath: { } path } && !busy.AwaitsAnswer && !CannotStop(busy) ? path : null;
+
     /// <summary>What holds the busy state, for a text about a close: the file of a save, or the operation with its count.</summary>
     private string DescribeBusyForClose(BusyOperation busy) =>
         ActiveSave is { } save ? $"Saving {save.FileName}" : busy.DescribeProgress();
@@ -852,6 +871,12 @@ public partial class MainWindowViewModel
             const string cannot = "If you cannot find or answer it, close the window again";
             if (left <= TimeSpan.Zero) return $"{answer} {cannot} to exit.";
             return $"{answer} {cannot} in {SecondsText(left)} to exit.";
+        }
+
+        // While Save As waits for the open of the file that it wrote, Stop ends that wait: the text names both.
+        if (exitOfferIn == null && StoppableReopenWait(busy) is { } reopen)
+        {
+            return ReopenCloseRefusedStatus(ActiveSave!.FileName, reopen);
         }
 
         var wait = $"{DescribeBusyForClose(busy)}. Close the window after {(ActiveSave != null ? "the save" : "it ends")}";
@@ -895,8 +920,10 @@ public partial class MainWindowViewModel
             return;
         }
         _closeRefusedWithNoStop = null;
-        // The text names Stop unless a save runs (CloseRefusedMessage). A holder that waits for an answer is not here.
-        SetStatusOf(busy, CloseRefusedMessage(busy, exitOfferIn: null), namesStop: ActiveSave == null);
+        // The text names Stop unless a save runs, or when Save As waits for the open of the file that it wrote
+        // (CloseRefusedMessage). A holder that waits for an answer is not here.
+        SetStatusOf(busy, CloseRefusedMessage(busy, exitOfferIn: null),
+            namesStop: ActiveSave == null || StoppableReopenWait(busy) != null);
     }
 
     /// <summary>
@@ -1287,8 +1314,10 @@ public partial class MainWindowViewModel
         internal bool? LastOwnStatusWhileWaiting { get; set; }
 
         /// <summary>
-        /// Whether <see cref="LastOwnStatus"/> says to press Stop (a refusal written while Stop could end the holder).
-        /// It is false when Stop can no longer end the holder (see SetStatusOf and ForgetStopTextOfHolder).
+        /// Whether <see cref="LastOwnStatus"/> is a text that says to press Stop and that ForgetStopTextOfHolder removes
+        /// when Stop can no longer end the holder: a refusal or a refusal of a close, written while Stop could end the
+        /// holder. It is false for the text of an offer of Stop once more (<see cref="OfferStopAgain"/>), which its scope
+        /// removes at its Dispose, and false after the text was removed (see SetStatusOf and ForgetStopTextOfHolder).
         /// </summary>
         internal bool LastOwnStatusNamesStop { get; set; }
 
@@ -1825,6 +1854,11 @@ public partial class MainWindowViewModel
             {
                 var what = _owner.ActiveSave is { } saving ? $"Saving {saving.FileName}" : DescribeProgress();
                 _owner.SetStatusOf(this, $"{what}. {AnswerTheDialogFirst}");
+            }
+            else if (_owner.StoppableReopenWait(this) is { } reopen)
+            {
+                // The file is written, and Stop ends the wait for its open: the text names both (GitHub issue 316).
+                _owner.SetStatusOf(this, ReopenRefusedStatus(_owner.ActiveSave!.FileName, reopen), namesStop: true);
             }
             else if (_owner.ActiveSave is { } save)
             {

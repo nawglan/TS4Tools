@@ -947,6 +947,176 @@ public sealed class SaveOffUiThreadTests : IDisposable
         (await CountResourcesAsync(target)).Should().Be(2);
     }
 
+    // ---- A refusal while Save As waits for the open of the file that it wrote ---------------------------------
+
+    /// <summary>The refusal of a command or of a close while Save As waits for the open of <paramref name="target"/>.</summary>
+    private static string ReopenRefusal(string target, bool close) => close
+        ? MainWindowViewModel.ReopenCloseRefusedStatus("saved.package", target)
+        : MainWindowViewModel.ReopenRefusedStatus("saved.package", target);
+
+    /// <summary>Checks the complete text of <see cref="ReopenRefusal"/>.</summary>
+    private static void ShouldBeTheReopenRefusal(string refusal, string target, bool close) =>
+        refusal.Should().Be(close
+            ? $"Saved saved.package. Waiting for {ErrorText.Redact(target)} to open. Close the window after it opens, or press Stop."
+            : $"Saved saved.package. Waiting for {ErrorText.Redact(target)} to open. Wait, or press Stop.");
+
+    /// <summary>
+    /// On the "UI thread": records each status that <paramref name="vm"/> shows from now on. Dispose the result on the
+    /// "UI thread" to stop.
+    /// </summary>
+    private async Task<StatusRecorder> RecordStatusesOnUiAsync(MainWindowViewModel vm) =>
+        await Within(_ui.RunAsync(() => Task.FromResult(new StatusRecorder(vm))), "the recorder starts");
+
+    /// <summary>Records each status of a view model until it is disposed.</summary>
+    private sealed class StatusRecorder : IDisposable
+    {
+        private readonly MainWindowViewModel _vm;
+
+        public StatusRecorder(MainWindowViewModel vm)
+        {
+            _vm = vm;
+            _vm.PropertyChanged += OnChanged;
+        }
+
+        public List<string> Statuses { get; } = [];
+
+        private void OnChanged(object? sender, PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName == nameof(MainWindowViewModel.StatusMessage)) Statuses.Add(_vm.StatusMessage);
+        }
+
+        public void Dispose() => _vm.PropertyChanged -= OnChanged;
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SaveAs_RefusalWhileTheSavedFileOpens_NamesTheWaitAndStop_ThenThePackageIsSavedAsBefore(bool close)
+    {
+        // The file is written, and Stop ends the wait for its open: "Wait for the save to finish." would be false.
+        var path = await CreatePackageFileAsync("open.package", 3);
+        var target = Path.Combine(_tempDir, "saved.package");
+        var vm = await OpenWithChangeAsync(path);
+        _dialogs.SavePaths.Enqueue(target);
+        using var opening = new CallGate(Timeout);
+        vm.BeforePackageOpenForTesting = p =>
+        {
+            if (p == target) opening.Block();
+        };
+
+        var run = _ui.RunAsync(() => vm.SaveAsCommand.ExecuteAsync(null));
+        StatusRecorder? recorder = null;
+        try
+        {
+            await opening.WaitEnteredAsync("Save As opens the saved file");
+            (await Within(_ui.RunAsync(() => Task.FromResult(vm.StatusMessage)), "the status is read"))
+                .Should().Be("Saving saved.package...", "the first form of the wait has no text of its own");
+            var refusal = await RefuseOnUiAsync(vm, close);
+            ShouldBeTheReopenRefusal(refusal, target, close);
+            refusal.Should().Be(ReopenRefusal(target, close));
+
+            // Stop is offered, so a second close keeps the same text and asks no question to exit.
+            (await RefuseOnUiAsync(vm, close)).Should().Be(refusal);
+            vm.CanStopBusy.Should().BeTrue();
+            _ops.Messages.Should().BeEmpty();
+            recorder = await RecordStatusesOnUiAsync(vm);
+        }
+        finally
+        {
+            opening.Release();
+        }
+        await Within(run, "Save As ends after the open");
+        await Within(_ui.RunAsync(() =>
+        {
+            recorder?.Dispose();
+            return Task.CompletedTask;
+        }), "the recorder stops");
+
+        // The refusal named Stop, which ends nothing after the open: the status from before it comes back first.
+        recorder!.Statuses.Should().NotBeEmpty().And.NotContain(t => t.Contains("press Stop", StringComparison.OrdinalIgnoreCase));
+        recorder.Statuses[0].Should().Be("Saving saved.package...");
+        vm.StatusMessage.Should().Be("Package saved");
+        vm.PackagePath.Should().Be(target);
+        vm.IsBusy.Should().BeFalse();
+        _ops.Messages.Should().BeEmpty();
+        await DisposeOnUiAsync(vm);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SaveAs_StopLateInTheWrite_RefusalDuringTheSecondStopOffer_NamesTheWaitAndStop_AndGoesAwayWhenTheFileOpens(bool close)
+    {
+        var path = await CreatePackageFileAsync("open.package", 3);
+        var target = Path.Combine(_tempDir, "saved.package");
+        var vm = await OpenWithChangeAsync(path);
+        using var opening = new CallGate(Timeout);
+
+        var run = await SaveAsStoppedLateInTheWriteAsync(vm, opening, target);
+        StatusRecorder? recorder = null;
+        try
+        {
+            var refusal = await RefuseOnUiAsync(vm, close);
+            ShouldBeTheReopenRefusal(refusal, target, close);
+            (await RefuseOnUiAsync(vm, close)).Should().Be(refusal, "Stop is offered, so a second close is the same");
+            vm.CanStopBusy.Should().BeTrue();
+            _ops.Messages.Should().BeEmpty();
+            recorder = await RecordStatusesOnUiAsync(vm);
+        }
+        finally
+        {
+            opening.Release();
+        }
+        await Within(run, "Save As ends after the open");
+        await Within(_ui.RunAsync(() =>
+        {
+            recorder?.Dispose();
+            return Task.CompletedTask;
+        }), "the recorder stops");
+
+        // The offer ends with no Stop: the refusal goes, then the text of the offer goes as for an offer with no
+        // refusal (the status from before the offer comes back), and the save ends as usual.
+        recorder!.Statuses.Should().Equal(
+            MainWindowViewModel.ReopenWaitStatus("saved.package", target), "Stopping the save...", "Package saved");
+
+        vm.StatusMessage.Should().Be("Package saved");
+        vm.PackagePath.Should().Be(target);
+        vm.IsPackageDirty.Should().BeFalse();
+        vm.IsBusy.Should().BeFalse();
+        vm.CanStopBusy.Should().BeFalse();
+        _ops.Messages.Should().BeEmpty();
+        await DisposeOnUiAsync(vm);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SaveAs_StopLateInTheWrite_StopAfterARefusalDuringTheSecondStopOffer_EndsTheWaitWithItsOwnText(bool close)
+    {
+        var path = await CreatePackageFileAsync("open.package", 3);
+        var target = Path.Combine(_tempDir, "saved.package");
+        var vm = await OpenWithChangeAsync(path);
+        var late = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        vm.AbandonedWorkEndedForTesting = outcome => late.TrySetResult(outcome);
+        using var opening = new CallGate(Timeout);
+
+        var run = await SaveAsStoppedLateInTheWriteAsync(vm, opening, target);
+        ShouldBeTheReopenRefusal(await RefuseOnUiAsync(vm, close), target, close);
+        await Within(_ui.RunAsync(() =>
+        {
+            vm.StopBusyCommand.Execute(null);
+            return Task.CompletedTask;
+        }), "the second Stop is pressed");
+        await Within(run, "Save As ends at the second Stop, while the open still blocks");
+
+        vm.StatusMessage.Should().Be(MainWindowViewModel.ReopenNoAnswerStatus("saved.package", target));
+        _ops.Messages.Should().ContainSingle().Which.Should().Be(MainWindowViewModel.ReopenNoAnswerMessage(target));
+        ShouldKeepTheChange(vm, path);
+        (await ReleaseLateAsync(opening, late.Task)).Should().BeOfType<DbpfPackage>("the late open is closed again");
+        vm.StatusMessage.Should().Be(MainWindowViewModel.ReopenNoAnswerStatus("saved.package", target));
+        await DisposeOnUiAsync(vm);
+    }
+
     // ---- The auto-save of a batch ------------------------------------------------------------------------------
 
     [Fact]
