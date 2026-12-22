@@ -825,11 +825,16 @@ public partial class MainWindowViewModel
             // A copy: the writer asks from a thread pool thread.
             HashSet<ResourceKey> ownKeys = _writtenOverrides.TryGetValue(fullPath, out var written) ? [.. written] : [];
             List<(ResourceKey Key, byte[] Data)> resources = [(_key, document), .. tuning];
-            var outcome = await AsmOverrideWriter.WriteAsync(packagePath, resources, _vm.ShellSettings, _vm.AsmGameLookup,
+            var settings = _vm.ShellSettings;
+            var gameLookup = _vm.AsmGameLookup;
+            // Off the UI thread (GitHub issue 316): the writer checks the target, opens it and creates its temporary
+            // file with synchronous calls, and on a share that does not answer each can block for minutes. Its
+            // question goes back to the UI thread (OnContext).
+            var outcome = await Task.Run(() => AsmOverrideWriter.WriteAsync(packagePath, resources, settings, gameLookup,
                 keys => keys.Where(k => !ownKeys.Contains(k)).ToList() is { Count: > 0 } others
                     ? OnContext(context, () => ConfirmReplaceAsync(dialogs, packagePath, others))
                     : Task.FromResult(true),
-                CancellationToken.None);
+                CancellationToken.None));
             if (outcome == AsmOverrideOutcome.Written)
             {
                 if (!_writtenOverrides.TryGetValue(fullPath, out var keys))
