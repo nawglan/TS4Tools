@@ -45,7 +45,8 @@ namespace TS4Tools.UI.ViewModels;
 /// async method that the view model starts with no wait, and that can start in the flow of a holder, leaves that flow
 /// as its first step (<see cref="LeaveHolderFlow"/>). These methods do it: <see cref="RunGuardedAsync"/> (the change of
 /// the selection, the reload after a change of the wrappers, the hex view, the preview), the notices
-/// ShowReplacedEditsDroppedAsync and ShowKeptFileNoticeAsync, DiscardLateAsync, the read of the names RunNameReadAsync
+/// ShowReplacedEditsDroppedAsync and ShowKeptFileNoticeAsync, DiscardLateAsync, EndAbandonedSaveAsync, the read of the
+/// names RunNameReadAsync
 /// (an import adds rows), the reads for a state machine editor SetGameClipsWhenScannedAsync and ReadAsmPackageAsync,
 /// and RunEditorAndDeleteAsync. Two starts with no wait cannot start in the flow of a holder: LoadRecentFilesAsync runs
 /// from the constructor, and ShowValueView (async void, from a button) is refused while the state is held. A new start

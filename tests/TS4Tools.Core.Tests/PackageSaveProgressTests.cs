@@ -267,6 +267,52 @@ public sealed class PackageSaveProgressTests : IDisposable
     }
 
     [Fact]
+    public async Task SaveAsync_WithACancelledToken_MakesNoReport_AndChangesNothing()
+    {
+        // The application stops waiting for a save whose open of the temporary file blocks, and cancels the token
+        // (GitHub issue 316). When the open returns at last, the save runs with a cancelled token. The contract
+        // that the application relies on: no report, no change of the package or of its file, and no temporary file
+        // left. This test guards that contract. It does not show that the check of the token after the open is
+        // what keeps it: without that check the first write to the temporary file ends the save in the same way.
+        var path = await CreatePackageFileAsync(5);
+        var before = await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken);
+        await using var package = await DbpfPackage.OpenAsync(path, readWrite: true);
+        package.ReplaceResource(package.Find(new ResourceKey(TypeA, 0, 1))!, Data(5, 4000));
+        var recorder = new Recorder();
+
+        var save = async () => await package.SaveAsync(recorder, new CancellationToken(canceled: true));
+
+        await save.Should().ThrowAsync<OperationCanceledException>();
+        recorder.Reports.Should().BeEmpty("the save ends before it writes the first resource");
+        (await ReadWhileOpenAsync(path)).Should().Equal(before);
+        Directory.GetFiles(_tempDir, "*.tmp-*").Should().BeEmpty("the temporary file is removed");
+        package.IsDirty.Should().BeTrue();
+        (await package.GetResourceDataAsync(package.Find(new ResourceKey(TypeA, 0, 1))!)).ToArray().Should().Equal(Data(5, 4000));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SaveAsAsync_WithACancelledToken_MakesNoReport_AndWritesNoTarget(bool targetExists)
+    {
+        // As above, for a save to another file: an existing target stays as it was, and no new target appears. It
+        // guards the contract too, and not the check of the token after the open alone.
+        var target = targetExists ? await CreatePackageFileAsync(2) : Path.Combine(_tempDir, "new.package");
+        var before = targetExists ? await File.ReadAllBytesAsync(target, TestContext.Current.CancellationToken) : null;
+        using var package = CreatePackage(5);
+        var recorder = new Recorder();
+
+        var save = async () => await package.SaveAsAsync(target, recorder, new CancellationToken(canceled: true));
+
+        await save.Should().ThrowAsync<OperationCanceledException>();
+        recorder.Reports.Should().BeEmpty("the save ends before it writes the first resource");
+        if (before != null) (await File.ReadAllBytesAsync(target, TestContext.Current.CancellationToken)).Should().Equal(before);
+        else File.Exists(target).Should().BeFalse();
+        Directory.GetFiles(_tempDir, "*.tmp-*").Should().BeEmpty("the temporary file is removed");
+        package.IsDirty.Should().BeTrue();
+    }
+
+    [Fact]
     public async Task SaveToStreamAsync_ReporterThrows_PassesTheExceptionOn()
     {
         using var package = CreatePackage(5);

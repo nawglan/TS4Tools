@@ -128,7 +128,14 @@ public sealed class AsmEditorViewModelTests
 
         public Task<AsmNewParameter?> AskNewParameterAsync() => Next<AsmNewParameter?>("new parameter");
 
-        public Task<bool> ConfirmAsync(string text) => Next<bool>(text);
+        public Task<bool> ConfirmAsync(string text)
+        {
+            WhileShown?.Invoke(text);
+            return Next<bool>(text);
+        }
+
+        /// <summary>Runs with the text of each question of ConfirmAsync and each message, while it is open.</summary>
+        public Action<string>? WhileShown { get; set; }
 
         public Task<bool> ConfirmSaveWithErrorsAsync(IReadOnlyList<string> newErrors)
         {
@@ -168,6 +175,7 @@ public sealed class AsmEditorViewModelTests
 
         public Task ShowMessageAsync(string text)
         {
+            WhileShown?.Invoke(text);
             Messages.Add(text);
             return Task.CompletedTask;
         }
@@ -185,6 +193,9 @@ public sealed class AsmEditorViewModelTests
 
         /// <summary>Thrown by the next SaveAsOverrideAsync, then cleared.</summary>
         public Exception? OverrideFailure { get; set; }
+
+        /// <summary>The stages that SaveAsOverrideAsync reports, in this order, before it fails or returns.</summary>
+        public List<AsmOverrideStage> OverrideStages { get; } = [];
 
         public List<SaveCall> Calls { get; } = [];
 
@@ -207,9 +218,12 @@ public sealed class AsmEditorViewModelTests
             return Results.Count > 0 ? Results.Dequeue() : AsmSaveResult.Saved;
         }
 
-        public Task<AsmSaveResult> SaveAsOverrideAsync(string packagePath, byte[] document, IReadOnlyList<(ResourceKey Key, byte[] Data)> tuning)
+        public Task<AsmSaveResult> SaveAsOverrideAsync(string packagePath, byte[] document, IReadOnlyList<(ResourceKey Key, byte[] Data)> tuning,
+            Action<AsmOverrideStage>? stage = null)
         {
             Calls.Add(new SaveCall("override", false, packagePath, document, tuning));
+            foreach (var reported in OverrideStages)
+                stage?.Invoke(reported);
             if (OverrideFailure is { } failure)
             {
                 OverrideFailure = null;
@@ -1438,6 +1452,46 @@ public sealed class AsmEditorViewModelTests
         await vm.SaveAsOverrideCommand.ExecuteAsync(null);
         dialogs.Messages.Should().Equal("Access to the path is denied.", "The disk is full.");
         dialogs.Asked.Should().Equal("override package", "override package");
+        vm.IsModified.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(AsmOverrideStage.Checking)]
+    [InlineData(AsmOverrideStage.Writing)]
+    public async Task SaveAsOverride_AnUnexpectedFailureDuringTheCheckOrTheWrite_DoesNotLeaveTheTextOfThatStage(AsmOverrideStage stage)
+    {
+        var target = new FakeSaveTarget(AsmPackageKind.Mod);
+        var (vm, _, dialogs) = Open(target: target);
+        await vm.ConnectCommand.ExecuteAsync(("Bow", "Wave"));
+        target.OverrideStages.Add(stage);
+        target.OverrideFailure = new InvalidOperationException("unexpected");
+        dialogs.Answers.Enqueue("/tmp/out/Override.package");
+
+        var save = async () => await vm.SaveAsOverrideCommand.ExecuteAsync(null);
+
+        (await save.Should().ThrowAsync<InvalidOperationException>()).WithMessage("unexpected");
+        vm.StatusText.Should().Be("Not saved.");
+        vm.IsModified.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task SaveAsOverride_AnUnexpectedFailureAfterTheTextFromBeforeCameBack_KeepsThatText()
+    {
+        // NotWriting puts the text from before the save back (a question is open, or no override package is written).
+        // A failure then must not replace it with "Not saved.": that text is for a check or a write that was cut off.
+        var target = new FakeSaveTarget(AsmPackageKind.Mod);
+        var (vm, _, dialogs) = Open(target: target);
+        await vm.ConnectCommand.ExecuteAsync(("Bow", "Wave"));
+        var before = vm.StatusText;
+        target.OverrideStages.AddRange([AsmOverrideStage.Checking, AsmOverrideStage.Writing, AsmOverrideStage.NotWriting]);
+        target.OverrideFailure = new InvalidOperationException("unexpected");
+        dialogs.Answers.Enqueue("/tmp/out/Override.package");
+
+        var save = async () => await vm.SaveAsOverrideCommand.ExecuteAsync(null);
+
+        (await save.Should().ThrowAsync<InvalidOperationException>()).WithMessage("unexpected");
+        vm.StatusText.Should().Be(before);
+        before.Should().NotBe("Not saved.");
         vm.IsModified.Should().BeTrue();
     }
 

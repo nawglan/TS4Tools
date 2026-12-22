@@ -4116,6 +4116,7 @@ public partial class MainWindowViewModel
         var isNew = !check.Value;
 
         var stoppedAtOpen = false;
+        string? noAnswer = null;
         PackageSaveDamagedException? damaged = null;
         try
         {
@@ -4150,7 +4151,10 @@ public partial class MainWindowViewModel
                 return;
             }
 
-            await using (target)
+            // The target is disposed at the end, unless a Stop abandoned its save: the abandoned save still uses it,
+            // and disposes it when it ends (SavePackageFileAsync).
+            var targetHandedOver = false;
+            try
             {
                 ExportTargetOpenedForTesting?.Invoke(target);
                 var replace = false;
@@ -4210,16 +4214,26 @@ public partial class MainWindowViewModel
                             }
                         }
 
-                        // The write of the target is one step that the stop does not interrupt.
+                        // The write of the target is one step that the stop does not interrupt, once the temporary file
+                        // is open. Before that, it runs off the UI thread and Stop ends the wait for the temporary
+                        // file, which can block on a share that does not answer (GitHub issue 316,
+                        // SavePackageFileAsync). Nothing is written to the target file then. After a Stop during the
+                        // copy, the resources that were copied are written, and Stop is offered once more for that
+                        // stage (BusyOperation.OfferStopAgain).
                         busy.CanStop = false;
-                        StatusMessage = "Saving...";
-                        if (isNew)
+                        StatusMessage = $"Saving {targetName}...";
+                        var stoppedBeforeWrite = stopped;
+                        var wait = await SavePackageFileAsync(targetPath, busy,
+                            isNew
+                                ? (gate, token) => target.SaveAsAsync(targetPath, gate, token)
+                                : (gate, token) => target.SaveAsync(gate, token),
+                            progress: null, CancellationToken.None, discardLate: target.DisposeAsync);
+                        if (wait == SaveWait.Abandoned)
                         {
-                            await target.SaveAsAsync(targetPath);
-                        }
-                        else
-                        {
-                            await target.SaveAsync();
+                            targetHandedOver = true;
+                            noAnswer = stoppedBeforeWrite ? ExportStopAgainNoAnswerStatus(targetPath) : ExportNoAnswerStatus(targetPath);
+                            stopped = false;
+                            return;
                         }
                     }
 
@@ -4236,6 +4250,10 @@ public partial class MainWindowViewModel
                     damaged = ex as PackageSaveDamagedException;
                 }
             }
+            finally
+            {
+                if (!targetHandedOver) await target.DisposeAsync();
+            }
         }
         finally
         {
@@ -4243,6 +4261,7 @@ public partial class MainWindowViewModel
             // In the finally: the close of the target must not skip the dialog if it fails too.
             await ShowSaveDamagedAsync(damaged);
             if (stoppedAtOpen) await ReportBatchStoppedAsync("Export to package", StoppedText(), null);
+            if (noAnswer != null) StatusMessage = noAnswer;
         }
 
         if (stopped)
