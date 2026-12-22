@@ -176,6 +176,19 @@ public sealed class SaveOffUiThreadTests : IDisposable
         return package.Resources.Count;
     }
 
+    /// <summary>
+    /// Reads a file that the application can have open for writing. On Windows, File.ReadAllBytesAsync refuses such a
+    /// file, because it does not share the file with a writer.
+    /// </summary>
+    private static async Task<byte[]> ReadWhileOpenAsync(string path)
+    {
+        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete,
+            4096, FileOptions.Asynchronous);
+        var bytes = new byte[stream.Length];
+        await stream.ReadExactlyAsync(bytes, TestContext.Current.CancellationToken);
+        return bytes;
+    }
+
     private string[] TemporaryFiles() => Directory.GetFiles(_tempDir, "*.tmp-*");
 
     /// <summary>The state of the open package that a stopped save must keep: unsaved, with the first resource marked deleted.</summary>
@@ -297,7 +310,7 @@ public sealed class SaveOffUiThreadTests : IDisposable
     public async Task Save_StopWhileTheSaveBlocks_EndsAtOnce_TheLateSaveChangesNothing_AndASecondSaveWorks()
     {
         var path = await CreatePackageFileAsync("open.package", 3);
-        var before = await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken);
+        var before = await ReadWhileOpenAsync(path);
         var vm = await OpenWithChangeAsync(path);
         using var gate = new CallGate(Timeout);
         BlockSave(vm, gate, path);
@@ -313,7 +326,7 @@ public sealed class SaveOffUiThreadTests : IDisposable
             "the abandoned save ends as a cancellation");
         vm.StatusMessage.Should().Be(stoppedText, "the late end of the save sets no status");
         ShouldKeepTheChange(vm, path);
-        (await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken)).Should().Equal(before);
+        (await ReadWhileOpenAsync(path)).Should().Equal(before);
         TemporaryFiles().Should().BeEmpty("the abandoned save removed its temporary file");
 
         // The way out: the next save works and writes the change.
@@ -337,10 +350,10 @@ public sealed class SaveOffUiThreadTests : IDisposable
         vm.BeforePackageSaveForTesting = null;
         await Within(_ui.RunAsync(() => vm.SaveCommand.ExecuteAsync(null)), "the second save ends");
         vm.StatusMessage.Should().Be("Package saved");
-        var saved = await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken);
+        var saved = await ReadWhileOpenAsync(path);
 
         (await ReleaseLateAsync(gate, late)).Should().BeAssignableTo<OperationCanceledException>();
-        (await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken)).Should().Equal(saved,
+        (await ReadWhileOpenAsync(path)).Should().Equal(saved,
             "the abandoned save does not write over the second one");
         vm.IsPackageDirty.Should().BeFalse();
         TemporaryFiles().Should().BeEmpty();
@@ -448,7 +461,7 @@ public sealed class SaveOffUiThreadTests : IDisposable
     {
         var vm = await OpenWithChangeAsync(await CreatePackageFileAsync("source.package", 2));
         var target = newTarget ? Path.Combine(_tempDir, "target.package") : await CreatePackageFileAsync("target.package", 0);
-        var before = newTarget ? null : await File.ReadAllBytesAsync(target, TestContext.Current.CancellationToken);
+        var before = newTarget ? null : await ReadWhileOpenAsync(target);
         DbpfPackage? targetPackage = null;
         vm.ExportTargetOpenedForTesting = p => targetPackage = p;
         _ops.ExportPackages.Enqueue(target);
@@ -469,7 +482,7 @@ public sealed class SaveOffUiThreadTests : IDisposable
         (await ReleaseLateAsync(gate, late)).Should().BeAssignableTo<OperationCanceledException>();
         vm.StatusMessage.Should().Be(stoppedText);
         if (before == null) File.Exists(target).Should().BeFalse();
-        else (await File.ReadAllBytesAsync(target, TestContext.Current.CancellationToken)).Should().Equal(before);
+        else (await ReadWhileOpenAsync(target)).Should().Equal(before);
         TemporaryFiles().Should().BeEmpty();
         var disposed = async () => await targetPackage!.SaveToStreamAsync(new MemoryStream());
         await disposed.Should().ThrowAsync<ObjectDisposedException>("the target is disposed after the late save ended");
@@ -482,7 +495,7 @@ public sealed class SaveOffUiThreadTests : IDisposable
     public async Task Save_StopAfterTheTemporaryFileIsOpen_WaitsForTheSave_WhichStopsAsBefore()
     {
         var path = await CreatePackageFileAsync("open.package", 3);
-        var before = await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken);
+        var before = await ReadWhileOpenAsync(path);
         var vm = await OpenWithChangeAsync(path);
         using var gate = new CallGate(Timeout);
         vm.SaveWritingForTesting = p =>
@@ -509,7 +522,7 @@ public sealed class SaveOffUiThreadTests : IDisposable
         vm.StatusMessage.Should().Be("Save stopped. open.package was not changed.");
         abandoned.Should().BeFalse("the save was not abandoned");
         ShouldKeepTheChange(vm, path);
-        (await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken)).Should().Equal(before);
+        (await ReadWhileOpenAsync(path)).Should().Equal(before);
         TemporaryFiles().Should().BeEmpty();
         await DisposeOnUiAsync(vm);
     }
@@ -692,7 +705,7 @@ public sealed class SaveOffUiThreadTests : IDisposable
         var source = await CreatePackageFileAsync("source.package", 3);
         var vm = await OpenWithChangeAsync(source);
         var target = newTarget ? Path.Combine(_tempDir, "target.package") : await CreatePackageFileAsync("target.package", 0);
-        var before = newTarget ? null : await File.ReadAllBytesAsync(target, TestContext.Current.CancellationToken);
+        var before = newTarget ? null : await ReadWhileOpenAsync(target);
         var late = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
         vm.AbandonedWorkEndedForTesting = outcome => late.TrySetResult(outcome);
         using var gate = new CallGate(Timeout);
@@ -726,7 +739,7 @@ public sealed class SaveOffUiThreadTests : IDisposable
         (await ReleaseLateAsync(gate, late.Task)).Should().BeAssignableTo<OperationCanceledException>();
         vm.StatusMessage.Should().Be(stoppedText);
         if (before == null) File.Exists(target).Should().BeFalse();
-        else (await File.ReadAllBytesAsync(target, TestContext.Current.CancellationToken)).Should().Equal(before);
+        else (await ReadWhileOpenAsync(target)).Should().Equal(before);
         TemporaryFiles().Should().BeEmpty();
         var disposed = async () => await targetPackage.SaveToStreamAsync(new MemoryStream());
         await disposed.Should().ThrowAsync<ObjectDisposedException>("the target is disposed after the late save ended");
@@ -1355,7 +1368,7 @@ public sealed class SaveOffUiThreadTests : IDisposable
     public async Task ImportWithAutoSave_StopWhileTheSaveBlocks_EndsTheWait_TheImportStops_AndTheFileIsNotChanged()
     {
         var path = await CreatePackageFileAsync("open.package", 1);
-        var before = await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken);
+        var before = await ReadWhileOpenAsync(path);
         var sources = await CreateSourcesAsync();
         var vm = await Within(_ui.RunAsync(async () =>
         {
@@ -1399,7 +1412,7 @@ public sealed class SaveOffUiThreadTests : IDisposable
 
         (await ReleaseLateAsync(gate, late.Task)).Should().BeAssignableTo<OperationCanceledException>(
             "the abandoned save ends as a cancellation");
-        (await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken)).Should().Equal(before);
+        (await ReadWhileOpenAsync(path)).Should().Equal(before);
         TemporaryFiles().Should().BeEmpty();
         vm.IsPackageDirty.Should().BeTrue("the abandoned save does not change the package");
         vm.Resources.Select(r => r.Key).Should().Contain(KeyOf(101));
