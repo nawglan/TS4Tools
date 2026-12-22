@@ -1619,7 +1619,9 @@ public sealed class ShellEditTests
 
         canClose.Should().BeFalse();
         ops.Choices.Should().ContainSingle().Which.Message.Should().Contain("Text editor for").And.Contain("Hex editor for");
-        vm.StatusMessage.Should().Be($"The window stays open. Still open: Hex editor for {DisplayName(vm, StblKey)}");
+        // The status of the text editor run, set while the question was open, follows the names.
+        vm.StatusMessage.Should().Be($"The window stays open. Still open: Hex editor for {DisplayName(vm, StblKey)}. "
+            + "Text editor closed (no changes)");
 
         hex.Exit.SetResult(null);
         await hexRun;

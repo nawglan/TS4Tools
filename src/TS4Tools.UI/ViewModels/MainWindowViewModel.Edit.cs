@@ -908,11 +908,20 @@ public partial class MainWindowViewModel
 
         if (answer != CloseAnywayAnswer)
         {
-            // Only the programs that are still open are named. When none is, a status that a run set while the question
-            // was open stays, because it can name the file that keeps the data. With no such status, the status
-            // before the question can name a program that is closed now, so a short status takes its place.
-            if (StillOpen() is { Count: > 0 } open) StatusMessage = ProgramsStillOpenMessage(open);
-            else if (!StatusChanged()) StatusMessage = "The window stays open.";
+            // Only the programs that are still open are named. A status that a run set while the question was open
+            // stays, because it can name the file that keeps the data: it follows the names, or it stays alone when
+            // no program is open. With no such status, the status before the question can name a program that is
+            // closed now, so a short status takes its place.
+            if (StillOpen() is { Count: > 0 } open)
+            {
+                StatusMessage = StatusChanged()
+                    ? $"{ProgramsStillOpenMessage(open)}. {StatusMessage}"
+                    : ProgramsStillOpenMessage(open);
+            }
+            else if (!StatusChanged())
+            {
+                StatusMessage = "The window stays open.";
+            }
             return null;
         }
         // "Close anyway" answered a question about programs that were open. A named program that closed while the

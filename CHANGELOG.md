@@ -121,9 +121,9 @@ The close of the main window while an external program is open (#324):
   line says "(it uses the clipboard)". The question lists at most five programs and counts the others.
 - The answers are "Close anyway" and "Keep open". "Keep open" is the default and the answer of Escape. After it, the
   window stays open and the status is "The window stays open. Still open: <program> for <resource>", with ", and <n>
-  more" when more programs are open. A program that exits while the question is open is not named. When none is left
-  open, the status that its edit set while the question was open stays. With no such status, the status is "The
-  window stays open."
+  more" when more programs are open. A program that exits while the question is open is not named. The status that
+  its edit set while the question was open follows the names, or stays alone when no program is left open. With no
+  program open and no such status, the status is "The window stays open."
 - After the hex editor of a binary row exits, the window does not close until the row has the data. Until then a
   close is refused with the status "Changes from an external program are not applied yet. Answer the commit prompt
   or wait, then try again."
