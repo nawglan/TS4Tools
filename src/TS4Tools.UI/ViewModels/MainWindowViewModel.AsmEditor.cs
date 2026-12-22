@@ -809,14 +809,22 @@ public partial class MainWindowViewModel
         /// open one), or refuses. Before it replaces a resource that the file holds, it asks, but not about a resource
         /// that this window wrote into that file before (a second save into the remembered override package).
         /// </summary>
-        public async Task<AsmSaveResult> SaveAsOverrideAsync(string packagePath, byte[] document, IReadOnlyList<(ResourceKey Key, byte[] Data)> tuning)
+        /// <remarks>
+        /// It tells <paramref name="stage"/> what it does, so that the status line of the editor names the file only
+        /// while the file is checked or written, and not while a question is open or while no override package is
+        /// written (the normal save into the open package).
+        /// </remarks>
+        public async Task<AsmSaveResult> SaveAsOverrideAsync(string packagePath, byte[] document, IReadOnlyList<(ResourceKey Key, byte[] Data)> tuning,
+            Action<AsmOverrideStage>? stage = null)
         {
             ArgumentException.ThrowIfNullOrEmpty(packagePath);
             ArgumentNullException.ThrowIfNull(document);
             ArgumentNullException.ThrowIfNull(tuning);
             var dialogs = Viewer?.Dialogs;
+            stage?.Invoke(AsmOverrideStage.Checking);
             if (await IsFileOfOpenPackageAsync(packagePath))
             {
+                stage?.Invoke(AsmOverrideStage.NotWriting);
                 if (_vm.IsPackageGone(_packageSession) || Kind == AsmPackageKind.Game)
                 {
                     if (dialogs != null)
@@ -842,13 +850,21 @@ public partial class MainWindowViewModel
             var beforeWrite = _vm.BeforeOverrideWriteForTesting;
             // Off the UI thread (GitHub issue 316): the writer checks the target, opens it and creates its temporary
             // file with synchronous calls, and on a share that does not answer each can block for minutes. Its
-            // question goes back to the UI thread (OnContext).
+            // question goes back to the UI thread (OnContext). The status line does not say that the file is written
+            // while the question is open, and says it again after a Yes.
+            stage?.Invoke(AsmOverrideStage.Writing);
             var outcome = await Task.Run(() =>
             {
                 beforeWrite?.Invoke(packagePath);
                 return AsmOverrideWriter.WriteAsync(packagePath, resources, settings, gameLookup,
                     keys => keys.Where(k => !ownKeys.Contains(k)).ToList() is { Count: > 0 } others
-                        ? OnContext(context, () => ConfirmReplaceAsync(dialogs, packagePath, others))
+                        ? OnContext(context, async () =>
+                        {
+                            stage?.Invoke(AsmOverrideStage.NotWriting);
+                            bool replace = await ConfirmReplaceAsync(dialogs, packagePath, others);
+                            if (replace) stage?.Invoke(AsmOverrideStage.Writing);
+                            return replace;
+                        })
                         : Task.FromResult(true),
                     CancellationToken.None);
             });

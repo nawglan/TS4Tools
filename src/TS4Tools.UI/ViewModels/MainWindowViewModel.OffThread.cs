@@ -205,7 +205,8 @@ public partial class MainWindowViewModel
     /// <param name="targetPath">The file that the save writes, for the test seam.</param>
     /// <param name="busy">The holder whose Stop ends the wait. A holder with no Stop offers Stop for the stage before
     /// the temporary file is open, and stops offering it after that stage. A holder whose Stop was pressed offers it
-    /// once more for that stage.</param>
+    /// once more for that stage. When the offer ends with no Stop, a refusal that the user caused during the stage
+    /// and that says to press Stop goes away (<see cref="ForgetStopTextOfHolder"/>).</param>
     /// <param name="save">The call of Core, with the progress and the token to pass on.</param>
     /// <param name="progress">Receives the progress of the save; null for none.</param>
     /// <param name="cancellationToken">The token of the save. Stop of a save session cancels it.</param>

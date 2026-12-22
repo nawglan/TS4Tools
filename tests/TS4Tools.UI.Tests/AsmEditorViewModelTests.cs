@@ -128,7 +128,14 @@ public sealed class AsmEditorViewModelTests
 
         public Task<AsmNewParameter?> AskNewParameterAsync() => Next<AsmNewParameter?>("new parameter");
 
-        public Task<bool> ConfirmAsync(string text) => Next<bool>(text);
+        public Task<bool> ConfirmAsync(string text)
+        {
+            WhileShown?.Invoke(text);
+            return Next<bool>(text);
+        }
+
+        /// <summary>Runs with the text of each question of ConfirmAsync and each message, while it is open.</summary>
+        public Action<string>? WhileShown { get; set; }
 
         public Task<bool> ConfirmSaveWithErrorsAsync(IReadOnlyList<string> newErrors)
         {
@@ -168,6 +175,7 @@ public sealed class AsmEditorViewModelTests
 
         public Task ShowMessageAsync(string text)
         {
+            WhileShown?.Invoke(text);
             Messages.Add(text);
             return Task.CompletedTask;
         }
@@ -207,7 +215,8 @@ public sealed class AsmEditorViewModelTests
             return Results.Count > 0 ? Results.Dequeue() : AsmSaveResult.Saved;
         }
 
-        public Task<AsmSaveResult> SaveAsOverrideAsync(string packagePath, byte[] document, IReadOnlyList<(ResourceKey Key, byte[] Data)> tuning)
+        public Task<AsmSaveResult> SaveAsOverrideAsync(string packagePath, byte[] document, IReadOnlyList<(ResourceKey Key, byte[] Data)> tuning,
+            Action<AsmOverrideStage>? stage = null)
         {
             Calls.Add(new SaveCall("override", false, packagePath, document, tuning));
             if (OverrideFailure is { } failure)

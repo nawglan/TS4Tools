@@ -217,7 +217,8 @@ public partial class MainWindowViewModel
     /// with the state. There are four groups: CanStopBusy with the Stop command; IsBusy, IsIdle and CanCommit with
     /// the CanExecute of every command; IsSaving; the display (IsBusyAwaitingAnswer, IsBusyProgressShown and
     /// IsStopBusyShown). Each group compares the current value with its part of
-    /// <see cref="_announcedBusyState"/>.
+    /// <see cref="_announcedBusyState"/>. Before the groups, a text of the holder that says to press Stop goes away
+    /// when Stop can no longer end the holder (<see cref="ForgetStopTextOfHolder"/>).
     /// </para>
     /// <para>
     /// A subscriber that throws costs only the rest of the invocation list of that one event: every other event of
@@ -241,6 +242,14 @@ public partial class MainWindowViewModel
     private void NotifyBusyStateChanged()
     {
         ExceptionDispatchInfo? first = null;
+
+        // A text of the holder that says to press Stop is false once Stop cannot end the holder: it goes before the
+        // announcements, so that no subscriber sees it next to a disabled Stop.
+        if (BusyHolder is { } holder)
+        {
+            var statusFailed = false;
+            RaiseKeepingFirstError(() => ForgetStopTextOfHolder(holder), ref first, ref statusFailed);
+        }
 
         var canStop = _busyState.CanStop;
         if (_announcedBusyState.CanStop != canStop)
@@ -586,12 +595,18 @@ public partial class MainWindowViewModel
     /// operation still stops). Every other text of the holder is true only in the wait state in which it was written:
     /// a refusal while the holder waits says to answer the dialog, and a refusal while it works can say to press Stop.
     /// </param>
+    /// <param name="namesStop">
+    /// True for a text that says to press Stop (a refusal or a refusal of a close, written while Stop can end the
+    /// holder). Such a text is false when Stop can no longer end the holder, and the status from before it comes back
+    /// then (<see cref="ForgetStopTextOfHolder"/>).
+    /// </param>
     /// <remarks>
     /// It also records the status that the text of the holder replaces (<see cref="BusyOperation.StatusBeforeOwn"/>):
     /// the status of the moment, unless that is a text of the holder already. A change of the wait state puts that
-    /// status back over a text that is false then (<see cref="AnswerWaitChanged"/>).
+    /// status back over a text that is false then (<see cref="AnswerWaitChanged"/>). So does the end of Stop
+    /// (<see cref="ForgetStopTextOfHolder"/>).
     /// </remarks>
-    private void SetStatusOf(BusyOperation busy, string text, bool trueInEitherWaitState = false)
+    private void SetStatusOf(BusyOperation busy, string text, bool trueInEitherWaitState = false, bool namesStop = false)
     {
         var shown = StatusMessage;
         var shownIsOwn = shown == busy.LastOwnStatus;
@@ -605,6 +620,48 @@ public partial class MainWindowViewModel
         StatusMessage = text;
         busy.LastOwnStatus = StatusMessage;
         busy.LastOwnStatusWhileWaiting = trueInEitherWaitState ? null : busy.AwaitsAnswer;
+        busy.LastOwnStatusNamesStop = namesStop;
+    }
+
+    /// <summary>
+    /// Puts back the status from before a text of <paramref name="busy"/> that says to press Stop, when Stop can no
+    /// longer end the holder and the holder goes on (GitHub issue 316). Called at each change of Stop
+    /// (<see cref="NotifyBusyStateChanged"/>) and at the end of an offer of Stop once more
+    /// (<see cref="BusyOperation.StopAgainScope"/>).
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A text names Stop only while Stop can still do something (issue #170, <see cref="CannotStop"/>). A refusal or a
+    /// refusal of a close that the user caused while Stop was available says "or press Stop". When the holder then
+    /// stops offering Stop (a step that must not be cut off, the end of the stage of a save before its temporary file
+    /// is open, the end of an offer of Stop once more), that text is false, and the holder can go on for minutes (a
+    /// write to a slow share). So the status from before the text comes back
+    /// (<see cref="BusyOperation.StatusBeforeOwn"/>), as <see cref="AnswerWaitChanged"/> does for a text that the
+    /// start or the end of a wait for an answer makes false. The bar then shows what it would show with no refusal.
+    /// A status that something else wrote since stays. A Stop that the user pressed writes its own text, which names
+    /// no Stop, so the outcome text of the caller after a Stop is not touched.
+    /// </para>
+    /// <para>
+    /// The other way was to write the same refusal again in its form without Stop. It is not taken: that would say
+    /// that a command was refused now, while the refusal was for a click in the past, and it would need each kind of
+    /// refusal to be built again here. The restore is one rule for every kind of text, and it is the rule that
+    /// AnswerWaitChanged already uses.
+    /// </para>
+    /// </remarks>
+    private void ForgetStopTextOfHolder(BusyOperation busy)
+    {
+        if (!busy.HoldsBusyState || !busy.LastOwnStatusNamesStop || StatusMessage != busy.LastOwnStatus
+            || !CannotStop(busy))
+        {
+            return;
+        }
+        var before = busy.StatusBeforeOwn ?? string.Empty;
+        // The Stop text and the text of an offer of Stop once more stay texts of the holder. Any other status from
+        // before is not one. Both are true in either wait state, and neither is a refusal that names Stop.
+        busy.LastOwnStatus = busy.StatusBeforeOwnIsOwn ? before : null;
+        busy.LastOwnStatusWhileWaiting = null;
+        busy.LastOwnStatusNamesStop = false;
+        StatusMessage = before;
     }
 
     /// <summary>
@@ -652,6 +709,7 @@ public partial class MainWindowViewModel
             // The Stop text stays a text of the holder. Any other status from before is not one.
             busy.LastOwnStatus = busy.StatusBeforeOwnIsOwn ? before : null;
             busy.LastOwnStatusWhileWaiting = null;
+            busy.LastOwnStatusNamesStop = false;
         }
     }
 
@@ -837,7 +895,8 @@ public partial class MainWindowViewModel
             return;
         }
         _closeRefusedWithNoStop = null;
-        SetStatusOf(busy, CloseRefusedMessage(busy, exitOfferIn: null));
+        // The text names Stop unless a save runs (CloseRefusedMessage). A holder that waits for an answer is not here.
+        SetStatusOf(busy, CloseRefusedMessage(busy, exitOfferIn: null), namesStop: ActiveSave == null);
     }
 
     /// <summary>
@@ -1226,6 +1285,12 @@ public partial class MainWindowViewModel
         /// other state (see SetStatusOf and AnswerWaitChanged).
         /// </summary>
         internal bool? LastOwnStatusWhileWaiting { get; set; }
+
+        /// <summary>
+        /// Whether <see cref="LastOwnStatus"/> says to press Stop (a refusal written while Stop could end the holder).
+        /// It is false when Stop can no longer end the holder (see SetStatusOf and ForgetStopTextOfHolder).
+        /// </summary>
+        internal bool LastOwnStatusNamesStop { get; set; }
 
         /// <summary>
         /// The status that the bar showed before the text of this holder replaced it (see SetStatusOf). A change of
@@ -1754,18 +1819,35 @@ public partial class MainWindowViewModel
         /// a wait puts back the status from before only over a text of the holder, so a refusal that is not recorded
         /// would stay after the holder ended (review of GitHub issue 204).
         /// </summary>
-        internal void ShowRefusal() => _owner.SetStatusOf(this, AwaitsAnswer
-            ? $"{(_owner.ActiveSave is { } saving ? $"Saving {saving.FileName}" : DescribeProgress())}. {AnswerTheDialogFirst}"
-            : _owner.ActiveSave is { } save
-                ? $"Saving {save.FileName}... Wait for the save to finish."
-                : DescribeForRefusal());
+        internal void ShowRefusal()
+        {
+            if (AwaitsAnswer)
+            {
+                var what = _owner.ActiveSave is { } saving ? $"Saving {saving.FileName}" : DescribeProgress();
+                _owner.SetStatusOf(this, $"{what}. {AnswerTheDialogFirst}");
+            }
+            else if (_owner.ActiveSave is { } save)
+            {
+                _owner.SetStatusOf(this, $"Saving {save.FileName}... Wait for the save to finish.");
+            }
+            else
+            {
+                _owner.SetStatusOf(this, DescribeForRefusal(), namesStop: RefusalNamesStop);
+            }
+        }
 
         /// <summary>The status message for a command that is refused while this operation runs.</summary>
-        /// <remarks>It names Stop only while Stop can still do something: not after it was pressed (issue #170).</remarks>
+        /// <remarks>
+        /// It names Stop only while Stop can still do something: not after it was pressed (issue #170). When Stop
+        /// stops being available later while the holder goes on, the text goes away (ForgetStopTextOfHolder).
+        /// </remarks>
         private string DescribeForRefusal() =>
-            (CanStop && !IsStopRequested) || OffersStopAgain
+            RefusalNamesStop
                 ? $"{DescribeProgress()}. Wait, or press Stop."
                 : $"{DescribeProgress()}. Wait for it to finish.";
+
+        /// <summary>Whether <see cref="DescribeForRefusal"/> names Stop: Stop can end the holder now.</summary>
+        private bool RefusalNamesStop => (CanStop && !IsStopRequested) || OffersStopAgain;
 
         /// <summary>
         /// How many dialogs of this holder wait for an answer now (<see cref="BeginAnswerWait"/>). More than one when
@@ -1864,7 +1946,9 @@ public partial class MainWindowViewModel
         /// rest of the holder sees the first Stop as before. While the scope is open and its Stop was not pressed, Stop
         /// is available and <see cref="RequestStop"/> cancels <see cref="StopAgainScope.Token"/> in place of the token
         /// of the holder. The scope shows <paramref name="status"/>, which names what the wait is for and says that Stop
-        /// ends it. Its Dispose puts back the status from before, unless something else wrote the status since. Only one
+        /// ends it. Its Dispose puts back the status from before, unless something else wrote the status since. A
+        /// refusal or a refusal of a close that the user caused during the offer says to press Stop, so the Dispose
+        /// removes it first when no Stop came (ForgetStopTextOfHolder). Only one
         /// scope at a time. Call it and dispose the scope on the UI thread. No legacy counterpart: s4pe has no Stop.
         /// </remarks>
         /// <param name="status">The status for the time of the wait.</param>
@@ -1930,6 +2014,11 @@ public partial class MainWindowViewModel
                 var owner = _holder._owner;
                 try
                 {
+                    // A refusal that the user caused during the offer says to press Stop, and Stop ends nothing now:
+                    // the status from before the refusal comes back. That is the text of the offer, unless something
+                    // else wrote the status between the two. The check below then replaces the text of the offer.
+                    if (_holder._state != HolderState.Ended) owner.ForgetStopTextOfHolder(_holder);
+
                     // The wait ended with no text of its own: the status from before the wait comes back.
                     if (owner.StatusMessage == _status && _holder._state != HolderState.Ended)
                     {

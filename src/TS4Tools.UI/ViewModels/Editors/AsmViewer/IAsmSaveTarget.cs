@@ -29,6 +29,25 @@ public enum AsmSaveResult
     RefusedGameFolder,
 }
 
+/// <summary>
+/// What a save as override does now (<see cref="IAsmSaveTarget.SaveAsOverrideAsync"/>), for the status line of the
+/// editor. Each step can wait for minutes on a share that does not answer (GitHub issue 316).
+/// </summary>
+public enum AsmOverrideStage
+{
+    /// <summary>It finds out whether the chosen file is the file of the package that is open in the main window.</summary>
+    Checking,
+
+    /// <summary>It writes the override package.</summary>
+    Writing,
+
+    /// <summary>
+    /// It writes no override package now: a question or a message is open, or the chosen file is the open package and
+    /// the target saves into that package.
+    /// </summary>
+    NotWriting,
+}
+
 /// <summary>Where the editor saves. The main window gives it; a test gives a fake.</summary>
 public interface IAsmSaveTarget
 {
@@ -41,5 +60,8 @@ public interface IAsmSaveTarget
     /// Into an override package. When <paramref name="packagePath"/> is the file of the open package, the target saves
     /// into the open package and returns <see cref="AsmSaveResult.SavedIntoPackage"/>.
     /// </summary>
-    Task<AsmSaveResult> SaveAsOverrideAsync(string packagePath, byte[] document, IReadOnlyList<(ResourceKey Key, byte[] Data)> tuning);
+    /// <param name="stage">Receives each step of the save on the UI thread, so that the status line says what the
+    /// save waits for; null for none.</param>
+    Task<AsmSaveResult> SaveAsOverrideAsync(string packagePath, byte[] document, IReadOnlyList<(ResourceKey Key, byte[] Data)> tuning,
+        Action<AsmOverrideStage>? stage = null);
 }

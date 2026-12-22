@@ -689,6 +689,166 @@ public sealed class SaveOffUiThreadTests : IDisposable
         await DisposeOnUiAsync(vm);
     }
 
+    // ---- A text that says to press Stop goes away when the Stop offer ends --------------------------------------
+
+    /// <summary>Waits on the "UI thread" until <paramref name="condition"/> is true; fails after <see cref="Timeout"/>.</summary>
+    private async Task WaitOnUiUntilAsync(Func<bool> condition, string what)
+    {
+        var deadline = DateTime.UtcNow + Timeout;
+        while (!await Within(_ui.RunAsync(() => Task.FromResult(condition())), what))
+        {
+            if (DateTime.UtcNow > deadline) Assert.Fail($"Timed out after {Timeout.TotalSeconds:N0} s waiting until {what}.");
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+    }
+
+    /// <summary>Blocks the next save of <paramref name="path"/> at its first progress report, after the stage ended.</summary>
+    private static void BlockWrite(MainWindowViewModel vm, CallGate gate, string path) =>
+        vm.SaveWritingForTesting = p =>
+        {
+            if (p == path) gate.Block();
+        };
+
+    /// <summary>
+    /// On the "UI thread": the user picks a refused command (Save) or closes the window, and the status says so. Returns
+    /// the status.
+    /// </summary>
+    private async Task<string> RefuseOnUiAsync(MainWindowViewModel vm, bool close) =>
+        await Within(_ui.RunAsync(async () =>
+        {
+            if (close) (await vm.PrepareWindowCloseAsync()).Should().BeFalse("the window stays open while the export runs");
+            else await vm.SaveCommand.ExecuteAsync(null);
+            vm.IsBusy.Should().BeTrue();
+            return vm.StatusMessage;
+        }), close ? "the close of the window is refused" : "the command is refused");
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ExportToPackage_RefusalDuringTheSecondStopOffer_NamesStop_AndGoesAwayWhenTheOfferEnds(bool close)
+    {
+        var source = await CreatePackageFileAsync("source.package", 3);
+        var vm = await OpenWithChangeAsync(source);
+        var target = Path.Combine(_tempDir, "target.package");
+        using var gate = new CallGate(Timeout);
+        using var writing = new CallGate(Timeout);
+        BlockWrite(vm, writing, target);
+
+        var (run, holder, _) = await ExportStoppedDuringTheCopyAsync(vm, gate, target);
+        try
+        {
+            // During the offer Stop can end the wait, so the refusal names Stop (issue #170).
+            var refusal = await RefuseOnUiAsync(vm, close);
+            refusal.Should().Be(close
+                ? "Exporting 1 of 3. Close the window after it ends, or press Stop."
+                : "Exporting 1 of 3. Wait, or press Stop.");
+            holder.OffersStopAgain.Should().BeTrue();
+
+            // The temporary file opens: the offer ends with no Stop, and the write goes on with no Stop.
+            gate.Release();
+            await writing.WaitEnteredAsync("the export writes the target");
+            await WaitOnUiUntilAsync(() => !holder.OffersStopAgain, "the offer of Stop ends");
+            await Within(_ui.RunAsync(() =>
+            {
+                vm.IsBusy.Should().BeTrue("the write goes on");
+                vm.CanStopBusy.Should().BeFalse();
+                vm.StatusMessage.Should().Be("Saving target.package...",
+                    "the refusal named Stop, which ends nothing now, so the status from before the offer comes back");
+                return Task.CompletedTask;
+            }), "the state is read after the offer ended");
+
+            // A refusal now names no Stop, and it stays.
+            (await RefuseOnUiAsync(vm, close)).Should().Be(close
+                ? "Exporting 1 of 3. Close the window after it ends. If it hangs, close the window again in 10 seconds to exit without it."
+                : "Exporting 1 of 3. Wait for it to finish.");
+        }
+        finally
+        {
+            gate.Release();
+            writing.Release();
+        }
+        await Within(run, "the export ends");
+
+        vm.StatusMessage.Should().Be("Stopped. 1 of 3 resources written to target.package.");
+        vm.IsBusy.Should().BeFalse();
+        (await CountResourcesAsync(target)).Should().Be(1);
+        TemporaryFiles().Should().BeEmpty();
+        await DisposeOnUiAsync(vm);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ExportToPackage_RefusalWhileTheWriteWaitsForItsTemporaryFile_NamesStop_AndGoesAwayAfterThatStage(bool close)
+    {
+        // The write of an export target has no Stop of its own. SavePackageFileAsync offers Stop for the stage before
+        // the temporary file is open, and stops offering it after that stage.
+        var vm = await OpenWithChangeAsync(await CreatePackageFileAsync("source.package", 2));
+        var target = Path.Combine(_tempDir, "target.package");
+        _ops.ExportPackages.Enqueue(target);
+        using var gate = new CallGate(Timeout);
+        using var writing = new CallGate(Timeout);
+        BlockSave(vm, gate, target);
+        BlockWrite(vm, writing, target);
+
+        var run = _ui.RunAsync(() => vm.ExportToPackageCommand.ExecuteAsync(null));
+        try
+        {
+            await gate.WaitEnteredAsync("the export waits for the temporary file");
+            (await RefuseOnUiAsync(vm, close)).Should().Be(close
+                ? "Exporting 2 of 2. Close the window after it ends, or press Stop."
+                : "Exporting 2 of 2. Wait, or press Stop.");
+
+            gate.Release();
+            await writing.WaitEnteredAsync("the export writes the target");
+            await WaitOnUiUntilAsync(() => !vm.CanStopBusy, "Stop is no longer offered");
+            await Within(_ui.RunAsync(() =>
+            {
+                vm.IsBusy.Should().BeTrue("the write goes on");
+                vm.StatusMessage.Should().Be("Saving target.package...",
+                    "the refusal named Stop, which ends nothing now, so the status from before the refusal comes back");
+                return Task.CompletedTask;
+            }), "the state is read after the stage ended");
+        }
+        finally
+        {
+            gate.Release();
+            writing.Release();
+        }
+        await Within(run, "the export ends");
+
+        vm.StatusMessage.Should().Be("Exported 2 resources");
+        vm.IsBusy.Should().BeFalse();
+        (await CountResourcesAsync(target)).Should().Be(2);
+        await DisposeOnUiAsync(vm);
+    }
+
+    [Fact]
+    public async Task ExportToPackage_StopAfterARefusalDuringTheSecondStopOffer_EndsTheWaitWithItsOwnText()
+    {
+        // The rule touches no text after a Stop: the caller sets its outcome text as before.
+        var source = await CreatePackageFileAsync("source.package", 3);
+        var vm = await OpenWithChangeAsync(source);
+        var target = Path.Combine(_tempDir, "target.package");
+        var late = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        vm.AbandonedWorkEndedForTesting = outcome => late.TrySetResult(outcome);
+        using var gate = new CallGate(Timeout);
+
+        var (run, _, _) = await ExportStoppedDuringTheCopyAsync(vm, gate, target);
+        (await RefuseOnUiAsync(vm, close: false)).Should().Be("Exporting 1 of 3. Wait, or press Stop.");
+        await Within(_ui.RunAsync(() =>
+        {
+            vm.StopBusyCommand.Execute(null);
+            return Task.CompletedTask;
+        }), "the second Stop is pressed");
+        await Within(run, "the export ends at the second Stop");
+
+        vm.StatusMessage.Should().Be(MainWindowViewModel.ExportStopAgainNoAnswerStatus(target));
+        (await ReleaseLateAsync(gate, late.Task)).Should().BeAssignableTo<OperationCanceledException>();
+        File.Exists(target).Should().BeFalse();
+        await DisposeOnUiAsync(vm);
+    }
+
     /// <summary>
     /// Starts Save As to <paramref name="target"/>, presses Stop when Core has returned from the write (Core no longer
     /// looks at the token then), and blocks the open of the saved file. Returns the command once the open waits.

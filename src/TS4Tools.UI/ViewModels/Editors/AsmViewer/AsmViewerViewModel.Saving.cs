@@ -228,18 +228,30 @@ public sealed partial class AsmViewerViewModel
 
         AsmSaveResult result;
         var written = _session!.CaptureForSave();
-        // The write can wait for minutes on a share that does not answer (GitHub issue 316): the status line names the
-        // file for that time. Each end below sets its own text.
-        string saving = SavingOverrideText(package);
-        StatusText = saving;
+        // The check of the file and the write can each wait for minutes on a share that does not answer (GitHub issue
+        // 316): the status line names the file for that time (the target tells each step). While a question is open,
+        // or while the target writes no override package (the chosen file is the open package), the text from before
+        // the save comes back. Each end below sets its own text.
+        string before = StatusText;
+        string stageText = before;
+        void ShowStage(AsmOverrideStage stage)
+        {
+            stageText = stage switch
+            {
+                AsmOverrideStage.Checking => CheckingOverrideText(package),
+                AsmOverrideStage.Writing => SavingOverrideText(package),
+                _ => before,
+            };
+            StatusText = stageText;
+        }
         try
         {
-            result = await _saveTarget!.SaveAsOverrideAsync(package, written.Document, _session.TuningForOverride());
+            result = await _saveTarget!.SaveAsOverrideAsync(package, written.Document, _session.TuningForOverride(), ShowStage);
         }
         catch (Exception ex) when (ex is not (IOException or UnauthorizedAccessException or PackageFormatException or InvalidDataException))
         {
-            // An end with no text of its own must not leave the text of the write in the status line.
-            if (StatusText == saving)
+            // An end with no text of its own must not leave the text of the check or of the write in the status line.
+            if (StatusText == stageText && stageText != before)
                 StatusText = "Not saved.";
             throw;
         }
@@ -283,6 +295,12 @@ public sealed partial class AsmViewerViewModel
 
     /// <summary>The text of the status line while an override package is written.</summary>
     public static string SavingOverrideText(string package) => $"Saving {Path.GetFileName(package)}...";
+
+    /// <summary>
+    /// The text of the status line while a save as override finds out whether the chosen file is the file of the package
+    /// that is open in the main window.
+    /// </summary>
+    public static string CheckingOverrideText(string package) => $"Checking {Path.GetFileName(package)}...";
 
     /// <summary>True when the document has no error that it did not have at open, or the user chose to save anyway.</summary>
     private async Task<bool> AcceptNewErrorsAsync()
