@@ -411,9 +411,9 @@ public partial class MainWindowViewModel
     internal async Task<bool> ImportIntoCurrentAsync(ResourceImportKind kind, string path)
     {
         if (_currentResourceWrapper == null || _loadedResourceItem == null || RefuseWhileBusy()) return false;
+        if (await ReadForCurrentResourceAsync(path) is not { } bytes) return false;
         try
         {
-            var bytes = await _fileSystem.ReadAllBytesAsync(path);
             ResourceImageTools.Import(_currentResourceWrapper, kind, bytes);
         }
         catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException or IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
@@ -437,6 +437,48 @@ public partial class MainWindowViewModel
         StatusMessage = $"Imported {_fileSystem.GetFileName(path)} - commit to keep the change";
         return true;
     }
+
+    /// <summary>
+    /// Reads the file of an import into the resource in the editor, and checks after the read that the data may still
+    /// go into that resource. Null if not: the read failed, another resource was loaded meanwhile, or an operation
+    /// holds the busy state now (the status says which).
+    /// </summary>
+    /// <remarks>
+    /// No busy state is held during the read, so the window stays free (GitHub issue 317). The real read runs off the
+    /// UI thread (FileSystemService), and a read that blocks (a share that dropped) disables only the command that
+    /// waits for it. While it waits the user can load another resource, and before, the data of a late read went into
+    /// that resource, which the user had not chosen. Planned difference from legacy: the legacy DDS helper reads the
+    /// file on its UI thread (legacy_references/Sims4Tools/s4pe Helpers/DDSHelper/Import.cs line 59), so nothing else
+    /// can happen during the read and no such check is needed there.
+    /// </remarks>
+    private async Task<byte[]?> ReadForCurrentResourceAsync(string path)
+    {
+        var wrapper = _currentResourceWrapper;
+        byte[] bytes;
+        try
+        {
+            bytes = await _fileSystem.ReadAllBytesAsync(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            StatusMessage = $"Import error: {ErrorText.Of(ex)}";
+            return null;
+        }
+
+        if (!ReferenceEquals(_currentResourceWrapper, wrapper))
+        {
+            StatusMessage = ImportTargetChangedStatus(_fileSystem.GetFileName(path));
+            return null;
+        }
+        return RefuseWhileBusy() ? null : bytes;
+    }
+
+    /// <summary>
+    /// The status when another resource was loaded in the editor while the file <paramref name="fileName"/> of an
+    /// import into the current resource was read.
+    /// </summary>
+    internal static string ImportTargetChangedStatus(string fileName) =>
+        $"Not imported: another resource was loaded while {fileName} was read";
 
     /// <summary>Decodes PNG/JPEG files (replaceable for tests; Avalonia's Bitmap needs a rendering platform).</summary>
     internal Func<byte[], DecodedImage?> ImageDecoder { get; set; } = ImageFileDecoder.Decode;
@@ -483,16 +525,7 @@ public partial class MainWindowViewModel
 
     private async Task<DecodedImage?> DecodeImageFileAsync(string path)
     {
-        byte[] bytes;
-        try
-        {
-            bytes = await _fileSystem.ReadAllBytesAsync(path);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            StatusMessage = $"Import error: {ErrorText.Of(ex)}";
-            return null;
-        }
+        if (await ReadForCurrentResourceAsync(path) is not { } bytes) return null;
 
         var decoded = ImageDecoder(bytes);
         if (decoded == null)

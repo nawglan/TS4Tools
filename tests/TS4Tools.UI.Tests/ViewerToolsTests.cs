@@ -190,6 +190,32 @@ public sealed class ViewerToolsTests
     }
 
     [Fact]
+    public async Task ImportDds_AnotherResourceIsLoadedWhileTheFileIsRead_TheDataGoesIntoNoResource()
+    {
+        // GitHub issue 317: no busy state is held while the file is read, so the window stays free, and on a slow or
+        // dropped share the user can load another resource before the read returns. The late data must not go into it.
+        var first = new ResourceKey(ImageResourceFactory.DstType, 0, 1);
+        var second = new ResourceKey(ImageResourceFactory.DstType, 0, 2);
+        var package = DbpfPackage.CreateNew();
+        package.AddResource(first, ViewerRoutingTests.CreateDds(8, 8));
+        package.AddResource(second, ViewerRoutingTests.CreateDds(8, 8));
+        var vm = await SelectAsync(package, first);
+        _fileSystem.SetupFile("/in/late.dds", ViewerRoutingTests.CreateDds(16, 16));
+        var read = new TaskCompletionSource();
+        _fileSystem.BeforeReadBytes = _ => read.Task;
+
+        var import = vm.ImportIntoCurrentAsync(ResourceImportKind.Dds, "/in/late.dds");
+        vm.SelectedResource = vm.Resources.Single(r => r.Key == second);
+        await vm.PendingSelectionTask;
+        read.SetResult();
+
+        (await import).Should().BeFalse();
+        vm.IsResourceDirty.Should().BeFalse("the resource loaded now is not the one the user imported into");
+        vm.StatusMessage.Should().Be(MainWindowViewModel.ImportTargetChangedStatus("late.dds"));
+        new ImageResource(second, await ReadAsync(package, second)).Width.Should().Be(8);
+    }
+
+    [Fact]
     public async Task DeformerMap_ExportAndImportBitmap()
     {
         var key = new ResourceKey(DeformerMapResource.TypeId, 0, 1);

@@ -1153,4 +1153,140 @@ public sealed class FileSystemOffUiThreadTests : IDisposable
         vm.ResourceCount.Should().Be(2);
         await DisposeOnUiAsync(vm);
     }
+
+    // ---- The read of a file inside an import (GitHub issue 317) --------------------------------------------------
+
+    /// <summary>
+    /// Blocks the read of the bytes of <paramref name="path"/> on a thread-pool thread, as a read on a dropped share
+    /// blocks. The mock reads on the calling thread, so the gate runs in a task of its own: the "UI thread" stays free.
+    /// </summary>
+    private void BlockRead(CallGate gate, string path) =>
+        _fileSystem.BeforeReadBytes = p => p == path ? Task.Run(gate.Block) : Task.CompletedTask;
+
+    [Fact]
+    public async Task ImportBatchFiles_StopWhileTheReadOfAFileBlocks_EndsAtOnce_KeepsTheFilesBefore_AndTheLateDataIsIgnored()
+    {
+        var vm = await OpenAsync(await CreatePackageFileAsync("open.package", 1));
+        var files = new[] { ImportFile("/loose", 5), ImportFile("/loose", 6), ImportFile("/loose", 7) };
+        using var gate = new CallGate(Timeout);
+        BlockRead(gate, files[1]);
+
+        // The decision: Stop abandons the read at once (it may never return). The file before it stays imported, and
+        // the status names the file that did not answer and the true count.
+        var late = await StopWhileBlockedAsync(vm, gate, "ReadAllBytesAsync", () => vm.ImportBatchFilesAsync(files, "Batch Import"));
+
+        var stoppedText = $"Stopped waiting for {files[1]}: it did not answer. 1 of 3 files imported.";
+        vm.StatusMessage.Should().Be(stoppedText);
+        _ops.Messages.Should().ContainSingle().Which.Should().Be($"{stoppedText}\n\n{MainWindowViewModel.UnsavedNothingWritten}");
+        vm.IsBusy.Should().BeFalse();
+        var rows = vm.Resources.Select(r => r.Key).ToList();
+        rows.Should().Contain(KeyOf(5)).And.NotContain(KeyOf(6)).And.NotContain(KeyOf(7));
+
+        // The late data is ignored: nothing more is imported, and the next file is never read.
+        (await ReleaseLateAsync(gate, late)).Should().BeOfType<byte[]>();
+        vm.Resources.Select(r => r.Key).Should().Equal(rows);
+        vm.StatusMessage.Should().Be(stoppedText);
+        _fileSystem.OperationLog.Should().NotContain($"ReadAllBytesAsync: {files[2]}");
+
+        // Another command runs: an import of the last file. (A new package would ask about the unsaved import.)
+        vm.IsBusy.Should().BeFalse();
+        await Within(_ui.RunAsync(() => vm.ImportBatchFilesAsync([files[2]], "Batch Import")), "another import runs");
+        vm.StatusMessage.Should().Be("Imported 1 of 1 file(s)");
+        vm.Resources.Select(r => r.Key).Should().Contain(KeyOf(7)).And.NotContain(KeyOf(6));
+        await DisposeOnUiAsync(vm);
+    }
+
+    [Fact]
+    public async Task ImportDroppedFile_StopWhileTheReadOfTheFileBlocks_EndsAtOnce_AndImportsNothing()
+    {
+        // One dropped file goes to Resource Details, and its import holds the state with no Stop: one item is never
+        // cut off. Stop is offered for the read alone, because a read that never returns would hold the state for good.
+        var vm = await OpenAsync(await CreatePackageFileAsync("open.package", 1));
+        var file = ImportFile("/loose", 5);
+        using var gate = new CallGate(Timeout);
+        BlockRead(gate, file);
+
+        var late = await StopWhileBlockedAsync(vm, gate, "ReadAllBytesAsync", () => vm.ImportDroppedFilesAsync([file]));
+
+        var stoppedText = $"Stopped waiting for {file}: it did not answer. Nothing was imported.";
+        vm.StatusMessage.Should().Be(stoppedText);
+        vm.IsBusy.Should().BeFalse();
+        (await ReleaseLateAsync(gate, late)).Should().BeOfType<byte[]>();
+        vm.Resources.Select(r => r.Key).Should().NotContain(KeyOf(5), "the late data is not imported");
+        vm.StatusMessage.Should().Be(stoppedText);
+        await CheckAnotherCommandRunsAsync(vm);
+        await DisposeOnUiAsync(vm);
+    }
+
+    [Fact]
+    public async Task ImportSingleFile_AfterTheRead_StopIsNotOfferedAgain()
+    {
+        var vm = await OpenAsync(await CreatePackageFileAsync("open.package", 1));
+        var file = ImportFile("/loose", 5);
+        bool? canStopAtTheDialog = null;
+        _ops.OnResourceDetails = _ =>
+        {
+            canStopAtTheDialog = vm.CanStopBusy;
+            return true;
+        };
+        var canStopInTheRead = false;
+        _fileSystem.BeforeReadBytes = _ =>
+        {
+            canStopInTheRead = vm.CanStopBusy;
+            return Task.CompletedTask;
+        };
+
+        await Within(_ui.RunAsync(() => vm.ImportSingleFileAsync(file, "Import Resources")), "the import ends");
+
+        canStopAtTheDialog.Should().BeFalse("the dialog comes before the read");
+        canStopInTheRead.Should().BeTrue("Stop is offered while the file is read");
+        vm.CanStopBusy.Should().BeFalse();
+        vm.Resources.Select(r => r.Key).Should().Contain(KeyOf(5));
+        vm.StatusMessage.Should().Be("Imported 16 bytes");
+        await DisposeOnUiAsync(vm);
+    }
+
+    [Fact]
+    public async Task ImportSingleFile_StopAsTheReadEnds_ImportsNothing_AndTheStatusDoesNotBlameTheFile()
+    {
+        // Stop in the moment between the end of the read and its use: the user asked to stop before the data was used.
+        var vm = await OpenAsync(await CreatePackageFileAsync("open.package", 1));
+        var file = ImportFile("/loose", 5);
+        _fileSystem.BeforeReadBytes = _ =>
+        {
+            vm.StopBusyCommand.Execute(null);
+            return Task.CompletedTask;
+        };
+
+        await Within(_ui.RunAsync(() => vm.ImportSingleFileAsync(file, "Import Resources")), "the import ends");
+
+        vm.StatusMessage.Should().Be(MainWindowViewModel.SingleImportStoppedStatus);
+        vm.Resources.Select(r => r.Key).Should().NotContain(KeyOf(5));
+        vm.IsBusy.Should().BeFalse();
+        await DisposeOnUiAsync(vm);
+    }
+
+    [Fact]
+    public async Task ImportDdsAsDst_StopWhileTheReadOfTheFileBlocks_EndsAtOnce_AndShowsNoDialog()
+    {
+        // Before, this import held the state with no Stop during its read: a read that never returned held it for good.
+        var vm = await OpenAsync(await CreatePackageFileAsync("open.package", 1));
+        const string file = "/loose/image.dds";
+        _fileSystem.SetupFile(file, [1, 2, 3]);
+        using var gate = new CallGate(Timeout);
+        BlockRead(gate, file);
+        var rows = vm.Resources.Select(r => r.Key).ToList();
+
+        var late = await StopWhileBlockedAsync(vm, gate, "ReadAllBytesAsync", () => vm.ImportDdsAsDstFileAsync(file));
+
+        var stoppedText = $"Stopped waiting for {file}: it did not answer. Nothing was imported.";
+        vm.StatusMessage.Should().Be(stoppedText);
+        vm.IsBusy.Should().BeFalse();
+        (await ReleaseLateAsync(gate, late)).Should().BeOfType<byte[]>();
+        _ops.DetailsShown.Should().BeEmpty("the late data does not go on to Resource Details");
+        vm.Resources.Select(r => r.Key).Should().Equal(rows);
+        vm.StatusMessage.Should().Be(stoppedText);
+        await CheckAnotherCommandRunsAsync(vm);
+        await DisposeOnUiAsync(vm);
+    }
 }

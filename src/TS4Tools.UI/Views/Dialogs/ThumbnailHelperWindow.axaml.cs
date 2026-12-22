@@ -48,22 +48,67 @@ public partial class ThumbnailHelperWindow : Window
         ImportButton.IsEnabled = _files.Count > 0;
     }
 
+    /// <summary>
+    /// Reads the PNG files. The service reads off the UI thread: File.ReadAllBytesAsync opens the file on the calling
+    /// thread, and on a share that dropped that open blocks the whole window (GitHub issues 204 and 317).
+    /// </summary>
+    internal IFileSystemService FileSystem { get; init; } = FileSystemService.Instance;
+
+    /// <summary>Whether the files are being read and converted (<see cref="ImportButton_Click"/>).</summary>
+    private bool _converting;
+
+    /// <summary>Whether the window was closed: a conversion that is still running then uses nothing it reads.</summary>
+    private bool _closed;
+
+    protected override void OnClosed(EventArgs e)
+    {
+        _closed = true;
+        base.OnClosed(e);
+    }
+
+    /// <summary>Adds files to the list, each once.</summary>
+    internal void AddFiles(IEnumerable<string> paths)
+    {
+        foreach (var path in paths)
+        {
+            if (!_files.Contains(path))
+            {
+                _files.Add(path);
+            }
+        }
+        UpdateFileList();
+    }
+
+    /// <summary>
+    /// Reads and converts the files, then closes the window with the result. Cancel stays available while it runs,
+    /// also when a read does not return: the window then closes with no result, and the data of a late read is
+    /// ignored. The other buttons are off meanwhile, so the list does not change under the conversion.
+    /// </summary>
+    /// <remarks>
+    /// Planned difference from legacy: the legacy helper reads the file on its UI thread and cannot cancel the read
+    /// (legacy_references/Sims4Tools/s4pe Helpers/ThumbnailHelper/ImportThumb.cs line 60).
+    /// </remarks>
     private async void ImportButton_Click(object? sender, RoutedEventArgs e)
     {
-        if (_files.Count == 0)
+        if (_files.Count == 0 || _converting)
         {
             return;
         }
 
+        _converting = true;
+        SetListEnabled(false);
+        Exception? failure = null;
         try
         {
             ConvertedFiles.Clear();
 
-            foreach (var file in _files)
+            foreach (var file in _files.ToList())
             {
-                // Read asynchronously; decode/encode is CPU-bound so keep it off the UI thread.
-                var pngBytes = await File.ReadAllBytesAsync(file);
+                var pngBytes = await FileSystem.ReadAllBytesAsync(file);
+                if (_closed) return;
+                // Decode/encode is CPU-bound, so keep it off the UI thread.
                 var convertedData = await Task.Run(() => ConvertPngToJfifAlfa(pngBytes));
+                if (_closed) return;
                 if (convertedData != null)
                 {
                     ConvertedFiles.Add((Path.GetFileName(file), convertedData));
@@ -74,9 +119,29 @@ public partial class ThumbnailHelperWindow : Window
         }
         catch (Exception ex)
         {
-            // Show error
-            await MessageBox.ShowAsync(this, $"Error converting files: {ErrorText.Of(ex)}", "Error");
+            failure = ex;
         }
+        finally
+        {
+            _converting = false;
+            if (!_closed) SetListEnabled(true);
+        }
+
+        // After the buttons are back: the user can try again when the message is closed.
+        if (failure != null && !_closed)
+        {
+            await MessageBox.ShowAsync(this, $"Error converting files: {ErrorText.Of(failure)}", "Error");
+        }
+    }
+
+    /// <summary>Turns the buttons that change the list, and Import, on or off.</summary>
+    private void SetListEnabled(bool enabled)
+    {
+        AddFilesButton.IsEnabled = enabled;
+        ClearButton.IsEnabled = enabled;
+        FilesListBox.IsEnabled = enabled;
+        ImportButton.IsEnabled = enabled && _files.Count > 0;
+        RemoveButton.IsEnabled = enabled && FilesListBox.SelectedItems?.Count > 0;
     }
 
     /// <summary>
@@ -192,14 +257,7 @@ public partial class ThumbnailHelperWindow : Window
             ]
         });
 
-        foreach (var path in StorageItemPaths.LocalPaths(files))
-        {
-            if (!_files.Contains(path))
-            {
-                _files.Add(path);
-            }
-        }
-        UpdateFileList();
+        AddFiles(StorageItemPaths.LocalPaths(files));
     }
 
     private void RemoveButton_Click(object? sender, RoutedEventArgs e)
