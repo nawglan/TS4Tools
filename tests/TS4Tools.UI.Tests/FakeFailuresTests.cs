@@ -312,6 +312,13 @@ public sealed class FakeFailuresTests
         [nameof(FakeResourceOpsDialogService.OnResourceDetails)] = hook =>
             new FakeResourceOpsDialogService { OnResourceDetails = _ => { hook().GetAwaiter().GetResult(); return true; } }
                 .ShowResourceDetailsAsync(null!),
+        [nameof(FakeResourceOpsDialogService.OnEachCall)] = hook =>
+            new FakeResourceOpsDialogService { OnEachCall = _ => hook().GetAwaiter().GetResult() }.ShowMessageAsync("message", "title"),
+        ["OnEachCall (dialogs)"] = hook =>
+            new FakeDialogService { OnEachCall = _ => hook().GetAwaiter().GetResult() }.PickSavePackagePathAsync("title"),
+        ["OnEachCall (storage)"] = hook =>
+            new FakeStorageService { OnEachCall = _ => hook().GetAwaiter().GetResult() }
+                .PickFolderAsync(new Avalonia.Platform.Storage.FolderPickerOpenOptions()),
         [nameof(FakeResourceOpsDialogService.OnImportBatch)] = hook =>
             new FakeResourceOpsDialogService { OnImportBatch = _ => { hook().GetAwaiter().GetResult(); return true; } }
                 .ShowImportBatchAsync(null!),

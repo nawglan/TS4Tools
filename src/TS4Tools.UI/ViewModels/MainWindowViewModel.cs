@@ -34,7 +34,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     private static int MaxRecentFiles => SettingsService.Instance.Settings.MaxRecentFiles;
 
     private DbpfPackage? _package;
-    private readonly IDialogService _dialogs;
+    private readonly AnswerWaitDialogs _dialogs;
     private readonly Func<object, Control?> _viewFactory;
 
     // Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 611-626 (isPackageDirty)
@@ -203,7 +203,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         Func<object, Control?>? viewFactory = null)
     {
         _fileSystem = fileSystem ?? FileSystemService.Instance;
-        _dialogs = dialogs ?? DialogService.Instance;
+        // Behind the decorator of the wait for an answer (issue #319, MainWindowViewModel.AnswerWait.cs).
+        _dialogs = new AnswerWaitDialogs(this, dialogs ?? DialogService.Instance);
         _viewFactory = viewFactory ?? CreateDefaultView;
         // One handler for every change signal (the editor, the wrapper, the property grid). Only a signal that the
         // loaded buffered editor sends itself is an edit of its buffer (see IBufferedEditorViewModel). Every other
@@ -3818,11 +3819,22 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// <summary>
     /// Main window and file pickers. Replaceable so tests can supply paths without a desktop lifetime.
     /// </summary>
+    /// <remarks>
+    /// The getter gives the service behind the decorator of the wait for an answer (issue #319,
+    /// MainWindowViewModel.AnswerWait.cs), so that a picker of the holder of the busy state shows no Stop.
+    /// </remarks>
     internal IStorageService Storage
     {
-        get => _storage ?? AvaloniaStorageService.Instance;
-        set => _storage = value;
+        get => _storageView ??= new AnswerWaitStorage(this, _storage ?? AvaloniaStorageService.Instance);
+        set
+        {
+            _storage = value;
+            _storageView = null;
+        }
     }
+
+    /// <summary>The decorator of <see cref="Storage"/>, made at the first use after each set.</summary>
+    private IStorageService? _storageView;
 
     /// <summary>The main window that owns this view model's dialogs, or null when there is none.</summary>
     private Window? GetTopLevel() => Storage.MainWindow;
@@ -4392,6 +4404,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
     private async Task ShowKeptFileNoticeAsync(string text, Task previous)
     {
+        // Nobody waits for this task: it is no step of a holder of the busy state (MainWindowViewModel.AnswerWait.cs).
+        LeaveHolderFlow();
         // Never fails: this method catches each failure.
         await previous;
         try
@@ -4774,8 +4788,20 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// <summary>
     /// Executes an async task with error handling, updating StatusMessage on failure.
     /// </summary>
+    /// <remarks>
+    /// The view model starts most work that nobody waits for through this method (a change of the selection, the
+    /// reload after a change of the wrappers, the hex view, the preview). Such work is never a step of the operation
+    /// that holds the busy state, also when the holder causes it (an import selects the resource it added, and the
+    /// selection change opens the commit prompt). So it does not carry the flow of the holder
+    /// (<see cref="_holderFlow"/>): a dialog of the work does not mark the holder as waiting for an answer (issue
+    /// #319). The rule is the same for every start with no wait: each such async method that can start in the flow
+    /// of a holder calls <see cref="LeaveHolderFlow"/> as its first step. The remarks of MainWindowViewModel.AnswerWait.cs
+    /// name the other places. The flow is cleared in this async method, so the caller keeps its own: a value that an
+    /// async method sets is not seen by its caller.
+    /// </remarks>
     private async Task RunGuardedAsync(Func<Task> asyncAction, string errorPrefix = "Error")
     {
+        LeaveHolderFlow();
         try
         {
             await asyncAction().ConfigureAwait(true);

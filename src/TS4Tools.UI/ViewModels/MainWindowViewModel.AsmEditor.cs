@@ -170,6 +170,8 @@ public partial class MainWindowViewModel
     private async Task ReadAsmPackageAsync(AsmViewerViewModel viewer, AsmEditSession session, AsmPackageSaveTarget? target,
         AsmPackageKind kind, int packageSession, ulong instance, TaskCompletionSource<IReadOnlyList<string>> clipNames)
     {
+        // Nobody waits for this task: it is no step of a holder of the busy state (MainWindowViewModel.AnswerWait.cs).
+        LeaveHolderFlow();
         if (kind == AsmPackageKind.Game)
         {
             // Never null, or a rename is refused for ever.

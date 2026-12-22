@@ -239,6 +239,8 @@ public partial class MainWindowViewModel
 
     private async Task RunEditorAndDeleteAsync(string command, string arguments, string file)
     {
+        // Nobody waits for this task: it is no step of a holder of the busy state (MainWindowViewModel.AnswerWait.cs).
+        LeaveHolderFlow();
         try
         {
             await ProcessLauncher.RunAsync(command, arguments);

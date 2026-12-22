@@ -69,6 +69,18 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
     /// </summary>
     public List<string> Calls { get; } = [];
 
+    /// <summary>
+    /// Called at the start of each dialog and picker call with its name, before anything else: a guard test checks
+    /// there what the view model shows while the dialog is open (issue #319).
+    /// </summary>
+    public Action<string>? OnEachCall { get; set; }
+
+    private void Record(string call)
+    {
+        Calls.Add(call);
+        if (OnEachCall is { } hook) FakeFailures.Run(nameof(OnEachCall), () => hook(call));
+    }
+
     public List<string> SuggestedExportNames { get; } = [];
 
     /// <summary>If set, the Resource Details dialog stays open until this task completes.</summary>
@@ -76,7 +88,7 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
 
     public async Task<bool> ShowResourceDetailsAsync(ResourceDetailsViewModel details)
     {
-        Calls.Add(nameof(ShowResourceDetailsAsync));
+        Record(nameof(ShowResourceDetailsAsync));
         DetailsShown.Add(details);
         if (DetailsGate is { } gate) await gate;
         return FakeFailures.Run(nameof(OnResourceDetails), () => OnResourceDetails(details));
@@ -87,7 +99,7 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
 
     public async Task<bool> ShowImportBatchAsync(ImportBatchViewModel batch)
     {
-        Calls.Add(nameof(ShowImportBatchAsync));
+        Record(nameof(ShowImportBatchAsync));
         BatchesShown.Add(batch);
         if (WhileImportBatchIsShown is { } action) await FakeFailures.RunAsync(nameof(WhileImportBatchIsShown), action);
         return FakeFailures.Run(nameof(OnImportBatch), () => OnImportBatch(batch));
@@ -95,7 +107,7 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
 
     public Task<IReadOnlyList<string>> PickImportFilesAsync(string title, bool allowMultiple)
     {
-        Calls.Add(nameof(PickImportFilesAsync));
+        Record(nameof(PickImportFilesAsync));
         return Task.FromResult(ImportFiles.Count > 0 ? ImportFiles.Dequeue() : (IReadOnlyList<string>)[]);
     }
 
@@ -104,7 +116,7 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
 
     public async Task<IReadOnlyList<string>> PickPackagesAsync(string title)
     {
-        Calls.Add(nameof(PickPackagesAsync));
+        Record(nameof(PickPackagesAsync));
         if (WhilePackagesPickerIsShown is { } action) await FakeFailures.RunAsync(nameof(WhilePackagesPickerIsShown), action);
         return Packages.Count > 0 ? Packages.Dequeue() : (IReadOnlyList<string>)[];
     }
@@ -114,7 +126,7 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
 
     public async Task<string?> PickReplaceFileAsync(string title, uint resourceType)
     {
-        Calls.Add(nameof(PickReplaceFileAsync));
+        Record(nameof(PickReplaceFileAsync));
         if (ReplaceFileGate is { } gate) await gate;
         return ReplaceFiles.Count > 0 ? ReplaceFiles.Dequeue() : null;
     }
@@ -127,7 +139,7 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
 
     public async Task<string?> PickExportFileAsync(string suggestedFileName, string? startFolder = null)
     {
-        Calls.Add(nameof(PickExportFileAsync));
+        Record(nameof(PickExportFileAsync));
         SuggestedExportNames.Add(suggestedFileName);
         ExportStartFolders.Add(startFolder);
         if (WhileExportFilePickerIsShown is { } action) await FakeFailures.RunAsync(nameof(WhileExportFilePickerIsShown), action);
@@ -136,7 +148,7 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
 
     public async Task<string?> PickExportFolderAsync(string? startFolder = null)
     {
-        Calls.Add(nameof(PickExportFolderAsync));
+        Record(nameof(PickExportFolderAsync));
         ExportStartFolders.Add(startFolder);
         if (WhileExportFolderPickerIsShown is { } action) await FakeFailures.RunAsync(nameof(WhileExportFolderPickerIsShown), action);
         return ExportFolders.Count > 0 ? ExportFolders.Dequeue() : null;
@@ -147,7 +159,7 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
 
     public Task<string?> PickExportPackageAsync()
     {
-        Calls.Add(nameof(PickExportPackageAsync));
+        Record(nameof(PickExportPackageAsync));
         return Task.FromResult(ExportPackages.Count > 0 ? ExportPackages.Dequeue() : null);
     }
 
@@ -156,7 +168,7 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
 
     public async Task<OverwritePromptResult> AskOverwriteAsync(string path)
     {
-        Calls.Add(nameof(AskOverwriteAsync));
+        Record(nameof(AskOverwriteAsync));
         if (WhileOverwriteIsShown is { } action) await FakeFailures.RunAsync(nameof(WhileOverwriteIsShown), action);
         return OverwriteAnswers.Count > 0 ? OverwriteAnswers.Dequeue() : OverwritePromptResult.No;
     }
@@ -166,7 +178,7 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
 
     public async Task<YesNoCancelResult> AskYesNoCancelAsync(string message, string title)
     {
-        Calls.Add(nameof(AskYesNoCancelAsync));
+        Record(nameof(AskYesNoCancelAsync));
         if (WhileYesNoCancelIsShown is { } action) await FakeFailures.RunAsync(nameof(WhileYesNoCancelIsShown), action);
         return YesNoCancelAnswer;
     }
@@ -176,7 +188,7 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
 
     public async Task<ExportDuplicatesPromptResult> AskExportDuplicatesAsync()
     {
-        Calls.Add(nameof(AskExportDuplicatesAsync));
+        Record(nameof(AskExportDuplicatesAsync));
         if (WhileExportDuplicatesIsShown is { } action) await FakeFailures.RunAsync(nameof(WhileExportDuplicatesIsShown), action);
         return ExportDuplicatesAnswer;
     }
@@ -196,7 +208,7 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
 
     public async Task<int> AskChoiceAsync(string message, string title, IReadOnlyList<string> options, int defaultIndex, int cancelIndex)
     {
-        Calls.Add(nameof(AskChoiceAsync));
+        Record(nameof(AskChoiceAsync));
         Choices.Add((message, title, options));
         Messages.Add(message);
         var failure = ChoiceFailure;
@@ -215,7 +227,7 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
 
     public async Task<bool> ConfirmDbcWarningAsync()
     {
-        Calls.Add(nameof(ConfirmDbcWarningAsync));
+        Record(nameof(ConfirmDbcWarningAsync));
         DbcWarningsShown++;
         if (WhileDbcWarningIsShown is { } action) await FakeFailures.RunAsync(nameof(WhileDbcWarningIsShown), action);
         return DbcWarningAnswer;
@@ -223,7 +235,7 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
 
     public Task<IReadOnlyList<(string FileName, byte[] Data)>> ConvertThumbnailImagesAsync()
     {
-        Calls.Add(nameof(ConvertThumbnailImagesAsync));
+        Record(nameof(ConvertThumbnailImagesAsync));
         return Task.FromResult(ThumbnailFiles);
     }
 
@@ -236,7 +248,7 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
 
     public async Task ShowMessageAsync(string message, string title)
     {
-        Calls.Add(nameof(ShowMessageAsync));
+        Record(nameof(ShowMessageAsync));
         Messages.Add(message);
         MessageTitles.Add(title);
         var action = WhileMessageIsShown;

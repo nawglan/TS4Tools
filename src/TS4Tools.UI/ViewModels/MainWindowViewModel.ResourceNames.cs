@@ -252,6 +252,9 @@ public partial class MainWindowViewModel
     /// <summary>The loop of the newest read. It never faults. A test awaits it.</summary>
     internal Task ResourceNamesTask => _lastNameLoop;
 
+    /// <summary>Called at the start of the loop of a read, with the holder of the flow of the loop (issue #319). A test sets it.</summary>
+    internal Action<BusyOperation?>? NameReadStartingForTesting { get; set; }
+
     /// <summary>How often the read let the window handle input after a slice with no resource to read. For tests.</summary>
     internal int NameReadYieldsForTesting { get; private set; }
 
@@ -608,6 +611,10 @@ public partial class MainWindowViewModel
     /// </summary>
     private async Task RunNameReadAsync(NameRead read)
     {
+        // Nobody waits for this task. An import that adds rows starts it in the flow of the import, and it is no step of
+        // that holder (MainWindowViewModel.AnswerWait.cs).
+        LeaveHolderFlow();
+        NameReadStartingForTesting?.Invoke(_holderFlow.Value);
         var token = read.Cts.Token;
         var watch = Stopwatch.StartNew();
         try

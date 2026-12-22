@@ -303,6 +303,8 @@ public partial class MainWindowViewModel
     /// </summary>
     private async Task SetGameClipsWhenScannedAsync(AsmViewerViewModel viewer)
     {
+        // Nobody waits for this task: it is no step of a holder of the busy state (MainWindowViewModel.AnswerWait.cs).
+        LeaveHolderFlow();
         AsmGameScan scan;
         try
         {

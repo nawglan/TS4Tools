@@ -280,6 +280,51 @@ public sealed class StatusBarLayoutTests
             }
         });
 
+    /// <summary>
+    /// Issue #319: while the holder of the busy state waits for an answer in its dialog, the status bar shows no Stop,
+    /// and no bar while the bar has no count (it would move). A count stays, with no Stop. After the answer, the bar
+    /// and Stop come back.
+    /// </summary>
+    [Fact]
+    public Task Busy_WhileADialogOfTheHolderIsOpen_TheBarWithNoCountAndStopAreHidden_AndComeBackAfterTheAnswer() =>
+        WithWindowAsync(1270, "Ready", LongPath, (window, _, _) =>
+        {
+            var viewModel = (MainWindowViewModel)window.DataContext!;
+            var ops = new FakeResourceOpsDialogService();
+            var answer = new TaskCompletionSource();
+            ops.WhileMessageIsShown = () => answer.Task;
+            viewModel.ResourceOpsDialogs = ops;
+            var progress = window.FindControl<StackPanel>("BusyProgressPanel")!;
+            var bar = window.FindControl<ProgressBar>("BusyProgressBar")!;
+            var stop = window.FindControl<Button>("StopBusyButton")!;
+            using var busy = viewModel.TryBeginBusy("Pasting", "resources");
+            busy.Should().NotBeNull();
+            window.UpdateLayout();
+            progress.IsVisible.Should().BeTrue();
+            bar.IsIndeterminate.Should().BeTrue();
+            stop.IsVisible.Should().BeTrue();
+
+            var shown = viewModel.ResourceOpsDialogs.ShowMessageAsync("Question", "Paste");
+            window.UpdateLayout();
+            shown.IsCompleted.Should().BeFalse("the dialog waits for its answer");
+            progress.IsVisible.Should().BeFalse("a bar with no count moves: it is hidden while the dialog is open");
+            stop.IsVisible.Should().BeFalse();
+
+            busy!.Report(3, 10);
+            window.UpdateLayout();
+            progress.IsVisible.Should().BeTrue("a count does not move, so it stays");
+            bar.IsIndeterminate.Should().BeFalse();
+            stop.IsVisible.Should().BeFalse();
+
+            answer.SetResult();
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            shown.IsCompleted.Should().BeTrue();
+            window.UpdateLayout();
+            progress.IsVisible.Should().BeTrue();
+            stop.IsVisible.Should().BeTrue("Stop comes back after the answer");
+            stop.IsEffectivelyEnabled.Should().BeTrue();
+        });
+
     /// <summary>The split follows a status that grows and then shrinks again, in a narrow window.</summary>
     [Fact]
     public Task NarrowWindow_StatusThatGrowsAndShrinks_MovesTheSplitBothWays() =>

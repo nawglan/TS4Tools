@@ -13,6 +13,17 @@ namespace TS4Tools.UI.Tests.Mocks;
 /// </remarks>
 public sealed class FakeDialogService : IDialogService
 {
+    /// <summary>
+    /// Called at the start of each prompt and picker call with its name, before anything else: a guard test checks
+    /// there what the view model shows while the dialog is open (issue #319).
+    /// </summary>
+    public Action<string>? OnEachCall { get; set; }
+
+    private void CallHook(string call)
+    {
+        if (OnEachCall is { } hook) FakeFailures.Run(nameof(OnEachCall), () => hook(call));
+    }
+
     public Queue<CommitPromptResult> CommitAnswers { get; } = new();
 
     public Queue<SavePromptResult> SaveAnswers { get; } = new();
@@ -49,6 +60,7 @@ public sealed class FakeDialogService : IDialogService
 
     private async Task<CommitPromptResult> AskCommitAsync(CommitQuestion question, string resourceName)
     {
+        CallHook(question == CommitQuestion.EditorEdits ? nameof(AskCommitChangesAsync) : nameof(AskCommitExternalChangesAsync));
         CommitPrompts.Add(resourceName);
         CommitQuestions.Add(question);
         if (CommitAnswers.Count == 0)
@@ -68,6 +80,7 @@ public sealed class FakeDialogService : IDialogService
 
     public async Task<SavePromptResult> AskSaveChangesAsync()
     {
+        CallHook(nameof(AskSaveChangesAsync));
         SavePromptCount++;
         if (SaveAnswers.Count == 0)
         {
@@ -92,6 +105,7 @@ public sealed class FakeDialogService : IDialogService
 
     public async Task<string?> PickSavePackagePathAsync(string title, string? suggestedFileName = null)
     {
+        CallHook(nameof(PickSavePackagePathAsync));
         SavePathRequests.Add(title);
         if (SavePathGate is { } gate) await gate;
         var path = SavePaths.Count > 0 ? SavePaths.Dequeue() : null;

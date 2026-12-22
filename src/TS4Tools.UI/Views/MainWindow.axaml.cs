@@ -233,12 +233,14 @@ public partial class MainWindow : Window, IAsyncDisposable
                     // Source: legacy_references/Sims4Tools/s4pe/MainForm.cs line 704 (CommitEnabled = resourceIsDirty)
                     ControlPanel.CommitEnabled = _viewModel.IsResourceDirty;
                 }
-                else if (args.PropertyName == nameof(MainWindowViewModel.IsBusy))
+                else if (args.PropertyName is nameof(MainWindowViewModel.IsBusy)
+                         or nameof(MainWindowViewModel.IsBusyAwaitingAnswer))
                 {
                     // Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 853-863 (UseWaitCursor while saving).
-                    // The Stop button sets its own cursor.
+                    // The Stop button sets its own cursor. A planned difference from legacy: no wait cursor while the
+                    // operation waits for an answer in its dialog, because no work runs then (issue #319).
                     _waitCursor ??= new Cursor(StandardCursorType.Wait);
-                    Cursor = _viewModel.IsBusy ? _waitCursor : null;
+                    Cursor = _viewModel.IsBusy && !_viewModel.IsBusyAwaitingAnswer ? _waitCursor : null;
                 }
             };
             _viewModel.PropertyChanged += _viewModelPropertyChangedHandler;

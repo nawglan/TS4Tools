@@ -559,7 +559,8 @@ public sealed class OutsideReplaceCommitPromptTests : IAsyncDisposable
         batchDialog.SetResult();
         await merge!.WaitAsync(TimeSpan.FromSeconds(30));
 
-        status.Should().StartWith("Resource not replaced. ").And.EndWith("Wait, or press Stop");
+        // The batch waits for an answer in its dialog, so the refusal names no Stop (issue #319).
+        status.Should().StartWith("Resource not replaced. ").And.EndWith("Answer the open dialog first");
         (await StringTableValueAsync(row.Entry!)).Should().Be("Hello");
         TheEditsStay(vm, row, "edited");
     }
@@ -584,7 +585,7 @@ public sealed class OutsideReplaceCommitPromptTests : IAsyncDisposable
         await merge!.WaitAsync(TimeSpan.FromSeconds(30));
 
         status.Should().StartWith("Hex editor changes not applied. ")
-            .And.EndWith($"Wait, or press Stop. The edited data was kept: {editorFile}");
+            .And.EndWith($"Answer the open dialog first. The edited data was kept: {editorFile}");
         _fileSystem.SingleFileWith(edited).Should().Be(editorFile);
         (await StringTableValueAsync(row.Entry!)).Should().Be("Hello");
         TheEditsStay(vm, row, "edited");

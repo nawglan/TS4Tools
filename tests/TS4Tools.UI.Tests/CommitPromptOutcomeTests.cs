@@ -221,6 +221,41 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
         vm.CurrentEditorViewModel.Should().BeOfType<StblEditorViewModel>();
     }
 
+    /// <summary>
+    /// The commit prompt that an import opens when it selects the resource it added is not a step of the import: the
+    /// import does not wait for it (HandleSelectedResourceChangedAsync). So the prompt does not mark the import as
+    /// waiting for an answer, although the import still holds the busy state when the prompt opens (issue #319).
+    /// Before the fix the flow of the holder flowed into the task of the selection change that nobody waits for.
+    /// </summary>
+    [Fact]
+    public async Task ImportSelectsItsResource_TheCommitPromptOfTheSelection_DoesNotMarkTheImportAsWaiting()
+    {
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        await SelectAsync(vm, StblKey);
+        EditStringTable(vm, "edited");
+        var added = new ResourceKey(0x00B2D882, 0, 0x9999);
+        var file = "/single/" + Tgin.From(added).ToFileName();
+        _fileSystem.SetupFile(file, [1, 2, 3]);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard);
+        (bool Busy, bool Awaiting, bool CanStop, bool StopShown)? atThePrompt = null;
+        _dialogs.OnEachCall = call =>
+        {
+            if (call == nameof(IDialogService.AskCommitChangesAsync))
+            {
+                atThePrompt = (vm.IsBusy, vm.IsBusyAwaitingAnswer, vm.CanStopBusy, vm.IsStopBusyShown);
+            }
+        };
+
+        await vm.ImportSingleFileAsync(file, "test");
+        await vm.PendingSelectionTask;
+
+        // A single import has no Stop after its read, and its Stop button shows (disabled) as for any work.
+        atThePrompt.Should().Be((true, false, false, true), "the import holds the state and does not wait for the prompt");
+        _dialogs.CommitPrompts.Should().ContainSingle();
+        vm.IsBusy.Should().BeFalse();
+        vm.SelectedResource!.Key.Should().Be(added);
+    }
+
     // Issue #229 point 2: Discard at the commit prompt of a close that then stops. Legacy clears the selection before
     // it asks to save. The port empties the editor area and keeps the selection, and it loads the selected resource
     // again only if the close stops. The close does not wait for that load.
@@ -614,7 +649,8 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
 
         batchHoldsTheState.Should().BeTrue("the batch took the state while the save prompt was open");
         stillOpen.Should().BeTrue("the package is not closed under a batch");
-        status.Should().EndWith(". Wait, or press Stop.", "the busy check after the save prompt refused the close");
+        status.Should().EndWith(". Answer the open dialog first.",
+            "the busy check after the save prompt refused the close; the batch waits in its dialog (issue #319)");
         readsBeforeTheBatchEnded.Should().Be(0, "nothing is loaded while the batch holds the state");
         selected.Should().BeNull();
         details.Should().Be((string.Empty, string.Empty, string.Empty));
@@ -774,7 +810,9 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
         batchHoldsTheState.Should().BeTrue("the batch took the state while the settings were saved");
         closes.Should().BeFalse("the window is not closed under a batch");
         vm.HasOpenPackage.Should().BeTrue();
-        status.Should().EndWith("Close the window after it ends, or press Stop.");
+        // The batch waits for an answer in its dialog: no Stop to name (issue #319).
+        status.Should().EndWith(
+            ". Answer the open dialog first. If you cannot find or answer it, close the window again in 10 seconds to exit.");
         readsBeforeTheBatchEnded.Should().Be(0, "nothing is loaded while the batch holds the state");
         selected.Should().BeNull();
         details.Should().Be((string.Empty, string.Empty, string.Empty));

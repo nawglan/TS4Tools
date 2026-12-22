@@ -51,11 +51,28 @@ public partial class MainWindowViewModel
     /// <summary>
     /// Dialogs and pickers used by the resource operations. Settable so tests can script them.
     /// </summary>
+    /// <remarks>
+    /// The getter gives the service behind the decorator of the wait for an answer (issue #319,
+    /// MainWindowViewModel.AnswerWait.cs), so that a dialog of the holder of the busy state shows no Stop.
+    /// </remarks>
     internal IResourceOpsDialogService ResourceOpsDialogs
     {
-        get => _resourceOpsDialogs ?? ResourceOpsDialogService.Instance;
-        set => _resourceOpsDialogs = value;
+        get => _resourceOpsDialogsView ??= new AnswerWaitResourceOpsDialogs(this, UndecoratedResourceOpsDialogs);
+        set
+        {
+            _resourceOpsDialogs = value;
+            _resourceOpsDialogsView = null;
+        }
     }
+
+    /// <summary>
+    /// The service of <see cref="ResourceOpsDialogs"/> with no decorator, for the one question that is never one of the
+    /// holder of the busy state: the question to exit while an operation does not end.
+    /// </summary>
+    private IResourceOpsDialogService UndecoratedResourceOpsDialogs => _resourceOpsDialogs ?? ResourceOpsDialogService.Instance;
+
+    /// <summary>The decorator of <see cref="ResourceOpsDialogs"/>, made at the first use after each set.</summary>
+    private IResourceOpsDialogService? _resourceOpsDialogsView;
 
     /// <summary>
     /// Compressed state of the selection: true if all selected are compressed, false if none
@@ -422,6 +439,8 @@ public partial class MainWindowViewModel
     /// </remarks>
     private async Task ShowReplacedEditsDroppedAsync(string resourceName)
     {
+        // Nobody waits for this task: it is no step of a holder of the busy state (MainWindowViewModel.AnswerWait.cs).
+        LeaveHolderFlow();
         var message = ReplacedResourceEditsDroppedMessage(resourceName);
         try
         {
@@ -4125,6 +4144,8 @@ public partial class MainWindowViewModel
             }
             catch (Exception ex) when (ex is PackageFormatException or InvalidDataException or IOException or UnauthorizedAccessException)
             {
+                // Nothing runs after this failure: the bar must not keep "Exporting..." (as for Abandon below).
+                if (IsStatusOfHolder(busy, StatusMessage, "Exporting...")) StatusMessage = status;
                 await ResourceOpsDialogs.ShowMessageAsync(ErrorText.Redact($"Export cannot begin.  Could not open target package:\n{targetPath}\n\n{ErrorText.Of(ex)}"), "Export to package");
                 return;
             }
@@ -4136,7 +4157,13 @@ public partial class MainWindowViewModel
                 if (!isNew)
                 {
                     var answer = await ResourceOpsDialogs.AskExportDuplicatesAsync();
-                    if (answer == ExportDuplicatesPromptResult.Abandon) return;
+                    if (answer == ExportDuplicatesPromptResult.Abandon)
+                    {
+                        // Nothing runs after an Abandon: the bar must not keep "Exporting...". The status from before
+                        // comes back over a text of the holder only, so a newer status of another command stays.
+                        if (IsStatusOfHolder(busy, StatusMessage, "Exporting...")) StatusMessage = status;
+                        return;
+                    }
                     replace = answer == ExportDuplicatesPromptResult.Replace;
                 }
 
