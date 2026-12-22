@@ -391,6 +391,47 @@ public sealed class OutsideReplaceCommitPromptTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task ReplaceResource_WhileTheFileIsRead_TheStatusSaysSo_AndTheReplaceReplacesIt()
+    {
+        // Review of GitHub issue 317: on a slow share the user picked a file and saw nothing until the replace (or its
+        // question) came minutes later.
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        await SelectAsync(vm, StblKey);
+        var replacement = StringTable("replaced");
+        SetUpReplaceFile(replacement);
+        var read = new TaskCompletionSource();
+        _fileSystem.BeforeReadBytes = _ => read.Task;
+
+        var replace = vm.ReplaceResourceCommand.ExecuteAsync(null);
+        vm.StatusMessage.Should().Be(MainWindowViewModel.ReadingStatus("/replacement.bin"));
+        read.SetResult();
+        await replace;
+
+        vm.StatusMessage.Should().Be($"Replaced with {replacement.Length:N0} bytes");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReplaceResource_TheReadFails_PutsBackTheStatusFromBefore_UnlessANewerStatusCame(bool newer)
+    {
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        await SelectAsync(vm, StblKey);
+        SetUpReplaceFile(StringTable("replaced"));
+        vm.StatusMessage = "Before the replace";
+        var read = new TaskCompletionSource();
+        _fileSystem.BeforeReadBytes = _ => read.Task;
+
+        var replace = vm.ReplaceResourceCommand.ExecuteAsync(null);
+        if (newer) vm.StatusMessage = "A newer status";
+        read.SetException(new IOException("The network name is no longer available."));
+        await replace;
+
+        _ops.Messages.Should().ContainSingle().Which.Should().Contain("No changes made");
+        vm.StatusMessage.Should().Be(newer ? "A newer status" : "Before the replace");
+    }
+
+    [Fact]
     public async Task ReplaceResource_AnotherResourceHasUncommittedEdits_DoesNotAsk_AndTheEditsStay()
     {
         // The replace does not touch the edits of another resource. The picker does not block the window, so the

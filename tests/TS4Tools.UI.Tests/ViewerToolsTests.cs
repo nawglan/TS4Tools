@@ -211,8 +211,126 @@ public sealed class ViewerToolsTests
 
         (await import).Should().BeFalse();
         vm.IsResourceDirty.Should().BeFalse("the resource loaded now is not the one the user imported into");
-        vm.StatusMessage.Should().Be(MainWindowViewModel.ImportTargetChangedStatus("late.dds"));
+        vm.StatusMessage.Should().Be(MainWindowViewModel.ImportOtherResourceLoadedStatus("late.dds"));
         new ImageResource(second, await ReadAsync(package, second)).Width.Should().Be(8);
+    }
+
+    /// <summary>Two DST images of 8 x 8 pixels; the first is loaded. A read of /in/late.dds (16 x 16) waits for the
+    /// task that the test completes.</summary>
+    private async Task<(MainWindowViewModel Vm, DbpfPackage Package, ResourceKey First, ResourceKey Second,
+        TaskCompletionSource Read)> SelectWithBlockedReadAsync()
+    {
+        var first = new ResourceKey(ImageResourceFactory.DstType, 0, 1);
+        var second = new ResourceKey(ImageResourceFactory.DstType, 0, 2);
+        var package = DbpfPackage.CreateNew();
+        package.AddResource(first, ViewerRoutingTests.CreateDds(8, 8));
+        package.AddResource(second, ViewerRoutingTests.CreateDds(8, 8));
+        var vm = await SelectAsync(package, first);
+        _fileSystem.SetupFile("/in/late.dds", ViewerRoutingTests.CreateDds(16, 16));
+        var read = new TaskCompletionSource();
+        _fileSystem.BeforeReadBytes = path => path == "/in/late.dds" ? read.Task : Task.CompletedTask;
+        return (vm, package, first, second, read);
+    }
+
+    [Fact]
+    public async Task ImportDds_ASecondImportIntoTheSameResourceEndsFirst_TheLateDataDoesNotOverwriteIt()
+    {
+        // Review of GitHub issue 317: the other imports into the editor stay enabled while a read waits, and the wrapper
+        // stays the same object after an edit. A newer import that lands first is an edit: the older read that returns
+        // after it must not overwrite it with no word.
+        var (vm, package, first, _, read) = await SelectWithBlockedReadAsync();
+        _fileSystem.SetupFile("/in/quick.dds", ViewerRoutingTests.CreateDds(4, 4));
+
+        var late = vm.ImportIntoCurrentAsync(ResourceImportKind.Dds, "/in/late.dds");
+        (await vm.ImportIntoCurrentAsync(ResourceImportKind.Dds, "/in/quick.dds")).Should().BeTrue();
+        read.SetResult();
+
+        (await late).Should().BeFalse();
+        vm.StatusMessage.Should().Be(MainWindowViewModel.ImportResourceChangedStatus("late.dds"));
+        vm.IsResourceDirty.Should().BeTrue("the import that landed stays");
+        vm.CommitCommand.Execute(null);
+        new ImageResource(first, await ReadAsync(package, first)).Width.Should().Be(4, "the late data went nowhere");
+    }
+
+    [Fact]
+    public async Task ImportDds_TheResourceIsClosedWhileTheFileIsRead_SaysThatItWasClosed()
+    {
+        var (vm, _, _, _, read) = await SelectWithBlockedReadAsync();
+
+        var import = vm.ImportIntoCurrentAsync(ResourceImportKind.Dds, "/in/late.dds");
+        vm.SelectedResource = null;
+        await vm.PendingSelectionTask;
+        read.SetResult();
+
+        (await import).Should().BeFalse();
+        vm.StatusMessage.Should().Be(MainWindowViewModel.ImportResourceClosedStatus("late.dds"),
+            "no other resource was loaded: the text must not say so");
+    }
+
+    [Fact]
+    public async Task ImportDds_TheSameResourceIsLoadedAgainWhileTheFileIsRead_SaysThatItWasLoadedAgain()
+    {
+        var (vm, package, first, second, read) = await SelectWithBlockedReadAsync();
+
+        var import = vm.ImportIntoCurrentAsync(ResourceImportKind.Dds, "/in/late.dds");
+        vm.SelectedResource = vm.Resources.Single(r => r.Key == second);
+        await vm.PendingSelectionTask;
+        vm.SelectedResource = vm.Resources.Single(r => r.Key == first);
+        await vm.PendingSelectionTask;
+        read.SetResult();
+
+        (await import).Should().BeFalse();
+        vm.StatusMessage.Should().Be(MainWindowViewModel.ImportResourceReloadedStatus("late.dds"));
+        vm.IsResourceDirty.Should().BeFalse();
+        new ImageResource(first, await ReadAsync(package, first)).Width.Should().Be(8);
+    }
+
+    [Fact]
+    public async Task ImportDds_AnOperationTakesTheBusyStateWhileTheFileIsRead_SaysThatTheFileWasNotImported()
+    {
+        // Review of GitHub issue 317: the refusal of the busy state alone named only the other operation, and the user
+        // could think that the file was imported.
+        var (vm, _, _, _, read) = await SelectWithBlockedReadAsync();
+
+        var import = vm.ImportIntoCurrentAsync(ResourceImportKind.Dds, "/in/late.dds");
+        var busy = vm.TryBeginBusy("Duplicating", "resources")!;
+        read.SetResult();
+
+        (await import).Should().BeFalse();
+        vm.IsResourceDirty.Should().BeFalse();
+        var refused = MainWindowViewModel.ImportBusyStatus("late.dds", "Duplicating");
+        refused.Should().StartWith("Not imported: ");
+        vm.StatusMessage.Should().Be(refused);
+
+        busy.Dispose();
+        vm.StatusMessage.Should().Be(refused, "the result of the import is still true after the operation ended");
+    }
+
+    [Fact]
+    public async Task ImportDds_WhileTheFileIsRead_TheStatusSaysSo()
+    {
+        // Review of GitHub issue 317: on a slow share the user picked a file and saw nothing while it was read.
+        var (vm, _, _, _, read) = await SelectWithBlockedReadAsync();
+
+        var import = vm.ImportIntoCurrentAsync(ResourceImportKind.Dds, "/in/late.dds");
+        vm.StatusMessage.Should().Be(MainWindowViewModel.ReadingStatus("/in/late.dds"));
+        MainWindowViewModel.ReadingStatus("/in/late.dds").Should().Be("Reading /in/late.dds...");
+        read.SetResult();
+
+        (await import).Should().BeTrue();
+        vm.StatusMessage.Should().Be("Imported late.dds - commit to keep the change");
+    }
+
+    [Fact]
+    public async Task ImportDds_TheReadFails_TheErrorReplacesTheReadingStatus()
+    {
+        var (vm, _, _, _, read) = await SelectWithBlockedReadAsync();
+
+        var import = vm.ImportIntoCurrentAsync(ResourceImportKind.Dds, "/in/late.dds");
+        read.SetException(new IOException("The network name is no longer available."));
+
+        (await import).Should().BeFalse();
+        vm.StatusMessage.Should().Be("Import error: The network name is no longer available.");
     }
 
     [Fact]

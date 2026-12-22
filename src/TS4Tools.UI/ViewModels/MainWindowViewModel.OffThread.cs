@@ -109,6 +109,13 @@ public partial class MainWindowViewModel
     internal static string OpenNoAnswerStatus(string path) =>
         $"Stopped waiting for {ErrorText.Redact(path)}: it did not answer. Nothing was opened.";
 
+    /// <summary>
+    /// The status while a file that the user chose is read with no busy state held (an import into the resource in the
+    /// editor, Replace Resource): on a slow or dropped share the read can take minutes, and the user must see that the
+    /// command still waits.
+    /// </summary>
+    internal static string ReadingStatus(string path) => $"Reading {ErrorText.Redact(path)}...";
+
     /// <summary>The outcome of <see cref="ReadFileUnlessStoppedAsync"/>.</summary>
     /// <param name="Data">The bytes of the file; null when the user pressed Stop.</param>
     /// <param name="NoAnswer">Whether the Stop abandoned the read before it returned (the file did not answer).</param>

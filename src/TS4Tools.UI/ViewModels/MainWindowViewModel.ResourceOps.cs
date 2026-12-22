@@ -1291,6 +1291,13 @@ public partial class MainWindowViewModel
         var path = await ResourceOpsDialogs.PickReplaceFileAsync("Replace Resource", entry.Key.ResourceType);
         if (string.IsNullOrEmpty(path)) return;
 
+        // The status says that the file is read: on a slow or dropped share that can take minutes, and the question
+        // about edits or the replace would then come with no sign before (review of GitHub issue 317). After the read
+        // the status from before comes back, as after the other waits (FileExistsBeforeOpenAsync), unless a newer
+        // status replaced the text of the wait. The steps after the read set their own status.
+        var status = StatusMessage;
+        var reading = ReadingStatus(path);
+        StatusMessage = reading;
         byte[] data;
         try
         {
@@ -1298,10 +1305,12 @@ public partial class MainWindowViewModel
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            if (StatusMessage == reading) StatusMessage = status;
             await ResourceOpsDialogs.ShowMessageAsync(ErrorText.Redact($"Could not open file:\n{path}.\nNo changes made.\n\n{ErrorText.Of(ex)}"), "Replace Resource");
             return;
         }
 
+        if (StatusMessage == reading) StatusMessage = status;
         await ReplaceWithFileDataAsync(item, entry, packageSession, data);
     }
 
