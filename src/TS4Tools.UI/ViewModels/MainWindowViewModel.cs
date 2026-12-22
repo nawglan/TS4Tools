@@ -943,6 +943,15 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     private int _detailsLoadVersion;
 
     /// <summary>
+    /// The row whose data a selection load reads right now: set when the load knows its row, and cleared when that
+    /// load ends in any way (it ends, fails or is out of date) or a newer load starts. It is null at all other
+    /// times, also when the editor is empty and a row is still selected (Discard of a close, a replace of the row by
+    /// a batch, a load that failed). An import that waits for a file uses it to tell a load that still runs from an
+    /// editor that is empty and stays so (<see cref="ReadForCurrentResourceAsync"/>).
+    /// </summary>
+    private ResourceItemViewModel? _resourceBeingLoaded;
+
+    /// <summary>
     /// Identifies the uncommitted edits in the editor. It changes each time the editor gets other content (a load,
     /// a reload after a replace from outside, a clear: <see cref="SetResourceEditState"/> and
     /// <see cref="ClearResourceEditState"/>, the only methods that change the loaded resource) and each time the
@@ -958,6 +967,22 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     {
         if (!value) _editState++;
     }
+
+    /// <summary>
+    /// Counts the changes of the content of the editor: each load and each clear (<see cref="SetResourceEditState"/>,
+    /// <see cref="ClearResourceEditState"/>) and each edit that the editor, the wrapper, the property grid or a command
+    /// of the editor reports (<see cref="OnResourceEdited"/>, also for a package that is open read-only and for a
+    /// resource that a new one replaced, whose edits do not become committable). Code that awaits before it changes
+    /// the content (an import into the resource in the editor, which reads a file) takes it before the await: if it is
+    /// the same after the await, the editor holds what it held then (review of GitHub issue 317).
+    /// </summary>
+    /// <remarks>
+    /// <see cref="_editState"/> does not do for this: it does not change on an edit of an editor that is changed
+    /// already. <see cref="_editsReported"/> does not either: it skips the edits that do not become committable. A
+    /// commit does not count: it writes the content into the package and does not change it. No legacy counterpart:
+    /// legacy reads the file of an import on the UI thread, so nothing can change during the read.
+    /// </remarks>
+    private int _editorContentVersion;
 
     /// <summary>
     /// Loads the selected resource into the editor area: the info pane, the editor and its view, the property grid
@@ -998,6 +1023,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     private async Task UpdateSelectedResourceDetailsAsync()
     {
         var version = ++_detailsLoadVersion;
+        _resourceBeingLoaded = null;
         ResourceItemViewModel item;
 
         // The row that this load reads; null until the load knows it. The filter of the first catch clause uses it,
@@ -1021,6 +1047,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
             item = SelectedResource;
             reading = item;
+            _resourceBeingLoaded = item;
             var key = item.Key;
             SelectedResourceTypeName = item.TypeName;
             SelectedResourceKey = item.DisplayKey;
@@ -1086,6 +1113,11 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             ClearEditorArea();
             SelectedResourceInfo = string.Empty;
             throw;
+        }
+        finally
+        {
+            // Only the newest load clears the field: a newer load has set its own row (or null) already.
+            if (version == _detailsLoadVersion) _resourceBeingLoaded = null;
         }
 
         // Reached only when the try ran to its end: a stale load, no selection and a row that is not in the package
@@ -1171,6 +1203,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         ReadOnlyMemory<byte>? entryData)
     {
         _editState++;
+        _editorContentVersion++;
         _entryData = entryData;
         _loadedResourceItem = item;
         _currentEditorViewModel = editorViewModel;
@@ -1205,6 +1238,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     private void ClearResourceEditState()
     {
         _editState++;
+        _editorContentVersion++;
         if (_currentEditor is IBufferedEditorViewModel buffered)
         {
             buffered.PendingEditsEnded -= _pendingEditsEndedHandler;
@@ -1260,6 +1294,10 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         // change committable then (ReportEditsOfRestoredResource), and a Revert after it must not take the wrapper
         // for the stored data.
         if (!inEditorBuffer) _wrapperEdited = true;
+
+        // Before the returns too: an import that waits for its file must not overwrite an edit that cannot be
+        // committed (a read-only package) either.
+        _editorContentVersion++;
 
         // A package opened read-only cannot accept ReplaceResource, so edits there are
         // view-only and never become committable.

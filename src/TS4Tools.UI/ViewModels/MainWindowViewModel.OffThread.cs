@@ -109,6 +109,69 @@ public partial class MainWindowViewModel
     internal static string OpenNoAnswerStatus(string path) =>
         $"Stopped waiting for {ErrorText.Redact(path)}: it did not answer. Nothing was opened.";
 
+    /// <summary>
+    /// The status while a file that the user chose is read with no busy state held (an import into the resource in the
+    /// editor, Replace Resource): on a slow or dropped share the read can take minutes, and the user must see that the
+    /// command still waits.
+    /// </summary>
+    internal static string ReadingStatus(string path) => $"Reading {ErrorText.Redact(path)}...";
+
+    /// <summary>The outcome of <see cref="ReadFileUnlessStoppedAsync"/>.</summary>
+    /// <param name="Data">The bytes of the file; null when the user pressed Stop.</param>
+    /// <param name="NoAnswer">Whether the Stop abandoned the read before it returned (the file did not answer).</param>
+    private readonly record struct FileRead(byte[]? Data, bool NoAnswer)
+    {
+        /// <summary>Whether the user pressed Stop: nothing of the file may be used.</summary>
+        public bool Stopped => Data == null;
+    }
+
+    /// <summary>
+    /// Reads a file that the user chose, for a command that holds <paramref name="busy"/> (GitHub issue 317). Stop
+    /// ends the wait at once, also when the read is blocked (a share that dropped): the command can then release the
+    /// busy state and keep what it did before. A holder with no Stop offers Stop for the read alone, because a read
+    /// that never returns would hold the state for good, and stops offering it after the read.
+    /// </summary>
+    /// <remarks>
+    /// A Stop pressed in the moment between the end of the read and this method counts too: the user asked to stop
+    /// before the data was used, and a holder with no Stop would otherwise keep a Stop request that it never handles.
+    /// The data that an abandoned read returns later is ignored (<see cref="WaitUnlessStoppedAsync{T}"/>): it holds
+    /// no handle, so there is nothing to free. Planned difference from legacy: s4pe and its DDS helper read the file
+    /// on the UI thread and cannot stop the read (legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 791-794,
+    /// ImportFile; legacy_references/Sims4Tools/s4pe Helpers/DDSHelper/Import.cs line 59).
+    /// </remarks>
+    private async Task<FileRead> ReadFileUnlessStoppedAsync(string path, BusyOperation busy)
+    {
+        var offerStop = !busy.CanStop;
+        if (offerStop) busy.CanStop = true;
+        try
+        {
+            var read = await WaitUnlessStoppedAsync(_fileSystem.ReadAllBytesAsync(path), busy);
+            if (read.Stopped) return new FileRead(null, NoAnswer: true);
+            return busy.IsStopRequested ? new FileRead(null, NoAnswer: false) : new FileRead(read.Value, false);
+        }
+        finally
+        {
+            if (offerStop) busy.CanStop = false;
+        }
+    }
+
+    /// <summary>
+    /// The status after a Stop that abandoned the read of <paramref name="path"/> in an import, with the result of the
+    /// import (such as "Nothing was imported." or "2 of 5 files imported.").
+    /// </summary>
+    internal static string ReadNoAnswerStatus(string path, string result) =>
+        $"Stopped waiting for {ErrorText.Redact(path)}: it did not answer. {result}";
+
+    /// <summary>The result of an import of one item that a Stop ended before it changed the package.</summary>
+    internal const string NothingImported = "Nothing was imported.";
+
+    /// <summary>The status after a Stop in the moment after the read of one item, before it was imported.</summary>
+    internal const string SingleImportStoppedStatus = "Stopped. " + NothingImported;
+
+    /// <summary>The status after a Stop ended the read of <paramref name="path"/>, the one file of an import.</summary>
+    private static string SingleImportStopStatus(string path, FileRead read) =>
+        read.NoAnswer ? ReadNoAnswerStatus(path, NothingImported) : SingleImportStoppedStatus;
+
     /// <summary>The status after a Stop while the old package closed, before the open of the new one.</summary>
     internal const string LoadStoppedStatus = "Stopped. Nothing was opened.";
 

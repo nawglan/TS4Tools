@@ -82,6 +82,57 @@ public sealed class ImageEditTests
 
     #region Import from image
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ImageFile_AnotherResourceIsLoadedWhileTheFileIsRead_TheImageGoesIntoNoResource(bool alpha)
+    {
+        // GitHub issue 317: the window stays free while the file is read, so the user can load another resource before
+        // a slow read returns. The late image must not go into it.
+        var other = new ResourceKey(ImageResourceFactory.DstType, 0, 2);
+        var (vm, package) = await OpenAsync(DdsKey, SolidDds(255, 0, 0));
+        package.AddResource(other, SolidDds(0, 255, 0));
+        await vm.AttachPackageAsync(package, "");
+        vm.SelectedResource = vm.Resources.Single(r => r.Key == DdsKey);
+        await vm.PendingSelectionTask;
+        _fileSystem.SetupFile("/in/late.png", [1, 2, 3, 4]);
+        var read = new TaskCompletionSource();
+        _fileSystem.BeforeReadBytes = _ => read.Task;
+
+        var import = alpha ? vm.SetAlphaFromGreyscaleFileAsync("/in/late.png") : vm.ImportImageIntoCurrentAsync("/in/late.png");
+        vm.SelectedResource = vm.Resources.Single(r => r.Key == other);
+        await vm.PendingSelectionTask;
+        read.SetResult();
+
+        (await import).Should().BeFalse();
+        vm.IsResourceDirty.Should().BeFalse("the resource loaded now is not the one the user imported into");
+        vm.StatusMessage.Should().Be(MainWindowViewModel.ImportOtherResourceLoadedStatus("late.png"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ImageFile_TheSameResourceIsEditedWhileTheFileIsRead_TheEditStays(bool alpha)
+    {
+        // Review of GitHub issue 317: an edit keeps the same wrapper object, so the check of the wrapper alone let the
+        // late image overwrite the edit with no word.
+        var (vm, package) = await OpenAsync(DdsKey, SolidDds(255, 0, 0, 128));
+        _fileSystem.SetupFile("/in/late.png", [1, 2, 3, 4]);
+        var read = new TaskCompletionSource();
+        _fileSystem.BeforeReadBytes = _ => read.Task;
+
+        var import = alpha ? vm.SetAlphaFromGreyscaleFileAsync("/in/late.png") : vm.ImportImageIntoCurrentAsync("/in/late.png");
+        vm.DeleteAlphaChannelCommand.Execute(null);
+        read.SetResult();
+
+        (await import).Should().BeFalse();
+        vm.StatusMessage.Should().Be(MainWindowViewModel.ImportResourceChangedStatus("late.png"));
+        vm.CommitCommand.Execute(null);
+        var image = await ReadDdsAsync(package, DdsKey);
+        image.Width.Should().Be(8, "the image of the late read went nowhere");
+        Pixel(image, 0, 0).A.Should().Be(255, "the edit made during the read stays");
+    }
+
     [Fact]
     public async Task ImportImage_IntoDds_StoresAConvertedDdsOnCommit()
     {

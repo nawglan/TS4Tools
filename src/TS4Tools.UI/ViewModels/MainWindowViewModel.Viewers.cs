@@ -411,9 +411,9 @@ public partial class MainWindowViewModel
     internal async Task<bool> ImportIntoCurrentAsync(ResourceImportKind kind, string path)
     {
         if (_currentResourceWrapper == null || _loadedResourceItem == null || RefuseWhileBusy()) return false;
+        if (await ReadForCurrentResourceAsync(path) is not { } bytes) return false;
         try
         {
-            var bytes = await _fileSystem.ReadAllBytesAsync(path);
             ResourceImageTools.Import(_currentResourceWrapper, kind, bytes);
         }
         catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException or IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
@@ -437,6 +437,122 @@ public partial class MainWindowViewModel
         StatusMessage = $"Imported {_fileSystem.GetFileName(path)} - commit to keep the change";
         return true;
     }
+
+    /// <summary>
+    /// Reads the file of an import into the resource in the editor, and checks after the read that the data may still
+    /// go into that resource. Null if not: the read failed, the content of the editor changed meanwhile, or an
+    /// operation holds the busy state now (the status says which, and names the file).
+    /// </summary>
+    /// <remarks>
+    /// No busy state is held during the read, so the window stays free (GitHub issue 317). The real read runs off the
+    /// UI thread (FileSystemService), and a read that blocks (a share that dropped) disables only the command that
+    /// waits for it. The status says that the file is read, because on a slow share that can take minutes.
+    /// <para>
+    /// While it waits the user can load another resource, close it, edit it, or run another import into it, which
+    /// can end first. The data of the late read must go into none of these: it would overwrite the work that the user
+    /// did after the choice of the file, with no word. So the count of changes of the content of the editor
+    /// (<see cref="_editorContentVersion"/>) is taken before the read, and the import goes on only if it is the same
+    /// after it. The wrapper and the row from before the read word the refusal by its cause. An import that landed
+    /// first is an edit too, so of two imports that wait at the same time, the one that returns second is refused.
+    /// The other imports into the editor stay enabled during the read: a read that never returns would otherwise
+    /// disable them for good.
+    /// </para>
+    /// <para>
+    /// The result (the import, or the refusal) always sets the status, also over a status that came during the read:
+    /// the user chose the file and must learn whether it was used. A refusal for the busy state is not recorded as a
+    /// text of the holder (<see cref="SetStatusOf"/>): it says what happened to the file, which stays true after the
+    /// holder ended, so the holder must not put back the status from before over it.
+    /// </para>
+    /// <para>
+    /// Planned difference from legacy: the legacy DDS helper reads the file on its UI thread
+    /// (legacy_references/Sims4Tools/s4pe Helpers/DDSHelper/Import.cs line 59), so nothing else can happen during the
+    /// read and no such check is needed there.
+    /// </para>
+    /// </remarks>
+    private async Task<byte[]?> ReadForCurrentResourceAsync(string path)
+    {
+        var wrapper = _currentResourceWrapper;
+        var row = _loadedResourceItem;
+        var version = _editorContentVersion;
+        StatusMessage = ReadingStatus(path);
+        byte[] bytes;
+        try
+        {
+            bytes = await _fileSystem.ReadAllBytesAsync(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            StatusMessage = $"Import error: {ErrorText.Of(ex)}";
+            return null;
+        }
+
+        var fileName = _fileSystem.GetFileName(path);
+        if (_editorContentVersion != version)
+        {
+            // Decide by the loaded row, not by the wrapper: a resource that cannot be wrapped (damaged data) is
+            // loaded with an error view and no wrapper.
+            // While a load reads its data no row is loaded (the load empties the editor first), so the row that is
+            // being loaded counts: then the text follows that row, not "closed". The selected row does not count: the
+            // editor can be empty with a row still selected and no load running (Discard of a close, a replace by a
+            // batch, a load that failed).
+            var current = _loadedResourceItem ?? _resourceBeingLoaded;
+            StatusMessage = current == null ? ImportResourceClosedStatus(fileName)
+                : !IsSameResource(current, row) ? ImportOtherResourceLoadedStatus(fileName)
+                : _loadedResourceItem == null || !ReferenceEquals(_currentResourceWrapper, wrapper)
+                    ? ImportResourceReloadedStatus(fileName)
+                : ImportResourceChangedStatus(fileName);
+            return null;
+        }
+        if (BusyHolder is { } busy)
+        {
+            StatusMessage = ImportBusyStatus(fileName,
+                ActiveSave is { } save ? $"Saving {save.FileName}" : busy.DescribeProgress());
+            return null;
+        }
+        return bytes;
+    }
+
+    /// <summary>
+    /// Whether two rows stand for the same resource: the same row, or rows of the same entry (the list can make new
+    /// rows, for example after a change of the filter).
+    /// </summary>
+    private static bool IsSameResource(ResourceItemViewModel? a, ResourceItemViewModel? b) =>
+        ReferenceEquals(a, b) || (a?.Entry is { } entry && ReferenceEquals(entry, b?.Entry));
+
+    /// <summary>
+    /// The status when another resource was loaded in the editor while the file <paramref name="fileName"/> of an
+    /// import into the current resource was read.
+    /// </summary>
+    internal static string ImportOtherResourceLoadedStatus(string fileName) =>
+        $"Not imported: another resource was loaded while {fileName} was read. Select the resource and import it again.";
+
+    /// <summary>
+    /// The status when the resource of an import was loaded again (a new copy of it is in the editor, or a load of it
+    /// still runs: a selection of another row and back, a replace from outside the editor) while the file <paramref name="fileName"/> was read.
+    /// </summary>
+    internal static string ImportResourceReloadedStatus(string fileName) =>
+        $"Not imported: the resource was loaded again while {fileName} was read. Import it again.";
+
+    /// <summary>
+    /// The status when no resource is in the editor any more (the package was closed, the resource was deleted or
+    /// deselected) after the file <paramref name="fileName"/> of an import was read.
+    /// </summary>
+    internal static string ImportResourceClosedStatus(string fileName) =>
+        $"Not imported: the resource was closed while {fileName} was read. Nothing was changed.";
+
+    /// <summary>
+    /// The status when the resource of an import was changed in the editor (an edit, another import) while the file
+    /// <paramref name="fileName"/> was read.
+    /// </summary>
+    internal static string ImportResourceChangedStatus(string fileName) =>
+        $"Not imported: the resource was changed while {fileName} was read. Import it again to replace the change.";
+
+    /// <summary>
+    /// The status when an operation took the busy state while the file <paramref name="fileName"/> of an import was
+    /// read. <paramref name="operation"/> names it, such as "Importing 1 of 3" (<see cref="BusyOperation.DescribeProgress"/>).
+    /// </summary>
+    internal static string ImportBusyStatus(string fileName, string operation) =>
+        $"Not imported: an operation started while {fileName} was read ({operation}). Import it again when it ends.";
 
     /// <summary>Decodes PNG/JPEG files (replaceable for tests; Avalonia's Bitmap needs a rendering platform).</summary>
     internal Func<byte[], DecodedImage?> ImageDecoder { get; set; } = ImageFileDecoder.Decode;
@@ -483,16 +599,7 @@ public partial class MainWindowViewModel
 
     private async Task<DecodedImage?> DecodeImageFileAsync(string path)
     {
-        byte[] bytes;
-        try
-        {
-            bytes = await _fileSystem.ReadAllBytesAsync(path);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            StatusMessage = $"Import error: {ErrorText.Of(ex)}";
-            return null;
-        }
+        if (await ReadForCurrentResourceAsync(path) is not { } bytes) return null;
 
         var decoded = ImageDecoder(bytes);
         if (decoded == null)

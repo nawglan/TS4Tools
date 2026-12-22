@@ -12,7 +12,7 @@
 # script never reads or changes it.
 set -euo pipefail
 
-repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 
 usage() {
   echo "usage: scripts/check-format.sh [--fix] [--no-restore]" >&2

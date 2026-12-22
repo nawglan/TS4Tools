@@ -1291,6 +1291,13 @@ public partial class MainWindowViewModel
         var path = await ResourceOpsDialogs.PickReplaceFileAsync("Replace Resource", entry.Key.ResourceType);
         if (string.IsNullOrEmpty(path)) return;
 
+        // The status says that the file is read: on a slow or dropped share that can take minutes, and the question
+        // about edits or the replace would then come with no sign before (review of GitHub issue 317). After the read
+        // the status from before comes back, as after the other waits (FileExistsBeforeOpenAsync), unless a newer
+        // status replaced the text of the wait. The steps after the read set their own status.
+        var status = StatusMessage;
+        var reading = ReadingStatus(path);
+        StatusMessage = reading;
         byte[] data;
         try
         {
@@ -1298,10 +1305,12 @@ public partial class MainWindowViewModel
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            if (StatusMessage == reading) StatusMessage = status;
             await ResourceOpsDialogs.ShowMessageAsync(ErrorText.Redact($"Could not open file:\n{path}.\nNo changes made.\n\n{ErrorText.Of(ex)}"), "Replace Resource");
             return;
         }
 
+        if (StatusMessage == reading) StatusMessage = status;
         await ReplaceWithFileDataAsync(item, entry, packageSession, data);
     }
 
@@ -1801,7 +1810,7 @@ public partial class MainWindowViewModel
     /// does not block the window on every platform, so the package may have been closed or replaced meanwhile, and
     /// then the import does not start. A command with no await since its check passes the current session.</param>
     /// <param name="canStop">False for an import of one resource: one item is never cut off, so Stop is not
-    /// offered.</param>
+    /// offered, except while it reads its file (<see cref="ReadFileUnlessStoppedAsync"/>).</param>
     /// <returns>The holder; null if the import must not start (the status bar says why).</returns>
     private BusyOperation? TryBeginImport(string name, string? unit, int packageSession, bool canStop = true)
     {
@@ -2570,8 +2579,10 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>
-    /// Imports one DDS file as a DST image. It holds the busy state (with no Stop: it is one item) from before its
-    /// file read to the end, so its package stays the same.
+    /// Imports one DDS file as a DST image. It holds the busy state from before its file read to the end, so its
+    /// package stays the same. Stop is offered only while it reads the file: the rest is one item, which is never cut
+    /// off, and a read that never returns would otherwise hold the state for good (GitHub issue 317,
+    /// <see cref="ReadFileUnlessStoppedAsync"/>).
     /// </summary>
     internal async Task ImportDdsAsDstFileAsync(string filePath)
     {
@@ -2582,7 +2593,13 @@ public partial class MainWindowViewModel
             byte[] ddsData;
             try
             {
-                ddsData = await _fileSystem.ReadAllBytesAsync(filePath);
+                var read = await ReadFileUnlessStoppedAsync(filePath, busy);
+                if (read.Data is not { } data)
+                {
+                    StatusMessage = SingleImportStopStatus(filePath, read);
+                    return;
+                }
+                ddsData = data;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -2810,7 +2827,8 @@ public partial class MainWindowViewModel
 
     /// <summary>
     /// Imports one file: a package through Import Batch, anything else through Resource Details. It holds the busy
-    /// state from before its dialog.
+    /// state from before its dialog. The import of a file that is not a package offers Stop only while it reads the
+    /// file (GitHub issue 317, <see cref="ReadFileUnlessStoppedAsync"/>).
     /// </summary>
     /// <remarks>Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 592-619 (ImportSingle(string, string))</remarks>
     internal async Task ImportSingleFileAsync(string filename, string title)
@@ -2855,8 +2873,9 @@ public partial class MainWindowViewModel
             if (!await ResourceOpsDialogs.ShowResourceDetailsAsync(details) || !details.IsValid) return;
 
             var s = details.Settings;
-            await ImportFileAsync(details.Filename, details.Tgin, s.UseName, s.AllowRename, s.Compress, s.DuplicateHandling,
-                select: true, busy);
+            var (read, _) = await ImportFileAsync(details.Filename, details.Tgin, s.UseName, s.AllowRename, s.Compress,
+                s.DuplicateHandling, select: true, busy);
+            if (read.Stopped) StatusMessage = SingleImportStopStatus(details.Filename, read);
         }
         finally
         {
@@ -2873,7 +2892,9 @@ public partial class MainWindowViewModel
     /// The files imported are those left in the dialog's list (which can be edited). It holds the busy state from
     /// before the folder walk, with one holder to the end (the questions at the start of the import of packages
     /// suspend it, and a Stop pressed before them stays): first the packages of the list are imported (see
-    /// <see cref="ImportPackagesCommonAsync"/>), then the other files, and Stop takes effect between two of them.
+    /// <see cref="ImportPackagesCommonAsync"/>), then the other files, and Stop takes effect between two of them. Stop
+    /// also ends the read of a file at once, also when the read does not return (GitHub issue 317): the files before
+    /// it stay imported, and the status names the file that did not answer.
     /// </remarks>
     /// <param name="batchPaths">The files and folders.</param>
     /// <param name="title">The dialog title (the command name).</param>
@@ -2899,6 +2920,7 @@ public partial class MainWindowViewModel
         var imported = 0;
         var filesChanged = false;
         var stopped = false;
+        string? noAnswerFile = null;
         Exception? checkFailure = null;
         try
         {
@@ -2990,17 +3012,26 @@ public partial class MainWindowViewModel
                 if (!stopped && resources.Count > 0)
                 {
                     var nmOk = true;
+                    var stoppedInRead = false;
                     var run = await busy.RunPhaseAsync("Importing", "files", resources.Count, async i =>
                     {
                         var file = resources[i];
-                        var one = await ImportFileAsync(file, Tgin.Parse(file), nmOk && s.UseName, s.AllowRename,
-                            s.Compress, s.DuplicateHandling, select: false, busy);
+                        var (read, one) = await ImportFileAsync(file, Tgin.Parse(file), nmOk && s.UseName,
+                            s.AllowRename, s.Compress, s.DuplicateHandling, select: false, busy);
+                        if (read.Stopped)
+                        {
+                            // Stop during the read (GitHub issue 317): the files before it stay imported. The status
+                            // names the file if it did not answer.
+                            stoppedInRead = true;
+                            if (read.NoAnswer) noAnswerFile = file;
+                            return false;
+                        }
                         nmOk = !one.NamesFailed;
                         if (one.Added) imported++;
                         filesChanged |= one.Changed;
                         return true;
                     });
-                    stopped = run.Stopped;
+                    stopped = run.Stopped || stoppedInRead;
                 }
 
                 ApplyFilter();
@@ -3039,7 +3070,7 @@ public partial class MainWindowViewModel
             }),
             ImportEnd.Stopped => ReportBatchPackagesStoppedAsync(title, packageResult, resourceCount),
             null or ImportEnd.Completed or ImportEnd.Aborted or ImportEnd.CancelledAtQuestion =>
-                ReportBatchFilesStoppedAsync(title, packageResult, imported, resourceCount, filesChanged),
+                ReportBatchFilesStoppedAsync(title, packageResult, imported, resourceCount, filesChanged, noAnswerFile),
             ImportEnd.NotStarted => throw new UnreachableException("returned in the import"),
         });
 #pragma warning restore CS8524
@@ -3067,8 +3098,9 @@ public partial class MainWindowViewModel
     /// <param name="imported">The files imported.</param>
     /// <param name="resourceCount">The files of the list that are not packages.</param>
     /// <param name="filesChanged">Whether the files imported changed the package.</param>
+    /// <param name="noAnswerFile">The file whose read the Stop abandoned because it did not return, or null.</param>
     private Task ReportBatchFilesStoppedAsync(string title, PackageImportResult? packageResult, int imported,
-        int resourceCount, bool filesChanged)
+        int resourceCount, bool filesChanged, string? noAnswerFile)
     {
         var saved = packageResult is { AutoSave: true, Saved: > 0 }
             ? $"{packageResult.Saved:N0} of {packageResult.Sources:N0} source packages were imported and saved to the file."
@@ -3084,7 +3116,10 @@ public partial class MainWindowViewModel
         {
             state = saved ?? (packageResult is { Changed: true } ? UnsavedNothingWritten : null);
         }
-        return ReportBatchStoppedAsync(title, StoppedSummary(imported, resourceCount, "files", "imported"), state);
+        var summary = noAnswerFile == null
+            ? StoppedSummary(imported, resourceCount, "files", "imported")
+            : ReadNoAnswerStatus(noAnswerFile, $"{imported:N0} of {resourceCount:N0} files imported.");
+        return ReportBatchStoppedAsync(title, summary, state);
     }
 
     // Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 639-652 (GetFiles: subfolders first)
@@ -3103,18 +3138,23 @@ public partial class MainWindowViewModel
     /// Imports one resource file under the given key (and its name, if requested), inside the busy state of an
     /// import.
     /// </summary>
-    /// <returns>Whether the resource was added, and whether its name was written.</returns>
-    /// <remarks>Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 763-803 (ImportFile)</remarks>
-    private async Task<ImportedResource> ImportFileAsync(string filename, Tgin tgin, bool useName, bool rename,
-        bool compress, ImportDuplicateHandling dups, bool select, BusyOperation busy)
+    /// <returns>How the read ended, and whether the resource was added and its name written. When the user pressed
+    /// Stop during the read (<see cref="FileRead.Stopped"/>), nothing was imported.</returns>
+    /// <remarks>
+    /// Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 763-803 (ImportFile). Planned difference from
+    /// legacy: Stop ends a read that does not return (GitHub issue 317, <see cref="ReadFileUnlessStoppedAsync"/>).
+    /// </remarks>
+    private async Task<(FileRead Read, ImportedResource One)> ImportFileAsync(string filename, Tgin tgin, bool useName,
+        bool rename, bool compress, ImportDuplicateHandling dups, bool select, BusyOperation busy)
     {
-        var data = await _fileSystem.ReadAllBytesAsync(filename);
+        var read = await ReadFileUnlessStoppedAsync(filename, busy);
+        if (read.Data is not { } data) return (read, default);
         var one = await ImportStreamAsync(data, tgin, useName, rename, compress, dups, select, busy);
         if (one.Added && select)
         {
             StatusMessage = $"Imported {data.Length:N0} bytes";
         }
-        return one;
+        return (read, one);
     }
 
     /// <summary>The result of <see cref="ImportPackagesCommonAsync"/>, for the message after it.</summary>
