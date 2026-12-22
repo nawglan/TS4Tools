@@ -53,6 +53,8 @@ public partial class MainWindowViewModel
     /// <summary>Waits for abandoned work off the UI thread, and frees its result (<see cref="WaitUnlessStoppedAsync{T}"/>).</summary>
     private async Task DiscardLateAsync<T>(Task<T> work, Func<T, ValueTask>? discardLate)
     {
+        // Nobody waits for this task: it is no step of a holder of the busy state (see RunGuardedAsync).
+        _holderFlow.Value = null;
         object? outcome;
         try
         {

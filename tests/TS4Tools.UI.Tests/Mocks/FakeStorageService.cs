@@ -11,8 +11,9 @@ namespace TS4Tools.UI.Tests.Mocks;
 public sealed class FakeStorageService : IStorageService
 {
     /// <summary>
-    /// Called at the start of each picker call with its name, before anything else: a guard test checks there what
-    /// the view model shows while the picker is open (issue #319).
+    /// Called at the start of each picker call with its name, before anything else: the guard of BusyAnswerWaitTests
+    /// (its Watch, and Storage_EachPickerOfTheHolder_IsShownWithNoStop) checks there what the view model shows while
+    /// the picker is open (issue #319).
     /// </summary>
     public Action<string>? OnEachCall { get; set; }
 

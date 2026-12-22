@@ -439,6 +439,8 @@ public partial class MainWindowViewModel
     /// </remarks>
     private async Task ShowReplacedEditsDroppedAsync(string resourceName)
     {
+        // Nobody waits for this task: it is no step of a holder of the busy state (see RunGuardedAsync).
+        _holderFlow.Value = null;
         var message = ReplacedResourceEditsDroppedMessage(resourceName);
         try
         {

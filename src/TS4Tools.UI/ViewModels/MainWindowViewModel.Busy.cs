@@ -578,6 +578,35 @@ public partial class MainWindowViewModel
     {
         StatusMessage = text;
         busy.LastOwnStatus = StatusMessage;
+        // Every text that the holder causes while it waits for an answer names the open dialog. The end of the wait
+        // replaces such a text, because it is false then (AnswerWaitChanged).
+        busy.LastOwnStatusNamesTheDialog = busy.AwaitsAnswer;
+    }
+
+    /// <summary>
+    /// The start (<paramref name="ended"/> false) or the end of a wait for an answer of <paramref name="busy"/>: the
+    /// first mark that it sets, or the last mark that ends (<see cref="BusyOperation.BeginAnswerWait"/>).
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The quiet time of the exit question starts again at each such change (<see cref="_closeRefusedWithNoStop"/>):
+    /// a quiet time in a dialog does not count for the work after it, and work before a dialog does not count for the
+    /// wait in it. When Stop comes back with the answer, NotifyBusyStateChanged clears the record too.
+    /// </para>
+    /// <para>
+    /// At the end, a status text of the holder that names the open dialog (a refusal while it waited) would stay for
+    /// the rest of the operation, and it is false then. It is replaced with the text of a holder that works, as the
+    /// start of the holder sets it ("Importing..."), with its count when it has one. A status that something else
+    /// wrote since stays.
+    /// </para>
+    /// </remarks>
+    private void AnswerWaitChanged(BusyOperation busy, bool ended)
+    {
+        if (ReferenceEquals(_closeRefusedWithNoStop?.Busy, busy)) _closeRefusedWithNoStop = null;
+        if (ended && busy.HoldsBusyState && busy.LastOwnStatusNamesTheDialog && StatusMessage == busy.LastOwnStatus)
+        {
+            SetStatusOf(busy, $"{DescribeBusyForClose(busy)}...");
+        }
     }
 
     /// <summary>
@@ -611,7 +640,8 @@ public partial class MainWindowViewModel
     /// </summary>
     /// <remarks>
     /// It is cleared when the busy state is released (<see cref="ReleaseBusy"/>), when Stop becomes available
-    /// (NotifyBusyStateChanged) and by a close request while Stop is available. A close request that
+    /// (NotifyBusyStateChanged), when its holder starts or ends a wait for an answer in a dialog
+    /// (<see cref="AnswerWaitChanged"/>) and by a close request while Stop is available. A close request that
     /// finds another holder or other progress replaces it, so the quiet time starts again.
     /// </remarks>
     private CloseRefusal? _closeRefusedWithNoStop;
@@ -701,19 +731,40 @@ public partial class MainWindowViewModel
     /// exit: the text then does not say "press Stop" (issue #170), and it names that close request as the way out of
     /// an operation that hangs.
     /// </param>
+    /// <remarks>
+    /// While the holder waits for an answer in a dialog (<see cref="BusyOperation.AwaitsAnswer"/>, issue #319), Stop
+    /// cannot end it, so the text has a time too. It says to answer the dialog first, and it names the later close
+    /// request as the way out of a dialog that the user cannot find or answer (a portal file picker that never
+    /// returns, for example). Every refusal of a close goes through this method, so each entry point says the same.
+    /// </remarks>
     private string CloseRefusedMessage(BusyOperation busy, TimeSpan? exitOfferIn)
     {
+        if (busy.AwaitsAnswer)
+        {
+            var answer = $"{DescribeBusyForClose(busy)}. {AnswerTheDialogFirst}";
+            // CannotStop is always true while the holder waits, so the callers always give a time.
+            if (exitOfferIn is not { } left) return answer;
+            const string cannot = "If you cannot find or answer it, close the window again";
+            if (left <= TimeSpan.Zero) return $"{answer} {cannot} to exit.";
+            return $"{answer} {cannot} in {SecondsText(left)} to exit.";
+        }
+
         var wait = $"{DescribeBusyForClose(busy)}. Close the window after {(ActiveSave != null ? "the save" : "it ends")}";
         if (exitOfferIn is { } time)
         {
             // After "Keep waiting" the next close request asks at once.
             if (time <= TimeSpan.Zero) return $"{wait}. If it hangs, close the window again to exit without it.";
-            var seconds = (int)Math.Ceiling(time.TotalSeconds);
-            return $"{wait}. If it hangs, close the window again in {seconds:N0} {(seconds == 1 ? "second" : "seconds")} "
-                + "to exit without it.";
+            return $"{wait}. If it hangs, close the window again in {SecondsText(time)} to exit without it.";
         }
         // A save names no Stop, as before (issue #158).
         return ActiveSave != null ? $"{wait}." : $"{wait}, or press Stop.";
+    }
+
+    /// <summary>"10 seconds" or "1 second": a time that is left, rounded up to whole seconds.</summary>
+    private static string SecondsText(TimeSpan time)
+    {
+        var seconds = (int)Math.Ceiling(time.TotalSeconds);
+        return $"{seconds:N0} {(seconds == 1 ? "second" : "seconds")}";
     }
 
     /// <summary>
@@ -726,7 +777,11 @@ public partial class MainWindowViewModel
         SetStatusOf(busy, CloseRefusedMessage(busy, ExitOfferQuietTime));
     }
 
-    /// <summary>Refuses the close for <paramref name="busy"/> with the text for its state, as a first refusal.</summary>
+    /// <summary>
+    /// Refuses the close for <paramref name="busy"/> with the text for its state, as a first refusal. A holder that
+    /// waits for an answer in a dialog has no Stop (<see cref="CannotStop"/>), so it takes the route of
+    /// <see cref="RefuseCloseWithNoStop"/>, and <see cref="CloseRefusedMessage"/> gives the text about the dialog.
+    /// </summary>
     private void RefuseCloseFirstTime(BusyOperation busy)
     {
         if (CannotStop(busy))
@@ -754,8 +809,18 @@ public partial class MainWindowViewModel
     /// be the only complete copy, so the text never says that the user can delete it without a look.
     /// </para>
     /// </remarks>
-    private string ExitWhileBusyQuestion(string what, TimeSpan quiet)
+    private string ExitWhileBusyQuestion(string what, TimeSpan quiet, bool awaitsAnswer)
     {
+        if (awaitsAnswer)
+        {
+            // The holder waits in its own dialog (issue #319): it writes nothing while it waits, so the text does not
+            // say that it can hang in a write. The risk of the exit is the same for the changes and the settings.
+            return $"{what} waits for an answer in a dialog that is open. Answer that dialog to go on. If you cannot "
+                + "find or answer it, you can exit without the operation."
+                + "\n\nExit anyway? The operation ends where it is, and changes that are not saved are lost. The "
+                + "window settings are not saved.";
+        }
+
         var name = ActiveSave is { } save ? save.FileName : "<name of the package>";
         var seconds = Math.Floor(quiet.TotalSeconds).ToString("N0", CultureInfo.CurrentCulture);
         // "A file that it writes": an import of one resource holds the busy state too, and it writes no file.
@@ -792,6 +857,13 @@ public partial class MainWindowViewModel
     /// saved, and unsaved changes are lost: the question says so.
     /// </para>
     /// <para>
+    /// A holder that waits for an answer in its own dialog (issue #319) has no Stop either, and takes the same route.
+    /// It does not hang, but a dialog can fail to return (a portal file picker) or be out of sight, and before issue
+    /// #319 the user could press Stop there. The status says to answer the dialog first, and the question says that
+    /// the operation waits in a dialog (<see cref="CloseRefusedMessage"/>, <see cref="ExitWhileBusyQuestion"/>).
+    /// The quiet time starts again when the wait starts or ends (<see cref="AnswerWaitChanged"/>).
+    /// </para>
+    /// <para>
     /// The close of the window can itself wait for an operation: the user answers "Save" at its question, and that
     /// save hangs. The window sends each further close request to <see cref="RefuseCloseRequestDuringCloseAsync"/>,
     /// so the same rule applies there.
@@ -809,14 +881,9 @@ public partial class MainWindowViewModel
         // open changes nothing. A second question on top of the first one would have its own "Exit anyway".
         if (_exitQuestionOpen) return true;
 
-        if (busy.AwaitsAnswer)
-        {
-            // The holder waits for the user in its own dialog, so it does not hang: no quiet time and no exit offer.
-            _closeRefusedWithNoStop = null;
-            SetStatusOf(busy, $"{DescribeBusyForClose(busy)}. {AnswerTheDialogFirst} Close the window after it ends.");
-            return true;
-        }
-
+        // A holder that waits for an answer in a dialog has no Stop either (CannotStop), so it takes the same route:
+        // a dialog that never returns, or that the user cannot find, must not leave only a kill of the process. The
+        // texts say to answer the dialog first (CloseRefusedMessage, ExitWhileBusyQuestion).
         if (!CannotStop(busy))
         {
             RefuseCloseFirstTime(busy);
@@ -843,10 +910,11 @@ public partial class MainWindowViewModel
         _exitQuestionOpen = true;
         try
         {
-            // Not through the decorator of ResourceOpsDialogs: the question is never one of the holder, which still
-            // works while it is open, so it does not mark the holder as waiting for an answer (issue #319).
+            // Not through the decorator of ResourceOpsDialogs: the question is never one of the holder, so it does not
+            // mark the holder as waiting for an answer (issue #319). A holder that works goes on while it is open.
+            // A holder that waits in its own dialog keeps that mark, and only its answer ends the mark.
             answer = await UndecoratedResourceOpsDialogs.AskChoiceAsync(
-                ExitWhileBusyQuestion(what, quiet), ExitWhileBusyTitle, ExitWhileBusyOptions,
+                ExitWhileBusyQuestion(what, quiet, busy.AwaitsAnswer), ExitWhileBusyTitle, ExitWhileBusyOptions,
                 defaultIndex: KeepWaitingAnswer, cancelIndex: KeepWaitingAnswer);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -886,8 +954,9 @@ public partial class MainWindowViewModel
             // Stop works again (a save phase ended), or the operation reported progress while the question was open,
             // so it does not hang. The record is gone when one of these happened and was undone before the answer:
             // Stop came back and went away, or the holder gave up the busy state for a question of its own and took
-            // it again (ReleaseBusy and NotifyBusyStateChanged clear the record). No exit, also for "Exit anyway": the
-            // answer was for an operation with no Stop and no progress.
+            // it again (ReleaseBusy and NotifyBusyStateChanged clear the record), or the holder started or ended a
+            // wait for an answer in a dialog (AnswerWaitChanged clears it). No exit, also for "Exit anyway": the
+            // answer was for an operation in the state that the question described.
             RefuseCloseFirstTime(busy);
             return true;
         }
@@ -1096,6 +1165,12 @@ public partial class MainWindowViewModel
         /// change after the text was set.
         /// </summary>
         internal string? LastOwnStatus { get; set; }
+
+        /// <summary>
+        /// Whether <see cref="LastOwnStatus"/> was set while this holder waited for an answer, so that it names the
+        /// open dialog (see SetStatusOf and AnswerWaitChanged).
+        /// </summary>
+        internal bool LastOwnStatusNamesTheDialog { get; set; }
 
         /// <summary>
         /// Whether this object holds the busy state now: it is not suspended, released or ended. The gate
@@ -1651,6 +1726,7 @@ public partial class MainWindowViewModel
             _answerWaits++;
             try
             {
+                if (_answerWaits == 1) _owner.AnswerWaitChanged(this, ended: false);
                 _owner.ApplyCanStop(this);
             }
             catch
@@ -1667,7 +1743,14 @@ public partial class MainWindowViewModel
             Debug.Assert(_answerWaits > 0, "each wait for an answer ends once");
             if (_answerWaits == 0) return;
             _answerWaits--;
-            _owner.ApplyCanStop(this);
+            try
+            {
+                if (_answerWaits == 0) _owner.AnswerWaitChanged(this, ended: true);
+            }
+            finally
+            {
+                _owner.ApplyCanStop(this);
+            }
         }
 
         /// <summary>The scope of <see cref="BeginAnswerWait"/>. Its Dispose ends the mark once.</summary>
