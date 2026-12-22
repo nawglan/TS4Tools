@@ -595,6 +595,18 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>
+    /// Test seam: runs on the thread-pool thread of the check whether the file that "Save as override" chose is the
+    /// open package, with that path: a test can block it as a check on a dropped share blocks.
+    /// </summary>
+    internal Action<string>? BeforeOverrideCheckForTesting { get; set; }
+
+    /// <summary>
+    /// Test seam: runs on the thread-pool thread of the write of an override package, with its path, before the
+    /// writer starts: a test can block it as the open of a file on a dropped share blocks.
+    /// </summary>
+    internal Action<string>? BeforeOverrideWriteForTesting { get; set; }
+
+    /// <summary>
     /// Where an editor of the main window saves: into the open package, or into an override package. It keeps the
     /// bytes of each resource that the window read at open or wrote at its last save into the package, for the check
     /// of a change from outside the window.
@@ -803,7 +815,7 @@ public partial class MainWindowViewModel
             ArgumentNullException.ThrowIfNull(document);
             ArgumentNullException.ThrowIfNull(tuning);
             var dialogs = Viewer?.Dialogs;
-            if (IsFileOfOpenPackage(packagePath))
+            if (await IsFileOfOpenPackageAsync(packagePath))
             {
                 if (_vm.IsPackageGone(_packageSession) || Kind == AsmPackageKind.Game)
                 {
@@ -827,14 +839,19 @@ public partial class MainWindowViewModel
             List<(ResourceKey Key, byte[] Data)> resources = [(_key, document), .. tuning];
             var settings = _vm.ShellSettings;
             var gameLookup = _vm.AsmGameLookup;
+            var beforeWrite = _vm.BeforeOverrideWriteForTesting;
             // Off the UI thread (GitHub issue 316): the writer checks the target, opens it and creates its temporary
             // file with synchronous calls, and on a share that does not answer each can block for minutes. Its
             // question goes back to the UI thread (OnContext).
-            var outcome = await Task.Run(() => AsmOverrideWriter.WriteAsync(packagePath, resources, settings, gameLookup,
-                keys => keys.Where(k => !ownKeys.Contains(k)).ToList() is { Count: > 0 } others
-                    ? OnContext(context, () => ConfirmReplaceAsync(dialogs, packagePath, others))
-                    : Task.FromResult(true),
-                CancellationToken.None));
+            var outcome = await Task.Run(() =>
+            {
+                beforeWrite?.Invoke(packagePath);
+                return AsmOverrideWriter.WriteAsync(packagePath, resources, settings, gameLookup,
+                    keys => keys.Where(k => !ownKeys.Contains(k)).ToList() is { Count: > 0 } others
+                        ? OnContext(context, () => ConfirmReplaceAsync(dialogs, packagePath, others))
+                        : Task.FromResult(true),
+                    CancellationToken.None);
+            });
             if (outcome == AsmOverrideOutcome.Written)
             {
                 if (!_writtenOverrides.TryGetValue(fullPath, out var keys))
@@ -849,14 +866,37 @@ public partial class MainWindowViewModel
             };
         }
 
-        /// <summary>True when the path is the file of the package that is open in the main window. True when in doubt.</summary>
-        private bool IsFileOfOpenPackage(string path)
+        /// <summary>
+        /// True when the path is the file of the package that is open in the main window. True when in doubt. The
+        /// comparison runs off the UI thread (GitHub issue 316): <see cref="AsmGameClipScan.RealPlace"/> reads the link
+        /// target of each part of both paths, and on a share that does not answer that can block for minutes. The
+        /// window stays live meanwhile, so the check runs again when the main window opened another file during it.
+        /// </summary>
+        private async Task<bool> IsFileOfOpenPackageAsync(string path)
         {
-            if (_vm._package == null || string.IsNullOrEmpty(_vm.PackagePath)) return false;
+            while (true)
+            {
+                // Read on the UI thread: the main window changes these fields there.
+                var package = _vm._package;
+                var openPath = _vm.PackagePath;
+                if (package == null || string.IsNullOrEmpty(openPath)) return false;
+                var before = _vm.BeforeOverrideCheckForTesting;
+                var same = await Task.Run(() =>
+                {
+                    before?.Invoke(path);
+                    return IsSameFile(path, openPath);
+                });
+                if (ReferenceEquals(_vm._package, package) && _vm.PackagePath == openPath) return same;
+            }
+        }
+
+        /// <summary>True when the two paths name the same file. True when in doubt. Runs on a thread of the pool.</summary>
+        private static bool IsSameFile(string path, string openPath)
+        {
             try
             {
                 string chosen = Path.GetFullPath(path);
-                string open = Path.GetFullPath(_vm.PackagePath);
+                string open = Path.GetFullPath(openPath);
                 return AsmGameClipScan.PathNames.Equals(chosen, open)
                     || AsmGameClipScan.PathNames.Equals(AsmGameClipScan.RealPlace(null, chosen), AsmGameClipScan.RealPlace(null, open));
             }

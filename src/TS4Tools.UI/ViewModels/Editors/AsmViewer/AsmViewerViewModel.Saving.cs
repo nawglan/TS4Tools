@@ -228,9 +228,20 @@ public sealed partial class AsmViewerViewModel
 
         AsmSaveResult result;
         var written = _session!.CaptureForSave();
+        // The write can wait for minutes on a share that does not answer (GitHub issue 316): the status line names the
+        // file for that time. Each end below sets its own text.
+        string saving = SavingOverrideText(package);
+        StatusText = saving;
         try
         {
             result = await _saveTarget!.SaveAsOverrideAsync(package, written.Document, _session.TuningForOverride());
+        }
+        catch (Exception ex) when (ex is not (IOException or UnauthorizedAccessException or PackageFormatException or InvalidDataException))
+        {
+            // An end with no text of its own must not leave the text of the write in the status line.
+            if (StatusText == saving)
+                StatusText = "Not saved.";
+            throw;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -269,6 +280,9 @@ public sealed partial class AsmViewerViewModel
                 return false;
         }
     }
+
+    /// <summary>The text of the status line while an override package is written.</summary>
+    public static string SavingOverrideText(string package) => $"Saving {Path.GetFileName(package)}...";
 
     /// <summary>True when the document has no error that it did not have at open, or the user chose to save anyway.</summary>
     private async Task<bool> AcceptNewErrorsAsync()

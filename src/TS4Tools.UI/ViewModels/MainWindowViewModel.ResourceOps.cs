@@ -4217,9 +4217,12 @@ public partial class MainWindowViewModel
                         // The write of the target is one step that the stop does not interrupt, once the temporary file
                         // is open. Before that, it runs off the UI thread and Stop ends the wait for the temporary
                         // file, which can block on a share that does not answer (GitHub issue 316,
-                        // SavePackageFileAsync). Nothing is written to the target file then.
+                        // SavePackageFileAsync). Nothing is written to the target file then. After a Stop during the
+                        // copy, the resources that were copied are written, and Stop is offered once more for that
+                        // stage (BusyOperation.OfferStopAgain).
                         busy.CanStop = false;
                         StatusMessage = $"Saving {targetName}...";
+                        var stoppedBeforeWrite = stopped;
                         var wait = await SavePackageFileAsync(targetPath, busy,
                             isNew
                                 ? (gate, token) => target.SaveAsAsync(targetPath, gate, token)
@@ -4228,7 +4231,7 @@ public partial class MainWindowViewModel
                         if (wait == SaveWait.Abandoned)
                         {
                             targetHandedOver = true;
-                            noAnswer = ExportNoAnswerStatus(targetPath);
+                            noAnswer = stoppedBeforeWrite ? ExportStopAgainNoAnswerStatus(targetPath) : ExportNoAnswerStatus(targetPath);
                             stopped = false;
                             return;
                         }

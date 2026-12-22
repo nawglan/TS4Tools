@@ -827,7 +827,8 @@ public partial class MainWindowViewModel
         /// <summary>
         /// Whether Stop can cancel the save now (<see cref="BusyState.CanStop"/> while it runs): true until it starts
         /// to replace the file. After the write, Save As offers it while it waits for the open of the saved file, and
-        /// not while it shows that file. Set on the UI thread.
+        /// not while it shows that file. After a Stop that the write did not honour, the holder offers Stop once more
+        /// for that open (<see cref="BusyOperation.OfferStopAgain"/>), and this stays false. Set on the UI thread.
         /// </summary>
         public bool CanStop
         {

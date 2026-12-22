@@ -37,14 +37,21 @@ public partial class MainWindowViewModel
     /// <param name="work">The work, started off the UI thread.</param>
     /// <param name="busy">The holder whose Stop ends the wait; its <see cref="BusyOperation.CanStop"/> must be true.</param>
     /// <param name="discardLate">Frees a result that arrives after a Stop; null when the result holds nothing.</param>
-    private async Task<WaitOutcome<T>> WaitUnlessStoppedAsync<T>(Task<T> work, BusyOperation busy,
+    private Task<WaitOutcome<T>> WaitUnlessStoppedAsync<T>(Task<T> work, BusyOperation busy,
+        Func<T, ValueTask>? discardLate = null) => WaitUnlessCancelledAsync(work, busy.Token, discardLate);
+
+    /// <summary>
+    /// <see cref="WaitUnlessStoppedAsync{T}"/> with the token that ends the wait: the token of a holder, or of a scope
+    /// of <see cref="BusyOperation.OfferStopAgain"/>.
+    /// </summary>
+    private async Task<WaitOutcome<T>> WaitUnlessCancelledAsync<T>(Task<T> work, CancellationToken stop,
         Func<T, ValueTask>? discardLate = null)
     {
         try
         {
-            return new WaitOutcome<T>(false, await work.WaitAsync(busy.Token));
+            return new WaitOutcome<T>(false, await work.WaitAsync(stop));
         }
-        catch (OperationCanceledException) when (busy.Token.IsCancellationRequested)
+        catch (OperationCanceledException) when (stop.IsCancellationRequested)
         {
             _ = DiscardLateAsync(work, discardLate);
             return new WaitOutcome<T>(true, default!);
@@ -135,6 +142,13 @@ public partial class MainWindowViewModel
     internal Action<string>? SaveWritingForTesting { get; set; }
 
     /// <summary>
+    /// Test seam: runs on the thread of a save of <see cref="SavePackageFileAsync"/>, with the path of the target, after
+    /// Core returned and before the window learns that the save ended: a test can press Stop there, as a user does
+    /// while Core closes and moves the temporary file and no longer looks at the token.
+    /// </summary>
+    internal Action<string>? SaveWrittenForTesting { get; set; }
+
+    /// <summary>
     /// Saves a package off the UI thread (GitHub issue 316). <see cref="DbpfPackage.SaveAsync(IProgress{PackageSaveProgress}?,
     /// CancellationToken)"/> and SaveAsAsync check the target path and open the temporary file
     /// (<c>&lt;target&gt;.tmp-xxxxxxxx</c>) with synchronous calls on the calling thread, and on a share that does not
@@ -178,15 +192,20 @@ public partial class MainWindowViewModel
     /// only the debug output sees it. Each Stop leaves at most one pool thread behind.
     /// </para>
     /// <para>
-    /// A holder whose Stop was pressed before the save (Export to Package writes the resources that it copied before a
-    /// Stop) cannot abandon the save: its token is cancelled already. The save then runs as before, with no Stop.
-    /// Planned difference from legacy: s4pe saves on the UI thread under a wait cursor and cannot stop the save
-    /// (legacy_references/Sims4Tools/s4pe/MainForm.cs lines 841-928).
+    /// A save whose token is cancelled already does not start: it throws <see cref="OperationCanceledException"/> at
+    /// once, as Core does after the open. A holder whose Stop was pressed before a save with another token (Export to
+    /// Package writes the resources that it copied before a Stop, with no token) offers Stop once more for the stage
+    /// before the temporary file is open (<see cref="BusyOperation.OfferStopAgain"/>), with the status
+    /// <see cref="StopAgainWaitStatus"/>. The next Stop then abandons the save as above. Without it, a target that does
+    /// not answer holds the busy state with no Stop, and the only way out is the forced close of the window, which
+    /// loses the unsaved edits of the open package. Planned difference from legacy: s4pe saves on the UI thread under
+    /// a wait cursor and cannot stop the save (legacy_references/Sims4Tools/s4pe/MainForm.cs lines 841-928).
     /// </para>
     /// </remarks>
     /// <param name="targetPath">The file that the save writes, for the test seam.</param>
     /// <param name="busy">The holder whose Stop ends the wait. A holder with no Stop offers Stop for the stage before
-    /// the temporary file is open, and stops offering it after that stage.</param>
+    /// the temporary file is open, and stops offering it after that stage. A holder whose Stop was pressed offers it
+    /// once more for that stage.</param>
     /// <param name="save">The call of Core, with the progress and the token to pass on.</param>
     /// <param name="progress">Receives the progress of the save; null for none.</param>
     /// <param name="cancellationToken">The token of the save. Stop of a save session cancels it.</param>
@@ -196,21 +215,26 @@ public partial class MainWindowViewModel
         Func<IProgress<PackageSaveProgress>, CancellationToken, ValueTask> save, IProgress<PackageSaveProgress>? progress,
         CancellationToken cancellationToken, Func<ValueTask>? discardLate = null)
     {
+        // Core throws for this token right after the open of the temporary file, which can block: end here instead.
+        cancellationToken.ThrowIfCancellationRequested();
+
         var before = BeforePackageSaveForTesting;
         var writing = SaveWritingForTesting;
+        var written = SaveWrittenForTesting;
         var gate = new SaveStartGate(progress, writing == null ? null : () => writing(targetPath));
         var cancel = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var work = Task.Run(async () =>
         {
             before?.Invoke(targetPath);
             await save(gate, cancel.Token).ConfigureAwait(false);
+            written?.Invoke(targetPath);
         });
 
+        var stopped = false;
         if (!busy.IsStopRequested)
         {
             var offerStop = !busy.CanStop;
             if (offerStop) busy.CanStop = true;
-            var stopped = false;
             try
             {
                 await Task.WhenAny(work, gate.Started).WaitAsync(busy.Token);
@@ -223,14 +247,28 @@ public partial class MainWindowViewModel
             {
                 if (offerStop) busy.CanStop = false;
             }
-
-            // After the first report, Stop is a cancel that the save honours: wait for it below.
-            if (stopped && gate.TryAbandon())
+        }
+        else
+        {
+            // The holder handled its Stop already and saves anyway (see the remarks): Stop ends this stage once more.
+            using var again = busy.OfferStopAgain(StopAgainWaitStatus(targetPath));
+            try
             {
-                cancel.Cancel();
-                _ = EndAbandonedSaveAsync(work, cancel, discardLate);
-                return SaveWait.Abandoned;
+                await Task.WhenAny(work, gate.Started).WaitAsync(again.Token);
             }
+            catch (OperationCanceledException) when (again.Token.IsCancellationRequested)
+            {
+                stopped = true;
+            }
+        }
+
+        // After the first report, Stop is a cancel that the save honours: wait for it below. A save that the holder
+        // goes on with after its Stop has no such cancel, and it runs to its end.
+        if (stopped && gate.TryAbandon())
+        {
+            cancel.Cancel();
+            _ = EndAbandonedSaveAsync(work, cancel, discardLate);
+            return SaveWait.Abandoned;
         }
 
         try
@@ -330,6 +368,20 @@ public partial class MainWindowViewModel
     internal static string ExportNoAnswerStatus(string path) =>
         $"Stopped waiting for {ErrorText.Redact(path)}: it did not answer. Nothing was exported.";
 
+    /// <summary>
+    /// The status while a holder whose Stop was pressed waits for <paramref name="path"/> to answer, and offers Stop
+    /// once more for that wait (<see cref="BusyOperation.OfferStopAgain"/>).
+    /// </summary>
+    internal static string StopAgainWaitStatus(string path) =>
+        $"Waiting for {ErrorText.Redact(path)} to answer. Press Stop to stop waiting.";
+
+    /// <summary>
+    /// The status after a second Stop that abandoned the write of an export target, which the export went on with
+    /// after the first Stop: the resources were copied in memory only, and nothing reached the file.
+    /// </summary>
+    internal static string ExportStopAgainNoAnswerStatus(string path) =>
+        $"Stopped waiting for {ErrorText.Redact(path)}: it did not answer. Nothing was written to the file.";
+
     /// <summary>The status while Save As or Save Copy As finds out whether <paramref name="path"/> is the open package.</summary>
     internal static string CheckingTargetStatus(string path) => $"Checking {ErrorText.Redact(path)}...";
 
@@ -342,7 +394,8 @@ public partial class MainWindowViewModel
     /// With no <paramref name="owner"/>, the check holds the busy state itself, with the status
     /// <see cref="CheckingTargetStatus"/> and Stop. It releases the state before it returns, and the caller takes the
     /// save state with no await in between, so nothing can change the package in the gap. With an owner (the auto-save
-    /// of a batch), the check runs under the owner, and Stop of the owner ends it. Stop ends the wait at once, also
+    /// of a batch), the check runs under the owner, and Stop of the owner ends it. An owner that was stopped before the
+    /// check starts no check (<see cref="SaveCheckStoppedStatus"/>). Stop ends the wait at once, also
     /// when the check does not return (<see cref="WaitUnlessStoppedAsync{T}"/>); the late answer is ignored. Planned
     /// difference from legacy: s4pe saves with no such check, on the UI thread
     /// (legacy_references/Sims4Tools/s4pe/MainForm.cs lines 867-928).
@@ -357,6 +410,12 @@ public partial class MainWindowViewModel
         BusyOperation busy;
         if (owner != null)
         {
+            // The batch was stopped before the check: no check starts, and nothing is saved.
+            if (owner.IsStopRequested)
+            {
+                StatusMessage = SaveCheckStoppedStatus;
+                return null;
+            }
             busy = owner;
         }
         else

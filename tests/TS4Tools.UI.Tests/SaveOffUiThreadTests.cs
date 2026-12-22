@@ -577,4 +577,280 @@ public sealed class SaveOffUiThreadTests : IDisposable
         vm.StatusMessage.Should().Be(MainWindowViewModel.SaveNoAnswerStatus(target));
         await DisposeOnUiAsync(vm);
     }
+
+    // ---- Stop once more, after a Stop that the holder handled or that had no effect -----------------------------
+
+    /// <summary>
+    /// Starts an export of the 3 resources of an open package, presses Stop after the first resource was copied, and
+    /// blocks the write of the copied resource before its temporary file is open. Returns the command, the holder and
+    /// the target package once the write waits at the gate.
+    /// </summary>
+    private async Task<(Task Run, MainWindowViewModel.BusyOperation Holder, DbpfPackage Target)> ExportStoppedDuringTheCopyAsync(
+        MainWindowViewModel vm, CallGate gate, string target)
+    {
+        DbpfPackage? targetPackage = null;
+        vm.ExportTargetOpenedForTesting = p => targetPackage = p;
+        MainWindowViewModel.BusyOperation? holder = null;
+        vm.BetweenItemsForTesting = busy =>
+        {
+            if (busy.Completed == 1 && holder == null)
+            {
+                holder = busy;
+                vm.StopBusyCommand.Execute(null);
+            }
+            return Task.CompletedTask;
+        };
+        _ops.ExportPackages.Enqueue(target);
+        BlockSave(vm, gate, target);
+
+        var run = _ui.RunAsync(() => vm.ExportToPackageCommand.ExecuteAsync(null));
+        await gate.WaitEnteredAsync("the export writes the resource that it copied before the Stop");
+        holder.Should().NotBeNull("Stop was pressed during the copy");
+        targetPackage.Should().NotBeNull();
+        return (run, holder!, targetPackage!);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExportToPackage_StopDuringTheCopy_ThenTheWriteBlocks_StopIsOfferedAgain_AndASecondStopEndsTheWait(bool newTarget)
+    {
+        var source = await CreatePackageFileAsync("source.package", 3);
+        var vm = await OpenWithChangeAsync(source);
+        var target = newTarget ? Path.Combine(_tempDir, "target.package") : await CreatePackageFileAsync("target.package", 0);
+        var before = newTarget ? null : await File.ReadAllBytesAsync(target, TestContext.Current.CancellationToken);
+        var late = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        vm.AbandonedWorkEndedForTesting = outcome => late.TrySetResult(outcome);
+        using var gate = new CallGate(Timeout);
+
+        var (run, holder, targetPackage) = await ExportStoppedDuringTheCopyAsync(vm, gate, target);
+        await Within(_ui.RunAsync(() =>
+        {
+            vm.IsBusy.Should().BeTrue();
+            vm.CanStopBusy.Should().BeTrue("Stop is offered once more while the write waits for its temporary file");
+            holder.CanStop.Should().BeFalse("the offer does not change the Stop of the holder");
+            holder.IsStopRequested.Should().BeTrue("the offer does not undo the first Stop");
+            vm.StatusMessage.Should().Be(MainWindowViewModel.StopAgainWaitStatus(target));
+            vm.StatusMessage.Should().Be($"Waiting for {ErrorText.Redact(target)} to answer. Press Stop to stop waiting.");
+            vm.StopBusyCommand.Execute(null);
+            return Task.CompletedTask;
+        }), "the second Stop is pressed");
+        await Within(run, "the export ends at the second Stop, while the write still blocks");
+
+        var stoppedText = MainWindowViewModel.ExportStopAgainNoAnswerStatus(target);
+        stoppedText.Should().Be($"Stopped waiting for {ErrorText.Redact(target)}: it did not answer. Nothing was written to the file.");
+        vm.StatusMessage.Should().Be(stoppedText);
+        vm.IsBusy.Should().BeFalse();
+        vm.CanStopBusy.Should().BeFalse();
+        holder.OffersStopAgain.Should().BeFalse();
+        holder.CanStop.Should().BeFalse();
+        _ops.Messages.Should().BeEmpty("the open package is not changed, so the status bar says it");
+        ShouldKeepTheChange(vm, source);
+        var notYetDisposed = async () => await targetPackage.SaveToStreamAsync(new MemoryStream());
+        await notYetDisposed.Should().NotThrowAsync("the abandoned save still holds the target");
+
+        (await ReleaseLateAsync(gate, late.Task)).Should().BeAssignableTo<OperationCanceledException>();
+        vm.StatusMessage.Should().Be(stoppedText);
+        if (before == null) File.Exists(target).Should().BeFalse();
+        else (await File.ReadAllBytesAsync(target, TestContext.Current.CancellationToken)).Should().Equal(before);
+        TemporaryFiles().Should().BeEmpty();
+        var disposed = async () => await targetPackage.SaveToStreamAsync(new MemoryStream());
+        await disposed.Should().ThrowAsync<ObjectDisposedException>("the target is disposed after the late save ended");
+        ShouldKeepTheChange(vm, source);
+        await DisposeOnUiAsync(vm);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExportToPackage_StopDuringTheCopy_WithNoSecondStop_WritesThePartialTargetAsBefore(bool newTarget)
+    {
+        var source = await CreatePackageFileAsync("source.package", 3);
+        var vm = await OpenWithChangeAsync(source);
+        var target = newTarget ? Path.Combine(_tempDir, "target.package") : await CreatePackageFileAsync("target.package", 0);
+        using var gate = new CallGate(Timeout);
+
+        var (run, holder, _) = await ExportStoppedDuringTheCopyAsync(vm, gate, target);
+        await Within(_ui.RunAsync(() =>
+        {
+            vm.CanStopBusy.Should().BeTrue();
+            return Task.CompletedTask;
+        }), "the state is read");
+        gate.Release();
+        await Within(run, "the export ends after the gate was released");
+
+        vm.StatusMessage.Should().Be("Stopped. 1 of 3 resources written to target.package.");
+        _ops.Messages.Should().BeEmpty();
+        vm.IsBusy.Should().BeFalse();
+        holder.OffersStopAgain.Should().BeFalse();
+        (await CountResourcesAsync(target)).Should().Be(1);
+        TemporaryFiles().Should().BeEmpty();
+        ShouldKeepTheChange(vm, source);
+        await DisposeOnUiAsync(vm);
+    }
+
+    /// <summary>
+    /// Starts Save As to <paramref name="target"/>, presses Stop when Core has returned from the write (Core no longer
+    /// looks at the token then), and blocks the open of the saved file. Returns the command once the open waits.
+    /// </summary>
+    private async Task<Task> SaveAsStoppedLateInTheWriteAsync(MainWindowViewModel vm, CallGate opening, string target)
+    {
+        _dialogs.SavePaths.Enqueue(target);
+        using var written = new CallGate(Timeout);
+        vm.SaveWrittenForTesting = p =>
+        {
+            if (p == target) written.Block();
+        };
+        vm.BeforePackageOpenForTesting = p =>
+        {
+            if (p == target) opening.Block();
+        };
+
+        var run = _ui.RunAsync(() => vm.SaveAsCommand.ExecuteAsync(null));
+        try
+        {
+            await written.WaitEnteredAsync("Core returned from the write");
+            await Within(_ui.RunAsync(() =>
+            {
+                vm.CanStopBusy.Should().BeTrue("the window does not know yet that the write ended");
+                vm.StopBusyCommand.Execute(null);
+                return Task.CompletedTask;
+            }), "Stop is pressed late in the write");
+        }
+        finally
+        {
+            written.Release();
+        }
+        await opening.WaitEnteredAsync("Save As opens the saved file");
+        return run;
+    }
+
+    [Fact]
+    public async Task SaveAs_StopLateInTheWrite_ThenTheOpenOfTheSavedFileBlocks_StopIsOfferedAgain_AndASecondStopEndsTheWait()
+    {
+        var path = await CreatePackageFileAsync("open.package", 3);
+        var target = Path.Combine(_tempDir, "saved.package");
+        var vm = await OpenWithChangeAsync(path);
+        var late = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        vm.AbandonedWorkEndedForTesting = outcome => late.TrySetResult(outcome);
+        using var opening = new CallGate(Timeout);
+
+        var run = await SaveAsStoppedLateInTheWriteAsync(vm, opening, target);
+        await Within(_ui.RunAsync(() =>
+        {
+            vm.IsSaving.Should().BeTrue();
+            vm.CanStopBusy.Should().BeTrue("Stop is offered once more while the saved file opens");
+            vm.StatusMessage.Should().Be(MainWindowViewModel.ReopenWaitStatus("saved.package", target));
+            vm.StatusMessage.Should().Be($"Saved saved.package. Waiting for {ErrorText.Redact(target)} to open. Press Stop to stop waiting.");
+            vm.StopBusyCommand.Execute(null);
+            return Task.CompletedTask;
+        }), "the second Stop is pressed");
+        await Within(run, "Save As ends at the second Stop, while the open still blocks");
+
+        vm.StatusMessage.Should().Be(MainWindowViewModel.ReopenNoAnswerStatus("saved.package", target));
+        _ops.Messages.Should().ContainSingle().Which.Should().Be(MainWindowViewModel.ReopenNoAnswerMessage(target));
+        vm.CanStopBusy.Should().BeFalse();
+        ShouldKeepTheChange(vm, path);
+        (await CountResourcesAsync(target)).Should().Be(2, "the file was saved");
+
+        (await ReleaseLateAsync(opening, late.Task)).Should().BeOfType<DbpfPackage>("the late open is closed again");
+        vm.PackagePath.Should().Be(path);
+        vm.StatusMessage.Should().Be(MainWindowViewModel.ReopenNoAnswerStatus("saved.package", target));
+        await DisposeOnUiAsync(vm);
+        (await CountResourcesAsync(path)).Should().Be(3, "the old file is not written");
+    }
+
+    [Fact]
+    public async Task SaveAs_StopLateInTheWrite_WithNoSecondStop_TheSavedFileOpensAsBefore()
+    {
+        var path = await CreatePackageFileAsync("open.package", 3);
+        var target = Path.Combine(_tempDir, "saved.package");
+        var vm = await OpenWithChangeAsync(path);
+        using var opening = new CallGate(Timeout);
+
+        var run = await SaveAsStoppedLateInTheWriteAsync(vm, opening, target);
+        await Within(_ui.RunAsync(() =>
+        {
+            vm.CanStopBusy.Should().BeTrue();
+            return Task.CompletedTask;
+        }), "the state is read");
+        opening.Release();
+        await Within(run, "Save As ends after the open");
+
+        vm.StatusMessage.Should().Be("Package saved");
+        vm.PackagePath.Should().Be(target);
+        vm.IsPackageDirty.Should().BeFalse();
+        vm.IsBusy.Should().BeFalse();
+        vm.CanStopBusy.Should().BeFalse();
+        _ops.Messages.Should().BeEmpty();
+        await DisposeOnUiAsync(vm);
+        (await CountResourcesAsync(target)).Should().Be(2);
+    }
+
+    // ---- The auto-save of a batch ------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task ImportWithAutoSave_StopWhileTheSaveBlocks_EndsTheWait_TheImportStops_AndTheFileIsNotChanged()
+    {
+        var path = await CreatePackageFileAsync("open.package", 1);
+        var before = await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken);
+        var sources = new List<string>();
+        for (var n = 1; n <= 2; n++)
+        {
+            var source = Path.Combine(_tempDir, $"source{n}.package");
+            await using (var package = DbpfPackage.CreateNew())
+            {
+                package.AddResource(KeyOf(100 + n), new[] { (byte)n });
+                await package.SaveAsAsync(source);
+            }
+            sources.Add(source);
+        }
+        var vm = await Within(_ui.RunAsync(async () =>
+        {
+            var vm = CreateViewModel();
+            await vm.OpenRecentFileCommand.ExecuteAsync(path);
+            return vm;
+        }), "the package opens");
+        _ops.Packages.Enqueue(sources);
+        _ops.YesNoCancelAnswer = YesNoCancelResult.Yes;
+        using var gate = new CallGate(Timeout);
+        BlockSave(vm, gate, path);
+        MainWindowViewModel.BusyOperation? holder = null;
+        var late = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        vm.AbandonedWorkEndedForTesting = outcome => late.TrySetResult(outcome);
+
+        var run = _ui.RunAsync(() => vm.ImportFromPackageCommand.ExecuteAsync(null));
+        await gate.WaitEnteredAsync("the import saves");
+        await Within(_ui.RunAsync(() =>
+        {
+            holder = vm.BusyStateForTesting.Holder;
+            vm.IsSaving.Should().BeTrue();
+            vm.StatusMessage.Should().Be("Saving open.package...");
+            vm.CanStopBusy.Should().BeTrue("Stop is offered while the auto-save waits for its temporary file");
+            vm.StopBusyCommand.Execute(null);
+            return Task.CompletedTask;
+        }), "Stop is pressed");
+        await Within(run, "the import ends after Stop, while the save is still blocked");
+
+        holder.Should().NotBeNull();
+        holder!.CanStop.Should().BeTrue("the Stop of the import is as it was");
+        holder.OffersStopAgain.Should().BeFalse();
+        vm.IsBusy.Should().BeFalse();
+        vm.IsSaving.Should().BeFalse();
+        vm.CanStopBusy.Should().BeFalse();
+        vm.StatusMessage.Should().Be("Stopped. 1 of 2 source packages imported.");
+        _ops.Messages.Should().ContainSingle().Which.Should().Be(
+            "Stopped. 1 of 2 source packages imported.\n\n" +
+            "No source package was saved to the file. The resources of the 1st package are in the package but are not saved.");
+        vm.IsPackageDirty.Should().BeTrue();
+        vm.Resources.Select(r => r.Key).Should().Contain(KeyOf(101)).And.NotContain(KeyOf(102));
+
+        (await ReleaseLateAsync(gate, late.Task)).Should().BeAssignableTo<OperationCanceledException>(
+            "the abandoned save ends as a cancellation");
+        (await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken)).Should().Equal(before);
+        TemporaryFiles().Should().BeEmpty();
+        vm.IsPackageDirty.Should().BeTrue("the abandoned save does not change the package");
+        vm.Resources.Select(r => r.Key).Should().Contain(KeyOf(101));
+        await DisposeOnUiAsync(vm);
+    }
 }

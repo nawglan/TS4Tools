@@ -53,6 +53,10 @@ namespace TS4Tools.UI.ViewModels;
 /// services of the view model mark the holder as waiting for an answer for the time of the call
 /// (<see cref="BusyOperation.AwaitsAnswer"/>, MainWindowViewModel.AnswerWait.cs, issue #319). The state stays held,
 /// and the status bar shows no Stop and no moving bar.</item>
+/// <item>A holder whose Stop was pressed, and that then waits for a file that may not answer (the write of an export
+/// target, the open of the file that Save As wrote), offers Stop once more for that wait alone with
+/// <see cref="BusyOperation.OfferStopAgain"/> (GitHub issue 316). The next press of Stop ends that wait and changes
+/// nothing else of the holder.</item>
 /// </list>
 /// <para>
 /// Inside the holder the package cannot be closed, replaced or saved by anything else, so the batch does not need to
@@ -147,14 +151,15 @@ public partial class MainWindowViewModel
 
         /// <summary>
         /// Whether Stop can do something now: the holder can be stopped, or for a save, the save can be stopped (not
-        /// while it replaces the file or opens the saved file again). Never while the holder waits for an answer of
-        /// the user in a dialog (<see cref="BusyOperation.AwaitsAnswer"/>, issue #319): no work runs then.
+        /// while it replaces the file or shows the saved file). Also while the holder offers Stop once more for one
+        /// wait (<see cref="BusyOperation.OffersStopAgain"/>). Never while the holder waits for an answer of the user
+        /// in a dialog (<see cref="BusyOperation.AwaitsAnswer"/>, issue #319): no work runs then.
         /// </summary>
         public bool CanStop => Phase switch
         {
             BusyPhase.Idle => false,
-            BusyPhase.Running => Holder!.CanStop && !Holder.AwaitsAnswer,
-            BusyPhase.Saving => Save!.CanStop && !Holder!.AwaitsAnswer,
+            BusyPhase.Running => (Holder!.CanStop || Holder.OffersStopAgain) && !Holder.AwaitsAnswer,
+            BusyPhase.Saving => (Save!.CanStop || Holder!.OffersStopAgain) && !Holder!.AwaitsAnswer,
             _ => throw new UnreachableException($"Unknown busy phase: {Phase}"),
         };
 
@@ -757,9 +762,10 @@ public partial class MainWindowViewModel
     /// <summary>
     /// True if Stop cannot end <paramref name="busy"/> now: Stop is disabled (a single import after it read its file,
     /// a single export, the write of a target, a save that replaces the file), or the user pressed it and the
-    /// operation did not reach its next safe point yet.
+    /// operation did not reach its next safe point yet. A holder that offers Stop once more for a wait
+    /// (<see cref="BusyOperation.OffersStopAgain"/>) can be stopped.
     /// </summary>
-    private bool CannotStop(BusyOperation busy) => !CanStopBusy || busy.IsStopRequested;
+    private bool CannotStop(BusyOperation busy) => !CanStopBusy || (busy.IsStopRequested && !busy.OffersStopAgain);
 
     /// <summary>What holds the busy state, for a text about a close: the file of a save, or the operation with its count.</summary>
     private string DescribeBusyForClose(BusyOperation busy) =>
@@ -1052,10 +1058,16 @@ public partial class MainWindowViewModel
 
         // The text first: a command that waits for the token (WaitUnlessStoppedAsync) can end inside RequestStop,
         // because the continuation of its await runs inline on this thread, and its last status must stay.
-        SetStatusOf(busy, ActiveSave != null ? "Stopping the save..." : $"Stopping: {busy.Name.ToLowerInvariant()}...",
+        SetStatusOf(busy,
+            busy.OffersStopAgain ? StoppingTheWaitStatus
+            : ActiveSave != null ? "Stopping the save..."
+            : $"Stopping: {busy.Name.ToLowerInvariant()}...",
             trueInEitherWaitState: true);
         busy.RequestStop();
     }
+
+    /// <summary>The status after a press of Stop that ends a wait of <see cref="BusyOperation.OfferStopAgain"/>.</summary>
+    internal const string StoppingTheWaitStatus = "Stopping the wait...";
 
     private void ResetProgress()
     {
@@ -1751,7 +1763,7 @@ public partial class MainWindowViewModel
         /// <summary>The status message for a command that is refused while this operation runs.</summary>
         /// <remarks>It names Stop only while Stop can still do something: not after it was pressed (issue #170).</remarks>
         private string DescribeForRefusal() =>
-            CanStop && !IsStopRequested
+            (CanStop && !IsStopRequested) || OffersStopAgain
                 ? $"{DescribeProgress()}. Wait, or press Stop."
                 : $"{DescribeProgress()}. Wait for it to finish.";
 
@@ -1813,11 +1825,123 @@ public partial class MainWindowViewModel
             public void Dispose() => Interlocked.Exchange(ref _holder, null)?.EndAnswerWait();
         }
 
-        /// <summary>Asks the operation to stop at its next safe point.</summary>
+        /// <summary>
+        /// Asks the operation to stop at its next safe point. While the holder offers Stop once more
+        /// (<see cref="OffersStopAgain"/>), it ends that wait only: the token of the holder is cancelled already.
+        /// </summary>
         internal void RequestStop()
         {
             if (_state == HolderState.Ended) return;
+            if (OffersStopAgain)
+            {
+                // The wait can end inside Cancel (the continuation of its await runs inline on this thread) and
+                // dispose the scope. The announcement after it then finds the state as the wait left it.
+                _stopAgain!.Stop();
+                _owner.ApplyCanStop(this);
+                return;
+            }
             _stop.Cancel();
+        }
+
+        /// <summary>The scope of <see cref="OfferStopAgain"/> that is open now, or null.</summary>
+        private StopAgainScope? _stopAgain;
+
+        /// <summary>
+        /// Whether the holder offers Stop once more for one wait (<see cref="OfferStopAgain"/>), and the user did not
+        /// press it yet. Stop is then available (<see cref="BusyState.CanStop"/>), whatever <see cref="CanStop"/> says.
+        /// </summary>
+        internal bool OffersStopAgain => _stopAgain is { IsStopped: false };
+
+        /// <summary>
+        /// Offers Stop once more, for one wait, after the user pressed Stop already (GitHub issue 316). A holder calls it
+        /// when it handled that Stop, or when the Stop had no effect, and it must then wait for a file that may not
+        /// answer: Export to Package writes the resources that it copied before the Stop, and Save As opens the file
+        /// that it wrote in spite of a Stop late in the write. Without this, such a wait has no Stop, and a share that
+        /// dropped holds the busy state until the window is closed by force.
+        /// </summary>
+        /// <remarks>
+        /// The scope does not change <see cref="Token"/>, <see cref="IsStopRequested"/> or <see cref="CanStop"/>: the
+        /// rest of the holder sees the first Stop as before. While the scope is open and its Stop was not pressed, Stop
+        /// is available and <see cref="RequestStop"/> cancels <see cref="StopAgainScope.Token"/> in place of the token
+        /// of the holder. The scope shows <paramref name="status"/>, which names what the wait is for and says that Stop
+        /// ends it. Its Dispose puts back the status from before, unless something else wrote the status since. Only one
+        /// scope at a time. Call it and dispose the scope on the UI thread. No legacy counterpart: s4pe has no Stop.
+        /// </remarks>
+        /// <param name="status">The status for the time of the wait.</param>
+        /// <returns>The scope. Pass its token to the wait, and dispose it when the wait ends.</returns>
+        /// <exception cref="InvalidOperationException">The user did not press Stop, or a scope is open already.</exception>
+        internal StopAgainScope OfferStopAgain(string status)
+        {
+            if (!IsStopRequested) throw new InvalidOperationException("Stop is offered again only after it was pressed.");
+            if (_stopAgain != null) throw new InvalidOperationException("Stop is offered again for one wait at a time.");
+            var scope = new StopAgainScope(this, status, _owner.StatusMessage);
+            _stopAgain = scope;
+            try
+            {
+                _owner.SetStatusOf(this, status, trueInEitherWaitState: true);
+                _owner.ApplyCanStop(this);
+            }
+            catch
+            {
+                // A subscriber threw: the caller gets no scope to end, so the offer must not stay.
+                scope.Dispose();
+                throw;
+            }
+            return scope;
+        }
+
+        /// <summary>
+        /// One wait for which a holder offers Stop once more (<see cref="OfferStopAgain"/>). Its Dispose ends the offer
+        /// once.
+        /// </summary>
+        internal sealed class StopAgainScope : IDisposable
+        {
+            private readonly BusyOperation _holder;
+            private readonly string _status;
+            private readonly string _statusBefore;
+            private readonly CancellationTokenSource _stop = new();
+            private bool _disposed;
+
+            internal StopAgainScope(BusyOperation holder, string status, string statusBefore)
+            {
+                _holder = holder;
+                _status = status;
+                _statusBefore = statusBefore;
+                Token = _stop.Token;
+            }
+
+            /// <summary>Cancelled when the user presses Stop while the scope is open.</summary>
+            public CancellationToken Token { get; }
+
+            /// <summary>Whether the user pressed Stop while the scope was open.</summary>
+            public bool IsStopped => Token.IsCancellationRequested;
+
+            /// <summary>Cancels <see cref="Token"/> (<see cref="RequestStop"/>).</summary>
+            internal void Stop()
+            {
+                if (!_disposed) _stop.Cancel();
+            }
+
+            public void Dispose()
+            {
+                if (_disposed) return;
+                _disposed = true;
+                if (ReferenceEquals(_holder._stopAgain, this)) _holder._stopAgain = null;
+                var owner = _holder._owner;
+                try
+                {
+                    // The wait ended with no text of its own: the status from before the wait comes back.
+                    if (owner.StatusMessage == _status && _holder._state != HolderState.Ended)
+                    {
+                        owner.SetStatusOf(_holder, _statusBefore, trueInEitherWaitState: true);
+                    }
+                }
+                finally
+                {
+                    _stop.Dispose();
+                    owner.ApplyCanStop(_holder);
+                }
+            }
         }
 
         /// <summary>

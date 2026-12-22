@@ -3461,10 +3461,11 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         // Reopen from the new file so subsequent saves go there (legacy: Filename = "1:" + path).
         // Legacy closes the package first. Here the new file is opened first, and the current package is closed
         // only after that worked, so that a failure does not leave the window with no package.
-        // Stop is offered for the open of the saved file (GitHub issue 316), unless the user pressed it during the
-        // write: a save that finished in spite of that Stop opens the file as before.
-        var stoppable = !session.Busy.IsStopRequested;
-        ShowSaveBusyWithoutCount(session, canStop: stoppable);
+        // Stop is offered for the open of the saved file (GitHub issue 316). If the user pressed it late in the write,
+        // when Core no longer looked at the token (the close and the move of the temporary file), the save ended
+        // anyway: Stop is then offered once more for the open (BusyOperation.OfferStopAgain), with a status that says
+        // what the wait is for.
+        ShowSaveBusyWithoutCount(session, canStop: !session.Busy.IsStopRequested);
         DbpfPackage reopened;
         try
         {
@@ -3473,24 +3474,27 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             // return (a share that dropped): the file was saved, and the package from before the save stays open. A
             // package that opens after the Stop is closed again (DisposeLatePackageAsync). An owner save (the
             // auto-save of a batch) ends in the same way, and the Stop of its holder stops the batch too.
-            if (stoppable)
+            WaitOutcome<DbpfPackage> open;
+            if (!session.Busy.IsStopRequested)
             {
-                var open = await WaitUnlessStoppedAsync(OpenPackageFileAsync(path, readWrite: true), session.Busy,
+                open = await WaitUnlessStoppedAsync(OpenPackageFileAsync(path, readWrite: true), session.Busy,
                     DisposeLatePackageAsync);
-                if (open.Stopped)
-                {
-                    StatusMessage = ReopenNoAnswerStatus(fileName, path);
-                    return ReopenNoAnswerMessage(path);
-                }
-                reopened = open.Value;
-
-                // The swap below must not be cut off.
-                session.CanStop = false;
             }
             else
             {
-                reopened = await OpenPackageFileAsync(path, readWrite: true);
+                using var again = session.Busy.OfferStopAgain(ReopenWaitStatus(fileName, path));
+                open = await WaitUnlessCancelledAsync(OpenPackageFileAsync(path, readWrite: true), again.Token,
+                    DisposeLatePackageAsync);
             }
+            if (open.Stopped)
+            {
+                StatusMessage = ReopenNoAnswerStatus(fileName, path);
+                return ReopenNoAnswerMessage(path);
+            }
+            reopened = open.Value;
+
+            // The swap below must not be cut off.
+            session.CanStop = false;
         }
         catch (Exception ex)
         {
@@ -3535,6 +3539,13 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// </summary>
     internal static string ReopenNoAnswerStatus(string fileName, string path) =>
         $"Saved {fileName}, but stopped waiting for {ErrorText.Redact(path)} to open. The package from before the save is still open.";
+
+    /// <summary>
+    /// The status while Save As waits for the open of the file that it wrote, after a Stop late in the write that the
+    /// save did not honour. Stop is offered once more for that wait (<see cref="ReopenSavedPackageAsync"/>).
+    /// </summary>
+    internal static string ReopenWaitStatus(string fileName, string path) =>
+        $"Saved {fileName}. Waiting for {ErrorText.Redact(path)} to open. Press Stop to stop waiting.";
 
     /// <summary>The text of the dialog after the Stop of <see cref="ReopenNoAnswerStatus"/>.</summary>
     internal static string ReopenNoAnswerMessage(string path) => ErrorText.Redact(

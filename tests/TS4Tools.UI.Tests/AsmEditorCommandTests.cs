@@ -536,6 +536,117 @@ public sealed class AsmEditorCommandTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task SaveAsOverride_TheCheckWhetherTheFileIsTheOpenPackageBlocks_TheUiThreadIsFree()
+    {
+        // GitHub issue 316: the check reads the link target of each part of both paths, and on a share that does not
+        // answer that blocks. It runs off the UI thread.
+        using var ui = new SingleThreadSynchronizationContext();
+        string path = Path.Combine(_temp, "mods", "mine.package");
+        string target = Path.Combine(_temp, "out", "override.package");
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        var (vm, viewer) = await WithinAsync(ui.RunAsync(async () =>
+        {
+            var vm = await OpenAsync(path);
+            var (viewer, dialogs) = await OpenEditorAsync(vm);
+            await AddConnectionAsync(viewer, dialogs);
+            dialogs.Answers.Enqueue(target);
+            return (vm, viewer);
+        }), "the editor opens");
+        using var gate = new CallGate(AsmEditorViewModelTests.Timeout);
+        vm.BeforeOverrideCheckForTesting = p =>
+        {
+            if (p == target) gate.Block();
+        };
+
+        var run = ui.RunAsync(() => viewer.SaveAsOverrideCommand.ExecuteAsync(null));
+        try
+        {
+            await gate.WaitEnteredAsync("the save checks the chosen file");
+            var ranOnUi = false;
+            await WithinAsync(ui.RunAsync(() =>
+            {
+                ranOnUi = ui.IsCurrent;
+                viewer.IsSaving.Should().BeTrue();
+                return Task.CompletedTask;
+            }), "the UI thread runs while the check blocks");
+            ranOnUi.Should().BeTrue();
+            gate.Thread.Should().NotBe(ui.ThreadId, "the check must not run on the UI thread");
+        }
+        finally
+        {
+            gate.Release();
+        }
+        await WithinAsync(run, "the save ends after the check");
+
+        viewer.IsModified.Should().BeFalse("the save ended with Saved");
+        viewer.StatusText.Should().Be("Saved as an override in override.package.");
+        await using var written = await DbpfPackage.OpenAsync(target);
+        written.Resources.Select(r => r.Key).Should().Contain(AsmKey);
+    }
+
+    [Fact]
+    public async Task SaveAsOverride_TheWriteBlocks_TheUiThreadIsFree_AndTheStatusLineNamesTheFile()
+    {
+        using var ui = new SingleThreadSynchronizationContext();
+        string target = Path.Combine(_temp, "out", "override.package");
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        var (vm, viewer) = await WithinAsync(ui.RunAsync(async () =>
+        {
+            var vm = await OpenAsync();
+            var (viewer, dialogs) = await OpenEditorAsync(vm);
+            await AddConnectionAsync(viewer, dialogs);
+            dialogs.Answers.Enqueue(target);
+            return (vm, viewer);
+        }), "the editor opens");
+        using var gate = new CallGate(AsmEditorViewModelTests.Timeout);
+        vm.BeforeOverrideWriteForTesting = p =>
+        {
+            if (p == target) gate.Block();
+        };
+
+        var run = ui.RunAsync(() => viewer.SaveAsOverrideCommand.ExecuteAsync(null));
+        try
+        {
+            await gate.WaitEnteredAsync("the save writes the override package");
+            var ranOnUi = false;
+            await WithinAsync(ui.RunAsync(() =>
+            {
+                ranOnUi = ui.IsCurrent;
+                viewer.IsSaving.Should().BeTrue();
+                viewer.StatusText.Should().Be(AsmViewerViewModel.SavingOverrideText(target));
+                viewer.StatusText.Should().Be("Saving override.package...", "the editor says what it waits for");
+                return Task.CompletedTask;
+            }), "the UI thread runs while the write blocks");
+            ranOnUi.Should().BeTrue();
+            gate.Thread.Should().NotBe(ui.ThreadId, "the write must not run on the UI thread");
+        }
+        finally
+        {
+            gate.Release();
+        }
+        await WithinAsync(run, "the save ends after the write");
+
+        viewer.IsModified.Should().BeFalse();
+        viewer.StatusText.Should().Be("Saved as an override in override.package.");
+        await using var written = await DbpfPackage.OpenAsync(target);
+        written.Resources.Select(r => r.Key).Should().Contain(AsmKey);
+    }
+
+    /// <summary>Awaits <paramref name="task"/>; fails the test with <paramref name="what"/> after the timeout.</summary>
+    private static async Task WithinAsync(Task task, string what)
+    {
+        if (await Task.WhenAny(task, Task.Delay(AsmEditorViewModelTests.Timeout)) != task)
+            Assert.Fail($"Timed out waiting until {what}.");
+        await task;
+    }
+
+    private static async Task<T> WithinAsync<T>(Task<T> task, string what)
+    {
+        await WithinAsync((Task)task, what);
+        return await task;
+    }
+
+    [Fact]
     public async Task ABinaryStateMachine_IsSavedAsXml()
     {
         var vm = await OpenAsync(machine: PackedXmlFixture.Encode(AsmViewerViewModelTests.Machine));
