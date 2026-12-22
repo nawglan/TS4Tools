@@ -819,7 +819,8 @@ public partial class MainWindowViewModel
     /// at work, so without this method the user could not reach the question and had to end the process. With no
     /// holder of the busy state (a question of the close about the package is open, or the settings are saved) the
     /// method does nothing. It also does nothing while the exit question is open, from this method or from the
-    /// close itself: there is one question at a time.
+    /// close itself, or while the question about open external programs is open
+    /// (<see cref="RefuseWindowCloseWhileProgramRunsAsync"/>): there is one question at a time.
     /// <para>
     /// The result of the check is not used. It is false when the user answered "Exit anyway" after the operation
     /// ended and no other one holds the busy state. The close that was at work then went on by itself: it closes
@@ -829,7 +830,9 @@ public partial class MainWindowViewModel
     /// </remarks>
     internal async Task RefuseCloseRequestDuringCloseAsync()
     {
-        if (_disposed || BusyHolder is not { } busy) return;
+        // The question about the open external programs is a question of the close too (issue #324): one question
+        // at a time.
+        if (_disposed || _programQuestionOpen || BusyHolder is not { } busy) return;
         await RefuseWindowCloseWhileBusyAsync(busy);
     }
 

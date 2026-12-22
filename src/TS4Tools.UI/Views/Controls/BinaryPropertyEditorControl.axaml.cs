@@ -239,30 +239,42 @@ public partial class BinaryPropertyEditorControl : UserControl
     internal static async Task RunHexEditAsync(PropertyItem item, byte[] data, Func<string, Task<bool>> runEditor)
     {
         var tempPath = Path.Combine(Path.GetTempPath(), $"ts4tools_{item.Name}_{Guid.NewGuid():N}.bin");
-        bool waited;
+        // The host (the main window) records the editor from right before its start, so that a close of the window
+        // asks while it is open, and holds the edit as pending from its exit until the row has the data (issue #324).
+        IExternalProgramRecord? program = null;
         try
         {
-            await File.WriteAllBytesAsync(tempPath, data);
-            waited = await runEditor(tempPath);
-        }
-        catch (Exception ex)
-        {
-            // The editor did not start, so the file holds no edit.
-            DeleteQuietly(tempPath);
-            item.Notify($"Hex edit of {item.Name} failed: {ErrorText.Of(ex)}");
-            return;
-        }
+            bool waited;
+            try
+            {
+                await File.WriteAllBytesAsync(tempPath, data);
+                program = item.BeginExternalProgram("Hex editor", tempPath);
+                waited = await runEditor(tempPath);
+            }
+            catch (Exception ex)
+            {
+                // The editor did not start, so the file holds no edit.
+                DeleteQuietly(tempPath);
+                item.Notify($"Hex edit of {item.Name} failed: {ErrorText.Of(ex)}");
+                return;
+            }
 
-        if (!waited)
-        {
-            // A program that runs already got the file. It cannot be waited for, so the file stays for it, and
-            // what the user saves there is not read.
-            item.Notify($"Hex edit of {item.Name}: the hex editor started no program to wait for, so a change of "
-                + $"{ErrorText.Redact(tempPath)} is not read. Set a hex editor command that runs until the file is closed.");
-            return;
-        }
+            if (!waited)
+            {
+                // A program that runs already got the file. It cannot be waited for, so the file stays for it, and
+                // what the user saves there is not read. So nothing is open or pending for the close of the window.
+                item.Notify($"Hex edit of {item.Name}: the hex editor started no program to wait for, so a change of "
+                    + $"{ErrorText.Redact(tempPath)} is not read. Set a hex editor command that runs until the file is closed.");
+                return;
+            }
 
-        await CompleteHexEditAsync(item, tempPath, data);
+            program?.ProgramExited();
+            await CompleteHexEditAsync(item, tempPath, data);
+        }
+        finally
+        {
+            program?.Dispose();
+        }
     }
 
     /// <summary>

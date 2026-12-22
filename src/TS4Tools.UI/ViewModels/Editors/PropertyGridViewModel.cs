@@ -78,6 +78,12 @@ public partial class PropertyGridViewModel : ViewModelBase, IDisposable
     /// </summary>
     public Action<PropertyNotice>? Notice { get; init; }
 
+    /// <summary>
+    /// Records an external program that a row of the grid starts (<see cref="PropertyItem.BeginExternalProgram"/>),
+    /// or null. The rows keep it after the grid is disposed, as they keep <see cref="Notice"/>: the program runs on.
+    /// </summary>
+    public Func<ExternalProgramStart, IExternalProgramRecord>? ExternalProgram { get; init; }
+
     public PropertyGridViewModel()
     {
         _changeSourceHandler = OnChangeSourceChanged;
@@ -185,7 +191,7 @@ public partial class PropertyGridViewModel : ViewModelBase, IDisposable
         {
             try
             {
-                var item = new PropertyItem(_target, prop, Notice);
+                var item = new PropertyItem(_target, prop, Notice, ExternalProgram);
                 PropertyChangedEventHandler handler = (_, e) =>
                 {
                     // PropertyItem raises Value only after a successful set on the target. A refresh of the other

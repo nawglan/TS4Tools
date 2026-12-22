@@ -108,6 +108,40 @@ Style looks (STLK, type `0x71BDB8A2`, issue #325):
   writes 6-byte flags. 0.6.2 wrote 4-byte flags in front of the old `TrailingData`, which damaged the look.
 - Versions `0x0A` (4 bytes for each flag) and `0x0C` do not change.
 
+The close of the main window while an external program is open (#324):
+
+- 0.6.2 and older closed the window with no message when the external text editor, the external hex editor, the
+  hex editor of a binary row in the property grid, or a helper program was still open on a resource. A change that
+  the program saved later stayed in a temporary file that nothing named, and the package did not get it. s4pe
+  disabled its window while the program ran, so it could not be closed then.
+- Now the close of the window asks first. The dialog has the title "Close TS4Tools". Its question starts with "An
+  external program is still open:" (or "External programs are still open:") and names each program with its resource
+  and its file, for example "Text editor for <resource>: <file>". For the hex editor of a binary row, the line is
+  "Hex editor for the property <row> of <resource>: <file>". A helper that uses the clipboard has no file, and its
+  line says "(it uses the clipboard)". The question lists at most five programs and counts the others.
+- The answers are "Close anyway" and "Keep open". "Keep open" is the default and the answer of Escape. After it, the
+  window stays open and the status is "The window stays open. Still open: <program> for <resource>", with ", and <n>
+  more" when more programs are open. A program that exits while the question is open is not named. The status that
+  its edit set while the question was open follows the names, or stays alone when no program is left open. With no
+  program open and no such status, the status is "The window stays open."
+- After the hex editor of a binary row exits, the window does not close until the row has the data. Until then a
+  close is refused with the status "Changes from an external program are not applied yet. Answer the commit prompt
+  or wait, then try again."
+- After "Close anyway" the window closes. The file stays where it is. TS4Tools does not apply changes that the
+  program saves later. Import the file later to use them.
+- When a program that the question named exits while the question is open, "Close anyway" does not close the
+  window. The status is "The window stays open, because <program> for <resource> closed while the question was
+  open. Close the window again." The status that the edit of that program set while the question was open follows,
+  when there is one (for example the file that keeps its data). When more of them exit, the text says "and 1 more
+  program" or "and <n> more programs" after the first one. The next close asks again about the programs that are
+  still open. When the edit of that program is not applied yet (for example, its commit prompt is open), the status
+  is "Changes from an external program are not applied yet. Answer the commit prompt or wait, then try again."
+- A helper that is read-only (it cannot return changes) gets no question.
+- A program that starts while the close is in progress stops the close. The status is "The window stays open. An
+  external program started while the window was closing: <program> for <resource>. Try again."
+- The close of only the package (not the window) asks no question while a program is open. After the hex editor
+  of a binary row exits, it is refused in the same way as the close of the window until the row has the data.
+
 ### Additions
 
 - `BlendGeometryResource.ResolveVectorIndexes()` returns, for each blend map entry, the index of its first delta

@@ -1255,4 +1255,484 @@ public sealed class ShellEditTests
         var entry = package.FindAll(e => e.Key == key && !e.IsDeleted).Should().ContainSingle().Subject;
         return (await package.GetResourceDataAsync(entry)).ToArray();
     }
+
+    // Issue #324: the window closes while an external editor is still open.
+
+    /// <summary>
+    /// One run of an editor that stays open until the test ends it. <see cref="Started"/> gets the path of the file
+    /// of the editor; <see cref="Exit"/> takes the data that the editor saves, or null for no change.
+    /// </summary>
+    private sealed class HeldEditor
+    {
+        public TaskCompletionSource<string> Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource<byte[]?> Exit { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task RunAsync(string arguments, MockFileSystemService fs)
+        {
+            var path = arguments.Trim('"');
+            Started.TrySetResult(path);
+            if (await Exit.Task is { } data) await fs.WriteAllBytesAsync(path, data);
+        }
+
+        /// <summary>The path of the file, once the editor started.</summary>
+        public Task<string> FileAsync() => Started.Task.WaitAsync(TimeSpan.FromSeconds(30));
+    }
+
+    /// <summary>
+    /// A view model with both editors set, whose launcher runs the held editors of <paramref name="editors"/> in
+    /// order, and scripted choice questions.
+    /// </summary>
+    private static async Task<(MainWindowViewModel Vm, MockFileSystemService Fs, FakeDialogService Dialogs, FakeResourceOpsDialogService Ops)>
+        CreateWithHeldEditorsAsync(Queue<HeldEditor> editors)
+    {
+        MockFileSystemService? fs = null;
+        var launcher = new FakeLauncher(async (_, args) => await editors.Dequeue().RunAsync(args, fs!));
+        var dialogs = new FakeDialogService();
+        var (vm, mockFs, _) = await CreateAsync(
+            new AppSettings { TextEditorCommand = "ed", HexEditorCommand = "hexed" }, launcher, dialogs);
+        fs = mockFs;
+        var ops = new FakeResourceOpsDialogService { ChoiceAnswer = MainWindowViewModel.KeepOpenAnswer };
+        vm.ResourceOpsDialogs = ops;
+        return (vm, mockFs, dialogs, ops);
+    }
+
+    /// <summary>The name of a row as the question and the commit prompt give it.</summary>
+    private static string DisplayName(MainWindowViewModel vm, ResourceKey key)
+    {
+        var item = vm.Resources.Single(r => r.Key == key);
+        return !string.IsNullOrEmpty(item.ShownName)
+            ? item.ShownName
+            : $"TGI {key.ResourceType:X8}-{key.ResourceGroup:X8}-{key.Instance:X16}";
+    }
+
+    /// <summary>Makes the package dirty with a hex edit of the string table that ends at once.</summary>
+    private static async Task MakeDirtyWithHexEditAsync(MainWindowViewModel vm, Queue<HeldEditor> editors)
+    {
+        var done = new HeldEditor();
+        done.Exit.SetResult([9, 9, 9]);
+        editors.Enqueue(done);
+        await SelectAsync(vm, StblKey);
+        await vm.ExecuteHexEditorAsync();
+        vm.StatusMessage.Should().Be("Resource updated from hex editor");
+        vm.IsPackageDirty.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EditorRunning_WindowClose_AsksAndNamesTheProgramTheResourceAndTheFile_KeepOpenRefuses(bool hex)
+    {
+        var editor = new HeldEditor();
+        var (vm, _, _, ops) = await CreateWithHeldEditorsAsync(new([editor]));
+        await SelectAsync(vm, TextKey);
+        var run = hex ? vm.ExecuteHexEditorAsync() : vm.EditInTextEditorCommand.ExecuteAsync(null);
+        var file = await editor.FileAsync();
+        vm.ExternalProgramsRunningForTesting.Should().Be(1);
+
+        var canClose = await vm.PrepareWindowCloseAsync();
+
+        canClose.Should().BeFalse("the user kept the window open");
+        var program = hex ? "Hex editor" : "Text editor";
+        var question = ops.Choices.Should().ContainSingle().Subject;
+        question.Title.Should().Be(MainWindowViewModel.CloseWhileProgramRunsTitle);
+        question.Options.Should().Equal("_Close anyway", "_Keep open");
+        question.Message.Should().Contain($"{program} for {DisplayName(vm, TextKey)}: {TS4Tools.UI.ErrorText.Redact(file)}")
+            .And.Contain("does not apply the changes");
+        vm.StatusMessage.Should().Be($"The window stays open. Still open: {program} for {DisplayName(vm, TextKey)}");
+
+        editor.Exit.SetResult(null);
+        await run;
+        vm.ExternalProgramsRunningForTesting.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task EditorRunning_CloseAnyway_TheWindowCloses()
+    {
+        var editor = new HeldEditor();
+        var (vm, _, _, ops) = await CreateWithHeldEditorsAsync(new([editor]));
+        await SelectAsync(vm, TextKey);
+        var run = vm.EditInTextEditorCommand.ExecuteAsync(null);
+        await editor.FileAsync();
+        ops.ChoiceAnswer = MainWindowViewModel.CloseAnywayAnswer;
+
+        var canClose = await vm.PrepareWindowCloseAsync();
+
+        canClose.Should().BeTrue("the user chose to close, and nothing is unsaved");
+        ops.Choices.Should().ContainSingle();
+
+        editor.Exit.SetResult(null);
+        await run;
+    }
+
+    [Fact]
+    public async Task EditorRunning_TheQuestionThrows_TheWindowStaysOpen()
+    {
+        var editor = new HeldEditor();
+        var (vm, _, _, ops) = await CreateWithHeldEditorsAsync(new([editor]));
+        await SelectAsync(vm, TextKey);
+        var run = vm.EditInTextEditorCommand.ExecuteAsync(null);
+        await editor.FileAsync();
+        ops.ChoiceFailure = new InvalidOperationException("no dialog");
+
+        var canClose = await vm.PrepareWindowCloseAsync();
+
+        canClose.Should().BeFalse();
+        vm.StatusMessage.Should().Be(
+            $"The window stays open. Still open: Text editor for {DisplayName(vm, TextKey)} (The question failed: no dialog)");
+
+        editor.Exit.SetResult(null);
+        await run;
+    }
+
+    [Fact]
+    public async Task EditorRunning_CloseAnyway_ThenCancelAtTheSaveQuestion_TheEditIsAppliedWhenTheEditorExits()
+    {
+        var editors = new Queue<HeldEditor>();
+        var (vm, _, dialogs, ops) = await CreateWithHeldEditorsAsync(editors);
+        await MakeDirtyWithHexEditAsync(vm, editors);
+        var editor = new HeldEditor();
+        editors.Enqueue(editor);
+        await SelectAsync(vm, TextKey);
+        var run = vm.EditInTextEditorCommand.ExecuteAsync(null);
+        await editor.FileAsync();
+        ops.ChoiceAnswer = MainWindowViewModel.CloseAnywayAnswer;
+        dialogs.SaveAnswers.Enqueue(SavePromptResult.Cancel);
+
+        var canClose = await vm.PrepareWindowCloseAsync();
+
+        canClose.Should().BeFalse("the user cancelled at the save question");
+        var edited = "<I n=\"edited\"/>"u8.ToArray();
+        dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        editor.Exit.SetResult(edited);
+        await run;
+
+        vm.StatusMessage.Should().Be("Resource updated from text editor");
+        (await LiveDataAsync(vm, TextKey)).Should().Equal(edited);
+        vm.ExternalProgramsRunningForTesting.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task EditorRunning_CloseAnyway_ThenTheCloseStops_ASecondCloseAsksAgain()
+    {
+        var editors = new Queue<HeldEditor>();
+        var (vm, _, dialogs, ops) = await CreateWithHeldEditorsAsync(editors);
+        await MakeDirtyWithHexEditAsync(vm, editors);
+        var editor = new HeldEditor();
+        editors.Enqueue(editor);
+        await SelectAsync(vm, TextKey);
+        var run = vm.EditInTextEditorCommand.ExecuteAsync(null);
+        await editor.FileAsync();
+        ops.ChoiceAnswers.Enqueue(MainWindowViewModel.CloseAnywayAnswer);
+        dialogs.SaveAnswers.Enqueue(SavePromptResult.Cancel);
+        (await vm.PrepareWindowCloseAsync()).Should().BeFalse();
+
+        var canClose = await vm.PrepareWindowCloseAsync();
+
+        canClose.Should().BeFalse("the second close got Keep open");
+        ops.Choices.Should().HaveCount(2, "the answer of the first close is not kept for the next one");
+
+        editor.Exit.SetResult(null);
+        await run;
+    }
+
+    [Fact]
+    public async Task ProgramStartsDuringTheClose_TheCloseIsRefused_AndTheNextCloseAsksAgain()
+    {
+        var first = new HeldEditor();
+        var second = new HeldEditor();
+        var (vm, _, _, ops) = await CreateWithHeldEditorsAsync(new([first, second]));
+        await SelectAsync(vm, TextKey);
+        var firstRun = vm.EditInTextEditorCommand.ExecuteAsync(null);
+        await first.FileAsync();
+        ops.ChoiceAnswers.Enqueue(MainWindowViewModel.CloseAnywayAnswer);
+        Task? secondRun = null;
+        vm.SaveSettingsAsync = async () =>
+        {
+            await SelectAsync(vm, StblKey);
+            secondRun = vm.ExecuteHexEditorAsync();
+            await second.FileAsync();
+        };
+
+        var canClose = await vm.PrepareWindowCloseAsync();
+
+        canClose.Should().BeFalse("a program that the question did not name started");
+        vm.StatusMessage.Should().Be(
+            $"The window stays open. An external program started while the window was closing: Hex editor for {DisplayName(vm, StblKey)}. Try again.");
+
+        vm.SaveSettingsAsync = MainWindowViewModel.NoSettingsSave;
+        (await vm.PrepareWindowCloseAsync()).Should().BeFalse("the next close asks again, and gets Keep open");
+        ops.Choices.Should().HaveCount(2);
+        ops.Choices[1].Message.Should().Contain("Text editor for").And.Contain("Hex editor for");
+
+        first.Exit.SetResult(null);
+        second.Exit.SetResult(null);
+        await firstRun;
+        await secondRun!;
+    }
+
+    [Fact]
+    public async Task EditorRunning_ASecondCloseRequestWhileTheQuestionIsOpen_AsksNothing()
+    {
+        var editor = new HeldEditor();
+        var (vm, _, _, ops) = await CreateWithHeldEditorsAsync(new([editor]));
+        await SelectAsync(vm, TextKey);
+        var run = vm.EditInTextEditorCommand.ExecuteAsync(null);
+        await editor.FileAsync();
+        ops.ChoiceAnswer = MainWindowViewModel.CloseAnywayAnswer;
+        bool? secondClose = null;
+        ops.WhileChoiceIsShown = async () =>
+        {
+            await vm.RefuseCloseRequestDuringCloseAsync();
+            secondClose = await vm.PrepareWindowCloseAsync();
+        };
+
+        var canClose = await vm.PrepareWindowCloseAsync();
+
+        canClose.Should().BeTrue("the first close got Close anyway");
+        secondClose.Should().BeFalse("one question at a time");
+        ops.Choices.Should().ContainSingle();
+
+        editor.Exit.SetResult(null);
+        await run;
+    }
+
+    [Fact]
+    public async Task EditorExited_TheRecordIsGone_TheNextCloseDoesNotAsk()
+    {
+        var editor = new HeldEditor();
+        var (vm, _, _, ops) = await CreateWithHeldEditorsAsync(new([editor]));
+        await SelectAsync(vm, TextKey);
+        var run = vm.EditInTextEditorCommand.ExecuteAsync(null);
+        await editor.FileAsync();
+        editor.Exit.SetResult(null);
+        await run;
+
+        vm.ExternalProgramsRunningForTesting.Should().Be(0);
+        (await vm.PrepareWindowCloseAsync()).Should().BeTrue();
+        ops.Choices.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task EditorFailsToStart_NothingStaysRecorded()
+    {
+        var launcher = new FakeLauncher((_, _) => throw new InvalidOperationException("no such editor"));
+        var (vm, _, _) = await CreateAsync(new AppSettings { HexEditorCommand = "missing" }, launcher);
+        await SelectAsync(vm, TextKey);
+
+        await vm.ExecuteHexEditorAsync();
+
+        vm.ExternalProgramsRunningForTesting.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task ManyEditorsRunning_TheQuestionListsFiveAndCountsTheRest()
+    {
+        var editors = Enumerable.Range(0, 7).Select(_ => new HeldEditor()).ToList();
+        var (vm, _, _, ops) = await CreateWithHeldEditorsAsync(new(editors));
+        await SelectAsync(vm, TextKey);
+        var runs = new List<Task>();
+        foreach (var editor in editors)
+        {
+            runs.Add(vm.ExecuteHexEditorAsync());
+            await editor.FileAsync();
+        }
+
+        (await vm.PrepareWindowCloseAsync()).Should().BeFalse();
+
+        var message = ops.Choices.Should().ContainSingle().Subject.Message;
+        message.Split("Hex editor for").Length.Should().Be(6, "five programs are listed");
+        message.Should().Contain("and 2 more");
+        vm.StatusMessage.Should().EndWith(", and 6 more");
+
+        foreach (var editor in editors) editor.Exit.SetResult(null);
+        await Task.WhenAll(runs);
+    }
+
+    // Issue #324, review: a program that exits while the question is open.
+
+    [Fact]
+    public async Task EditorExitsDuringTheQuestion_KeepOpen_TheStatusOfTheEditStays()
+    {
+        var editor = new HeldEditor();
+        var (vm, _, dialogs, ops) = await CreateWithHeldEditorsAsync(new([editor]));
+        await SelectAsync(vm, TextKey);
+        var run = vm.EditInTextEditorCommand.ExecuteAsync(null);
+        await editor.FileAsync();
+        ops.WhileChoiceIsShown = async () =>
+        {
+            // The user saves in the editor, closes it, and answers Cancel at the commit prompt: the data is kept.
+            dialogs.CommitAnswers.Enqueue(CommitPromptResult.Cancel);
+            editor.Exit.SetResult("<I n=\"edited\"/>"u8.ToArray());
+            await run;
+        };
+
+        var canClose = await vm.PrepareWindowCloseAsync();
+
+        canClose.Should().BeFalse("the user kept the window open");
+        vm.ExternalProgramsRunningForTesting.Should().Be(0);
+        vm.StatusMessage.Should().StartWith("Text editor changes not committed")
+            .And.Contain("The edited data was kept: ")
+            .And.NotContain("Still open");
+    }
+
+    [Fact]
+    public async Task EditorExitsDuringAQuestionThatFails_TheStatusDoesNotSayThatItIsOpen()
+    {
+        var editor = new HeldEditor();
+        var (vm, _, _, ops) = await CreateWithHeldEditorsAsync(new([editor]));
+        await SelectAsync(vm, TextKey);
+        var run = vm.EditInTextEditorCommand.ExecuteAsync(null);
+        await editor.FileAsync();
+        ops.ChoiceFailure = new InvalidOperationException("no dialog");
+        ops.WhileChoiceIsShown = async () =>
+        {
+            editor.Exit.SetResult(null);
+            await run;
+        };
+
+        var canClose = await vm.PrepareWindowCloseAsync();
+
+        canClose.Should().BeFalse();
+        vm.StatusMessage.Should().Be("The window stays open. The question failed: no dialog");
+    }
+
+    [Fact]
+    public async Task OneOfTwoEditorsExitsDuringTheQuestion_KeepOpen_TheStatusNamesOnlyTheOneThatIsOpen()
+    {
+        var text = new HeldEditor();
+        var hex = new HeldEditor();
+        var (vm, _, _, ops) = await CreateWithHeldEditorsAsync(new([text, hex]));
+        await SelectAsync(vm, TextKey);
+        var textRun = vm.EditInTextEditorCommand.ExecuteAsync(null);
+        await text.FileAsync();
+        await SelectAsync(vm, StblKey);
+        var hexRun = vm.ExecuteHexEditorAsync();
+        await hex.FileAsync();
+        ops.WhileChoiceIsShown = async () =>
+        {
+            text.Exit.SetResult(null);
+            await textRun;
+        };
+
+        var canClose = await vm.PrepareWindowCloseAsync();
+
+        canClose.Should().BeFalse();
+        ops.Choices.Should().ContainSingle().Which.Message.Should().Contain("Text editor for").And.Contain("Hex editor for");
+        // The status of the text editor run, set while the question was open, follows the names.
+        vm.StatusMessage.Should().Be($"The window stays open. Still open: Hex editor for {DisplayName(vm, StblKey)}. "
+            + "Text editor closed (no changes)");
+
+        hex.Exit.SetResult(null);
+        await hexRun;
+    }
+
+    [Fact]
+    public async Task EditorExitsDuringTheQuestion_CloseAnyway_TheWindowStaysOpen_ThenTheAppliedEditGetsTheSaveQuestion()
+    {
+        var editor = new HeldEditor();
+        var (vm, _, dialogs, ops) = await CreateWithHeldEditorsAsync(new([editor]));
+        await SelectAsync(vm, TextKey);
+        var name = DisplayName(vm, TextKey);
+        var run = vm.EditInTextEditorCommand.ExecuteAsync(null);
+        await editor.FileAsync();
+        var edited = "<I n=\"edited\"/>"u8.ToArray();
+        ops.ChoiceAnswer = MainWindowViewModel.CloseAnywayAnswer;
+        ops.WhileChoiceIsShown = async () =>
+        {
+            dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+            editor.Exit.SetResult(edited);
+            await run;
+        };
+        dialogs.SaveAnswers.Enqueue(SavePromptResult.Cancel);
+
+        var canClose = await vm.PrepareWindowCloseAsync();
+
+        canClose.Should().BeFalse("the answer was about a program that closed while the question was open");
+        dialogs.SavePromptCount.Should().Be(0);
+        vm.StatusMessage.Should().Be(
+            $"The window stays open, because Text editor for {name} closed while the question was open. "
+            + "Close the window again. Resource updated from text editor");
+        (await LiveDataAsync(vm, TextKey)).Should().Equal(edited);
+
+        var secondClose = await vm.PrepareWindowCloseAsync();
+
+        secondClose.Should().BeFalse("the user cancelled at the save question of the applied edit");
+        ops.Choices.Should().ContainSingle("no program is open at the second close");
+        dialogs.SavePromptCount.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task OneOfTwoEditorsExitsDuringTheQuestion_CloseAnyway_TheWindowStaysOpen()
+    {
+        var text = new HeldEditor();
+        var hex = new HeldEditor();
+        var (vm, _, _, ops) = await CreateWithHeldEditorsAsync(new([text, hex]));
+        await SelectAsync(vm, TextKey);
+        var textRun = vm.EditInTextEditorCommand.ExecuteAsync(null);
+        await text.FileAsync();
+        await SelectAsync(vm, StblKey);
+        var hexRun = vm.ExecuteHexEditorAsync();
+        await hex.FileAsync();
+        ops.ChoiceAnswer = MainWindowViewModel.CloseAnywayAnswer;
+        ops.WhileChoiceIsShown = async () =>
+        {
+            text.Exit.SetResult(null);
+            await textRun;
+        };
+
+        var canClose = await vm.PrepareWindowCloseAsync();
+
+        canClose.Should().BeFalse("one of the programs that the question named closed while it was open");
+        vm.StatusMessage.Should().StartWith(
+            $"The window stays open, because Text editor for {DisplayName(vm, TextKey)} closed while the question was open. "
+            + "Close the window again.");
+        vm.ExternalProgramsRunningForTesting.Should().Be(1);
+
+        (await vm.PrepareWindowCloseAsync()).Should().BeTrue("the next close asks about the hex editor, and gets Close anyway");
+        ops.Choices.Should().HaveCount(2);
+        ops.Choices[1].Message.Should().Contain("Hex editor for").And.NotContain("Text editor for");
+
+        hex.Exit.SetResult(null);
+        await hexRun;
+    }
+
+    [Fact]
+    public async Task EditorExitsDuringTheQuestion_CommitPromptStillOpen_CloseAnyway_TheStatusSaysTheEditIsPending()
+    {
+        var editor = new HeldEditor();
+        var (vm, _, dialogs, ops) = await CreateWithHeldEditorsAsync(new([editor]));
+        await SelectAsync(vm, TextKey);
+        var run = vm.EditInTextEditorCommand.ExecuteAsync(null);
+        await editor.FileAsync();
+        var edited = "<I n=\"edited\"/>"u8.ToArray();
+        var promptShown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var promptAnswered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        ops.ChoiceAnswer = MainWindowViewModel.CloseAnywayAnswer;
+        ops.WhileChoiceIsShown = async () =>
+        {
+            // The user saves in the editor and closes it. The commit prompt opens, and the user answers the close
+            // question first.
+            dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+            dialogs.WhileCommitPromptIsShown = () =>
+            {
+                promptShown.SetResult();
+                return promptAnswered.Task;
+            };
+            editor.Exit.SetResult(edited);
+            await promptShown.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        };
+
+        var canClose = await vm.PrepareWindowCloseAsync();
+
+        canClose.Should().BeFalse("the edit of the editor is not applied yet");
+        vm.ExternalEditsPendingForTesting.Should().BePositive();
+        vm.StatusMessage.Should().Be(
+            "Changes from an external program are not applied yet. Answer the commit prompt or wait, then try again.");
+
+        promptAnswered.SetResult();
+        await run;
+        vm.ExternalEditsPendingForTesting.Should().Be(0);
+        (await LiveDataAsync(vm, TextKey)).Should().Equal(edited);
+    }
 }

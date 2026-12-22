@@ -1348,6 +1348,289 @@ public sealed class ShellHelperTests : IDisposable
         }
     }
 
+    // Issue #324: the window closes while a helper is still open.
+
+    /// <summary>Waits until the view model records <paramref name="count"/> running programs.</summary>
+    private static async Task WaitForRunningAsync(MainWindowViewModel vm, int count)
+    {
+        var until = DateTime.UtcNow.AddSeconds(30);
+        while (vm.ExternalProgramsRunningForTesting != count)
+        {
+            if (DateTime.UtcNow > until) throw new TimeoutException($"{count} running programs were expected");
+            await Task.Delay(10);
+        }
+    }
+
+    /// <summary>A shell command that waits until the file <c>$1</c> exists; <c>$0</c> is the file of the helper.</summary>
+    private static string WaitForGate(string gate, bool clipboard = false) => clipboard
+        ? $"-c \"while [ ! -e \\\"$0\\\" ]; do sleep 0.02; done\" \"{gate}\""
+        : $"-c \"while [ ! -e \\\"$1\\\" ]; do sleep 0.02; done\" \"{{}}\" \"{gate}\"";
+
+    private static HelperInstance HeldHelper(ResourceKey key, string arguments, bool readOnly = false) => new(
+        new HelperDefinition
+        {
+            Id = "test",
+            Label = "Test helper",
+            Command = "sh",
+            Arguments = arguments,
+            IsReadOnly = readOnly
+        },
+        key.ResourceType, key.ResourceGroup, key.Instance);
+
+    private static async Task<(MainWindowViewModel Vm, FakeResourceOpsDialogService Ops, string Resource)>
+        CreateViewModelWithQuestionAsync()
+    {
+        var (vm, _, _) = await CreateViewModelAsync();
+        var ops = new FakeResourceOpsDialogService { ChoiceAnswer = MainWindowViewModel.KeepOpenAnswer };
+        vm.ResourceOpsDialogs = ops;
+        var item = vm.Resources.Single();
+        var resource = !string.IsNullOrEmpty(item.ShownName)
+            ? item.ShownName
+            : $"TGI {item.Key.ResourceType:X8}-{item.Key.ResourceGroup:X8}-{item.Key.Instance:X16}";
+        return (vm, ops, resource);
+    }
+
+    [Fact]
+    public async Task ViewModel_FileHelperRunning_WindowClose_AsksAndNamesTheFile_KeepOpenRefuses()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var (vm, ops, resource) = await CreateViewModelWithQuestionAsync();
+        var gate = Path.Combine(_folder, "gate");
+        var key = new ResourceKey(0x220557DA, 0x7E57, (ulong)Random.Shared.NextInt64(1, long.MaxValue));
+        var stem = ExternalEditFile.Stem(key);
+        var run = vm.ExecuteHelperAsync(HeldHelper(key, WaitForGate(gate)));
+        try
+        {
+            await WaitForRunningAsync(vm, 1);
+            var file = FilesWithStem(stem).Should().ContainSingle().Subject;
+
+            var canClose = await vm.PrepareWindowCloseAsync();
+
+            canClose.Should().BeFalse();
+            ops.Choices.Should().ContainSingle().Which.Message.Should()
+                .Contain($"Test helper for {resource}: {TS4Tools.UI.ErrorText.Redact(file)}");
+            vm.StatusMessage.Should().Be($"The window stays open. Still open: Test helper for {resource}");
+        }
+        finally
+        {
+            File.WriteAllText(gate, "");
+            await run;
+            foreach (var file in FilesWithStem(stem)) File.Delete(file);
+            await vm.DisposeAsync();
+        }
+
+        vm.ExternalProgramsRunningForTesting.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task ViewModel_ClipboardHelperRunning_WindowClose_AsksAndSaysThatTheResultStaysOnTheClipboard()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var (vm, ops, resource) = await CreateViewModelWithQuestionAsync();
+        var gate = Path.Combine(_folder, "gate");
+        var run = vm.ExecuteHelperAsync(HeldHelper(StblKey, WaitForGate(gate, clipboard: true)));
+        try
+        {
+            await WaitForRunningAsync(vm, 1);
+
+            var canClose = await vm.PrepareWindowCloseAsync();
+
+            canClose.Should().BeFalse();
+            var message = ops.Choices.Should().ContainSingle().Subject.Message;
+            message.Should().Contain($"Test helper for {resource} (it uses the clipboard)")
+                .And.Contain("leaves its result on the clipboard")
+                .And.NotContain("import");
+        }
+        finally
+        {
+            File.WriteAllText(gate, "");
+            await run;
+            await vm.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task ViewModel_ReadOnlyHelperRunning_WindowClose_DoesNotAsk()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var (vm, ops, _) = await CreateViewModelWithQuestionAsync();
+        var gate = Path.Combine(_folder, "gate");
+        var key = new ResourceKey(0x220557DA, 0x7E57, (ulong)Random.Shared.NextInt64(1, long.MaxValue));
+        var stem = ExternalEditFile.Stem(key);
+        var run = vm.ExecuteHelperAsync(HeldHelper(key, WaitForGate(gate), readOnly: true));
+        try
+        {
+            // The file of the helper exists once it was written, right before the start.
+            var until = DateTime.UtcNow.AddSeconds(30);
+            while (FilesWithStem(stem).Length == 0 && DateTime.UtcNow < until) await Task.Delay(10);
+            FilesWithStem(stem).Should().ContainSingle();
+
+            var canClose = await vm.PrepareWindowCloseAsync();
+
+            canClose.Should().BeTrue("a read-only helper cannot return an edit");
+            ops.Choices.Should().BeEmpty();
+            vm.ExternalProgramsRunningForTesting.Should().Be(0);
+        }
+        finally
+        {
+            File.WriteAllText(gate, "");
+            await run;
+            foreach (var file in FilesWithStem(stem)) File.Delete(file);
+            await vm.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task ViewModel_HelperRunning_CloseAnyway_TheWindowCloses()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var (vm, ops, _) = await CreateViewModelWithQuestionAsync();
+        ops.ChoiceAnswer = MainWindowViewModel.CloseAnywayAnswer;
+        var gate = Path.Combine(_folder, "gate");
+        var run = vm.ExecuteHelperAsync(HeldHelper(StblKey, WaitForGate(gate, clipboard: true)));
+        try
+        {
+            await WaitForRunningAsync(vm, 1);
+
+            (await vm.PrepareWindowCloseAsync()).Should().BeTrue();
+            ops.Choices.Should().ContainSingle();
+        }
+        finally
+        {
+            File.WriteAllText(gate, "");
+            await run;
+            await vm.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task ViewModel_FileHelperExitsDuringTheQuestion_CancelAtTheCommitPrompt_CloseAnyway_TheWindowStaysOpen()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var (vm, fs, dialogs) = await CreateViewModelAsync();
+        var ops = new FakeResourceOpsDialogService { ChoiceAnswer = MainWindowViewModel.CloseAnywayAnswer };
+        vm.ResourceOpsDialogs = ops;
+        var item = vm.Resources.Single();
+        var resource = !string.IsNullOrEmpty(item.ShownName)
+            ? item.ShownName
+            : $"TGI {item.Key.ResourceType:X8}-{item.Key.ResourceGroup:X8}-{item.Key.Instance:X16}";
+        var gate = Path.Combine(_folder, "gate");
+        var key = new ResourceKey(0x220557DA, 0x7E57, (ulong)Random.Shared.NextInt64(1, long.MaxValue));
+        var stem = ExternalEditFile.Stem(key);
+        // The helper waits for the gate, then changes its file and exits.
+        var run = vm.ExecuteHelperAsync(HeldHelper(
+            key, $"-c \"while [ ! -e \\\"$1\\\" ]; do sleep 0.02; done; echo y >> \\\"$0\\\"\" \"{{}}\" \"{gate}\""));
+        try
+        {
+            await WaitForRunningAsync(vm, 1);
+            var helperFile = FilesWithStem(stem).Should().ContainSingle().Subject;
+            ops.WhileChoiceIsShown = async () =>
+            {
+                // The user saves in the helper and closes it, and answers Cancel at the commit prompt: the helper
+                // file is deleted, and the data goes to a new file that only the status names.
+                dialogs.CommitAnswers.Enqueue(CommitPromptResult.Cancel);
+                File.WriteAllText(gate, "");
+                await run;
+            };
+
+            var canClose = await vm.PrepareWindowCloseAsync();
+
+            canClose.Should().BeFalse("the question named a helper that closed while it was open");
+            File.Exists(helperFile).Should().BeFalse("the helper run deleted the file that the question named");
+            const string Marker = ". The edited data was kept: ";
+            vm.StatusMessage.Should().StartWith(
+                $"The window stays open, because Test helper for {resource} closed while the question was open. "
+                + "Close the window again. ").And.Contain(Marker);
+            var kept = vm.StatusMessage[(vm.StatusMessage.IndexOf(Marker, StringComparison.Ordinal) + Marker.Length)..];
+            fs.FileExists(kept).Should().BeTrue("the status must still name the file with the data");
+            fs.WrittenFiles[kept].Should().EndWith("y\n"u8.ToArray());
+        }
+        finally
+        {
+            File.WriteAllText(gate, "");
+            await run;
+            foreach (var file in FilesWithStem(stem)) File.Delete(file);
+            await vm.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task ProcessStarted_GetsTheFileOfAFileHelper_BeforeTheProcessStarts()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var helper = Instance("sh", "-c \"echo y >> \\\"$0\\\"\" \"{}\"");
+        var name = UniqueResourceName("started");
+        string? started = null;
+        string? contentAtStart = null;
+        try
+        {
+            var result = await helper.ExecuteAsync(new byte[] { (byte)'x', (byte)'\n' }, name, processStarted: file =>
+            {
+                started = file;
+                contentAtStart = File.ReadAllText(file!);
+            });
+
+            result.Success.Should().BeTrue(result.ErrorMessage);
+            started.Should().NotBeNull().And.Contain(name);
+            contentAtStart.Should().Be("x\n", "the helper did not run yet");
+            Encoding.UTF8.GetString(result.ModifiedData!).Should().Be("x\ny\n");
+        }
+        finally
+        {
+            DeleteHelperFiles(name);
+        }
+    }
+
+    [Fact]
+    public async Task ProcessStarted_GetsNullForAClipboardHelper_BeforeTheProcessStarts()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var marker = Path.Combine(_folder, "ran");
+        var helper = Instance("sh", $"-c \"echo y > \\\"$0\\\"\" \"{marker}\"");
+        var calls = 0;
+        var ranAtStart = true;
+
+        var result = await helper.ExecuteAsync(new byte[] { 1 }, clipboard: HelperClipboard([2]), processStarted: file =>
+        {
+            calls++;
+            file.Should().BeNull();
+            ranAtStart = File.Exists(marker);
+        });
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        calls.Should().Be(1);
+        ranAtStart.Should().BeFalse("the callback comes before the start");
+        File.Exists(marker).Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ProcessStarted_Throws_TheHelperDoesNotStart_AndLeavesNoFile(bool clipboard)
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var marker = Path.Combine(_folder, "ran");
+        var helper = Instance("sh", clipboard
+            ? $"-c \"echo y > \\\"$0\\\"\" \"{marker}\""
+            : $"-c \"echo y > \\\"$1\\\"\" \"{{}}\" \"{marker}\"");
+        var name = UniqueResourceName("start-throws");
+        try
+        {
+            var result = await helper.ExecuteAsync(new byte[] { 1 }, name, clipboard: HelperClipboard([2]),
+                processStarted: _ => throw new InvalidOperationException("no start"));
+
+            result.Success.Should().BeFalse();
+            result.ErrorMessage.Should().Be("no start");
+            result.UnreadFile.Should().BeNull();
+            File.Exists(marker).Should().BeFalse("the helper must not start");
+            HelperFiles(name).Should().BeEmpty();
+        }
+        finally
+        {
+            DeleteHelperFiles(name);
+        }
+    }
+
     [Fact]
     public async Task HelperMenuItem_ExecuteCommand_IsCachedAndRunsTheHelper()
     {

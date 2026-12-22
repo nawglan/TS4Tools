@@ -2713,7 +2713,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// </param>
     /// <returns>
     /// True if the window may close. False if it stays open: each case where <see cref="ConfirmClosePackageAsync"/>
-    /// returns false, and also an operation that holds the busy state, an external edit that is pending, or a change
+    /// returns false, and also an operation that holds the busy state, an external edit that is pending, an external
+    /// program of an edit that is still open and that the user did not choose to leave
+    /// (<see cref="RefuseWindowCloseWhileProgramRunsAsync"/>), or a change
     /// of the package, or a resource with uncommitted edits that the user made while the settings were saved (no
     /// prompt asked about them), found after the settings were saved. The same check covers edits made during the
     /// save prompt or the save of the close (<see cref="ConfirmClosePackageAsync"/>). After false that follows a Discard, a load of the selected
@@ -2771,11 +2773,16 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         // the legacy save blocks the UI thread, so the window cannot be closed during it.
         if (await RefuseWindowCloseAsync()) return false;
 
+        // An external program of an edit that is still open: ask whether to close anyway (issue #324). The answer
+        // holds for the programs that the question named, and only for this close. An operation can start during
+        // the question, so the check after the next step covers it.
+        if (await RefuseWindowCloseWhileProgramRunsAsync() is not { } programsAsked) return false;
+
         // Each state machine editor with edits, of any package: its window does not ask when the main window closes.
         // A save of an editor can write into the open package, so this comes before the close of the package. An
         // operation can start during the questions: check again.
         if (!await ConfirmCloseAsmEditorsAsync(packageSession: null, asmEditorHold)) return false;
-        if (await RefuseWindowCloseAsync()) return false;
+        if (await RefuseWindowCloseAsync() || RefuseWhileUnaskedProgramRuns(programsAsked)) return false;
         if (HasUnsavedChanges && !await ConfirmClosePackageCoreAsync(run, asmEditorHold: null)) return false;
 
         // The close of the package refuses for a change that its prompt or its save does not cover. An external
@@ -2785,9 +2792,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         storeShellSettings?.Invoke();
         await SaveSettingsAsync();
 
-        // An operation can start during the awaits above (a picker that was open before them): check again before
-        // the window closes and disposes the package.
-        if (await RefuseWindowCloseAsync()) return false;
+        // An operation can start during the awaits above (a picker that was open before them), and so can an
+        // external program: check again before the window closes and disposes the package.
+        if (await RefuseWindowCloseAsync() || RefuseWhileUnaskedProgramRuns(programsAsked)) return false;
 
         // A change that was applied while the settings were saved is not in the file. The window stays open, and
         // the next close asks to save.
@@ -2960,6 +2967,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         // The name for the file of the helper and for a kept copy of its data, read with the row for the same reason.
         var resourceName = item.InstanceName;
 
+        // The name in the question of a close of the window while the helper is open (issue #324).
+        var resourceDisplayName = GetResourceDisplayName(item);
+
         StatusMessage = $"Running {helper.Label}...";
 
         // The data the helper returned stays in the run until it is committed, declined or kept. The helper has
@@ -2972,15 +2982,20 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             {
                 var data = await package.GetResourceDataAsync(entry);
 
-                // The edit is pending from the exit of the helper: its data is then read from its file or the
-                // clipboard, and from there it is only in memory until it is applied, declined or kept.
+                // While the helper is open, the close of the window asks first (issue #324). A read-only helper
+                // cannot return an edit, so it is not recorded. The edit is pending from the exit of the helper: its
+                // data is then read from its file or the clipboard, and from there it is only in memory until it is
+                // applied, declined or kept. The helper is no longer open from the same step.
                 var result = await helper.ExecuteAsync(
                     data,
                     resourceName,
                     properties,
                     Clipboard,
-                    processExited: edit.BeginPending,
-                    clock: Clock);
+                    processExited: edit.ProgramExited,
+                    clock: Clock,
+                    processStarted: helper.IsReadOnly
+                        ? null
+                        : file => edit.BeginRunning(helper.Label, resourceDisplayName, file));
 
                 if (!result.Success)
                 {
@@ -4039,7 +4054,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         // The settings are read where the steps need them, from the live object (see ExternalEditor).
         var editor = new ExternalEditor("Hex editor", () => settings.HexEditorCommand!,
             () => settings.HexEditorWantsQuotes, () => settings.HexEditorIgnoreTimestamp, ".bin");
-        await RunEditorEditAsync(editor, package, item.Key, entry, (edit, edited) =>
+        await RunEditorEditAsync(editor, package, item, entry, (edit, edited) =>
             // A batch or a save may run now: wait until no operation holds the busy state, then change the
             // package with no await in between. A save may also have run while the editor was open. A save
             // replaces the entry captured above (it re-reads the index, and Save As reopens the package), so
@@ -4268,7 +4283,11 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         // The notice names the resource: it comes after a wait, when another resource can be on screen.
         var label = _loadedResourceItem is { } loaded ? GetResourceDisplayName(loaded) : null;
-        var vm = new PropertyGridViewModel { Notice = notice => ShowPropertyGridNotice(label, notice) };
+        var vm = new PropertyGridViewModel
+        {
+            Notice = notice => ShowPropertyGridNotice(label, notice),
+            ExternalProgram = start => BeginPropertyGridProgram(label, start),
+        };
         try
         {
             // A bridged legacy wrapper is edited through its own s4pi object, like the s4pe grid; its ResourceChanged

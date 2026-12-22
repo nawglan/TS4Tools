@@ -1041,6 +1041,194 @@ public sealed class PropertyGridOutsideChangeTests : IAsyncDisposable
         _opsDialogs.Messages.Should().BeEmpty();
     }
 
+    // Issue #324: the hex editor of a binary row is recorded in the host while it runs, so that the close of the
+    // window asks about it, and its edit is pending from its exit until the row has the data.
+
+    /// <summary>A host of external programs that logs what the rows tell it.</summary>
+    private sealed class LoggingProgramHost(List<string> log, Func<int> writes)
+    {
+        public IExternalProgramRecord Begin(ExternalProgramStart start)
+        {
+            log.Add($"begin {start.Program} {start.Property} {start.File}");
+            return new Record(log, writes);
+        }
+
+        private sealed class Record(List<string> log, Func<int> writes) : IExternalProgramRecord
+        {
+            public void ProgramExited() => log.Add($"exited, writes {writes()}");
+
+            public void Dispose() => log.Add($"disposed, writes {writes()}");
+        }
+    }
+
+    [Fact]
+    public async Task RunHexEdit_OfANestedGridRow_RecordsTheEditorInTheHostUntilTheDataIsApplied()
+    {
+        var holder = new NestedBytesHolder();
+        var log = new List<string>();
+        var host = new LoggingProgramHost(log, () => holder.Inner.Writes);
+        using var grid = new PropertyGridViewModel { ExternalProgram = host.Begin };
+        grid.LoadResource(holder);
+        var top = grid.Properties.Single(p => p.Name == nameof(NestedBytesHolder.Inner));
+        top.IsExpanded = true;
+        var row = top.Children!.Single(p => p.Name == nameof(StrictBytesHolder.Payload));
+        string? seen = null;
+
+        await BinaryPropertyEditorControl.RunHexEditAsync(row, [0, 0], async file =>
+        {
+            seen = file;
+            log.Should().ContainSingle("the record begins before the editor starts");
+            await File.WriteAllBytesAsync(file, [5, 6]);
+            return true;
+        });
+
+        holder.Inner.Payload.Should().Equal(5, 6);
+        log.Should().Equal($"begin Hex editor Payload {seen}", "exited, writes 0", "disposed, writes 1");
+    }
+
+    [Theory]
+    [InlineData(true)] // the start throws
+    [InlineData(false)] // the start gives no process to wait for
+    public async Task RunHexEdit_NoEditorToWaitFor_TheRecordEndsWithNoExit(bool throws)
+    {
+        var holder = new StrictBytesHolder();
+        var log = new List<string>();
+        var host = new LoggingProgramHost(log, () => holder.Writes);
+        var row = new PropertyItem(holder, typeof(StrictBytesHolder).GetProperty(nameof(StrictBytesHolder.Payload))!,
+            notice: null, host.Begin);
+        string? seen = null;
+
+        await BinaryPropertyEditorControl.RunHexEditAsync(row, [0, 0], file =>
+        {
+            seen = file;
+            return throws ? throw new InvalidOperationException("no such program") : Task.FromResult(false);
+        });
+
+        if (!throws) File.Delete(seen!);
+        log.Should().Equal($"begin Hex editor Payload {seen}", "disposed, writes 0");
+    }
+
+    /// <summary>A binary row with a hex editor that stays open until the test ends it.</summary>
+    private static (Task Run, TaskCompletionSource<string> Started, TaskCompletionSource<byte[]?> Exit) StartHeldHexEdit(PropertyItem row)
+    {
+        var started = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var exit = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var run = BinaryPropertyEditorControl.RunHexEditAsync(row, [0, 0], async file =>
+        {
+            started.SetResult(file);
+            if (await exit.Task is { } data) await File.WriteAllBytesAsync(file, data);
+            return true;
+        });
+        return (run, started, exit);
+    }
+
+    [Fact]
+    public async Task MainWindow_HexEditOfAGridRowIsOpen_TheCloseAsksAndNamesTheRowTheResourceAndTheFile()
+    {
+        var vm = await OpenAsync();
+        await SelectAsync(vm, StblKey);
+        if (!vm.ShowPropertyGrid) vm.TogglePropertyGridCommand.Execute(null);
+        var row = vm.CurrentPropertyGrid!.Properties[0];
+        var resource = vm.SelectedResource!.ShownName is { Length: > 0 } shown
+            ? shown
+            : $"TGI {StblKey.ResourceType:X8}-{StblKey.ResourceGroup:X8}-{StblKey.Instance:X16}";
+        var (run, started, exit) = StartHeldHexEdit(row);
+        var file = await started.Task.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+        vm.ExternalProgramsRunningForTesting.Should().Be(1);
+        _opsDialogs.ChoiceAnswer = MainWindowViewModel.KeepOpenAnswer;
+
+        var canClose = await vm.PrepareWindowCloseAsync();
+
+        canClose.Should().BeFalse("the user kept the window open");
+        _opsDialogs.Choices.Should().ContainSingle().Which.Message.Should()
+            .Contain($"Hex editor for the property {row.Name} of {resource}: {ErrorText.Redact(file)}");
+        vm.StatusMessage.Should().Be($"The window stays open. Still open: Hex editor for the property {row.Name} of {resource}");
+
+        exit.SetResult(null);
+        await run;
+        vm.ExternalProgramsRunningForTesting.Should().Be(0);
+        vm.ExternalEditsPendingForTesting.Should().Be(0);
+        (await vm.PrepareWindowCloseAsync()).Should().BeTrue("nothing is open or pending any more");
+        _opsDialogs.Choices.Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData(MainWindowViewModel.CloseAnywayAnswer)]
+    [InlineData(MainWindowViewModel.KeepOpenAnswer)]
+    public async Task MainWindow_HexEditOfAGridRowExitsWithNoChangeDuringASecondQuestion_TheStatusDoesNotSayThatItIsOpen(int answer)
+    {
+        var vm = await OpenAsync();
+        await SelectAsync(vm, StblKey);
+        if (!vm.ShowPropertyGrid) vm.TogglePropertyGridCommand.Execute(null);
+        var row = vm.CurrentPropertyGrid!.Properties[0];
+        var resource = vm.SelectedResource!.ShownName is { Length: > 0 } shown
+            ? shown
+            : $"TGI {StblKey.ResourceType:X8}-{StblKey.ResourceGroup:X8}-{StblKey.Instance:X16}";
+        var program = $"Hex editor for the property {row.Name} of {resource}";
+        var (run, started, exit) = StartHeldHexEdit(row);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+        _opsDialogs.ChoiceAnswer = MainWindowViewModel.KeepOpenAnswer;
+        (await vm.PrepareWindowCloseAsync()).Should().BeFalse("the user kept the window open");
+        vm.StatusMessage.Should().Be($"The window stays open. Still open: {program}");
+        _opsDialogs.ChoiceAnswer = answer;
+        _opsDialogs.WhileChoiceIsShown = async () =>
+        {
+            // The hex editor exits with no change. Its run sets no status.
+            exit.SetResult(null);
+            await run;
+        };
+
+        var canClose = await vm.PrepareWindowCloseAsync();
+
+        canClose.Should().BeFalse();
+        vm.ExternalProgramsRunningForTesting.Should().Be(0);
+        vm.StatusMessage.Should().Be(answer == MainWindowViewModel.CloseAnywayAnswer
+            ? $"The window stays open, because {program} closed while the question was open. Close the window again."
+            : "The window stays open.");
+        (await vm.PrepareWindowCloseAsync()).Should().BeTrue("nothing is open or pending any more");
+    }
+
+    [Fact]
+    public async Task MainWindow_HexEditOfAGridRowDoesNotStart_NothingStaysRecorded()
+    {
+        var vm = await OpenAsync();
+        await SelectAsync(vm, StblKey);
+        if (!vm.ShowPropertyGrid) vm.TogglePropertyGridCommand.Execute(null);
+        var row = vm.CurrentPropertyGrid!.Properties[0];
+
+        await BinaryPropertyEditorControl.RunHexEditAsync(row, [0, 0], _ => throw new InvalidOperationException("no such program"));
+
+        vm.ExternalProgramsRunningForTesting.Should().Be(0);
+        vm.ExternalEditsPendingForTesting.Should().Be(0);
+    }
+
+    /// <summary>
+    /// From the exit of the hex editor of a grid row until its data is applied, the edit is pending: the read of the
+    /// file is an await, and a close of the window then would lose the edit.
+    /// </summary>
+    [Fact]
+    public async Task MainWindow_GridProgramExited_TheEditIsPendingUntilTheRecordEnds()
+    {
+        var vm = await OpenAsync();
+        await SelectAsync(vm, StblKey);
+        if (!vm.ShowPropertyGrid) vm.TogglePropertyGridCommand.Execute(null);
+        var record = vm.CurrentPropertyGrid!.ExternalProgram!(
+            new ExternalProgramStart("Hex editor", "Payload", Path.Combine(_tempDir, "edit.bin")));
+
+        record.ProgramExited();
+
+        vm.ExternalProgramsRunningForTesting.Should().Be(0);
+        vm.ExternalEditsPendingForTesting.Should().Be(1);
+        (await vm.PrepareWindowCloseAsync()).Should().BeFalse("the data of the editor is not applied yet");
+        _opsDialogs.Choices.Should().BeEmpty("the program is no longer open");
+
+        record.Dispose();
+        record.Dispose();
+        record.ProgramExited();
+        vm.ExternalEditsPendingForTesting.Should().Be(0, "a second Dispose and an exit after Dispose change nothing");
+        (await vm.PrepareWindowCloseAsync()).Should().BeTrue();
+    }
+
     [Fact]
     public void BinaryLength_ReadsTheLength_WithNoCopy_ForEachBinaryType()
     {
