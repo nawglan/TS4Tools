@@ -4144,6 +4144,8 @@ public partial class MainWindowViewModel
             }
             catch (Exception ex) when (ex is PackageFormatException or InvalidDataException or IOException or UnauthorizedAccessException)
             {
+                // Nothing runs after this failure: the bar must not keep "Exporting..." (as for Abandon below).
+                if (IsStatusOfHolder(busy, StatusMessage, "Exporting...")) StatusMessage = status;
                 await ResourceOpsDialogs.ShowMessageAsync(ErrorText.Redact($"Export cannot begin.  Could not open target package:\n{targetPath}\n\n{ErrorText.Of(ex)}"), "Export to package");
                 return;
             }

@@ -607,6 +607,31 @@ public sealed class BusyAnswerWaitTests : IDisposable
     }
 
     /// <summary>
+    /// Export to Package into a target that is no package: after the message, nothing runs, so the status bar must
+    /// not keep "Exporting...". The status from before the command comes back, as after Abandon.
+    /// </summary>
+    [Fact]
+    public async Task ExportToPackage_TheTargetCannotBeOpened_LeavesTheStatusFromBeforeTheCommand()
+    {
+        var path = await CreatePackageAsync(2);
+        var target = await CreatePackageAsync(1, "target.package");
+        await File.WriteAllBytesAsync(target, [1, 2, 3, 4, 5, 6, 7, 8], TestContext.Current.CancellationToken);
+        var vm = await OpenAsync(path);
+        foreach (var row in vm.Resources.ToList()) vm.SelectedResources.Add(row);
+        _ops.ExportPackages.Enqueue(target);
+        vm.StatusMessage = "Status before the export";
+
+        await vm.ExportToPackageCommand.ExecuteAsync(null);
+
+        _ops.Calls.Should().Contain(nameof(_ops.ShowMessageAsync));
+        _ops.Calls.Should().NotContain(nameof(_ops.AskExportDuplicatesAsync));
+        vm.IsBusy.Should().BeFalse();
+        vm.StatusMessage.Should().Be("Status before the export");
+        _unmarked.Should().BeEmpty();
+        await vm.DisposeAsync();
+    }
+
+    /// <summary>
     /// A refusal in the dialog of a command, then OK: the batch goes on, and the status no longer names the dialog.
     /// It shows what it showed before the refusal (here the status from before the command, which the paste put back
     /// at its start), not a text that claims what comes next.

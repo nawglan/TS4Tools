@@ -620,9 +620,9 @@ public partial class MainWindowViewModel
     /// (<see cref="BusyOperation.StatusBeforeOwn"/>): the bar shows what it would show with no refusal. The restore
     /// gives the status from before the refusal. After a Cancel that is the status from before the command only for a
     /// command that put it back at its start (TryBeginImport). A command that shows its start text during its dialog
-    /// (Export to Package) puts the status back itself when the user abandons. When the holder goes on, it is its start text ("Importing...") or that
-    /// status from before. This guesses nothing about what comes after the dialog. A status that something else wrote
-    /// since stays.
+    /// (Export to Package) puts the status back itself when the user abandons. When the holder goes on, it is its
+    /// start text ("Importing...") or that status from before. This guesses nothing about what comes after the dialog.
+    /// A status that something else wrote since stays.
     /// </para>
     /// <para>
     /// After a restore the status is a text of the holder only when it is its start text, or the Stop text that the
