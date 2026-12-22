@@ -1152,6 +1152,42 @@ public sealed class PropertyGridOutsideChangeTests : IAsyncDisposable
         _opsDialogs.Choices.Should().ContainSingle();
     }
 
+    [Theory]
+    [InlineData(MainWindowViewModel.CloseAnywayAnswer)]
+    [InlineData(MainWindowViewModel.KeepOpenAnswer)]
+    public async Task MainWindow_HexEditOfAGridRowExitsWithNoChangeDuringASecondQuestion_TheStatusDoesNotSayThatItIsOpen(int answer)
+    {
+        var vm = await OpenAsync();
+        await SelectAsync(vm, StblKey);
+        if (!vm.ShowPropertyGrid) vm.TogglePropertyGridCommand.Execute(null);
+        var row = vm.CurrentPropertyGrid!.Properties[0];
+        var resource = vm.SelectedResource!.ShownName is { Length: > 0 } shown
+            ? shown
+            : $"TGI {StblKey.ResourceType:X8}-{StblKey.ResourceGroup:X8}-{StblKey.Instance:X16}";
+        var program = $"Hex editor for the property {row.Name} of {resource}";
+        var (run, started, exit) = StartHeldHexEdit(row);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+        _opsDialogs.ChoiceAnswer = MainWindowViewModel.KeepOpenAnswer;
+        (await vm.PrepareWindowCloseAsync()).Should().BeFalse("the user kept the window open");
+        vm.StatusMessage.Should().Be($"The window stays open. Still open: {program}");
+        _opsDialogs.ChoiceAnswer = answer;
+        _opsDialogs.WhileChoiceIsShown = async () =>
+        {
+            // The hex editor exits with no change. Its run sets no status.
+            exit.SetResult(null);
+            await run;
+        };
+
+        var canClose = await vm.PrepareWindowCloseAsync();
+
+        canClose.Should().BeFalse();
+        vm.ExternalProgramsRunningForTesting.Should().Be(0);
+        vm.StatusMessage.Should().Be(answer == MainWindowViewModel.CloseAnywayAnswer
+            ? $"The window stays open, because {program} closed while the question was open. Close the window again."
+            : "The window stays open.");
+        (await vm.PrepareWindowCloseAsync()).Should().BeTrue("nothing is open or pending any more");
+    }
+
     [Fact]
     public async Task MainWindow_HexEditOfAGridRowDoesNotStart_NothingStaysRecorded()
     {

@@ -860,7 +860,8 @@ public partial class MainWindowViewModel
     /// empty set when no program is open). The close keeps the set only for itself, and refuses for a program that
     /// is not in it (<see cref="RefuseWhileUnaskedProgramRuns"/>), so the answer does not outlive the close. Null
     /// when the window must stay open: "Keep open", Escape, a question that failed, a question that is already open,
-    /// or "Close anyway" after a named program closed while the question was open.
+    /// or "Close anyway" after a named program closed while the question was open. In the last case the status says
+    /// why, or it is <see cref="ExternalEditPendingMessage"/> when an external edit is still pending.
     /// </returns>
     /// <remarks>
     /// Planned difference from legacy: the legacy window is disabled while the program runs
@@ -878,6 +879,10 @@ public partial class MainWindowViewModel
         if (_externalProgramsRunning.Count == 0) return new HashSet<RunningExternalProgram>();
 
         var programs = _externalProgramsRunning.ToList();
+        // The run of a program that exits while the question is open can set a status, such as the file that keeps
+        // its data. A run can also set none (the hex editor of a grid row that applies its data). The status before
+        // the question tells the two apart.
+        var statusBefore = StatusMessage;
         int answer;
         _programQuestionOpen = true;
         try
@@ -903,23 +908,32 @@ public partial class MainWindowViewModel
 
         if (answer != CloseAnywayAnswer)
         {
-            // A program that exited while the question was open set the status of its edit, such as the file that
-            // keeps its data. That status stays. Only the programs that are still open are named.
+            // Only the programs that are still open are named. When none is, a status that a run set while the question
+            // was open stays, because it can name the file that keeps the data. With no such status, the status
+            // before the question can name a program that is closed now, so a short status takes its place.
             if (StillOpen() is { Count: > 0 } open) StatusMessage = ProgramsStillOpenMessage(open);
+            else if (!StatusChanged()) StatusMessage = "The window stays open.";
             return null;
         }
         // "Close anyway" answered a question about programs that were open. A named program that closed while the
         // question was open makes the answer wrong: the question named its file, but the run can have deleted that
-        // file and kept the data in a new file that only the status names. So the window stays open, and the
-        // status keeps what the run said. The next close asks again about the programs that are still open.
+        // file and kept the data in a new file that only the status names. So the window stays open. When the edit
+        // of a program is still not applied (its run waits at the commit prompt), the next close is refused for it,
+        // so the status is the one for a pending edit. Otherwise the status keeps what a run said while the question
+        // was open, and the next close asks again about the programs that are still open.
         if (programs.Where(program => !_externalProgramsRunning.Contains(program)).ToList() is { Count: > 0 } closed)
         {
-            StatusMessage = ProgramsClosedDuringQuestionMessage(closed, StatusMessage);
+            if (!RefuseWhileExternalEditPending())
+            {
+                StatusMessage = ProgramsClosedDuringQuestionMessage(closed, StatusChanged() ? StatusMessage : null);
+            }
             return null;
         }
         return programs.ToHashSet();
 
         List<RunningExternalProgram> StillOpen() => programs.Where(_externalProgramsRunning.Contains).ToList();
+
+        bool StatusChanged() => !string.Equals(StatusMessage, statusBefore, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -949,13 +963,14 @@ public partial class MainWindowViewModel
 
     /// <summary>
     /// The status of a close that stays open after "Close anyway", because a program that the question named closed
-    /// while the question was open: "The window stays open, because Text editor for my_tuning closed while the
-    /// question was open. Close the window again.", then the status of that run.
+    /// while the question was open, and no edit is pending: "The window stays open, because Text editor for
+    /// my_tuning closed while the question was open. Close the window again.", then the status that a run set while
+    /// the question was open, if one did.
     /// </summary>
     /// <param name="closed">The programs that the question named and that closed while it was open.</param>
-    /// <param name="status">The current status, which the run of a program that closed set. It can name the file
-    /// that keeps the data of the edit, so it stays. The new text comes first, so that a path stays at the end of
-    /// the line with no period after it.</param>
+    /// <param name="status">The status that a run set while the question was open, or null when no run set one. It
+    /// can name the file that keeps the data of the edit, so it stays. The new text comes first, so that a path stays
+    /// at the end of the line with no period after it.</param>
     private static string ProgramsClosedDuringQuestionMessage(IReadOnlyList<RunningExternalProgram> closed, string? status)
     {
         var programs = closed.Count switch

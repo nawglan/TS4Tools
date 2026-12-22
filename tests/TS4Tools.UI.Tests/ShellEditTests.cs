@@ -1694,4 +1694,43 @@ public sealed class ShellEditTests
         hex.Exit.SetResult(null);
         await hexRun;
     }
+
+    [Fact]
+    public async Task EditorExitsDuringTheQuestion_CommitPromptStillOpen_CloseAnyway_TheStatusSaysTheEditIsPending()
+    {
+        var editor = new HeldEditor();
+        var (vm, _, dialogs, ops) = await CreateWithHeldEditorsAsync(new([editor]));
+        await SelectAsync(vm, TextKey);
+        var run = vm.EditInTextEditorCommand.ExecuteAsync(null);
+        await editor.FileAsync();
+        var edited = "<I n=\"edited\"/>"u8.ToArray();
+        var promptShown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var promptAnswered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        ops.ChoiceAnswer = MainWindowViewModel.CloseAnywayAnswer;
+        ops.WhileChoiceIsShown = async () =>
+        {
+            // The user saves in the editor and closes it. The commit prompt opens, and the user answers the close
+            // question first.
+            dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+            dialogs.WhileCommitPromptIsShown = () =>
+            {
+                promptShown.SetResult();
+                return promptAnswered.Task;
+            };
+            editor.Exit.SetResult(edited);
+            await promptShown.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        };
+
+        var canClose = await vm.PrepareWindowCloseAsync();
+
+        canClose.Should().BeFalse("the edit of the editor is not applied yet");
+        vm.ExternalEditsPendingForTesting.Should().BePositive();
+        vm.StatusMessage.Should().Be(
+            "Changes from an external program are not applied yet. Answer the commit prompt or wait, then try again.");
+
+        promptAnswered.SetResult();
+        await run;
+        vm.ExternalEditsPendingForTesting.Should().Be(0);
+        (await LiveDataAsync(vm, TextKey)).Should().Equal(edited);
+    }
 }
