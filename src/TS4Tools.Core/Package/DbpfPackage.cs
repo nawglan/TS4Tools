@@ -1240,7 +1240,9 @@ public sealed class DbpfPackage : IMutablePackage
                 // The open above is synchronous, and on a share that does not answer it can block for minutes. A
                 // caller can stop waiting for it and cancel the token (the application does, GitHub issue 316). Such
                 // a save must end here, before it reads a resource or writes anything: the stream is disposed and the
-                // finally below deletes the temporary file.
+                // finally below deletes the temporary file. The first write to the temporary file throws for a
+                // cancelled token too. This check states the rule here, so that it does not depend on the order of
+                // the steps of the writer.
                 cancellationToken.ThrowIfCancellationRequested();
                 await SaveToStreamAsync(tempStream, progress, cancellationToken).ConfigureAwait(false);
                 await tempStream.FlushAsync(cancellationToken).ConfigureAwait(false);
@@ -1418,7 +1420,7 @@ public sealed class DbpfPackage : IMutablePackage
             {
                 // As in SaveAsync: a caller that stopped waiting for the open above cancelled the token. The save ends
                 // here, before it reads a resource or writes anything, and the finally below deletes the temporary
-                // file.
+                // file. The check states the rule here, and does not leave it to the first write of the writer.
                 cancellationToken.ThrowIfCancellationRequested();
                 await SaveToStreamAsync(tempStream, progress, cancellationToken).ConfigureAwait(false);
             }
