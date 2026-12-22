@@ -45,7 +45,7 @@ public partial class ThumbnailHelperWindow : Window
         FilesListBox.ItemsSource = null;
         FilesListBox.ItemsSource = _files.Select(Path.GetFileName).ToList();
         FileCountLabel.Text = $"{_files.Count} file{(_files.Count != 1 ? "s" : "")} selected";
-        ImportButton.IsEnabled = _files.Count > 0;
+        ImportButton.IsEnabled = !_converting && _files.Count > 0;
     }
 
     /// <summary>
@@ -257,7 +257,18 @@ public partial class ThumbnailHelperWindow : Window
             ]
         });
 
-        AddFiles(StorageItemPaths.LocalPaths(files));
+        AddPickedFiles(StorageItemPaths.LocalPaths(files));
+    }
+
+    /// <summary>
+    /// Adds the files of a picker that returns. A picker that was opened before Import can return while the files are
+    /// converted, or after the window closed: the conversion works on the list as it was, and ends by closing the
+    /// window, so those files are not added. If the conversion fails, the user adds them again.
+    /// </summary>
+    internal void AddPickedFiles(IEnumerable<string> paths)
+    {
+        if (_converting || _closed) return;
+        AddFiles(paths);
     }
 
     private void RemoveButton_Click(object? sender, RoutedEventArgs e)

@@ -60,6 +60,38 @@ public sealed class ThumbnailHelperWindowTests
         });
 
     [Fact]
+    public Task APickerThatReturnsWhileTheFilesAreConverted_AddsNothing_AndImportStaysOff() =>
+        HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(() =>
+        {
+            var fileSystem = new MockFileSystemService();
+            fileSystem.SetupFile("/png/a.png", [1, 2, 3]);
+            var read = new TaskCompletionSource();
+            fileSystem.BeforeReadBytes = _ => read.Task;
+            var window = new ThumbnailHelperWindow { FileSystem = fileSystem };
+            try
+            {
+                window.Show();
+                window.AddFiles(["/png/a.png"]);
+                Click(window.ImportButton);
+                Dispatcher.UIThread.RunJobs();
+
+                window.AddPickedFiles(["/png/X.png"]);
+
+                window.FileCountLabel.Text.Should().Be("1 file selected");
+                window.ImportButton.IsEnabled.Should().BeFalse("the conversion still runs");
+
+                read.SetResult();
+                Click(window.CancelButton);
+                window.AddPickedFiles(["/png/X.png"]);
+                window.FileCountLabel.Text.Should().Be("1 file selected", "the window is closed");
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+
+    [Fact]
     public Task AFailedRead_ShowsTheError_AndTheButtonsComeBack() =>
         HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(async () =>
         {

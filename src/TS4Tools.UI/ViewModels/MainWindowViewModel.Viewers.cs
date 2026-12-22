@@ -489,10 +489,12 @@ public partial class MainWindowViewModel
         var fileName = _fileSystem.GetFileName(path);
         if (_editorContentVersion != version)
         {
-            StatusMessage = _currentResourceWrapper == null ? ImportResourceClosedStatus(fileName)
+            // Decide by the loaded row, not by the wrapper: a resource that cannot be wrapped (damaged data) is
+            // loaded with an error view and no wrapper.
+            StatusMessage = _loadedResourceItem == null ? ImportResourceClosedStatus(fileName)
+                : !IsSameResource(_loadedResourceItem, row) ? ImportOtherResourceLoadedStatus(fileName)
                 : ReferenceEquals(_currentResourceWrapper, wrapper) ? ImportResourceChangedStatus(fileName)
-                : IsSameResource(_loadedResourceItem, row) ? ImportResourceReloadedStatus(fileName)
-                : ImportOtherResourceLoadedStatus(fileName);
+                : ImportResourceReloadedStatus(fileName);
             return null;
         }
         if (BusyHolder is { } busy)

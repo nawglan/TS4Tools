@@ -268,6 +268,29 @@ public sealed class ViewerToolsTests
     }
 
     [Fact]
+    public async Task ImportDds_AResourceThatCannotBeWrappedIsLoadedWhileTheFileIsRead_SaysThatAnotherResourceWasLoaded()
+    {
+        // The error view of a damaged resource has no wrapper, but it is another resource that is loaded.
+        var first = new ResourceKey(ImageResourceFactory.DstType, 0, 1);
+        var damaged = new ResourceKey(0x220557DA, 0, 3);
+        var package = DbpfPackage.CreateNew();
+        package.AddResource(first, ViewerRoutingTests.CreateDds(8, 8));
+        package.AddResource(damaged, new byte[] { 1, 2, 3, 4 });
+        var vm = await SelectAsync(package, first);
+        _fileSystem.SetupFile("/in/late.dds", ViewerRoutingTests.CreateDds(16, 16));
+        var read = new TaskCompletionSource();
+        _fileSystem.BeforeReadBytes = path => path == "/in/late.dds" ? read.Task : Task.CompletedTask;
+
+        var import = vm.ImportIntoCurrentAsync(ResourceImportKind.Dds, "/in/late.dds");
+        vm.SelectedResource = vm.Resources.Single(r => r.Key == damaged);
+        await vm.PendingSelectionTask;
+        read.SetResult();
+
+        (await import).Should().BeFalse();
+        vm.StatusMessage.Should().Be(MainWindowViewModel.ImportOtherResourceLoadedStatus("late.dds"));
+    }
+
+    [Fact]
     public async Task ImportDds_TheSameResourceIsLoadedAgainWhileTheFileIsRead_SaysThatItWasLoadedAgain()
     {
         var (vm, package, first, second, read) = await SelectWithBlockedReadAsync();
