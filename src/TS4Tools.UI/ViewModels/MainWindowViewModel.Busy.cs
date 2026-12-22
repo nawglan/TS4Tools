@@ -598,9 +598,9 @@ public partial class MainWindowViewModel
     internal static IReadOnlyList<string> ExitWhileBusyOptions { get; } = ["E_xit anyway", "_Keep waiting"];
 
     /// <summary>
-    /// True if Stop cannot end <paramref name="busy"/> now: Stop is disabled (a single import, except while it reads its
-    /// file, or a single export, the write of a target, a save that replaces the file), or the user pressed it and the operation did not reach its next safe
-    /// point yet.
+    /// True if Stop cannot end <paramref name="busy"/> now: Stop is disabled (a single import after it read its file,
+    /// a single export, the write of a target, a save that replaces the file), or the user pressed it and the
+    /// operation did not reach its next safe point yet.
     /// </summary>
     private bool CannotStop(BusyOperation busy) => !CanStopBusy || busy.IsStopRequested;
 
