@@ -856,10 +856,11 @@ public partial class MainWindowViewModel
     /// edit stayed in a temporary file that nothing named.
     /// </summary>
     /// <returns>
-    /// The programs that the question named, when the user chose "Close anyway" (an empty set when no program is
-    /// open). The close keeps the set only for itself, and refuses for a program that is not in it
-    /// (<see cref="RefuseWhileUnaskedProgramRuns"/>), so the answer does not outlive the close. Null when the window
-    /// must stay open: "Keep open", Escape, a question that failed, or a question that is already open.
+    /// The programs that the question named, when the user chose "Close anyway" and each of them is still open (an
+    /// empty set when no program is open). The close keeps the set only for itself, and refuses for a program that
+    /// is not in it (<see cref="RefuseWhileUnaskedProgramRuns"/>), so the answer does not outlive the close. Null
+    /// when the window must stay open: "Keep open", Escape, a question that failed, a question that is already open,
+    /// or "Close anyway" after a named program closed while the question was open.
     /// </returns>
     /// <remarks>
     /// Planned difference from legacy: the legacy window is disabled while the program runs
@@ -907,9 +908,15 @@ public partial class MainWindowViewModel
             if (StillOpen() is { Count: > 0 } open) StatusMessage = ProgramsStillOpenMessage(open);
             return null;
         }
-        // A named program that exited during the question needs no answer: its edit is pending
-        // (RefuseWhileExternalEditPending), or it was applied (the save question) or kept in a file that its status
-        // named.
+        // "Close anyway" answered a question about programs that were open. A named program that closed while the
+        // question was open makes the answer wrong: the question named its file, but the run can have deleted that
+        // file and kept the data in a new file that only the status names. So the window stays open, and the
+        // status keeps what the run said. The next close asks again about the programs that are still open.
+        if (programs.Where(program => !_externalProgramsRunning.Contains(program)).ToList() is { Count: > 0 } closed)
+        {
+            StatusMessage = ProgramsClosedDuringQuestionMessage(closed, StatusMessage);
+            return null;
+        }
         return programs.ToHashSet();
 
         List<RunningExternalProgram> StillOpen() => programs.Where(_externalProgramsRunning.Contains).ToList();
@@ -939,6 +946,27 @@ public partial class MainWindowViewModel
     private static string ProgramsStillOpenMessage(IReadOnlyList<RunningExternalProgram> programs) =>
         $"The window stays open. Still open: {programs[0].Description}"
         + (programs.Count > 1 ? $", and {programs.Count - 1} more" : "");
+
+    /// <summary>
+    /// The status of a close that stays open after "Close anyway", because a program that the question named closed
+    /// while the question was open: "The window stays open, because Text editor for my_tuning closed while the
+    /// question was open. Close the window again.", then the status of that run.
+    /// </summary>
+    /// <param name="closed">The programs that the question named and that closed while it was open.</param>
+    /// <param name="status">The current status, which the run of a program that closed set. It can name the file
+    /// that keeps the data of the edit, so it stays. The new text comes first, so that a path stays at the end of
+    /// the line with no period after it.</param>
+    private static string ProgramsClosedDuringQuestionMessage(IReadOnlyList<RunningExternalProgram> closed, string? status)
+    {
+        var programs = closed.Count switch
+        {
+            1 => closed[0].Description,
+            2 => $"{closed[0].Description} and 1 more program",
+            _ => $"{closed[0].Description} and {closed.Count - 1} more programs"
+        };
+        var text = $"The window stays open, because {programs} closed while the question was open. Close the window again.";
+        return string.IsNullOrEmpty(status) ? text : $"{text} {status}";
+    }
 
     /// <summary>
     /// The text of the question of <see cref="RefuseWindowCloseWhileProgramRunsAsync"/>: each program with its

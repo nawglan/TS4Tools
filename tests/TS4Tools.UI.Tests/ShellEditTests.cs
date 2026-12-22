@@ -1626,11 +1626,12 @@ public sealed class ShellEditTests
     }
 
     [Fact]
-    public async Task EditorExitsDuringTheQuestion_CloseAnyway_TheAppliedEditGetsTheSaveQuestion()
+    public async Task EditorExitsDuringTheQuestion_CloseAnyway_TheWindowStaysOpen_ThenTheAppliedEditGetsTheSaveQuestion()
     {
         var editor = new HeldEditor();
         var (vm, _, dialogs, ops) = await CreateWithHeldEditorsAsync(new([editor]));
         await SelectAsync(vm, TextKey);
+        var name = DisplayName(vm, TextKey);
         var run = vm.EditInTextEditorCommand.ExecuteAsync(null);
         await editor.FileAsync();
         var edited = "<I n=\"edited\"/>"u8.ToArray();
@@ -1645,8 +1646,52 @@ public sealed class ShellEditTests
 
         var canClose = await vm.PrepareWindowCloseAsync();
 
-        canClose.Should().BeFalse("the user cancelled at the save question of the applied edit");
-        dialogs.SavePromptCount.Should().Be(1);
+        canClose.Should().BeFalse("the answer was about a program that closed while the question was open");
+        dialogs.SavePromptCount.Should().Be(0);
+        vm.StatusMessage.Should().Be(
+            $"The window stays open, because Text editor for {name} closed while the question was open. "
+            + "Close the window again. Resource updated from text editor");
         (await LiveDataAsync(vm, TextKey)).Should().Equal(edited);
+
+        var secondClose = await vm.PrepareWindowCloseAsync();
+
+        secondClose.Should().BeFalse("the user cancelled at the save question of the applied edit");
+        ops.Choices.Should().ContainSingle("no program is open at the second close");
+        dialogs.SavePromptCount.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task OneOfTwoEditorsExitsDuringTheQuestion_CloseAnyway_TheWindowStaysOpen()
+    {
+        var text = new HeldEditor();
+        var hex = new HeldEditor();
+        var (vm, _, _, ops) = await CreateWithHeldEditorsAsync(new([text, hex]));
+        await SelectAsync(vm, TextKey);
+        var textRun = vm.EditInTextEditorCommand.ExecuteAsync(null);
+        await text.FileAsync();
+        await SelectAsync(vm, StblKey);
+        var hexRun = vm.ExecuteHexEditorAsync();
+        await hex.FileAsync();
+        ops.ChoiceAnswer = MainWindowViewModel.CloseAnywayAnswer;
+        ops.WhileChoiceIsShown = async () =>
+        {
+            text.Exit.SetResult(null);
+            await textRun;
+        };
+
+        var canClose = await vm.PrepareWindowCloseAsync();
+
+        canClose.Should().BeFalse("one of the programs that the question named closed while it was open");
+        vm.StatusMessage.Should().StartWith(
+            $"The window stays open, because Text editor for {DisplayName(vm, TextKey)} closed while the question was open. "
+            + "Close the window again.");
+        vm.ExternalProgramsRunningForTesting.Should().Be(1);
+
+        (await vm.PrepareWindowCloseAsync()).Should().BeTrue("the next close asks about the hex editor, and gets Close anyway");
+        ops.Choices.Should().HaveCount(2);
+        ops.Choices[1].Message.Should().Contain("Hex editor for").And.NotContain("Text editor for");
+
+        hex.Exit.SetResult(null);
+        await hexRun;
     }
 }

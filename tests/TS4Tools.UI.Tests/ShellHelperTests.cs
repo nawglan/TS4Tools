@@ -1504,6 +1504,57 @@ public sealed class ShellHelperTests : IDisposable
     }
 
     [Fact]
+    public async Task ViewModel_FileHelperExitsDuringTheQuestion_CancelAtTheCommitPrompt_CloseAnyway_TheWindowStaysOpen()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var (vm, fs, dialogs) = await CreateViewModelAsync();
+        var ops = new FakeResourceOpsDialogService { ChoiceAnswer = MainWindowViewModel.CloseAnywayAnswer };
+        vm.ResourceOpsDialogs = ops;
+        var item = vm.Resources.Single();
+        var resource = !string.IsNullOrEmpty(item.ShownName)
+            ? item.ShownName
+            : $"TGI {item.Key.ResourceType:X8}-{item.Key.ResourceGroup:X8}-{item.Key.Instance:X16}";
+        var gate = Path.Combine(_folder, "gate");
+        var key = new ResourceKey(0x220557DA, 0x7E57, (ulong)Random.Shared.NextInt64(1, long.MaxValue));
+        var stem = ExternalEditFile.Stem(key);
+        // The helper waits for the gate, then changes its file and exits.
+        var run = vm.ExecuteHelperAsync(HeldHelper(
+            key, $"-c \"while [ ! -e \\\"$1\\\" ]; do sleep 0.02; done; echo y >> \\\"$0\\\"\" \"{{}}\" \"{gate}\""));
+        try
+        {
+            await WaitForRunningAsync(vm, 1);
+            var helperFile = FilesWithStem(stem).Should().ContainSingle().Subject;
+            ops.WhileChoiceIsShown = async () =>
+            {
+                // The user saves in the helper and closes it, and answers Cancel at the commit prompt: the helper
+                // file is deleted, and the data goes to a new file that only the status names.
+                dialogs.CommitAnswers.Enqueue(CommitPromptResult.Cancel);
+                File.WriteAllText(gate, "");
+                await run;
+            };
+
+            var canClose = await vm.PrepareWindowCloseAsync();
+
+            canClose.Should().BeFalse("the question named a helper that closed while it was open");
+            File.Exists(helperFile).Should().BeFalse("the helper run deleted the file that the question named");
+            const string Marker = ". The edited data was kept: ";
+            vm.StatusMessage.Should().StartWith(
+                $"The window stays open, because Test helper for {resource} closed while the question was open. "
+                + "Close the window again. ").And.Contain(Marker);
+            var kept = vm.StatusMessage[(vm.StatusMessage.IndexOf(Marker, StringComparison.Ordinal) + Marker.Length)..];
+            fs.FileExists(kept).Should().BeTrue("the status must still name the file with the data");
+            fs.WrittenFiles[kept].Should().EndWith("y\n"u8.ToArray());
+        }
+        finally
+        {
+            File.WriteAllText(gate, "");
+            await run;
+            foreach (var file in FilesWithStem(stem)) File.Delete(file);
+            await vm.DisposeAsync();
+        }
+    }
+
+    [Fact]
     public async Task ProcessStarted_GetsTheFileOfAFileHelper_BeforeTheProcessStarts()
     {
         Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");

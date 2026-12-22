@@ -123,13 +123,21 @@ The close of the main window while an external program is open (#324):
   window stays open and the status is "The window stays open. Still open: <program> for <resource>", with ", and <n>
   more" when more programs are open. A program that exits while the question is open is not named, and when none is
   left open, the status of its edit stays.
-- After the hex editor of a binary row exits, the window does not close until the row has the data.
+- After the hex editor of a binary row exits, the window does not close until the row has the data. Until then a
+  close is refused with the status "Changes from an external program are not applied yet. Answer the commit prompt
+  or wait, then try again."
 - After "Close anyway" the window closes. The file stays where it is. TS4Tools does not apply changes that the
   program saves later. Import the file later to use them.
+- When a program that the question named exits while the question is open, "Close anyway" does not close the
+  window. The status is "The window stays open, because <program> for <resource> closed while the question was
+  open. Close the window again.", followed by the status of the edit of that program (for example the file that
+  keeps its data). When more of them exit, the text says "and 1 more program" or "and <n> more programs" after the
+  first one. The next close asks again about the programs that are still open.
 - A helper that is read-only (it cannot return changes) gets no question.
 - A program that starts while the close is in progress stops the close. The status is "The window stays open. An
   external program started while the window was closing: <program> for <resource>. Try again."
-- The close of only the package (not the window) does not change.
+- The close of only the package (not the window) asks no question while a program is open. After the hex editor
+  of a binary row exits, it is refused in the same way as the close of the window until the row has the data.
 
 ### Additions
 
