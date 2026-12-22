@@ -232,35 +232,57 @@ public partial class MainWindowViewModel
         });
 
         var stopped = false;
-        if (!busy.IsStopRequested)
+        try
         {
-            var offerStop = !busy.CanStop;
-            if (offerStop) busy.CanStop = true;
-            try
+            if (!busy.IsStopRequested)
             {
-                await Task.WhenAny(work, gate.Started).WaitAsync(busy.Token);
+                var offerStop = !busy.CanStop;
+                if (offerStop) busy.CanStop = true;
+                try
+                {
+                    await Task.WhenAny(work, gate.Started).WaitAsync(busy.Token);
+                }
+                catch (OperationCanceledException) when (busy.Token.IsCancellationRequested)
+                {
+                    stopped = true;
+                }
+                finally
+                {
+                    if (offerStop) busy.CanStop = false;
+                }
             }
-            catch (OperationCanceledException) when (busy.Token.IsCancellationRequested)
+            else
             {
-                stopped = true;
-            }
-            finally
-            {
-                if (offerStop) busy.CanStop = false;
+                // The holder handled its Stop already and saves anyway (see the remarks): Stop ends this stage once more.
+                using var again = busy.OfferStopAgain(StopAgainWaitStatus(targetPath));
+                try
+                {
+                    await Task.WhenAny(work, gate.Started).WaitAsync(again.Token);
+                }
+                catch (OperationCanceledException) when (again.Token.IsCancellationRequested)
+                {
+                    stopped = true;
+                }
             }
         }
-        else
+        catch
         {
-            // The holder handled its Stop already and saves anyway (see the remarks): Stop ends this stage once more.
-            using var again = busy.OfferStopAgain(StopAgainWaitStatus(targetPath));
+            // The offer of Stop failed: a subscriber of the busy state threw when Stop was turned on or off. The save
+            // runs already, and the caller ends its command now. It must not release the busy state, or dispose the
+            // package, while the save still reads the package or replaces the file. So the save is cancelled and
+            // awaited here, and then the failure of the offer goes on to the caller. A save that was past the point
+            // where it looks at the token ends as saved, and the caller still reports the failure.
+            await cancel.CancelAsync();
             try
             {
-                await Task.WhenAny(work, gate.Started).WaitAsync(again.Token);
+                await work;
             }
-            catch (OperationCanceledException) when (again.Token.IsCancellationRequested)
+            catch (Exception ex)
             {
-                stopped = true;
+                Debug.WriteLine($"[TS4Tools] A save ended after its offer of Stop failed: {ErrorText.Full(ex)}");
             }
+            cancel.Dispose();
+            throw;
         }
 
         // After the first report, Stop is a cancel that the save honours: wait for it below. A save that the holder

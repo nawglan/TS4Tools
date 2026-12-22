@@ -379,6 +379,68 @@ public sealed class SaveOffUiThreadTests : IDisposable
         (await CountResourcesAsync(target)).Should().Be(2);
     }
 
+    [Fact]
+    public async Task ExportToPackage_ASubscriberThrowsWhenStopIsOffered_TheCommandWaitsForTheSaveBeforeItFails()
+    {
+        // The save runs already when the offer of Stop fails. The command must not end, and dispose its target,
+        // while the save still runs: it cancels the save, waits for it, and fails after that.
+        var vm = await OpenWithChangeAsync(await CreatePackageFileAsync("source.package", 2));
+        var target = Path.Combine(_tempDir, "target.package");
+        DbpfPackage? targetPackage = null;
+        vm.ExportTargetOpenedForTesting = p => targetPackage = p;
+        _ops.ExportPackages.Enqueue(target);
+        using var gate = new CallGate(Timeout);
+        BlockSave(vm, gate, target);
+        var armed = false;
+        PropertyChangedEventHandler thrower = (_, e) =>
+        {
+            // The status of the write is set right before the save starts: the next change of Stop is the offer.
+            if (e.PropertyName == nameof(MainWindowViewModel.StatusMessage) && vm.StatusMessage == "Saving target.package...")
+            {
+                armed = true;
+            }
+            else if (e.PropertyName == nameof(MainWindowViewModel.CanStopBusy) && armed)
+            {
+                armed = false;
+                throw new InvalidOperationException("a subscriber failed");
+            }
+        };
+        await Within(_ui.RunAsync(() =>
+        {
+            vm.PropertyChanged += thrower;
+            return Task.CompletedTask;
+        }), "the subscriber is added");
+
+        var run = _ui.RunAsync(() => vm.ExportToPackageCommand.ExecuteAsync(null));
+        try
+        {
+            await gate.WaitEnteredAsync("the save of the target");
+            for (var i = 0; i < 5; i++)
+            {
+                await Within(_ui.RunAsync(() => Task.CompletedTask), "the UI thread runs what waits");
+            }
+            run.IsCompleted.Should().BeFalse("the command waits for the save that it started");
+            var use = async () => await targetPackage!.SaveToStreamAsync(new MemoryStream());
+            await use.Should().NotThrowAsync("the target is not disposed while the save runs");
+        }
+        finally
+        {
+            gate.Release();
+        }
+
+        var failed = async () => await Within(run, "the export ends after the save");
+        (await failed.Should().ThrowAsync<InvalidOperationException>()).WithMessage("a subscriber failed");
+        await Within(_ui.RunAsync(() =>
+        {
+            vm.PropertyChanged -= thrower;
+            return Task.CompletedTask;
+        }), "the subscriber is removed");
+        File.Exists(target).Should().BeFalse("the save was cancelled before it wrote a resource");
+        TemporaryFiles().Should().BeEmpty();
+        vm.IsBusy.Should().BeFalse();
+        await DisposeOnUiAsync(vm);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -925,7 +987,9 @@ public sealed class SaveOffUiThreadTests : IDisposable
         ShouldKeepTheChange(vm, path);
         (await CountResourcesAsync(target)).Should().Be(2, "the file was saved");
 
-        (await ReleaseLateAsync(opening, late.Task)).Should().BeOfType<DbpfPackage>("the late open is closed again");
+        var latePackage = (await ReleaseLateAsync(opening, late.Task)).Should().BeOfType<DbpfPackage>().Subject;
+        var useLate = async () => await latePackage.SaveToStreamAsync(new MemoryStream());
+        await useLate.Should().ThrowAsync<ObjectDisposedException>("the late open is closed again");
         vm.PackagePath.Should().Be(path);
         vm.StatusMessage.Should().Be(MainWindowViewModel.ReopenNoAnswerStatus("saved.package", target));
         await DisposeOnUiAsync(vm);
@@ -1127,7 +1191,9 @@ public sealed class SaveOffUiThreadTests : IDisposable
         vm.StatusMessage.Should().Be(MainWindowViewModel.ReopenNoAnswerStatus("saved.package", target));
         _ops.Messages.Should().ContainSingle().Which.Should().Be(MainWindowViewModel.ReopenNoAnswerMessage(target));
         ShouldKeepTheChange(vm, path);
-        (await ReleaseLateAsync(opening, late.Task)).Should().BeOfType<DbpfPackage>("the late open is closed again");
+        var latePackage = (await ReleaseLateAsync(opening, late.Task)).Should().BeOfType<DbpfPackage>().Subject;
+        var useLate = async () => await latePackage.SaveToStreamAsync(new MemoryStream());
+        await useLate.Should().ThrowAsync<ObjectDisposedException>("the late open is closed again");
         vm.StatusMessage.Should().Be(MainWindowViewModel.ReopenNoAnswerStatus("saved.package", target));
         await DisposeOnUiAsync(vm);
     }
