@@ -11,7 +11,9 @@ namespace TS4Tools.UI.ViewModels;
 /// FileSaveCopyAs set Application.UseWaitCursor around a save that blocks the UI thread, so nothing else can run).
 /// Here the save runs asynchronously and the UI stays responsive. A save holds the busy state (<see cref="IsBusy"/>
 /// and <see cref="IsSaving"/>); the window disables its menu, toolbar, resource list and editor area, and Stop cancels
-/// the save until it starts to replace the file (issue #158). The progress display has no legacy counterpart.
+/// the save until it starts to replace the file (issue #158). The write runs off the UI thread, and while it waits
+/// for the open of its temporary file, Stop ends the wait at once and nothing is saved (GitHub issue 316,
+/// SavePackageFileAsync in MainWindowViewModel.OffThread.cs). The progress display has no legacy counterpart.
 /// <para>
 /// The rule for code that changes, closes, replaces or saves the package:
 /// </para>
@@ -766,15 +768,18 @@ public partial class MainWindowViewModel
 
     /// <summary>
     /// After the package has been written but while the save state is still on (Save As reopens the new file):
-    /// show a busy indicator without a count, ignore any further reports of the finished write, and disable Stop
-    /// (the write is done; the reopen must not be cut off).
+    /// show a busy indicator without a count, ignore any further reports of the finished write, and offer Stop or
+    /// not (<paramref name="canStop"/>).
     /// </summary>
-    private void ShowSaveBusyWithoutCount(SaveSession session)
+    /// <param name="session">The save.</param>
+    /// <param name="canStop">Whether Stop is offered: the reopen offers it for the open of the saved file, which can
+    /// wait on a share that does not answer (GitHub issue 316).</param>
+    private void ShowSaveBusyWithoutCount(SaveSession session, bool canStop)
     {
         session.StopReporting();
         IsProgressIndeterminate = true;
         ProgressText = string.Empty;
-        session.CanStop = false;
+        session.CanStop = canStop;
         NotifyBusyDisplayChanged();
     }
 
@@ -821,8 +826,8 @@ public partial class MainWindowViewModel
 
         /// <summary>
         /// Whether Stop can cancel the save now (<see cref="BusyState.CanStop"/> while it runs): true until it starts
-        /// to replace the file, and false after the write (Save As then opens the saved file, which must not be cut
-        /// off). Set on the UI thread.
+        /// to replace the file. After the write, Save As offers it while it waits for the open of the saved file, and
+        /// not while it shows that file. Set on the UI thread.
         /// </summary>
         public bool CanStop
         {

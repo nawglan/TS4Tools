@@ -3157,14 +3157,14 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         if (string.IsNullOrEmpty(PackagePath)) return await SavePackageAsAsync(owner, editsAsked: null);
 
         var package = _package;
-        var fileName = _fileSystem.GetFileName(PackagePath);
+        var path = PackagePath;
+        var fileName = _fileSystem.GetFileName(path);
 
         // The steps after the write are part of the write: a failure there is a save error, as before. No call shows
         // a busy indicator without a count here (issue #161 point 4): the steps do not await, so the end of the save
         // follows with no repaint in between, and that end resets the progress bar.
-        return await RunSaveAsync(fileName, owner, package, async session =>
+        return await RunSaveAsync(fileName, path, owner, package, package.SaveAsync, afterSave: () =>
         {
-            await package.SaveAsync(session, session.Token);
             SetPackageDirty(false);
             RefreshResourceSizes();
             StatusMessage = "Package saved";
@@ -3173,25 +3173,32 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
     /// <summary>
     /// The frame of every save of the open package (Save, Save As, Save Copy As): takes the save state
-    /// (<see cref="TryBeginSave"/>), lets a test hold the save (<see cref="SaveStartingForTesting"/>), runs the write,
-    /// sets the status of a save that was stopped or failed, and ends the save state in a finally block
-    /// (<see cref="EndSaveAsync"/>, with the dialog for a package file that may be damaged).
+    /// (<see cref="TryBeginSave"/>), lets a test hold the save (<see cref="SaveStartingForTesting"/>), runs the write
+    /// off the UI thread (<see cref="SavePackageFileAsync"/>) and the steps after it on the UI thread, sets the status
+    /// of a save that was stopped or failed, and ends the save state in a finally block (<see cref="EndSaveAsync"/>,
+    /// with the dialog for a package file that may be damaged).
     /// </summary>
     /// <param name="fileName">The file name for the status messages.</param>
+    /// <param name="targetPath">The file that the save writes, for the status after a Stop that abandoned the wait
+    /// for it (<see cref="SaveNoAnswerStatus"/>).</param>
     /// <param name="owner">The holder of a batch that saves (see <see cref="SavePackageAsync"/>), or null.</param>
     /// <param name="package">The package that is written, for the note of a damaged file.</param>
-    /// <param name="write">The write and the steps that belong to it: a Stop or an exception in it ends the save as
-    /// stopped or failed.</param>
+    /// <param name="save">The call of Core that writes the file, with the progress and the token to pass on. It runs
+    /// on a thread of the pool: it must not touch the window.</param>
+    /// <param name="afterSave">The steps after the write that belong to it, on the UI thread: an exception in them
+    /// ends the save as failed. Null if none.</param>
     /// <param name="afterWrite">Steps after a write that succeeded that are not part of it (Save As opens the saved
     /// file), still inside the save state; an exception in them leaves this method; null if none.</param>
     /// <returns>Null if the save state was refused (the status says why); else the result.</returns>
     /// <remarks>
-    /// Before, Save, Save As and Save Copy As each repeated these steps (issue #161 point 3). No legacy counterpart:
-    /// the legacy saves block the UI thread under a wait cursor (legacy_references/Sims4Tools/s4pe/MainForm.cs lines
-    /// 841-928).
+    /// Before, Save, Save As and Save Copy As each repeated these steps (issue #161 point 3). Planned difference from
+    /// legacy: the legacy saves block the UI thread under a wait cursor and cannot stop
+    /// (legacy_references/Sims4Tools/s4pe/MainForm.cs lines 841-928). Here the write runs off the UI thread, and Stop
+    /// ends the wait at once while the save waits for its temporary file (GitHub issue 316).
     /// </remarks>
-    private async Task<SaveOutcome?> RunSaveAsync(string fileName, BusyOperation? owner, DbpfPackage package,
-        Func<SaveSession, Task> write, Func<SaveSession, Task>? afterWrite = null)
+    private async Task<SaveOutcome?> RunSaveAsync(string fileName, string targetPath, BusyOperation? owner,
+        DbpfPackage package, Func<IProgress<PackageSaveProgress>, CancellationToken, ValueTask> save,
+        Action? afterSave = null, Func<SaveSession, Task>? afterWrite = null)
     {
         if (TryBeginSave(fileName, owner) is not { } session) return null;
         PackageSaveDamagedException? damaged = null;
@@ -3200,7 +3207,14 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             try
             {
                 if (SaveStartingForTesting is { } hold) await hold(session);
-                await write(session);
+                if (await SavePackageFileAsync(targetPath, session.Busy, save, session, session.Token) == SaveWait.Abandoned)
+                {
+                    // Stop came before the save opened its temporary file, which did not answer. The package is as
+                    // before the save: still dirty, with its edits. Save As to another place saves it.
+                    StatusMessage = SaveNoAnswerStatus(targetPath);
+                    return SaveNotDone();
+                }
+                afterSave?.Invoke();
             }
             catch (OperationCanceledException) when (session.Token.IsCancellationRequested)
             {
@@ -3366,7 +3380,13 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             asked = resolved.EditsLeft;
         }
 
-        var match = string.IsNullOrEmpty(PackagePath) ? FileMatch.Different : FileIdentity.Compare(path, PackagePath);
+        // Off the UI thread, under the busy state (GitHub issue 316): the check reads the folders of both paths.
+        var match = FileMatch.Different;
+        if (!string.IsNullOrEmpty(PackagePath))
+        {
+            if (await CompareWithOpenPackageAsync(path, PackagePath, owner) is not { } found) return SaveNotDone();
+            match = found;
+        }
         if (match == FileMatch.Unknown)
         {
             StatusMessage = CannotTellIfOpenPackageMessage(path);
@@ -3386,9 +3406,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         // dialog is open (issue #165). An owner save (the auto-save of an import) keeps the state of its batch. A stop
         // of the write moves nothing into place: the package from before the save is still the open package.
         string? savedButNotShown = null;
-        var outcome = await RunSaveAsync(fileName, owner, package,
-            async session => await package.SaveAsAsync(path, session, session.Token),
-            async session => savedButNotShown = await ReopenSavedPackageAsync(path, fileName, session));
+        var outcome = await RunSaveAsync(fileName, path, owner, package,
+            (progress, token) => package.SaveAsAsync(path, progress, token),
+            afterWrite: async session => savedButNotShown = await ReopenSavedPackageAsync(path, fileName, session));
         if (outcome is not { IsSaved: true }) return outcome ?? SaveNotDone();
 
         if (savedButNotShown != null)
@@ -3441,14 +3461,36 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         // Reopen from the new file so subsequent saves go there (legacy: Filename = "1:" + path).
         // Legacy closes the package first. Here the new file is opened first, and the current package is closed
         // only after that worked, so that a failure does not leave the window with no package.
-        ShowSaveBusyWithoutCount(session);
+        // Stop is offered for the open of the saved file (GitHub issue 316), unless the user pressed it during the
+        // write: a save that finished in spite of that Stop opens the file as before.
+        var stoppable = !session.Busy.IsStopRequested;
+        ShowSaveBusyWithoutCount(session, canStop: stoppable);
         DbpfPackage reopened;
         try
         {
             if (ReopeningSavedPackageForTesting is { } reopening) await reopening(path);
-            // Off the UI thread (OpenPackageFileAsync). Stop is not offered during a save, so this wait cannot be
-            // abandoned: the save state covers it as before.
-            reopened = await OpenPackageFileAsync(path, readWrite: true);
+            // Off the UI thread (OpenPackageFileAsync). Stop ends the wait at once, also when the open does not
+            // return (a share that dropped): the file was saved, and the package from before the save stays open. A
+            // package that opens after the Stop is closed again (DisposeLatePackageAsync). An owner save (the
+            // auto-save of a batch) ends in the same way, and the Stop of its holder stops the batch too.
+            if (stoppable)
+            {
+                var open = await WaitUnlessStoppedAsync(OpenPackageFileAsync(path, readWrite: true), session.Busy,
+                    DisposeLatePackageAsync);
+                if (open.Stopped)
+                {
+                    StatusMessage = ReopenNoAnswerStatus(fileName, path);
+                    return ReopenNoAnswerMessage(path);
+                }
+                reopened = open.Value;
+
+                // The swap below must not be cut off.
+                session.CanStop = false;
+            }
+            else
+            {
+                reopened = await OpenPackageFileAsync(path, readWrite: true);
+            }
         }
         catch (Exception ex)
         {
@@ -3486,6 +3528,19 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                 "Close the package and open the saved file again with File > Open.");
         }
     }
+
+    /// <summary>
+    /// The status after a Stop that abandoned the wait for the open of the file that Save As wrote
+    /// (<see cref="ReopenSavedPackageAsync"/>).
+    /// </summary>
+    internal static string ReopenNoAnswerStatus(string fileName, string path) =>
+        $"Saved {fileName}, but stopped waiting for {ErrorText.Redact(path)} to open. The package from before the save is still open.";
+
+    /// <summary>The text of the dialog after the Stop of <see cref="ReopenNoAnswerStatus"/>.</summary>
+    internal static string ReopenNoAnswerMessage(string path) => ErrorText.Redact(
+        $"The package was saved to:\n{path}\n\nThe wait for the saved file to open was stopped: it did not answer.\n\n" +
+        "The package from before the save is still open. Later saves go to its own file, not to the new " +
+        "file. To work in the new file, open it with File > Open.");
 
     /// <summary>
     /// Test seam: awaited by Save As after the package was written and before the saved file is opened again. A
@@ -3546,7 +3601,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         // (its entries are re-read on save), so the list would show stale entries and later edits could be lost.
         if (!string.IsNullOrEmpty(PackagePath))
         {
-            var match = FileIdentity.Compare(copyPath, PackagePath);
+            // Off the UI thread, under the busy state (GitHub issue 316): the check reads the folders of both paths.
+            if (await CompareWithOpenPackageAsync(copyPath, PackagePath, owner: null) is not { } match) return;
             if (match == FileMatch.Unknown)
             {
                 // Same text as Save As. A guard must not guess, and Unknown has several causes, so none is named.
@@ -3561,12 +3617,10 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         }
 
         var copyName = _fileSystem.GetFileName(copyPath);
-        await RunSaveAsync(copyName, owner: null, package, async session =>
-        {
-            await package.SaveAsAsync(copyPath, session, session.Token);
+        await RunSaveAsync(copyName, copyPath, owner: null, package,
+            (progress, token) => package.SaveAsAsync(copyPath, progress, token),
             // Don't update PackagePath, Title or the dirty flag - this is a copy
-            StatusMessage = $"Copy saved to {copyName}";
-        });
+            afterSave: () => StatusMessage = $"Copy saved to {copyName}");
     }
 
     /// <summary>

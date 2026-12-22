@@ -9,7 +9,8 @@ namespace TS4Tools.UI.ViewModels;
 /// </summary>
 /// <remarks>
 /// Legacy has no counterpart: s4pe makes these calls on the UI thread and cannot stop them
-/// (legacy_references/Sims4Tools/s4pe/MainForm.cs, Import/Import.cs).
+/// (legacy_references/Sims4Tools/s4pe/MainForm.cs, Import/Import.cs). The saves of a package run off the UI thread
+/// too (GitHub issue 316, <see cref="SavePackageFileAsync"/>).
 /// </remarks>
 public partial class MainWindowViewModel
 {
@@ -106,6 +107,294 @@ public partial class MainWindowViewModel
 
     /// <summary>Frees a package whose open the user stopped waiting for.</summary>
     private static ValueTask DisposeLatePackageAsync(DbpfPackage package) => package.DisposeAsync();
+
+    /// <summary>How <see cref="SavePackageFileAsync"/> ended when it did not throw.</summary>
+    private enum SaveWait
+    {
+        /// <summary>The save ended and wrote its file.</summary>
+        Saved,
+
+        /// <summary>
+        /// The user pressed Stop before the save opened its temporary file. The save goes on with no one to wait for
+        /// it, and it ends as a cancellation that changes nothing.
+        /// </summary>
+        Abandoned,
+    }
+
+    /// <summary>
+    /// Test seam: runs on the thread-pool thread of <see cref="SavePackageFileAsync"/>, with the path of the target,
+    /// before the save starts: a test can block it as the open of a temporary file on a dropped share blocks.
+    /// </summary>
+    internal Action<string>? BeforePackageSaveForTesting { get; set; }
+
+    /// <summary>
+    /// Test seam: runs on the thread of a save of <see cref="SavePackageFileAsync"/>, with the path of the target, at
+    /// its first progress report, after the stage before the temporary file is open ended: a test can hold the save
+    /// there and press Stop, which then waits for the save.
+    /// </summary>
+    internal Action<string>? SaveWritingForTesting { get; set; }
+
+    /// <summary>
+    /// Saves a package off the UI thread (GitHub issue 316). <see cref="DbpfPackage.SaveAsync(IProgress{PackageSaveProgress}?,
+    /// CancellationToken)"/> and SaveAsAsync check the target path and open the temporary file
+    /// (<c>&lt;target&gt;.tmp-xxxxxxxx</c>) with synchronous calls on the calling thread, and on a share that does not
+    /// answer those calls can block for minutes. Every save of a package that the main window makes goes through here:
+    /// Save, Save As, Save Copy As, the auto-save of a batch, and Export to Package.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The hop is here and not in Core, as for <see cref="OpenPackageFileAsync"/>. The package has no tie to a thread:
+    /// every await in DbpfPackage uses ConfigureAwait(false). Two things that the save calls run on the pool thread
+    /// now. The progress goes to <paramref name="progress"/>: <see cref="SaveSession.Report"/> posts each report to the
+    /// UI thread, and Export to Package passes none. The event ResourceIndexInvalidated at the end of a save in place
+    /// has one subscriber in the application, <see cref="LiveEntryIndex"/>, which only sets a flag that it reads with a
+    /// volatile read. The caller does the work of the UI after this method returns, on the UI thread.
+    /// </para>
+    /// <para>
+    /// Stop before the temporary file is open. The stage ends when Core makes its first progress report. Core makes no
+    /// report before the open of the temporary file, and it makes one before it writes the first resource
+    /// (PackageWriter.WriteAsync reports 0 before its loop). The report goes through <see cref="SaveStartGate"/>, and
+    /// that gate and Stop decide the stage with one atomic change of its state. If Stop comes first, the wait ends at
+    /// once (as in <see cref="WaitUnlessStoppedAsync{T}"/>), the token of the save is cancelled, and the result is
+    /// <see cref="SaveWait.Abandoned"/>. If the report comes first, Stop cancels the token and this method waits for
+    /// the save, as before: Core honours the token until it starts to replace the file.
+    /// </para>
+    /// <para>
+    /// Why an abandoned save changes nothing. Up to the open of the temporary file, Core only reads fields of the
+    /// package and checks the path. Right after the open it checks the token, which is cancelled, and throws: the
+    /// stream is disposed and the temporary file deleted (DbpfPackage.SaveAsync and SaveAsAsync, GitHub issue 316). If
+    /// the token was cancelled after that check, the save writes the header into its own temporary file and counts the
+    /// entries, and then the gate throws at the first report. An exception of the progress ends the save like a
+    /// cancellation, and the temporary file is deleted. So an abandoned save never writes a resource, never moves a
+    /// file into place, never takes the lock of the package stream, and never changes the index, the dirty state or
+    /// the file of the package. <paramref name="discardLate"/> runs after the abandoned save ended: Export to Package
+    /// disposes its target there, and not before.
+    /// </para>
+    /// <para>
+    /// A second save while the abandoned one still waits is safe: each save opens a temporary file of its own (a new
+    /// random name), the abandoned save ends before it reads the package, and it never takes the lock of the package
+    /// stream that a save in place holds while it replaces the file. If the package is closed or replaced meanwhile,
+    /// the abandoned save throws when it reaches the package (ObjectDisposedException) or at the check of the token, and
+    /// only the debug output sees it. Each Stop leaves at most one pool thread behind.
+    /// </para>
+    /// <para>
+    /// A holder whose Stop was pressed before the save (Export to Package writes the resources that it copied before a
+    /// Stop) cannot abandon the save: its token is cancelled already. The save then runs as before, with no Stop.
+    /// Planned difference from legacy: s4pe saves on the UI thread under a wait cursor and cannot stop the save
+    /// (legacy_references/Sims4Tools/s4pe/MainForm.cs lines 841-928).
+    /// </para>
+    /// </remarks>
+    /// <param name="targetPath">The file that the save writes, for the test seam.</param>
+    /// <param name="busy">The holder whose Stop ends the wait. A holder with no Stop offers Stop for the stage before
+    /// the temporary file is open, and stops offering it after that stage.</param>
+    /// <param name="save">The call of Core, with the progress and the token to pass on.</param>
+    /// <param name="progress">Receives the progress of the save; null for none.</param>
+    /// <param name="cancellationToken">The token of the save. Stop of a save session cancels it.</param>
+    /// <param name="discardLate">Frees what the abandoned save holds, after it ended; null for nothing.</param>
+    /// <returns>Whether the save wrote its file or was abandoned. An exception of the save is thrown.</returns>
+    private async Task<SaveWait> SavePackageFileAsync(string targetPath, BusyOperation busy,
+        Func<IProgress<PackageSaveProgress>, CancellationToken, ValueTask> save, IProgress<PackageSaveProgress>? progress,
+        CancellationToken cancellationToken, Func<ValueTask>? discardLate = null)
+    {
+        var before = BeforePackageSaveForTesting;
+        var writing = SaveWritingForTesting;
+        var gate = new SaveStartGate(progress, writing == null ? null : () => writing(targetPath));
+        var cancel = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var work = Task.Run(async () =>
+        {
+            before?.Invoke(targetPath);
+            await save(gate, cancel.Token).ConfigureAwait(false);
+        });
+
+        if (!busy.IsStopRequested)
+        {
+            var offerStop = !busy.CanStop;
+            if (offerStop) busy.CanStop = true;
+            var stopped = false;
+            try
+            {
+                await Task.WhenAny(work, gate.Started).WaitAsync(busy.Token);
+            }
+            catch (OperationCanceledException) when (busy.Token.IsCancellationRequested)
+            {
+                stopped = true;
+            }
+            finally
+            {
+                if (offerStop) busy.CanStop = false;
+            }
+
+            // After the first report, Stop is a cancel that the save honours: wait for it below.
+            if (stopped && gate.TryAbandon())
+            {
+                cancel.Cancel();
+                _ = EndAbandonedSaveAsync(work, cancel, discardLate);
+                return SaveWait.Abandoned;
+            }
+        }
+
+        try
+        {
+            await work;
+        }
+        finally
+        {
+            cancel.Dispose();
+        }
+        return SaveWait.Saved;
+    }
+
+    /// <summary>
+    /// Waits off the UI thread for a save that the user stopped waiting for, and then frees what it holds
+    /// (<see cref="SavePackageFileAsync"/>). The save ends as a cancellation, so its exception is only written to the
+    /// debug output.
+    /// </summary>
+    private async Task EndAbandonedSaveAsync(Task work, CancellationTokenSource cancel, Func<ValueTask>? discardLate)
+    {
+        // Nobody waits for this task: it is no step of a holder of the busy state (MainWindowViewModel.AnswerWait.cs).
+        LeaveHolderFlow();
+        object? outcome = null;
+        try
+        {
+            await work.ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            outcome = ex;
+            Debug.WriteLine($"[TS4Tools] A save that the user stopped waiting for ended: {ErrorText.Full(ex)}");
+        }
+        cancel.Dispose();
+        if (discardLate != null)
+        {
+            try
+            {
+                await discardLate().ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[TS4Tools] What a stopped save held could not be freed: {ErrorText.Full(ex)}");
+            }
+        }
+        AbandonedWorkEndedForTesting?.Invoke(outcome);
+    }
+
+    /// <summary>
+    /// The progress that <see cref="SavePackageFileAsync"/> gives to Core: it marks the end of the stage before the
+    /// temporary file is open (the first report), and passes each report on.
+    /// </summary>
+    /// <remarks>
+    /// Stop (<see cref="TryAbandon"/>, on the UI thread) and the first report (on the thread of the save) change the
+    /// state with one compare-and-swap each, so exactly one of them wins. A report after a Stop that won throws an
+    /// <see cref="OperationCanceledException"/>, which ends the save like a cancellation before it writes a resource.
+    /// </remarks>
+    /// <param name="inner">Receives each report; null for none.</param>
+    /// <param name="started">Test seam: runs at the first report, after the stage ended; null for none.</param>
+    private sealed class SaveStartGate(IProgress<PackageSaveProgress>? inner, Action? started) : IProgress<PackageSaveProgress>
+    {
+        private const int Waiting = 0;
+        private const int Writing = 1;
+        private const int Abandoned = 2;
+
+        private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _state = Waiting;
+
+        /// <summary>Completes at the first report: the temporary file is open, and the save writes.</summary>
+        public Task Started => _started.Task;
+
+        /// <summary>Marks the save as abandoned if it made no report yet; false if it did.</summary>
+        public bool TryAbandon() => Interlocked.CompareExchange(ref _state, Abandoned, Waiting) == Waiting;
+
+        public void Report(PackageSaveProgress value)
+        {
+            if (Volatile.Read(ref _state) != Writing)
+            {
+                if (Interlocked.CompareExchange(ref _state, Writing, Waiting) == Abandoned)
+                {
+                    throw new OperationCanceledException("The user stopped waiting for this save before it wrote anything.");
+                }
+                _started.TrySetResult();
+                started?.Invoke();
+            }
+            inner?.Report(value);
+        }
+    }
+
+    /// <summary>
+    /// The status after a Stop that abandoned the wait for <paramref name="path"/> before a save opened its temporary
+    /// file, or before Save As or Save Copy As found out whether the path is the open package.
+    /// </summary>
+    internal static string SaveNoAnswerStatus(string path) =>
+        $"Stopped waiting for {ErrorText.Redact(path)}: it did not answer. Nothing was saved.";
+
+    /// <summary>The status after a Stop that abandoned the wait for <paramref name="path"/> in the write of an export.</summary>
+    internal static string ExportNoAnswerStatus(string path) =>
+        $"Stopped waiting for {ErrorText.Redact(path)}: it did not answer. Nothing was exported.";
+
+    /// <summary>The status while Save As or Save Copy As finds out whether <paramref name="path"/> is the open package.</summary>
+    internal static string CheckingTargetStatus(string path) => $"Checking {ErrorText.Redact(path)}...";
+
+    /// <summary>
+    /// Whether <paramref name="path"/> names the file of the open package (<see cref="FileIdentity.Compare"/>), asked
+    /// off the UI thread for Save As and Save Copy As (GitHub issue 316). The comparison reads the folders of both
+    /// paths, and on a share that does not answer that can block for minutes.
+    /// </summary>
+    /// <remarks>
+    /// With no <paramref name="owner"/>, the check holds the busy state itself, with the status
+    /// <see cref="CheckingTargetStatus"/> and Stop. It releases the state before it returns, and the caller takes the
+    /// save state with no await in between, so nothing can change the package in the gap. With an owner (the auto-save
+    /// of a batch), the check runs under the owner, and Stop of the owner ends it. Stop ends the wait at once, also
+    /// when the check does not return (<see cref="WaitUnlessStoppedAsync{T}"/>); the late answer is ignored. Planned
+    /// difference from legacy: s4pe saves with no such check, on the UI thread
+    /// (legacy_references/Sims4Tools/s4pe/MainForm.cs lines 867-928).
+    /// </remarks>
+    /// <param name="path">The path that the user chose.</param>
+    /// <param name="openPath">The file of the open package.</param>
+    /// <param name="owner">The holder of a batch that saves, or null.</param>
+    /// <returns>The match; null when the check was refused (another operation holds the busy state) or stopped. The
+    /// status then says why.</returns>
+    private async Task<FileMatch?> CompareWithOpenPackageAsync(string path, string openPath, BusyOperation? owner)
+    {
+        BusyOperation busy;
+        if (owner != null)
+        {
+            busy = owner;
+        }
+        else
+        {
+            if (RefuseWhileBusy()) return null;
+            busy = BeginBusy(new BusyOperation(this, "Checking", null), CheckingTargetStatus(path));
+        }
+
+        var offerStop = !busy.CanStop;
+        if (offerStop) busy.CanStop = true;
+        WaitOutcome<FileMatch> check;
+        try
+        {
+            var before = BeforeTargetCheckForTesting;
+            check = await WaitUnlessStoppedAsync(Task.Run(() =>
+            {
+                before?.Invoke(path);
+                return FileIdentity.Compare(path, openPath);
+            }), busy);
+        }
+        finally
+        {
+            if (offerStop) busy.CanStop = false;
+            if (owner == null) busy.Dispose();
+        }
+        if (!check.Stopped && !busy.IsStopRequested) return check.Value;
+        StatusMessage = check.Stopped ? SaveNoAnswerStatus(path) : SaveCheckStoppedStatus;
+        return null;
+    }
+
+    /// <summary>
+    /// Test seam: runs on the thread-pool thread of <see cref="CompareWithOpenPackageAsync"/>, with the chosen path,
+    /// before the check: a test can block it as a check on a dropped share blocks.
+    /// </summary>
+    internal Action<string>? BeforeTargetCheckForTesting { get; set; }
+
+    /// <summary>The status after a Stop in the moment after the check of <see cref="CompareWithOpenPackageAsync"/> ended.</summary>
+    internal const string SaveCheckStoppedStatus = "Stopped. Nothing was saved.";
 
     /// <summary>The status after a Stop that abandoned the wait for <paramref name="path"/> before an open.</summary>
     internal static string OpenNoAnswerStatus(string path) =>
