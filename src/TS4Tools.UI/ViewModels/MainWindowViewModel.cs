@@ -943,6 +943,15 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     private int _detailsLoadVersion;
 
     /// <summary>
+    /// The row whose data a selection load reads right now: set when the load knows its row, and cleared when that
+    /// load ends in any way (it ends, fails or is out of date) or a newer load starts. It is null at all other
+    /// times, also when the editor is empty and a row is still selected (Discard of a close, a replace of the row by
+    /// a batch, a load that failed). An import that waits for a file uses it to tell a load that still runs from an
+    /// editor that is empty and stays so (<see cref="ReadForCurrentResourceAsync"/>).
+    /// </summary>
+    private ResourceItemViewModel? _resourceBeingLoaded;
+
+    /// <summary>
     /// Identifies the uncommitted edits in the editor. It changes each time the editor gets other content (a load,
     /// a reload after a replace from outside, a clear: <see cref="SetResourceEditState"/> and
     /// <see cref="ClearResourceEditState"/>, the only methods that change the loaded resource) and each time the
@@ -1014,6 +1023,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     private async Task UpdateSelectedResourceDetailsAsync()
     {
         var version = ++_detailsLoadVersion;
+        _resourceBeingLoaded = null;
         ResourceItemViewModel item;
 
         // The row that this load reads; null until the load knows it. The filter of the first catch clause uses it,
@@ -1037,6 +1047,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
             item = SelectedResource;
             reading = item;
+            _resourceBeingLoaded = item;
             var key = item.Key;
             SelectedResourceTypeName = item.TypeName;
             SelectedResourceKey = item.DisplayKey;
@@ -1102,6 +1113,11 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             ClearEditorArea();
             SelectedResourceInfo = string.Empty;
             throw;
+        }
+        finally
+        {
+            // Only the newest load clears the field: a newer load has set its own row (or null) already.
+            if (version == _detailsLoadVersion) _resourceBeingLoaded = null;
         }
 
         // Reached only when the try ran to its end: a stale load, no selection and a row that is not in the package

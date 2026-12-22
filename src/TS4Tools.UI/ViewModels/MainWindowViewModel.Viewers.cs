@@ -491,9 +491,11 @@ public partial class MainWindowViewModel
         {
             // Decide by the loaded row, not by the wrapper: a resource that cannot be wrapped (damaged data) is
             // loaded with an error view and no wrapper.
-            // While a load reads its data no row is loaded (the load empties the editor first), so the selected row
-            // is the one that is being loaded: then the text follows that row, not "closed".
-            var current = _loadedResourceItem ?? SelectedResource;
+            // While a load reads its data no row is loaded (the load empties the editor first), so the row that is
+            // being loaded counts: then the text follows that row, not "closed". The selected row does not count: the
+            // editor can be empty with a row still selected and no load running (Discard of a close, a replace by a
+            // batch, a load that failed).
+            var current = _loadedResourceItem ?? _resourceBeingLoaded;
             StatusMessage = current == null ? ImportResourceClosedStatus(fileName)
                 : !IsSameResource(current, row) ? ImportOtherResourceLoadedStatus(fileName)
                 : _loadedResourceItem == null || !ReferenceEquals(_currentResourceWrapper, wrapper)
@@ -525,8 +527,8 @@ public partial class MainWindowViewModel
         $"Not imported: another resource was loaded while {fileName} was read. Select the resource and import it again.";
 
     /// <summary>
-    /// The status when the resource of an import was loaded again (a new copy of it is in the editor: a selection of
-    /// another row and back, a replace from outside the editor) while the file <paramref name="fileName"/> was read.
+    /// The status when the resource of an import was loaded again (a new copy of it is in the editor, or a load of it
+    /// still runs: a selection of another row and back, a replace from outside the editor) while the file <paramref name="fileName"/> was read.
     /// </summary>
     internal static string ImportResourceReloadedStatus(string fileName) =>
         $"Not imported: the resource was loaded again while {fileName} was read. Import it again.";

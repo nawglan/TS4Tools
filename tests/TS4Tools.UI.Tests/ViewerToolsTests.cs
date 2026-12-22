@@ -24,6 +24,7 @@ namespace TS4Tools.UI.Tests;
 public sealed class ViewerToolsTests
 {
     private readonly MockFileSystemService _fileSystem = new();
+    private readonly FakeDialogService _dialogs = new();
 
     #region Manage wrappers
 
@@ -100,7 +101,7 @@ public sealed class ViewerToolsTests
 
     private async Task<MainWindowViewModel> SelectAsync(DbpfPackage package, ResourceKey key)
     {
-        var vm = new MainWindowViewModel(_fileSystem, new FakeDialogService(), _ => null) { ShellSettings = new AppSettings() };
+        var vm = new MainWindowViewModel(_fileSystem, _dialogs, _ => null) { ShellSettings = new AppSettings() };
         await vm.AttachPackageAsync(package, "");
         vm.SelectedResource = vm.Resources.Single(r => r.Key == key);
         await vm.PendingSelectionTask;
@@ -309,6 +310,35 @@ public sealed class ViewerToolsTests
         load.SetResult();
         await vm.PendingSelectionTask;
         vm.StatusMessage.Should().Be(expected, "the end of the load sets no status");
+    }
+
+    [Fact]
+    public async Task ImportDds_TheEditorIsEmptiedByDiscardOfAClose_SaysThatTheResourceWasClosed()
+    {
+        // Close, then Discard: the editor is empty and the row stays selected, but no load runs. The text must not say
+        // that the resource was loaded again.
+        var (vm, _, _, _, read) = await SelectWithBlockedReadAsync();
+        _fileSystem.SetupFile("/in/quick.dds", ViewerRoutingTests.CreateDds(4, 4));
+        (await vm.ImportIntoCurrentAsync(ResourceImportKind.Dds, "/in/quick.dds")).Should().BeTrue();
+        vm.CommitCommand.Execute(null);
+        _fileSystem.SetupFile("/in/other.dds", ViewerRoutingTests.CreateDds(2, 2));
+        (await vm.ImportIntoCurrentAsync(ResourceImportKind.Dds, "/in/other.dds")).Should().BeTrue();
+        var import = vm.ImportIntoCurrentAsync(ResourceImportKind.Dds, "/in/late.dds");
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard);
+        _dialogs.SaveAnswers.Enqueue(SavePromptResult.DontSave);
+        _dialogs.WhileSavePromptIsShown = async () =>
+        {
+            vm.SelectedResource.Should().NotBeNull("Discard keeps the selection");
+            _dialogs.CommitPrompts.Should().HaveCount(1, "the user was asked about the edits");
+            vm.LoadedResourceItemForTesting.Should().BeNull("Discard emptied the editor");
+            read.SetResult();
+            (await import).Should().BeFalse();
+        };
+
+        (await vm.ConfirmClosePackageAsync()).Should().BeTrue();
+
+        vm.StatusMessage.Should().Be(MainWindowViewModel.ImportResourceClosedStatus("late.dds"));
+        _dialogs.SavePromptCount.Should().Be(1);
     }
 
     [Fact]
