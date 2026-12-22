@@ -51,11 +51,28 @@ public partial class MainWindowViewModel
     /// <summary>
     /// Dialogs and pickers used by the resource operations. Settable so tests can script them.
     /// </summary>
+    /// <remarks>
+    /// The getter gives the service behind the decorator of the wait for an answer (issue #319,
+    /// MainWindowViewModel.AnswerWait.cs), so that a dialog of the holder of the busy state shows no Stop.
+    /// </remarks>
     internal IResourceOpsDialogService ResourceOpsDialogs
     {
-        get => _resourceOpsDialogs ?? ResourceOpsDialogService.Instance;
-        set => _resourceOpsDialogs = value;
+        get => _resourceOpsDialogsView ??= new AnswerWaitResourceOpsDialogs(this, UndecoratedResourceOpsDialogs);
+        set
+        {
+            _resourceOpsDialogs = value;
+            _resourceOpsDialogsView = null;
+        }
     }
+
+    /// <summary>
+    /// The service of <see cref="ResourceOpsDialogs"/> with no decorator, for the one question that is never one of the
+    /// holder of the busy state: the question to exit while an operation does not end.
+    /// </summary>
+    private IResourceOpsDialogService UndecoratedResourceOpsDialogs => _resourceOpsDialogs ?? ResourceOpsDialogService.Instance;
+
+    /// <summary>The decorator of <see cref="ResourceOpsDialogs"/>, made at the first use after each set.</summary>
+    private IResourceOpsDialogService? _resourceOpsDialogsView;
 
     /// <summary>
     /// Compressed state of the selection: true if all selected are compressed, false if none

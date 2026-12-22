@@ -862,7 +862,7 @@ public sealed class SaveProgressTests : IAsyncDisposable
 
         await vm.ImportFromPackageCommand.ExecuteAsync(null);
 
-        status.Should().Be("Importing. Wait, or press Stop.");
+        status.Should().Be("Importing. Answer the open dialog first.", "the import waits in its dialog (issue #319)");
         vm.StatusMessage.Should().Be("Imported 1 resource(s)");
         vm.Resources.Should().Contain(r => r.Key == importedKey);
         vm.IsPackageDirty.Should().BeTrue();
@@ -1627,7 +1627,7 @@ public sealed class SaveProgressTests : IAsyncDisposable
 
         await vm.ImportFromPackageCommand.ExecuteAsync(null);
 
-        status.Should().Be("Importing. Wait, or press Stop.");
+        status.Should().Be("Importing. Answer the open dialog first.", "the import waits in its dialog (issue #319)");
         vm.PackagePath.Should().Be(path);
         vm.StatusMessage.Should().Be("Imported 1 resource(s)");
         vm.Resources.Should().Contain(r => r.Key == ImportedKey);

@@ -614,7 +614,8 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
 
         batchHoldsTheState.Should().BeTrue("the batch took the state while the save prompt was open");
         stillOpen.Should().BeTrue("the package is not closed under a batch");
-        status.Should().EndWith(". Wait, or press Stop.", "the busy check after the save prompt refused the close");
+        status.Should().EndWith(". Answer the open dialog first.",
+            "the busy check after the save prompt refused the close; the batch waits in its dialog (issue #319)");
         readsBeforeTheBatchEnded.Should().Be(0, "nothing is loaded while the batch holds the state");
         selected.Should().BeNull();
         details.Should().Be((string.Empty, string.Empty, string.Empty));
@@ -774,7 +775,8 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
         batchHoldsTheState.Should().BeTrue("the batch took the state while the settings were saved");
         closes.Should().BeFalse("the window is not closed under a batch");
         vm.HasOpenPackage.Should().BeTrue();
-        status.Should().EndWith("Close the window after it ends, or press Stop.");
+        // The batch waits for an answer in its dialog: no Stop to name (issue #319).
+        status.Should().EndWith(". Answer the open dialog first. Close the window after it ends.");
         readsBeforeTheBatchEnded.Should().Be(0, "nothing is loaded while the batch holds the state");
         selected.Should().BeNull();
         details.Should().Be((string.Empty, string.Empty, string.Empty));

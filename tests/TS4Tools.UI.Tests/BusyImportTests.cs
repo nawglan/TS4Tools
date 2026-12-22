@@ -264,7 +264,10 @@ public sealed class BusyImportTests : IDisposable
         _ops.YesNoCancelAnswer = YesNoCancelResult.No;
         _ops.WhileYesNoCancelIsShown = () =>
         {
-            vm.StopBusyCommand.Execute(null);
+            // Stop is not offered while the question waits for an answer (issue #319). The holder is stopped directly:
+            // the rule under test is that a stop before the first source package ends the import there.
+            vm.CanStopBusy.Should().BeFalse();
+            vm.BusyStateForTesting.Holder!.RequestStop();
             return Task.CompletedTask;
         };
 
@@ -484,7 +487,7 @@ public sealed class BusyImportTests : IDisposable
 
         await vm.ImportFromPackageCommand.ExecuteAsync(null);
 
-        status.Should().Be("Importing. Wait, or press Stop.");
+        status.Should().Be("Importing. Answer the open dialog first.", "the import waits in its dialog (issue #319)");
         vm.HasOpenPackage.Should().BeTrue();
         vm.StatusMessage.Should().Be("Imported 1 resource(s)");
         vm.Resources.Select(r => r.Key).Should().Contain(SourceKey(1));

@@ -775,6 +775,7 @@ public partial class MainWindowViewModel
         IsProgressIndeterminate = true;
         ProgressText = string.Empty;
         session.CanStop = false;
+        NotifyBusyDisplayChanged();
     }
 
     /// <summary>
@@ -800,6 +801,7 @@ public partial class MainWindowViewModel
             // A phase that this version does not know: its unit is not known either (see PackageSavePhase).
             _ => $"{(total == 0 ? 100 : completed * 100 / total)}%",
         };
+        NotifyBusyDisplayChanged();
     }
 
     /// <summary>The status message after a save was stopped (cancelled before it replaced any file).</summary>

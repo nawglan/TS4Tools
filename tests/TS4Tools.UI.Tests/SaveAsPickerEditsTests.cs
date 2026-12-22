@@ -1068,8 +1068,9 @@ public sealed class SaveAsPickerEditsTests : IAsyncDisposable
     public async Task BatchImport_StopBeforeTheQuestions_AsksNothing_ImportsNothing_AndReportsTheStop(bool withFile)
     {
         // This tests the rule of the view model: a Stop pressed before the import, at any await before it, ends it
-        // before its questions. The test presses Stop inside the mocked Import Batch dialog, which the real dialog does
-        // not allow (it is modal); the place where a user can press Stop before the import is the folder walk.
+        // before its questions. The test stops the holder inside the mocked Import Batch dialog, which the real dialog
+        // does not allow (it is modal, and Stop is not offered while a dialog of the holder waits for an answer, issue
+        // #319); the place where a user can press Stop before the import is the folder walk.
         // Before, the questions disposed the holder and took a new one, and the stop was lost: the import asked and
         // ran. A package with a file asks nothing either now, and both report the stop the same way.
         var vm = await NewPackageWithCommittedEditAsync();
@@ -1084,8 +1085,8 @@ public sealed class SaveAsPickerEditsTests : IAsyncDisposable
         AnswerTheAutoSaveQuestion(vm, YesNoCancelResult.Yes);
         _ops.WhileImportBatchIsShown = () =>
         {
-            vm.CanStopBusy.Should().BeTrue();
-            vm.StopBusyCommand.Execute(null);
+            vm.CanStopBusy.Should().BeFalse("no Stop while the dialog waits for an answer");
+            vm.BusyStateForTesting.Holder!.RequestStop();
             return Task.CompletedTask;
         };
 

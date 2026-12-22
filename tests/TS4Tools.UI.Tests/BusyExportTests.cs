@@ -396,9 +396,11 @@ public sealed class BusyExportTests : IDisposable
     [Fact]
     public async Task ExportToPackage_StopAtTheDuplicatesPrompt_CopiesNothing_AndTheTargetIsNotRewritten()
     {
-        // The busy state is held while the target opens and the duplicates prompt is shown, and Stop is enabled.
-        // Before the fix the loop checked Stop only between two items, so the first resource was copied after the
-        // stop and the existing target file was rewritten.
+        // The busy state is held while the target opens and the duplicates prompt is shown. Stop is enabled while the
+        // target opens, and not while the prompt waits for an answer (issue #319): the test stops the holder in the
+        // prompt, which stands for a Stop that the user pressed while the target opened. Before the fix the loop
+        // checked Stop only between two items, so the first resource was copied after the stop and the existing target
+        // file was rewritten.
         var path = await CreatePackageFileAsync(3);
         var target = Path.Combine(_tempDir, "target.package");
         await using (var existing = DbpfPackage.CreateNew())
@@ -413,8 +415,9 @@ public sealed class BusyExportTests : IDisposable
         _ops.ExportDuplicatesAnswer = ExportDuplicatesPromptResult.Replace;
         _ops.WhileExportDuplicatesIsShown = () =>
         {
-            vm.CanStopBusy.Should().BeTrue("Stop is offered while the prompt is shown");
-            vm.StopBusyCommand.Execute(null);
+            vm.CanStopBusy.Should().BeFalse("no Stop while the prompt waits for an answer");
+            vm.StopBusyCommand.CanExecute(null).Should().BeFalse();
+            vm.BusyStateForTesting.Holder!.RequestStop();
             return Task.CompletedTask;
         };
 

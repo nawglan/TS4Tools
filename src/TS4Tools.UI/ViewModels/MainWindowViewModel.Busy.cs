@@ -49,6 +49,10 @@ namespace TS4Tools.UI.ViewModels;
 /// after the resume it looks at the state again. If the resume fails (another operation holds the state), or the
 /// holder gives up the resume (<see cref="BusyOperation.Abandon"/>), the holder is released for good: it never takes
 /// the state again, and its Dispose does not touch the state of the other operation.</item>
+/// <item>A dialog or a file picker that the holder shows while it holds the state needs no code of its own: the
+/// services of the view model mark the holder as waiting for an answer for the time of the call
+/// (<see cref="BusyOperation.AwaitsAnswer"/>, MainWindowViewModel.AnswerWait.cs, issue #319). The state stays held,
+/// and the status bar shows no Stop and no moving bar.</item>
 /// </list>
 /// <para>
 /// Inside the holder the package cannot be closed, replaced or saved by anything else, so the batch does not need to
@@ -143,15 +147,19 @@ public partial class MainWindowViewModel
 
         /// <summary>
         /// Whether Stop can do something now: the holder can be stopped, or for a save, the save can be stopped (not
-        /// while it replaces the file or opens the saved file again).
+        /// while it replaces the file or opens the saved file again). Never while the holder waits for an answer of
+        /// the user in a dialog (<see cref="BusyOperation.AwaitsAnswer"/>, issue #319): no work runs then.
         /// </summary>
         public bool CanStop => Phase switch
         {
             BusyPhase.Idle => false,
-            BusyPhase.Running => Holder!.CanStop,
-            BusyPhase.Saving => Save!.CanStop,
+            BusyPhase.Running => Holder!.CanStop && !Holder.AwaitsAnswer,
+            BusyPhase.Saving => Save!.CanStop && !Holder!.AwaitsAnswer,
             _ => throw new UnreachableException($"Unknown busy phase: {Phase}"),
         };
+
+        /// <summary>Whether the holder waits for an answer of the user in a dialog (<see cref="BusyOperation.AwaitsAnswer"/>).</summary>
+        public bool AwaitsAnswer => Holder?.AwaitsAnswer == true;
     }
 
     /// <summary>
@@ -159,14 +167,25 @@ public partial class MainWindowViewModel
     /// announced (<see cref="NotifyBusyStateChanged"/>). Null: not known, because an announcement of the part runs or
     /// failed; the next call announces it whatever the value.
     /// </summary>
-    private (bool? IsBusy, bool? IsSaving, bool? CanStop) _announcedBusyState = (false, false, false);
+    private (bool? IsBusy, bool? IsSaving, bool? CanStop, BusyDisplay? Display) _announcedBusyState =
+        (false, false, false, default(BusyDisplay));
 
     /// <summary>
     /// How many announcements of each part of <see cref="_announcedBusyState"/> started. An announcement that sees
     /// another number at its end than at its start knows that a subscriber started one inside it, and leaves the
     /// record of the part as that inner one left it.
     /// </summary>
-    private (int IsBusy, int IsSaving, int CanStop) _busyAnnouncements;
+    private (int IsBusy, int IsSaving, int CanStop, int Display) _busyAnnouncements;
+
+    /// <summary>
+    /// What the status bar shows of the busy state: <see cref="IsBusyAwaitingAnswer"/>,
+    /// <see cref="IsBusyProgressShown"/> and <see cref="IsStopBusyShown"/>. One group of
+    /// <see cref="NotifyBusyStateChanged"/> announces them together.
+    /// </summary>
+    private readonly record struct BusyDisplay(bool AwaitsAnswer, bool ProgressShown, bool StopShown);
+
+    /// <summary>The current <see cref="BusyDisplay"/>, computed from the state and the kind of the progress bar.</summary>
+    private BusyDisplay CurrentBusyDisplay => new(IsBusyAwaitingAnswer, IsBusyProgressShown, IsStopBusyShown);
 
     /// <summary>
     /// The only place that changes <see cref="_busyState"/>: sets it and announces each computed property that
@@ -180,15 +199,19 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>
-    /// Announces <see cref="CanStopBusy"/>, <see cref="IsBusy"/> and <see cref="IsSaving"/> for each one whose value
-    /// differs from the one last announced. Called by <see cref="SetBusyState"/>, and when the holder or the save
-    /// changes whether it can be stopped (<see cref="BusyOperation.CanStop"/>, <see cref="SaveSession.CanStop"/>).
+    /// Announces <see cref="CanStopBusy"/>, <see cref="IsBusy"/>, <see cref="IsSaving"/> and what the status bar
+    /// shows of the state (<see cref="BusyDisplay"/>) for each one whose value differs from the one last announced.
+    /// Called by <see cref="SetBusyState"/>, when the holder or the save changes whether it can be stopped
+    /// (<see cref="BusyOperation.CanStop"/>, <see cref="SaveSession.CanStop"/>), when the holder starts or ends a wait
+    /// for an answer (<see cref="BusyOperation.BeginAnswerWait"/>), and when the progress bar changes between a count
+    /// and no count (<see cref="IsProgressIndeterminate"/>).
     /// </summary>
     /// <remarks>
     /// <para>
     /// The state is set before the first announcement, and the properties are computed from it, so they always agree
-    /// with the state. There are three groups: CanStopBusy with the Stop command; IsBusy, IsIdle and CanCommit with
-    /// the CanExecute of every command; IsSaving. Each group compares the current value with its part of
+    /// with the state. There are four groups: CanStopBusy with the Stop command; IsBusy, IsIdle and CanCommit with
+    /// the CanExecute of every command; IsSaving; the display (IsBusyAwaitingAnswer, IsBusyProgressShown and
+    /// IsStopBusyShown). Each group compares the current value with its part of
     /// <see cref="_announcedBusyState"/>.
     /// </para>
     /// <para>
@@ -256,7 +279,37 @@ public partial class MainWindowViewModel
             else if (_busyAnnouncements.IsSaving == run) _announcedBusyState.IsSaving = isSaving;
         }
 
+        AnnounceBusyDisplay(ref first);
+
         first?.Throw();
+    }
+
+    /// <summary>
+    /// Announces what the status bar shows of the state (<see cref="BusyDisplay"/>) if it changed, and nothing else:
+    /// after a change of the kind of the progress bar (<see cref="IsProgressIndeterminate"/>).
+    /// </summary>
+    private void NotifyBusyDisplayChanged()
+    {
+        ExceptionDispatchInfo? first = null;
+        AnnounceBusyDisplay(ref first);
+        first?.Throw();
+    }
+
+    /// <summary>The display group of <see cref="NotifyBusyStateChanged"/>, with its rules.</summary>
+    private void AnnounceBusyDisplay(ref ExceptionDispatchInfo? first)
+    {
+        var display = CurrentBusyDisplay;
+        if (_announcedBusyState.Display != display)
+        {
+            _announcedBusyState.Display = null;
+            var run = ++_busyAnnouncements.Display;
+            var failed = false;
+            RaiseKeepingFirstError(() => OnPropertyChanged(nameof(IsBusyAwaitingAnswer)), ref first, ref failed);
+            RaiseKeepingFirstError(() => OnPropertyChanged(nameof(IsBusyProgressShown)), ref first, ref failed);
+            RaiseKeepingFirstError(() => OnPropertyChanged(nameof(IsStopBusyShown)), ref first, ref failed);
+            if (failed) _announcedBusyState.Display = null;
+            else if (_busyAnnouncements.Display == run) _announcedBusyState.Display = display;
+        }
     }
 
     /// <summary>
@@ -300,6 +353,33 @@ public partial class MainWindowViewModel
     /// </summary>
     public bool CanStopBusy => _busyState.CanStop;
 
+    /// <summary>
+    /// Whether the operation that holds the busy state waits for an answer of the user in a dialog or a file picker
+    /// that it showed (issue #319). The state stays held, so every other command and a close of the window stay
+    /// refused, but no work runs: Stop is not available (<see cref="CanStopBusy"/>) and the status bar shows no Stop
+    /// and no moving bar. Computed from <see cref="_busyState"/> (<see cref="BusyOperation.AwaitsAnswer"/>).
+    /// </summary>
+    /// <remarks>
+    /// No legacy counterpart: s4pe has no busy bar and no Stop. It shows a wait cursor and blocks the UI thread
+    /// (MainForm.cs lines 853-863), and its dialogs are modal.
+    /// </remarks>
+    public bool IsBusyAwaitingAnswer => _busyState.AwaitsAnswer;
+
+    /// <summary>
+    /// Whether the status bar shows the progress of the busy state (the bar and its count). While the holder waits
+    /// for an answer (<see cref="IsBusyAwaitingAnswer"/>), a bar with no count is hidden: it moves, so it would say
+    /// that work runs, and it costs processor time while the dialog is open. A count that the holder already showed
+    /// (a question in the middle of a batch, "12 of 40 resources") stays: it does not move, and it says where the
+    /// batch is.
+    /// </summary>
+    public bool IsBusyProgressShown => IsBusy && !(IsBusyAwaitingAnswer && IsProgressIndeterminate);
+
+    /// <summary>
+    /// Whether the status bar shows the Stop button: while the busy state is held, except while the holder waits for
+    /// an answer (<see cref="IsBusyAwaitingAnswer"/>). Whether it is enabled is <see cref="CanStopBusy"/>.
+    /// </summary>
+    public bool IsStopBusyShown => IsBusy && !IsBusyAwaitingAnswer;
+
     private double _progressValue;
     private double _progressMaximum = 1;
     private bool _isProgressIndeterminate = true;
@@ -323,6 +403,8 @@ public partial class MainWindowViewModel
     public bool IsProgressIndeterminate
     {
         get => _isProgressIndeterminate;
+        // IsBusyProgressShown depends on it. Each method that sets it calls NotifyBusyDisplayChanged after its last
+        // assignment, so that a subscriber that throws cannot leave a part of the progress unset.
         private set => SetProperty(ref _isProgressIndeterminate, value);
     }
 
@@ -393,6 +475,10 @@ public partial class MainWindowViewModel
         // The count of package changes when the holder takes the state: a suspend tests that the holder did not
         // change the package since (BusyOperation.Suspend).
         operation.RecordTake(_packageChanges);
+
+        // The code that runs from here in this flow is the holder's: a dialog that it shows marks the holder as
+        // waiting for an answer (issue #319, MainWindowViewModel.AnswerWait.cs).
+        _holderFlow.Value = operation;
         try
         {
             ResetProgress();
@@ -723,6 +809,14 @@ public partial class MainWindowViewModel
         // open changes nothing. A second question on top of the first one would have its own "Exit anyway".
         if (_exitQuestionOpen) return true;
 
+        if (busy.AwaitsAnswer)
+        {
+            // The holder waits for the user in its own dialog, so it does not hang: no quiet time and no exit offer.
+            _closeRefusedWithNoStop = null;
+            SetStatusOf(busy, $"{DescribeBusyForClose(busy)}. {AnswerTheDialogFirst} Close the window after it ends.");
+            return true;
+        }
+
         if (!CannotStop(busy))
         {
             RefuseCloseFirstTime(busy);
@@ -749,7 +843,9 @@ public partial class MainWindowViewModel
         _exitQuestionOpen = true;
         try
         {
-            answer = await ResourceOpsDialogs.AskChoiceAsync(
+            // Not through the decorator of ResourceOpsDialogs: the question is never one of the holder, which still
+            // works while it is open, so it does not mark the holder as waiting for an answer (issue #319).
+            answer = await UndecoratedResourceOpsDialogs.AskChoiceAsync(
                 ExitWhileBusyQuestion(what, quiet), ExitWhileBusyTitle, ExitWhileBusyOptions,
                 defaultIndex: KeepWaitingAnswer, cancelIndex: KeepWaitingAnswer);
         }
@@ -856,6 +952,7 @@ public partial class MainWindowViewModel
         ProgressValue = 0;
         ProgressMaximum = 1;
         ProgressText = string.Empty;
+        NotifyBusyDisplayChanged();
     }
 
     /// <summary>Clears the count of <paramref name="operation"/>, unless a save of it shows its own progress.</summary>
@@ -895,9 +992,12 @@ public partial class MainWindowViewModel
         ProgressValue = Math.Clamp(operation.Completed, 0, operation.Total);
         IsProgressIndeterminate = false;
         ProgressText = $"{operation.Name}: {operation.DescribeCount()}";
+        NotifyBusyDisplayChanged();
     }
 
-    /// <summary>Announces a change of Stop, if <paramref name="operation"/> holds the state.</summary>
+    /// <summary>
+    /// Announces a change of Stop or of the wait for an answer, if <paramref name="operation"/> holds the state.
+    /// </summary>
     private void ApplyCanStop(BusyOperation operation)
     {
         if (ReferenceEquals(BusyHolder, operation)) NotifyBusyStateChanged();
@@ -1515,9 +1615,11 @@ public partial class MainWindowViewModel
         /// a wait puts back the status from before only over a text of the holder, so a refusal that is not recorded
         /// would stay after the holder ended (review of GitHub issue 204).
         /// </summary>
-        internal void ShowRefusal() => _owner.SetStatusOf(this, _owner.ActiveSave is { } save
-            ? $"Saving {save.FileName}... Wait for the save to finish."
-            : DescribeForRefusal());
+        internal void ShowRefusal() => _owner.SetStatusOf(this, AwaitsAnswer
+            ? $"{(_owner.ActiveSave is { } saving ? $"Saving {saving.FileName}" : DescribeProgress())}. {AnswerTheDialogFirst}"
+            : _owner.ActiveSave is { } save
+                ? $"Saving {save.FileName}... Wait for the save to finish."
+                : DescribeForRefusal());
 
         /// <summary>The status message for a command that is refused while this operation runs.</summary>
         /// <remarks>It names Stop only while Stop can still do something: not after it was pressed (issue #170).</remarks>
@@ -1525,6 +1627,56 @@ public partial class MainWindowViewModel
             CanStop && !IsStopRequested
                 ? $"{DescribeProgress()}. Wait, or press Stop."
                 : $"{DescribeProgress()}. Wait for it to finish.";
+
+        /// <summary>
+        /// How many dialogs of this holder wait for an answer now (<see cref="BeginAnswerWait"/>). More than one when
+        /// a dialog call shows another dialog.
+        /// </summary>
+        private int _answerWaits;
+
+        /// <summary>
+        /// Whether this holder waits for an answer of the user in a dialog or a file picker that it showed (issue
+        /// #319). Set by the dialog services of the view model for each call from the flow of the holder
+        /// (MainWindowViewModel.AnswerWait.cs). No legacy counterpart: s4pe shows a wait cursor and no Stop.
+        /// </summary>
+        internal bool AwaitsAnswer => _answerWaits > 0;
+
+        /// <summary>
+        /// Marks this holder as waiting for an answer until the result is disposed. The marks nest: the holder waits
+        /// until the last one ends. Stop is not available meanwhile (<see cref="BusyState.CanStop"/>), and the status
+        /// bar shows no Stop and no moving bar; the state and the count do not change.
+        /// </summary>
+        internal IDisposable BeginAnswerWait()
+        {
+            _answerWaits++;
+            try
+            {
+                _owner.ApplyCanStop(this);
+            }
+            catch
+            {
+                // A subscriber threw: the caller gets no scope to end, so the mark must not stay.
+                EndAnswerWait();
+                throw;
+            }
+            return new AnswerWait(this);
+        }
+
+        private void EndAnswerWait()
+        {
+            Debug.Assert(_answerWaits > 0, "each wait for an answer ends once");
+            if (_answerWaits == 0) return;
+            _answerWaits--;
+            _owner.ApplyCanStop(this);
+        }
+
+        /// <summary>The scope of <see cref="BeginAnswerWait"/>. Its Dispose ends the mark once.</summary>
+        private sealed class AnswerWait(BusyOperation holder) : IDisposable
+        {
+            private BusyOperation? _holder = holder;
+
+            public void Dispose() => Interlocked.Exchange(ref _holder, null)?.EndAnswerWait();
+        }
 
         /// <summary>Asks the operation to stop at its next safe point.</summary>
         internal void RequestStop()
