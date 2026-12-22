@@ -856,7 +856,9 @@ public partial class MainWindowViewModel
     /// it names the wait and Stop (<see cref="ReopenRefusedStatus"/>, <see cref="ReopenCloseRefusedStatus"/>). For
     /// the Save As of a batch (the auto-save of an import, <see cref="SaveSession.OwnsBusy"/> false) the batch goes on
     /// after the open and Stop stops the batch, so the text also names the batch
-    /// (<see cref="OwnerReopenRefusedStatus"/>, <see cref="OwnerReopenCloseRefusedStatus"/>).
+    /// (<see cref="OwnerReopenRefusedStatus"/>, <see cref="OwnerReopenCloseRefusedStatus"/>). A batch whose Stop was
+    /// pressed late in the write does not go on after the open, and Stop there ends only the wait (the offer of Stop
+    /// once more), so it gets the texts of a plain Save As.
     /// </summary>
     /// <param name="busy">The holder.</param>
     /// <param name="path">The file that the save waits for (<see cref="StoppableReopenWait"/>).</param>
@@ -864,7 +866,7 @@ public partial class MainWindowViewModel
     private string ReopenRefusalOf(BusyOperation busy, string path, bool close)
     {
         var save = ActiveSave!;
-        if (save.OwnsBusy)
+        if (save.OwnsBusy || busy.IsStopRequested)
         {
             return close ? ReopenCloseRefusedStatus(save.FileName, path) : ReopenRefusedStatus(save.FileName, path);
         }

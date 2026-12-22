@@ -3582,8 +3582,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         $"Saved {fileName}. Waiting for {ErrorText.Redact(path)} to open. Close the window after it opens, or press Stop.";
 
     /// <summary>
-    /// <see cref="ReopenRefusedStatus"/> for the Save As of a batch (the auto-save of an import). After the open the
-    /// batch goes on, and Stop stops the batch too, so the text names the batch.
+    /// <see cref="ReopenRefusedStatus"/> for the Save As of a batch (the auto-save of an import) that was not stopped.
+    /// After the open the batch goes on, and Stop stops the batch too, so the text names the batch.
     /// </summary>
     /// <param name="progress">The progress of the batch (BusyOperation.DescribeProgress).</param>
     /// <param name="fileName">The name of the saved file.</param>
@@ -3592,8 +3592,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         $"Saved {fileName}. Waiting for {ErrorText.Redact(path)} to open. {progress}. Wait, or press Stop.";
 
     /// <summary>
-    /// <see cref="ReopenCloseRefusedStatus"/> for the Save As of a batch (the auto-save of an import). The window can
-    /// close after the batch ends, not after the open.
+    /// <see cref="ReopenCloseRefusedStatus"/> for the Save As of a batch (the auto-save of an import) that was not
+    /// stopped. The window can close after the batch ends, not after the open.
     /// </summary>
     /// <param name="progress">The progress of the batch (BusyOperation.DescribeProgress).</param>
     /// <param name="fileName">The name of the saved file.</param>

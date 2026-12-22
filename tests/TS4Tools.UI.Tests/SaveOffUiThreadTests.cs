@@ -1218,6 +1218,73 @@ public sealed class SaveOffUiThreadTests : IDisposable
         (await CountResourcesAsync(target)).Should().Be(2, "the second auto-save wrote the second source");
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ImportWithAutoSave_StopLateInTheWrite_RefusalWhileTheSavedFileOpens_NamesOnlyTheWait(bool close)
+    {
+        // The Stop of the import came when Core no longer looked at the token. The import does not go on after the
+        // open, and Stop now ends only the wait: the refusal is the one of a plain Save As, with no progress of the
+        // import.
+        var sources = await CreateSourcesAsync();
+        var target = Path.Combine(_tempDir, "saved.package");
+        var vm = await Within(_ui.RunAsync(async () =>
+        {
+            var vm = CreateViewModel();
+            await vm.NewPackageCommand.ExecuteAsync(null);
+            return vm;
+        }), "the new package is made");
+        _ops.Packages.Enqueue(sources);
+        _ops.YesNoCancelAnswer = YesNoCancelResult.Yes;
+        _dialogs.SavePaths.Enqueue(target);
+        using var written = new CallGate(Timeout);
+        using var opening = new CallGate(Timeout);
+        vm.SaveWrittenForTesting = p =>
+        {
+            if (p == target) written.Block();
+        };
+        vm.BeforePackageOpenForTesting = p =>
+        {
+            if (p == target) opening.Block();
+        };
+
+        var run = _ui.RunAsync(() => vm.ImportFromPackageCommand.ExecuteAsync(null));
+        try
+        {
+            try
+            {
+                await written.WaitEnteredAsync("Core returned from the write of the auto-save");
+                await Within(_ui.RunAsync(() =>
+                {
+                    vm.StopBusyCommand.Execute(null);
+                    return Task.CompletedTask;
+                }), "Stop is pressed late in the write");
+            }
+            finally
+            {
+                written.Release();
+            }
+            await opening.WaitEnteredAsync("the auto-save opens the saved file");
+
+            var refusal = await RefuseOnUiAsync(vm, close);
+            refusal.Should().Be(close
+                ? $"Saved saved.package. Waiting for {ErrorText.Redact(target)} to open. Close the window after it opens, or press Stop."
+                : $"Saved saved.package. Waiting for {ErrorText.Redact(target)} to open. Wait, or press Stop.");
+            vm.CanStopBusy.Should().BeTrue();
+        }
+        finally
+        {
+            opening.Release();
+        }
+        await Within(run, "the import stops after the open");
+
+        vm.IsBusy.Should().BeFalse();
+        vm.StatusMessage.Should().StartWith("Stopped.");
+        vm.PackagePath.Should().Be(target);
+        await DisposeOnUiAsync(vm);
+        (await CountResourcesAsync(target)).Should().Be(1, "the import stopped after the first source");
+    }
+
     [Fact]
     public async Task ImportWithAutoSave_StopWhileTheSaveBlocks_EndsTheWait_TheImportStops_AndTheFileIsNotChanged()
     {
