@@ -207,7 +207,9 @@ The close of the main window while an external program is open (#324):
   further SimData is written: each one that still waited gets the reason "stopped before the write", and the SimData
   that were written before stay written. When the update of a SimData failed (it changed since the review, it
   cannot be read or written, or you clicked Stop), the status gives the counts and the first reason, and a dialog
-  lists each such SimData with its reason and says what to do next; Copy puts that list on the clipboard. A SimData that is not written
+  lists each such SimData with its reason and says what to do next; Copy puts that list on the clipboard. The reason
+  of a SimData whose update failed in the review already starts with "failed in the review": a new run gives the same
+  error until its cause is gone. A SimData that is not written
   because a value is refused is only counted in the status: the review showed it with its reason. When two
   SimData have one key, these texts give the place of each ("2nd of 2 with this key"). A save after the review does
   not stop the write. A SimData that is not written keeps a notice that a check made after the review. The menu item

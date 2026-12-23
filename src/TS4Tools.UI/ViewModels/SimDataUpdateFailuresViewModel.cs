@@ -24,7 +24,8 @@ public sealed partial class SimDataUpdateFailuresViewModel : ViewModelBase
     /// caller makes each reason printable and hides the profile folder, as the review does.</param>
     /// <param name="stopped">Whether the user pressed Stop before the writes ended.</param>
     /// <param name="failedInReview">How many of the lines are of a SimData whose update failed in the review
-    /// already (its dry run gave an error); the others failed after it.</param>
+    /// already (its dry run gave an error); the others failed after it. The reason of each such line starts with
+    /// <see cref="FailedInReviewMark"/>.</param>
     public SimDataUpdateFailuresViewModel(IReadOnlyList<string> lines, bool stopped, int failedInReview = 0)
     {
         ArgumentNullException.ThrowIfNull(lines);
@@ -59,8 +60,15 @@ public sealed partial class SimDataUpdateFailuresViewModel : ViewModelBase
     /// <summary>The next step for a SimData that failed after the review.</summary>
     internal const string NextStep = " To try again, run Tools > Update SimData from Tuning: it makes a new review of the data as it is now.";
 
+    /// <summary>
+    /// The start of the reason of a SimData whose update failed in the review already (its dry run gave an error). It
+    /// marks the lines that <see cref="FailedInReviewStep"/> is about: both kinds can be in one list, and a reason
+    /// such as "cannot be read" has the same form in both.
+    /// </summary>
+    internal const string FailedInReviewMark = "failed in the review";
+
     /// <summary>The next step for a SimData whose update failed in the review already.</summary>
-    internal const string FailedInReviewStep = " An update that failed in the review already fails again in a new review until the cause that its reason names is gone.";
+    internal const string FailedInReviewStep = " A line with \"" + FailedInReviewMark + "\" fails again in a new review until the cause that it names is gone.";
 
     /// <summary>The lines of the list, one for each SimData whose update failed.</summary>
     public IReadOnlyList<string> Lines { get; }

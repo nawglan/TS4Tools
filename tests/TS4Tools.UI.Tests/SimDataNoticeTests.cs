@@ -1174,10 +1174,13 @@ public sealed class SimDataNoticeTests : IDisposable
         vm.SimDataNoticeText.Should().Be("The SimData of buff_b differs from its tuning in 1 value.",
             "the notice stays for a SimData whose dry run gave an error");
 
-        // The list of failures does not send the user to a new run: it would give the same error (issue #347).
+        // The list of failures does not send the user to a new run: it would give the same error (issue #347). The
+        // line has the mark that the introduction names.
+        _ops.SimDataFailuresShown.Should().ContainSingle().Which.Lines.Should().Equal(
+            "buff_b: failed in the review: the updated SimData cannot be written: a test error");
         _ops.SimDataFailuresShown.Should().ContainSingle().Which.Introduction.Should().Be(
             "The update of 1 SimData resource failed, and it was not written. The reason is after its name."
-            + " An update that failed in the review already fails again in a new review until the cause that its reason names is gone.");
+            + " A line with \"failed in the review\" fails again in a new review until the cause that it names is gone.");
     }
 
     // ---- notices whose SimData changed ----
@@ -2184,7 +2187,7 @@ public sealed class SimDataNoticeTests : IDisposable
     {
         const string head = "The update of 2 SimData resources failed, and they were not written. The reason of each is after its name.";
         const string run = " To try again, run Tools > Update SimData from Tuning: it makes a new review of the data as it is now.";
-        const string cause = " An update that failed in the review already fails again in a new review until the cause that its reason names is gone.";
+        const string cause = " A line with \"failed in the review\" fails again in a new review until the cause that it names is gone.";
 
         SimDataUpdateFailuresViewModel.IntroductionFor(2, stopped: false, failedInReview: 0).Should().Be(head + run);
         SimDataUpdateFailuresViewModel.IntroductionFor(2, stopped: false, failedInReview: 1).Should().Be(head + run + cause);
@@ -2244,17 +2247,29 @@ public sealed class SimDataNoticeTests : IDisposable
     }
 
     [Fact]
-    public async Task Dismiss_RemovesAHiddenNotice_SoARestoreDoesNotShowIt()
+    public async Task Dismiss_RemovesAHiddenNotice_SoARestoreShowsOnlyWhatItsCheckFinds()
     {
         var vm = await WithNoticeAsync(CreatePackage(moodB: 20), TuningText("buff_b", 2, 5));
         await SelectAsync(vm, SimDataB);
         vm.ToggleDeletedCommand.Execute(null);
         vm.HasSimDataNotice.Should().BeFalse();
 
+        // With the setting off, a restore starts no check: only a hidden notice could show, and Dismiss removed it.
+        SettingsService.Instance.Settings.CheckSimDataAfterCommit = false;
         vm.DismissSimDataNoticeCommand.Execute(null);
         vm.ToggleDeletedCommand.Execute(null);
+        await vm.SimDataChecksForTesting;
 
         vm.HasSimDataNotice.Should().BeFalse("Dismiss removed the hidden notice too");
+
+        // With the setting on, the check that a restore starts finds the difference and makes a new notice.
+        SettingsService.Instance.Settings.CheckSimDataAfterCommit = true;
+        vm.ToggleDeletedCommand.Execute(null);
+        vm.ToggleDeletedCommand.Execute(null);
+        await vm.SimDataChecksForTesting;
+
+        vm.SimDataNoticeText.Should().Be("The SimData of buff_b differs from its tuning in 1 value.",
+            "the SimData still differs, and a check makes a notice also after Dismiss");
     }
 
     [Fact]

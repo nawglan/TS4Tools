@@ -564,7 +564,9 @@ public partial class MainWindowViewModel
     /// <summary>Hides the notice. A later check after a commit can show it again.</summary>
     /// <remarks>
     /// It removes every notice, also one that is hidden because its SimData is marked deleted (<see cref="IsShown"/>):
-    /// the user dismissed the notice, and a restore of that SimData must not bring it back.
+    /// the user dismissed the notice, and a restore of that SimData must not bring back its old text. The check that
+    /// the restore starts (<see cref="NoteSimDataDeletedMarksChanged"/>) makes a new notice when the SimData still
+    /// differs, as a check after a commit does.
     /// </remarks>
     [RelayCommand]
     private void DismissSimDataNotice()
@@ -1546,7 +1548,7 @@ public partial class MainWindowViewModel
         // the place of the SimData when another one has its key (SimDataReviewItem.ShownName).
         var failures = review.Items
             .Where(i => !i.IsWritten(review.WriteOtherValues) && i.Result.Outcome == SimDataUpdateOutcome.Error)
-            .Select(i => $"{i.ShownName}: {SimDataUpdateReviewViewModel.WithoutFinalPeriod(SimDataUpdateReviewViewModel.Printable(ErrorText.Redact(i.Result.Error)))}")
+            .Select(i => $"{i.ShownName}: {SimDataUpdateFailuresViewModel.FailedInReviewMark}: {SimDataUpdateReviewViewModel.WithoutFinalPeriod(SimDataUpdateReviewViewModel.Printable(ErrorText.Redact(i.Result.Error)))}")
             .ToList();
 
         // These failed in the review already: a new run does not help them (SimDataUpdateFailuresViewModel).

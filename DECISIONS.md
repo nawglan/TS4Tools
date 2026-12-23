@@ -71,9 +71,10 @@ of D-0008 stays.
 - A notice whose SimData is marked deleted is not shown and not counted, from the moment of the delete. The notice
   is kept: a restore shows it again, while no check, review or save dropped it (they drop it, as D-0008 says). The
   application reads the mark from the entry that the notice holds, with no pass over the package. Dismiss removes
-  every notice, also a hidden one. A restore of a SimData also runs the check after a commit for it, with its own
-  rules (the setting turns it off), with or without a notice: a commit of its tuning while it was marked deleted
-  started no check, so the text that the restore shows again can be old, and a SimData with no notice can differ now.
+  every notice, also a hidden one, so a restore does not show its old text. A restore of a SimData also runs the
+  check after a commit for it, with its own rules (the setting turns it off), with or without a notice: a commit of
+  its tuning while it was marked deleted started no check, so the text that the restore shows again can be old, and a
+  SimData with no notice can differ now. That check makes a notice also after Dismiss, as a check after a commit does.
   A restore of another resource of an instance with a live SimData (its tuning, but not combined tuning) runs the
   check too: while the tuning was marked deleted, a check found no tuning for the SimData and removed its notice.
   A restore that gives more than 32 instances to check is a batch, which starts no check in D-0008: then only the
@@ -87,7 +88,8 @@ of D-0008 stays.
   set before the dialog opens. A new run of the command makes a new review, so it cannot show a reason such as
   "changed since the review": the dialog is the only place for it. The dialog shows only text, and it names the next
   step: a new run of the command for a SimData that failed after the review, and the cause to remove for a SimData
-  whose update failed in the review already (a new run gives the same error). The list holds both, because the status
+  whose update failed in the review already (a new run gives the same error). The reason of such a SimData starts
+  with "failed in the review", so that the user can tell the two kinds apart. The list holds both, because the status
   counts both as failed and each count needs its lines. A SimData that is not written because a value is refused is
   not in the list: the review showed it with its reason, and the status counts it on its own.
 - The check before the writes (the new reads of the data that the review read) holds the busy state, with the count
