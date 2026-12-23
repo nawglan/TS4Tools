@@ -463,7 +463,7 @@ Notes:
   rename it. `replace` without `--output` writes such a file beside the package and copies it back over the package.
   If that copy fails, the file is kept and the error names it. `replace --output` writes two: a copy of the package,
   and the file that the save of that copy writes beside it. `simdata update` writes two for a package (the same as
-  `replace --output`), and one beside each SimData file that it writes in an unpack folder or a list of files. A
+  `replace --output`, or one when the output is an unchanged copy), and one beside each SimData file that it writes in an unpack folder or a list of files. A
   failed run removes the files, and so do Ctrl+C and
   Ctrl+\ (`error: cancelled`, exit 1). SIGTERM, SIGHUP and SIGKILL end the tool at once and can leave them: delete
   them.

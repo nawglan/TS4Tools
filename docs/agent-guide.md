@@ -1385,13 +1385,14 @@ Where it writes:
   other values, a `note:` line counts them. `pack` converts such a file, as any edited SimData XML.
 - Every result is computed before the first write. When a write in a folder fails, `note:` lines say which files
   changed and which did not. Ctrl+C before the writes changes nothing.
-- The writes use temporary files with the name `<file>.tmp-xxxxxxxx`: two beside `--output` for a package (the copy,
-  and the file that the save of that copy writes beside it), and one beside each SimData file of an unpack folder or
-  a list of files. A failed run removes them. Ctrl+C or Ctrl+\ during the writes stops the run: the tool removes the
-  temporary file of the write in progress, does not start the next write, and the `note:` lines say which files
-  changed. SIGTERM, SIGHUP and SIGKILL end the tool at once and can leave temporary files: delete them. In an unpack
-  folder, a file left in `resources/` has a name that `pack` reads as a key, so `pack` adds it as a
-  duplicate resource.
+- The writes use temporary files with the name `<file>.tmp-xxxxxxxx`: for a package, two beside `--output` (the copy,
+  and the file that the save of that copy writes beside it), or one when the output is an unchanged copy. For an
+  unpack folder or a list of files, one beside each SimData file. A failed run removes them. Ctrl+C or Ctrl+\ during
+  the writes stops the run, and the tool removes the temporary file of the write in progress. For a package,
+  `--output` is then not written. For an unpack folder or files, the tool does not start the next write, and the
+  `note:` lines say which files changed. SIGTERM, SIGHUP and SIGKILL end the tool at once and can leave temporary
+  files: delete them. In an unpack folder, a file left in `resources/` has a name that `pack` reads as a key. `pack`
+  then adds it as a duplicate resource, or stops with an error when the file holds XML that was cut off.
 
 All or nothing: when a difference is refused or a SimData gives an error, nothing is written and the exit code is 1.
 `--partial` writes what it can (each SimData with its cells that are not refused), still prints each `refused` line,
