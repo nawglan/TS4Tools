@@ -194,9 +194,11 @@ The close of the main window while an external program is open (#324):
   has a SimData of its instance, the status says so. The dialog lists each value to write, each refused value with
   its reason code, and the warnings and errors, and Copy puts that list on the clipboard. Nothing is written until
   you click Update. As with `ts4tools simdata update`, a SimData with a refused value is not written, unless you
-  choose the option that writes the other values. Each SimData is written on its own. A SimData is not written when
-  it, its tuning or the resources that its pairing can use changed after the review (other data or another key, or
-  a resource added or removed), and the status says so.
+  choose the option that writes the other values. Each SimData is written on its own. Before it writes a SimData,
+  the application compares the resources that the review read for it and the keys of the resources of its instance,
+  of the combined tuning and of the module tuning. When one of them changed after the review (other data or another
+  key, or a resource added or removed), the SimData is not written, and the status says which of the two changed. A
+  save after the review does not stop the write.
 
 ## 0.6.2
 

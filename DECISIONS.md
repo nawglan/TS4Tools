@@ -70,8 +70,10 @@ Decision: The application follows five rules.
   Update in a review that lists it. After Update the notice stays only for a SimData whose write failed (it changed
   since the review, its entry is gone, or the write was refused) or whose dry run gave an error. A
   SimData that the review shows as not written because of a refused value loses its notice: the user saw the list
-  and chose. A check or a review that cannot compare a SimData (the SimData or its tuning cannot be read, or a
-  combined tuning that cannot be read can hold its tuning) keeps its notice and makes none. Cancel keeps every
+  and chose. That notice goes when the dialog closes, and the notice of a written SimData goes at its write. So a
+  check that a change of tuning starts while the writes go on can make a new notice, and that notice stays. A check
+  or a review that cannot compare a SimData (the SimData or its tuning cannot be read, or a combined tuning that
+  cannot be read can hold its tuning) keeps its notice and makes none. Cancel keeps every
   notice. A notice follows the entry of its SimData through a key change and a change of its place among SimData
   with one key. A replace (an import or a paste with Replace, a change from outside the editor) moves it to the new
   entry. A save makes new entries: each save of the open package follows the notices when it starts, and when it
@@ -115,11 +117,17 @@ the same input for it. Before the write the application compares two things. Eac
 that SimData must still be live, with the key that it had at the read and the same data by length and SHA-256. And
 the keys of the resources that its pairing can use must be the same keys in the same order: the resources of its
 instance, every combined tuning and every module tuning (type `0x03B33DDF`). A resource that was added, restored,
-marked deleted or given another key there stops the write of that SimData. A save keeps the keys and their order, so a
-save alone does not stop it. One case is not compared: a tuning of another instance of the review can also give a
-module class to the SimData, and a change of it stops only the SimData of its own instance. A package can hold two
-live SimData with one key: the review and the notice treat each as its own SimData, and the dialog names its place
-among them. If the first-time user does not see the notice bar, its place or its colors are worth a new look.
+marked deleted or given another key there stops the write of that SimData, and the status gives that reason. A save
+makes new entries, keeps the order of the live entries and drops only the deleted ones. So after a save, the
+resource that the dry run read is the live entry with the same key and the same place among the live entries with
+that key, also when two resources have that key, and a save alone does not stop the write. If an entry with that key
+was also deleted, restored, added or given another key, the keys of the pairing differ, and the write stops. One case
+is not compared: a tuning of another instance of the review can give a module class to the SimData. A change of that
+tuning stops the SimData of its own instance and the SimData whose tuning it is (the first module class of a SimData
+with no tuning of its own). It does not stop a SimData that takes a second module class from it, or a module class
+next to its own tuning. A package can hold two live SimData with one key: the review and the notice treat each as its
+own SimData, and the dialog names its place among them. If the first-time user does not see the notice bar, its
+place or its colors are worth a new look.
 
 Links:
 

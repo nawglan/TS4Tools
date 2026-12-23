@@ -48,7 +48,8 @@ namespace TS4Tools.UI.ViewModels;
 /// ShowReplacedEditsDroppedAsync and ShowKeptFileNoticeAsync, DiscardLateAsync, EndAbandonedSaveAsync, the read of the
 /// names RunNameReadAsync
 /// (an import adds rows), the reads for a state machine editor SetGameClipsWhenScannedAsync and ReadAsmPackageAsync,
-/// and RunEditorAndDeleteAsync. Two starts with no wait cannot start in the flow of a holder: LoadRecentFilesAsync runs
+/// RunEditorAndDeleteAsync, and the check of the SimData after a commit RunSimDataCheckAsync (StartSimDataCheck starts
+/// it). Two starts with no wait cannot start in the flow of a holder: LoadRecentFilesAsync runs
 /// from the constructor, and ShowValueView (async void, from a button) is refused while the state is held. A new start
 /// with no wait must call <see cref="LeaveHolderFlow"/> too.
 /// </para>
