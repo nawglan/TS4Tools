@@ -49,6 +49,104 @@ Links:
 - The issue, the pull request, the design document.
 ```
 
+## D-0008: the application tells of old SimData with a notice, and writes it only after a review
+
+- Date: 2026-12-23
+- Written: 2026-12-23
+- Status: accepted
+
+Context: Step 4 of issue [#295](https://github.com/nawglan/TS4Tools/issues/295) asks that the application tells the
+user when a SimData differs from its tuning after a commit, and that it offers the update. The issue sets three
+limits: never change a SimData silently, the update is a choice of the user, and a tuning with no SimData gets
+none. A commit can come from the Commit command, from a commit prompt of a selection change, a save or a close, and
+from a program outside the built-in editor.
+
+Decision: The application follows five rules.
+
+- The check after a commit shows a notice bar above the status bar. It does not open a dialog. The notice of a SimData
+  stays until one of these: the user dismisses it; the package closes or another package opens; a later check after a
+  commit or a review finds no difference for it, finds it empty, or finds no tuning that pairs with it while every
+  combined tuning can be read; a later check, a review or a save finds that the SimData is no longer in the package
+  (it is marked deleted, or its key has another type now); or the user clicks Update in a review that lists it. After
+  Update the notice that the review saw stays only for a SimData whose write failed (it changed since the review, its
+  entry is gone, or the write was refused) or whose dry run gave an error. A SimData that the review shows as not
+  written because of a refused value loses its notice: the user saw the list and chose. That notice goes when the
+  dialog closes, but only if it is still the notice that the review saw. The dialog blocks input, not work that
+  already runs: an external editor can exit and write a tuning while the dialog is open. A check after that write
+  compares the SimData with a tuning that the review did not show, so the notice that it makes or renews stays. A
+  check of an instance of the review that started before the review read its data, and that still waits when the dry
+  run ends, would compare the data that the review read: the review takes it over. It cancels that check and makes the
+  notice that the check would have made, so the notice is one that the review saw. A review that is stopped, or whose
+  package closes, during its dry run takes over no check. The notice of a written SimData goes at its write, whatever
+  check made it: before the write, the application found the same data and keys as the review (see Consequences), and
+  the write makes the SimData agree. So a notice that a check makes after the review stays for each SimData that is
+  not written, also when the check runs while the writes go on. A check or a review that cannot compare a SimData (the
+  SimData or its tuning cannot be read, or a combined tuning that cannot be read can hold its tuning) keeps its notice
+  and makes none. Cancel keeps every notice, and the notices that the review made for the checks that it took over. A
+  notice follows the entry of its SimData through a key change and a change of its place among SimData with one key. A
+  replace (an import or a paste with Replace, a change from outside the editor) moves it to the new entry. A save
+  makes new entries: each save of the open package follows the notices when it starts, and when it ends each notice
+  takes the new entry at the key and the place among the live SimData with that key that its SimData had. A save keeps
+  the order of the live entries and drops only the deleted ones, so that is the same SimData. A save that fails or is
+  stopped makes no new entries. Its start still drops the notice of a SimData that is marked deleted or whose key has
+  another type now, as a check does.
+- The check runs in the background. It reads the package on the UI thread and compares on the thread pool. It does
+  not hold the busy state, and it never writes.
+- Nothing is written before the user sees the review dialog and clicks Update. Cancel is the default button.
+- A SimData with a refused value is not written, as rule 1 of D-0007 says for the command line. A checkbox of the
+  dialog, off by default, writes the other values of such a SimData. This is the `--partial` of the command line.
+- Each SimData of a review is written on its own. A SimData that cannot be written does not stop the others. The
+  command line writes nothing when one SimData of the run cannot be written.
+
+Three smaller rules belong to the decision. A check that fails gives a status line and no dialog. A commit of
+combined tuning (type `0x62E94D38`) and a batch (an import, a paste, Duplicate) start no check: Tools > Update
+SimData from Tuning covers them. A commit of a SimData itself starts the check too. The setting "Check the SimData
+after a commit of tuning" turns the check off.
+
+Options that were not taken:
+
+- A question in a dialog after each commit. A commit can be a step of a selection change, a save or a close, and a
+  second dialog in that step stands between the user and what they asked for. An author who keeps a SimData
+  different on purpose would get the question after each commit of its tuning.
+- Only a status line. The next status line replaces it, so the user can miss it.
+- All or nothing across the SimData of one review, as the command line does. The dialog shows the full list before
+  the choice, and it states for each SimData what Update does with it, so the user knows the result in advance. A
+  script that reads only an exit code does not.
+- A lock in `DbpfPackage` for reads from another thread. The reads of the state machine editor and of the resource
+  names already follow the rule "read on the UI thread, and read again when the package changed", and the check
+  uses the same rule.
+- A check of every SimData after a batch import. No record gives a measurement. The menu command does this check
+  when the user asks for it.
+
+Consequences: The update of the application and `ts4tools simdata update` use the same library code and the same
+refusal codes: both take the code of a reason from `SimDataRefusal.Code` in `TS4Tools.Wrappers`, and a test pins the
+code of each reason. A new `SimDataRefusalReason` needs a code there, a line in the help of `simdata` and a row in
+docs/agent-guide.md. A review writes the new data of the dry run for a SimData only when a new dry run would see the
+same input for it. Before the write the application compares two things. Each resource that the dry run read for that
+SimData must still be live, with the key that it had at the read and the same data by length and SHA-256. And the keys
+of the resources that its pairing can use must be the same keys in the same order: the resources of its instance,
+every combined tuning and every module tuning (type `0x03B33DDF`). A resource that was added, restored, marked deleted
+or given another key there stops the write of that SimData. The status gives the reason of the first SimData that
+failed and counts the others. A save makes new entries, keeps the order of the live entries and drops only the deleted
+ones. So after a save, the resource that the dry run read is the live entry with the same key and the same place among
+the live entries with that key, also when two resources have that key, and a save alone does not stop the write. If an
+entry with that key was also deleted, restored, added or given another key, the keys of the pairing usually differ,
+and the write stops. An add and a delete together can leave the same keys in the same order: a replace from outside
+the editor marks the old entry deleted and adds the new one at the end. Then the data of the resource at that place
+decides. One case is not compared: a tuning of another instance of the review can give a module class to the SimData.
+A change of that tuning stops the SimData of its own instance and the SimData whose tuning it is (the first module
+class of a SimData with no tuning of its own). It does not stop a SimData that takes a second module class from it, or
+a module class next to its own tuning. A package can hold two live SimData with one key: the review and the notice
+treat each as its own SimData, and the dialog names its place among them. If the first-time user does not see the
+notice bar, its place or its colors are worth a new look.
+
+Links:
+
+- [`MainWindowViewModel.SimDataCheck.cs`](src/TS4Tools.UI/ViewModels/MainWindowViewModel.SimDataCheck.cs)
+- [`SimDataUpdateReviewViewModel.cs`](src/TS4Tools.UI/ViewModels/SimDataUpdateReviewViewModel.cs)
+- Entry D-0007, the rules of the update
+- Issue [#295](https://github.com/nawglan/TS4Tools/issues/295)
+
 ## D-0007: `simdata update` writes only what it can prove, and writes all of it or nothing
 
 - Date: 2026-12-23

@@ -704,36 +704,11 @@ internal static partial class SimDataCommand
         foreach (var cell in result.Refused)
         {
             var f = cell.Finding;
-            context.Out.WriteLine($"refused {source} {Quote(f.TuningName ?? f.InstanceName)} {Quote(PathText(f))} tuning={Quote(f.TuningValue)} simdata={Quote(f.SimDataValue)} reason={RefusalName(cell.ReasonCode)} text={Quote(cell.Reason)}");
+            context.Out.WriteLine($"refused {source} {Quote(f.TuningName ?? f.InstanceName)} {Quote(PathText(f))} tuning={Quote(f.TuningValue)} simdata={Quote(f.SimDataValue)} reason={SimDataRefusal.Code(cell.ReasonCode)} text={Quote(cell.Reason)}");
         }
     }
 
     private static string PathText(SimDataCellFinding finding) => finding.Path.Length == 0 ? "(instance)" : finding.Path;
-
-    /// <summary>
-    /// The stable code of a refusal reason in the output (the <c>refused</c> line, the JSON and the summary). The codes
-    /// are a contract of the CLI: a rename of a member of <see cref="SimDataRefusalReason"/> must not change them. A new
-    /// member needs a code here, a line in the help of <c>simdata</c> and a row in docs/agent-guide.md.
-    /// </summary>
-    internal static string RefusalName(SimDataRefusalReason reason) => reason switch
-    {
-        SimDataRefusalReason.ItemCount => "item-count",
-        SimDataRefusalReason.ItemOrder => "item-order",
-        SimDataRefusalReason.VariantOption => "variant-option",
-        SimDataRefusalReason.ResourceKey => "resource-key",
-        SimDataRefusalReason.FloatVector => "float-vector",
-        SimDataRefusalReason.MovedList => "moved-list",
-        SimDataRefusalReason.UnsupportedValue => "unsupported-value",
-        SimDataRefusalReason.UnreadableValue => "unreadable-value",
-        SimDataRefusalReason.GameDoesNotRead => "game-does-not-read",
-        SimDataRefusalReason.FormNotWritten => "form-not-written",
-        SimDataRefusalReason.OutOfRange => "out-of-range",
-        SimDataRefusalReason.InstanceName => "instance-name",
-        SimDataRefusalReason.TwoDifferences => "two-differences",
-        SimDataRefusalReason.XmlSizeLimit => "xml-size-limit",
-        SimDataRefusalReason.NotExact => "not-exact",
-        _ => throw new ArgumentOutOfRangeException(nameof(reason), reason, "a refusal reason with no code"),
-    };
 
     private static void WriteUpdateSummary(UpdateRun run, string written, CliContext context)
     {
@@ -746,7 +721,7 @@ internal static partial class SimDataCommand
         if (totals.Refused > 0)
         {
             var parts = Enum.GetValues<SimDataRefusalReason>().Where(r => totals.RefusedBy.GetValueOrDefault(r) > 0)
-                .Select(r => string.Create(CultureInfo.InvariantCulture, $"{RefusalName(r)} {totals.RefusedBy[r]}"));
+                .Select(r => string.Create(CultureInfo.InvariantCulture, $"{SimDataRefusal.Code(r)} {totals.RefusedBy[r]}"));
             context.Err.WriteLine(string.Create(CultureInfo.InvariantCulture,
                 $"Refused: {totals.Refused} cell(s) ({string.Join(", ", parts)})"));
         }
@@ -826,7 +801,7 @@ internal static partial class SimDataCommand
                 w.WriteString("tuningValue", cell.Finding.TuningValue);
             if (cell.Finding.SimDataValue is not null)
                 w.WriteString("simDataValue", cell.Finding.SimDataValue);
-            w.WriteString("reason", RefusalName(cell.ReasonCode));
+            w.WriteString("reason", SimDataRefusal.Code(cell.ReasonCode));
             w.WriteString("reasonText", cell.Reason);
             w.WriteEndObject();
         }
@@ -847,7 +822,7 @@ internal static partial class SimDataCommand
         w.WriteNumber("refused", totals.Refused);
         w.WriteStartObject("refusedByReason");
         foreach (var reason in Enum.GetValues<SimDataRefusalReason>())
-            w.WriteNumber(RefusalName(reason), totals.RefusedBy.GetValueOrDefault(reason));
+            w.WriteNumber(SimDataRefusal.Code(reason), totals.RefusedBy.GetValueOrDefault(reason));
         w.WriteEndObject();
         w.WriteNumber("noTuning", totals.NoTuning);
         w.WriteNumber("empty", totals.Empty);

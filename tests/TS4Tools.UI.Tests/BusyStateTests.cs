@@ -45,6 +45,7 @@ public sealed class BusyStateTests : IDisposable
         ["TogglePreviewPanelCommand"] = "shows or hides a pane; the package is not touched",
         ["ToggleBottomPanelCommand"] = "shows or hides a pane; the package is not touched",
         ["CopyStatusCommand"] = "puts the status text on the clipboard and does not touch the package",
+        ["DismissSimDataNoticeCommand"] = "hides the notice of SimData that differs and does not touch the package",
     };
 
     public BusyStateTests() => Directory.CreateDirectory(_tempDir);

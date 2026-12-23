@@ -67,6 +67,15 @@
 
                     <Separator Margin="0,8" />
 
+                    <TextBlock Text="Editing" FontWeight="SemiBold" FontSize="14" />
+
+                    <!-- TS4Tools addition (issue #295): no legacy counterpart. Tools > Update SimData from Tuning works
+                         also when this is off. -->
+                    <CheckBox x:Name="CheckSimDataAfterCommitCheckBox" Content="Check the SimData after a commit of tuning"
+                              ToolTip.Tip="After a commit of tuning XML, or of a SimData itself, compare the SimData of the same instance with the tuning, and show a notice when a value differs. The check never changes a SimData. Tools > Update SimData from Tuning works also when this is off." />
+
+                    <Separator Margin="0,8" />
+
                     <TextBlock Text="Updates" FontWeight="SemiBold" FontSize="14" />
 
                     <!-- Source: legacy_references/Sims4Tools/s4pe/Settings/UpdateChecker.cs lines 68-80 (AutoUpdateChoice) -->

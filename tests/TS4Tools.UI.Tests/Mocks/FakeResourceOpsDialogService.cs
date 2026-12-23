@@ -255,4 +255,24 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
         WhileMessageIsShown = null;
         if (action != null) await FakeFailures.RunAsync(nameof(WhileMessageIsShown), action);
     }
+
+    /// <summary>
+    /// Called for each review of an update of SimData from tuning; returns whether the user chose Update. Default:
+    /// Cancel. The callback can set the checkbox of the review first.
+    /// </summary>
+    public Func<SimDataUpdateReviewViewModel, bool> OnSimDataUpdate { get; set; } = _ => false;
+
+    /// <summary>Each review of an update of SimData that was shown, in order.</summary>
+    public List<SimDataUpdateReviewViewModel> SimDataReviewsShown { get; } = [];
+
+    /// <summary>Awaited while the review of an update of SimData is shown: what the user does in the window meanwhile.</summary>
+    public Func<Task>? WhileSimDataUpdateIsShown { get; set; }
+
+    public async Task<bool> ShowSimDataUpdateAsync(SimDataUpdateReviewViewModel review)
+    {
+        Record(nameof(ShowSimDataUpdateAsync));
+        SimDataReviewsShown.Add(review);
+        if (WhileSimDataUpdateIsShown is { } action) await FakeFailures.RunAsync(nameof(WhileSimDataUpdateIsShown), action);
+        return FakeFailures.Run(nameof(OnSimDataUpdate), () => OnSimDataUpdate(review));
+    }
 }

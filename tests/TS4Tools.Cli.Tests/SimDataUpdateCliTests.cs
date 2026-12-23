@@ -1017,7 +1017,7 @@ public class SimDataUpdateCliTests
         var byReason = summary.GetProperty("refusedByReason");
         byReason.GetProperty("resource-key").GetInt32().Should().Be(1);
         byReason.EnumerateObject().Select(p => p.Name).Should().Equal(
-            Enum.GetValues<SimDataRefusalReason>().Select(Commands.SimDataCommand.RefusalName));
+            Enum.GetValues<SimDataRefusalReason>().Select(SimDataRefusal.Code));
         byReason.EnumerateObject().Sum(p => p.Value.GetInt32()).Should().Be(1);
         summary.GetProperty("notJudged").GetInt32().Should().Be(4);
         summary.GetProperty("written").GetString().Should().StartWith("Wrote nothing");
@@ -1071,12 +1071,12 @@ public class SimDataUpdateCliTests
     }
 
     [Fact]
-    public async Task RefusalNames_AreTheEnumNamesInKebabCase()
+    public async Task RefusalCodes_AreTheEnumNamesInKebabCase()
     {
-        Commands.SimDataCommand.RefusalName(SimDataRefusalReason.ItemCount).Should().Be("item-count");
-        Commands.SimDataCommand.RefusalName(SimDataRefusalReason.GameDoesNotRead).Should().Be("game-does-not-read");
-        Commands.SimDataCommand.RefusalName(SimDataRefusalReason.XmlSizeLimit).Should().Be("xml-size-limit");
-        Enum.GetValues<SimDataRefusalReason>().Select(Commands.SimDataCommand.RefusalName).Should().OnlyHaveUniqueItems();
+        SimDataRefusal.Code(SimDataRefusalReason.ItemCount).Should().Be("item-count");
+        SimDataRefusal.Code(SimDataRefusalReason.GameDoesNotRead).Should().Be("game-does-not-read");
+        SimDataRefusal.Code(SimDataRefusalReason.XmlSizeLimit).Should().Be("xml-size-limit");
+        Enum.GetValues<SimDataRefusalReason>().Select(SimDataRefusal.Code).Should().OnlyHaveUniqueItems();
         await Task.CompletedTask;
     }
 
@@ -1380,7 +1380,7 @@ public class SimDataUpdateCliTests
             "unreadable-value", "game-does-not-read", "form-not-written", "out-of-range", "instance-name",
             "two-differences", "xml-size-limit", "not-exact",
         ];
-        Enum.GetValues<SimDataRefusalReason>().Select(Commands.SimDataCommand.RefusalName).Should().Equal(codes);
+        Enum.GetValues<SimDataRefusalReason>().Select(SimDataRefusal.Code).Should().Equal(codes);
 
         var help = await CliRunner.RunAsync("simdata", "--help");
         foreach (string code in codes)

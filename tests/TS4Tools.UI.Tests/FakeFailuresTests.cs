@@ -322,6 +322,11 @@ public sealed class FakeFailuresTests
         [nameof(FakeResourceOpsDialogService.OnImportBatch)] = hook =>
             new FakeResourceOpsDialogService { OnImportBatch = _ => { hook().GetAwaiter().GetResult(); return true; } }
                 .ShowImportBatchAsync(null!),
+        [nameof(FakeResourceOpsDialogService.WhileSimDataUpdateIsShown)] = hook =>
+            new FakeResourceOpsDialogService { WhileSimDataUpdateIsShown = hook }.ShowSimDataUpdateAsync(new([], readOnly: false)),
+        [nameof(FakeResourceOpsDialogService.OnSimDataUpdate)] = hook =>
+            new FakeResourceOpsDialogService { OnSimDataUpdate = _ => { hook().GetAwaiter().GetResult(); return true; } }
+                .ShowSimDataUpdateAsync(new([], readOnly: false)),
     };
 
     [Fact]

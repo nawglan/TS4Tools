@@ -1684,6 +1684,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         }
 
         bool unchanged;
+        ReadOnlyMemory<byte> committed = default;
         try
         {
             // Serializing can refuse the edited state (e.g. a version with no known layout), which is reported like any
@@ -1701,6 +1702,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             if (!unchanged)
             {
                 _package.ReplaceResource(entry, data);
+                committed = data;
 
                 // The data that the entry holds now, for the next comparison: a private copy of the committed bytes.
                 // The package stores the data that it is given as it is (it stores a copy), so no read back is needed.
@@ -1729,6 +1731,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         // The committed data can hold another name (issue #268).
         UpdateRowNames([_loadedResourceItem], reread: true);
+
+        // A commit of tuning can leave the SimData of its instance with older values (issue #295, step 4).
+        NoteResourceDataWritten(entry.Key, committed);
         return CommitResult.Committed;
     }
 
@@ -3202,6 +3207,10 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     {
         if (TryBeginSave(fileName, owner) is not { } session) return null;
         PackageSaveDamagedException? damaged = null;
+
+        // The save makes new entries: the notices of SimData follow them (issue #295, FollowSimDataNotices). The save
+        // holds the busy state from here, so nothing else changes the package until the end below.
+        FollowSimDataNoticesBeforeSave(package);
         try
         {
             try
@@ -3232,6 +3241,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         }
         finally
         {
+            // Before the end of the save state: the notices name the new entries before other work can run.
+            FollowSimDataNoticesAfterSave();
             await EndSaveAsync(session, damaged);
         }
     }

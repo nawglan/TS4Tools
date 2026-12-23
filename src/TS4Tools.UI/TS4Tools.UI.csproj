@@ -33,6 +33,8 @@
     <Using Include="System.Runtime.CompilerServices" />
     <Using Include="System.Runtime.ExceptionServices" />
     <Using Include="System.Runtime.InteropServices" />
+    <!-- Only SHA256: the namespace also has FNV32 and FNV64, which would clash with TS4Tools.Wrappers.Hashing. -->
+    <Using Include="System.Security.Cryptography.SHA256" Alias="SHA256" />
     <Using Include="System.Text" />
     <Using Include="System.Windows.Input" />
     <Using Include="System.Text.Json" />

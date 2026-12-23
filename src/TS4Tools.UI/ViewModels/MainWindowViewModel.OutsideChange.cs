@@ -135,6 +135,9 @@ public partial class MainWindowViewModel
         if (item.Entry == null) item.FileSize = current.MemorySize;
         RefreshItemsFor(current);
         SetPackageDirty(true);
+
+        // A change of tuning can leave the SimData of its instance with older values (issue #295, step 4).
+        NoteResourceDataWritten(current.Key, data);
         return OutsideChangeEnd.InPlace(current, status);
     }
 

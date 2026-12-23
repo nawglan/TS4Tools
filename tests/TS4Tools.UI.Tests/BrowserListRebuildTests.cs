@@ -664,6 +664,23 @@ public sealed class BrowserListRebuildTests
             await ShouldShowOneSelectedRowAsync(grid, vm);
         }));
 
+    [Fact]
+    public Task CtrlClick_OnTheOnlySelectedRow_LeavesNoRowSelected() =>
+        InWindowAsync(5, async (vm, _, window, grid) =>
+        {
+            // Tools > Update SimData from Tuning reviews every SimData of the package with no row selected (issue
+            // #295), and its status tells the user to run it so: a user must be able to reach an empty selection.
+            var rows = vm.FilteredResources.ToList();
+            Click(window, grid, rows[2]);
+            await vm.PendingSelectionTask;
+            vm.GetSelectedItems().Should().Equal(rows[2]);
+
+            Click(window, grid, rows[2], RawInputModifiers.Control);
+            await vm.PendingSelectionTask;
+
+            vm.GetSelectedItems().Should().BeEmpty();
+        });
+
     /// <summary>What a simulated grid does at the reset of the list, on top of what the real grid does.</summary>
     public enum ResetSimulation
     {

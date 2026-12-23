@@ -1300,7 +1300,9 @@ that `TuningXml.Read` or `TuningXml.ReadCombined` gives. The JSON `source` and `
 `ts4tools simdata update <path>... [--output <new.package>] [--dry-run] [--partial] [--key <key>[,<key>..]] [--force]
 [--json]` writes the values of the tuning into the SimData, where `simdata check` finds a difference. Use it after you
 change a tuning, so that the SimData that the game reads has the new value. `ts4tools simdata --help` gives the full
-rules and wins over this section if they disagree.
+rules and wins over this section if they disagree. The application has the same update for each SimData in Tools >
+Update SimData from Tuning, with a review of each value before it writes. It writes each SimData on its own, so one
+that cannot be written does not stop the others. It checks the SimData after a commit of tuning or of a SimData.
 
 What it reads: the same paths as `simdata check`, by the same code. It pairs each SimData with its tuning by the same
 rules, gives the same errors and warnings, and hides the profile folder on stderr in the same way.

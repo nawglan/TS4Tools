@@ -175,7 +175,32 @@ The close of the main window while an external program is open (#324):
   `--dry-run`: can be written) and nothing failed. A package that cannot be read gives the error of `simdata check`.
   A package that changes or is replaced during the run gives no output. `--json` writes a valid document also when the run stops. The
   library has the same update: `SimDataCheckInput.UpdateAsync`, `SimDataTuningUpdate` and `SimDataRefusalReason` in
-  `TS4Tools.Wrappers`.
+  `TS4Tools.Wrappers`, and `SimDataRefusal.Code` gives the code of each refusal reason.
+- The application checks the SimData of the same instance after a commit of tuning XML, or of a SimData itself (#295).
+  The commit of the built-in editor and each change from outside it that writes your data (the external editor, a
+  helper, the hex editor, Replace Resource, the save of the state machine editor) start the check. Add Resource, an
+  import, a paste, Duplicate and a commit of combined tuning do not. When a value differs, a notice above the status
+  bar says so, with "Review and Update..." and "Dismiss". The notice of a SimData goes when you dismiss it, when the
+  package closes, when a later check or a review finds no difference (or finds the SimData empty, or finds no tuning
+  that pairs with it), when the SimData is no longer in the package at a later check, review or save (marked deleted,
+  or given a key of another type), and after Update for each SimData of the review, except one whose write failed,
+  whose update failed in the review, or that was not written and got its notice from a check after the review. A check
+  or a review that cannot compare a SimData (for example, its tuning cannot be read) keeps its notice. The notice
+  stays with its SimData when you change its group or instance and when you save, and it goes to the new SimData when
+  an import, a paste or a change from outside the editor replaces it. The check never changes a SimData, and a tuning
+  with no SimData gets none. The setting "Check the SimData after a commit of tuning" (on by default) turns the check
+  off.
+- Tools > Update SimData from Tuning reviews the update of the SimData of the instances of the selected rows (#295).
+  With no row selected, or with every row selected, it reviews every SimData of the package. When no selected row has
+  a SimData of its instance, the status says so. When no SimData differs, the status says if it checked the package or
+  the instances of the selected rows. The dialog lists each value to write, each refused value with its reason code, and the warnings
+  and errors, and Copy puts that list on the clipboard. Nothing is written until you click Update. As with `ts4tools
+  simdata update`, a SimData with a refused value is not written, unless you choose the option that writes the other
+  values. Each SimData is written on its own. Before it writes a SimData, the application compares the data and the
+  keys of the resources that the review read for it, and the keys of the resources of its instance, of the combined
+  tuning and of the module tuning. When what it compares differs from the review, the SimData is not written. The
+  status gives the reason of the first SimData that failed and counts the others. A save after the review does not
+  stop the write. A SimData that is not written keeps a notice that a check made after the review.
 
 ## 0.6.2
 

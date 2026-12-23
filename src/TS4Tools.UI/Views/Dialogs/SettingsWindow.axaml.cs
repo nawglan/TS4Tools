@@ -68,6 +68,9 @@ public partial class SettingsWindow : Window
         // Source: legacy_references/Sims4Tools/s4pe/Properties/Settings.settings AskDBCAutoSave
         PromptDbcAutosaveCheckBox.IsChecked = _settings.PromptDbcAutosave;
 
+        // Editing (issue #295, no legacy counterpart)
+        CheckSimDataAfterCommitCheckBox.IsChecked = _settings.CheckSimDataAfterCommit;
+
         // Updates
         // Source: legacy_references/Sims4Tools/s4pe/Settings/UpdateChecker.cs lines 68-80
         AutoCheckForUpdatesCheckBox.IsChecked = _settings.AutoCheckForUpdates;
@@ -106,6 +109,9 @@ public partial class SettingsWindow : Window
 
         // Import options
         _settings.PromptDbcAutosave = PromptDbcAutosaveCheckBox.IsChecked == true;
+
+        // Editing
+        _settings.CheckSimDataAfterCommit = CheckSimDataAfterCommitCheckBox.IsChecked == true;
 
         // Updates
         _settings.AutoCheckForUpdates = AutoCheckForUpdatesCheckBox.IsChecked == true;

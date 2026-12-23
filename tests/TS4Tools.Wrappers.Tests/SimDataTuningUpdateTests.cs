@@ -807,4 +807,35 @@ public class SimDataTuningUpdateTests
             checks.Add(check);
         checks[0].Findings.Should().Equal(results[0].Check!.Findings);
     }
+
+    [Fact]
+    public void RefusalCode_OfEachReason_IsPinned()
+    {
+        // The codes are a contract of `ts4tools simdata update` and of the review of the application: a rename of a
+        // member must not change them, and a new member needs a code.
+        var expected = new Dictionary<SimDataRefusalReason, string>
+        {
+            [SimDataRefusalReason.ItemCount] = "item-count",
+            [SimDataRefusalReason.ItemOrder] = "item-order",
+            [SimDataRefusalReason.VariantOption] = "variant-option",
+            [SimDataRefusalReason.ResourceKey] = "resource-key",
+            [SimDataRefusalReason.FloatVector] = "float-vector",
+            [SimDataRefusalReason.MovedList] = "moved-list",
+            [SimDataRefusalReason.UnsupportedValue] = "unsupported-value",
+            [SimDataRefusalReason.UnreadableValue] = "unreadable-value",
+            [SimDataRefusalReason.GameDoesNotRead] = "game-does-not-read",
+            [SimDataRefusalReason.FormNotWritten] = "form-not-written",
+            [SimDataRefusalReason.OutOfRange] = "out-of-range",
+            [SimDataRefusalReason.InstanceName] = "instance-name",
+            [SimDataRefusalReason.TwoDifferences] = "two-differences",
+            [SimDataRefusalReason.XmlSizeLimit] = "xml-size-limit",
+            [SimDataRefusalReason.NotExact] = "not-exact",
+        };
+
+        Enum.GetValues<SimDataRefusalReason>().Should().BeEquivalentTo(expected.Keys, "each member has a pinned code");
+        foreach (var (reason, code) in expected)
+            SimDataRefusal.Code(reason).Should().Be(code);
+        var act = () => SimDataRefusal.Code((SimDataRefusalReason)999);
+        act.Should().Throw<ArgumentOutOfRangeException>();
+    }
 }
