@@ -781,6 +781,9 @@ public partial class MainWindowViewModel
                 ?? throw new UnreachableException("AddResource returned no entry with rejectDuplicates: false");
             owner?.EntryAdded(package, entry);
 
+            // The notice of a SimData that this add replaced names the new entry (issue #295).
+            if (existing != null && dups == ImportDuplicateHandling.Replace) vm.MoveSimDataNotices(existing, entry);
+
             // Source: MainForm.cs line 1737 (rie.Compressed = compress ? 0x5A42 : 0)
             package.SetCompression(entry, compress ? ZlibCompression : (ushort)0);
             vm.SetPackageDirty(true);

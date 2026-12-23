@@ -3207,6 +3207,10 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     {
         if (TryBeginSave(fileName, owner) is not { } session) return null;
         PackageSaveDamagedException? damaged = null;
+
+        // The save makes new entries: the notices of SimData follow them (issue #295, FollowSimDataNotices). The save
+        // holds the busy state from here, so nothing else changes the package until the end below.
+        FollowSimDataNoticesBeforeSave(package);
         try
         {
             try
@@ -3237,6 +3241,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         }
         finally
         {
+            // Before the end of the save state: the notices name the new entries before other work can run.
+            FollowSimDataNoticesAfterSave();
             await EndSaveAsync(session, damaged);
         }
     }
