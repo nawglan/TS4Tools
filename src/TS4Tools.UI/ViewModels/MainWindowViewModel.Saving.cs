@@ -678,9 +678,14 @@ public partial class MainWindowViewModel
     /// <remarks>No legacy counterpart: legacy work does not await, so it never compares packages across an await.</remarks>
     private void SetPackage(DbpfPackage? package, int? session = null)
     {
+        var before = _packageSession;
         _package = package;
         _packageSession = session ?? ++_lastPackageSession;
         if (_saveDamage is { } damage && !ReferenceEquals(damage.Package, package)) _saveDamage = null;
+
+        // Another package, or none: the checks of the SimData of the old package end, and its notice goes (issue
+        // #295, step 4). Save As keeps the session, and with it the notice.
+        if (_packageSession != before) ResetSimDataChecks();
     }
 
     /// <summary>

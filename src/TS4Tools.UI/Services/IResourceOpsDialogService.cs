@@ -105,4 +105,10 @@ public interface IResourceOpsDialogService
 
     /// <summary>Shows a message.</summary>
     Task ShowMessageAsync(string message, string title);
+
+    /// <summary>
+    /// Shows the review of an update of SimData from tuning (GitHub issue 295, step 4). Returns true if the user chose
+    /// Update; false for Cancel or a close of the dialog.
+    /// </summary>
+    Task<bool> ShowSimDataUpdateAsync(SimDataUpdateReviewViewModel review);
 }

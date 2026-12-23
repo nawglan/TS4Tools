@@ -1,0 +1,44 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:TS4Tools.UI.ViewModels"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        mc:Ignorable="d" d:DesignWidth="820" d:DesignHeight="560"
+        x:Class="TS4Tools.UI.Views.Dialogs.SimDataUpdateWindow"
+        x:DataType="vm:SimDataUpdateReviewViewModel"
+        Title="Update SimData from Tuning"
+        Width="820" Height="560" MinWidth="480" MinHeight="320"
+        WindowStartupLocation="CenterOwner"
+        CanResize="True">
+    <!-- No legacy counterpart: s4pe does not compare a tuning with its SimData (GitHub issue 295, step 4).
+         Cancel is the default button: the update is a choice of the user, and Enter must not write. -->
+
+    <DockPanel Margin="16">
+        <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,16,0,0">
+            <Button x:Name="UpdateButton" Content="_Update" Padding="24,8" Command="{Binding UpdateCommand}" />
+            <Button x:Name="CancelButton" Content="_Cancel" Padding="24,8" IsDefault="True" IsCancel="True"
+                    Command="{Binding CancelCommand}" />
+        </StackPanel>
+
+        <StackPanel DockPanel.Dock="Top" Spacing="8" Margin="0,0,0,8">
+            <TextBlock x:Name="IntroductionText" Text="{x:Static vm:SimDataUpdateReviewViewModel.Introduction}" TextWrapping="Wrap" />
+            <CheckBox x:Name="WriteOtherValuesCheckBox" IsChecked="{Binding WriteOtherValues}"
+                      IsVisible="{Binding HasRefusedValues}"
+                      Content="{x:Static vm:SimDataUpdateReviewViewModel.WriteOtherValuesText}" />
+            <TextBlock x:Name="SummaryText" Text="{Binding Summary}" TextWrapping="Wrap" FontWeight="SemiBold" />
+        </StackPanel>
+
+        <ListBox x:Name="LinesList" ItemsSource="{Binding Lines}">
+            <ListBox.Styles>
+                <Style Selector="TextBlock.header">
+                    <Setter Property="FontWeight" Value="SemiBold" />
+                </Style>
+            </ListBox.Styles>
+            <ListBox.ItemTemplate>
+                <DataTemplate x:DataType="vm:SimDataReviewLine">
+                    <TextBlock Text="{Binding Text}" TextWrapping="Wrap" Classes.header="{Binding IsHeader}" />
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+    </DockPanel>
+</Window>

@@ -1684,6 +1684,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         }
 
         bool unchanged;
+        ReadOnlyMemory<byte> committed = default;
         try
         {
             // Serializing can refuse the edited state (e.g. a version with no known layout), which is reported like any
@@ -1701,6 +1702,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             if (!unchanged)
             {
                 _package.ReplaceResource(entry, data);
+                committed = data;
 
                 // The data that the entry holds now, for the next comparison: a private copy of the committed bytes.
                 // The package stores the data that it is given as it is (it stores a copy), so no read back is needed.
@@ -1729,6 +1731,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         // The committed data can hold another name (issue #268).
         UpdateRowNames([_loadedResourceItem], reread: true);
+
+        // A commit of tuning can leave the SimData of its instance with older values (issue #295, step 4).
+        NoteResourceDataWritten(entry.Key, committed);
         return CommitResult.Committed;
     }
 

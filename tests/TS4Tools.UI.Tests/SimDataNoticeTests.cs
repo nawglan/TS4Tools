@@ -1,0 +1,657 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.VisualTree;
+using AwesomeAssertions;
+using TS4Tools.Package;
+using TS4Tools.UI.Services;
+using TS4Tools.UI.Tests.Mocks;
+using TS4Tools.UI.ViewModels;
+using TS4Tools.UI.ViewModels.Editors;
+using TS4Tools.Wrappers;
+using Xunit;
+
+namespace TS4Tools.UI.Tests;
+
+/// <summary>
+/// The check of the SimData after a commit of tuning, its notice, the review and the update, and the menu command
+/// Update SimData from Tuning (GitHub issue 295, step 4).
+/// </summary>
+/// <remarks>
+/// No legacy counterpart: s4pe does not compare a tuning with its SimData. The test data is the buff of the tests of
+/// <c>ts4tools simdata update</c> (SimDataUpdateCliTests): the rules of the check and of the update are tested there
+/// and in TS4Tools.Wrappers.Tests. These tests check the application around them.
+/// </remarks>
+public sealed class SimDataNoticeTests : IDisposable
+{
+    private const uint TuningType = 0x6017E896; // buff tuning
+    private const uint BuffGroup = 0x0017E8F6;  // FNV-24 of "buff"
+
+    private static readonly ResourceKey TuningA = new(TuningType, 0, 1);
+    private static readonly ResourceKey SimDataA = new(SimDataTuningCheck.SimDataTypeId, BuffGroup, 1);
+    private static readonly ResourceKey TuningB = new(TuningType, 0, 2);
+    private static readonly ResourceKey SimDataB = new(SimDataTuningCheck.SimDataTypeId, BuffGroup, 2);
+
+    private readonly FakeDialogService _dialogs = new();
+    private readonly FakeResourceOpsDialogService _ops = new();
+    private readonly MockFileSystemService _fileSystem = new();
+    private readonly bool _settingBefore = SettingsService.Instance.Settings.CheckSimDataAfterCommit;
+    private readonly List<string> _tempFiles = [];
+
+    public SimDataNoticeTests()
+    {
+        SettingsService.Instance.Settings.CheckSimDataAfterCommit = true;
+    }
+
+    public void Dispose()
+    {
+        SettingsService.Instance.Settings.CheckSimDataAfterCommit = _settingBefore;
+        foreach (var file in _tempFiles)
+        {
+            try { File.Delete(file); } catch (IOException) { }
+        }
+    }
+
+    private static string TuningText(string name, ulong instance, int moodWeight, string icon = "0000000000000abc") =>
+        $"""<?xml version="1.0" encoding="utf-8"?><I c="Buff" i="buff" m="buffs.buff" n="{name}" s="{instance}"><T n="icon">2f7d0004:00000000:{icon}</T><T n="mood_weight">{moodWeight}</T><L n="tags"><E>A</E><E>B</E></L></I>""";
+
+    private static byte[] Tuning(string name, ulong instance, int moodWeight, string icon = "0000000000000abc") =>
+        Encoding.UTF8.GetBytes(TuningText(name, instance, moodWeight, icon));
+
+    private static byte[] SimData(string name, int moodWeight, string icon = "00B2D882-00000000-0000000000000ABC") =>
+        SimDataXml.FromXml(Encoding.UTF8.GetBytes($"""
+            <SimData version="0x00000101" u="0x00000000">
+              <Instances>
+                <I name="{name}" schema="Buff" type="Object">
+                  <T name="icon">{icon}</T>
+                  <T name="mood_weight">{moodWeight}</T>
+                  <L name="tags">
+                    <T type="Int64">5</T>
+                    <T type="Int64">6</T>
+                  </L>
+                </I>
+              </Instances>
+              <Schemas>
+                <Schema name="Buff" schema_hash="0xDCE584D3">
+                  <Columns>
+                    <Column name="icon" type="ResourceKey" flags="0x00000000"/>
+                    <Column name="mood_weight" type="Int32" flags="0x00000000"/>
+                    <Column name="tags" type="Vector" flags="0x00000000"/>
+                  </Columns>
+                </Schema>
+              </Schemas>
+            </SimData>
+            """));
+
+    /// <summary>
+    /// A package with buff_a (tuning and SimData agree, mood weight 3) and buff_b (tuning mood weight 3, SimData
+    /// <paramref name="moodB"/>). With <paramref name="withSimDataB"/> false, buff_b has no SimData.
+    /// </summary>
+    private static DbpfPackage CreatePackage(int moodB = 3, bool withSimDataB = true, int moodA = 3)
+    {
+        var package = DbpfPackage.CreateNew();
+        package.AddResource(TuningA, Tuning("buff_a", 1, 3));
+        package.AddResource(SimDataA, SimData("buff_a", moodA));
+        package.AddResource(TuningB, Tuning("buff_b", 2, 3));
+        if (withSimDataB) package.AddResource(SimDataB, SimData("buff_b", moodB));
+        return package;
+    }
+
+    private MainWindowViewModel CreateViewModel() =>
+        new(_fileSystem, _dialogs, _ => null) { ResourceOpsDialogs = _ops, Clipboard = new FakeClipboardService() };
+
+    private async Task<MainWindowViewModel> OpenAsync(DbpfPackage package)
+    {
+        var vm = CreateViewModel();
+        await vm.AttachPackageAsync(package, "");
+        return vm;
+    }
+
+    private static async Task SelectAsync(MainWindowViewModel vm, ResourceKey key)
+    {
+        vm.SelectedResource = vm.Resources.Single(r => r.Key == key);
+        await vm.PendingSelectionTask;
+    }
+
+    /// <summary>Commits <paramref name="text"/> as the new text of the tuning <paramref name="key"/> in the built-in editor.</summary>
+    private static async Task CommitTuningAsync(MainWindowViewModel vm, ResourceKey key, string text)
+    {
+        await SelectAsync(vm, key);
+        var editor = vm.CurrentEditorViewModel.Should().BeOfType<TextEditorViewModel>().Subject;
+        editor.Text = text;
+        vm.IsResourceDirty.Should().BeTrue();
+        vm.CommitCommand.Execute(null);
+        vm.IsResourceDirty.Should().BeFalse(vm.StatusMessage);
+        await vm.SimDataChecksForTesting;
+    }
+
+    private static async Task<byte[]> DataOfAsync(DbpfPackage package, ResourceKey key) =>
+        (await package.GetResourceDataAsync(package.Resources.Single(e => e.Key == key && !e.IsDeleted))).ToArray();
+
+    // ---- the check after a commit ----
+
+    [Fact]
+    public async Task Commit_OfTuningWhoseSimDataDiffers_ShowsTheNotice()
+    {
+        var package = CreatePackage(moodB: 20);
+        var vm = await OpenAsync(package);
+        vm.HasSimDataNotice.Should().BeFalse("the open of a package does not check");
+
+        await CommitTuningAsync(vm, TuningB, TuningText("buff_b", 2, 5));
+
+        vm.HasSimDataNotice.Should().BeTrue();
+        vm.SimDataNoticeText.Should().Be("The SimData of buff_b differs from its tuning in 1 value.");
+        vm.StatusMessage.Should().Be("Changes committed", "the check sets no status when it finds a difference");
+        (await DataOfAsync(package, SimDataB)).Should().Equal(SimData("buff_b", 20), "the check never writes");
+    }
+
+    [Fact]
+    public async Task Commit_OfTuningWithNoSimData_ShowsNothingAndCreatesNothing()
+    {
+        var package = CreatePackage(withSimDataB: false);
+        var vm = await OpenAsync(package);
+        int before = package.Resources.Count;
+
+        await CommitTuningAsync(vm, TuningB, TuningText("buff_b", 2, 5));
+
+        vm.HasSimDataNotice.Should().BeFalse();
+        package.Resources.Should().HaveCount(before, "a tuning with no SimData gets no new one");
+        package.Resources.Should().NotContain(e => e.Key == SimDataB);
+    }
+
+    [Fact]
+    public async Task Commit_OfTuningThatAgreesWithItsSimData_ShowsNothing()
+    {
+        var vm = await OpenAsync(CreatePackage(moodB: 20));
+
+        await CommitTuningAsync(vm, TuningB, TuningText("buff_b", 2, 20));
+
+        vm.HasSimDataNotice.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Commit_WithTheSettingOff_DoesNotCheck()
+    {
+        SettingsService.Instance.Settings.CheckSimDataAfterCommit = false;
+        var vm = await OpenAsync(CreatePackage(moodB: 20));
+
+        await CommitTuningAsync(vm, TuningB, TuningText("buff_b", 2, 5));
+
+        vm.HasSimDataNotice.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Commit_ThatMakesThemAgree_RemovesTheNotice()
+    {
+        var vm = await OpenAsync(CreatePackage(moodB: 20));
+        await CommitTuningAsync(vm, TuningB, TuningText("buff_b", 2, 5));
+        vm.HasSimDataNotice.Should().BeTrue();
+
+        await CommitTuningAsync(vm, TuningB, TuningText("buff_b", 2, 20));
+
+        vm.HasSimDataNotice.Should().BeFalse();
+        vm.SimDataNoticeText.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Commit_OfTheSimDataItself_RunsTheSameCheck()
+    {
+        // The SimData is committed through Replace Resource here: its built-in viewer does not edit the values.
+        var package = CreatePackage(moodB: 3);
+        var vm = await OpenAsync(package);
+        _fileSystem.SetupFile("/in/simdata.bin", SimData("buff_b", 7));
+        _ops.ReplaceFiles.Enqueue("/in/simdata.bin");
+        await SelectAsync(vm, SimDataB);
+
+        await vm.ReplaceResourceCommand.ExecuteAsync(null);
+        await vm.SimDataChecksForTesting;
+
+        vm.SimDataNoticeText.Should().Be("The SimData of buff_b differs from its tuning in 1 value.");
+    }
+
+    [Fact]
+    public async Task Commit_WhoseSimDataCannotBeRead_SetsAStatusAndShowsNoDialog()
+    {
+        var package = CreatePackage(withSimDataB: false);
+        package.AddResource(SimDataB, Encoding.ASCII.GetBytes("DATA damaged"));
+        var vm = await OpenAsync(package);
+
+        await CommitTuningAsync(vm, TuningB, TuningText("buff_b", 2, 5));
+
+        vm.HasSimDataNotice.Should().BeFalse();
+        vm.StatusMessage.Should().StartWith("The SimData of ").And.Contain(" was not checked against its tuning: ");
+        _ops.Calls.Should().BeEmpty("a failed check shows no dialog");
+    }
+
+    [Fact]
+    public async Task Notices_OfSeveralSimData_AreCountedInOneText()
+    {
+        var vm = await OpenAsync(CreatePackage(moodB: 20, moodA: 9));
+
+        await CommitTuningAsync(vm, TuningB, TuningText("buff_b", 2, 5));
+        await CommitTuningAsync(vm, TuningA, TuningText("buff_a", 1, 4));
+
+        vm.SimDataNoticeText.Should().Be("2 SimData resources differ from their tuning in 2 values.");
+    }
+
+    [Fact]
+    public async Task Notice_StaysWhenTheStatusChanges()
+    {
+        var vm = await OpenAsync(CreatePackage(moodB: 20));
+        await CommitTuningAsync(vm, TuningB, TuningText("buff_b", 2, 5));
+
+        vm.StatusMessage = "Another status";
+        await SelectAsync(vm, TuningA);
+
+        vm.HasSimDataNotice.Should().BeTrue("the notice is not a status message");
+    }
+
+    [Fact]
+    public async Task Dismiss_HidesTheNotice()
+    {
+        var vm = await OpenAsync(CreatePackage(moodB: 20));
+        await CommitTuningAsync(vm, TuningB, TuningText("buff_b", 2, 5));
+
+        vm.DismissSimDataNoticeCommand.Execute(null);
+
+        vm.HasSimDataNotice.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Close_OfThePackage_HidesTheNotice()
+    {
+        var vm = await OpenAsync(CreatePackage(moodB: 20));
+        await CommitTuningAsync(vm, TuningB, TuningText("buff_b", 2, 5));
+        _dialogs.SaveAnswers.Enqueue(SavePromptResult.DontSave);
+
+        await vm.ClosePackageCommand.ExecuteAsync(null);
+
+        vm.HasOpenPackage.Should().BeFalse();
+        vm.HasSimDataNotice.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Close_DuringTheCheck_DropsItsResult()
+    {
+        var vm = await OpenAsync(CreatePackage(moodB: 20));
+        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        vm.SimDataReadForTesting = _ =>
+        {
+            reached.TrySetResult();
+            return held.Task;
+        };
+        await SelectAsync(vm, TuningB);
+        vm.CurrentEditorViewModel.Should().BeOfType<TextEditorViewModel>().Subject.Text = TuningText("buff_b", 2, 5);
+        vm.CommitCommand.Execute(null);
+        await reached.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        _dialogs.SaveAnswers.Enqueue(SavePromptResult.DontSave);
+        await vm.ClosePackageCommand.ExecuteAsync(null);
+        held.SetResult();
+        await vm.SimDataChecksForTesting;
+
+        vm.HasSimDataNotice.Should().BeFalse("the check of a closed package shows nothing");
+    }
+
+    [Fact]
+    public async Task Commit_FromTheExternalPath_ReplaceResource_TriggersTheCheck()
+    {
+        var vm = await OpenAsync(CreatePackage(moodB: 20));
+        _fileSystem.SetupFile("/in/tuning.xml", Tuning("buff_b", 2, 5));
+        _ops.ReplaceFiles.Enqueue("/in/tuning.xml");
+        await SelectAsync(vm, TuningB);
+
+        await vm.ReplaceResourceCommand.ExecuteAsync(null);
+        await vm.SimDataChecksForTesting;
+
+        vm.SimDataNoticeText.Should().Be("The SimData of buff_b differs from its tuning in 1 value.");
+    }
+
+    [Fact]
+    public async Task Check_ReadsThePackageOnTheUiThread_AndComparesOffIt()
+    {
+        using var ui = new SingleThreadSynchronizationContext();
+        var readThreads = new List<bool>();
+        var vm = await ui.RunAsync(async () =>
+        {
+            var vm = await OpenAsync(CreatePackage(moodB: 20));
+            vm.SimDataReadForTesting = _ =>
+            {
+                lock (readThreads) readThreads.Add(ui.IsCurrent);
+                return Task.CompletedTask;
+            };
+            await CommitTuningAsync(vm, TuningB, TuningText("buff_b", 2, 5));
+            return vm;
+        }).WaitAsync(TimeSpan.FromSeconds(30));
+
+        vm.SimDataNoticeText.Should().Be("The SimData of buff_b differs from its tuning in 1 value.");
+        readThreads.Should().NotBeEmpty().And.OnlyContain(onUi => onUi, "a read of the package runs on the UI thread");
+    }
+
+    // ---- the review and the update ----
+
+    private async Task<MainWindowViewModel> WithNoticeAsync(DbpfPackage package, string tuningText)
+    {
+        var vm = await OpenAsync(package);
+        await CommitTuningAsync(vm, TuningB, tuningText);
+        vm.HasSimDataNotice.Should().BeTrue();
+        return vm;
+    }
+
+    [Fact]
+    public async Task Review_ListsTheValues_AndCancelWritesNothing()
+    {
+        var package = CreatePackage(moodB: 20);
+        var vm = await WithNoticeAsync(package, TuningText("buff_b", 2, 5));
+        vm.IsPackageDirty.Should().BeTrue("the commit changed the package");
+
+        await vm.ReviewSimDataNoticeCommand.ExecuteAsync(null);
+
+        var review = _ops.SimDataReviewsShown.Should().ContainSingle().Subject;
+        review.Lines.Select(l => l.Text).Should().Equal(
+            "buff_b (545AC67A:0017E8F6:0000000000000002): 1 value to write",
+            "    Write buff_b mood_weight: 20 -> 5");
+        review.CanUpdate.Should().BeTrue();
+        review.Summary.Should().Be("Update writes 1 value into 1 SimData resource.");
+        review.CancelCommand.CanExecute(null).Should().BeTrue();
+        (await DataOfAsync(package, SimDataB)).Should().Equal(SimData("buff_b", 20));
+        vm.StatusMessage.Should().Be("SimData not updated");
+        vm.HasSimDataNotice.Should().BeTrue("Cancel keeps the notice");
+    }
+
+    [Fact]
+    public async Task Update_WritesTheSimData_MarksThePackageChanged_AndRemovesTheNotice()
+    {
+        var package = CreatePackage(moodB: 20);
+        var vm = await WithNoticeAsync(package, TuningText("buff_b", 2, 5));
+        _ops.OnSimDataUpdate = _ => true;
+
+        await vm.ReviewSimDataNoticeCommand.ExecuteAsync(null);
+        await vm.SimDataChecksForTesting;
+
+        (await DataOfAsync(package, SimDataB)).Should().Equal(SimData("buff_b", 5));
+        vm.IsPackageDirty.Should().BeTrue();
+        vm.HasSimDataNotice.Should().BeFalse("the update wrote the SimData, and it starts no new check");
+        vm.StatusMessage.Should().Be("SimData update: 1 written, 0 not written because a value is refused, 0 failed");
+    }
+
+    [Fact]
+    public async Task Update_WithARefusedValue_WritesNothing_UnlessTheBoxIsOn()
+    {
+        // The icon differs too: a resource key, which the update refuses (resource-key).
+        var package = CreatePackage(moodB: 20);
+        var vm = await WithNoticeAsync(package, TuningText("buff_b", 2, 5, icon: "0000000000000def"));
+        vm.SimDataNoticeText.Should().Be("The SimData of buff_b differs from its tuning in 2 values.");
+        _ops.OnSimDataUpdate = _ => true;
+
+        await vm.ReviewSimDataNoticeCommand.ExecuteAsync(null);
+
+        var review = _ops.SimDataReviewsShown.Single();
+        review.HasRefusedValues.Should().BeTrue();
+        review.CanUpdate.Should().BeFalse();
+        review.UpdateCommand.CanExecute(null).Should().BeFalse();
+        review.Summary.Should().StartWith("Nothing can be written now: each SimData with values to write also has a refused value.");
+        review.Lines.Select(l => l.Text).Should().Contain(l => l.StartsWith("    Not written buff_b mood_weight: 20 -> 5", StringComparison.Ordinal));
+        review.Lines.Select(l => l.Text).Should().Contain(l => l.StartsWith("    Refused buff_b icon (resource-key): ", StringComparison.Ordinal));
+        review.Lines[0].Text.Should().Be("buff_b (545AC67A:0017E8F6:0000000000000002): nothing is written, because 1 value is refused");
+        (await DataOfAsync(package, SimDataB)).Should().Equal(SimData("buff_b", 20), "a refused value stops the whole SimData");
+        vm.StatusMessage.Should().Be("SimData not updated");
+
+        _ops.OnSimDataUpdate = r =>
+        {
+            r.WriteOtherValues = true;
+            r.CanUpdate.Should().BeTrue();
+            r.Lines.Select(l => l.Text).Should().Contain("    Write buff_b mood_weight: 20 -> 5");
+            return true;
+        };
+        await vm.ReviewSimDataNoticeCommand.ExecuteAsync(null);
+
+        (await DataOfAsync(package, SimDataB)).Should().Equal(SimData("buff_b", 5), "the box writes the other values");
+        vm.StatusMessage.Should().Be("SimData update: 1 written, 0 not written because a value is refused, 0 failed. 1 refused value of the written SimData stays as it is");
+    }
+
+    [Fact]
+    public async Task Update_AfterTheSimDataChangedSinceTheReview_WritesNothing()
+    {
+        var package = CreatePackage(moodB: 20);
+        var vm = await WithNoticeAsync(package, TuningText("buff_b", 2, 5));
+        var changed = SimData("buff_b", 30);
+        _ops.WhileSimDataUpdateIsShown = () =>
+        {
+            package.ReplaceResource(package.Resources.Single(e => e.Key == SimDataB), changed);
+            return Task.CompletedTask;
+        };
+        _ops.OnSimDataUpdate = _ => true;
+
+        await vm.ReviewSimDataNoticeCommand.ExecuteAsync(null);
+
+        (await DataOfAsync(package, SimDataB)).Should().Equal(changed);
+        vm.StatusMessage.Should().Be(
+            "SimData update: 0 written, 0 not written because a value is refused, 1 failed. buff_b: the SimData or its tuning changed since the review");
+    }
+
+    [Fact]
+    public async Task Update_AfterTheTuningChangedSinceTheReview_WritesNothing()
+    {
+        var package = CreatePackage(moodB: 20);
+        var vm = await WithNoticeAsync(package, TuningText("buff_b", 2, 5));
+        _ops.WhileSimDataUpdateIsShown = () =>
+        {
+            package.ReplaceResource(package.Resources.Single(e => e.Key == TuningB), Tuning("buff_b", 2, 6));
+            return Task.CompletedTask;
+        };
+        _ops.OnSimDataUpdate = _ => true;
+
+        await vm.ReviewSimDataNoticeCommand.ExecuteAsync(null);
+
+        (await DataOfAsync(package, SimDataB)).Should().Equal(SimData("buff_b", 20));
+        vm.StatusMessage.Should().EndWith("1 failed. buff_b: the SimData or its tuning changed since the review");
+    }
+
+    [Fact]
+    public async Task Update_OfAReadOnlyPackage_WritesNothing()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"ts4tools-ui-test-{Guid.NewGuid():N}.package");
+        _tempFiles.Add(path);
+        await using (var source = CreatePackage(moodB: 20))
+        {
+            await source.SaveAsAsync(path);
+        }
+
+        var package = await DbpfPackage.OpenAsync(path);
+        package.IsReadOnly.Should().BeTrue();
+        var vm = CreateViewModel();
+        await vm.AttachPackageAsync(package, path, readOnly: true);
+        _ops.OnSimDataUpdate = _ => true;
+
+        await vm.UpdateSimDataFromTuningCommand.ExecuteAsync(null);
+
+        var review = _ops.SimDataReviewsShown.Should().ContainSingle().Subject;
+        review.CanUpdate.Should().BeFalse();
+        review.Summary.Should().Be("Nothing can be written: the package is open read-only.");
+        (await DataOfAsync(package, SimDataB)).Should().Equal(SimData("buff_b", 20));
+        vm.StatusMessage.Should().Be("SimData not updated");
+        vm.IsPackageDirty.Should().BeFalse();
+        await vm.DisposeAsync();
+    }
+
+    // ---- the menu command ----
+
+    [Fact]
+    public async Task MenuCommand_WithASelectedTuning_ReviewsItsSimDataOnly()
+    {
+        var vm = await OpenAsync(CreatePackage(moodB: 20));
+        await SelectAsync(vm, TuningA);
+
+        await vm.UpdateSimDataFromTuningCommand.ExecuteAsync(null);
+
+        _ops.SimDataReviewsShown.Should().BeEmpty("the SimData of buff_a agrees with its tuning");
+        vm.StatusMessage.Should().Be("No SimData differs from its tuning (1 SimData resource checked).");
+    }
+
+    [Fact]
+    public async Task MenuCommand_WithASelectedSimData_ReviewsIt()
+    {
+        var vm = await OpenAsync(CreatePackage(moodB: 20));
+        await SelectAsync(vm, SimDataB);
+
+        await vm.UpdateSimDataFromTuningCommand.ExecuteAsync(null);
+
+        _ops.SimDataReviewsShown.Single().Items.Select(i => i.Key).Should().Equal(SimDataB);
+    }
+
+    [Fact]
+    public async Task MenuCommand_WithNoSelection_ReviewsEverySimDataOfThePackage()
+    {
+        var vm = await OpenAsync(CreatePackage(moodB: 20, moodA: 9));
+        vm.SelectedResource.Should().BeNull();
+
+        await vm.UpdateSimDataFromTuningCommand.ExecuteAsync(null);
+
+        _ops.SimDataReviewsShown.Single().Items.Select(i => i.Key).Should().Equal(SimDataA, SimDataB);
+    }
+
+    [Fact]
+    public async Task Update_OfSeveralSimData_WritesEach_AndCountsThemInOneStatus()
+    {
+        var package = CreatePackage(moodB: 20, moodA: 9);
+        var vm = await OpenAsync(package);
+        _ops.OnSimDataUpdate = r =>
+        {
+            r.Summary.Should().Be("Update writes 2 values into 2 SimData resources.");
+            return true;
+        };
+
+        await vm.UpdateSimDataFromTuningCommand.ExecuteAsync(null);
+        await vm.SimDataChecksForTesting;
+
+        (await DataOfAsync(package, SimDataA)).Should().Equal(SimData("buff_a", 3));
+        (await DataOfAsync(package, SimDataB)).Should().Equal(SimData("buff_b", 3));
+        vm.StatusMessage.Should().Be("SimData update: 2 written, 0 not written because a value is refused, 0 failed");
+        vm.HasSimDataNotice.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task MenuCommand_WhenNothingDiffers_SaysSoWithNoDialog()
+    {
+        var vm = await OpenAsync(CreatePackage());
+
+        await vm.UpdateSimDataFromTuningCommand.ExecuteAsync(null);
+
+        _ops.SimDataReviewsShown.Should().BeEmpty();
+        vm.StatusMessage.Should().Be("No SimData differs from its tuning (2 SimData resources checked, every SimData of the package).");
+    }
+
+    [Fact]
+    public async Task MenuCommand_WithNoSimData_SaysSo()
+    {
+        var package = DbpfPackage.CreateNew();
+        package.AddResource(TuningA, Tuning("buff_a", 1, 3));
+        var vm = await OpenAsync(package);
+
+        await vm.UpdateSimDataFromTuningCommand.ExecuteAsync(null);
+
+        _ops.SimDataReviewsShown.Should().BeEmpty();
+        vm.StatusMessage.Should().Be("The package has no SimData to check.");
+    }
+
+    // ---- the review view model and the setting ----
+
+    [Fact]
+    public void RefusalCode_HasACodeForEachReason()
+    {
+        foreach (var reason in Enum.GetValues<SimDataRefusalReason>())
+            SimDataUpdateReviewViewModel.RefusalCode(reason).Should().MatchRegex("^[a-z]+(-[a-z]+)*$");
+        SimDataUpdateReviewViewModel.RefusalCode(SimDataRefusalReason.ResourceKey).Should().Be("resource-key");
+    }
+
+    [Fact]
+    public void Printable_EscapesLineBreaksAndControlCharacters()
+    {
+        SimDataUpdateReviewViewModel.Printable("a\nb\t\\c\u0001").Should().Be(@"a\nb\t\\c\u0001");
+        SimDataUpdateReviewViewModel.Printable("plain").Should().Be("plain");
+    }
+
+    [Fact]
+    public async Task Setting_IsOnByDefault_AndIsSaved()
+    {
+        new AppSettings().CheckSimDataAfterCommit.Should().BeTrue();
+        var path = Path.Combine(Path.GetTempPath(), $"ts4tools-settings-{Guid.NewGuid():N}.json");
+        _tempFiles.Add(path);
+        var service = SettingsService.CreateForTesting(path);
+        service.Settings.CheckSimDataAfterCommit = false;
+        await service.SaveAsync(TestContext.Current.CancellationToken);
+
+        var reloaded = SettingsService.CreateForTesting(path);
+        await reloaded.LoadForTestingAsync(TestContext.Current.CancellationToken);
+
+        reloaded.Settings.CheckSimDataAfterCommit.Should().BeFalse();
+    }
+}
+
+/// <summary>
+/// The notice bar of the real <see cref="TS4Tools.UI.Views.MainWindow"/> in a headless session: it shows only with a
+/// notice, binds its text and buttons, and sits above the status bar (GitHub issue 295, step 4).
+/// </summary>
+public sealed class SimDataNoticeBarTests
+{
+    [Fact]
+    public Task NoticeBar_ShowsWithANotice_AndDismissHidesIt() =>
+        HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(() =>
+        {
+            var settings = new AppSettings
+            {
+                AutoCheckForUpdates = false,
+                LayoutVersion = TS4Tools.UI.Views.MainWindow.CurrentLayoutVersion,
+                WindowState = WindowPlacement.Normal,
+                WindowWidth = 1200,
+                WindowHeight = 800
+            };
+            var dialogs = new FakeDialogService();
+            dialogs.SaveAnswers.Enqueue(SavePromptResult.DontSave); // a new package is dirty: closing the window asks
+            var viewModel = new MainWindowViewModel(new MockFileSystemService(), dialogs, _ => null)
+            {
+                ShellSettings = settings,
+                ResourceOpsDialogs = new FakeResourceOpsDialogService(),
+                Clipboard = new FakeClipboardService()
+            };
+            var window = new TS4Tools.UI.Views.MainWindow(viewModel);
+            try
+            {
+                window.Show();
+                var created = viewModel.NewPackageCommand.ExecuteAsync(null);
+                created.IsCompleted.Should().BeTrue("New Package with no open package ends without a wait");
+                created.GetAwaiter().GetResult();
+                window.UpdateLayout();
+
+                var bar = window.FindControl<Avalonia.Controls.Border>("SimDataNoticeBar")!;
+                var text = window.FindControl<Avalonia.Controls.TextBlock>("SimDataNoticeTextBlock")!;
+                var review = window.FindControl<Avalonia.Controls.Button>("SimDataNoticeReviewButton")!;
+                var dismiss = window.FindControl<Avalonia.Controls.Button>("SimDataNoticeDismissButton")!;
+                var status = window.FindControl<Avalonia.Controls.TextBlock>("StatusTextBlock")!;
+                bar.IsVisible.Should().BeFalse("no SimData differs");
+
+                viewModel.ShowSimDataNoticeForTesting(new ResourceKey(SimDataTuningCheck.SimDataTypeId, 0x0017E8F6, 2), "buff_b", 3);
+                viewModel.StatusMessage = "Another status";
+                window.UpdateLayout();
+
+                bar.IsVisible.Should().BeTrue();
+                text.Text.Should().Be("The SimData of buff_b differs from its tuning in 3 values.");
+                review.Content.Should().Be("Review and Update...");
+                review.Command.Should().BeSameAs(viewModel.ReviewSimDataNoticeCommand);
+                dismiss.Content.Should().Be("Dismiss");
+                status.Text.Should().Be("Another status", "the notice is not the status");
+                var barTop = bar.TranslatePoint(new Avalonia.Point(0, 0), window)!.Value.Y;
+                var statusTop = status.TranslatePoint(new Avalonia.Point(0, 0), window)!.Value.Y;
+                barTop.Should().BeLessThan(statusTop, "the notice sits above the status bar");
+
+                dismiss.Command!.Execute(null);
+                window.UpdateLayout();
+                bar.IsVisible.Should().BeFalse();
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+}

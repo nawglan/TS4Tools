@@ -176,6 +176,18 @@ The close of the main window while an external program is open (#324):
   A package that changes or is replaced during the run gives no output. `--json` writes a valid document also when the run stops. The
   library has the same update: `SimDataCheckInput.UpdateAsync`, `SimDataTuningUpdate` and `SimDataRefusalReason` in
   `TS4Tools.Wrappers`.
+- The application checks the SimData of the same instance after a commit of tuning XML (#295). The commit of the
+  built-in editor and each change from outside it (the external editor, the hex editor, a helper, Replace Resource,
+  Add Resource that replaces a resource) start the check. An import, a paste and Duplicate do not. When a value
+  differs, a notice above the status bar says so, with "Review and Update..." and "Dismiss". The check never changes
+  a SimData, and a tuning with no SimData gets none. The setting "Check the SimData after a commit of tuning" (on by
+  default) turns the check off.
+- Tools > Update SimData from Tuning reviews the update of the SimData of the selected rows, or of every SimData of
+  the package when no tuning or SimData row is selected (#295). The dialog lists each value to write, each refused
+  value with its reason code, and the warnings and errors. Nothing is written until you click Update. As with
+  `ts4tools simdata update`, a SimData with a refused value is not written, unless you choose the option that writes
+  the other values. Each SimData is written on its own. A SimData whose data, or the data of its tuning, changed
+  after the review is not written, and the status says so.
 
 ## 0.6.2
 

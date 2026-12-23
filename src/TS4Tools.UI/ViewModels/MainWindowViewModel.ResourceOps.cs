@@ -681,8 +681,15 @@ public partial class MainWindowViewModel
     /// existing resource by key, and in legacy the list cannot change while a helper runs.
     /// </remarks>
     internal NewResourceResult? NewResourceForOutsideChange(ResourceKey key, ReadOnlyMemory<byte> data,
-        ImportDuplicateHandling dups, bool compress, IResourceIndexEntry? replacing) =>
-        NewResourceResult.TryAdd(this, key, data, dups, compress, owner: null, replacing);
+        ImportDuplicateHandling dups, bool compress, IResourceIndexEntry? replacing)
+    {
+        var added = NewResourceResult.TryAdd(this, key, data, dups, compress, owner: null, replacing);
+
+        // A change of tuning can leave the SimData of its instance with older values (issue #295, step 4). A batch
+        // adds through NewResource and does not check: Tools > Update SimData from Tuning covers it.
+        if (added != null) NoteResourceDataWritten(key, data);
+        return added;
+    }
 
     /// <summary>
     /// A resource that was added, with the row whose uncommitted edits the add dropped. A class with a private

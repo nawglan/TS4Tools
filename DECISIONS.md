@@ -49,6 +49,63 @@ Links:
 - The issue, the pull request, the design document.
 ```
 
+## D-0008: the application tells of old SimData with a notice, and writes it only after a review
+
+- Date: 2026-12-23
+- Written: 2026-12-23
+- Status: accepted
+
+Context: Step 4 of issue [#295](https://github.com/nawglan/TS4Tools/issues/295) asks that the application tells the
+user when a SimData differs from its tuning after a commit, and that it offers the update. The issue sets three
+limits: never change a SimData silently, the update is a choice of the user, and a tuning with no SimData gets
+none. A commit can come from the Commit command, from a commit prompt of a selection change, a save or a close, and
+from a program outside the built-in editor.
+
+Decision: The application follows five rules.
+
+- The check after a commit shows a notice bar above the status bar. It does not open a dialog. The notice stays
+  until the user dismisses it, the package closes, or a later check finds no difference.
+- The check runs in the background. It reads the package on the UI thread and compares on the thread pool. It does
+  not hold the busy state, and it never writes.
+- Nothing is written before the user sees the review dialog and clicks Update. Cancel is the default button.
+- A SimData with a refused value is not written, as rule 1 of D-0007 says for the command line. A checkbox of the
+  dialog, off by default, writes the other values of such a SimData. This is the `--partial` of the command line.
+- Each SimData of a review is written on its own. A SimData that cannot be written does not stop the others. The
+  command line writes nothing when one SimData of the run cannot be written.
+
+Three smaller rules belong to the decision. A check that fails gives a status line and no dialog. A commit of
+combined tuning (type `0x62E94D38`) and a batch (an import, a paste, Duplicate) start no check: Tools > Update
+SimData from Tuning covers them. The setting "Check the SimData after a commit of tuning" turns the check off.
+
+Options that were not taken:
+
+- A question in a dialog after each commit. A commit can be a step of a selection change, a save or a close, and a
+  second dialog in that step stands between the user and what they asked for. An author who keeps a SimData
+  different on purpose would get the question after each commit of its tuning.
+- Only a status line. The next status line replaces it, so the user can miss it.
+- All or nothing across the SimData of one review, as the command line does. The dialog shows the full list before
+  the choice, and it states for each SimData what Update does with it, so the user knows the result in advance. A
+  script that reads only an exit code does not.
+- A lock in `DbpfPackage` for reads from another thread. The reads of the state machine editor and of the resource
+  names already follow the rule "read on the UI thread, and read again when the package changed", and the check
+  uses the same rule.
+- A check of every SimData after a batch import. No record gives a measurement. The menu command does this check
+  when the user asks for it.
+
+Consequences: The update of the application and `ts4tools simdata update` use the same library code and the same
+refusal codes. The application has its own copy of the code names (`SimDataUpdateReviewViewModel.RefusalCode`),
+because the names of the command line are in `TS4Tools.Cli`, and a test makes sure that each reason has a name. A
+new `SimDataRefusalReason` needs a name in both places. A review writes the new data of the dry run only when the
+SimData and the tuning resources that the dry run read still hold the same bytes. If the first-time user does not
+see the notice bar, its place or its colors are worth a new look.
+
+Links:
+
+- [`MainWindowViewModel.SimDataCheck.cs`](src/TS4Tools.UI/ViewModels/MainWindowViewModel.SimDataCheck.cs)
+- [`SimDataUpdateReviewViewModel.cs`](src/TS4Tools.UI/ViewModels/SimDataUpdateReviewViewModel.cs)
+- Entry D-0007, the rules of the update
+- Issue [#295](https://github.com/nawglan/TS4Tools/issues/295)
+
 ## D-0007: `simdata update` writes only what it can prove, and writes all of it or nothing
 
 - Date: 2026-12-23

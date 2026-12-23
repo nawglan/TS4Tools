@@ -155,6 +155,10 @@
                 <Separator />
                 <MenuItem Header="_FNV Hash Calculator..." Command="{Binding HashCalculatorCommand}" />
                 <MenuItem Header="_Package Statistics..." Command="{Binding PackageStatsCommand}" IsEnabled="{Binding HasOpenPackage}" />
+                <Separator />
+                <!-- A TS4Tools addition (issue #295): the SimData of the selected tuning or SimData, or every SimData of
+                     the package when no such row is selected. No legacy counterpart. -->
+                <MenuItem x:Name="UpdateSimDataMenuItem" Header="Update Sim_Data from Tuning..." Command="{Binding UpdateSimDataFromTuningCommand}" IsEnabled="{Binding HasOpenPackage}" />
             </MenuItem>
             <MenuItem Header="_View">
                 <MenuItem Header="_Refresh" Command="{Binding RefreshCommand}" InputGesture="F5" IsEnabled="{Binding HasOpenPackage}" />
@@ -289,6 +293,27 @@
                     </TextBlock.IsVisible>
                 </TextBlock>
             </ctrl:StatusBarPanel>
+        </Border>
+
+        <!-- The notice of SimData that differs from its tuning after a commit (issue #295, step 4). It sits above the
+             status bar and is not a status: the next status does not remove it. It goes on Dismiss, on a close of the
+             package, and when a later check finds no difference. No legacy counterpart: s4pe does not compare a tuning
+             with its SimData. -->
+        <Border x:Name="SimDataNoticeBar" DockPanel.Dock="Bottom" IsVisible="{Binding HasSimDataNotice}"
+                IsEnabled="{Binding !IsSaving}" Padding="8,4" BorderThickness="0,1,0,0"
+                BorderBrush="{DynamicResource SystemControlForegroundBaseMediumLowBrush}"
+                Background="{DynamicResource SystemControlBackgroundListLowBrush}">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="8,0,0,0">
+                    <Button x:Name="SimDataNoticeReviewButton" Content="Review and Update..."
+                            Command="{Binding ReviewSimDataNoticeCommand}" Padding="8,2" />
+                    <Button x:Name="SimDataNoticeDismissButton" Content="Dismiss"
+                            Command="{Binding DismissSimDataNoticeCommand}" Padding="8,2" />
+                </StackPanel>
+                <TextBlock x:Name="SimDataNoticeTextBlock" Text="{Binding SimDataNoticeText}" VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis" MaxLines="1"
+                           ToolTip.Tip="{Binding SimDataNoticeText, Converter={x:Static ctrl:NullWhenEmptyConverter.Instance}}" />
+            </DockPanel>
         </Border>
 
         <!-- Main Content.

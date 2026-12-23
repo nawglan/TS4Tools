@@ -185,6 +185,16 @@ public sealed class ResourceOpsDialogService : IResourceOpsDialogService
         await ButtonsDialog.ShowMessageAsync(GetMainWindow(), message, title);
     }
 
+    /// <inheritdoc />
+    /// <remarks>No legacy counterpart: s4pe does not compare a tuning with its SimData.</remarks>
+    public async Task<bool> ShowSimDataUpdateAsync(SimDataUpdateReviewViewModel review)
+    {
+        var owner = GetMainWindow();
+        if (owner == null) return false;
+        var dialog = new SimDataUpdateWindow { DataContext = review };
+        return await dialog.ShowDialog<bool>(owner);
+    }
+
     private static List<string> LocalPaths(IEnumerable<IStorageItem> items) => StorageItemPaths.LocalPaths(items);
 
     private static Window? GetMainWindow() => AvaloniaStorageService.Instance.MainWindow;

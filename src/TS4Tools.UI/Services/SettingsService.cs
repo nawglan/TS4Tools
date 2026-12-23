@@ -234,6 +234,13 @@ public sealed class AppSettings
     public bool PrettyPrintXml { get; set; } = true;
 
     /// <summary>
+    /// Whether the application checks the SimData of the same instance after a commit of tuning XML, and shows a notice
+    /// when a value differs (GitHub issue 295, step 4). Off: no check after a commit; Tools > Update SimData from Tuning
+    /// still works. No legacy counterpart: s4pe does not compare a tuning with its SimData.
+    /// </summary>
+    public bool CheckSimDataAfterCommit { get; set; } = true;
+
+    /// <summary>
     /// When true, always show hex view instead of automatic preview selection.
     /// </summary>
     /// <remarks>
