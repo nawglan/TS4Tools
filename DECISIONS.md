@@ -65,11 +65,15 @@ Decision: The application follows five rules.
 
 - The check after a commit shows a notice bar above the status bar. It does not open a dialog. The notice of a
   SimData stays until one of these: the user dismisses it; the package closes or another package opens; a later
-  check after a commit finds no difference for it; a review finds no difference for it; or the user clicks Update
-  in a review that lists it. After Update the notice stays only for a SimData whose write failed (it changed since
-  the review, its entry is gone, the write was refused, the package closed) or whose dry run gave an error. A
-  SimData that the review shows as not written because of a refused value loses its notice: the user saw the list
-  and chose. Cancel keeps every notice.
+  check after a commit or a review finds no difference for it; a later check or a review finds that the SimData is
+  no longer in the package (it is marked deleted, or its key has another type now); or the user clicks Update in a
+  review that lists it. After Update the notice stays only for a SimData whose write failed (it changed since the
+  review, its entry is gone, the write was refused, the package closed) or whose dry run gave an error. A SimData
+  that the review shows as not written because of a refused value loses its notice: the user saw the list and
+  chose. A check or a review that cannot compare a SimData (the SimData or its tuning cannot be read, or a combined
+  tuning that cannot be read can hold its tuning) keeps its notice and makes none. Cancel keeps every notice. A
+  notice follows the entry of its SimData through a key change and a change of its place among SimData with one
+  key, and its key and place through a save, which makes new entries.
 - The check runs in the background. It reads the package on the UI thread and compares on the thread pool. It does
   not hold the busy state, and it never writes.
 - Nothing is written before the user sees the review dialog and clicks Update. Cancel is the default button.

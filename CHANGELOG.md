@@ -180,10 +180,12 @@ The close of the main window while an external program is open (#324):
   built-in editor and each change from outside it that writes your data (the external editor, a helper, the hex
   editor, Replace Resource, the save of the state machine editor) start the check. Add Resource, an import, a paste,
   Duplicate and a commit of combined tuning do not. When a value differs, a notice above the status bar says so, with
-  "Review and Update..." and "Dismiss". The notice goes when you dismiss it, when the package closes, when a later
-  check or a review finds no difference, and after Update for each SimData of the review, except one whose write
-  failed. The check never changes a SimData, and a tuning with no SimData gets none. The setting "Check the SimData
-  after a commit of tuning" (on by default) turns the check off.
+  "Review and Update..." and "Dismiss". The notice of a SimData goes when you dismiss it, when the package closes,
+  when a later check or a review finds no difference or finds that the SimData is no longer in the package (marked
+  deleted, or given a key of another type), and after Update for each SimData of the review, except one whose write
+  failed or that could not be compared. A check or a review that cannot compare a SimData (for example, its tuning
+  cannot be read) keeps its notice. The check never changes a SimData, and a tuning with no SimData gets none. The
+  setting "Check the SimData after a commit of tuning" (on by default) turns the check off.
 - Tools > Update SimData from Tuning reviews the update of the SimData of the selected rows, or of every SimData of
   the package when no tuning or SimData row is selected (#295). The dialog lists each value to write, each refused
   value with its reason code, and the warnings and errors. Nothing is written until you click Update. As with
