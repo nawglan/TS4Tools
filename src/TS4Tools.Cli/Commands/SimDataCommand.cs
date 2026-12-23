@@ -88,16 +88,21 @@ internal static partial class SimDataCommand
         its default for any other text (game-does-not-read). Every other form, such as 007, 0x10,
         True for a number (also in a reference column), or nan, is refused (form-not-written):
         the update makes no claim about how the game reads it. In a reference column the same
-        code refuses a text that is no plain name: one with the form of a number (only digits,
-        +, -, _ and white space, such as +5, 1_000 or 1 2: a rule wider than Python's int() on
-        purpose; ASCII digits above 64 bits get out-of-range), one that starts with 0x, 0b or
-        0o after an optional + or - (the form of a number in another base, also 0x1F), one
-        with ., / or \ or with : as its second character (the game can hash only a part of
-        it), one with white space around it (the check removes it before it hashes the name),
-        and one with a character that is not printable ASCII (the names of the game data have
-        only those). Except for white space, the refusal says to write the instance number of
+        code refuses a text that is no plain name. A text gets the sentence of the first rule
+        that it meets, in this order: one that starts with 0x, 0b or 0o after optional white
+        space and an optional + or - (the prefix of a number in another base, also 0x1F), a
+        number in another form (such as 007), one with the form of a number (only
+        digits, +, -, _ and white space, such as +5, 1_000 or 1 2: a rule wider than Python's
+        int() on purpose), one with white space around it (the check removes it before it
+        hashes the name), one with a character that is not printable ASCII (the names of the
+        game data have only those), and one with ., / or \ or with : as its second character
+        (the game can hash only a part of it). So ' +5' gets the sentence of the form of a
+        number, not the white space sentence. ASCII digits above 64 bits get out-of-range
+        before these rules. The sentences of the prefix, the form of a number, a character
+        that is not printable ASCII and ., / or \ or : say to write the instance number of
         the resource in plain decimal digits in the tuning: an FNV-64 number beside the tuning
-        value is the hash of the text, which the update does not write for such a text. check
+        value is the hash of the text, which the update does not write for such a text.
+        out-of-range, a number in another form and white space give no such step. check
         still reads all these texts (for example 1 for a Boolean, or 0x10 for an integer) and
         counts them as before.
         It refuses each other difference with a reason code:

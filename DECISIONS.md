@@ -69,24 +69,25 @@ Decision: `ts4tools simdata update` follows four rules.
   update writes `--output` as an unchanged copy.
 - It writes a number, a Boolean or a float only when the text of the tuning has one plain form. It refuses every
   other text: `007`, hex and `nan` get the code `form-not-written`, and a Boolean that a tunable of type `bool` does
-  not read, such as `1`, gets `game-does-not-read`. The sentence of a refusal states only what the game scripts
+  not read, such as `1`, gets `game-does-not-read`. The sentence of such a refusal states only what the game scripts
   prove for every tunable class of the column type.
 - It writes a reference that the tuning gives as a plain name as the plain FNV-64 hash of the lower-case name, and
   never adds or clears the high bit. `simdata check` stays wider: it accepts the hash with or without the high bit,
-  because it reads mods. It refuses a text that is no plain name, with the code `form-not-written`: a text with
-  the form of a number (`+5`, `1_000`, `1 2`, a digit of another script: a rule wider than Python's `int()` on
-  purpose, so that it takes each text that `int()` reads), except a number of ASCII digits larger than 64 bits, which
-  gets `out-of-range`, a text that starts with `0x`, `0b` or `0o` after an optional `+` or `-` (the form of a number
-  in another base, also `0x1F`, which the check reads as a number), a text with `.`, `/` or `\` or with `:` as its
-  second character, a text with white space around it, and a text with a character that is not printable ASCII.
-  The reason: the game's reader for a reference name (`get_resource_key`, `core/sims4/resources.py` lines 254-265)
-  tries `int(text)` first, and when `int()` refuses the text, it hashes
-  `os.path.splitext(os.path.split(text)[1])[0]` with no trim, which can be only a part of the text. The check trims
-  the text and hashes all of it, so a hash of such a text can differ from the one that the game makes. The update
-  does not write that hash: the refusal says to write the instance number of the resource in plain decimal digits in
-  the tuning, or to change the SimData by hand. The names of the game data of December 2026 have only printable ASCII
-  characters, and the lower-case rule of the game for other characters is not visible. No name cell of that game data
-  has a text that the update refuses.
+  because it reads mods. The update refuses a text that is no plain name. `docs/agent-guide.md`, "simdata update",
+  lists those texts with their codes. Each kind has its own reason:
+  - A text with the form of a number, such as `+5`, `1_000` or `1 2`. The game's reader for a reference name
+    (`get_resource_key`, `core/sims4/resources.py` lines 254-265) tries `int(text)` first, and `int()` reads `+5`
+    as the number 5. The rule is wider than `int()` on purpose, so that it takes each text that `int()` reads.
+  - A text that starts with `0x`, `0b` or `0o` after white space and an optional `+` or `-`. A reader with base 0
+    (`core/sims4/tuning/tunable.py` line 1390) can read such a text as a number.
+  - A text with `.`, `/` or `\`, or with `:` as its second character. When `int()` refuses a text,
+    `get_resource_key` hashes `os.path.splitext(os.path.split(text)[1])[0]`, which can be only a part of the text.
+  - A text with white space around it. The check removes that white space before it hashes the name, and
+    `get_resource_key` does not trim.
+  - A text with a character that is not printable ASCII. The names of the game data of December 2026 have only
+    printable ASCII characters, and the lower-case rule of the game for other characters is not visible.
+
+  No name cell of that game data has a text that the update refuses.
 
 Options that were not taken:
 

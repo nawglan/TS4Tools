@@ -1362,7 +1362,10 @@ public class SimDataUpdateCliTests
             + "changed on purpose then stays as it is. A key that matches no SimData");
         // The rule of a text with the form of a number is wider than int(): the help does not say what int() reads.
         text.Should().NotContain("int() reads or can read").And.Contain("a rule wider than Python's int() on purpose")
-            .And.Contain("the refusal says to write the instance number of the resource in plain decimal digits in the tuning")
+            .And.Contain("say to write the instance number of the resource in plain decimal digits in the tuning")
+            .And.Contain("A text gets the sentence of the first rule that it meets, in this order: one that starts with 0x")
+            .And.Contain("So ' +5' gets the sentence of the form of a number, not the white space sentence.")
+            .And.Contain("out-of-range, a number in another form and white space give no such step.")
             .And.NotContain("the game keeps it");
     }
 

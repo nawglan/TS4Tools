@@ -582,13 +582,17 @@ public static class SimDataTuningUpdate
 
                 if (reference && GameText.BasePrefix(raw))
                 {
-                    // 0x, 0b or 0o after an optional sign: the form of a number in another base. It comes before the
-                    // branch of a readable number, so that 0x1F and -0x1F in a reference column get the next step too.
-                    // The check reads 0x1F and -0x1F as a number (no FNV-64 number beside the tuning value), and it
-                    // hashes 0b101, +0x1F or 0xylo as a name.
+                    // 0x, 0b or 0o after optional white space and an optional sign: the prefix of a number in another
+                    // base. A reader with base 0 (tunable.py line 1390, int(text, 0)) can read such a text as a number,
+                    // and 0xylo is a name, so the update cannot tell the two apart. The test trims the text as the check
+                    // does, so that " 0x1F " and " 0b101" get this sentence too. It comes before the branch of a
+                    // readable number, so that 0x1F and -0x1F in a reference column get the next step too. The check
+                    // reads 0x1F and -0x1F as a number (no FNV-64 number beside the tuning value), and it hashes 0b101,
+                    // +0x1F or 0xylo as a name.
                     return new(SimDataRefusalReason.FormNotWritten,
-                        $"'{TuningXml.Cut(raw)}' starts with 0x, 0b or 0o after an optional + or -, the form of a number in another base, so the "
-                        + $"update does not write it as a name, and it writes a number only from plain decimal digits: {Step(readable)}");
+                        $"'{TuningXml.Cut(raw)}' starts with 0x, 0b or 0o after optional white space and an optional + or -, the prefix of a "
+                        + "number in another base, and the update does not tell such a number from a name that starts so, so it does not write "
+                        + $"the text as a name, and it writes a number only from plain decimal digits: {Step(readable)}");
                 }
 
                 if (readable)
@@ -1013,13 +1017,15 @@ internal static class GameText
     }
 
     /// <summary>
-    /// True when the text starts, after an optional <c>+</c> or <c>-</c>, with <c>0x</c>, <c>0b</c> or <c>0o</c> in any
-    /// letter case: the form of a number in another base. In a reference column the update does not write such a text
-    /// as a name, and it does not write it as a number either (it writes a number only from plain decimal digits).
+    /// True when the text, after the removal of the white space around it (the trim of the check), starts, after an
+    /// optional <c>+</c> or <c>-</c>, with <c>0x</c>, <c>0b</c> or <c>0o</c> in any letter case: the prefix of a number
+    /// in another base. Such a text can also be a name (<c>0xylo</c>). In a reference column the update does not write
+    /// such a text as a name, and it does not write it as a number either (it writes a number only from plain decimal
+    /// digits).
     /// </summary>
     internal static bool BasePrefix(string text)
     {
-        var span = text.AsSpan();
+        var span = text.AsSpan().Trim();
         if (span.StartsWith("+") || span.StartsWith("-"))
             span = span[1..];
         return span.Length >= 2 && span[0] == '0' && (span[1] | 0x20) is 'x' or 'b' or 'o';

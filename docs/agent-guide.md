@@ -1328,31 +1328,39 @@ number is allowed, because Python strips it. The update refuses other texts with
 - `form-not-written`: any other text that is not in the one plain form of the column type, for example `007`,
   `0x10`, `True` for a number, or `nan`. `True` and `False` in a reference column also get this code, because the
   check compares them with 1 and 0, not as a name. In a reference column this code also covers a text that is no
-  plain name:
+  plain name. The update tests the rules in the order of this list, and a text gets the sentence of the first rule
+  that it meets. So a text with white space around it gets the white space sentence only when no earlier rule takes
+  it: ` +5` gets the sentence of a text with the form of a number. Before these rules, `True` and `False` get their
+  own sentence (see above), and a number of ASCII digits (with an optional `-`) that is larger than 64 bits gets
+  `out-of-range`.
+  - A text that starts, after optional white space and an optional `+` or `-`, with `0x`, `0b` or `0o` in any letter
+    case: the prefix of a number in another base. A reader with base 0 can read such a text as a number, and a name
+    can also start so (`0xylo`), so the update does not write the text as a name. It writes a number only from plain
+    decimal digits, so it refuses also `0x1F`, which the check reads as a number.
+  - A number in another form that the check reads, for example `007` or a number with white space that is not
+    ASCII around it. This is the rule of the other column types.
   - A text with the form of a number, for example `+5`, `1_000`, `1 2` or a digit of another script. The rule: after
     the removal of every white space, every control character, `_`, `+` and `-`, at least one character is left and
     each one is a decimal digit (Unicode category Nd). The game's reader for a reference name (`get_resource_key`)
     tries `int(text)` first and hashes the text only when `int()` refuses it. The rule is wider than `int()` on
     purpose, so that it takes each text that `int()` reads: `int()` refuses `1 2` and `5-5`, and the game's Python
-    3.7 (Unicode 11.0.0) refuses some digits that are newer. One exception: a number of ASCII digits (with an
-    optional `-`) that is larger than 64 bits gets `out-of-range`.
-  - A text that starts, after an optional `+` or `-`, with `0x`, `0b` or `0o` in any letter case: the form of a number
-    in another base. The update writes a number only from plain decimal digits, so it refuses also `0x1F`, which
-    the check reads as a number.
-  - A text with `.`, `/` or `\`, or with `:` as its second character. `get_resource_key` can hash only a part of it:
-    the part after the last path separator (on Windows also after a drive) and before the extension.
+    3.7 (Unicode 11.0.0) refuses some digits that are newer.
   - A text with white space around it. The check removes it before it hashes the name.
   - A text with a character that is not printable ASCII (0x20 to 0x7E), for example `buff_Café` or a newline inside.
     The 1,414 names of the game data of December 2026 that the check compares as a name use only `0`-`9`, `A`-`Z`,
     `a`-`z`, `_` and a space inside four of them (for example `puheadModifier_ Ears_RotateIn`). The lower-case rule
     of the game for the hash of other characters is not visible.
+  - A text with `.`, `/` or `\`, or with `:` as its second character. `get_resource_key` can hash only a part of it:
+    the part after the last path separator (on Windows also after a drive) and before the extension.
 
-  For a text with white space around it, the refusal says to remove the white space. For the other texts above, it
-  says to write the instance number of the resource in plain decimal digits in the tuning, or to change the SimData
-  by hand. An FNV-64 number beside the tuning value is the hash of the text, which the update does not write for such
-  a text. `ts4tools list <package>` shows the instance of each resource in hex (write it in decimal), and
-  `ts4tools hash <name> --algorithm fnv64 --decimal` prints the FNV-64 hash of the lower-case name of a tuning in
-  decimal (for `buff_Dust_Clean_FreshNFrisky`, 3114134875984001044).
+  The sentences of a text with the prefix of another base, a text with the form of a number, a text that is not
+  printable ASCII, and a text with `.`, `/`, `\` or a drive colon say to write the instance number of the resource in
+  plain decimal digits in the tuning, or to change the SimData by hand. An FNV-64 number beside the tuning value is
+  the hash of the text, which the update does not write for such a text. The sentence of a text with white space
+  around it says to remove the white space. `out-of-range` and the sentence of a number in another form give
+  no instance number step. `ts4tools list <package>` shows the instance of each resource in hex (write it in
+  decimal), and `ts4tools hash <name> --algorithm fnv64 --decimal` prints the FNV-64 hash of the lower-case name of a
+  tuning in decimal (for `buff_Dust_Clean_FreshNFrisky`, 3114134875984001044).
 
   The update makes no claim about how the game reads the other texts of this code. The game scripts do
   not say which kind of tunable stands in which column type, and kinds of tunables read such texts in different

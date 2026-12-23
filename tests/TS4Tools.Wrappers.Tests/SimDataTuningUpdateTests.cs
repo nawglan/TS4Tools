@@ -249,7 +249,7 @@ public class SimDataTuningUpdateTests
     // Texts in a reference column that the update does not hash: a text with the form of a number, a number larger
     // than 64 bits, a text with a '.', a path separator or a drive colon (get_resource_key can hash only a part of it),
     // a text with white space around it (the check removes it), a text that is not printable ASCII, and a text with
-    // the prefix of another base.
+    // the prefix of a number in another base.
     [Theory]
     [InlineData("+5", SimDataRefusalReason.FormNotWritten, "so it has the form of a number, and the update does not write it as a name")]
     [InlineData("1_000", SimDataRefusalReason.FormNotWritten, "so it has the form of a number, and the update does not write it as a name")]
@@ -286,6 +286,10 @@ public class SimDataTuningUpdateTests
         + "number, and the update does not write it as a name: write the instance number of the resource in "
         + "plain decimal digits in the tuning, or change the SimData by hand (the FNV-64 number beside the "
         + "tuning value is the hash of the text, which the update does not write for this text)")]
+    [InlineData(" +5", "' +5' has only digits, '+', '-', '_', white space and control characters, so it has the form of a "
+        + "number, and the update does not write it as a name: write the instance number of the resource in "
+        + "plain decimal digits in the tuning, or change the SimData by hand (the FNV-64 number beside the "
+        + "tuning value is the hash of the text, which the update does not write for this text)")]
     [InlineData("1 2", "'1 2' has only digits, '+', '-', '_', white space and control characters, so it has the form of a "
         + "number, and the update does not write it as a name: write the instance number of the resource in "
         + "plain decimal digits in the tuning, or change the SimData by hand (the FNV-64 number beside the "
@@ -294,28 +298,49 @@ public class SimDataTuningUpdateTests
         + "number, and the update does not write it as a name: write the instance number of the resource in "
         + "plain decimal digits in the tuning, or change the SimData by hand (the FNV-64 number beside the "
         + "tuning value is the hash of the text, which the update does not write for this text)")]
-    [InlineData("0b101", "'0b101' starts with 0x, 0b or 0o after an optional + or -, the form of a number in another base, so "
-        + "the update does not write it as a name, and it writes a number only from plain decimal digits: write"
-        + " the instance number of the resource in plain decimal digits in the tuning, or change the SimData by"
-        + " hand (the FNV-64 number beside the tuning value is the hash of the text, which the update does not "
+    [InlineData("0b101", "'0b101' starts with 0x, 0b or 0o after optional white space and an optional + or -, the prefix of a "
+        + "number in another base, and the update does not tell such a number from a name that starts so, so it"
+        + " does not write the text as a name, and it writes a number only from plain decimal digits: write the"
+        + " instance number of the resource in plain decimal digits in the tuning, or change the SimData by "
+        + "hand (the FNV-64 number beside the tuning value is the hash of the text, which the update does not "
         + "write for this text)")]
-    [InlineData("0x1F", "'0x1F' starts with 0x, 0b or 0o after an optional + or -, the form of a number in another base, so "
-        + "the update does not write it as a name, and it writes a number only from plain decimal digits: write"
-        + " the instance number of the resource in plain decimal digits in the tuning, or change the SimData by"
-        + " hand")]
-    [InlineData("-0x1F", "'-0x1F' starts with 0x, 0b or 0o after an optional + or -, the form of a number in another base, so "
-        + "the update does not write it as a name, and it writes a number only from plain decimal digits: write"
-        + " the instance number of the resource in plain decimal digits in the tuning, or change the SimData by"
-        + " hand")]
-    [InlineData("0X1f", "'0X1f' starts with 0x, 0b or 0o after an optional + or -, the form of a number in another base, so "
-        + "the update does not write it as a name, and it writes a number only from plain decimal digits: write"
-        + " the instance number of the resource in plain decimal digits in the tuning, or change the SimData by"
-        + " hand")]
-    [InlineData("0xylo", "'0xylo' starts with 0x, 0b or 0o after an optional + or -, the form of a number in another base, so "
-        + "the update does not write it as a name, and it writes a number only from plain decimal digits: write"
-        + " the instance number of the resource in plain decimal digits in the tuning, or change the SimData by"
-        + " hand (the FNV-64 number beside the tuning value is the hash of the text, which the update does not "
+    [InlineData("0x1F", "'0x1F' starts with 0x, 0b or 0o after optional white space and an optional + or -, the prefix of a "
+        + "number in another base, and the update does not tell such a number from a name that starts so, so it"
+        + " does not write the text as a name, and it writes a number only from plain decimal digits: write the"
+        + " instance number of the resource in plain decimal digits in the tuning, or change the SimData by "
+        + "hand")]
+    [InlineData("-0x1F", "'-0x1F' starts with 0x, 0b or 0o after optional white space and an optional + or -, the prefix of a "
+        + "number in another base, and the update does not tell such a number from a name that starts so, so it"
+        + " does not write the text as a name, and it writes a number only from plain decimal digits: write the"
+        + " instance number of the resource in plain decimal digits in the tuning, or change the SimData by "
+        + "hand")]
+    [InlineData("0X1f", "'0X1f' starts with 0x, 0b or 0o after optional white space and an optional + or -, the prefix of a "
+        + "number in another base, and the update does not tell such a number from a name that starts so, so it"
+        + " does not write the text as a name, and it writes a number only from plain decimal digits: write the"
+        + " instance number of the resource in plain decimal digits in the tuning, or change the SimData by "
+        + "hand")]
+    [InlineData("0xylo", "'0xylo' starts with 0x, 0b or 0o after optional white space and an optional + or -, the prefix of a "
+        + "number in another base, and the update does not tell such a number from a name that starts so, so it"
+        + " does not write the text as a name, and it writes a number only from plain decimal digits: write the"
+        + " instance number of the resource in plain decimal digits in the tuning, or change the SimData by "
+        + "hand (the FNV-64 number beside the tuning value is the hash of the text, which the update does not "
         + "write for this text)")]
+    [InlineData(" 0x1F ", "' 0x1F ' starts with 0x, 0b or 0o after optional white space and an optional + or -, the prefix of a"
+        + " number in another base, and the update does not tell such a number from a name that starts so, so "
+        + "it does not write the text as a name, and it writes a number only from plain decimal digits: write "
+        + "the instance number of the resource in plain decimal digits in the tuning, or change the SimData by "
+        + "hand")]
+    [InlineData(" 0b101", "' 0b101' starts with 0x, 0b or 0o after optional white space and an optional + or -, the prefix of a"
+        + " number in another base, and the update does not tell such a number from a name that starts so, so "
+        + "it does not write the text as a name, and it writes a number only from plain decimal digits: write "
+        + "the instance number of the resource in plain decimal digits in the tuning, or change the SimData by "
+        + "hand (the FNV-64 number beside the tuning value is the hash of the text, which the update does not "
+        + "write for this text)")]
+    [InlineData("0x1F\u3000", "'0x1F\u3000' starts with 0x, 0b or 0o after optional white space and an optional + or -, the prefix "
+        + "of a number in another base, and the update does not tell such a number from a name that starts so, "
+        + "so it does not write the text as a name, and it writes a number only from plain decimal digits: "
+        + "write the instance number of the resource in plain decimal digits in the tuning, or change the "
+        + "SimData by hand")]
     [InlineData(" slot ", "' slot ' has white space around it, which the check removes before it hashes the name, and the "
         + "update writes the hash of a name only from a text with none: remove the white space in the tuning")]
     [InlineData(" a/b", "' a/b' has white space around it, which the check removes before it hashes the name, and the update "
@@ -349,6 +374,7 @@ public class SimDataTuningUpdateTests
     [Theory]
     [InlineData("0x1F")]
     [InlineData("-0x1F")]
+    [InlineData(" 0x1F ")]
     public void PrefixInAColumnThatIsNoReference_KeepsTheGeneralSentence(string text) =>
         ShouldRefuse(Update($"<T n=\"c\">{text}</T>", OneColumn("Int32", "12")), "c",
             "the update writes a number only from decimal digits with an optional '-', no leading zero and only ASCII white space around them",
@@ -456,8 +482,8 @@ public class SimDataTuningUpdateTests
     [InlineData("Int32", "\u00A05", "20", SimDataRefusalReason.FormNotWritten, "does not write")]
     [InlineData("Int32", "007", "20", SimDataRefusalReason.FormNotWritten, "does not write '007'")]
     [InlineData("Int32", "0x10", "20", SimDataRefusalReason.FormNotWritten, "does not write '0x10'")]
-    [InlineData("UInt64", "0x10", "6", SimDataRefusalReason.FormNotWritten, "'0x10' starts with 0x, 0b or 0o after an optional + or -, the form of a number in another base")]
-    [InlineData("TableSetReference", "0x10", "6", SimDataRefusalReason.FormNotWritten, "'0x10' starts with 0x, 0b or 0o after an optional + or -, the form of a number in another base")]
+    [InlineData("UInt64", "0x10", "6", SimDataRefusalReason.FormNotWritten, "'0x10' starts with 0x, 0b or 0o after optional white space and an optional + or -, the prefix of a number in another base")]
+    [InlineData("TableSetReference", "0x10", "6", SimDataRefusalReason.FormNotWritten, "'0x10' starts with 0x, 0b or 0o after optional white space and an optional + or -, the prefix of a number in another base")]
     [InlineData("LocalizationKey", "007", "0x00000000", SimDataRefusalReason.FormNotWritten, "does not write '007'")]
     [InlineData("Single", "nan", "1", SimDataRefusalReason.FormNotWritten, "does not write 'nan'")]
     [InlineData("Single", "Infinity", "1", SimDataRefusalReason.FormNotWritten, "does not write 'Infinity'")]
