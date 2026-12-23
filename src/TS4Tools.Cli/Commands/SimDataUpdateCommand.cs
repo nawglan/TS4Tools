@@ -102,6 +102,9 @@ internal static partial class SimDataCommand
 
         public List<string> Notes { get; } = [];
 
+        /// <summary>The warning for the keys that match no SimData of the inputs that were read, when an input was not read.</summary>
+        public string? KeyWarning { get; set; }
+
         public int Inputs { get; set; }
 
         /// <summary>The JSON document on standard output, once the report started it.</summary>
@@ -156,14 +159,15 @@ internal static partial class SimDataCommand
             var (inputs, warnings) = await BuildInputsAsync(paths, packages, context, filter).ConfigureAwait(false);
             run.Inputs = inputs.Count;
             run.Totals.Warnings = warnings;
-            // A key cannot match an input that was not read: with an input error, the run reports that error and
-            // not the key.
-            if (keys is not null && !inputs.Any(i => i.Error is not null)
-                && keys.Where(k => !filter.Matched.Contains(k)).ToList() is { Count: > 0 } unmatched)
+            if (keys is not null && keys.Where(k => !filter.Matched.Contains(k)).ToList() is { Count: > 0 } unmatched)
             {
-                throw new CliException(unmatched.Count == 1
-                    ? $"--key {KeyFormat.Compact(unmatched[0])} matches no SimData of the input"
-                    : $"--key {string.Join(",", unmatched.Select(KeyFormat.Compact))} match no SimData of the input");
+                string named = $"--key {string.Join(",", unmatched.Select(KeyFormat.Compact))} {(unmatched.Count == 1 ? "matches" : "match")}";
+                // A key can be in an input that was not read: with an input error, the input error is the error of
+                // the run, and the key gets a warning (also when no input was read).
+                if (!inputs.Any(i => i.Error is not null))
+                    throw new CliException($"{named} no SimData of the input");
+                run.KeyWarning = $"{named} no SimData of the inputs that were read. An input was not read, so the key can be in that input";
+                run.Totals.Warnings++;
             }
 
             return await RunUpdateAsync(run, inputs, filter, package, filter.Source, output, outputExisted, asJson, context).ConfigureAwait(false);
@@ -365,6 +369,8 @@ internal static partial class SimDataCommand
         {
             foreach (var spec in run.InputErrors)
                 context.Err.WriteLine($"error: {Quote(context.Redactor.Redact(spec.Path))}: {Printable(context.Redactor.Redact(spec.Error))}");
+            if (run.KeyWarning is not null)
+                context.Warn("simdata: " + run.KeyWarning);
             foreach (var item in items)
                 WriteUpdateText(item, context);
             foreach (var note in run.Notes)
@@ -400,6 +406,16 @@ internal static partial class SimDataCommand
             json.Writer.WriteString("status", "error");
             json.Writer.WriteString("source", spec.Path);
             json.Writer.WriteString("text", context.Redactor.Redact(spec.Error ?? string.Empty));
+            json.Writer.WriteEndObject();
+            json.Drain();
+        }
+
+        if (run.KeyWarning is not null)
+        {
+            json.Writer.WriteStartObject();
+            json.Writer.WriteString("status", "warning");
+            json.Writer.WriteString("source", "--key");
+            json.Writer.WriteString("text", run.KeyWarning);
             json.Writer.WriteEndObject();
             json.Drain();
         }

@@ -148,7 +148,9 @@ internal static partial class SimDataCommand
                                   refused or a SimData gives an error.
           --key <key>[,<key>..]   Update only the SimData with these keys (any key form of the
                                   tool). A key that matches no SimData of the input is an error.
-                                  With an input error, the run reports that error instead.
+                                  With an input error, that error is the error of the run, and
+                                  such a key gets a warning: the key can be in the input that
+                                  was not read.
                                   A SimData that an author changed on purpose then stays as it is.
           --json                  Write the result as JSON on standard output (findings with the
                                   status updated, would-update, refused, error or warning, then a

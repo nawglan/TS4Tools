@@ -1385,12 +1385,20 @@ Where it writes:
   other values, a `note:` line counts them. `pack` converts such a file, as any edited SimData XML.
 - Every result is computed before the first write. When a write in a folder fails, `note:` lines say which files
   changed and which did not. Ctrl+C before the writes changes nothing.
+- The writes use temporary files with the name `<file>.tmp-xxxxxxxx`: two beside `--output` for a package (the copy,
+  and the file that the save of that copy writes beside it), and one beside each SimData file of an unpack folder or
+  a list of files. A failed run removes them. Ctrl+C or Ctrl+\ during the writes stops the run: the tool removes the
+  temporary file of the write in progress, does not start the next write, and the `note:` lines say which files
+  changed. SIGTERM, SIGHUP and SIGKILL end the tool at once and can leave temporary files: delete them. In an unpack
+  folder, a file left in `resources/` has a name that `pack` reads as a key, so `pack` adds it as a
+  duplicate resource.
 
 All or nothing: when a difference is refused or a SimData gives an error, nothing is written and the exit code is 1.
 `--partial` writes what it can (each SimData with its cells that are not refused), still prints each `refused` line,
 and exits 1. `--dry-run` writes nothing, with the exit code of the run that writes. `--key` updates only the SimData
-with those keys (any key form of the tool). A key that matches no SimData of the input is an error. When an input cannot be read, the run reports that error
-instead. Exit code 0 means
+with those keys (any key form of the tool). A key that matches no SimData of the input is an error. When an input cannot be read, that error is the error of
+the run, and a `warning:` line (with `--json`, a `warning` finding with the source `--key`) names each key that
+matches no SimData of the inputs that were read, because the key can be in the input that was not read. Exit code 0 means
 that each difference of the selected SimData is written (with `--dry-run`: can be written) and nothing failed. A path
 that does not exist, or a package that cannot be read, gives the error line of `simdata check` and exit code 1, also
 with `--output`. A `<path>` that is a folder or a file that is no package, given with `--output`, is a usage error

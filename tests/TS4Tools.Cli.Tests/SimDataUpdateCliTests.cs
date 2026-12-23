@@ -1187,13 +1187,17 @@ public class SimDataUpdateCliTests
         var check = await CliRunner.RunAsync(["simdata", "check", path, .. json]);
 
         run.ExitCode.Should().Be(1);
-        run.Err.Should().NotContain("matches no SimData");
+        run.Err.Should().NotContain("error: --key");
         if (asJson)
         {
-            // With --json the error is a finding, with the text of the finding of 'simdata check'.
+            // With --json the error is a finding, with the text of the finding of 'simdata check'. The key gets a
+            // warning finding (no input was read, so the key can be in the input).
             using var doc = JsonDocument.Parse(run.Out);
             using var checkDoc = JsonDocument.Parse(check.Out);
-            var finding = doc.RootElement.GetProperty("findings").EnumerateArray().Should().ContainSingle().Which;
+            var findings = doc.RootElement.GetProperty("findings").EnumerateArray().ToList();
+            findings.Should().HaveCount(2);
+            findings[1].GetProperty("status").GetString().Should().Be("warning");
+            var finding = findings[0];
             finding.GetProperty("status").GetString().Should().Be("error");
             finding.GetProperty("text").GetString().Should()
                 .Be(checkDoc.RootElement.GetProperty("findings").EnumerateArray().Single().GetProperty("text").GetString());
@@ -1203,6 +1207,50 @@ public class SimDataUpdateCliTests
         {
             string line = check.Err.Split('\n').Single(l => l.StartsWith("error: ", StringComparison.Ordinal)).TrimEnd('\r');
             run.Err.Split('\n').Select(l => l.TrimEnd('\r')).Should().Contain(line);
+            run.Err.Should().Contain($"warning: simdata: --key {key} matches no SimData of the inputs that were read.");
+        }
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task KeyThatMatchesNothing_WithAnInputError_GetsAWarning(bool partial, bool asJson)
+    {
+        // An unpack folder that is read, a path that does not exist, a key of the folder and a key with a typo.
+        using var scratch = new Scratch();
+        string work = scratch.PathOf("work");
+        (await CliRunner.RunAsync("unpack", await PackageAsync(scratch), work)).ExitCode.Should().Be(0);
+        string missing = scratch.PathOf("missing");
+        string typo = "545AC67A:0017E8F6:00000000000000FF";
+        string[] extra = [.. (partial ? new[] { "--partial" } : []), .. (asJson ? new[] { "--json" } : [])];
+
+        var run = await CliRunner.RunAsync(["simdata", "update", work, missing, "--key", $"545AC67A:0017E8F6:0000000000000002,{typo}", .. extra]);
+
+        run.ExitCode.Should().Be(1, "the input error stays the cause");
+        string text = $"--key {typo} matches no SimData of the inputs that were read. An input was not read, so the key can be in that input";
+        run.Err.Should().NotContain("error: --key");
+        string simData = Directory.EnumerateFiles(Path.Combine(work, "resources"), "545AC67A_0017E8F6_0000000000000002*").Single();
+        if (partial)
+            (await File.ReadAllBytesAsync(simData, Ct)).Should().Equal(SimData("buff_b", 3), "--partial writes the SimData that was read");
+        else
+            (await File.ReadAllBytesAsync(simData, Ct)).Should().Equal(SimData("buff_b", 20));
+        if (asJson)
+        {
+            using var doc = JsonDocument.Parse(run.Out);
+            var findings = doc.RootElement.GetProperty("findings").EnumerateArray().ToList();
+            findings.Should().ContainSingle(f => f.GetProperty("status").GetString() == "error");
+            var warning = findings.Should().ContainSingle(f => f.GetProperty("status").GetString() == "warning").Which;
+            warning.GetProperty("source").GetString().Should().Be("--key");
+            warning.GetProperty("text").GetString().Should().Be(text);
+            doc.RootElement.GetProperty("summary").GetProperty("warnings").GetInt32().Should().Be(1);
+            doc.RootElement.GetProperty("summary").GetProperty("errors").GetInt32().Should().Be(1);
+        }
+        else
+        {
+            run.Err.Should().Contain($"warning: simdata: {text}{NL}");
+            run.Err.Should().Contain("errors: 1, warnings: 1");
         }
     }
 

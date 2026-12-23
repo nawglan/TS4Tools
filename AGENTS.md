@@ -462,7 +462,9 @@ Notes:
   (`<output>.tmp-xxxxxxxx`, the part of the output name cut when the whole name would have more than 255 bytes) and
   rename it. `replace` without `--output` writes such a file beside the package and copies it back over the package.
   If that copy fails, the file is kept and the error names it. `replace --output` writes two: a copy of the package,
-  and the file that the save of that copy writes beside it. A failed run removes the files, and so do Ctrl+C and
+  and the file that the save of that copy writes beside it. `simdata update` writes two for a package (the same as
+  `replace --output`), and one beside each SimData file that it writes in an unpack folder or a list of files. A
+  failed run removes the files, and so do Ctrl+C and
   Ctrl+\ (`error: cancelled`, exit 1). SIGTERM, SIGHUP and SIGKILL end the tool at once and can leave them: delete
   them.
 - Never point `pack`, `replace` or `--output` at files in the game install or a user's Mods folder; write to a scratch copy.
