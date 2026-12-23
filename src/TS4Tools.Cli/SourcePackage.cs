@@ -109,11 +109,11 @@ internal sealed class SourcePackage : IAsyncDisposable
     /// <summary>
     /// True when <see cref="ChangedSinceOpen"/>, or when the file that the path names now has another length or write
     /// time than the open file: another program moved or copied a new file to the path, or a link of the path now
-    /// leads to another file. The path is followed to its final target (a link, a chain of links, a relative link and
-    /// a link in a parent folder), so a package given through a link is no change. A hard link names the open file
-    /// itself.
+    /// leads to another file. The system opens the path, so it follows each link as it does at the open (a chain of
+    /// links, a relative target, a link in a parent folder), and a package given through a link is no change. A hard
+    /// link names the open file itself.
     /// </summary>
-    public bool ChangedOrReplacedSinceOpen() => ChangedSinceOpen() || StampOfTarget(Path) != _stamp;
+    public bool ChangedOrReplacedSinceOpen() => ChangedSinceOpen() || StampOfPath() != _stamp;
 
     /// <summary>
     /// True when the file that the path names now holds the bytes that were hashed at <see cref="OpenAsync"/>. It
@@ -137,17 +137,16 @@ internal sealed class SourcePackage : IAsyncDisposable
         }
     }
 
-    /// <summary>The stamp of the file that <paramref name="path"/> names after all its links, or null when there is none.</summary>
-    private static FileStamp? StampOfTarget(string path)
+    /// <summary>
+    /// The stamp of the file that <see cref="Path"/> names now, read through a new handle with the reader of the open
+    /// file, or null when the path cannot be opened. The system resolves the links of the path, as at the open.
+    /// </summary>
+    private FileStamp? StampOfPath()
     {
         try
         {
-            // The full path: for a relative path whose link has a relative target, .NET 10 resolves the final target
-            // against the root folder, not against the folder of the link.
-            path = System.IO.Path.GetFullPath(path);
-            if (new FileInfo(path).LinkTarget is null)
-                return FileStamp.Of(path);
-            return File.ResolveLinkTarget(path, returnFinalTarget: true) is { Exists: true } target ? FileStamp.Of(target.FullName) : null;
+            using var handle = File.OpenHandle(Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            return _readStamp(handle);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

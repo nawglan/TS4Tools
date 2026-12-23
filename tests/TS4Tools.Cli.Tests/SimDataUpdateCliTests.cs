@@ -493,7 +493,7 @@ public class SimDataUpdateCliTests
             File.CreateSymbolicLink(link, target);
     }
 
-    public static TheoryData<string> LinkForms => ["absolute", "relative", "chain", "parent-folder"];
+    public static TheoryData<string> LinkForms => ["absolute", "relative", "chain", "parent-folder", "dot-dot-below-linked-folder"];
 
     /// <summary>The path to give for <paramref name="package"/> in the link form <paramref name="form"/>.</summary>
     private static string Through(Scratch scratch, string package, string form)
@@ -510,6 +510,14 @@ public class SimDataUpdateCliTests
                 Link(scratch.PathOf("first.package"), package);
                 Link(scratch.PathOf("link.package"), scratch.PathOf("first.package"));
                 return scratch.PathOf("link.package");
+            case "dot-dot-below-linked-folder":
+                // lk/alias -> data/sub, data/sub/rel.package -> ../mod.package. The system resolves '..' in the real
+                // folder (data), not in the text of the path (lk).
+                Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(package)!, "sub"));
+                Directory.CreateDirectory(scratch.PathOf("lk"));
+                Link(Path.Combine(Path.GetDirectoryName(package)!, "sub", "rel.package"), Path.Combine("..", Path.GetFileName(package)));
+                Link(scratch.PathOf(Path.Combine("lk", "alias")), Path.Combine(Path.GetDirectoryName(package)!, "sub"), folder: true);
+                return scratch.PathOf(Path.Combine("lk", "alias", "rel.package"));
             default:
                 Link(scratch.PathOf("linked-folder"), Path.GetDirectoryName(package)!, folder: true);
                 return Path.Combine(scratch.PathOf("linked-folder"), Path.GetFileName(package));
@@ -583,9 +591,13 @@ public class SimDataUpdateCliTests
     [Fact]
     public async Task LinkThatIsRetargetedAfterTheRead_IsAChange()
     {
+        // The other package has a SimData value of 30 in place of 20, the same length and the same write time, so only
+        // its bytes tell it apart: the test does not depend on the clock of the file system.
         using var scratch = new Scratch();
         var package = await PackageAsync(scratch);
-        string other = await PackageAsync(scratch, name: "other.package");
+        string other = await PackageAsync(scratch, moodB: 30, name: "other.package");
+        new FileInfo(other).Length.Should().Be(new FileInfo(package).Length, "the test needs two files of one length");
+        File.SetLastWriteTimeUtc(other, File.GetLastWriteTimeUtc(package));
         string link = scratch.PathOf("link.package");
         Link(link, package);
         string output = scratch.PathOf("out.package");
@@ -727,7 +739,7 @@ public class SimDataUpdateCliTests
         var run = await CliRunner.RunAsync("simdata", "update", path, "--output", scratch.PathOf("o.package"));
 
         run.ExitCode.Should().Be(2);
-        run.Err.Should().Contain("--output is for a package");
+        run.Err.Should().Contain($"error: {Q(path)}: the file is no package (it does not start with DBPF), and --output is for a package");
     }
 
     // ---- an unpack folder and files ----
@@ -1156,6 +1168,42 @@ public class SimDataUpdateCliTests
         run.Err.Should().Contain("Wrote nothing: 1 error(s)");
         run.Err.Should().NotContain("--partial", "--partial cannot write anything");
         File.Exists(output).Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData("damaged", false)]
+    [InlineData("damaged", true)]
+    [InlineData("missing", false)]
+    [InlineData("missing", true)]
+    public async Task InputError_WithKey_GivesTheErrorOfCheck_AndNotTheKey(string form, bool asJson)
+    {
+        // A key cannot match an input that was not read, so the run reports the input error, as 'simdata check' does.
+        using var scratch = new Scratch();
+        string path = form == "damaged" ? await DamagedAsync(scratch, "cut") : scratch.PathOf("missing.package");
+        string key = "545AC67A:0017E8F6:0000000000000002";
+        string[] json = asJson ? ["--json"] : [];
+
+        var run = await CliRunner.RunAsync(["simdata", "update", path, "--output", scratch.PathOf("o.package"), "--key", key, .. json]);
+        var check = await CliRunner.RunAsync(["simdata", "check", path, .. json]);
+
+        run.ExitCode.Should().Be(1);
+        run.Err.Should().NotContain("matches no SimData");
+        if (asJson)
+        {
+            // With --json the error is a finding, with the text of the finding of 'simdata check'.
+            using var doc = JsonDocument.Parse(run.Out);
+            using var checkDoc = JsonDocument.Parse(check.Out);
+            var finding = doc.RootElement.GetProperty("findings").EnumerateArray().Should().ContainSingle().Which;
+            finding.GetProperty("status").GetString().Should().Be("error");
+            finding.GetProperty("text").GetString().Should()
+                .Be(checkDoc.RootElement.GetProperty("findings").EnumerateArray().Single().GetProperty("text").GetString());
+            doc.RootElement.GetProperty("summary").GetProperty("errors").GetInt32().Should().Be(1);
+        }
+        else
+        {
+            string line = check.Err.Split('\n').Single(l => l.StartsWith("error: ", StringComparison.Ordinal)).TrimEnd('\r');
+            run.Err.Split('\n').Select(l => l.TrimEnd('\r')).Should().Contain(line);
+        }
     }
 
     [Fact]

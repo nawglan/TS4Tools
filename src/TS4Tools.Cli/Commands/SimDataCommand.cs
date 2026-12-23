@@ -102,10 +102,11 @@ internal static partial class SimDataCommand
           game-does-not-read  a Boolean that a tunable of type bool does not read (see above)
           form-not-written    a text in a form that the update does not write (see above)
           out-of-range        a number outside the range of its column
-          reference-name      a reference that the tuning gives as a name
-          instance-name       an instance name that cannot be written
+          reference-name      a text in a reference column that is no number: a name
+          instance-name       an instance name that cannot be written (no instance, or too long)
           two-differences     two differences in one value
-          xml-size-limit      a value that makes the XML form of the SimData larger than 8 MiB
+          xml-size-limit      a new value that would make the XML form of the SimData larger
+                              than 8 MiB
           not-exact           a SimData whose XML form does not give back the same bytes
         It never writes a cell that check does not judge (an enum, a default and the others
         above): such a cell is not compared and can still differ from the tuning. It never makes a
@@ -147,6 +148,7 @@ internal static partial class SimDataCommand
                                   refused or a SimData gives an error.
           --key <key>[,<key>..]   Update only the SimData with these keys (any key form of the
                                   tool). A key that matches no SimData of the input is an error.
+                                  With an input error, the run reports that error instead.
                                   A SimData that an author changed on purpose then stays as it is.
           --json                  Write the result as JSON on standard output (findings with the
                                   status updated, would-update, refused, error or warning, then a

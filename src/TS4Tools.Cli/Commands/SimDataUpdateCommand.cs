@@ -156,7 +156,10 @@ internal static partial class SimDataCommand
             var (inputs, warnings) = await BuildInputsAsync(paths, packages, context, filter).ConfigureAwait(false);
             run.Inputs = inputs.Count;
             run.Totals.Warnings = warnings;
-            if (keys is not null && keys.Where(k => !filter.Matched.Contains(k)).ToList() is { Count: > 0 } unmatched)
+            // A key cannot match an input that was not read: with an input error, the run reports that error and
+            // not the key.
+            if (keys is not null && !inputs.Any(i => i.Error is not null)
+                && keys.Where(k => !filter.Matched.Contains(k)).ToList() is { Count: > 0 } unmatched)
             {
                 throw new CliException(unmatched.Count == 1
                     ? $"--key {KeyFormat.Compact(unmatched[0])} matches no SimData of the input"
@@ -208,8 +211,12 @@ internal static partial class SimDataCommand
         {
             // A path that does not exist or cannot be read gives the error of 'simdata check' (exit 1), not the
             // --output rule: the user can have meant a package there. With no input, the run writes nothing.
-            if (output is not null && kinds.Any(k => k.Kind is PathKind.Folder or PathKind.Other))
-                throw new UsageException("--output is for a package: give one package as the only <path>, or leave out --output to update an unpack folder or files in place");
+            const string Rule = "--output is for a package: give one package as the only <path>, or leave out --output to update an unpack folder or files in place";
+            if (output is not null && kinds.Any(k => k.Kind is PathKind.Folder))
+                throw new UsageException(Rule);
+            // A file that the user can have meant as the package: say what is wrong with it.
+            if (output is not null && kinds.FirstOrDefault(k => k.Kind is PathKind.Other).Path is { } file)
+                throw new UsageException($"{Quote(file)}: the file is no package (it does not start with DBPF), and {Rule}");
             return null;
         }
 

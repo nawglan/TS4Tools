@@ -1340,12 +1340,12 @@ It refuses the other differences, each with a reason. Each reason has a code, fo
 | `unsupported-value` | a value of another kind or column type |
 | `unreadable-value` | a text that the update cannot read as a value of the column |
 | `game-does-not-read` | a Boolean that a tunable of type `bool` does not read (see above) |
-| `form-not-written` | a text in a form that the update does not write, although the game can read it (see above) |
+| `form-not-written` | a text in a form that the update does not write (see above) |
 | `out-of-range` | a number outside the range of its column |
-| `reference-name` | a reference that the tuning gives as a name (the SimData can hold its hash with or without the high bit) |
-| `instance-name` | an instance name that cannot be written |
+| `reference-name` | a text in a reference column that is no number: a name (the SimData can hold its hash with or without the high bit) |
+| `instance-name` | an instance name that cannot be written (no instance, or a name that is too long) |
 | `two-differences` | two differences in one value |
-| `xml-size-limit` | a new text that would make the XML form of the SimData larger than 8 MiB |
+| `xml-size-limit` | a new value that would make the XML form of the SimData larger than 8 MiB |
 | `not-exact` | a SimData whose XML form does not give back the same bytes |
 
 It never writes a cell that the check does not judge (an enum or a default): such a cell is not compared, and it can
@@ -1389,11 +1389,12 @@ Where it writes:
 All or nothing: when a difference is refused or a SimData gives an error, nothing is written and the exit code is 1.
 `--partial` writes what it can (each SimData with its cells that are not refused), still prints each `refused` line,
 and exits 1. `--dry-run` writes nothing, with the exit code of the run that writes. `--key` updates only the SimData
-with those keys (any key form of the tool). A key that matches no SimData of the input is an error. Exit code 0 means
+with those keys (any key form of the tool). A key that matches no SimData of the input is an error. When an input cannot be read, the run reports that error
+instead. Exit code 0 means
 that each difference of the selected SimData is written (with `--dry-run`: can be written) and nothing failed. A path
 that does not exist, or a package that cannot be read, gives the error line of `simdata check` and exit code 1, also
 with `--output`. A `<path>` that is a folder or a file that is no package, given with `--output`, is a usage error
-(exit code 2). A file with the name `.package` that does not start with `DBPF` is no package.
+(exit code 2). A file with the name `.package` that does not start with `DBPF` is no package, and the error names it.
 
 Output. One line on stdout for each cell, with the quoting of the `differ` line of `simdata check`:
 
