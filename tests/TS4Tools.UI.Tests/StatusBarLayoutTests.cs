@@ -159,6 +159,16 @@ public sealed class StatusBarLayoutTests
         });
 
     [Fact]
+    public Task UpdateSimDataMenuItem_HasAToolTipThatNamesTheScopeRule() =>
+        WithWindowAsync(1270, "Ready", "/a/b.package", (window, status, path) =>
+        {
+            var item = window.FindControl<MenuItem>("UpdateSimDataMenuItem")!;
+            ToolTip.GetTip(item).Should().BeOfType<string>().Which.Should()
+                .Contain("review before it writes anything").And.Contain("some rows selected")
+                .And.Contain("no row or every row selected");
+        });
+
+    [Fact]
     public Task StatusThatCannotFit_IsTrimmedWithAnEllipsis_AndTheTooltipHoldsTheFullText() =>
         WithWindowAsync(500, LongStatus, LongPath, (window, status, path) =>
         {

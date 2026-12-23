@@ -295,8 +295,19 @@ public sealed partial class SimDataUpdateReviewViewModel : ViewModelBase
     /// and no SimData, so it is no SimData of the review.
     /// </summary>
     internal static SimDataReviewLine CombinedTuningErrorLine(ResourceKey key, string? error) =>
-        new($"Combined tuning {KeyText(key)} was not used: {Printable(ErrorText.Redact(error ?? "it cannot be read"))}",
+        new($"Combined tuning {KeyText(key)} was not used: {WithoutFinalPeriod(Printable(ErrorText.Redact(error ?? "it cannot be read")))}",
             SimDataReviewLineKind.TuningError);
+
+    /// <summary>
+    /// <paramref name="text"/> without white space and one period at its end, so that an error text of the library
+    /// can go into a sentence that adds its own period or more text. An ellipsis ("...") stays.
+    /// </summary>
+    internal static string WithoutFinalPeriod(string text)
+    {
+        var trimmed = text.TrimEnd();
+        if (trimmed.EndsWith('.') && !trimmed.EndsWith("..", StringComparison.Ordinal)) trimmed = trimmed[..^1].TrimEnd();
+        return trimmed;
+    }
 
     /// <summary>"1st", "2nd", "3rd", "4th", "11th", "21st".</summary>
     internal static string Ordinal(int number)

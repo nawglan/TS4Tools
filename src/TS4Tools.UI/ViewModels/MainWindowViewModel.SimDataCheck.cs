@@ -1434,7 +1434,7 @@ public partial class MainWindowViewModel
         // Each SimData that failed, as "name: reason", in order: those whose dry run gave an error first.
         var failures = review.Items
             .Where(i => !i.IsWritten(review.WriteOtherValues) && i.Result.Outcome == SimDataUpdateOutcome.Error)
-            .Select(i => $"{i.Name}: {SimDataUpdateReviewViewModel.Printable(ErrorText.Redact(i.Result.Error))}")
+            .Select(i => $"{i.Name}: {SimDataUpdateReviewViewModel.WithoutFinalPeriod(SimDataUpdateReviewViewModel.Printable(ErrorText.Redact(i.Result.Error)))}")
             .ToList();
         int written = 0;
 

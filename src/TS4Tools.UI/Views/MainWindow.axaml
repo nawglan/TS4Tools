@@ -158,7 +158,8 @@
                 <Separator />
                 <!-- A TS4Tools addition (issue #295): the SimData of the instances of the selected rows, or every
                      SimData of the package when no row or every row is selected. No legacy counterpart. -->
-                <MenuItem x:Name="UpdateSimDataMenuItem" Header="Update Sim_Data from Tuning..." Command="{Binding UpdateSimDataFromTuningCommand}" IsEnabled="{Binding HasOpenPackage}" />
+                <MenuItem x:Name="UpdateSimDataMenuItem" Header="Update Sim_Data from Tuning..." Command="{Binding UpdateSimDataFromTuningCommand}" IsEnabled="{Binding HasOpenPackage}"
+                          ToolTip.Tip="Compares the SimData with its tuning and shows a review before it writes anything. With some rows selected it covers the SimData of the instances of those rows. With no row or every row selected it covers every SimData of the package." />
             </MenuItem>
             <MenuItem Header="_View">
                 <MenuItem Header="_Refresh" Command="{Binding RefreshCommand}" InputGesture="F5" IsEnabled="{Binding HasOpenPackage}" />

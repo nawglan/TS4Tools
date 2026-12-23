@@ -1708,6 +1708,19 @@ public sealed class SimDataNoticeTests : IDisposable
         review.Summary.Should().Be("Update writes 1 value into 1 SimData resource.");
     }
 
+    [Theory]
+    [InlineData("bad data.", "bad data")]
+    [InlineData("bad data. ", "bad data")]
+    [InlineData("bad data", "bad data")]
+    [InlineData("wait...", "wait...")]
+    public void WithoutFinalPeriod_RemovesOnePeriodAndWhiteSpace_ButKeepsAnEllipsis(string text, string expected) =>
+        SimDataUpdateReviewViewModel.WithoutFinalPeriod(text).Should().Be(expected);
+
+    [Fact]
+    public void CombinedTuningErrorLine_WithAnErrorThatEndsInAPeriod_EndsInNoPeriod() =>
+        SimDataUpdateReviewViewModel.CombinedTuningErrorLine(new ResourceKey(SimDataCheckInput.CombinedTuningTypeId, 0, 7), "it is damaged.")
+            .Text.Should().Be("Combined tuning 62E94D38:00000000:0000000000000007 was not used: it is damaged");
+
     [Fact]
     public async Task Review_WithOnlyACombinedTuningThatCannotBeRead_SaysSoInTheStatus()
     {
@@ -1720,7 +1733,8 @@ public sealed class SimDataNoticeTests : IDisposable
 
         _ops.SimDataReviewsShown.Should().BeEmpty();
         vm.StatusMessage.Should().StartWith("Combined tuning 62E94D38:00000000:0000000000000007 was not used: ")
-            .And.EndWith(". No other SimData differs from its tuning (2 SimData resources checked, every SimData of the package).");
+            .And.EndWith(". No other SimData differs from its tuning (2 SimData resources checked, every SimData of the package).")
+            .And.NotContain("..").And.NotContain(". .");
     }
 
     [Fact]
@@ -1736,7 +1750,7 @@ public sealed class SimDataNoticeTests : IDisposable
 
         vm.SimDataNoticeText.Should().Be("The SimData of buff_b differs from its tuning in 1 value.");
         vm.StatusMessage.Should().StartWith("Combined tuning 62E94D38:00000000:0000000000000007 was not used: ")
-            .And.EndWith(".").And.NotContain("was not checked");
+            .And.EndWith(".").And.NotContain("was not checked").And.NotContain("..");
     }
 
     [Fact]
