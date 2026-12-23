@@ -158,13 +158,28 @@ public partial class MainWindowViewModel
     /// after its last change: a notice whose SimData it marked is hidden or shown again at once
     /// (<see cref="IsShown"/>). One call for the whole selection, not one for each row.
     /// </summary>
+    /// <param name="restored">The entries that the command restored (their mark went).</param>
     /// <remarks>
-    /// A replace marks the old entry deleted too, but it moves the notice to the new entry in the same step
-    /// (<see cref="MoveSimDataNotices"/>), so nothing shown changes there.
+    /// <para>A replace marks the old entry deleted too, but it moves the notice to the new entry in the same step
+    /// (<see cref="MoveSimDataNotices"/>), so nothing shown changes there.</para>
+    /// <para>A restored SimData with a notice gets the check after a commit for its instance, by the rules of that
+    /// check (the setting, <see cref="StartSimDataCheck"/>). While the SimData was marked deleted, a commit of its
+    /// tuning started no check (<see cref="NoteResourceDataWritten"/> needs a live SimData of the instance), so the
+    /// text of the notice that the restore shows again can be about a tuning that changed since. The notice shows at
+    /// once with its old text, and the check renews or removes it.</para>
     /// </remarks>
-    private void NoteSimDataDeletedMarksChanged()
+    private void NoteSimDataDeletedMarksChanged(List<IResourceIndexEntry> restored)
     {
-        if (_simDataNotices.Count > 0) OnSimDataNoticesChanged();
+        if (_simDataNotices.Count == 0) return;
+        OnSimDataNoticesChanged();
+        if (restored.Count == 0 || !SettingsService.Instance.Settings.CheckSimDataAfterCommit) return;
+
+        var set = restored.ToHashSet<object>(ReferenceEqualityComparer.Instance);
+        var instances = _simDataNotices.Values
+            .Where(n => n.Entry is { IsDeleted: false } e && set.Contains(e)
+                && e.Key.ResourceType == SimDataTuningCheck.SimDataTypeId)
+            .Select(n => n.Entry!.Key.Instance).Distinct().ToList();
+        foreach (var instance in instances) StartSimDataCheck(instance);
     }
 
     /// <summary>
@@ -1914,7 +1929,7 @@ public partial class MainWindowViewModel
                             // A change of the package under the read is checked below; else data that cannot be read
                             // now is not the data of the review, and the reason names the cause.
                             same = false;
-                            error = $"{SimDataUpdateReviewViewModel.KeyText(read.Entry.Key)} cannot be read: {SimDataUpdateReviewViewModel.Printable(ErrorText.Of(ex))}";
+                            error = $"{SimDataUpdateReviewViewModel.KeyText(read.Entry.Key)} cannot be read: {SimDataUpdateReviewViewModel.WithoutFinalPeriod(SimDataUpdateReviewViewModel.Printable(ErrorText.Of(ex)))}";
                         }
                     }
 

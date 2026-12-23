@@ -1435,6 +1435,7 @@ public partial class MainWindowViewModel
         if (items.Count == 0) return;
 
         var target = SelectionDeletedState != true;
+        var restored = new List<IResourceIndexEntry>();
         foreach (var item in items)
         {
             if (ResolveEntry(item) is not IMutableResourceIndexEntry entry) continue;
@@ -1448,14 +1449,16 @@ public partial class MainWindowViewModel
 
             // Edits of the loaded resource that were made while it was superseded become a change (issue #254 point 3).
             if (markChanged) EndSuperseded(entry);
+            if (markChanged && !target) restored.Add(entry);
         }
 
         // A deleted row no longer gives the name of its instance to the other rows (issue #268). One batch, so that
         // the rows of an instance are visited once.
         UpdateRowNames(items, reread: false);
 
-        // A notice of a SimData that is marked deleted is hidden, and shown again after a restore (issue #347).
-        NoteSimDataDeletedMarksChanged();
+        // A notice of a SimData that is marked deleted is hidden, and shown again after a restore, which also starts
+        // the check of that SimData: its tuning can have changed while it was marked (issue #347).
+        NoteSimDataDeletedMarksChanged(restored);
 
         SetPackageDirty(true);
         OnSelectionStateChanged();

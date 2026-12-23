@@ -61,12 +61,19 @@ with a new key kept the name of the old tuning and the count of the old pairing.
 the first SimData that failed, and the check before the writes had no progress and no Stop. Issue
 [#347](https://github.com/nawglan/TS4Tools/issues/347) lists these points from the review of #346.
 
-Decision: This entry changes rule 1 and two sentences of the consequences of D-0008. The rest of D-0008 stays.
+Decision: This entry replaces two statements of D-0008. In rule 1: "A notice follows the entry of its SimData
+through a key change", for a key change in Resource Details. In the consequences: "The status gives the reason of the
+first SimData that failed and counts the others", which is no longer the only report. Rule 1 of D-0008 drops the
+notice of a deleted SimData only at a later check, review or save: this entry adds what happens before that. It also
+answers "If the first-time user does not see the notice bar, its place or its colors are worth a new look". The rest
+of D-0008 stays.
 
 - A notice whose SimData is marked deleted is not shown and not counted, from the moment of the delete. The notice
   is kept: a restore shows it again, while no check, review or save dropped it (they drop it, as D-0008 says). The
   application reads the mark from the entry that the notice holds, with no pass over the package. Dismiss removes
-  every notice, also a hidden one.
+  every notice, also a hidden one. A restore of a SimData with a notice also runs the check after a commit for it,
+  with its own rules (the setting turns it off): a commit of its tuning while it was marked deleted started no check,
+  so the text that the restore shows again can be old.
 - When Resource Details gives a SimData with a notice a new key, the notice goes at once. If the resource is still a
   SimData, the check after a commit runs for its new key, with its own rules (the setting turns it off). It makes a
   new notice when the SimData differs from the tuning that pairs with it now. A notice no longer follows a SimData to
@@ -101,7 +108,9 @@ Options that were not taken:
 Consequences: A command that marks entries deleted or restores them must raise the change of the notice once
 (`NoteSimDataDeletedMarksChanged`); today only Delete (`ToggleDeleted`) does that to a SimData without a replace, and
 a replace moves the notice to the new entry in the same step. A command that changes a key must call
-`NoteSimDataKeyChanged`; today only Resource Details changes a key. While the check before the writes holds the busy
+`NoteSimDataKeyChanged`; today only Resource Details changes a key. No test finds a new command that forgets its
+call, so a second command that marks entries deleted, restores them or changes a key makes these calls worth a new
+look: one common point for them would then be safer. While the check before the writes holds the busy
 state, a change from outside the editor and a check after a commit wait for it, and a save, like every command that
 needs the busy state, is refused until it ends.
 

@@ -809,7 +809,8 @@ public sealed class SimDataNoticeTests : IDisposable
         {
             if (!shown) return Task.CompletedTask;
             statusDuringTheCheck.Add(vm.StatusMessage);
-            return key == TuningB ? Task.FromException(new IOException("the disk is gone")) : Task.CompletedTask;
+            // The text of most errors of .NET ends in a period: the reason must not keep it (issue #347, point 5).
+            return key == TuningB ? Task.FromException(new IOException("the disk is gone.")) : Task.CompletedTask;
         };
         _ops.OnSimDataUpdate = _ =>
         {
@@ -2082,6 +2083,45 @@ public sealed class SimDataNoticeTests : IDisposable
         {
             vm.PropertyChanged -= handler;
         }
+    }
+
+    [Fact]
+    public async Task Restore_AfterACommitOfTheTuningWhileTheSimDataWasDeleted_ChecksAgain()
+    {
+        var vm = await WithNoticeAsync(CreatePackage(moodB: 20), TuningText("buff_b", 2, 5));
+        await SelectAsync(vm, SimDataB);
+        vm.ToggleDeletedCommand.Execute(null);
+
+        // No check runs for this commit: the instance has no live SimData. The tuning now agrees with the SimData.
+        await CommitTuningAsync(vm, TuningB, TuningText("buff_b", 2, 20));
+        vm.HasSimDataNotice.Should().BeFalse("the SimData is still marked deleted");
+
+        await SelectAsync(vm, SimDataB);
+        vm.ToggleDeletedCommand.Execute(null);
+        await vm.SimDataChecksForTesting;
+
+        vm.HasSimDataNotice.Should().BeFalse("the check after the restore found that the SimData agrees now");
+    }
+
+    [Fact]
+    public async Task Restore_WithTheCheckSettingOff_ShowsTheNoticeAndStartsNoCheck()
+    {
+        var vm = await WithNoticeAsync(CreatePackage(moodB: 20), TuningText("buff_b", 2, 5));
+        await SelectAsync(vm, SimDataB);
+        vm.ToggleDeletedCommand.Execute(null);
+        SettingsService.Instance.Settings.CheckSimDataAfterCommit = false;
+        int reads = 0;
+        vm.SimDataReadForTesting = _ =>
+        {
+            reads++;
+            return Task.CompletedTask;
+        };
+
+        vm.ToggleDeletedCommand.Execute(null);
+        await vm.SimDataChecksForTesting;
+
+        vm.SimDataNoticeText.Should().Be("The SimData of buff_b differs from its tuning in 1 value.");
+        reads.Should().Be(0, "the setting turns the check off");
     }
 
     [Fact]
