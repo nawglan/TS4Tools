@@ -159,6 +159,12 @@ public partial class MainWindowViewModel
     /// </summary>
     internal Func<ResourceKey, Task>? SimDataReadForTesting { get; set; }
 
+    /// <summary>
+    /// Test seam: runs on the UI thread for each result of the dry run of a review, before the review uses it. A test
+    /// can make a result fail after its comparison, as the library does when the updated SimData cannot be written.
+    /// </summary>
+    internal Action<SimDataUpdateResult>? SimDataUpdateResultForTesting { get; set; }
+
     /// <summary>Test seam: shows the notice of one SimData, as a check that found <paramref name="differ"/> values.</summary>
     internal void ShowSimDataNoticeForTesting(ResourceKey key, string name, int differ)
     {
@@ -1148,6 +1154,7 @@ public partial class MainWindowViewModel
                 try
                 {
                     results = await Task.Run(() => CollectUpdateAsync(input, busy.Token), busy.Token);
+                    if (SimDataUpdateResultForTesting is { } change) results.ForEach(change);
                     break;
                 }
                 catch (PackageChangedDuringReadException) when (!IsPackageGone(session) && ReferenceEquals(_package, package))
@@ -1352,12 +1359,23 @@ public partial class MainWindowViewModel
     /// (<see cref="ApplySimDataCheck"/>), a SimData with no tuning keeps its notice when a combined tuning could not be
     /// read: that combined tuning can hold its tuning.
     /// </summary>
+    /// <remarks>
+    /// The update can fail after it compared the SimData (the updated SimData cannot be written, or its check failed).
+    /// Its result then keeps the comparison (<see cref="SimDataUpdateResult.Check"/>), and values that differ there give
+    /// <see cref="SimDataVerdictKind.Differs"/> with that count, as the check after a commit gives for the same data.
+    /// So a review that takes over the check of such a SimData makes the notice that the check would have made, and an
+    /// existing notice gets the count of the check. An error before a comparison gives
+    /// <see cref="SimDataVerdictKind.Unknown"/>. Either way the write does not remove the notice of an error
+    /// (<see cref="WriteSimDataUpdatesAsync"/>).
+    /// </remarks>
     private static SimDataVerdict ReviewVerdict(SimDataUpdateResult result, IResourceIndexEntry entry, string name, bool combinedError)
     {
         int differ = result.Check?.Counts.Differ ?? 0;
         var kind = result.Outcome switch
         {
-            SimDataUpdateOutcome.Error => SimDataVerdictKind.Unknown,
+            SimDataUpdateOutcome.Error => result.Check is { Outcome: SimDataPairOutcome.Compared } && differ > 0
+                ? SimDataVerdictKind.Differs
+                : SimDataVerdictKind.Unknown,
             SimDataUpdateOutcome.NoTuning => combinedError ? SimDataVerdictKind.Unknown : SimDataVerdictKind.Agrees,
             SimDataUpdateOutcome.NoDifference or SimDataUpdateOutcome.Empty => SimDataVerdictKind.Agrees,
             _ => differ > 0 ? SimDataVerdictKind.Differs : SimDataVerdictKind.Agrees,

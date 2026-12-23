@@ -1100,6 +1100,75 @@ public sealed class SimDataNoticeTests : IDisposable
             "a stopped review takes over no check: the check ran after it");
     }
 
+    /// <summary>
+    /// Makes the dry run of the SimData <paramref name="key"/> fail after its comparison, as the library does when the
+    /// updated SimData cannot be written or its check fails (SimDataTuningUpdate.Update): the result keeps its
+    /// comparison. No SimData of a test triggers that failure for real, so the test calls the internal method of the
+    /// library that the update calls then.
+    /// </summary>
+    private static void FailAfterTheComparison(SimDataUpdateResult result, ResourceKey key)
+    {
+        if (result.SimDataKey != key) return;
+        result.Check.Should().NotBeNull();
+        result.Check!.Outcome.Should().Be(SimDataPairOutcome.Compared);
+        typeof(SimDataUpdateResult).GetMethod("Fail", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(result, ["the updated SimData cannot be written: a test error"]);
+        result.Outcome.Should().Be(SimDataUpdateOutcome.Error);
+    }
+
+    [Fact]
+    public async Task Cancel_WhenACheckWaitedForTheReview_AndTheUpdateFailedAfterTheComparison_ShowsTheNoticeOfTheCheck()
+    {
+        // The check after the commit of buff_a would find 2 values that differ. The dry run of the review compares
+        // the same data, and then fails. The review takes the check over, so it must make the notice of the check.
+        using var ui = new SingleThreadSynchronizationContext();
+        _ops.OnSimDataUpdate = r =>
+        {
+            r.Items.Single(i => i.Key == SimDataA).Result.Outcome.Should().Be(SimDataUpdateOutcome.Error);
+            return false;
+        };
+
+        var (vm, _) = await ReviewWhileACheckWaitsAsync(ui,
+            v => v.SimDataUpdateResultForTesting = r => FailAfterTheComparison(r, SimDataA));
+
+        _ops.SimDataReviewsShown.Should().ContainSingle();
+        vm.StatusMessage.Should().Be("SimData not updated");
+        vm.SimDataNoticeText.Should().Be("The SimData of buff_a differs from its tuning in 2 values.",
+            "the check that the review took over would have made this notice");
+    }
+
+    [Fact]
+    public async Task Review_WhoseUpdateFailedAfterTheComparison_MakesNoNotice_AndKeepsANoticeAfterUpdate()
+    {
+        // No check waits: the review makes no new notice, also for a SimData that differs and whose update failed.
+        var vm = await OpenAsync(CreatePackage(moodB: 20));
+        vm.SimDataUpdateResultForTesting = r => FailAfterTheComparison(r, SimDataB);
+        await SelectAsync(vm, TuningB);
+
+        await vm.UpdateSimDataFromTuningCommand.ExecuteAsync(null);
+
+        _ops.SimDataReviewsShown.Should().ContainSingle()
+            .Which.Items.Single().Result.Outcome.Should().Be(SimDataUpdateOutcome.Error);
+        vm.StatusMessage.Should().Be("SimData not updated");
+        vm.HasSimDataNotice.Should().BeFalse("only a check after a commit makes a notice");
+
+        // With a notice before, and buff_a written: the notice of buff_b stays after Update, with the count of the check.
+        var package = CreatePackage(moodB: 20, moodA: 7);
+        vm = await WithNoticeAsync(package, TuningText("buff_b", 2, 5));
+        vm.SimDataNoticeText.Should().Be("The SimData of buff_b differs from its tuning in 1 value.");
+        vm.SimDataUpdateResultForTesting = r => FailAfterTheComparison(r, SimDataB);
+        _ops.OnSimDataUpdate = r => r.CanUpdate;
+        vm.SelectedResources.Add(vm.Resources.Single(r => r.Key == TuningA));
+        vm.SelectedResources.Add(vm.Resources.Single(r => r.Key == TuningB));
+
+        await vm.UpdateSimDataFromTuningCommand.ExecuteAsync(null);
+
+        (await DataOfAsync(package, SimDataA)).Should().Equal(SimData("buff_a", 3));
+        (await DataOfAsync(package, SimDataB)).Should().Equal(SimData("buff_b", 20));
+        vm.SimDataNoticeText.Should().Be("The SimData of buff_b differs from its tuning in 1 value.",
+            "the notice stays for a SimData whose dry run gave an error");
+    }
+
     // ---- notices whose SimData changed ----
 
     [Fact]
