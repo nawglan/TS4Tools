@@ -1456,8 +1456,9 @@ public partial class MainWindowViewModel
         // the rows of an instance are visited once.
         UpdateRowNames(items, reread: false);
 
-        // A notice of a SimData that is marked deleted is hidden, and shown again after a restore, which also starts
-        // the check of that SimData: its tuning can have changed while it was marked (issue #347).
+        // A notice of a SimData that is marked deleted is hidden, and shown again after a restore. A restore also
+        // starts the check of each SimData that it restored: its tuning can have changed while it was marked (issue
+        // #347).
         NoteSimDataDeletedMarksChanged(restored);
 
         SetPackageDirty(true);

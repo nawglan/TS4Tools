@@ -187,7 +187,9 @@ The close of the main window while an external program is open (#324):
   later check, review or save, and after Update for each SimData of the review, except one whose write failed, whose
   update failed in the review, or that was not written and got its notice from a check after the review. While the
   SimData is marked deleted, its notice is hidden and not counted, and a restore before such a check, review or save
-  shows it again and runs the check for it. A check or a review that cannot compare a SimData (for example, its tuning cannot be read) keeps
+  shows it again. A restore of a SimData runs the check for it, with or without a notice, because a commit of
+  its tuning while it was marked deleted ran none; a restore of the SimData of more than 32 instances at once runs
+  it only for those with a notice. A check or a review that cannot compare a SimData (for example, its tuning cannot be read) keeps
   its notice. The notice stays with its SimData when you save, and it goes to the new SimData when an import, a paste
   or a change from outside the editor replaces it. The check never changes a SimData, and a tuning
   with no SimData gets none. The setting "Check the SimData after a commit of tuning" (on by default) turns the check
@@ -203,8 +205,10 @@ The close of the main window while an external program is open (#324):
   tuning and of the module tuning. When what it compares differs from the review, the SimData is not written. This
   comparison shows its progress and has Stop, and other commands wait or are refused while it runs. After Stop, no
   further SimData is written: each one that still waited gets the reason "stopped before the write", and the SimData
-  that were written before stay written. When a SimData was not written, the status gives the counts and the first
-  reason, and a dialog lists each such SimData with its reason; Copy puts that list on the clipboard. When two
+  that were written before stay written. When the update of a SimData failed (it changed since the review, it
+  cannot be read or written, or you clicked Stop), the status gives the counts and the first reason, and a dialog
+  lists each such SimData with its reason; Copy puts that list on the clipboard. A SimData that is not written
+  because a value is refused is only counted in the status: the review showed it with its reason. When two
   SimData have one key, these texts give the place of each ("2nd of 2 with this key"). A save after the review does
   not stop the write. A SimData that is not written keeps a notice that a check made after the review. The menu item
   has a tooltip with the rule for what the command covers.

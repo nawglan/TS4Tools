@@ -6,7 +6,7 @@
         mc:Ignorable="d" d:DesignWidth="720" d:DesignHeight="420"
         x:Class="TS4Tools.UI.Views.Dialogs.SimDataUpdateFailuresWindow"
         x:DataType="vm:SimDataUpdateFailuresViewModel"
-        Title="SimData Not Written"
+        Title="SimData Update Failures"
         Width="720" Height="420" MinWidth="420" MinHeight="240"
         WindowStartupLocation="CenterOwner"
         CanResize="True">

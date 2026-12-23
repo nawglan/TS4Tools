@@ -24,12 +24,15 @@ namespace TS4Tools.UI.ViewModels;
 /// an empty entry (the check skips empty data) and then writes the data of a new wrapper into the package directly. A
 /// batch does not start it: an import, a paste, Duplicate, the DBC clean up and a merge of names (they write through
 /// <see cref="NewResource"/> with their holder, or into the package directly). A commit of combined tuning does not
-/// start it either (see <see cref="NoteResourceDataWritten"/>). Tools > Update SimData from Tuning covers them.</para>
+/// start it either (see <see cref="NoteResourceDataWritten"/>). Tools > Update SimData from Tuning covers them. Two
+/// commands that write no data start it too: a restore of a SimData that was marked deleted
+/// (<see cref="NoteSimDataDeletedMarksChanged"/>), and Resource Details when it gives a SimData with a notice a new
+/// key (<see cref="NoteSimDataKeyChanged"/>).</para>
 /// <para>When the notice of a SimData goes: on Dismiss; when the package closes or another package opens; when Resource
 /// Details gives the SimData a new key (then the check runs for the new key, <see cref="NoteSimDataKeyChanged"/>);
 /// when a later check after a commit, a review or a save finds that the SimData is no longer in the package (it was
 /// marked deleted, <see cref="FollowSimDataNotices"/>); while the SimData is marked deleted its notice is
-/// hidden, and a restore before such a check shows it again (<see cref="IsShown"/>); when a check or a review finds no
+/// hidden, and a restore before such a check shows it again and runs the check for it (<see cref="IsShown"/>); when a check or a review finds no
 /// difference for it, finds it empty, or finds no tuning that pairs with it while every combined tuning can be read
 /// (<see cref="ApplySimDataVerdicts"/>); and after Update, for each SimData of the review except one
 /// whose write failed or whose dry run gave an error, at its write or when the dialog closes
@@ -162,25 +165,41 @@ public partial class MainWindowViewModel
     /// <remarks>
     /// <para>A replace marks the old entry deleted too, but it moves the notice to the new entry in the same step
     /// (<see cref="MoveSimDataNotices"/>), so nothing shown changes there.</para>
-    /// <para>A restored SimData with a notice gets the check after a commit for its instance, by the rules of that
-    /// check (the setting, <see cref="StartSimDataCheck"/>). While the SimData was marked deleted, a commit of its
-    /// tuning started no check (<see cref="NoteResourceDataWritten"/> needs a live SimData of the instance), so the
-    /// text of the notice that the restore shows again can be about a tuning that changed since. The notice shows at
-    /// once with its old text, and the check renews or removes it.</para>
+    /// <para>A restored SimData gets the check after a commit for its instance, by the rules of that check (the
+    /// setting, <see cref="StartSimDataCheck"/>). While the SimData was marked deleted, a commit of its tuning started
+    /// no check (<see cref="NoteResourceDataWritten"/> needs a live SimData of the instance). So the text of a notice
+    /// that the restore shows again can be about a tuning that changed since, and a SimData with no notice can differ
+    /// now. A notice shows at once with its old text, and the check renews or removes it.</para>
+    /// <para>A restore of many rows is a batch, and a batch starts no check (see the remarks of this file): each
+    /// check makes one pass over the entries of the package. So when the command restored SimData of more than
+    /// <see cref="SimDataRestoreCheckLimit"/> instances, only the SimData with a notice get the check: no more than
+    /// the notices, and each of them shows a text that can be old. Tools > Update SimData from Tuning covers the
+    /// others.</para>
     /// </remarks>
     private void NoteSimDataDeletedMarksChanged(List<IResourceIndexEntry> restored)
     {
-        if (_simDataNotices.Count == 0) return;
-        OnSimDataNoticesChanged();
+        if (_simDataNotices.Count > 0) OnSimDataNoticesChanged();
         if (restored.Count == 0 || !SettingsService.Instance.Settings.CheckSimDataAfterCommit) return;
 
-        var set = restored.ToHashSet<object>(ReferenceEqualityComparer.Instance);
-        var instances = _simDataNotices.Values
-            .Where(n => n.Entry is { IsDeleted: false } e && set.Contains(e)
-                && e.Key.ResourceType == SimDataTuningCheck.SimDataTypeId)
-            .Select(n => n.Entry!.Key.Instance).Distinct().ToList();
-        foreach (var instance in instances) StartSimDataCheck(instance);
+        var withNotice = _simDataNotices.Values.Select(n => n.Entry).OfType<object>()
+            .ToHashSet(ReferenceEqualityComparer.Instance);
+        var all = new HashSet<ulong>();
+        var noticed = new HashSet<ulong>();
+        foreach (var entry in restored)
+        {
+            if (entry.IsDeleted || entry.Key.ResourceType != SimDataTuningCheck.SimDataTypeId) continue;
+            all.Add(entry.Key.Instance);
+            if (withNotice.Contains(entry)) noticed.Add(entry.Key.Instance);
+        }
+
+        foreach (var instance in all.Count > SimDataRestoreCheckLimit ? noticed : all) StartSimDataCheck(instance);
     }
+
+    /// <summary>
+    /// The most instances of restored SimData for which one restore starts the check of each
+    /// (<see cref="NoteSimDataDeletedMarksChanged"/>). Above it the restore is a batch.
+    /// </summary>
+    internal const int SimDataRestoreCheckLimit = 32;
 
     /// <summary>
     /// Called by Resource Details after it gave <paramref name="entry"/> a new key (GitHub issue 347, point 6). The text

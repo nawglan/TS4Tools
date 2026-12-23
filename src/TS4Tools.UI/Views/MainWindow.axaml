@@ -304,7 +304,7 @@
              save finds that the SimData is no longer in the package, and after Update in a review that lists it,
              unless its write failed, its dry run
              gave an error, or it was not written and a check made its notice after the review. While the SimData is
-             marked deleted its notice is hidden and not counted; a restore before such a check shows it again (issue
+             marked deleted its notice is hidden and not counted; a restore before such a check shows it again and runs the check for it (issue
              #347). A check or a review that cannot compare the SimData keeps its notice
              (MainWindowViewModel.SimDataCheck.cs). No legacy counterpart: s4pe does not compare a tuning with its
              SimData. The line at its top and the Review button have the accent color of the theme, so that the bar

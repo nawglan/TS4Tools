@@ -71,17 +71,21 @@ of D-0008 stays.
 - A notice whose SimData is marked deleted is not shown and not counted, from the moment of the delete. The notice
   is kept: a restore shows it again, while no check, review or save dropped it (they drop it, as D-0008 says). The
   application reads the mark from the entry that the notice holds, with no pass over the package. Dismiss removes
-  every notice, also a hidden one. A restore of a SimData with a notice also runs the check after a commit for it,
-  with its own rules (the setting turns it off): a commit of its tuning while it was marked deleted started no check,
-  so the text that the restore shows again can be old.
+  every notice, also a hidden one. A restore of a SimData also runs the check after a commit for it, with its own
+  rules (the setting turns it off), with or without a notice: a commit of its tuning while it was marked deleted
+  started no check, so the text that the restore shows again can be old, and a SimData with no notice can differ now.
+  A restore of the SimData of more than 32 instances at once is a batch, which starts no check in D-0008: then only
+  the SimData with a notice get the check.
 - When Resource Details gives a SimData with a notice a new key, the notice goes at once. If the resource is still a
   SimData, the check after a commit runs for its new key, with its own rules (the setting turns it off). It makes a
   new notice when the SimData differs from the tuning that pairs with it now. A notice no longer follows a SimData to
   a new key with its old text.
-- After the writes of Update, when at least one SimData was not written, a dialog lists each such SimData with its
-  reason, one line each, with Copy and Close. The status still gives the counts and the first failure, and it is set
-  before the dialog opens. A new run of the command makes a new review, so it cannot show a reason such as "changed
-  since the review": the dialog is the only place for it. The dialog shows only text.
+- After the writes of Update, when the update of at least one SimData failed, a dialog lists each such SimData with
+  its reason, one line each, with Copy and Close. The status still gives the counts and the first failure, and it is
+  set before the dialog opens. A new run of the command makes a new review, so it cannot show a reason such as
+  "changed since the review": the dialog is the only place for it. The dialog shows only text, and it names the next
+  step, a new run of the command. A SimData that is not written because a value is refused is not in the list: the
+  review showed it with its reason, and the status counts it.
 - The check before the writes (the new reads of the data that the review read) holds the busy state, with the count
   of the reads in the progress bar and Stop, as the dry run of the review does. After Stop no further SimData is
   written: each one that waits fails with the reason "stopped before the write" and keeps its notice. The SimData
@@ -98,7 +102,7 @@ Options that were not taken:
 - Keep the old text until the next check, review or save (D-0008). The user saw a count that included a SimData
   that is marked deleted, and a name that is wrong after a key change.
 - Drop the notice of a deleted SimData at once. A restore, which is one key press, would then lose the notice, and
-  no check runs after a restore.
+  the check after a restore would find the difference again only when the setting is on and the restore is no batch.
 - Keep the notice of a SimData with a new key and change only its text. Its count comes from the old pairing, and
   only a new check knows the values that differ now.
 - Write the reasons of all failures into the status. The status is one line, and the next status replaces it.
