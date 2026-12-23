@@ -197,11 +197,26 @@ public sealed class SimDataPairResult
     /// <summary>The name of the SimData in messages (a file path, or a package path and a key).</summary>
     public string SimDataSource { get; }
 
-    /// <summary>The key of the SimData, when it is known.</summary>
+    /// <summary>
+    /// The key of the SimData, when it is known. For the error of a combined tuning that cannot be read, it is the key
+    /// of that combined tuning, and <see cref="SimDataSource"/> is the name of that combined tuning.
+    /// </summary>
     public ResourceKey? SimDataKey { get; }
 
     /// <summary>The name of the tuning in messages, when one paired with the SimData.</summary>
     public string? TuningSource { get; internal set; }
+
+    /// <summary>
+    /// The path of the file that holds the SimData, as a script opens it: the package path for a resource of a package,
+    /// else <see cref="SimDataSource"/>.
+    /// </summary>
+    public string SimDataFile { get => field ?? SimDataSource; internal set; }
+
+    /// <summary>The path of the file that holds the tuning (the package path for a package), when one paired.</summary>
+    public string? TuningFile { get; internal set; }
+
+    /// <summary>The key of the resource that holds the tuning (a tuning file or the combined tuning), when it is known.</summary>
+    public ResourceKey? TuningKey { get; internal set; }
 
     /// <summary>The name of the tuning instance (or module class) of the first instance of the SimData that paired.</summary>
     public string? TuningName { get; internal set; }
@@ -322,17 +337,26 @@ public static class SimDataTuningCheck
 
     /// <summary>Reads the tree of a SimData, or gives the reason why it cannot be read.</summary>
     internal static bool TryReadTree(ReadOnlyMemory<byte> simData, [NotNullWhen(true)] out SimDataValueTree? tree,
-        [NotNullWhen(false)] out string? error)
+        [NotNullWhen(false)] out string? error) =>
+        TryReadTree(simData, keepElements: false, out tree, out _, out error);
+
+    /// <summary>
+    /// <see cref="TryReadTree(ReadOnlyMemory{byte}, out SimDataValueTree?, out string?)"/>, and the binary form of the
+    /// data. With <paramref name="keepElements"/> the tree keeps its XML elements, for an update.
+    /// </summary>
+    internal static bool TryReadTree(ReadOnlyMemory<byte> simData, bool keepElements, [NotNullWhen(true)] out SimDataValueTree? tree,
+        out ReadOnlyMemory<byte> binary, [NotNullWhen(false)] out string? error)
     {
         try
         {
-            tree = SimDataValueTree.Read(simData);
+            tree = SimDataValueTree.Read(simData, keepElements, out binary);
             error = null;
             return true;
         }
         catch (ResourceFormatException ex)
         {
             tree = null;
+            binary = default;
             error = "the SimData cannot be read: " + ex.Message;
             return false;
         }
@@ -341,10 +365,12 @@ public static class SimDataTuningCheck
     /// <summary>
     /// The comparison of <see cref="Compare(IReadOnlyList{TuningInstance}, ReadOnlyMemory{byte}, string, ResourceKey?, SimDataCheckOptions?, CancellationToken)"/>
     /// for a SimData already read. <paramref name="maxSteps"/> replaces <see cref="MaxSteps"/> in tests.
+    /// <paramref name="differCells"/>, when not null, receives one entry for each difference, with the SimData value that differs
+    /// (for <see cref="SimDataTuningUpdate"/>). It does not change the result.
     /// </summary>
     internal static SimDataPairResult Compare(IReadOnlyList<TuningInstance> tuning, SimDataValueTree tree,
         string simDataSource, ResourceKey? simDataKey, SimDataCheckOptions? options,
-        long maxSteps = MaxSteps, CancellationToken cancellationToken = default)
+        long maxSteps = MaxSteps, List<SimDataDifferCell>? differCells = null, CancellationToken cancellationToken = default)
     {
         // The loops over the tuning instances and over the SimData instances below have the bounds of the readers:
         // the instances of one ID in the input, and the values of a SimData (SimDataEncoder.MaxValues). The walk of
@@ -380,7 +406,7 @@ public static class SimDataTuningCheck
             return result;
         }
 
-        var comparer = new Comparer(result, options?.KeepAll ?? false, maxSteps, cancellationToken);
+        var comparer = new Comparer(result, options?.KeepAll ?? false, maxSteps, differCells, cancellationToken);
         try
         {
             foreach (var (instance, paired) in pairs)
@@ -395,10 +421,7 @@ public static class SimDataTuningCheck
                 result.TuningName ??= paired.Name;
                 if (!paired.IsModuleClass)
                 {
-                    // The name of the instance is a cell: the SimData of a renamed tuning keeps the old name.
-                    bool same = string.Equals(instance.Name, paired.Name, StringComparison.Ordinal);
-                    comparer.Record(instance.Name, paired.Name, "(name)", same ? SimDataCellStatus.Agree : SimDataCellStatus.Differ,
-                        SimDataNotJudgedReason.None, "instance name", paired.Name, instance.Name);
+                    comparer.InstanceName(instance, paired);
                     CheckGroup(result, simDataKey, paired);
                 }
 
@@ -407,11 +430,13 @@ public static class SimDataTuningCheck
         }
         catch (MissingReferenceException ex)
         {
+            differCells?.Clear();
             result.Fail($"the tuning refers to the shared node {TuningXml.Cut(ex.Id)}, which the combined tuning does not hold");
             return result;
         }
         catch (StepLimitException)
         {
+            differCells?.Clear();
             result.Fail(string.Create(CultureInfo.InvariantCulture,
                 $"the comparison takes more than {maxSteps} steps: the SimData or the tuning is too complex to compare"));
             return result;
@@ -469,6 +494,46 @@ public static class SimDataTuningCheck
         return (h >> 24) ^ (h & 0xFFFFFF);
     }
 
+    /// <summary>A decimal number, or a hex number with 0x, with an optional minus sign.</summary>
+    internal static bool TryInteger(string text, out Int128 value)
+    {
+        var span = text.AsSpan().Trim();
+        bool negative = span.StartsWith("-");
+        if (negative)
+            span = span[1..];
+        bool parsed;
+        if (span.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+        {
+            parsed = UInt128.TryParse(span[2..], NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var hex)
+                && hex <= (UInt128)ulong.MaxValue;
+            value = parsed ? (Int128)hex : 0;
+        }
+        else
+        {
+            parsed = UInt128.TryParse(span, NumberStyles.None, CultureInfo.InvariantCulture, out var number)
+                && number <= (UInt128)ulong.MaxValue;
+            value = parsed ? (Int128)number : 0;
+        }
+
+        if (negative)
+            value = -value;
+        return parsed;
+    }
+
+    /// <summary>
+    /// True when the two values have the same low <paramref name="bits"/> bits and both are in the range of a
+    /// column of that width, signed or unsigned: [-2^(bits-1), 2^bits). So -1 agrees with 4294967295 in a 32-bit
+    /// column, but 4294967298 does not agree with 2.
+    /// </summary>
+    internal static bool SameBits(Int128 a, Int128 b, int bits)
+    {
+        Int128 low = -(Int128.One << (bits - 1)), high = Int128.One << bits;
+        if (a < low || a >= high || b < low || b >= high)
+            return false;
+        Int128 mask = high - 1;
+        return (a & mask) == (b & mask);
+    }
+
     private sealed class StepLimitException : Exception;
 
     /// <summary>
@@ -524,7 +589,8 @@ public static class SimDataTuningCheck
     ];
 
     /// <summary>Walks one SimData instance and its tuning in step.</summary>
-    private sealed class Comparer(SimDataPairResult result, bool keepAll, long maxSteps, CancellationToken cancellationToken)
+    private sealed class Comparer(SimDataPairResult result, bool keepAll, long maxSteps, List<SimDataDifferCell>? differCells,
+        CancellationToken cancellationToken)
     {
         private const int CancelCheckInterval = 4096;
 
@@ -547,13 +613,34 @@ public static class SimDataTuningCheck
         private string _instance = string.Empty;
         private string? _tuning;
 
+        // What a difference hands to differCells (for the update): the instance, the SimData value and the tuning
+        // node of the scalar cell that is compared (null outside a scalar), the part of a vector of floats (-1: none),
+        // and the levels of lists whose items the check paired with items in another place.
+        private SimDataInstanceValue? _instanceValue;
+        private SimDataValue? _cellValue;
+        private TuningNode? _cellTuning;
+        private int _component = -1;
+        private int _movedDepth;
+
         public long Steps => _steps;
 
         public void Instance(SimDataInstanceValue instance, TuningInstance tuning)
         {
             _instance = instance.Name;
             _tuning = tuning.Name;
+            _instanceValue = instance;
             Columns(tuning.Members, instance.Columns, string.Empty);
+        }
+
+        /// <summary>
+        /// The name of the instance is a cell: the SimData of a renamed tuning keeps the old name.
+        /// </summary>
+        public void InstanceName(SimDataInstanceValue instance, TuningInstance tuning)
+        {
+            _instanceValue = instance;
+            bool same = string.Equals(instance.Name, tuning.Name, StringComparison.Ordinal);
+            Record(instance.Name, tuning.Name, "(name)", same ? SimDataCellStatus.Agree : SimDataCellStatus.Differ,
+                SimDataNotJudgedReason.None, "instance name", tuning.Name, instance.Name);
         }
 
         public void Record(string instance, string? tuning, string path, SimDataCellStatus status, SimDataNotJudgedReason reason,
@@ -579,8 +666,14 @@ public static class SimDataTuningCheck
             result.Counts.Add(status, reason);
             if (status == SimDataCellStatus.Differ || (keepAll && status != SimDataCellStatus.Agree))
             {
-                result.AddFinding(new SimDataCellFinding(instance, tuning, TuningXml.Cut(path, MaxFindingPathLength), status, reason,
-                    type, tuningValue, simDataValue));
+                var finding = new SimDataCellFinding(instance, tuning, TuningXml.Cut(path, MaxFindingPathLength), status, reason,
+                    type, tuningValue, simDataValue);
+                result.AddFinding(finding);
+                if (status == SimDataCellStatus.Differ)
+                {
+                    differCells?.Add(new SimDataDifferCell(finding, _instanceValue, _cellValue, _cellTuning, _component,
+                        _movedDepth > 0));
+                }
             }
         }
 
@@ -672,7 +765,11 @@ public static class SimDataTuningCheck
             switch (value.Kind)
             {
                 case SimDataValueKind.Text:
+                    // Scalar calls no Node, so the fields name this value for each difference that it records.
+                    _cellValue = value;
                     Scalar(tuning, value.Text, value.Type, path, 0);
+                    _cellValue = null;
+                    _cellTuning = null;
                     break;
                 case SimDataValueKind.Object:
                     if (tuning.Kind != TuningNodeKind.Tuple)
@@ -903,8 +1000,10 @@ public static class SimDataTuningCheck
                 // In a test of equality the matching already compared each pair: no second walk.
                 if (_quiet > 0)
                     return;
+                _movedDepth++;
                 for (int i = 0; i < n && !Stop; i++)
                     Node(left[i], right[match[i]], ItemPath(path, i));
+                _movedDepth--;
                 return;
             }
 
@@ -912,11 +1011,22 @@ public static class SimDataTuningCheck
             // item of the SimData, in order, to show the difference.
             Step(n); // the queue of the free items: one turn for each item
             var freeRight = new Queue<int>(Enumerable.Range(0, n).Where(j => owner[j] < 0));
-            for (int i = 0; i < n && !Stop; i++)
+            var pairs = new int[n];
+            bool moved = false;
+            for (int i = 0; i < n; i++) // one turn for each item, which the step above paid for
             {
-                int j = match[i] >= 0 ? match[i] : freeRight.Dequeue();
-                Node(left[i], right[j], ItemPath(path, i));
+                pairs[i] = match[i] >= 0 ? match[i] : freeRight.Dequeue();
+                moved |= pairs[i] != i;
             }
+
+            // An update of an item that the check paired with an item in another place can make the list an
+            // order-only list, so the update refuses the differences below such a list.
+            if (moved)
+                _movedDepth++;
+            for (int i = 0; i < n && !Stop; i++)
+                Node(left[i], right[pairs[i]], ItemPath(path, i));
+            if (moved)
+                _movedDepth--;
         }
 
         /// <summary>
@@ -1088,6 +1198,7 @@ public static class SimDataTuningCheck
 
         private void Scalar(TuningNode tuning, string simData, SimDataType? type, string path, int depth)
         {
+            _cellTuning = tuning; // the inner value of an optional value replaces the outer one
             if (tuning.Kind == TuningNodeKind.MissingReference)
                 throw new MissingReferenceException(tuning.Text ?? string.Empty);
             if (tuning.Kind == TuningNodeKind.Enum)
@@ -1201,6 +1312,7 @@ public static class SimDataTuningCheck
 
             for (int i = 0; i < count; i++) // at most 4 turns
             {
+                _component = i;
                 string component = "xyzw"[i].ToString();
                 string p = ChildPath(path, component);
                 if (!MemberIndex.TryGet(tuning.Members, component, out var member))
@@ -1212,6 +1324,8 @@ public static class SimDataTuningCheck
                 else
                     NotJudged(p, SimDataNotJudgedReason.EmptyElement, "Single", member.Text, parts[i]);
             }
+
+            _component = -1;
         }
 
         private void SingleValue(string text, string raw, string simData, string path, string type)
@@ -1272,20 +1386,6 @@ public static class SimDataTuningCheck
             NotJudged(path, SimDataNotJudgedReason.Enum, TypeName(type), raw, simData);
         }
 
-        /// <summary>
-        /// True when the two values have the same low <paramref name="bits"/> bits and both are in the range of a
-        /// column of that width, signed or unsigned: [-2^(bits-1), 2^bits). So -1 agrees with 4294967295 in a 32-bit
-        /// column, but 4294967298 does not agree with 2.
-        /// </summary>
-        private static bool SameBits(Int128 a, Int128 b, int bits)
-        {
-            Int128 low = -(Int128.One << (bits - 1)), high = Int128.One << bits;
-            if (a < low || a >= high || b < low || b >= high)
-                return false;
-            Int128 mask = high - 1;
-            return (a & mask) == (b & mask);
-        }
-
         private void ResourceKeyValue(string text, string raw, string simData, string path)
         {
             if (!TryKey(text, ':', out var tuning) || !TryKey(simData, '-', out var stored))
@@ -1338,32 +1438,6 @@ public static class SimDataTuningCheck
 
         private static string StripHex(string text) =>
             text.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? text[2..] : text;
-
-        /// <summary>A decimal number, or a hex number with 0x, with an optional minus sign.</summary>
-        private static bool TryInteger(string text, out Int128 value)
-        {
-            var span = text.AsSpan().Trim();
-            bool negative = span.StartsWith("-");
-            if (negative)
-                span = span[1..];
-            bool parsed;
-            if (span.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
-            {
-                parsed = UInt128.TryParse(span[2..], NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var hex)
-                    && hex <= (UInt128)ulong.MaxValue;
-                value = parsed ? (Int128)hex : 0;
-            }
-            else
-            {
-                parsed = UInt128.TryParse(span, NumberStyles.None, CultureInfo.InvariantCulture, out var number)
-                    && number <= (UInt128)ulong.MaxValue;
-                value = parsed ? (Int128)number : 0;
-            }
-
-            if (negative)
-                value = -value;
-            return parsed;
-        }
 
         private static string Items(int count) => count.ToString(CultureInfo.InvariantCulture) + (count == 1 ? " item" : " items");
 

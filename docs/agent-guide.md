@@ -518,6 +518,7 @@ ts4tools replace <package> <key> <file> [--output <package>] [--force]
 ts4tools hash    <text>... [--json | --algorithm fnv24|fnv32|fnv64 [--high-bit] [--decimal]]
 ts4tools asm     <action> <path>... [--clips <path>[,..]] [--asm <name|key>] [--json] [--dry-run] [--force] [--no-tuning]
 ts4tools simdata check <path>... [--json] [--all]
+ts4tools simdata update <path>... [--output <new.package>] [--dry-run] [--partial] [--key <key>[,<key>..]] [--force] [--json]
 ts4tools blender check
 ts4tools blender export [<package>] <clip> <out.blend> [--rig <name|key>] [--rigs <path>[,..]] [--force]
 ts4tools blender export-rig <rig> <out.blend> [--rigs <path>[,..]] [--force]
@@ -1264,9 +1265,13 @@ lines follow the same rule, after the profile folder is hidden. A path has colum
 n of a list in the tuning, and `/option` for the value of a variant. The summary on stderr counts the compared cells,
 the differences, the lists in another order and the cells that were not judged, by reason. `--json` writes
 `{"findings": [...], "summary": {...}}` on stdout. A finding has `status` (`differ`, `error`, `warning`, and with
-`--all` also `order-only`, `not-judged`, `no-tuning`), `source`, `key`, `tuningSource`, `instance`, `tuning`, `path`,
-`type`, `reason`, `tuningValue`, `simDataValue`, and `text` for an error or a warning. `source` and `tuningSource`
-hold the path as it is, because a script opens it. `text` hides the profile folder, as the lines on stderr do. A field
+`--all` also `order-only`, `not-judged`, `no-tuning`), `source`, `key`, `tuningSource`, `tuningKey`, `instance`,
+`tuning`, `path`, `type`, `reason`, `tuningValue`, `simDataValue`, and `text` for an error or a warning. `source` and
+`tuningSource` hold the path of a file as it is, because a script opens it: for a resource of a package, the package
+path. `key` and `tuningKey` hold the keys of the SimData and of the resource that holds the tuning (a tuning file, or
+the combined tuning of a game package). For a file of an unpack folder or a loose file, they are the keys that the file
+names give. For the error of a combined tuning that cannot be read, `key` is the key of that combined tuning. The text lines show the package and the key in one part, `<package>:<key>`, and the JSON has them in two
+fields. `text` hides the profile folder, as the lines on stderr do. A field
 with no value is left out: an error of a path has only `status`, `source` and `text`, and only a `not-judged` finding
 has `reason`. The summary has `complete`: false when the run stopped (cancelled or failed), and the document is still
 valid JSON. Exit code 1 means a difference, or a path or resource that cannot be read.
@@ -1286,7 +1291,235 @@ Limits:
 
 In the library, `SimDataCheckInput` (in `TS4Tools.Wrappers`) takes the resources of one input and gives one
 `SimDataPairResult` for each SimData. `SimDataTuningCheck.Compare` compares one SimData with the tuning instances
-that `TuningXml.Read` or `TuningXml.ReadCombined` gives.
+that `TuningXml.Read` or `TuningXml.ReadCombined` gives. The JSON `source` and `tuningSource` are `SimDataFile` and
+`TuningFile` of the result, and the JSON `key` and `tuningKey` are `SimDataKey` and `TuningKey`. `SimDataSource` and
+`TuningSource` are the names in the text lines.
+
+### simdata update
+
+`ts4tools simdata update <path>... [--output <new.package>] [--dry-run] [--partial] [--key <key>[,<key>..]] [--force]
+[--json]` writes the values of the tuning into the SimData, where `simdata check` finds a difference. Use it after you
+change a tuning, so that the SimData that the game reads has the new value. `ts4tools simdata --help` gives the full
+rules and wins over this section if they disagree.
+
+What it reads: the same paths as `simdata check`, by the same code. It pairs each SimData with its tuning by the same
+rules, gives the same errors and warnings, and hides the profile folder on stderr in the same way.
+
+What it writes. It writes only a value that the check gives as a `differ` line, and only a scalar of a column that the
+SimData has:
+
+- A Boolean, an integer of any width, a `Single`, a `String` or `HashedString`, a localization key, and the name of
+  the instance.
+- A reference in a `TableSetReference` or a `UInt64` column. When the tuning gives it as a number, the update writes
+  that number. When the tuning gives it as a plain name, the update writes the FNV-64 hash of the lower-case name. It
+  writes the plain hash and never adds or clears the high bit. The `updated` line shows the name with its hash as
+  `tuning=` and the number that it writes as `new=`. A plain name has only printable ASCII characters (a space only
+  inside it), no `.`, `/` or `\`, no `:` as its second character, does not start with `0x`, `0b` or `0o` after an
+  optional `+` or `-`, and does not have the form of a number (see `form-not-written`).
+- A value in a list item, when the check paired each item of the list with the item in the same place.
+
+It writes a value only from one plain text form of the tuning: a Boolean as `true`, `false`, `t` or `f` (any letter
+case, no space around it), a number as decimal digits with an optional `-` and no leading zero, a localization key
+also as `0x` hex, and a float as digits with an optional sign, decimal point and exponent. ASCII white space around a
+number is allowed, because Python strips it. The update refuses other texts with one of two codes:
+
+- `game-does-not-read`: a Boolean that a tunable of type `bool` does not read. Such a tunable reads only the four
+  forms above. For any other text it logs an error and uses its default (`1` and ` True ` are such texts).
+- `form-not-written`: any other text that is not in the one plain form of the column type, for example `007`,
+  `0x10`, `True` for a number, or `nan`. `True` and `False` in a reference column also get this code, because the
+  check compares them with 1 and 0, not as a name. In a reference column this code also covers a text that is no
+  plain name. The update tests the rules in the order of this list, and a text gets the sentence of the first rule
+  that it meets. So a text with white space around it gets the white space sentence only when no earlier rule takes
+  it: ` +5` gets the sentence of a text with the form of a number. Before these rules, `True` and `False` get their
+  own sentence (see above), and a number of ASCII digits (with an optional `-`) that is larger than 64 bits gets
+  `out-of-range`.
+  - A text that starts, after optional white space and an optional `+` or `-`, with `0x`, `0b` or `0o` in any letter
+    case: the prefix of a number in another base. A reader with base 0 can read such a text as a number, and a name
+    can also start so (`0xylo`), so the update does not write the text as a name. It writes a number only from plain
+    decimal digits, so it refuses also `0x1F`, which the check reads as a number.
+  - A number in another form that the check reads, for example `007` or a number with white space that is not
+    ASCII around it. This is the rule of the other column types.
+  - A text with the form of a number, for example `+5`, `1_000`, `1 2` or a digit of another script. The rule: after
+    the removal of every white space, every control character, `_`, `+` and `-`, at least one character is left and
+    each one is a decimal digit (Unicode category Nd). The game's reader for a reference name (`get_resource_key`)
+    tries `int(text)` first and hashes the text only when `int()` refuses it. The rule is wider than `int()` on
+    purpose, so that it takes each text that `int()` reads: `int()` refuses `1 2` and `5-5`, and the game's Python
+    3.7 (Unicode 11.0.0) refuses some digits that are newer.
+  - A text with white space around it. The check removes it before it hashes the name.
+  - A text with a character that is not printable ASCII (0x20 to 0x7E), for example `buff_Café` or a newline inside.
+    The 1,414 names of the game data of December 2026 that the check compares as a name use only `0`-`9`, `A`-`Z`,
+    `a`-`z`, `_` and a space inside four of them (for example `puheadModifier_ Ears_RotateIn`). The lower-case rule
+    of the game for the hash of other characters is not visible.
+  - A text with `.`, `/` or `\`, or with `:` as its second character. `get_resource_key` can hash only a part of it:
+    the part after the last path separator (on Windows also after a drive) and before the extension.
+
+  The sentences of a text with the prefix of another base, a text with the form of a number, a text that is not
+  printable ASCII, and a text with `.`, `/`, `\` or a drive colon say to write the instance number of the resource in
+  plain decimal digits in the tuning, or to change the SimData by hand. An FNV-64 number beside the tuning value is
+  the hash of the text, which the update does not write for such a text. The sentence of a text with white space
+  around it says to remove the white space. `out-of-range` and the sentence of a number in another form give
+  no instance number step. `ts4tools list <package>` shows the instance of each resource in hex (write it in
+  decimal), and `ts4tools hash <name> --algorithm fnv64 --decimal` prints the FNV-64 hash of the lower-case name of a
+  tuning in decimal (for `buff_Dust_Clean_FreshNFrisky`, 3114134875984001044).
+
+  The update makes no claim about how the game reads the other texts of this code. The game scripts do
+  not say which kind of tunable stands in which column type, and kinds of tunables read such texts in different
+  ways: `int('007')` is 7 and `int('007', 0)` fails, `int('0x10')` fails and `int('0x10', 0)` is 16.
+
+`simdata check` still reads these texts (for example `1` for a Boolean, or `0x10` or `True` for an integer) and
+counts such a cell as before. The check does not read some other forms that Python reads, such as `+5` or `1_000`,
+as a number. In a column that is no reference it does not judge them. In a reference column it hashes them as a name,
+and the update refuses them (see above).
+
+It refuses the other differences, each with a reason. Each reason has a code, for a script:
+
+| Code | The difference |
+|---|---|
+| `item-count` | a list with another number of items |
+| `item-order` | list items that no order makes agree |
+| `variant-option` | the option of a variant |
+| `resource-key` | a resource key |
+| `float-vector` | a part of a vector of floats |
+| `moved-list` | a value in a list whose items moved |
+| `unsupported-value` | a value of another kind or column type |
+| `unreadable-value` | a text that the update cannot read as a value of the column |
+| `game-does-not-read` | a Boolean that a tunable of type `bool` does not read (see above) |
+| `form-not-written` | a text in a form that the update does not write (see above) |
+| `out-of-range` | a number outside the range of its column, also a number of ASCII digits larger than 64 bits in a reference column |
+| `instance-name` | an instance name that cannot be written (no instance, or a name that is too long) |
+| `two-differences` | two differences in one value |
+| `xml-size-limit` | a new value that would make the XML form of the SimData larger than 8 MiB |
+| `not-exact` | a SimData whose XML form does not give back the same bytes |
+
+It never writes a cell that the check does not judge (an enum or a default): such a cell is not compared, and it can
+still differ from the tuning. It never makes a SimData for a tuning that has none. In the library, the code is
+`SimDataRefusedCell.ReasonCode` (`SimDataRefusalReason`), next to the sentence in `Reason`.
+
+The update changes the text of the value in the XML form of the SimData and converts the XML back. Then it reads the
+new data again and runs the check again: each written cell must agree, and every other value and finding must be the
+same. Else the SimData gives an `error:` line and is not written.
+
+Where it writes:
+
+- A package must be the only `<path>`, and `--output` is required. The tool never writes the package itself, also not
+  through a link: an `--output` that is the same file is a usage error. An existing `--output` needs `--force`. The
+  output is a copy of the package in which each updated SimData has its new data, at the place and with the compression
+  label of its entry. It is written under a temporary name beside it and renamed, as `replace --output` does. When no
+  SimData needs an update, the output is a plain copy of the package (`Wrote <output>: a copy, no SimData needed an
+  update`). So exit code 0 means that `--output` holds the result, except with `--dry-run`, which writes nothing.
+  With `--key`, the line says `no selected SimData needed an update`, because the other SimData were not read. When a
+  refusal or an error stops the writes,
+  the tool writes no output. An `--output` that exists already then stays as it was, and the summary says that it
+  holds an older result. `--dry-run` writes no output.
+- Before the long read, the tool checks `--output`: a folder, or a path whose folder does not exist, is an error
+  (exit code 1). The tool reads the package through one open file, and the output is a copy of the bytes that it
+  read. Just before and just after that copy, it checks that the package did not change and that no other file took
+  its place. A package given through a link is followed to its file. After the copy, it reads the package once more
+  and compares its bytes with the bytes that it read: this sees a file with the same length and write time that took
+  the place of the package. If one check fails, it writes nothing and says that the package changed after it read it
+  (exit code 1).
+- A package that cannot be read (for example a damaged file) is an input error with the line of `simdata check`, as
+  for a path that does not exist (exit code 1).
+- An unpack folder or files change in place, each SimData file through a temporary file beside it and a rename. Just
+  before it writes a file, the tool reads it again. A file that changed after the first read is not written, and the
+  run ends with an error. A binary file stays binary. A file of SimData XML stays XML: the tool writes the XML of `SimDataXml.ToXml` after it
+  makes sure that this XML converts back to exactly the new data. The text form of that XML can differ from the text of
+  Sims 4 Studio (for example a decimal with more or fewer digits) with the same value. When that changes the text of
+  other values, a `note:` line counts them. `pack` converts such a file, as any edited SimData XML.
+- Every result is computed before the first write. When a write in a folder fails, `note:` lines say which files
+  changed and which did not. Ctrl+C before the writes changes nothing.
+- The writes use temporary files with the name `<file>.tmp-xxxxxxxx`: for a package, two beside `--output` (the copy,
+  and the file that the save of that copy writes beside it), or one when the output is an unchanged copy. For an
+  unpack folder or a list of files, one beside each SimData file. A failed run removes them. Ctrl+C or Ctrl+\ during
+  the writes stops the run, and the tool removes the temporary file of the write in progress. For a package,
+  `--output` is then not written. For an unpack folder or files, the tool does not start the next write, and the
+  `note:` lines say which files changed. SIGTERM, SIGHUP and SIGKILL end the tool at once and can leave temporary
+  files: delete them. In an unpack folder, a file left in `resources/` has a name that `pack` reads as a key. `pack`
+  then adds it as a duplicate resource, or stops with an error when the file holds XML that was cut off.
+
+All or nothing: when a difference is refused or a SimData gives an error, nothing is written and the exit code is 1.
+`--partial` writes what it can (each SimData with its cells that are not refused), still prints each `refused` line,
+and exits 1. `--dry-run` writes nothing, with the exit code of the run that writes. `--key` updates only the SimData
+with those keys (any key form of the tool). A key that matches no SimData of the input is an error. When an input cannot be read, that error is the error of
+the run, and a `warning:` line (with `--json`, a `warning` finding with `"option": "--key"`, the keys in `keys`, and
+no `source`) names each key that
+matches no SimData of the inputs that were read, because the key can be in the input that was not read. Exit code 0 means
+that each difference of the selected SimData is written (with `--dry-run`: can be written) and nothing failed. A path
+that does not exist, or a package that cannot be read, gives the error line of `simdata check` and exit code 1, also
+with `--output`. A `<path>` that is a folder or a file that is no package, given with `--output`, is a usage error
+(exit code 2). A file with the name `.package` that does not start with `DBPF` is no package, and the error names it.
+
+Output. One line on stdout for each cell, with the quoting of the `differ` line of `simdata check`:
+
+```
+updated <source> <tuning name> <column path> tuning=<value> old=<value> new=<value>
+refused <source> <tuning name> <column path> tuning=<value> simdata=<value> reason=<code> text=<sentence>
+```
+
+A cell that the run does not write has `would-update` in place of `updated`: with `--dry-run`, or when a refusal or an
+error stops the writes. The summary on stderr gives the SimData read, the SimData to update and their cells, the
+refused cells (with a line `Refused: <n> cell(s) (<code> <n>, ...)`), the errors, the warnings, the cells that were not
+compared, and what the run wrote. `--json` writes `{"findings": [...], "summary": {...}}` on stdout, as `simdata
+check` does. A finding has `status` (`updated`, `would-update`, `refused`, `error`, `warning`), and the fields of a
+finding of the check, with `tuningValue`, `oldValue` and `newValue` for an update. A refusal has `tuningValue`, `simDataValue`,
+`reason` (the code) and `reasonText` (the sentence). As in `simdata check`, the `key` of the error of a combined
+tuning that cannot be read is the key of that combined tuning. The summary has `complete`, the counts, `refusedByReason` (each
+code with its count), `notJudgedByReason`, `dryRun`, `partial` and `written`. Each run with exit code 1 still writes a
+valid document: when the run stops (an error, an existing output without `--force`, a cancel), it holds the findings
+so far and `"complete": false`. A usage error (exit code 2) writes no JSON, as in `simdata check`. When the run
+writes a file, it also writes its `Wrote ...` line on stderr, so that a closed or full standard output, which loses
+the JSON, does not hide what changed.
+
+This run used two copies of the game package `Delta/SP22/SimulationPreload.package`: `in.package`, the unchanged
+copy, and `stale.package`, in which the mood weight of one buff was changed from 1 to 7:
+
+```
+$ ts4tools simdata update stale.package --output fixed.package --dry-run
+Read 209 SimData resource(s) with tuning in 1 input(s): 1 with differences, 1 to update (1 cell(s)), 0 cell(s) refused, errors: 0, warnings: 0
+SimData without tuning in the input: 0, empty SimData skipped: 0
+Not compared: 739 cell(s) (default 705, enum 34). The update does not write them, and they can still differ from the tuning.
+Wrote nothing: --dry-run
+would-update stale.package:545AC67A:0017E8F6:000000000003E215 buff_Dust_Clean_FreshNFrisky mood_weight tuning=1 old=7 new=1
+$ ts4tools simdata update stale.package --output fixed.package
+...
+Wrote fixed.package with 1 updated SimData resource(s)
+updated stale.package:545AC67A:0017E8F6:000000000003E215 buff_Dust_Clean_FreshNFrisky mood_weight tuning=1 old=7 new=1
+$ ts4tools compare in.package fixed.package
+IDENTICAL: 505 resources, header fields equal (0.1s)
+```
+
+In an unpack folder, edit the tuning file, run `ts4tools simdata update work/`, then `ts4tools pack work/ out.package`.
+
+Limits:
+
+- It writes only what the check judges, so an enum or a default that differs stays as it is.
+- On the game data of December 2026, a test changed 4,771 cells of game SimData and ran the update on each. It gave
+  back the bytes of all 4,771 exactly, also of the 329 cells whose tuning gives the reference as a name. 3 game SimData
+  do not pass the check that their XML form gives back the same bytes, so the update refuses them. The real-data test
+  `SimDataTuningUpdateRealDataTests` runs this.
+- The run keeps the new data of each SimData that it writes in memory until it writes: at most the decompressed size of
+  the SimData that differ, a few times. A dry run, and a run that a refusal or an error stops, drop the data as soon
+  as they know that they do not write.
+- The rule for a reference given as a name comes from the columns that the game data has. In the game data of
+  December 2026 (413 `Simulation*.package` files, 208,579 pairs), 20,564 cells give a name in the tuning (18,416 in
+  `UInt64` columns, 2,148 in `TableSetReference` columns). Each one holds the plain FNV-64 hash of the lower-case
+  name. In 10,780 of them the hash itself has the high bit set, and in none was the high bit added. No column holds
+  both forms. Most of these cells are in `Modifiers[].ModifierName` (17,404) and `slot_types[]` (1,986). `simdata
+  check` also takes the hash with the high bit added as agreeing, because a mod can hold that form, but the update
+  writes only the plain hash.
+- A test in the game (issue [#341](https://github.com/nawglan/TS4Tools/issues/341)) loaded mods whose SimData the
+  command wrote. The game showed the written number (`mood_weight` of a buff), the written localization key
+  (`buff_name`) and a SimData with a written instance name. A written reference was not seen in the game, because
+  no column of the game that holds a name has an effect that a player can see. Its value comes from the game data:
+  the plain hash of a name is the instance of the resource that the name means. The other kinds of value (a
+  Boolean, a float, a string) were not checked in the game.
+
+In the library, `SimDataCheckInput.UpdateAsync` (in `TS4Tools.Wrappers`) gives one `SimDataUpdateResult` for each
+SimData of one input, with the new data, the updated cells and the refused cells. `SimDataTuningUpdate.Update` updates
+one SimData from the tuning instances that `TuningXml.Read` or `TuningXml.ReadCombined` gives.
+`SimDataUpdateOptions.AllowPartial` is the `--partial` of the command. As for the check, the JSON `source` and
+`tuningSource` are `SimDataFile` and `TuningFile` of the result, the JSON `key` and `tuningKey` are `SimDataKey` and
+`TuningKey`, and `SimDataSource` and `TuningSource` are the names in the text lines.
 
 ### Animations in Blender
 

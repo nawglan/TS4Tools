@@ -157,9 +157,25 @@ The close of the main window while an external program is open (#324):
   same instance (#295). It only reads. It does not judge enum values and defaults. Exit code 1 means a difference, or
   a path or resource that cannot be read. A folder of packages (a Mods folder) is such a path: give each package. For
   the root of a Sims 4 Studio export, the error says to give each subfolder. A folder that is read by its file names and
-  also holds package files gets a `warning:` line with their number (#320). The
+  also holds package files gets a `warning:` line with their number (#320). `--json` gives the path of the file in
+  `source` and `tuningSource` (for a package, the package path) and the keys in `key` and `tuningKey`. The
   library has the same check: `SimDataCheckInput`, `SimDataTuningCheck`,
   `TuningXml` in `TS4Tools.Wrappers`.
+- `ts4tools simdata update <path>... [--output <new.package>] [--dry-run] [--partial] [--key <key>[,<key>..]]
+  [--force] [--json]` writes the tuning values that `simdata check` finds different into the SimData (#295). It writes
+  only scalars of existing columns, and only from one plain text form of the tuning value. A reference that the
+  tuning gives as a plain name gets the plain FNV-64 hash of the lower-case name, the one form that the SimData of the
+  game holds (no cell of the game data of December 2026 has the high bit added). A test in the game (#341) showed
+  that the game reads a written number, localization key and instance name. A written reference was not seen in
+  the game. The `updated` line and its JSON finding show the tuning value. It refuses
+  the other differences with a reason code and a sentence. It does not write enum values and defaults. A package must
+  be the only path, and the output goes to `--output`, never to the package. When no SimData needs an update, the
+  output is a plain copy of the package. An unpack folder or files change in place, and SimData XML stays XML. One
+  refusal or error writes nothing, unless `--partial`. Exit code 0 means that each difference is written (with
+  `--dry-run`: can be written) and nothing failed. A package that cannot be read gives the error of `simdata check`.
+  A package that changes or is replaced during the run gives no output. `--json` writes a valid document also when the run stops. The
+  library has the same update: `SimDataCheckInput.UpdateAsync`, `SimDataTuningUpdate` and `SimDataRefusalReason` in
+  `TS4Tools.Wrappers`.
 
 ## 0.6.2
 

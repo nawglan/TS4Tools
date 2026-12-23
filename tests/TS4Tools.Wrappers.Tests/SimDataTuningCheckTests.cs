@@ -1101,9 +1101,115 @@ public class SimDataTuningCheckTests
         var first = (await RunAsync(fromCombined)).Should().ContainSingle().Which;
         first.Outcome.Should().Be(SimDataPairOutcome.Compared, first.Error);
         first.TuningSource.Should().Be("combined");
+        first.TuningFile.Should().Be("combined", "with no file the source is the file");
+        first.TuningKey.Should().Be(new ResourceKey(0x62E94D38, 0, 1), "the key of the combined tuning");
+        first.SimDataFile.Should().Be("simdata");
         var second = (await RunAsync(fromSameInstance)).Should().ContainSingle().Which;
         second.Outcome.Should().Be(SimDataPairOutcome.Compared, second.Error);
         second.TuningSource.Should().Be("module");
+    }
+
+    [Fact]
+    public async Task Input_ResourceOfAPackage_GivesThePathOfTheFileAndTheKeys()
+    {
+        // A resource of a package: the source in messages holds the package and the key, the file is the package path.
+        // The tuning is in another package than the SimData, and both packages hold other resources before it, so that
+        // the key or the file of another entry fails the test.
+        var simData = Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">3</T>", name: "x"));
+        var tuning = "<I c=\"Buff\" i=\"buff\" m=\"buffs.buff\" n=\"x\" s=\"9\"><T n=\"c\">2</T></I>"u8.ToArray();
+        var text = "not tuning"u8.ToArray();
+        var input = new SimDataCheckInput();
+        var tuningKey = new ResourceKey(0x6017E896, 0, 9);
+        input.Add(new ResourceKey(0x220557DA, 0, 1), "p.package:stbl", "p.package", text.Length, Bytes(text));
+        input.Add(new ResourceKey(0x220557DA, 0, 2), "t.package:stbl", "t.package", text.Length, Bytes(text));
+        input.Add(tuningKey, "t.package:tuning", "t.package", tuning.Length, Bytes(tuning));
+        input.Add(new ResourceKey(0x545AC67A, 0x0017E8F6, 9), "p.package:simdata", "p.package", -1, simData);
+
+        var result = (await RunAsync(input)).Should().ContainSingle().Which;
+
+        result.Outcome.Should().Be(SimDataPairOutcome.Compared, result.Error);
+        result.SimDataSource.Should().Be("p.package:simdata");
+        result.SimDataFile.Should().Be("p.package");
+        result.TuningSource.Should().Be("t.package:tuning");
+        result.TuningFile.Should().Be("t.package");
+        result.TuningKey.Should().Be(tuningKey);
+
+        var update = await SingleUpdateAsync(input);
+        update.Outcome.Should().Be(SimDataUpdateOutcome.Updated);
+        update.SimDataFile.Should().Be("p.package");
+        update.TuningSource.Should().Be("t.package:tuning");
+        update.TuningFile.Should().Be("t.package");
+        update.TuningKey.Should().Be(tuningKey);
+    }
+
+    [Theory]
+    [InlineData("instance")]
+    [InlineData("module class")]
+    [InlineData("module class that the module does not state")]
+    public async Task Input_EntriesThatShareASource_GiveTheKeyOfTheTuningThatPairs(string kind)
+    {
+        // The public Add does not ask for a unique source. A string table with the same source and file as the tuning
+        // comes first: the key of the result must be the key of the tuning, not the key of the first entry with that
+        // source (review cycle 2, round 3).
+        var text = "not tuning"u8.ToArray();
+        var (tuningKey, tuning, simDataKey, name) = kind switch
+        {
+            "instance" => (new ResourceKey(0x6017E896, 0, 9),
+                "<I c=\"Buff\" i=\"buff\" m=\"buffs.buff\" n=\"x\" s=\"9\"><T n=\"c\">2</T></I>"u8.ToArray(),
+                new ResourceKey(0x545AC67A, 0x0017E8F6, 9), "x"),
+            "module class" => (new ResourceKey(SimDataCheckInput.ModuleTuningTypeId, 0, 7),
+                "<M n=\"a.b\" s=\"7\"><C n=\"K\"><T n=\"c\">2</T></C></M>"u8.ToArray(),
+                new ResourceKey(0x545AC67A, 1, 100), "a.b.K"),
+            _ => (new ResourceKey(SimDataCheckInput.ModuleTuningTypeId, 0, 7),
+                "<M n=\"a.b\" s=\"7\"><C n=\"K\"><T n=\"c\">2</T></C></M>"u8.ToArray(),
+                new ResourceKey(0x545AC67A, 1, 100), "a.b.Other"),
+        };
+        var input = new SimDataCheckInput();
+        input.Add(new ResourceKey(0x220557DA, 0, 1), "mod.package", "mod.package", text.Length, Bytes(text));
+        input.Add(tuningKey, "mod.package", "mod.package", tuning.Length, Bytes(tuning));
+        input.Add(simDataKey, "mod.package", "mod.package", -1, Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">3</T>", name: name)));
+
+        var result = (await RunAsync(input)).Should().ContainSingle().Which;
+
+        result.Outcome.Should().Be(SimDataPairOutcome.Compared, result.Error);
+        result.TuningSource.Should().Be("mod.package");
+        result.TuningFile.Should().Be("mod.package");
+        result.TuningKey.Should().Be(tuningKey);
+
+        var update = await SingleUpdateAsync(input);
+        update.TuningKey.Should().Be(tuningKey);
+        update.TuningFile.Should().Be("mod.package");
+    }
+
+    [Fact]
+    public async Task Input_CombinedTuningThatCannotBeRead_GivesAnErrorWithItsOwnKey()
+    {
+        // The error of a combined tuning that cannot be read names that combined tuning: SimDataKey is its key, as the
+        // guide and the JSON "key" say (review cycle 2, round 4).
+        var combinedKey = new ResourceKey(0x62E94D38, 0, 1);
+        var input = new SimDataCheckInput();
+        input.Add(combinedKey, "g.package:combined", "g.package", -1, _ => throw new InvalidDataException("damaged"));
+        // The combined tuning is read only when the input has a SimData.
+        input.Add(new ResourceKey(0x545AC67A, 0x0017E8F6, 9), "g.package:simdata", "g.package", -1,
+            Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">3</T>", name: "x")));
+
+        var result = (await RunAsync(input)).Should().ContainSingle(r => r.Outcome == SimDataPairOutcome.Error).Which;
+        result.SimDataKey.Should().Be(combinedKey);
+        result.SimDataSource.Should().Be("g.package:combined");
+        result.SimDataFile.Should().Be("g.package");
+
+        var updates = new List<SimDataUpdateResult>();
+        await foreach (var one in input.UpdateAsync(cancellationToken: TestContext.Current.CancellationToken))
+            updates.Add(one);
+        updates.Should().ContainSingle(r => r.Outcome == SimDataUpdateOutcome.Error).Which.SimDataKey.Should().Be(combinedKey);
+    }
+
+    private static async Task<SimDataUpdateResult> SingleUpdateAsync(SimDataCheckInput input)
+    {
+        var results = new List<SimDataUpdateResult>();
+        await foreach (var result in input.UpdateAsync(cancellationToken: TestContext.Current.CancellationToken))
+            results.Add(result);
+        return results.Should().ContainSingle().Which;
     }
 
     [Fact]

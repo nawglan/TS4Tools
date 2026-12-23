@@ -111,9 +111,11 @@ public class SimDataCheckCliTests
         using var doc = JsonDocument.Parse(run.Out);
         var finding = doc.RootElement.GetProperty("findings").EnumerateArray().Single();
         finding.GetProperty("status").GetString().Should().Be("differ");
-        finding.GetProperty("source").GetString().Should().Be($"{package}:545AC67A:0017E8F6:0000000000000002");
+        // The JSON has the path that a script opens and the key in two fields. The text line has them in one part.
+        finding.GetProperty("source").GetString().Should().Be(package);
         finding.GetProperty("key").GetString().Should().Be("545AC67A:0017E8F6:0000000000000002");
-        finding.GetProperty("tuningSource").GetString().Should().Be($"{package}:6017E896:00000000:0000000000000002");
+        finding.GetProperty("tuningSource").GetString().Should().Be(package);
+        finding.GetProperty("tuningKey").GetString().Should().Be("6017E896:00000000:0000000000000002");
         finding.GetProperty("instance").GetString().Should().Be("buff_b");
         finding.GetProperty("tuning").GetString().Should().Be("buff_b");
         finding.GetProperty("path").GetString().Should().Be("mood_weight");
@@ -236,7 +238,7 @@ public class SimDataCheckCliTests
     [Theory]
     [InlineData("simdata")]
     [InlineData("simdata", "check")]
-    [InlineData("simdata", "update", "x.package")]
+    [InlineData("simdata", "frob", "x.package")]
     [InlineData("simdata", "check", "x.package", "--game")]
     public async Task Usage_Exits2(params string[] args)
     {

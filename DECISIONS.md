@@ -49,6 +49,88 @@ Links:
 - The issue, the pull request, the design document.
 ```
 
+## D-0007: `simdata update` writes only what it can prove, and writes all of it or nothing
+
+- Date: 2026-12-23
+- Written: 2026-12-23
+- Status: accepted
+
+Context: A mod that edits a tuning often keeps the old SimData of the same instance, and `simdata check` lists the
+values that differ. Issue [#295](https://github.com/nawglan/TS4Tools/issues/295) asks for an update that never
+changes a SimData silently, and that stops with a message when it cannot do the update in full. When the rules
+were made, nothing that the command writes was checked in the game, so each rule had to come from the game data or
+from the decompiled game scripts. A later test in the game
+(issue [#341](https://github.com/nawglan/TS4Tools/issues/341)) showed that the game reads a number, a localization
+key and an instance name that the command wrote. A written reference was not seen in the game.
+
+Decision: `ts4tools simdata update` follows four rules.
+
+- All or nothing. When the run refuses one difference, or one SimData gives an error, it writes nothing and exits
+  with code 1. `--partial` writes what can be written. `--key` limits the run to chosen SimData.
+- For a package, exit code 0 means that `--output` holds the result, except with `--dry-run`. A run that needs no
+  update writes `--output` as an unchanged copy.
+- It writes a number, a Boolean or a float only when the text of the tuning has the plain form of the column type.
+  It refuses every other text: `007`, hex in an integer column and `nan` get the code `form-not-written`, and a
+  Boolean that a tunable of type `bool` does not read, such as `1`, gets `game-does-not-read`. A localization key
+  also takes `0x` hex, and the update writes it as hex. The sentence of such a refusal states only what the game
+  scripts prove for every tunable class of the column type.
+- It writes a reference that the tuning gives as a plain name as the plain FNV-64 hash of the lower-case name, and
+  never adds or clears the high bit. `simdata check` stays wider: it accepts the hash with or without the high bit,
+  because it reads mods. The update refuses a text that is no plain name. `docs/agent-guide.md`, "simdata update",
+  lists those texts with their codes. Each kind has its own reason:
+  - A text with the form of a number, such as `+5`, `1_000` or `1 2`. The game's reader for a reference name
+    (`get_resource_key`, `core/sims4/resources.py` lines 254-265) tries `int(text)` first, and `int()` reads `+5`
+    as the number 5. The rule is wider than `int()` on purpose, so that it takes each text that `int()` reads.
+  - A text that starts with `0x`, `0b` or `0o` after optional white space and an optional `+` or `-`. A reader
+    with base 0 (`core/sims4/tuning/tunable.py` line 1390) can read such a text as a number.
+  - A text with `.`, `/` or `\`, or with `:` as its second character. When `int()` refuses a text,
+    `get_resource_key` hashes `os.path.splitext(os.path.split(text)[1])[0]`, which can be only a part of the text.
+  - A text with white space around it. The check removes that white space before it hashes the name, and
+    `get_resource_key` does not trim.
+  - A text with a character that is not printable ASCII. The names of the game data of December 2026 have only
+    printable ASCII characters, and the lower-case rule of the game for other characters is not visible.
+
+  No name cell of that game data has a text that the update refuses.
+
+Options that were not taken:
+
+- Write what can be written by default, and list the rest. The issue says that an update that the tool cannot do in
+  full must stop with a message, so the partial write is an option that the user gives.
+- Write no output file when no SimData needs an update. The first form of the command did this. With `--force`, an
+  old output file then stayed in place with exit code 0, and a script could install an older result (review round
+  1, commit `99aaa795`).
+- Accept every text that Python reads, such as `007`. A plain tunable reads a text with `int(text)`
+  (`core/sims4/tuning/tunable.py` lines 132-151), and a resource key reference reads it with `int(text, 0)` (line
+  1390 of the same file). The two give different results for some texts, and the game scripts do not say which
+  tunable class stands in a column of the SimData.
+- Give one code, `game-does-not-read`, to every text that the update does not write. The code then stated a wrong
+  fact for a text that the game reads (review rounds 2 and 3, commits `0f4af048` and `48dcac21`).
+- Refuse a reference that the tuning gives as a name. The command did this until commit `aef7d80e`, with the code
+  `reference-name`, because no rule for the high bit was known. On the game data, 329 of 4,771 changed cells were
+  refused for this reason. A probe of the check then counted the game data of December 2026: in all 20,564 cells
+  where the tuning gives a name, the SimData holds the plain hash, and in no cell the high bit was added. The code
+  `reference-name` was removed before a release held it.
+
+Consequences: On the game data of December 2026, the real-data test changed 4,771 cells, and the update gave back
+the exact bytes of all of them. The rule for a reference name comes from the columns that the game data has. A mod
+whose SimData holds a hash with the high bit added agrees for the check, and a cell of that mod that differs gets
+the plain hash. A mod whose reference names have characters that are not printable ASCII (a name in another
+language) gets `form-not-written` for each such cell, and the author must write the instance number in plain
+decimal digits. The refusal codes are part of the output and of the JSON document, so a change of the meaning of a
+code breaks a script that reads it. Two things are worth a new look at these rules: a test in the game of a value
+that the command wrote, and a table of the tunable class of each column, which would let the update write the
+texts that the third rule refuses.
+
+Links:
+
+- [`SimDataTuningUpdate.cs`](src/TS4Tools.Wrappers/SimDataResource/SimDataTuningUpdate.cs), `SimDataRefusalReason`,
+  `Classify` and `GameText`
+- [`SimDataUpdateCommand.cs`](src/TS4Tools.Cli/Commands/SimDataUpdateCommand.cs)
+- `docs/agent-guide.md`, "simdata update"
+- Issue [#295](https://github.com/nawglan/TS4Tools/issues/295), pull request
+  [#340](https://github.com/nawglan/TS4Tools/pull/340)
+- Issue [#341](https://github.com/nawglan/TS4Tools/issues/341), the test in the game
+
 ## D-0006: the game folder rules stay as copies in the editor code
 
 - Date: 2026-12-09

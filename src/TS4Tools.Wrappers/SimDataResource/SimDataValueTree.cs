@@ -50,6 +50,12 @@ internal sealed class SimDataValue
 
     /// <summary>True for a variant that holds a value (an object or another value).</summary>
     public bool HasVariantValue => Value is not null || Schema is not null;
+
+    /// <summary>
+    /// The XML element that the value was read from, when the tree keeps its elements (see
+    /// <see cref="SimDataValueTree.Read(ReadOnlyMemory{byte}, bool, out ReadOnlyMemory{byte})"/>); else null.
+    /// </summary>
+    public XElement? Element { get; init; }
 }
 
 /// <summary>One instance (one row of a named table) of a SimData resource.</summary>
@@ -60,14 +66,27 @@ internal sealed class SimDataInstanceValue
     public required string Schema { get; init; }
 
     public List<KeyValuePair<string, SimDataValue>> Columns { get; } = [];
+
+    /// <summary>The <c>&lt;I&gt;</c> element of the instance, when the tree keeps its elements; else null.</summary>
+    public XElement? Element { get; init; }
 }
 
 /// <summary>The instances of a SimData resource as a tree, read from the XML that <see cref="SimDataXml.ToXml"/> writes.</summary>
 internal sealed class SimDataValueTree
 {
-    private SimDataValueTree(List<SimDataInstanceValue> instances) => Instances = instances;
+    private SimDataValueTree(List<SimDataInstanceValue> instances, XDocument? document)
+    {
+        Instances = instances;
+        Document = document;
+    }
 
     public List<SimDataInstanceValue> Instances { get; }
+
+    /// <summary>
+    /// The XML document that the tree was read from, when the tree keeps its elements; else null. A change of the text
+    /// of an element and <see cref="SimDataXml.FromXml"/> of the document write a value (see <see cref="SimDataTuningUpdate"/>).
+    /// </summary>
+    public XDocument? Document { get; }
 
     /// <summary>
     /// Reads SimData in the binary form, or in the XML form of Sims 4 Studio (data that starts with <c>&lt;</c> after a
@@ -75,10 +94,18 @@ internal sealed class SimDataValueTree
     /// the conversion and the same tree as the binary form.
     /// </summary>
     /// <exception cref="ResourceFormatException">The data is not valid SimData, or passes a limit of the conversion.</exception>
-    public static SimDataValueTree Read(ReadOnlyMemory<byte> data)
+    public static SimDataValueTree Read(ReadOnlyMemory<byte> data) => Read(data, keepElements: false, out _);
+
+    /// <summary>
+    /// <see cref="Read(ReadOnlyMemory{byte})"/>, and the binary form of the data. With <paramref name="keepElements"/>
+    /// the tree keeps its XML document and each value its element, so that an update can change the text of a value.
+    /// The check does not keep them: the document would stay in memory for the whole comparison.
+    /// </summary>
+    /// <exception cref="ResourceFormatException">The data is not valid SimData, or passes a limit of the conversion.</exception>
+    public static SimDataValueTree Read(ReadOnlyMemory<byte> data, bool keepElements, out ReadOnlyMemory<byte> binary)
     {
-        var binary = IsXml(data.Span) ? SimDataXml.FromXml(data) : data;
-        return Parse(SimDataXml.ToXml(binary));
+        binary = IsXml(data.Span) ? SimDataXml.FromXml(data) : data;
+        return Parse(SimDataXml.ToXml(binary), keepElements);
     }
 
     /// <summary>True for data that starts with <c>&lt;</c> after a byte order mark (UTF-8 or UTF-16) and white space.</summary>
@@ -91,7 +118,7 @@ internal sealed class SimDataValueTree
         return data.TrimStart(" \t\r\n\0"u8).StartsWith("<"u8);
     }
 
-    private static SimDataValueTree Parse(byte[] xml)
+    private static SimDataValueTree Parse(byte[] xml, bool keepElements)
     {
         var settings = new XmlReaderSettings
         {
@@ -129,28 +156,31 @@ internal sealed class SimDataValueTree
             {
                 Name = (string?)element.Attribute("name") ?? string.Empty,
                 Schema = (string?)element.Attribute("schema") ?? string.Empty,
+                Element = keepElements ? element : null,
             };
-            ReadColumns(element, instance.Schema, instance.Columns, types);
+            ReadColumns(element, instance.Schema, instance.Columns, types, keepElements);
             instances.Add(instance);
         }
 
-        return new SimDataValueTree(instances);
+        return new SimDataValueTree(instances, keepElements ? document : null);
     }
 
     private static void ReadColumns(XElement parent, string schema, List<KeyValuePair<string, SimDataValue>> columns,
-        Dictionary<string, Dictionary<string, SimDataType?>> types)
+        Dictionary<string, Dictionary<string, SimDataType?>> types, bool keep)
     {
         types.TryGetValue(schema, out var columnTypes);
         foreach (var child in parent.Elements())
         {
             string name = (string?)child.Attribute("name") ?? string.Empty;
             SimDataType? type = columnTypes is not null && columnTypes.TryGetValue(name, out var t) ? t : null;
-            columns.Add(new(name, Value(child, type, types)));
+            columns.Add(new(name, Value(child, type, types, keep)));
         }
     }
 
-    private static SimDataValue Value(XElement element, SimDataType? type, Dictionary<string, Dictionary<string, SimDataType?>> types)
+    private static SimDataValue Value(XElement element, SimDataType? type, Dictionary<string, Dictionary<string, SimDataType?>> types,
+        bool keep)
     {
+        var kept = keep ? element : null;
         // An item of a vector and the value of a variant name their type; a column takes it from its schema.
         if (element.Attribute("type") is { } typeAttribute && SimDataTypes.TryParse(typeAttribute.Value, out var own))
             type = own;
@@ -158,16 +188,22 @@ internal sealed class SimDataValueTree
         {
             case "U":
             {
-                var value = new SimDataValue { Kind = SimDataValueKind.Object, Type = SimDataType.Object, Schema = (string?)element.Attribute("schema") };
-                ReadColumns(element, value.Schema ?? string.Empty, value.Columns, types);
+                var value = new SimDataValue
+                {
+                    Kind = SimDataValueKind.Object,
+                    Type = SimDataType.Object,
+                    Schema = (string?)element.Attribute("schema"),
+                    Element = kept,
+                };
+                ReadColumns(element, value.Schema ?? string.Empty, value.Columns, types, keep);
                 return value;
             }
 
             case "L":
             {
-                var value = new SimDataValue { Kind = SimDataValueKind.Vector, Type = SimDataType.Vector };
+                var value = new SimDataValue { Kind = SimDataValueKind.Vector, Type = SimDataType.Vector, Element = kept };
                 foreach (var item in element.Elements())
-                    value.Items.Add(Value(item, null, types));
+                    value.Items.Add(Value(item, null, types, keep));
                 return value;
             }
 
@@ -182,16 +218,17 @@ internal sealed class SimDataValueTree
                     Type = SimDataType.Variant,
                     Choice = choice,
                     Schema = (string?)element.Attribute("schema"),
+                    Element = kept,
                 };
                 if (value.Schema is not null)
-                    ReadColumns(element, value.Schema, value.Columns, types);
+                    ReadColumns(element, value.Schema, value.Columns, types, keep);
                 else if (element.Elements().FirstOrDefault() is { } inner)
-                    value.Value = Value(inner, null, types);
+                    value.Value = Value(inner, null, types, keep);
                 return value;
             }
 
             default:
-                return new SimDataValue { Kind = SimDataValueKind.Text, Type = type, Text = element.Value };
+                return new SimDataValue { Kind = SimDataValueKind.Text, Type = type, Text = element.Value, Element = kept };
         }
     }
 }

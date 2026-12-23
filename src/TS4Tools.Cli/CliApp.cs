@@ -50,10 +50,17 @@ internal sealed record CliContext(TextWriter Out, RedactingTextWriter Err, Cance
 
     /// <summary>
     /// Test seam: runs with the path of the source package just before <c>unpack --type</c> and <c>pack</c> check that
-    /// the source did not change since it was opened. A test writes to the file there. Null (the program) runs
-    /// nothing. A field of the context, not a static, because the tests run in parallel.
+    /// the source did not change since it was opened, and with the path of each SimData file just before
+    /// <c>simdata update</c> checks that the file did not change since it was read. A test writes to the file there.
+    /// Null (the program) runs nothing. A field of the context, not a static, because the tests run in parallel.
     /// </summary>
     public Action<string>? BeforeSourceCheck { get; init; }
+
+    /// <summary>
+    /// Test seam: runs with the source of each SimData after <c>simdata update</c> computed its result, before any
+    /// write. A test cancels the run there. Null (the program) runs nothing.
+    /// </summary>
+    public Action<string>? AfterSimDataRead { get; init; }
 
     public void Warn(string message) => Err.WriteLine("warning: " + message);
 }
@@ -141,7 +148,7 @@ internal static class CliApp
     /// </summary>
     internal static async Task<int> RunAsync(IReadOnlyList<string> args, TextWriter stdout, TextWriter stderr,
         PathRedactor redactor, AsmTuningCache? tuningCache, string? tuningCacheProblem, Stream? standardOutput,
-        CancellationToken cancellationToken, Action<string>? beforeSourceCheck = null)
+        CancellationToken cancellationToken, Action<string>? beforeSourceCheck = null, Action<string>? afterSimDataRead = null)
     {
         ArgumentNullException.ThrowIfNull(redactor);
         var context = CreateContext(stdout, stderr, redactor, cancellationToken) with
@@ -150,6 +157,7 @@ internal static class CliApp
             TuningCacheProblem = tuningCacheProblem,
             StandardOutput = standardOutput,
             BeforeSourceCheck = beforeSourceCheck,
+            AfterSimDataRead = afterSimDataRead,
         };
         try
         {

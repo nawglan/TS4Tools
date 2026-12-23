@@ -112,13 +112,19 @@ internal static class PackageFiles
     /// <c>replace --output</c> and <c>blender import</c>.
     /// </summary>
     public static async Task WriteEditedCopyAsync(string source, string output,
-        Func<string, CancellationToken, Task> edit, CancellationToken cancellationToken)
+        Func<string, CancellationToken, Task> edit, CancellationToken cancellationToken,
+        Func<string, CancellationToken, Task>? copy = null)
     {
         string fullOutput = Path.GetFullPath(output);
         string temp = TemporaryFile.Beside(fullOutput);
         try
         {
-            File.Copy(source, temp);
+            // copy: writes the bytes of the source to the new temporary file, in place of a copy of the path (the
+            // write of 'simdata update' copies the bytes that it read, from the open handle).
+            if (copy is null)
+                File.Copy(source, temp);
+            else
+                await copy(temp, cancellationToken).ConfigureAwait(false);
             // The copy inherits a read-only source's attributes; the copy itself must be writable.
             File.SetAttributes(temp, File.GetAttributes(temp) & ~FileAttributes.ReadOnly);
             await edit(temp, cancellationToken).ConfigureAwait(false);
