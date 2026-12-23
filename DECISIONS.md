@@ -57,9 +57,11 @@ Links:
 
 Context: A mod that edits a tuning often keeps the old SimData of the same instance, and `simdata check` lists the
 values that differ. Issue [#295](https://github.com/nawglan/TS4Tools/issues/295) asks for an update that never
-changes a SimData silently, and that stops with a message when it cannot do the update in full. Nothing that the
-command writes was checked in the game, so each rule had to come from the game data or from the decompiled game
-scripts.
+changes a SimData silently, and that stops with a message when it cannot do the update in full. When the rules
+were made, nothing that the command writes was checked in the game, so each rule had to come from the game data or
+from the decompiled game scripts. A later test in the game
+(issue [#341](https://github.com/nawglan/TS4Tools/issues/341)) showed that the game reads a number, a localization
+key and an instance name that the command wrote. A written reference was not seen in the game.
 
 Decision: `ts4tools simdata update` follows four rules.
 
@@ -127,6 +129,7 @@ Links:
 - `docs/agent-guide.md`, "simdata update"
 - Issue [#295](https://github.com/nawglan/TS4Tools/issues/295), pull request
   [#340](https://github.com/nawglan/TS4Tools/pull/340)
+- Issue [#341](https://github.com/nawglan/TS4Tools/issues/341), the test in the game
 
 ## D-0006: the game folder rules stay as copies in the editor code
 

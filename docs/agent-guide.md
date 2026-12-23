@@ -1507,7 +1507,12 @@ Limits:
   both forms. Most of these cells are in `Modifiers[].ModifierName` (17,404) and `slot_types[]` (1,986). `simdata
   check` also takes the hash with the high bit added as agreeing, because a mod can hold that form, but the update
   writes only the plain hash.
-- Nothing that the command writes was checked in the game.
+- A test in the game (issue [#341](https://github.com/nawglan/TS4Tools/issues/341)) loaded mods whose SimData the
+  command wrote. The game showed the written number (`mood_weight` of a buff), the written localization key
+  (`buff_name`) and a SimData with a written instance name. A written reference was not seen in the game, because
+  no column of the game that holds a name has an effect that a player can see. Its value comes from the game data:
+  the plain hash of a name is the instance of the resource that the name means. The other kinds of value (a
+  Boolean, a float, a string) were not checked in the game.
 
 In the library, `SimDataCheckInput.UpdateAsync` (in `TS4Tools.Wrappers`) gives one `SimDataUpdateResult` for each
 SimData of one input, with the new data, the updated cells and the refused cells. `SimDataTuningUpdate.Update` updates

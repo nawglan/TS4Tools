@@ -272,8 +272,9 @@ internal sealed record SimDataDifferCell(SimDataCellFinding Finding, SimDataInst
 /// <see cref="SimDataXml.ToXml"/>), at most three conversions from XML, and two walks of the values (at most
 /// <see cref="SimDataEncoder.MaxValues"/>). The XML before the edit must keep the limit of the exact XML form, and the
 /// edited XML at most 8 MiB (<see cref="MaxEditedXmlBytes"/>): a new value that would pass it is refused.</para>
-/// <para>Nothing of this was checked in the game: the update makes the SimData agree with the tuning by the rule of
-/// the check, not by what the game reads.</para>
+/// <para>The update makes the SimData agree with the tuning by the rule of the check, not by what the game reads. A
+/// test in the game (issue #341) showed that the game reads a number, a localization key and an instance name that the
+/// update wrote. A written reference was not seen in the game.</para>
 /// </remarks>
 public static class SimDataTuningUpdate
 {
@@ -650,7 +651,7 @@ public static class SimDataTuningUpdate
                     // game data of December 2026 (413 Simulation*.package files, 208,579 pairs): 20,564 cells give a
                     // name (18,416 UInt64, 2,148 TableSetReference), each holds the plain FNV-64 hash of the lower-case
                     // name, 10,780 of those hashes have the high bit set by the hash itself, and no cell has the high
-                    // bit added. Nothing was checked in the game.
+                    // bit added. A written reference was not seen in the game (issue #341).
                     ulong hash = SimDataTuningCheck.Fnv64Lower(raw.Trim());
                     return Integer(hash, bits, signed: false, type, raw.Trim(), out newText, hex: false);
                 }
