@@ -28,7 +28,8 @@ namespace TS4Tools.UI.ViewModels;
 /// <para>When the notice of a SimData goes: on Dismiss; when the package closes or another package opens; when a later
 /// check after a commit, a review or a save finds that the SimData is no longer in the package (it was marked deleted,
 /// or it has a key of another type now, <see cref="FollowSimDataNotices"/>); when a check or a review finds no
-/// difference for it (<see cref="ApplySimDataVerdicts"/>); and after Update, for each SimData of the review except one
+/// difference for it, finds it empty, or finds no tuning that pairs with it while every combined tuning can be read
+/// (<see cref="ApplySimDataVerdicts"/>); and after Update, for each SimData of the review except one
 /// whose write failed or whose dry run gave an error, at its write or when the dialog closes
 /// (<see cref="WriteSimDataUpdatesAsync"/>). A SimData that is not written keeps a notice that a check made or renewed
 /// after the review: a write after the reads of the review started that check, so it compared the SimData with data
@@ -1210,7 +1211,7 @@ public partial class MainWindowViewModel
             {
                 SimDataReviewScope.Package => "The package has no SimData to check.",
                 SimDataReviewScope.Notice => "No SimData to check: the SimData of the notice is no longer in the package.",
-                _ => "No SimData to check: the package holds no SimData of the selected instances.",
+                _ => "No SimData to check: the package holds no SimData of the selected instances. To check every SimData of the package, select no row or all rows.",
             };
             return;
         }
@@ -1255,7 +1256,7 @@ public partial class MainWindowViewModel
         if (items.Count == 0)
         {
             StatusMessage = NothingToReviewStatus(simDataResults.Select(r => r.Result.Outcome).ToList(), count,
-                allOfPackage, tuningErrors.Count > 0 ? tuningErrors[0].Text : null);
+                reviewScope, tuningErrors.Count > 0 ? tuningErrors[0].Text : null);
             return;
         }
 
@@ -1294,15 +1295,21 @@ public partial class MainWindowViewModel
     /// </summary>
     /// <param name="outcomes">The outcome of each SimData of the review (none is a change, a refusal or an error).</param>
     /// <param name="count">The number of SimData of the review.</param>
-    /// <param name="allOfPackage">Whether the review covered every SimData of the package.</param>
+    /// <param name="scope">What the review covered. The status names it for the package and for a selection, so that
+    /// "No SimData differs" of a selection does not read as a statement about the package.</param>
     /// <param name="tuningError">The line of a combined tuning that cannot be read, or null.</param>
-    private static string NothingToReviewStatus(List<SimDataUpdateOutcome> outcomes, int count, bool allOfPackage,
-        string? tuningError)
+    private static string NothingToReviewStatus(List<SimDataUpdateOutcome> outcomes, int count,
+        SimDataReviewScope scope, string? tuningError)
     {
         int noTuning = outcomes.Count(o => o == SimDataUpdateOutcome.NoTuning);
         int empty = outcomes.Count(o => o == SimDataUpdateOutcome.Empty);
         int compared = Math.Max(count - noTuning - empty, 0);
-        string suffix = allOfPackage ? ", every SimData of the package" : string.Empty;
+        string suffix = scope switch
+        {
+            SimDataReviewScope.Package => ", every SimData of the package",
+            SimDataReviewScope.Selection => ", the instances of the selected rows",
+            _ => string.Empty,
+        };
         string prefix = tuningError is null ? string.Empty : $"{tuningError}. ";
         string other = tuningError is null ? string.Empty : "other ";
         if (noTuning == 0 && empty == 0)

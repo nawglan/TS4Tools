@@ -1771,7 +1771,7 @@ public sealed class SimDataNoticeTests : IDisposable
         await vm.UpdateSimDataFromTuningCommand.ExecuteAsync(null);
 
         _ops.SimDataReviewsShown.Should().BeEmpty("the SimData of buff_a agrees with its tuning");
-        vm.StatusMessage.Should().Be("No SimData differs from its tuning (1 SimData resource checked).");
+        vm.StatusMessage.Should().Be("No SimData differs from its tuning (1 SimData resource checked, the instances of the selected rows).");
     }
 
     [Fact]
@@ -1807,7 +1807,7 @@ public sealed class SimDataNoticeTests : IDisposable
         await vm.UpdateSimDataFromTuningCommand.ExecuteAsync(null);
 
         _ops.SimDataReviewsShown.Should().BeEmpty();
-        vm.StatusMessage.Should().Be("No SimData to check: the package holds no SimData of the selected instances.");
+        vm.StatusMessage.Should().Be("No SimData to check: the package holds no SimData of the selected instances. To check every SimData of the package, select no row or all rows.");
         (await DataOfAsync(package, SimDataA)).Should().Equal(SimData("buff_a", 9));
     }
 
