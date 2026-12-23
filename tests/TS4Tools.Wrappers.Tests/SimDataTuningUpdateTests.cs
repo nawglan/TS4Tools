@@ -1,0 +1,475 @@
+// Source: legacy s4pi and s4pe have no counterpart: legacy does not write a SimData value from its tuning. The cases come
+// from the rule of the check (SimDataTuningCheckTests, GitHub issue 295 step 2) and from step 3 of the issue: write the
+// scalar values of an existing column that differ, refuse the rest with a reason. The oracle of each written value is
+// SimDataXml.FromXml of the same SimData with the expected value: the bytes must be the same.
+
+using AwesomeAssertions;
+using Xunit;
+
+namespace TS4Tools.Wrappers.Tests;
+
+public class SimDataTuningUpdateTests
+{
+    private const uint BuffGroup = 0x0017E8F6; // FNV-24 of "buff"
+
+    private static readonly ResourceKey Key = new(0x545AC67A, BuffGroup, 74074);
+
+    private static readonly SimDataUpdateOptions Partial = new() { AllowPartial = true };
+
+    // ---- helpers (the forms of SimDataTuningCheckTests) ----
+
+    private static string SimDataXmlText(string columns, string values, string extraSchemas = "", string name = "buff_x") => $"""
+        <?xml version="1.0" encoding="utf-8"?>
+        <SimData version="0x00000101" u="0x00000000">
+          <Instances>
+            <I name="{name}" schema="S" type="Object">
+              {values}
+            </I>
+          </Instances>
+          <Schemas>
+            <Schema name="S" schema_hash="0x00000001">
+              <Columns>
+                {columns}
+              </Columns>
+            </Schema>
+            {extraSchemas}
+          </Schemas>
+        </SimData>
+        """;
+
+    private static byte[] SimData(string columns, string values, string extraSchemas = "", string name = "buff_x") =>
+        SimDataXml.FromXml(Encoding.UTF8.GetBytes(SimDataXmlText(columns, values, extraSchemas, name)));
+
+    private static string Column(string name, string type) => $"""<Column name="{name}" type="{type}" flags="0x00000000"/>""";
+
+    private static byte[] OneColumn(string type, string value) =>
+        SimData(Column("c", type), $"<T name=\"c\">{value}</T>");
+
+    private static TuningInstance Tuning(string members, string name = "buff_x") =>
+        TuningXml.Read(Encoding.UTF8.GetBytes($"""<I c="Buff" i="buff" m="buffs.buff" n="{name}" s="74074">{members}</I>""")).Instances.Single();
+
+    private static SimDataUpdateResult Update(string tuningMembers, byte[] simData, SimDataUpdateOptions? options = null) =>
+        SimDataTuningUpdate.Update([Tuning(tuningMembers)], simData, "test", Key, options, TestContext.Current.CancellationToken);
+
+    private static void ShouldUpdate(SimDataUpdateResult result, byte[] expected)
+    {
+        result.Outcome.Should().Be(SimDataUpdateOutcome.Updated, result.Error ?? string.Join("; ", result.Refused.Select(r => r.Reason)));
+        result.Refused.Should().BeEmpty();
+        result.NewData.Should().NotBeNull();
+        result.NewData!.Should().Equal(expected);
+    }
+
+    private static SimDataRefusedCell ShouldRefuse(SimDataUpdateResult result, string path, string reasonPart)
+    {
+        result.Outcome.Should().Be(SimDataUpdateOutcome.Refused, result.Error);
+        result.NewData.Should().BeNull();
+        var cell = result.Refused.Should().ContainSingle(r => r.Finding.Path == path).Which;
+        cell.Reason.Should().Contain(reasonPart);
+        return cell;
+    }
+
+    // ---- what is written ----
+
+    [Theory]
+    [InlineData("Boolean", "True", "0", "1")]
+    [InlineData("Boolean", "false", "1", "0")]
+    [InlineData("Boolean", "1", "0", "1")]
+    [InlineData("Int8", "-3", "4", "-3")]
+    [InlineData("UInt8", "200", "4", "200")]
+    [InlineData("Int16", "-300", "4", "-300")]
+    [InlineData("UInt16", "60000", "4", "60000")]
+    [InlineData("Int32", "3", "20", "3")]
+    [InlineData("Int32", "0x10", "20", "16")]
+    [InlineData("Int32", "True", "20", "1")]
+    [InlineData("UInt32", "7", "8", "7")]
+    [InlineData("Int64", "-2", "2", "-2")]
+    [InlineData("UInt64", "5", "6", "5")]
+    [InlineData("UInt64", "18446744073709551615", "6", "18446744073709551615")]
+    [InlineData("TableSetReference", "16705", "16706", "16705")]
+    [InlineData("Single", "0.15", "1", "0.15")]
+    [InlineData("Single", "0.100000001", "1", "0.1")]
+    [InlineData("Single", "-2.5e3", "1", "-2500")]
+    [InlineData("LocalizationKey", "0x2CBE83D", "0x00000000", "0x02CBE83D")]
+    [InlineData("LocalizationKey", "46917693", "0x00000000", "0x02CBE83D")]
+    [InlineData("String", "carryObject", "carry", "carryObject")]
+    [InlineData("HashedString", "carryObject", "carry", "carryObject")]
+    public void Scalar_ThatDiffers_IsWrittenInTheFormOfTheColumn(string type, string tuning, string simData, string written)
+    {
+        var result = Update($"<T n=\"c\">{tuning}</T>", OneColumn(type, simData));
+
+        ShouldUpdate(result, OneColumn(type, written));
+        var cell = result.Updated.Should().ContainSingle().Which;
+        cell.Finding.Path.Should().Be("c");
+        cell.Finding.Type.Should().Be(type);
+        cell.OldValue.Should().Be(simData);
+        cell.NewValue.Should().Be(written);
+    }
+
+    [Fact]
+    public void Text_WithACharacterThatXmlEscapes_IsWrittenAsTheText()
+    {
+        var result = Update("<T n=\"c\">a &amp; &lt;b&gt;</T>", OneColumn("String", "carry"));
+
+        ShouldUpdate(result, OneColumn("String", "a &amp; &lt;b&gt;"));
+        result.Updated.Single().NewValue.Should().Be("a & <b>");
+    }
+
+    [Theory]
+    [InlineData("UInt32", "-1", "4294967295")]
+    [InlineData("UInt8", "-1", "255")]
+    [InlineData("UInt64", "-1", "18446744073709551615")]
+    [InlineData("Int32", "4294967295", "-1")]
+    [InlineData("Int8", "255", "-1")]
+    [InlineData("LocalizationKey", "-1", "0xFFFFFFFF")]
+    public void Number_WithTheBitsOfAValueOfTheOtherSign_IsWrittenAsTheColumnHoldsIt(string type, string tuning, string written)
+    {
+        // The check takes -1 and 4294967295 as one value in a 32-bit column, so the update writes the bits.
+        var result = Update($"<T n=\"c\">{tuning}</T>", OneColumn(type, type == "LocalizationKey" ? "0x00000005" : "5"));
+
+        ShouldUpdate(result, OneColumn(type, written));
+    }
+
+    [Fact]
+    public void NoDifference_WritesNothing()
+    {
+        var result = Update("<T n=\"c\">3</T>", OneColumn("Int32", "3"));
+
+        result.Outcome.Should().Be(SimDataUpdateOutcome.NoDifference);
+        result.NewData.Should().BeNull();
+        result.Updated.Should().BeEmpty();
+        result.Refused.Should().BeEmpty();
+        result.Check!.Counts.Agree.Should().Be(2);
+    }
+
+    [Fact]
+    public void CellInANestedObject_IsWritten()
+    {
+        const string colorSchema = """
+            <Schema name="Color" schema_hash="0x4A938D09">
+              <Columns>
+                <Column name="a" type="Int32" flags="0x00000000"/>
+                <Column name="r" type="Int32" flags="0x00000000"/>
+              </Columns>
+            </Schema>
+            """;
+        static byte[] Stored(int r) => SimData(Column("color", "Object") + Column("n", "Int32"),
+            $"<U name=\"color\" schema=\"Color\"><T name=\"a\">255</T><T name=\"r\">{r}</T></U><T name=\"n\">7</T>", colorSchema);
+
+        var result = Update("<U n=\"color\"><T n=\"r\">11</T></U><T n=\"n\">7</T>", Stored(10));
+
+        ShouldUpdate(result, Stored(11));
+        result.Updated.Single().Finding.Path.Should().Be("color.r");
+    }
+
+    [Fact]
+    public void CellInAVariantBody_AndAnEnabledOptionalValue_AreWritten()
+    {
+        const string bodySchema = """
+            <Schema name="Body" schema_hash="0x00000002">
+              <Columns>
+                <Column name="x" type="Int32" flags="0x00000000"/>
+              </Columns>
+            </Schema>
+            """;
+        uint custom = SimDataTuningCheck.Fnv32Lower("custom");
+        byte[] Stored(int x, string key) => SimData(Column("v", "Variant") + Column("c", "LocalizationKey"),
+            $"<V name=\"v\" variant=\"0x{custom:X8}\" schema=\"Body\"><T name=\"x\">{x}</T></V><T name=\"c\">{key}</T>", bodySchema);
+
+        var result = Update("<V n=\"v\" t=\"custom\"><U n=\"custom\"><T n=\"x\">6</T></U></V>"
+            + "<V n=\"c\" t=\"enabled\"><T n=\"enabled\">0x1</T></V>", Stored(5, "0xC66DA233"));
+
+        ShouldUpdate(result, Stored(6, "0x00000001"));
+        result.Updated.Select(u => u.Finding.Path).Should().Equal("v/custom.x", "c");
+    }
+
+    private static byte[] Numbers(params int[] values) =>
+        SimData(Column("list", "Vector"), "<L name=\"list\">" + string.Concat(values.Select(v => $"<T type=\"Int32\">{v}</T>")) + "</L>");
+
+    private static string TuningList(params int[] values) =>
+        "<L n=\"list\">" + string.Concat(values.Select(v => $"<T>{v}</T>")) + "</L>";
+
+    [Fact]
+    public void CellInAListItemPairedInItsPlace_IsWritten()
+    {
+        var result = Update(TuningList(1, 2, 3), Numbers(1, 2, 4));
+
+        ShouldUpdate(result, Numbers(1, 2, 3));
+        result.Updated.Single().Finding.Path.Should().Be("list[2]");
+    }
+
+    [Fact]
+    public void CellInAListWhoseItemsMoved_IsRefused()
+    {
+        // The check pairs tuning 1 with SimData item 2 and tuning 2 with the left-over 9. A write of 2 into the place
+        // of 9 would make the list a list in another order, which the check does not count as a difference.
+        var result = Update(TuningList(1, 2, 3), Numbers(3, 9, 1));
+
+        ShouldRefuse(result, "list[1]", "items in other places");
+    }
+
+    [Fact]
+    public void ListOfAnotherLength_IsRefused() =>
+        ShouldRefuse(Update(TuningList(1, 2), Numbers(1, 2, 3)), "list", "does not add or remove items")
+            .Finding.Type.Should().Be("Vector length");
+
+    [Fact]
+    public void ListItemsThatNoOrderMatches_AreRefused()
+    {
+        const string animalSchema = """
+            <Schema name="Animal" schema_hash="0x00000005">
+              <Columns>
+                <Column name="count" type="Int32" flags="0x00000000"/>
+                <Column name="kind" type="Int64" flags="0x00000000"/>
+              </Columns>
+            </Schema>
+            """;
+        var simData = SimData(Column("list", "Vector"), "<L name=\"list\">" + string.Concat(new[] { (1, 5), (2, 3), (3, 8) }.Select(i =>
+            $"<U type=\"Object\" schema=\"Animal\"><T name=\"count\">{i.Item2}</T><T name=\"kind\">{i.Item1}</T></U>")) + "</L>", animalSchema);
+        var tuning = "<L n=\"list\">" + string.Concat(new[] { ("SHEEP", 3), ("GOAT", 5), ("COW", 7) }.Select(i =>
+            $"<U><E n=\"kind\">{i.Item1}</E><T n=\"count\">{i.Item2}</T></U>")) + "</L>";
+
+        ShouldRefuse(Update(tuning, simData), "list", "no order of them agrees").Finding.Type.Should().Be("Vector items");
+    }
+
+    [Fact]
+    public void VariantChoice_IsRefused()
+    {
+        uint choice = SimDataTuningCheck.Fnv32Lower("globally");
+        var simData = SimData(Column("v", "Variant"), $"<V name=\"v\" variant=\"0x{choice:X8}\"/>");
+
+        ShouldRefuse(Update("<V n=\"v\" t=\"locally\" />", simData), "v", "another option of the variant");
+    }
+
+    [Fact]
+    public void ResourceKey_IsRefused() =>
+        ShouldRefuse(Update("<T n=\"c\">2f7d0004:00000000:30f0846c783606f9</T>",
+            OneColumn("ResourceKey", "00B2D882-00000000-30F0846C783606F8")), "c", "resource key");
+
+    [Theory]
+    [InlineData("TableSetReference")]
+    [InlineData("UInt64")]
+    public void ReferenceGivenAsAName_IsRefused(string type) =>
+        ShouldRefuse(Update("<T n=\"c\">slot_OvenCook</T>", OneColumn(type, "12")), "c", "as a name");
+
+    [Theory]
+    [InlineData("Int8", "300")]
+    [InlineData("Int8", "-129")]
+    [InlineData("UInt8", "-200")]
+    [InlineData("Int32", "4294967296")]
+    [InlineData("LocalizationKey", "0x100000000")]
+    public void NumberOutsideTheRangeOfTheColumn_IsRefused(string type, string tuning) =>
+        ShouldRefuse(Update($"<T n=\"c\">{tuning}</T>", OneColumn(type, type == "LocalizationKey" ? "0x00000001" : "1")), "c",
+            "outside the range of the column");
+
+    [Fact]
+    public void FloatThatDoesNotFitInASingle_IsRefused() =>
+        ShouldRefuse(Update("<T n=\"c\">1e39</T>", OneColumn("Single", "1")), "c", "does not fit in a 32-bit float");
+
+    [Fact]
+    public void PartOfAVectorOfFloats_IsRefused() =>
+        ShouldRefuse(Update("<U n=\"c\"><T n=\"x\">1</T><T n=\"y\">0.25</T></U>", OneColumn("Float3", "1,0.5,2")), "c.y",
+            "vector of floats");
+
+    // ---- the instance name ----
+
+    [Fact]
+    public void InstanceName_ThatIsNotTheTuningName_IsWritten()
+    {
+        var result = SimDataTuningUpdate.Update([Tuning("<T n=\"c\">2</T>", name: "buff_new")], OneColumn("Int32", "1"), "test", Key,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        ShouldUpdate(result, SimData(Column("c", "Int32"), "<T name=\"c\">2</T>", name: "buff_new"));
+        result.Updated.Select(u => (u.Finding.Path, u.OldValue, u.NewValue)).Should().Equal(("(name)", "buff_x", "buff_new"), ("c", "1", "2"));
+    }
+
+    // ---- all or nothing ----
+
+    private static byte[] IntAndKey(int value, string key) =>
+        SimData(Column("k", "ResourceKey") + Column("n", "Int32"), $"<T name=\"k\">{key}</T><T name=\"n\">{value}</T>");
+
+    private const string IntAndKeyTuning = "<T n=\"n\">3</T><T n=\"k\">2f7d0004:00000000:0000000000000002</T>";
+
+    [Fact]
+    public void OneRefusedDifference_StopsTheWholeSimData_ByDefault()
+    {
+        var result = Update(IntAndKeyTuning, IntAndKey(1, "00B2D882-00000000-0000000000000001"));
+
+        ShouldRefuse(result, "k", "resource key");
+        result.Updated.Should().ContainSingle().Which.Finding.Path.Should().Be("n");
+        result.Refused.Should().ContainSingle();
+    }
+
+    [Fact]
+    public void AllowPartial_WritesWhatItCan_AndListsTheRefusedDifferences()
+    {
+        var result = Update(IntAndKeyTuning, IntAndKey(1, "00B2D882-00000000-0000000000000001"), Partial);
+
+        result.Outcome.Should().Be(SimDataUpdateOutcome.Refused);
+        result.NewData!.Should().Equal(IntAndKey(3, "00B2D882-00000000-0000000000000001"));
+        result.Updated.Should().ContainSingle().Which.Finding.Path.Should().Be("n");
+        result.Refused.Should().ContainSingle().Which.Finding.Path.Should().Be("k");
+    }
+
+    [Fact]
+    public void AllowPartial_WithNothingToWrite_WritesNothing()
+    {
+        var result = Update("<T n=\"c\">2f7d0004:00000000:30f0846c783606f9</T>",
+            OneColumn("ResourceKey", "00B2D882-00000000-30F0846C783606F8"), Partial);
+
+        result.Outcome.Should().Be(SimDataUpdateOutcome.Refused);
+        result.NewData.Should().BeNull();
+    }
+
+    // ---- the bytes outside the written cells ----
+
+    [Fact]
+    public void Write_ChangesOnlyTheLineOfTheCellInTheXmlForm()
+    {
+        var columns = Column("a", "Int32") + Column("b", "String") + Column("c", "Single") + Column("d", "Vector");
+        const string values = "<T name=\"a\">1</T><T name=\"b\">text</T><T name=\"c\">0.5</T>"
+            + "<L name=\"d\"><T type=\"UInt32\">7</T><T type=\"UInt32\">8</T></L>";
+        var simData = SimData(columns, values);
+
+        var result = Update("<T n=\"a\">1</T><T n=\"b\">text</T><T n=\"c\">0.75</T><L n=\"d\"><T>7</T><T>8</T></L>", simData);
+
+        result.Outcome.Should().Be(SimDataUpdateOutcome.Updated, result.Error);
+        var before = Encoding.UTF8.GetString(SimDataXml.ToXml(simData)).Split('\n');
+        var after = Encoding.UTF8.GetString(SimDataXml.ToXml(result.NewData!)).Split('\n');
+        after.Length.Should().Be(before.Length);
+        var changed = Enumerable.Range(0, before.Length).Where(i => before[i] != after[i]).ToList();
+        changed.Should().ContainSingle();
+        before[changed[0]].Trim().Should().Be("<T name=\"c\">0.5</T>");
+        after[changed[0]].Trim().Should().Be("<T name=\"c\">0.75</T>");
+    }
+
+    [Fact]
+    public void SimDataInTheXmlForm_GivesBinaryData()
+    {
+        var xml = Encoding.UTF8.GetBytes(SimDataXmlText(Column("c", "Int32"), "<T name=\"c\">20</T>"));
+
+        var result = Update("<T n=\"c\">3</T>", xml);
+
+        ShouldUpdate(result, OneColumn("Int32", "3"));
+    }
+
+    [Fact]
+    public void SimDataWhoseXmlFormDoesNotGiveBackTheSameBytes_IsRefusedAsAWhole()
+    {
+        // A text of only white space: the reader of the tree drops it, so a write would store an empty text.
+        var simData = SimData(Column("s", "String") + Column("n", "Int32"), "<T name=\"s\"> </T><T name=\"n\">1</T>");
+        SimDataXml.TryToExactXml(simData, out _).Should().BeTrue("the exact XML form keeps the white space");
+
+        var result = Update("<T n=\"n\">3</T>", simData, Partial);
+
+        ShouldRefuse(result, "n", "does not give back the same bytes");
+        result.Updated.Should().BeEmpty();
+    }
+
+    // ---- the check of the new data ----
+
+    [Fact]
+    public void NewDataThatChangesAnotherValue_IsAnError()
+    {
+        var simData = SimData(Column("a", "Int32") + Column("b", "Int32"), "<T name=\"a\">1</T><T name=\"b\">2</T>");
+        SimDataTuningCheck.TryReadTree(simData, keepElements: true, out var tree, out var binary, out var error).Should().BeTrue(error);
+
+        // The seam changes the column b, which no difference names, before the conversion.
+        var result = SimDataTuningUpdate.Update([Tuning("<T n=\"a\">5</T>")], tree!, binary, "test", Key, null,
+            TestContext.Current.CancellationToken, beforeEncode: t => t.Instances[0].Columns[1].Value.Element!.Value = "9");
+
+        result.Outcome.Should().Be(SimDataUpdateOutcome.Error);
+        result.Error.Should().Contain("'b'");
+        result.NewData.Should().BeNull();
+        result.Updated.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void NewDataThatStillDiffers_IsAnError()
+    {
+        var simData = OneColumn("Int32", "1");
+        SimDataTuningCheck.TryReadTree(simData, keepElements: true, out var tree, out var binary, out var error).Should().BeTrue(error);
+
+        var result = SimDataTuningUpdate.Update([Tuning("<T n=\"c\">5</T>")], tree!, binary, "test", Key, null,
+            TestContext.Current.CancellationToken, beforeEncode: t => t.Instances[0].Columns[0].Value.Element!.Value = "1");
+
+        result.Outcome.Should().Be(SimDataUpdateOutcome.Error);
+        result.Error.Should().Contain("'c'");
+    }
+
+    // ---- outcomes that write nothing ----
+
+    [Fact]
+    public void EmptyData_IsEmpty() =>
+        SimDataTuningUpdate.Update([Tuning("")], ReadOnlyMemory<byte>.Empty, "test",
+            cancellationToken: TestContext.Current.CancellationToken).Outcome.Should().Be(SimDataUpdateOutcome.Empty);
+
+    [Fact]
+    public void NoTuning_IsNoTuning() =>
+        SimDataTuningUpdate.Update([], OneColumn("Int32", "1"), "test",
+            cancellationToken: TestContext.Current.CancellationToken).Outcome.Should().Be(SimDataUpdateOutcome.NoTuning);
+
+    [Fact]
+    public void DataThatIsNotSimData_IsAnError()
+    {
+        var result = SimDataTuningUpdate.Update([Tuning("")], new byte[] { 1, 2, 3, 4 }, "test",
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        result.Outcome.Should().Be(SimDataUpdateOutcome.Error);
+        result.Error.Should().StartWith("the SimData cannot be read");
+    }
+
+    [Fact]
+    public void ComparisonOverTheStepLimit_IsAnError()
+    {
+        var simData = OneColumn("Int32", "1");
+        SimDataTuningCheck.TryReadTree(simData, keepElements: true, out var tree, out var binary, out _).Should().BeTrue();
+
+        var result = SimDataTuningUpdate.Update([Tuning("<T n=\"c\">5</T>")], tree!, binary, "test", Key, null,
+            TestContext.Current.CancellationToken, maxSteps: 1);
+
+        result.Outcome.Should().Be(SimDataUpdateOutcome.Error);
+        result.Error.Should().Contain("steps");
+    }
+
+    [Fact]
+    public void Cancellation_Throws()
+    {
+        using var cancel = new CancellationTokenSource();
+        cancel.Cancel();
+
+        var act = () => SimDataTuningUpdate.Update([Tuning("<T n=\"c\">5</T>")], OneColumn("Int32", "1"), "test", Key,
+            cancellationToken: cancel.Token);
+
+        act.Should().Throw<OperationCanceledException>();
+    }
+
+    // ---- inputs ----
+
+    private static SimDataCheckInput.DataReader Bytes(byte[] data) => _ => ValueTask.FromResult<ReadOnlyMemory<byte>>(data);
+
+    [Fact]
+    public async Task Input_PairsAsTheCheckDoes_AndGivesTheTuningSource()
+    {
+        var input = new SimDataCheckInput();
+        var tuning = Encoding.UTF8.GetBytes("""<I c="Buff" i="buff" m="buffs.buff" n="buff_x" s="74074"><T n="c">3</T></I>""");
+        input.Add(new ResourceKey(0x6017E896, 0, 74074), "tuning.xml", tuning.Length, Bytes(tuning));
+        input.Add(Key, "simdata", -1, Bytes(OneColumn("Int32", "1")));
+        input.Add(new ResourceKey(0x545AC67A, BuffGroup, 5), "alone", -1, Bytes(OneColumn("Int32", "1")));
+        input.Add(new ResourceKey(0x545AC67A, BuffGroup, 6), "empty", -1, Bytes([]));
+
+        var results = new List<SimDataUpdateResult>();
+        await foreach (var result in input.UpdateAsync(cancellationToken: TestContext.Current.CancellationToken))
+            results.Add(result);
+
+        results.Select(r => (r.SimDataSource, r.Outcome)).Should().Equal(
+            ("simdata", SimDataUpdateOutcome.Updated), ("alone", SimDataUpdateOutcome.NoTuning), ("empty", SimDataUpdateOutcome.Empty));
+        results[0].TuningSource.Should().Be("tuning.xml");
+        results[0].NewData!.Should().Equal(OneColumn("Int32", "3"));
+
+        // The check of the same input finds the same difference.
+        var checks = new List<SimDataPairResult>();
+        await foreach (var check in input.CheckAsync(cancellationToken: TestContext.Current.CancellationToken))
+            checks.Add(check);
+        checks[0].Findings.Should().Equal(results[0].Check!.Findings);
+    }
+}

@@ -7,14 +7,14 @@ namespace TS4Tools.Wrappers;
 
 /// <summary>
 /// The resources of one input of <c>simdata check</c> (a package, an unpack folder, or a set of files), and the check
-/// of each SimData of the input against the tuning of the same input.
+/// (or the update) of each SimData of the input against the tuning of the same input.
 /// </summary>
 /// <remarks>
 /// <para>Pairing: a SimData (type 0x545AC67A) pairs with a tuning file (XML with a root <c>&lt;I&gt;</c> or
 /// <c>&lt;M&gt;</c>) of the same instance, else with the instance of the same ID in the combined tuning (0x62E94D38)
 /// of the input. An instance of a SimData whose name is <c>module.Class</c> pairs with that class of module tuning
-/// (tuning files of type 0x03B33DDF, and combined tuning). A tuning with no SimData is not reported, and the check never
-/// makes a SimData.</para>
+/// (tuning files of type 0x03B33DDF, and combined tuning). A tuning with no SimData is not reported, and neither the
+/// check nor the update (<see cref="UpdateAsync"/>) makes a SimData.</para>
 /// <para>A resource that cannot be read gives an error result for its pair, and the check goes on with the others.</para>
 /// </remarks>
 public sealed class SimDataCheckInput
@@ -55,6 +55,83 @@ public sealed class SimDataCheckInput
     /// <param name="options">The options, or null for the defaults.</param>
     /// <param name="cancellationToken">Cancels the check.</param>
     public async IAsyncEnumerable<SimDataPairResult> CheckAsync(SimDataCheckOptions? options = null,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        await foreach (var (done, pair) in PairAsync(keepElements: false, cancellationToken).ConfigureAwait(false))
+        {
+            if (done is not null)
+            {
+                yield return done;
+                continue;
+            }
+
+            yield return pair!.Compare(options, cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// Updates each SimData of the input from the tuning of the same input (see <see cref="SimDataTuningUpdate"/>), in
+    /// the order of the resources, and gives one result for each. The pairing is the pairing of
+    /// <see cref="CheckAsync"/>. It does not write: <see cref="SimDataUpdateResult.NewData"/> holds the new data.
+    /// A combined tuning that cannot be read gives one result with <see cref="SimDataUpdateOutcome.Error"/> for that
+    /// resource first.
+    /// </summary>
+    /// <param name="options">The options, or null for the defaults.</param>
+    /// <param name="cancellationToken">Cancels the update.</param>
+    public async IAsyncEnumerable<SimDataUpdateResult> UpdateAsync(SimDataUpdateOptions? options = null,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        await foreach (var (done, pair) in PairAsync(keepElements: true, cancellationToken).ConfigureAwait(false))
+        {
+            if (done is not null)
+            {
+                yield return SimDataUpdateResult.From(done);
+                continue;
+            }
+
+            var result = SimDataTuningUpdate.Update(pair!.Tuning, pair.Tree, pair.Binary, pair.Source, pair.Key, options,
+                cancellationToken);
+            // As in the check: the tuning source is set when the SimData was compared, also for an update that failed later.
+            if (result.Check is { Outcome: SimDataPairOutcome.Compared } check)
+            {
+                check.TuningSource = pair.TuningSource;
+                result.TuningSource = pair.TuningSource;
+            }
+            if (pair.PairingWarning is not null)
+                result.Warn(pair.PairingWarning);
+            yield return result;
+        }
+    }
+
+    /// <summary>One SimData of the input, read, with the tuning that pairs with it.</summary>
+    /// <param name="Key">The key of the SimData.</param>
+    /// <param name="Source">The name of the SimData in messages.</param>
+    /// <param name="Binary">The SimData in the binary form (converted when the input holds the XML form).</param>
+    /// <param name="Tree">The tree of the SimData.</param>
+    /// <param name="Tuning">The tuning instances that pair with it (empty when none does).</param>
+    /// <param name="TuningSource">The name of the tuning in messages, or null.</param>
+    /// <param name="PairingWarning">A warning about the pairing, or null.</param>
+    internal sealed record Pairing(ResourceKey Key, string Source, ReadOnlyMemory<byte> Binary, SimDataValueTree Tree,
+        List<TuningInstance> Tuning, string? TuningSource, string? PairingWarning)
+    {
+        /// <summary>The check of the pair, as <see cref="CheckAsync"/> gives it.</summary>
+        public SimDataPairResult Compare(SimDataCheckOptions? options, CancellationToken cancellationToken)
+        {
+            var result = SimDataTuningCheck.Compare(Tuning, Tree, Source, Key, options, cancellationToken: cancellationToken);
+            if (result.Outcome == SimDataPairOutcome.Compared)
+                result.TuningSource = TuningSource;
+            if (PairingWarning is not null)
+                result.Warn(PairingWarning);
+            return result;
+        }
+    }
+
+    /// <summary>
+    /// The pairing of each SimData of the input, in the order of the resources: either a result that ends the work on
+    /// a resource (an error, or empty data), or the SimData with its tuning. <paramref name="keepElements"/> keeps the
+    /// XML elements in the tree, for an update.
+    /// </summary>
+    internal async IAsyncEnumerable<(SimDataPairResult? Done, Pairing? Pair)> PairAsync(bool keepElements,
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         var simData = _entries.Where(e => e.Key.ResourceType == SimDataTuningCheck.SimDataTypeId).ToList();
@@ -105,7 +182,7 @@ public sealed class SimDataCheckInput
 
             if (combined is null)
             {
-                yield return ErrorResult(entry, error ?? "the combined tuning cannot be read");
+                yield return (ErrorResult(entry, error ?? "the combined tuning cannot be read"), null);
                 continue;
             }
 
@@ -140,13 +217,13 @@ public sealed class SimDataCheckInput
 
             if (readError is not null)
             {
-                yield return ErrorResult(entry, readError);
+                yield return (ErrorResult(entry, readError), null);
                 continue;
             }
 
             if (data.IsEmpty)
             {
-                yield return new SimDataPairResult(entry.Source, entry.Key) { Outcome = SimDataPairOutcome.Empty };
+                yield return (new SimDataPairResult(entry.Source, entry.Key) { Outcome = SimDataPairOutcome.Empty }, null);
                 continue;
             }
 
@@ -201,13 +278,13 @@ public sealed class SimDataCheckInput
 
             if (tuningSource is null && pairingWarning is null && tuningError is not null)
             {
-                yield return ErrorResult(entry, tuningError);
+                yield return (ErrorResult(entry, tuningError), null);
                 continue;
             }
 
-            if (!SimDataTuningCheck.TryReadTree(data, out var tree, out var treeError))
+            if (!SimDataTuningCheck.TryReadTree(data, keepElements, out var tree, out var binary, out var treeError))
             {
-                yield return ErrorResult(entry, treeError);
+                yield return (ErrorResult(entry, treeError), null);
                 continue;
             }
 
@@ -252,12 +329,7 @@ public sealed class SimDataCheckInput
                 }
             }
 
-            var result = SimDataTuningCheck.Compare(tuning, tree, entry.Source, entry.Key, options, cancellationToken: cancellationToken);
-            if (result.Outcome == SimDataPairOutcome.Compared)
-                result.TuningSource = tuningSource;
-            if (pairingWarning is not null)
-                result.Warn(pairingWarning);
-            yield return result;
+            yield return (null, new Pairing(entry.Key, entry.Source, binary, tree, tuning, tuningSource, pairingWarning));
         }
     }
 
