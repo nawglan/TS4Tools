@@ -67,10 +67,11 @@ Decision: `ts4tools simdata update` follows four rules.
   with code 1. `--partial` writes what can be written. `--key` limits the run to chosen SimData.
 - For a package, exit code 0 means that `--output` holds the result, except with `--dry-run`. A run that needs no
   update writes `--output` as an unchanged copy.
-- It writes a number, a Boolean or a float only when the text of the tuning has one plain form. It refuses every
-  other text: `007`, hex and `nan` get the code `form-not-written`, and a Boolean that a tunable of type `bool` does
-  not read, such as `1`, gets `game-does-not-read`. The sentence of such a refusal states only what the game scripts
-  prove for every tunable class of the column type.
+- It writes a number, a Boolean or a float only when the text of the tuning has the plain form of the column type.
+  It refuses every other text: `007`, hex in an integer column and `nan` get the code `form-not-written`, and a
+  Boolean that a tunable of type `bool` does not read, such as `1`, gets `game-does-not-read`. A localization key
+  also takes `0x` hex, and the update writes it as hex. The sentence of such a refusal states only what the game
+  scripts prove for every tunable class of the column type.
 - It writes a reference that the tuning gives as a plain name as the plain FNV-64 hash of the lower-case name, and
   never adds or clears the high bit. `simdata check` stays wider: it accepts the hash with or without the high bit,
   because it reads mods. The update refuses a text that is no plain name. `docs/agent-guide.md`, "simdata update",
@@ -78,8 +79,8 @@ Decision: `ts4tools simdata update` follows four rules.
   - A text with the form of a number, such as `+5`, `1_000` or `1 2`. The game's reader for a reference name
     (`get_resource_key`, `core/sims4/resources.py` lines 254-265) tries `int(text)` first, and `int()` reads `+5`
     as the number 5. The rule is wider than `int()` on purpose, so that it takes each text that `int()` reads.
-  - A text that starts with `0x`, `0b` or `0o` after white space and an optional `+` or `-`. A reader with base 0
-    (`core/sims4/tuning/tunable.py` line 1390) can read such a text as a number.
+  - A text that starts with `0x`, `0b` or `0o` after optional white space and an optional `+` or `-`. A reader
+    with base 0 (`core/sims4/tuning/tunable.py` line 1390) can read such a text as a number.
   - A text with `.`, `/` or `\`, or with `:` as its second character. When `int()` refuses a text,
     `get_resource_key` hashes `os.path.splitext(os.path.split(text)[1])[0]`, which can be only a part of the text.
   - A text with white space around it. The check removes that white space before it hashes the name, and
