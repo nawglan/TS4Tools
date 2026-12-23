@@ -272,11 +272,16 @@ public class SimDataTuningUpdateTests
             "vector of floats", SimDataRefusalReason.FloatVector);
 
     [Theory]
-    [InlineData("Boolean", "1", "0", SimDataRefusalReason.GameDoesNotRead, "uses the default of the tunable")]
-    [InlineData("Boolean", "0", "1", SimDataRefusalReason.GameDoesNotRead, "uses the default of the tunable")]
-    [InlineData("Boolean", " True ", "0", SimDataRefusalReason.GameDoesNotRead, "uses the default of the tunable")]
-    [InlineData("Int32", "True", "20", SimDataRefusalReason.GameDoesNotRead, "refuses 'True' with and without base 0")]
-    [InlineData("UInt64", "False", "6", SimDataRefusalReason.GameDoesNotRead, "refuses 'False' with and without base 0")]
+    [InlineData("Boolean", "1", "0", SimDataRefusalReason.GameDoesNotRead, "uses its default for '1'")]
+    [InlineData("Boolean", "0", "1", SimDataRefusalReason.GameDoesNotRead, "uses its default for '0'")]
+    [InlineData("Boolean", " True ", "0", SimDataRefusalReason.GameDoesNotRead, "uses its default for ' True '")]
+    [InlineData("Int32", "True", "20", SimDataRefusalReason.FormNotWritten, "refuses 'True' with and without base 0")]
+    [InlineData("UInt32", "False", "20", SimDataRefusalReason.FormNotWritten, "refuses 'False' with and without base 0")]
+    [InlineData("Int64", "True", "2", SimDataRefusalReason.FormNotWritten, "refuses 'True' with and without base 0")]
+    [InlineData("UInt64", "False", "6", SimDataRefusalReason.ReferenceName, "as a name")]
+    [InlineData("TableSetReference", "True", "6", SimDataRefusalReason.ReferenceName, "as a name")]
+    [InlineData("Int32", "-0x10", "20", SimDataRefusalReason.FormNotWritten, "does not write '-0x10'")]
+    [InlineData("Int32", "\u00A05", "20", SimDataRefusalReason.FormNotWritten, "does not write")]
     [InlineData("Int32", "007", "20", SimDataRefusalReason.FormNotWritten, "does not write '007'")]
     [InlineData("Int32", "0x10", "20", SimDataRefusalReason.FormNotWritten, "does not write '0x10'")]
     [InlineData("UInt64", "0x10", "6", SimDataRefusalReason.FormNotWritten, "does not write '0x10'")]
@@ -287,12 +292,12 @@ public class SimDataTuningUpdateTests
     public void TextThatTheUpdateDoesNotWrite_IsRefused(string type, string tuning, string simData, SimDataRefusalReason code,
         string reasonPart)
     {
-        // GameDoesNotRead: no tunable of the column type reads the text. The game reads a Boolean only with BoolWrapper
-        // (tunable_base.py lines 240-253) and uses the default of the tunable for any other text (tunable.py lines
-        // 133-150). Python's int() refuses 'True' with and without base 0 (tunable.py lines 143-150 and 1390). The
-        // check still reads these texts, so it finds the difference.
-        // FormNotWritten: the game can read the text, but in more than one way (int('007') is 7, int('007', 0) fails;
-        // int('0x10') fails, int('0x10', 0) is 16; float('nan') is NaN). The update writes only one plain form.
+        // GameDoesNotRead: a tunable of type bool reads with BoolWrapper (tunable.py line 57, tunable_base.py lines
+        // 240-255) and uses its default for any other text (tunable.py lines 133-150).
+        // ReferenceName: in a reference column a text that int() refuses is a name (resources.py lines 254-265).
+        // FormNotWritten: any other text that is not in the one plain form of the column type. The game scripts do
+        // not say which tunable class stands in which column type, so that sentence claims nothing about the game.
+        // The check still reads all these texts, so it finds the difference.
         var check = SimDataTuningCheck.Compare([Tuning($"<T n=\"c\">{tuning}</T>")], OneColumn(type, simData), "test", Key);
         check.Counts.Differ.Should().Be(1, "the check reads the text as a value");
 

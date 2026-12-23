@@ -107,10 +107,53 @@ internal sealed class SourcePackage : IAsyncDisposable
     public bool ChangedSinceOpen() => _readStamp(_stream.SafeFileHandle) != _stamp;
 
     /// <summary>
-    /// True when <see cref="ChangedSinceOpen"/>, or when the path no longer names a file with the length and the write
-    /// time of the open file: another program moved or copied a new file to the path.
+    /// True when <see cref="ChangedSinceOpen"/>, or when the file that the path names now has another length or write
+    /// time than the open file: another program moved or copied a new file to the path, or a link of the path now
+    /// leads to another file. The path is followed to its final target (a link, a chain of links, a relative link and
+    /// a link in a parent folder), so a package given through a link is no change. A hard link names the open file
+    /// itself.
     /// </summary>
-    public bool ChangedOrReplacedSinceOpen() => ChangedSinceOpen() || FileStamp.Of(Path) != _stamp;
+    public bool ChangedOrReplacedSinceOpen() => ChangedSinceOpen() || StampOfTarget(Path) != _stamp;
+
+    /// <summary>
+    /// True when the file that the path names now holds the bytes that were hashed at <see cref="OpenAsync"/>. It
+    /// reads the whole file. With <see cref="ChangedOrReplacedSinceOpen"/> it also sees a file with the same length
+    /// and write time that took the place of the open file.
+    /// </summary>
+    public async Task<bool> PathHoldsTheReadBytesAsync(CancellationToken ct)
+    {
+        try
+        {
+            var stream = new FileStream(Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16, FileOptions.Asynchronous);
+            await using (stream.ConfigureAwait(false))
+            {
+                byte[] hash = await SHA256.HashDataAsync(stream, ct).ConfigureAwait(false);
+                return Convert.ToHexStringLower(hash) == Sha256;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>The stamp of the file that <paramref name="path"/> names after all its links, or null when there is none.</summary>
+    private static FileStamp? StampOfTarget(string path)
+    {
+        try
+        {
+            // The full path: for a relative path whose link has a relative target, .NET 10 resolves the final target
+            // against the root folder, not against the folder of the link.
+            path = System.IO.Path.GetFullPath(path);
+            if (new FileInfo(path).LinkTarget is null)
+                return FileStamp.Of(path);
+            return File.ResolveLinkTarget(path, returnFinalTarget: true) is { Exists: true } target ? FileStamp.Of(target.FullName) : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>
     /// Copies the bytes of the open file (the bytes that were read, also when another file was moved to the path) to

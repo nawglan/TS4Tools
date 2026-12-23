@@ -1310,15 +1310,18 @@ SimData has:
 It writes a value only from one plain text form of the tuning: a Boolean as `true`, `false`, `t` or `f` (any letter
 case, no space around it), a number as decimal digits with an optional `-` and no leading zero, a localization key
 also as `0x` hex, and a float as digits with an optional sign, decimal point and exponent. ASCII white space around a
-number is allowed, because Python strips it. The update refuses other texts with one of two codes:
+number is allowed, because Python strips it. The update refuses other texts with one of three codes:
 
-- `game-does-not-read`: no tunable of the column type reads the text as a value. The game reads a Boolean only in the
-  four forms above, and for any other text it logs an error and uses the default of the tunable (`1` and ` True ` are
-  such texts). Python's `int()` refuses `True` and `False` with and without base 0, so the game does not read them as
-  a number.
-- `form-not-written`: the game can read the text, but tunables read it in different ways, so the update does not
-  write it. For example `int('007')` is 7 and `int('007', 0)` fails, `int('0x10')` fails and `int('0x10', 0)` is 16,
-  and `float('nan')` is NaN. A reference by number reads `int(text)`, a resource key reference `int(text, 0)`.
+- `game-does-not-read`: a Boolean that a tunable of type `bool` does not read. Such a tunable reads only the four
+  forms above. For any other text it logs an error and uses its default (`1` and ` True ` are such texts).
+- `reference-name`: in a reference column (`UInt64` or `TableSetReference`), a text that is no number, also `True`
+  or `False`. A reference tunable (`TunableReference`) reads such a text as a name and uses its FNV-64 hash. The
+  game scripts do not say which tunable class stands in a `UInt64` column, so the sentence of the refusal names
+  only that class.
+- `form-not-written`: any other text that is not in the one plain form of the column type, for example `007`,
+  `0x10`, `True` for a number, or `nan`. The update makes no claim about how the game reads it. The game scripts do
+  not say which kind of tunable stands in which column type, and kinds of tunables read such texts in different
+  ways: `int('007')` is 7 and `int('007', 0)` fails, `int('0x10')` fails and `int('0x10', 0)` is 16.
 
 `simdata check` still reads these texts (for example `1` for a Boolean, or `0x10` or `True` for an integer) and
 counts such a cell as before. The check does not read some other forms that Python reads, such as `+5` or `1_000`,
@@ -1336,7 +1339,7 @@ It refuses the other differences, each with a reason. Each reason has a code, fo
 | `moved-list` | a value in a list whose items moved |
 | `unsupported-value` | a value of another kind or column type |
 | `unreadable-value` | a text that the update cannot read as a value of the column |
-| `game-does-not-read` | a text that no tunable of the column type reads as a value (see above) |
+| `game-does-not-read` | a Boolean that a tunable of type `bool` does not read (see above) |
 | `form-not-written` | a text in a form that the update does not write, although the game can read it (see above) |
 | `out-of-range` | a number outside the range of its column |
 | `reference-name` | a reference that the tuning gives as a name (the SimData can hold its hash with or without the high bit) |
@@ -1368,7 +1371,12 @@ Where it writes:
 - Before the long read, the tool checks `--output`: a folder, or a path whose folder does not exist, is an error
   (exit code 1). The tool reads the package through one open file, and the output is a copy of the bytes that it
   read. Just before and just after that copy, it checks that the package did not change and that no other file took
-  its place. Else it writes nothing and says that the package changed after it read it (exit code 1).
+  its place. A package given through a link is followed to its file. After the copy, it reads the package once more
+  and compares its bytes with the bytes that it read: this sees a file with the same length and write time that took
+  the place of the package. If one check fails, it writes nothing and says that the package changed after it read it
+  (exit code 1).
+- A package that cannot be read (for example a damaged file) is an input error with the line of `simdata check`, as
+  for a path that does not exist (exit code 1).
 - An unpack folder or files change in place, each SimData file through a temporary file beside it and a rename. Just
   before it writes a file, the tool reads it again. A file that changed after the first read is not written, and the
   run ends with an error. A binary file stays binary. A file of SimData XML stays XML: the tool writes the XML of `SimDataXml.ToXml` after it
@@ -1383,8 +1391,9 @@ All or nothing: when a difference is refused or a SimData gives an error, nothin
 and exits 1. `--dry-run` writes nothing, with the exit code of the run that writes. `--key` updates only the SimData
 with those keys (any key form of the tool). A key that matches no SimData of the input is an error. Exit code 0 means
 that each difference of the selected SimData is written (with `--dry-run`: can be written) and nothing failed. A path
-that does not exist or cannot be read gives the error line of `simdata check` and exit code 1, also with `--output`. `--output` with a
-folder or a file that is no package is a usage error (exit code 2).
+that does not exist, or a package that cannot be read, gives the error line of `simdata check` and exit code 1, also
+with `--output`. A `<path>` that is a folder or a file that is no package, given with `--output`, is a usage error
+(exit code 2). A file with the name `.package` that does not start with `DBPF` is no package.
 
 Output. One line on stdout for each cell, with the quoting of the `differ` line of `simdata check`:
 

@@ -18,6 +18,9 @@ public class SimDataUpdateCliTests
 
     private static string Q(string text) => Commands.SimDataCommand.Quote(text);
 
+    /// <summary>A path as a summary or error line of the run shows it (each backslash doubled, on Windows).</summary>
+    private static string P(string text) => Commands.SimDataCommand.Printable(text);
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private static byte[] Tuning(string name, ulong instance, string members) =>
@@ -93,7 +96,7 @@ public class SimDataUpdateCliTests
         run.Out.Should().Be($"updated {Q(Source(package, 2))} buff_b mood_weight old=20 new=3{NL}");
         run.Err.Should().Contain("Read 2 SimData resource(s) with tuning in 1 input(s): 1 with differences, 1 to update (1 cell(s)), 0 cell(s) refused, errors: 0, warnings: 0");
         run.Err.Should().Contain("Not compared: 4 cell(s) (enum 4). The update does not write them, and they can still differ from the tuning.");
-        run.Err.Should().Contain($"Wrote {output} with 1 updated SimData resource(s)");
+        run.Err.Should().Contain($"Wrote {P(output)} with 1 updated SimData resource(s)");
         (await File.ReadAllBytesAsync(package, Ct)).Should().Equal(before, "the input package is never written");
 
         var a = await ContentAsync(package);
@@ -130,7 +133,7 @@ public class SimDataUpdateCliTests
 
         run.ExitCode.Should().Be(0, run.Err);
         run.Out.Should().BeEmpty();
-        run.Err.Should().Contain($"Wrote {output}: a copy, no SimData needed an update");
+        run.Err.Should().Contain($"Wrote {P(output)}: a copy, no SimData needed an update");
         (await File.ReadAllBytesAsync(output, Ct)).Should().Equal(await File.ReadAllBytesAsync(package, Ct));
         TempFiles(scratch.Root).Should().BeEmpty();
     }
@@ -187,7 +190,7 @@ public class SimDataUpdateCliTests
         File.Exists(output).Should().Be(partial);
         if (partial)
         {
-            run.Err.Should().Contain($"Wrote {output} with 1 updated SimData resource(s)");
+            run.Err.Should().Contain($"Wrote {P(output)} with 1 updated SimData resource(s)");
             var simData = (await ContentAsync(output)).Single(r => r.Key == SimDataKey(2)).Data;
             simData.Should().Equal(SimData("buff_b", 3));
         }
@@ -210,7 +213,7 @@ public class SimDataUpdateCliTests
         var run = await CliRunner.RunAsync("simdata", "update", package, "--output", output, "--force");
 
         run.ExitCode.Should().Be(1);
-        run.Err.Should().Contain($"Wrote nothing: 1 difference(s) refused (--partial writes the SimData that can be updated). The existing {output} was not changed: it holds an older result");
+        run.Err.Should().Contain($"Wrote nothing: 1 difference(s) refused (--partial writes the SimData that can be updated). The existing {P(output)} was not changed: it holds an older result");
         (await File.ReadAllTextAsync(output, Ct)).Should().Be("an older result");
     }
 
@@ -371,6 +374,11 @@ public class SimDataUpdateCliTests
     [Fact]
     public async Task PackageReplacedAfterTheRead_WritesNothing()
     {
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Skip("Windows does not let another program write the open source package");
+        }
+
         // Another package (with a tuning of 50) is moved over the input after the read. The run must not write data that
         // it computed from the old package into a copy of the new one.
         using var scratch = new Scratch();
@@ -398,7 +406,7 @@ public class SimDataUpdateCliTests
             });
 
         code.Should().Be(1);
-        stderr.ToString().Should().Contain($"the package {package} changed after 'simdata update' read it. Nothing was written.");
+        stderr.ToString().Should().Contain($"the package {P(package)} changed after 'simdata update' read it. Nothing was written.");
         stdout.ToString().Should().StartWith("would-update ");
         File.Exists(output).Should().BeFalse();
         TempFiles(scratch.Root).Should().BeEmpty();
@@ -407,6 +415,11 @@ public class SimDataUpdateCliTests
     [Fact]
     public async Task PackageChangedBeforeTheCopy_WritesNoCopy()
     {
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Skip("Windows does not let another program write the open source package");
+        }
+
         // The copy path (no SimData needs an update) checks the package too.
         using var scratch = new Scratch();
         var package = await PackageAsync(scratch, moodB: 3);
@@ -419,7 +432,7 @@ public class SimDataUpdateCliTests
             beforeSourceCheck: path => File.AppendAllText(path, "changed"));
 
         code.Should().Be(1);
-        stderr.ToString().Should().Contain($"the package {package} changed after 'simdata update' read it. Nothing was written.");
+        stderr.ToString().Should().Contain($"the package {P(package)} changed after 'simdata update' read it. Nothing was written.");
         File.Exists(output).Should().BeFalse();
         TempFiles(scratch.Root).Should().BeEmpty();
     }
@@ -465,6 +478,256 @@ public class SimDataUpdateCliTests
             if (!OperatingSystem.IsWindows())
                 File.SetUnixFileMode(package, UnixFileMode.UserRead | UnixFileMode.UserWrite);
         }
+    }
+
+    // ---- a package given through a link ----
+
+    /// <summary>Makes a symbolic link, or skips the test where the system does not make one (Windows needs a privilege).</summary>
+    private static void Link(string link, string target, bool folder = false)
+    {
+        if (OperatingSystem.IsWindows())
+            Assert.Skip("a symbolic link needs a privilege on Windows");
+        if (folder)
+            Directory.CreateSymbolicLink(link, target);
+        else
+            File.CreateSymbolicLink(link, target);
+    }
+
+    public static TheoryData<string> LinkForms => ["absolute", "relative", "chain", "parent-folder"];
+
+    /// <summary>The path to give for <paramref name="package"/> in the link form <paramref name="form"/>.</summary>
+    private static string Through(Scratch scratch, string package, string form)
+    {
+        switch (form)
+        {
+            case "absolute":
+                Link(scratch.PathOf("link.package"), package);
+                return scratch.PathOf("link.package");
+            case "relative":
+                Link(scratch.PathOf("link.package"), Path.GetRelativePath(scratch.Root, package));
+                return scratch.PathOf("link.package");
+            case "chain":
+                Link(scratch.PathOf("first.package"), package);
+                Link(scratch.PathOf("link.package"), scratch.PathOf("first.package"));
+                return scratch.PathOf("link.package");
+            default:
+                Link(scratch.PathOf("linked-folder"), Path.GetDirectoryName(package)!, folder: true);
+                return Path.Combine(scratch.PathOf("linked-folder"), Path.GetFileName(package));
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(LinkForms))]
+    public async Task PackageThroughALink_IsUpdated(string form)
+    {
+        using var scratch = new Scratch();
+        Directory.CreateDirectory(scratch.PathOf("data"));
+        var package = await PackageAsync(scratch, name: Path.Combine("data", "mod.package"));
+        string path = Through(scratch, package, form);
+        string output = scratch.PathOf("out.package");
+
+        var run = await CliRunner.RunAsync("simdata", "update", path, "--output", output);
+
+        run.ExitCode.Should().Be(0, run.Err);
+        run.Out.Should().StartWith("updated ");
+        (await ContentAsync(output)).Single(r => r.Key == SimDataKey(2)).Data.Should().Equal(SimData("buff_b", 3));
+    }
+
+    [Theory]
+    [MemberData(nameof(LinkForms))]
+    public async Task PackageThroughALink_WithNoDifference_IsCopied(string form)
+    {
+        using var scratch = new Scratch();
+        Directory.CreateDirectory(scratch.PathOf("data"));
+        var package = await PackageAsync(scratch, moodB: 3, name: Path.Combine("data", "mod.package"));
+        string path = Through(scratch, package, form);
+        string output = scratch.PathOf("out.package");
+
+        var run = await CliRunner.RunAsync("simdata", "update", path, "--output", output);
+
+        run.ExitCode.Should().Be(0, run.Err);
+        run.Err.Should().Contain("a copy, no SimData needed an update");
+        (await File.ReadAllBytesAsync(output, Ct)).Should().Equal(await File.ReadAllBytesAsync(package, Ct));
+    }
+
+    [Fact]
+    public async Task RelativePathToALinkWithARelativeTarget_IsUpdated()
+    {
+        // The tool runs in the folder of the link, so the path and the target of the link are both relative.
+        using var scratch = new Scratch();
+        var package = await PackageAsync(scratch);
+        Link(scratch.PathOf("link.package"), Path.GetFileName(package));
+
+        var run = await ChildProcess.RunToolAsync(scratch.Root, "simdata", "update", "link.package", "--output", "out.package");
+
+        run.ExitCode.Should().Be(0, run.Err);
+        (await ContentAsync(scratch.PathOf("out.package"))).Single(r => r.Key == SimDataKey(2)).Data.Should().Equal(SimData("buff_b", 3));
+    }
+
+    [Fact]
+    public async Task PackageThroughAHardLink_IsUpdated()
+    {
+        if (OperatingSystem.IsWindows())
+            Assert.Skip("the test makes a hard link with ln");
+        using var scratch = new Scratch();
+        var package = await PackageAsync(scratch);
+        string path = scratch.PathOf("hard.package");
+        var made = await ChildProcess.RunAsync("ln", [package, path], scratch.Root);
+        Assert.SkipWhen(made.ExitCode != 0, "ln cannot make a hard link here");
+
+        var run = await CliRunner.RunAsync("simdata", "update", path, "--output", scratch.PathOf("out.package"));
+
+        run.ExitCode.Should().Be(0, run.Err);
+    }
+
+    [Fact]
+    public async Task LinkThatIsRetargetedAfterTheRead_IsAChange()
+    {
+        using var scratch = new Scratch();
+        var package = await PackageAsync(scratch);
+        string other = await PackageAsync(scratch, name: "other.package");
+        string link = scratch.PathOf("link.package");
+        Link(link, package);
+        string output = scratch.PathOf("out.package");
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        bool retargeted = false;
+
+        int code = await CliApp.RunAsync(["simdata", "update", link, "--output", output], stdout, stderr,
+            TS4Tools.Privacy.PathRedactor.None, AsmTuningCache.None, null, null, Ct,
+            afterSimDataRead: _ =>
+            {
+                if (!retargeted)
+                {
+                    File.Delete(link);
+                    File.CreateSymbolicLink(link, other);
+                    retargeted = true;
+                }
+            });
+
+        code.Should().Be(1);
+        stderr.ToString().Should().Contain($"the package {P(link)} changed after 'simdata update' read it. Nothing was written.");
+        File.Exists(output).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task FileWithTheSameLengthAndWriteTimeMovedOverThePackage_IsAChange()
+    {
+        // A tuning of 4 in place of 3 keeps the length. The write time is set to the one of the input, so only the
+        // bytes tell the files apart.
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Skip("Windows does not let another program write the open source package");
+        }
+
+        using var scratch = new Scratch();
+        Task<string> Stored(string name, int moodWeight) => TestPackages.CreateAsync(scratch.PathOf(name),
+        [
+            new(new ResourceKey(TuningType, 0, 2), Tuning("buff_b", 2, Members(moodWeight: moodWeight)), Compression: 0x0000),
+            new(SimDataKey(2), SimData("buff_b", 20), Compression: 0x0000),
+        ]);
+        var package = await Stored("mod.package", 3);
+        string other = await Stored("other.package", 4);
+        new FileInfo(other).Length.Should().Be(new FileInfo(package).Length, "the test needs two files of one length");
+        File.SetLastWriteTimeUtc(other, File.GetLastWriteTimeUtc(package));
+        string output = scratch.PathOf("out.package");
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        bool moved = false;
+
+        int code = await CliApp.RunAsync(["simdata", "update", package, "--output", output], stdout, stderr,
+            TS4Tools.Privacy.PathRedactor.None, AsmTuningCache.None, null, null, Ct,
+            afterSimDataRead: _ =>
+            {
+                if (!moved)
+                {
+                    File.Move(other, package, overwrite: true);
+                    moved = true;
+                }
+            });
+
+        code.Should().Be(1);
+        stderr.ToString().Should().Contain($"the package {P(package)} changed after 'simdata update' read it. Nothing was written.");
+        File.Exists(output).Should().BeFalse();
+    }
+
+    // ---- a damaged package ----
+
+    public static TheoryData<string> DamagedForms => ["cut", "garbage"];
+
+    private static async Task<string> DamagedAsync(Scratch scratch, string form)
+    {
+        string path = scratch.PathOf("damaged.package");
+        if (form == "cut")
+        {
+            var whole = await File.ReadAllBytesAsync(await PackageAsync(scratch, name: "whole.package"), Ct);
+            await File.WriteAllBytesAsync(path, whole[..300], Ct);
+        }
+        else
+        {
+            await File.WriteAllTextAsync(path, "DBPFgarbagegarbagegarbage", Ct);
+        }
+
+        return path;
+    }
+
+    [Theory]
+    [MemberData(nameof(DamagedForms))]
+    public async Task DamagedPackage_WithOutput_IsTheErrorOfCheck(string form)
+    {
+        using var scratch = new Scratch();
+        string damaged = await DamagedAsync(scratch, form);
+        string output = scratch.PathOf("o.package");
+
+        var run = await CliRunner.RunAsync("simdata", "update", damaged, "--output", output);
+        var check = await CliRunner.RunAsync("simdata", "check", damaged);
+
+        run.ExitCode.Should().Be(1);
+        string line = check.Err.Split('\n').Single(l => l.StartsWith("error: ", StringComparison.Ordinal)).TrimEnd('\r');
+        line.Should().Contain("cannot be read: ");
+        run.Err.Split('\n').Select(l => l.TrimEnd('\r')).Should().Contain(line);
+        run.Err.Should().Contain("Read 0 SimData resource(s) with tuning in 1 input(s)").And.Contain("errors: 1");
+        File.Exists(output).Should().BeFalse();
+    }
+
+    [Theory]
+    [MemberData(nameof(DamagedForms))]
+    public async Task DamagedPackage_WithOutputAndJson_HasAnErrorFinding(string form)
+    {
+        using var scratch = new Scratch();
+        string damaged = await DamagedAsync(scratch, form);
+
+        var run = await CliRunner.RunAsync("simdata", "update", damaged, "--output", scratch.PathOf("o.package"), "--json");
+        var check = await CliRunner.RunAsync("simdata", "check", damaged, "--json");
+
+        run.ExitCode.Should().Be(1);
+        using var doc = JsonDocument.Parse(run.Out);
+        using var checkDoc = JsonDocument.Parse(check.Out);
+        var finding = doc.RootElement.GetProperty("findings").EnumerateArray().Should().ContainSingle().Which;
+        var checkFinding = checkDoc.RootElement.GetProperty("findings").EnumerateArray().Single();
+        finding.GetProperty("status").GetString().Should().Be("error");
+        finding.GetProperty("source").GetString().Should().Be(damaged);
+        finding.GetProperty("text").GetString().Should().Be(checkFinding.GetProperty("text").GetString());
+        var summary = doc.RootElement.GetProperty("summary");
+        summary.GetProperty("complete").GetBoolean().Should().BeTrue();
+        summary.GetProperty("inputs").GetInt32().Should().Be(1);
+        summary.GetProperty("errors").GetInt32().Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData("not a package")]
+    [InlineData("")]
+    public async Task FileWithThePackageNameAndNoMagic_WithOutput_IsTheUsageError(string content)
+    {
+        // The docs state it: a <path> that is a file that is no package, given with --output, is a usage error.
+        using var scratch = new Scratch();
+        string path = scratch.PathOf("fake.package");
+        await File.WriteAllTextAsync(path, content, Ct);
+
+        var run = await CliRunner.RunAsync("simdata", "update", path, "--output", scratch.PathOf("o.package"));
+
+        run.ExitCode.Should().Be(2);
+        run.Err.Should().Contain("--output is for a package");
     }
 
     // ---- an unpack folder and files ----
@@ -905,7 +1168,7 @@ public class SimDataUpdateCliTests
         var run = await CliRunner.RunAsync("simdata", "update", package, "--output", output, "--key", "545AC67A:0017E8F6:0000000000000001");
 
         run.ExitCode.Should().Be(0, run.Err);
-        run.Err.Should().Contain($"Wrote {output}: a copy, no selected SimData needed an update (--key: the other SimData were not read)");
+        run.Err.Should().Contain($"Wrote {P(output)}: a copy, no selected SimData needed an update (--key: the other SimData were not read)");
     }
 
     [Fact]
@@ -922,7 +1185,7 @@ public class SimDataUpdateCliTests
 
         code.Should().Be(1);
         File.Exists(output).Should().BeTrue("the output was written before the JSON");
-        stderr.ToString().Should().Contain($"Wrote {output} with 1 updated SimData resource(s)");
+        stderr.ToString().Should().Contain($"Wrote {P(output)} with 1 updated SimData resource(s)");
     }
 
     private sealed class FailingWriter : StringWriter

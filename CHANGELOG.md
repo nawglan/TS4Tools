@@ -167,7 +167,8 @@ The close of the main window while an external program is open (#324):
   be the only path, and the output goes to `--output`, never to the package. When no SimData needs an update, the
   output is a plain copy of the package. An unpack folder or files change in place, and SimData XML stays XML. One
   refusal or error writes nothing, unless `--partial`. Exit code 0 means that each difference is written (with
-  `--dry-run`: can be written) and nothing failed. `--json` writes a valid document also when the run stops. The
+  `--dry-run`: can be written) and nothing failed. A package that cannot be read gives the error of `simdata check`.
+  A package that changes or is replaced during the run gives no output. `--json` writes a valid document also when the run stops. The
   library has the same update: `SimDataCheckInput.UpdateAsync`, `SimDataTuningUpdate` and `SimDataRefusalReason` in
   `TS4Tools.Wrappers`.
 

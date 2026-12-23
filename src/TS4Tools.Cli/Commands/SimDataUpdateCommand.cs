@@ -136,7 +136,7 @@ internal static partial class SimDataCommand
         string? package = CheckPackagePaths(paths, output);
         var run = new UpdateRun(args.Has("--dry-run"), args.Has("--partial")) { Keyed = keys is not null };
         var packages = new List<DbpfPackage>();
-        SourcePackage? source = null;
+        var filter = new InputFilter(keys) { SourcePath = package };
         try
         {
             bool outputExisted = false;
@@ -148,12 +148,11 @@ internal static partial class SimDataCommand
                 outputExisted = File.Exists(output);
                 if (outputExisted && !force)
                     throw new CliException($"output package exists: {output} (use --force to overwrite)");
-                // The package is read through one handle, as the source of 'unpack --type'. The write copies the bytes of
-                // that handle and stops when the file changed (see WritePackageAsync).
-                source = await SourcePackage.OpenAsync(package, null, context.Redactor, context.CancellationToken).ConfigureAwait(false);
             }
 
-            var filter = new InputFilter(keys) { Source = source };
+            // The inputs open the package through one handle (InputFilter.SourcePath), as the source of 'unpack --type'.
+            // The write copies the bytes of that handle and stops when the file changed (see WritePackageAsync). A
+            // package that cannot be opened is an input error, as in 'simdata check'.
             var (inputs, warnings) = await BuildInputsAsync(paths, packages, context, filter).ConfigureAwait(false);
             run.Inputs = inputs.Count;
             run.Totals.Warnings = warnings;
@@ -164,7 +163,7 @@ internal static partial class SimDataCommand
                     : $"--key {string.Join(",", unmatched.Select(KeyFormat.Compact))} match no SimData of the input");
             }
 
-            return await RunUpdateAsync(run, inputs, filter, source, output, outputExisted, asJson, context).ConfigureAwait(false);
+            return await RunUpdateAsync(run, inputs, filter, package, filter.Source, output, outputExisted, asJson, context).ConfigureAwait(false);
         }
         finally
         {
@@ -181,8 +180,8 @@ internal static partial class SimDataCommand
             {
                 foreach (var p in packages)
                     await p.DisposeAsync().ConfigureAwait(false);
-                if (source is not null)
-                    await source.DisposeAsync().ConfigureAwait(false);
+                if (filter.Source is not null)
+                    await filter.Source.DisposeAsync().ConfigureAwait(false);
             }
         }
     }
@@ -251,10 +250,9 @@ internal static partial class SimDataCommand
         }
     }
 
-    private static async Task<int> RunUpdateAsync(UpdateRun run, List<InputSpec> inputs, InputFilter filter, SourcePackage? source,
-        string? output, bool outputExisted, bool asJson, CliContext context)
+    private static async Task<int> RunUpdateAsync(UpdateRun run, List<InputSpec> inputs, InputFilter filter, string? package,
+        SourcePackage? source, string? output, bool outputExisted, bool asJson, CliContext context)
     {
-        string? package = source?.Path;
         var ct = context.CancellationToken;
         var options = new SimDataUpdateOptions { AllowPartial = run.Partial };
         var totals = run.Totals;
@@ -323,8 +321,8 @@ internal static partial class SimDataCommand
         {
             try
             {
-                if (source is not null)
-                    await WritePackageAsync(source, output!, toWrite, context, ct).ConfigureAwait(false);
+                if (package is not null)
+                    await WritePackageAsync(source!, output!, toWrite, context, ct).ConfigureAwait(false);
                 else
                     await WriteFilesAsync(toWrite, context, ct).ConfigureAwait(false);
             }
@@ -545,13 +543,13 @@ internal static partial class SimDataCommand
     private static async Task WritePackageAsync(SourcePackage source, string output, List<UpdateItem> items, CliContext context,
         CancellationToken ct)
     {
+        void ThrowChanged() => throw new CliException(
+            $"the package {source.Path} changed after 'simdata update' read it. Nothing was written. Run 'simdata update' again.");
+
         void CheckSource()
         {
             if (source.ChangedOrReplacedSinceOpen())
-            {
-                throw new CliException(
-                    $"the package {source.Path} changed after 'simdata update' read it. Nothing was written. Run 'simdata update' again.");
-            }
+                ThrowChanged();
         }
 
         await PackageFiles.WriteEditedCopyAsync(source.Path, output, async (temp, token) =>
@@ -578,6 +576,10 @@ internal static partial class SimDataCommand
             CheckSource();
             await source.CopyToAsync(temp, token).ConfigureAwait(false);
             CheckSource();
+            // A file with the same length and write time can take the place of the open file: the path must still hold
+            // the bytes that were read. This reads the package once more.
+            if (!await source.PathHoldsTheReadBytesAsync(token).ConfigureAwait(false))
+                ThrowChanged();
         }).ConfigureAwait(false);
 
         // Only now is the output in place: the rename at the end of WriteEditedCopyAsync can still fail.

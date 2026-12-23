@@ -82,23 +82,26 @@ public enum SimDataRefusalReason
     UnreadableValue,
 
     /// <summary>
-    /// No tunable of the column type reads the text of the tuning as a value of that type: <c>1</c> or <c> True </c>
-    /// for a Boolean (the game uses the default of the tunable), <c>True</c> for a number (Python's <c>int</c> refuses
-    /// it with and without base 0).
+    /// A Boolean whose text a tunable of type <c>bool</c> does not read, for example <c>1</c> or <c> True </c>: such a
+    /// tunable reads only <c>true</c>, <c>t</c>, <c>false</c> or <c>f</c> (any letter case, no space around it) and
+    /// uses its default for any other text (game scripts: <c>tunable.py</c> lines 57 and 133-150,
+    /// <c>tunable_base.py</c> lines 240-255).
     /// </summary>
     GameDoesNotRead,
 
     /// <summary>
-    /// The update does not write a text in this form on purpose, although the game can read it (for example
-    /// <c>007</c>, <c>0x10</c> or <c>nan</c>): a tunable of the column type can read it in another way, or the form
-    /// is not one that the update writes.
+    /// The text is not in the one plain form that the update writes for the column type (for example <c>007</c>,
+    /// <c>0x10</c>, <c>True</c> for a number, or <c>nan</c>). The update makes no claim about how the game reads it.
     /// </summary>
     FormNotWritten,
 
     /// <summary>The number is outside the range of the column.</summary>
     OutOfRange,
 
-    /// <summary>The tuning gives a reference as a name, and the SimData can hold its hash with or without the high bit.</summary>
+    /// <summary>
+    /// The text of the tuning in a reference column is no number. A reference tunable reads such a text as a name, and
+    /// the SimData can hold the hash of a name with or without the high bit.
+    /// </summary>
     ReferenceName,
 
     /// <summary>The name of the instance cannot be written (no instance, or a name that is too long).</summary>
@@ -461,13 +464,14 @@ public static class SimDataTuningUpdate
     /// </summary>
     /// <remarks>
     /// Planned difference from the check (<see cref="SimDataTuningCheck"/>): the check reads some tuning texts as values
-    /// that the game does not read, for example <c>1</c> or <c> True </c> for a Boolean, and <c>True</c> or <c>0x10</c>
-    /// for an integer. The game then logs an error and uses the default of the tunable, so the SimData value that the
-    /// game reads from the tuning is not the value of the text. The update refuses such a text with
-    /// <see cref="SimDataRefusalReason.GameDoesNotRead"/>. It also refuses, with
-    /// <see cref="SimDataRefusalReason.FormNotWritten"/>, each text that the game can read but that is not in one plain
-    /// form (see <see cref="GameText"/>), because a tunable of the column type can read it in another way. The check
-    /// stays as it is: it counts such a cell as before.
+    /// in more forms than one, for example <c>1</c> or <c> True </c> for a Boolean, and <c>True</c> or <c>0x10</c> for
+    /// an integer. A tunable of type <c>bool</c> does not read <c>1</c> and uses its default, so the SimData value that
+    /// the game reads from the tuning is then not the value of the text: the update refuses such a Boolean with
+    /// <see cref="SimDataRefusalReason.GameDoesNotRead"/>. Every other text that is not in the one plain form of the
+    /// column type (see <see cref="GameText"/>) is refused with <see cref="SimDataRefusalReason.FormNotWritten"/>, or
+    /// in a reference column with <see cref="SimDataRefusalReason.ReferenceName"/> when it is no number. The game
+    /// scripts do not say which tunable class stands in which column type, so these sentences claim nothing about the
+    /// game beyond the Python reader that they name. The check stays as it is: it counts such a cell as before.
     /// </remarks>
     private static Refusal? Classify(SimDataDifferCell cell, out string newText)
     {
@@ -511,8 +515,8 @@ public static class SimDataTuningUpdate
                 {
                     true => Written("1", out newText),
                     false => Written("0", out newText),
-                    null => new(SimDataRefusalReason.GameDoesNotRead, $"the game reads a Boolean only as true, t, false or f (any letter "
-                        + $"case, no space around it), and for '{TuningXml.Cut(raw)}' it uses the default of the tunable: the update does not write it"),
+                    null => new(SimDataRefusalReason.GameDoesNotRead, $"a tunable of type bool reads only true, t, false or f (any letter "
+                        + $"case, no space around it), and uses its default for '{TuningXml.Cut(raw)}': the update does not write it"),
                 };
 
             case SimDataType.LocalizationKey:
@@ -539,26 +543,26 @@ public static class SimDataTuningUpdate
                 bool reference = type is SimDataType.TableSetReference or SimDataType.UInt64;
                 if (raw.Trim() is "True" or "False")
                 {
-                    // int(text) and int(text, 0) both refuse it, the two ways in which the game reads a number
-                    // (tunable.py lines 143-150 and 1390, resources.py lines 254-265). A reference by name reads it as
-                    // a name, which is no number either.
-                    return new(SimDataRefusalReason.GameDoesNotRead, $"Python's int() refuses '{TuningXml.Cut(raw)}' with and without "
-                        + "base 0, so the game does not read it as a number: the update does not write it");
+                    // In a reference column the text is a name: get_resource_key (resources.py lines 254-265) takes the
+                    // FNV-64 hash of a text that int() refuses. Elsewhere it is a form that the update does not write.
+                    // The game scripts do not say which tunable class stands in which column type, so the sentence
+                    // claims nothing about the game.
+                    if (reference)
+                        return ReferenceName();
+                    return new(SimDataRefusalReason.FormNotWritten, $"Python's int() refuses '{TuningXml.Cut(raw)}' with and without "
+                        + "base 0, so the update does not write it as a number");
                 }
 
                 if (readable)
                 {
-                    // Each such text is read by int(text) or by int(text, 0) (for example 007, -0x10 or 0x10), and the
-                    // two give other results, or one refuses it. Which one a column uses is not known here.
+                    // For example 007, 0x10, -0x10, or a number with white space that is not ASCII around it. The
+                    // update writes only the plain decimal form, and makes no claim about how the game reads the others.
                     return FormNotWritten(raw,
-                        "the update writes a number only from decimal digits with an optional '-' and no leading zero, because tunables read other forms in different ways");
+                        "the update writes a number only from decimal digits with an optional '-', no leading zero and only ASCII white space around them");
                 }
 
                 if (reference)
-                {
-                    return new(SimDataRefusalReason.ReferenceName, "the tuning gives the reference as a name, and the SimData can hold its hash "
-                        + "with or without the high bit: the update does not guess which one");
-                }
+                    return ReferenceName();
 
                 return new(SimDataRefusalReason.UnreadableValue, $"the update cannot read '{TuningXml.Cut(raw)}' as a number");
             }
@@ -596,6 +600,10 @@ public static class SimDataTuningUpdate
         newText = text;
         return null;
     }
+
+    private static Refusal ReferenceName() =>
+        new(SimDataRefusalReason.ReferenceName, "the text of the tuning is no number. A reference tunable reads such a text as a name, and the SimData "
+            + "can hold the hash of a name with or without the high bit: the update does not guess which one");
 
     private static Refusal FormNotWritten(string raw, string rule) =>
         new(SimDataRefusalReason.FormNotWritten, $"{rule}, so it does not write '{TuningXml.Cut(raw)}'");

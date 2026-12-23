@@ -83,12 +83,13 @@ internal static partial class SimDataCommand
         It writes a value only from one plain text form: a Boolean as true, false, t or f (any
         letter case, no space around it), a number as decimal digits with an optional - and no
         leading zero, a localization key also as 0x hex, a float as digits with an optional sign,
-        decimal point and exponent. The game reads a Boolean only in those forms, and uses the
-        default of the tunable for any other text (game-does-not-read). Python's int() refuses
-        True and False, so the game does not read them as a number (game-does-not-read). The game
-        reads some other forms, such as 007, 0x10 or nan, but tunables read them in different
-        ways, so the update does not write them (form-not-written). check still reads all these
-        texts (for example 1 for a Boolean, or 0x10 for an integer) and counts them as before.
+        decimal point and exponent. A tunable of type bool reads only those four forms, and uses
+        its default for any other text (game-does-not-read). In a reference column, a text that is
+        no number is refused (reference-name): a reference tunable reads it as a name. Every
+        other form, such as 007, 0x10, True for a
+        number, or nan, is refused (form-not-written): the update makes no claim about how the
+        game reads it. check still reads all these texts (for example 1 for a Boolean, or 0x10 for
+        an integer) and counts them as before.
         It refuses each other difference with a reason code:
           item-count          a list with another number of items
           item-order          list items that no order makes agree
@@ -98,7 +99,7 @@ internal static partial class SimDataCommand
           moved-list          a value in a list whose items moved
           unsupported-value   a value of another kind or column type
           unreadable-value    a text that the update cannot read as a value of the column
-          game-does-not-read  a text that no tunable of the column type reads as a value
+          game-does-not-read  a Boolean that a tunable of type bool does not read (see above)
           form-not-written    a text in a form that the update does not write (see above)
           out-of-range        a number outside the range of its column
           reference-name      a reference that the tuning gives as a name
@@ -157,10 +158,10 @@ internal static partial class SimDataCommand
 
         Exit codes of update: 0 each difference of the selected SimData is written (with --dry-run:
         can be written) and nothing failed, 1 a difference is refused, a SimData or path gives an
-        error (also a path that does not exist or cannot be read), --output is a folder or its
-        folder does not exist, the package changed after the run read it, or a write failed,
-        2 usage error (also a package with no --output, or --output with a folder or a file that
-        is no package).
+        error (also a path that does not exist or a package that cannot be read), the <path> of
+        --output is a folder or its folder does not exist, the package changed after the run read
+        it, or a write failed, 2 usage error (also a package with no --output, or a <path> that is
+        a folder or a file that is no package, given with --output).
         """,
         2, int.MaxValue, ["--json", "--all", "--dry-run", "--partial", "--force"], ["--output", "--key"]);
 
@@ -228,10 +229,14 @@ internal static partial class SimDataCommand
         public Dictionary<string, byte[]> FileData { get; } = new(StringComparer.Ordinal);
 
         /// <summary>
-        /// The package of a <c>simdata update</c> with <c>--output</c>, opened and read through one handle, so that the
-        /// write can copy the bytes that were read and see a change of the file. Null for every other run.
+        /// The path of the package of a <c>simdata update</c> with <c>--output</c>, which the inputs open as a
+        /// <see cref="SourcePackage"/> (read through one handle, so that the write can copy the bytes that were read and
+        /// see a change of the file). Null for every other run.
         /// </summary>
-        public SourcePackage? Source { get; init; }
+        public string? SourcePath { get; init; }
+
+        /// <summary>The package of <see cref="SourcePath"/> once it is open, or null. The caller closes it.</summary>
+        public SourcePackage? Source { get; set; }
 
         /// <summary>True for a resource that the input reads: every resource that is not SimData, and the selected SimData.</summary>
         public bool Takes(ResourceKey key)
@@ -301,8 +306,25 @@ internal static partial class SimDataCommand
                         inputs.Add(new InputSpec(path, null, UnpackFolder.NoUnpackFolderError(path, context.CancellationToken)));
                     }
                 }
-                else if (filter?.Source is { } source && string.Equals(source.Path, path, StringComparison.Ordinal))
+                else if (filter?.SourcePath is { } sourcePath && string.Equals(sourcePath, path, StringComparison.Ordinal))
                 {
+                    SourcePackage source;
+                    try
+                    {
+                        source = await SourcePackage.OpenAsync(path, null, context.Redactor, context.CancellationToken).ConfigureAwait(false);
+                    }
+                    catch (CliException ex)
+                    {
+                        // The error of 'simdata check' for the same file: open it as check does. A damaged or missing
+                        // file throws there, and the catch below gives the line of check. When that open works, the
+                        // file is a package that this run cannot read through one handle, and the line gives why.
+                        var plain = await DbpfPackage.OpenAsync(path, readWrite: false, context.CancellationToken).ConfigureAwait(false);
+                        await plain.DisposeAsync().ConfigureAwait(false);
+                        inputs.Add(new InputSpec(path, null, "cannot be read: " + context.Redactor.Redact(ex.Message)));
+                        continue;
+                    }
+
+                    filter.Source = source;
                     inputs.Add(new InputSpec(path, PackageInput(path, source.Package, context, filter), null, IsPackage: true));
                 }
                 else if (IsPackage(path))
