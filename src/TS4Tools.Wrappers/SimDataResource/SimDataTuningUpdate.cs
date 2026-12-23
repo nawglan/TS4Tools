@@ -182,8 +182,9 @@ internal sealed record SimDataDifferCell(SimDataCellFinding Finding, SimDataInst
 /// and every other value must be the same. Else the result is an error and holds no new data.</para>
 /// <para>Bounds: each of the two comparisons has the step limit of the check (<see cref="SimDataTuningCheck.MaxSteps"/>)
 /// and the same cancellation. The rest is in proportion to the data: one conversion to XML (the limit of
-/// <see cref="SimDataXml.ToXml"/>), at most three conversions from XML (each refused above the limit of the exact
-/// XML form), and two walks of the values (at most <see cref="SimDataEncoder.MaxValues"/>).</para>
+/// <see cref="SimDataXml.ToXml"/>), at most three conversions from XML, and two walks of the values (at most
+/// <see cref="SimDataEncoder.MaxValues"/>). The XML before the edit must keep the limit of the exact XML form, and the
+/// edited XML at most 8 MiB (<see cref="MaxEditedXmlBytes"/>): a new value that would pass it is refused.</para>
 /// <para>Nothing of this was checked in the game: the update makes the SimData agree with the tuning by the rule of
 /// the check, not by what the game reads.</para>
 /// </remarks>
@@ -192,6 +193,29 @@ public static class SimDataTuningUpdate
     private static readonly SimDataCheckOptions KeepAll = new() { KeepAll = true };
 
     private const int CancelCheckInterval = 4096;
+
+    /// <summary>
+    /// The largest XML that an update converts back: the largest exact XML form of any SimData
+    /// (<see cref="SimDataXml.MaxExactXmlCap"/>, 8 MiB). A new value that would pass it is refused.
+    /// </summary>
+    internal const int MaxEditedXmlBytes = SimDataXml.MaxExactXmlCap;
+
+    /// <summary>
+    /// The most bytes that <paramref name="text"/> takes in the written XML: its UTF-8 size, and 5 bytes more for each
+    /// character that the writer can escape (<c>&amp;</c>, <c>&lt;</c>, <c>&gt;</c>, a quote mark, a carriage return, a
+    /// line feed or a tab in an attribute).
+    /// </summary>
+    private static long EscapedSize(string text)
+    {
+        long size = Encoding.UTF8.GetByteCount(text);
+        foreach (char c in text)
+        {
+            if (c is '&' or '<' or '>' or '"' or '\r' or '\n' or '\t')
+                size += 5;
+        }
+
+        return size;
+    }
 
     /// <summary>
     /// Updates one SimData resource from tuning. The pairing of SimData instances and tuning is the pairing of
@@ -269,6 +293,14 @@ public static class SimDataTuningUpdate
         var planIndex = new List<int>(); // the index of each planned cell in cells, for the order of the refusals
         var refused = new List<(int Index, SimDataRefusedCell Cell)>();
         var targets = new HashSet<object>(ReferenceEqualityComparer.Instance);
+
+        // The bound of the edited XML: the XML before the edit plus the escaped UTF-8 size of each new text must stay
+        // within MaxEditedXmlBytes. A String cell takes the tuning text as it is, and a tuning can hold megabytes (a
+        // tuning file has up to TuningXml.MaxTuningFileSize, and a shared node of combined tuning can be named by many
+        // cells). The old text is not taken off, so the edited XML is never larger than this sum, and the conversion
+        // below never reads more.
+        byte[] originalXml = Serialize(tree.Document);
+        long xmlSize = originalXml.Length;
         for (int i = 0; i < cells.Count; i++)
         {
             if (i % CancelCheckInterval == 0)
@@ -280,6 +312,19 @@ public static class SimDataTuningUpdate
                 reason = "the check found two differences in this value";
             if (reason is null)
             {
+                long added = EscapedSize(newText);
+                if (xmlSize + added > MaxEditedXmlBytes)
+                {
+                    reason = string.Create(CultureInfo.InvariantCulture,
+                        $"the new value has {added:N0} bytes of XML, and the XML form of the SimData would pass the limit of {MaxEditedXmlBytes:N0} bytes");
+                }
+                else
+                {
+                    xmlSize += added;
+                }
+            }
+            if (reason is null)
+            {
                 plan.Add((cell, newText));
                 planIndex.Add(i);
             }
@@ -287,7 +332,7 @@ public static class SimDataTuningUpdate
                 refused.Add((i, new SimDataRefusedCell(cell.Finding, reason)));
         }
 
-        if (plan.Count > 0 && !TryExact(tree.Document, binary, out string? exactReason))
+        if (plan.Count > 0 && !TryExact(originalXml, binary, out string? exactReason))
         {
             // A write would change bytes outside the written cells, so the whole SimData is refused.
             string reason = $"the XML form of this SimData does not give back the same bytes, so a write would change other bytes too: {exactReason}";
@@ -477,9 +522,12 @@ public static class SimDataTuningUpdate
     /// (data that the XML form holds in another layout, a row that many values share), and also the text that the tree
     /// reader drops (a text of only white space).
     /// </summary>
-    internal static bool TryExact(XDocument document, ReadOnlyMemory<byte> binary, [NotNullWhen(false)] out string? reason)
+    internal static bool TryExact(XDocument document, ReadOnlyMemory<byte> binary, [NotNullWhen(false)] out string? reason) =>
+        TryExact(Serialize(document), binary, out reason);
+
+    /// <summary><see cref="TryExact(XDocument, ReadOnlyMemory{byte}, out string?)"/> for the written document.</summary>
+    private static bool TryExact(byte[] xml, ReadOnlyMemory<byte> binary, [NotNullWhen(false)] out string? reason)
     {
-        byte[] xml = Serialize(document);
         int limit = SimDataXml.MaxExactXmlBytes(binary.Length);
         if (xml.Length > limit)
         {

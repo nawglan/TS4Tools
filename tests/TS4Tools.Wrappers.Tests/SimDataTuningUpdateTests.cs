@@ -365,6 +365,44 @@ public class SimDataTuningUpdateTests
         result.Updated.Should().BeEmpty();
     }
 
+    // ---- the size of the edited XML ----
+
+    [Fact]
+    public void Text_ThatWouldMakeTheXmlLargerThanTheLimit_IsRefused()
+    {
+        // The tuning reader takes a text of up to 32 MiB, and the encoder data of up to 100 MB. The update has its own
+        // limit of 8 MiB for the edited XML, which it checks before it changes the document.
+        string large = new('a', SimDataTuningUpdate.MaxEditedXmlBytes);
+
+        var result = Update($"<T n=\"c\">{large}</T>", OneColumn("String", "carry"));
+
+        ShouldRefuse(result, "c", "the limit of 8,388,608 bytes");
+    }
+
+    [Fact]
+    public void Texts_WhoseSumPassesTheLimit_AreRefusedFromTheFirstThatPassesIt()
+    {
+        string half = new('b', (SimDataTuningUpdate.MaxEditedXmlBytes / 2) + 1);
+        var simData = SimData(Column("a", "String") + Column("b", "String"), "<T name=\"a\">x</T><T name=\"b\">y</T>");
+
+        var result = Update($"<T n=\"a\">{half}</T><T n=\"b\">{half}</T>", simData, Partial);
+
+        result.Updated.Should().ContainSingle().Which.Finding.Path.Should().Be("a");
+        result.Refused.Should().ContainSingle().Which.Reason.Should().Contain("would pass the limit");
+        result.NewData.Should().NotBeNull();
+    }
+
+    [Fact]
+    public void EscapedCharacters_CountFiveBytesMoreEach()
+    {
+        // 1.7 million '&' are 1.7 MB of UTF-8, below the limit. Each is written as &amp; (5 bytes), so the XML has 8.5 MB.
+        string amps = new('&', 1_700_000);
+
+        var result = Update($"<T n=\"c\">{amps.Replace("&", "&amp;", StringComparison.Ordinal)}</T>", OneColumn("String", "carry"));
+
+        ShouldRefuse(result, "c", "would pass the limit");
+    }
+
     // ---- the check of the new data ----
 
     [Fact]
