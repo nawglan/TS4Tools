@@ -246,6 +246,41 @@ public class SimDataTuningUpdateTests
         ShouldRefuse(Update("<T n=\"c\">2f7d0004:00000000:30f0846c783606f9</T>",
             OneColumn("ResourceKey", "00B2D882-00000000-30F0846C783606F8")), "c", "resource key", SimDataRefusalReason.ResourceKey);
 
+    // Texts in a reference column that the update does not hash: Python's int() reads or can read them (the game reads
+    // them as a number), a number larger than 64 bits, a name whose hash get_resource_key takes of a part only, and a
+    // name with white space around it (the check trims it, the game does not).
+    [Theory]
+    [InlineData("+5", SimDataRefusalReason.FormNotWritten, "int() reads or can read the text as a number")]
+    [InlineData("1_000", SimDataRefusalReason.FormNotWritten, "int() reads or can read the text as a number")]
+    [InlineData("\uFF15", SimDataRefusalReason.FormNotWritten, "int() reads or can read the text as a number")]
+    [InlineData("\u0663", SimDataRefusalReason.FormNotWritten, "int() reads or can read the text as a number")]
+    [InlineData("\U0001D7CE", SimDataRefusalReason.FormNotWritten, "int() reads or can read the text as a number")]
+    [InlineData("18446744073709551616", SimDataRefusalReason.OutOfRange, "outside the range of the column")]
+    [InlineData("99999999999999999999", SimDataRefusalReason.OutOfRange, "outside the range of the column")]
+    [InlineData("mymod:slot.v2", SimDataRefusalReason.FormNotWritten, "after the last path separator and before the extension")]
+    [InlineData("a/b", SimDataRefusalReason.FormNotWritten, "after the last path separator and before the extension")]
+    [InlineData("a\\b", SimDataRefusalReason.FormNotWritten, "after the last path separator and before the extension")]
+    [InlineData("x:slot", SimDataRefusalReason.FormNotWritten, "after the last path separator and before the extension")]
+    [InlineData(" buff_Dust_Clean_FreshNFrisky\n", SimDataRefusalReason.FormNotWritten, "white space around it")]
+    [InlineData("buff_Dust_Clean_FreshNFrisky\u00A0", SimDataRefusalReason.FormNotWritten, "white space around it")]
+    public void ReferenceTextThatIsNoPlainName_IsRefused(string text, SimDataRefusalReason code, string reasonPart)
+    {
+        foreach (string type in new[] { "UInt64", "TableSetReference" })
+            ShouldRefuse(Update($"<T n=\"c\">{text}</T>", OneColumn(type, "12")), "c", reasonPart, code);
+    }
+
+    [Theory]
+    [InlineData("+5", true)]
+    [InlineData(" -0_1 ", true)]
+    [InlineData("\u3000\uFF15", true)]
+    [InlineData("\u001C5", true)]
+    [InlineData("-", false)]
+    [InlineData("_", false)]
+    [InlineData("slot_1", false)]
+    [InlineData("", false)]
+    public void IntCanRead_RefusesEveryTextThatPythonsIntReads(string text, bool expected) =>
+        GameText.IntCanRead(text).Should().Be(expected);
+
     // The FNV-64 hash of the lower-case name: slot_OvenCook has the high bit set by the hash itself,
     // buff_Dust_Clean_FreshNFrisky has it clear. The update writes the plain hash and never adds or clears the bit.
     [Theory]
@@ -253,7 +288,6 @@ public class SimDataTuningUpdateTests
     [InlineData("UInt64", "slot_OvenCook", "11606974341266322546")]
     [InlineData("TableSetReference", "buff_Dust_Clean_FreshNFrisky", "3114134875984001044")]
     [InlineData("UInt64", "buff_Dust_Clean_FreshNFrisky", "3114134875984001044")]
-    [InlineData("UInt64", " buff_Dust_Clean_FreshNFrisky\n", "3114134875984001044")]
     [InlineData("UInt64", "BUFF_DUST_CLEAN_FRESHNFRISKY", "3114134875984001044")]
     public void ReferenceGivenAsAName_IsWrittenAsThePlainHash(string type, string name, string hash)
     {
@@ -322,9 +356,9 @@ public class SimDataTuningUpdateTests
     [InlineData("Int32", "True", "20", SimDataRefusalReason.FormNotWritten, "refuses 'True' with and without base 0")]
     [InlineData("UInt32", "False", "20", SimDataRefusalReason.FormNotWritten, "refuses 'False' with and without base 0")]
     [InlineData("Int64", "True", "2", SimDataRefusalReason.FormNotWritten, "refuses 'True' with and without base 0")]
-    [InlineData("UInt64", "False", "6", SimDataRefusalReason.FormNotWritten, "refuses 'False' with and without base 0")]
-    [InlineData("TableSetReference", "True", "6", SimDataRefusalReason.FormNotWritten, "refuses 'True' with and without base 0")]
-    [InlineData("UInt64", " True ", "6", SimDataRefusalReason.FormNotWritten, "refuses ' True ' with and without base 0")]
+    [InlineData("UInt64", "False", "6", SimDataRefusalReason.FormNotWritten, "the column is a reference, and the check reads 'False' as 1 or 0")]
+    [InlineData("TableSetReference", "True", "6", SimDataRefusalReason.FormNotWritten, "give the number or the name of the reference in the tuning")]
+    [InlineData("UInt64", " True ", "6", SimDataRefusalReason.FormNotWritten, "the column is a reference")]
     [InlineData("UInt64", "007", "6", SimDataRefusalReason.FormNotWritten, "does not write '007'")]
     [InlineData("Int32", "-0x10", "20", SimDataRefusalReason.FormNotWritten, "does not write '-0x10'")]
     [InlineData("Int32", "\u00A05", "20", SimDataRefusalReason.FormNotWritten, "does not write")]
@@ -339,7 +373,7 @@ public class SimDataTuningUpdateTests
         string reasonPart)
     {
         // GameDoesNotRead: a tunable of type bool reads with BoolWrapper (tunable.py line 57, tunable_base.py lines
-        // 240-255) and uses its default for any other text (tunable.py lines 133-150).
+        // 240-255) and uses its default for any other text (tunable.py lines 132-151).
         // True and False in a reference column: the check compares them with 1 and 0, so a hash would not agree.
         // FormNotWritten: any other text that is not in the one plain form of the column type. The game scripts do
         // not say which tunable class stands in which column type, so that sentence claims nothing about the game.

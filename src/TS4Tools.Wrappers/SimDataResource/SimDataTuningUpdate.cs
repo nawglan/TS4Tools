@@ -84,7 +84,7 @@ public enum SimDataRefusalReason
     /// <summary>
     /// A Boolean whose text a tunable of type <c>bool</c> does not read, for example <c>1</c> or <c> True </c>: such a
     /// tunable reads only <c>true</c>, <c>t</c>, <c>false</c> or <c>f</c> (any letter case, no space around it) and
-    /// uses its default for any other text (game scripts: <c>tunable.py</c> lines 57 and 133-150,
+    /// uses its default for any other text (game scripts: <c>tunable.py</c> lines 57 and 132-151,
     /// <c>tunable_base.py</c> lines 240-255).
     /// </summary>
     GameDoesNotRead,
@@ -540,8 +540,19 @@ public static class SimDataTuningUpdate
                     // The check compares True and False with 1 and 0 in every integer column, also in a reference
                     // column (SimDataTuningCheck.Integer), so a hash of the name would not agree with the check. The
                     // sentence claims nothing about the game.
-                    return new(SimDataRefusalReason.FormNotWritten, $"Python's int() refuses '{TuningXml.Cut(raw)}' with and without "
-                        + "base 0, so the update does not write it as a number");
+                    return new(SimDataRefusalReason.FormNotWritten, reference
+                        ? $"the column is a reference, and the check reads '{TuningXml.Cut(raw)}' as 1 or 0, not as a name, so the update "
+                            + "does not write it: give the number or the name of the reference in the tuning, or change the SimData by hand"
+                        : $"Python's int() refuses '{TuningXml.Cut(raw)}' with and without base 0, so the update does not write it as a number");
+                }
+
+                if (reference && !readable && GameText.AsciiDecimal(raw))
+                {
+                    // ASCII digits that SimDataTuningCheck.TryInteger does not read: the number is larger than 64 bits.
+                    // The check hashes such a text as a name, and the game reads it with int(). In another integer
+                    // column the check does not judge it, so the update never sees it.
+                    return new(SimDataRefusalReason.OutOfRange,
+                        $"the number {TuningXml.Cut(raw.Trim())} is outside the range of the column ({type})");
                 }
 
                 if (readable)
@@ -552,9 +563,31 @@ public static class SimDataTuningUpdate
                         "the update writes a number only from decimal digits with an optional '-', no leading zero and only ASCII white space around them");
                 }
 
+                if (reference && GameText.IntCanRead(raw))
+                {
+                    // For example +5, 1_000, a fullwidth or an Arabic-Indic digit. get_resource_key (resources.py lines
+                    // 254-265) tries int(text) first and hashes the text only when int() refuses it.
+                    return FormNotWritten(raw, "Python's int() reads or can read the text as a number, so the update does not write it as a name, "
+                        + "and it writes a number only from decimal digits with an optional '-' and no leading zero");
+                }
+
+                if (reference && raw.Length != raw.Trim().Length)
+                {
+                    // The check trims the text before it hashes it, and get_resource_key hashes the text as it is.
+                    return FormNotWritten(raw, "the text has white space around it, which the check removes and the game's reader for a "
+                        + "reference name (get_resource_key) keeps, so the update does not write a hash");
+                }
+
+                if (reference && !GameText.PlainName(raw))
+                {
+                    // get_resource_key hashes os.path.splitext(os.path.split(text)[1])[0], not the whole text.
+                    return FormNotWritten(raw, "the game's reader for a reference name (get_resource_key) hashes only the part after the "
+                        + "last path separator and before the extension, so the update does not write the hash of the whole text");
+                }
+
                 if (reference)
                 {
-                    // A reference that the tuning gives as a name. The check hashes the trimmed text with
+                    // A reference that the tuning gives as a plain name. The check hashes the trimmed text with
                     // SimDataTuningCheck.Fnv64Lower and takes the hash with or without the high bit as agreeing: it is
                     // wider than the game data on purpose, because it reads mods too. The update writes the one form
                     // that the game data holds, the plain hash, and never adds or clears the high bit. Measured on the
@@ -869,14 +902,16 @@ public static class SimDataTuningUpdate
 /// <remarks>
 /// Source: the decompiled game scripts (Python 3.7) of December 2026, not in the repository:
 /// <list type="bullet">
-/// <item><c>core/sims4/tuning/tunable.py</c> lines 133-150: <c>Tunable.load_etree_node</c> passes the raw text of the
+/// <item><c>core/sims4/tuning/tunable.py</c> lines 132-151: <c>Tunable.load_etree_node</c> passes the raw text of the
 /// element (<c>node.text</c>, with no trim) to <c>self._type(content)</c>. On a <c>ValueError</c> it logs an error
 /// and uses the default of the tunable. So a plain integer is <c>int(text)</c> and a float is <c>float(text)</c>.</item>
 /// <item><c>core/sims4/tuning/tunable_base.py</c> lines 240-253: <c>BoolWrapper</c> takes only <c>true</c>, <c>t</c>,
 /// <c>false</c> and <c>f</c> in any letter case, with no trim (<c>data.lower()</c>). Any other text raises
 /// <c>ValueError</c>.</item>
-/// <item><c>core/sims4/resources.py</c> lines 254-265: <c>get_resource_key</c> reads a reference by number with
-/// <c>int(text)</c>, and any other text as a name, whose FNV-64 hash it takes.</item>
+/// <item><c>core/sims4/resources.py</c> lines 254-265: <c>get_resource_key</c> reads a reference with <c>int(text)</c>
+/// first. Only when <c>int()</c> refuses the text, it takes the FNV-64 hash of
+/// <c>os.path.splitext(os.path.split(text)[1])[0]</c>: the text with no trim, after the last path separator (on
+/// Windows also after a drive such as <c>a:</c>) and before the extension.</item>
 /// <item><c>core/sims4/tuning/tunable.py</c> line 1390 (<c>TunableResourceKeyReferenceBase.load_etree_node</c>) and
 /// <c>core/sims4/localization/__init__.py</c> line 112 (<c>TunableLocalizedStringFactory._convert_to_value</c>) read
 /// with <c>int(text, 0)</c>, which also takes <c>0x</c> hex.</item>
@@ -892,6 +927,44 @@ public static class SimDataTuningUpdate
 /// </remarks>
 internal static class GameText
 {
+    /// <summary>
+    /// True when Python's <c>int(text)</c> reads the text as a number or can read it: after the removal of every white
+    /// space, every control character, <c>_</c>, <c>+</c> and <c>-</c>, at least one character is left and each one
+    /// is a decimal digit (Unicode category Nd, also outside the Basic Multilingual Plane). Python's <c>int()</c> strips
+    /// white space (also U+001C to U+001F, control characters), takes one sign, digits of category Nd and <c>_</c>
+    /// between digits, so this rule refuses every text that it reads, and some more.
+    /// </summary>
+    internal static bool IntCanRead(string text)
+    {
+        bool digit = false;
+        foreach (var rune in text.EnumerateRunes())
+        {
+            if (Rune.IsWhiteSpace(rune) || Rune.IsControl(rune) || rune.Value is '_' or '+' or '-')
+                continue;
+            if (Rune.GetUnicodeCategory(rune) != UnicodeCategory.DecimalDigitNumber)
+                return false;
+            digit = true;
+        }
+
+        return digit;
+    }
+
+    /// <summary>True for ASCII digits with an optional <c>-</c>, after the removal of white space around them.</summary>
+    internal static bool AsciiDecimal(string text)
+    {
+        var span = text.AsSpan().Trim();
+        if (span.StartsWith("-"))
+            span = span[1..];
+        return span.Length > 0 && span.IndexOfAnyExceptInRange('0', '9') < 0;
+    }
+
+    /// <summary>
+    /// True when get_resource_key hashes the whole text on Windows and on macOS: it has no <c>.</c>, no <c>/</c>, no
+    /// <c>\</c>, and no <c>:</c> as its second character (a drive for <c>ntpath</c>).
+    /// </summary>
+    internal static bool PlainName(string text) =>
+        text.AsSpan().IndexOfAny('.', '/', '\\') < 0 && !(text.Length >= 2 && text[1] == ':');
+
     /// <summary>The white space that Python strips around a number and that the rules take: ASCII only.</summary>
     internal static readonly char[] Space = [' ', '\t', '\n', '\r', '\v', '\f'];
 

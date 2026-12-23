@@ -93,7 +93,7 @@ public class SimDataUpdateCliTests
         var run = await CliRunner.RunAsync("simdata", "update", package, "--output", output);
 
         run.ExitCode.Should().Be(0, run.Err);
-        run.Out.Should().Be($"updated {Q(Source(package, 2))} buff_b mood_weight old=20 new=3{NL}");
+        run.Out.Should().Be($"updated {Q(Source(package, 2))} buff_b mood_weight tuning=3 old=20 new=3{NL}");
         run.Err.Should().Contain("Read 2 SimData resource(s) with tuning in 1 input(s): 1 with differences, 1 to update (1 cell(s)), 0 cell(s) refused, errors: 0, warnings: 0");
         run.Err.Should().Contain("Not compared: 4 cell(s) (enum 4). The update does not write them, and they can still differ from the tuning.");
         run.Err.Should().Contain($"Wrote {P(output)} with 1 updated SimData resource(s)");
@@ -185,7 +185,7 @@ public class SimDataUpdateCliTests
         run.ExitCode.Should().Be(1);
         string source = Q(Source(package, 2));
         run.Out.Should().Be(
-            $"{(partial ? "updated" : "would-update")} {source} buff_b mood_weight old=20 new=3{NL}"
+            $"{(partial ? "updated" : "would-update")} {source} buff_b mood_weight tuning=3 old=20 new=3{NL}"
             + $"refused {source} buff_b icon tuning=2f7d0004:00000000:0000000000000abd simdata=00B2D882-00000000-0000000000000ABC reason=resource-key text=\"the update does not write a resource key\"{NL}");
         File.Exists(output).Should().Be(partial);
         if (partial)
@@ -227,7 +227,7 @@ public class SimDataUpdateCliTests
         var run = await CliRunner.RunAsync("simdata", "update", package, "--output", output, "--dry-run");
 
         run.ExitCode.Should().Be(0, run.Err);
-        run.Out.Should().Be($"would-update {Q(Source(package, 2))} buff_b mood_weight old=20 new=3{NL}");
+        run.Out.Should().Be($"would-update {Q(Source(package, 2))} buff_b mood_weight tuning=3 old=20 new=3{NL}");
         run.Err.Should().Contain("Wrote nothing: --dry-run");
         File.Exists(output).Should().BeFalse();
     }
@@ -249,7 +249,7 @@ public class SimDataUpdateCliTests
         var run = await CliRunner.RunAsync("simdata", "update", package, "--output", output, "--key", "545AC67A!0017E8F6!0000000000000002");
 
         run.ExitCode.Should().Be(0, run.Err);
-        run.Out.Should().Be($"updated {Q(Source(package, 2))} buff_b mood_weight old=20 new=3{NL}");
+        run.Out.Should().Be($"updated {Q(Source(package, 2))} buff_b mood_weight tuning=3 old=20 new=3{NL}");
         var content = await ContentAsync(output);
         content.Single(r => r.Key == SimDataKey(1)).Data.Should().Equal(SimData("buff_a", 7), "a SimData that --key does not name stays");
 
@@ -364,7 +364,7 @@ public class SimDataUpdateCliTests
         }
         else
         {
-            stdout.ToString().Should().Be($"would-update {Q(Source(package, 2))} buff_b mood_weight old=20 new=3{NL}");
+            stdout.ToString().Should().Be($"would-update {Q(Source(package, 2))} buff_b mood_weight tuning=3 old=20 new=3{NL}");
             stderr.ToString().Should().Contain("Wrote nothing: the write failed");
         }
 
@@ -764,7 +764,7 @@ public class SimDataUpdateCliTests
         var run = await CliRunner.RunAsync("simdata", "update", folder);
 
         run.ExitCode.Should().Be(0, run.Err);
-        run.Out.Should().Be($"updated {Q(file)} buff_b mood_weight old=20 new=3{NL}");
+        run.Out.Should().Be($"updated {Q(file)} buff_b mood_weight tuning=3 old=20 new=3{NL}");
         run.Err.Should().Contain("Wrote 1 SimData file(s) in place");
         var bytes = await File.ReadAllBytesAsync(file, Ct);
         if (s4sNames)
@@ -802,7 +802,7 @@ public class SimDataUpdateCliTests
 
         var update = await CliRunner.RunAsync("simdata", "update", folder);
         update.ExitCode.Should().Be(0, update.Err);
-        update.Out.Should().Contain("buff_b mood_weight old=3 new=4");
+        update.Out.Should().Contain("buff_b mood_weight tuning=4 old=3 new=4");
 
         string packed = scratch.PathOf("packed.package");
         var pack = await CliRunner.RunAsync("pack", folder, packed);
@@ -874,10 +874,11 @@ public class SimDataUpdateCliTests
             finding.GetProperty("status").GetString().Should().Be("updated");
             finding.GetProperty("oldValue").GetString().Should().Be("5");
             finding.GetProperty("newValue").GetString().Should().Be("3114134875984001044");
+            finding.GetProperty("tuningValue").GetString().Should().Be("buff_Dust_Clean_FreshNFrisky (FNV-64 3114134875984001044)");
         }
         else
         {
-            run.Out.Should().Be($"updated {Q(simData)} buff_b slot old=5 new=3114134875984001044{NL}");
+            run.Out.Should().Be($"updated {Q(simData)} buff_b slot tuning=\"buff_Dust_Clean_FreshNFrisky (FNV-64 3114134875984001044)\" old=5 new=3114134875984001044{NL}");
         }
     }
 
@@ -893,7 +894,7 @@ public class SimDataUpdateCliTests
         var run = await CliRunner.RunAsync("simdata", "update", tuning, simData);
 
         run.ExitCode.Should().Be(0, run.Err);
-        run.Out.Should().Be($"updated {Q(simData)} buff_b mood_weight old=20 new=3{NL}");
+        run.Out.Should().Be($"updated {Q(simData)} buff_b mood_weight tuning=3 old=20 new=3{NL}");
         (await File.ReadAllBytesAsync(simData, Ct)).Should().Equal(SimData("buff_b", 3));
     }
 
@@ -1034,7 +1035,7 @@ public class SimDataUpdateCliTests
         var run = await CliRunner.RunAsync("simdata", "update", package, "--output", scratch.PathOf("o.package"));
 
         run.ExitCode.Should().Be(0, run.Err);
-        run.Out.Should().Be($"updated {Q(Source(package, 2))} buff_b s old=\"old text\" new=\"new \\\"text\\\"\"{NL}");
+        run.Out.Should().Be($"updated {Q(Source(package, 2))} buff_b s tuning=\"new \\\"text\\\"\" old=\"old text\" new=\"new \\\"text\\\"\"{NL}");
     }
 
     [Fact]
@@ -1164,7 +1165,7 @@ public class SimDataUpdateCliTests
         var run = await CliRunner.RunAsync("simdata", "update", package, "--output", output);
 
         run.ExitCode.Should().Be(0, run.Err);
-        run.Out.Should().Be($"updated {Q(Source(package, 2))} buff_b mood_weight old=20 new=3{NL}");
+        run.Out.Should().Be($"updated {Q(Source(package, 2))} buff_b mood_weight tuning=3 old=20 new=3{NL}");
         var simData = (await ContentAsync(output)).Where(r => r.Key == SimDataKey(2)).Select(r => r.Data).ToList();
         simData.Should().HaveCount(2);
         simData[0].Should().Equal(SimData("buff_b", 3), "the first entry agreed and is not written");
@@ -1289,7 +1290,9 @@ public class SimDataUpdateCliTests
             var findings = doc.RootElement.GetProperty("findings").EnumerateArray().ToList();
             findings.Should().ContainSingle(f => f.GetProperty("status").GetString() == "error");
             var warning = findings.Should().ContainSingle(f => f.GetProperty("status").GetString() == "warning").Which;
-            warning.GetProperty("source").GetString().Should().Be("--key");
+            warning.TryGetProperty("source", out _).Should().BeFalse("the warning names no path");
+            warning.GetProperty("option").GetString().Should().Be("--key");
+            warning.GetProperty("keys").EnumerateArray().Select(k => k.GetString()).Should().Equal(typo);
             warning.GetProperty("text").GetString().Should().Be(text);
             doc.RootElement.GetProperty("summary").GetProperty("warnings").GetInt32().Should().Be(1);
             doc.RootElement.GetProperty("summary").GetProperty("errors").GetInt32().Should().Be(1);

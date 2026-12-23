@@ -78,8 +78,8 @@ internal static partial class SimDataCommand
         simdata update takes the same paths, pairs SimData and tuning by the same rules, and
         writes each value that check lists as a differ line, when it is a scalar of a column that
         the SimData has: a Boolean, an integer, a Single, a String, a localization key, a
-        reference (a number, or a name: the plain FNV-64 hash of the lower-case name, the form
-        that the game data holds), or the name of the instance. A value in a list item is
+        reference (a number, or a plain name: the plain FNV-64 hash of the lower-case name, the
+        form that the game data holds), or the name of the instance. A value in a list item is
         written when check paired each item of the list with the item in its place.
         It writes a value only from one plain text form: a Boolean as true, false, t or f (any
         letter case, no space around it), a number as decimal digits with an optional - and no
@@ -87,7 +87,11 @@ internal static partial class SimDataCommand
         decimal point and exponent. A tunable of type bool reads only those four forms, and uses
         its default for any other text (game-does-not-read). Every other form, such as 007, 0x10,
         True for a number (also in a reference column), or nan, is refused (form-not-written):
-        the update makes no claim about how the game reads it. check still reads all these
+        the update makes no claim about how the game reads it. In a reference column the same
+        code refuses a text that is no plain name: one that Python's int() reads or can read
+        (+5, 1_000, a digit of another script), one with ., / or \ or with : as its second
+        character (the game hashes only a part of it), and one with white space around it (the
+        check removes it and the game keeps it). check still reads all these
         texts (for example 1 for a Boolean, or 0x10 for an integer) and counts them as before.
         It refuses each other difference with a reason code:
           item-count          a list with another number of items
@@ -131,7 +135,7 @@ internal static partial class SimDataCommand
         memory until it writes.
 
         Output: one line on standard output for each cell:
-          updated <source> <tuning name> <column path> old=<value> new=<value>
+          updated <source> <tuning name> <column path> tuning=<value> old=<value> new=<value>
           refused <source> <tuning name> <column path> tuning=<value> simdata=<value> reason=<code> text=<sentence>
         A cell that the run does not write (--dry-run, or nothing written because of a refusal)
         has would-update in place of updated. The parts are written as in a differ line. Standard

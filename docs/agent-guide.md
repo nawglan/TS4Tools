@@ -1305,9 +1305,10 @@ SimData has:
 - A Boolean, an integer of any width, a `Single`, a `String` or `HashedString`, a localization key, and the name of
   the instance.
 - A reference in a `TableSetReference` or a `UInt64` column. When the tuning gives it as a number, the update writes
-  that number. When the tuning gives it as a name (a text that is no number), the update writes the FNV-64 hash of the
-  lower-case name, with ASCII and other white space around the name removed. It writes the plain hash and never adds
-  or clears the high bit. The `updated` line shows that number as `new=`.
+  that number. When the tuning gives it as a plain name, the update writes the FNV-64 hash of the lower-case name. It
+  writes the plain hash and never adds or clears the high bit. The `updated` line shows the name with its hash as
+  `tuning=` and the number that it writes as `new=`. A plain name has no white space around it, no `.`, `/` or `\`,
+  no `:` as its second character, and is no text that Python's `int()` reads or can read (see `form-not-written`).
 - A value in a list item, when the check paired each item of the list with the item in the same place.
 
 It writes a value only from one plain text form of the tuning: a Boolean as `true`, `false`, `t` or `f` (any letter
@@ -1319,13 +1320,25 @@ number is allowed, because Python strips it. The update refuses other texts with
   forms above. For any other text it logs an error and uses its default (`1` and ` True ` are such texts).
 - `form-not-written`: any other text that is not in the one plain form of the column type, for example `007`,
   `0x10`, `True` for a number, or `nan`. `True` and `False` in a reference column also get this code, because the
-  check compares them with 1 and 0, not as a name. The update makes no claim about how the game reads it. The game scripts do
+  check compares them with 1 and 0, not as a name. In a reference column this code also covers a text that is no
+  plain name:
+  - A text that Python's `int()` reads or can read, for example `+5`, `1_000` or a digit of another script. The rule:
+    after the removal of every white space, every control character, `_`, `+` and `-`, at least one character is
+    left and each one is a decimal digit (Unicode category Nd). The game's reader for a reference name
+    (`get_resource_key`) tries `int(text)` first and hashes the text only when `int()` refuses it.
+  - A text with `.`, `/` or `\`, or with `:` as its second character. `get_resource_key` hashes only the part after
+    the last path separator (on Windows also after a drive) and before the extension.
+  - A text with white space around it. The check removes it before it hashes the name, and `get_resource_key` keeps
+    it.
+
+  The update makes no claim about how the game reads the other texts of this code. The game scripts do
   not say which kind of tunable stands in which column type, and kinds of tunables read such texts in different
   ways: `int('007')` is 7 and `int('007', 0)` fails, `int('0x10')` fails and `int('0x10', 0)` is 16.
 
 `simdata check` still reads these texts (for example `1` for a Boolean, or `0x10` or `True` for an integer) and
 counts such a cell as before. The check does not read some other forms that Python reads, such as `+5` or `1_000`,
-so it does not judge them, and the update does not write them.
+as a number. In a column that is no reference it does not judge them. In a reference column it hashes them as a name,
+and the update refuses them (see above).
 
 It refuses the other differences, each with a reason. Each reason has a code, for a script:
 
@@ -1341,7 +1354,7 @@ It refuses the other differences, each with a reason. Each reason has a code, fo
 | `unreadable-value` | a text that the update cannot read as a value of the column |
 | `game-does-not-read` | a Boolean that a tunable of type `bool` does not read (see above) |
 | `form-not-written` | a text in a form that the update does not write (see above) |
-| `out-of-range` | a number outside the range of its column |
+| `out-of-range` | a number outside the range of its column, also a number of ASCII digits larger than 64 bits in a reference column |
 | `instance-name` | an instance name that cannot be written (no instance, or a name that is too long) |
 | `two-differences` | two differences in one value |
 | `xml-size-limit` | a new value that would make the XML form of the SimData larger than 8 MiB |
@@ -1397,7 +1410,8 @@ All or nothing: when a difference is refused or a SimData gives an error, nothin
 `--partial` writes what it can (each SimData with its cells that are not refused), still prints each `refused` line,
 and exits 1. `--dry-run` writes nothing, with the exit code of the run that writes. `--key` updates only the SimData
 with those keys (any key form of the tool). A key that matches no SimData of the input is an error. When an input cannot be read, that error is the error of
-the run, and a `warning:` line (with `--json`, a `warning` finding with the source `--key`) names each key that
+the run, and a `warning:` line (with `--json`, a `warning` finding with `"option": "--key"`, the keys in `keys`, and
+no `source`) names each key that
 matches no SimData of the inputs that were read, because the key can be in the input that was not read. Exit code 0 means
 that each difference of the selected SimData is written (with `--dry-run`: can be written) and nothing failed. A path
 that does not exist, or a package that cannot be read, gives the error line of `simdata check` and exit code 1, also
@@ -1407,7 +1421,7 @@ with `--output`. A `<path>` that is a folder or a file that is no package, given
 Output. One line on stdout for each cell, with the quoting of the `differ` line of `simdata check`:
 
 ```
-updated <source> <tuning name> <column path> old=<value> new=<value>
+updated <source> <tuning name> <column path> tuning=<value> old=<value> new=<value>
 refused <source> <tuning name> <column path> tuning=<value> simdata=<value> reason=<code> text=<sentence>
 ```
 
@@ -1416,7 +1430,7 @@ error stops the writes. The summary on stderr gives the SimData read, the SimDat
 refused cells (with a line `Refused: <n> cell(s) (<code> <n>, ...)`), the errors, the warnings, the cells that were not
 compared, and what the run wrote. `--json` writes `{"findings": [...], "summary": {...}}` on stdout, as `simdata
 check` does. A finding has `status` (`updated`, `would-update`, `refused`, `error`, `warning`), and the fields of a
-finding of the check, with `oldValue` and `newValue` for an update. A refusal has `tuningValue`, `simDataValue`,
+finding of the check, with `tuningValue`, `oldValue` and `newValue` for an update. A refusal has `tuningValue`, `simDataValue`,
 `reason` (the code) and `reasonText` (the sentence). The summary has `complete`, the counts, `refusedByReason` (each
 code with its count), `notJudgedByReason`, `dryRun`, `partial` and `written`. Each run with exit code 1 still writes a
 valid document: when the run stops (an error, an existing output without `--force`, a cancel), it holds the findings
@@ -1433,11 +1447,11 @@ Read 209 SimData resource(s) with tuning in 1 input(s): 1 with differences, 1 to
 SimData without tuning in the input: 0, empty SimData skipped: 0
 Not compared: 739 cell(s) (default 705, enum 34). The update does not write them, and they can still differ from the tuning.
 Wrote nothing: --dry-run
-would-update stale.package:545AC67A:0017E8F6:000000000003E215 buff_Dust_Clean_FreshNFrisky mood_weight old=7 new=1
+would-update stale.package:545AC67A:0017E8F6:000000000003E215 buff_Dust_Clean_FreshNFrisky mood_weight tuning=1 old=7 new=1
 $ ts4tools simdata update stale.package --output fixed.package
 ...
 Wrote fixed.package with 1 updated SimData resource(s)
-updated stale.package:545AC67A:0017E8F6:000000000003E215 buff_Dust_Clean_FreshNFrisky mood_weight old=7 new=1
+updated stale.package:545AC67A:0017E8F6:000000000003E215 buff_Dust_Clean_FreshNFrisky mood_weight tuning=1 old=7 new=1
 $ ts4tools compare in.package fixed.package
 IDENTICAL: 505 resources, header fields equal (0.1s)
 ```

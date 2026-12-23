@@ -71,9 +71,15 @@ Decision: `ts4tools simdata update` follows four rules.
   other text: `007`, hex and `nan` get the code `form-not-written`, and a Boolean that a tunable of type `bool` does
   not read, such as `1`, gets `game-does-not-read`. The sentence of a refusal states only what the game scripts
   prove for every tunable class of the column type.
-- It writes a reference that the tuning gives as a name as the plain FNV-64 hash of the lower-case name, and never
-  adds or clears the high bit. `simdata check` stays wider: it accepts the hash with or without the high bit,
-  because it reads mods.
+- It writes a reference that the tuning gives as a plain name as the plain FNV-64 hash of the lower-case name, and
+  never adds or clears the high bit. `simdata check` stays wider: it accepts the hash with or without the high bit,
+  because it reads mods. It refuses a text that is no plain name, with the code `form-not-written`: a text that
+  Python's `int()` reads or can read (`+5`, `1_000`, a digit of another script), a text with `.`, `/` or `\` or with
+  `:` as its second character, and a text with white space around it. The reason: the game's reader for a reference
+  name (`get_resource_key`, `core/sims4/resources.py` lines 254-265) tries `int(text)` first, and when `int()`
+  refuses the text, it hashes only the part after the last path separator and before the extension, with no trim.
+  The check trims the text and hashes all of it, so a hash of such a text can differ from the one that the game
+  makes. No name cell of the game data of December 2026 has such a text.
 
 Options that were not taken:
 
@@ -83,7 +89,7 @@ Options that were not taken:
   old output file then stayed in place with exit code 0, and a script could install an older result (review round
   1, commit `99aaa795`).
 - Accept every text that Python reads, such as `007`. A plain tunable reads a text with `int(text)`
-  (`core/sims4/tuning/tunable.py` lines 143-150), and a resource key reference reads it with `int(text, 0)` (line
+  (`core/sims4/tuning/tunable.py` lines 132-151), and a resource key reference reads it with `int(text, 0)` (line
   1390 of the same file). The two give different results for some texts, and the game scripts do not say which
   tunable class stands in a column of the SimData.
 - Give one code, `game-does-not-read`, to every text that the update does not write. The code then stated a wrong

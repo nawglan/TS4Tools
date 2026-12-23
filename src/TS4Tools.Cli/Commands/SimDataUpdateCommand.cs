@@ -105,6 +105,9 @@ internal static partial class SimDataCommand
         /// <summary>The warning for the keys that match no SimData of the inputs that were read, when an input was not read.</summary>
         public string? KeyWarning { get; set; }
 
+        /// <summary>The keys of <see cref="KeyWarning"/>.</summary>
+        public List<ResourceKey> UnmatchedKeys { get; } = [];
+
         public int Inputs { get; set; }
 
         /// <summary>The JSON document on standard output, once the report started it.</summary>
@@ -167,6 +170,7 @@ internal static partial class SimDataCommand
                 if (!inputs.Any(i => i.Error is not null))
                     throw new CliException($"{named} no SimData of the input");
                 run.KeyWarning = $"{named} no SimData of the inputs that were read. An input was not read, so the key can be in that input";
+                run.UnmatchedKeys.AddRange(unmatched);
                 run.Totals.Warnings++;
             }
 
@@ -412,9 +416,14 @@ internal static partial class SimDataCommand
 
         if (run.KeyWarning is not null)
         {
+            // No source: the warning is about an option, not about a path that a script opens.
             json.Writer.WriteStartObject();
             json.Writer.WriteString("status", "warning");
-            json.Writer.WriteString("source", "--key");
+            json.Writer.WriteString("option", "--key");
+            json.Writer.WriteStartArray("keys");
+            foreach (var key in run.UnmatchedKeys)
+                json.Writer.WriteStringValue(KeyFormat.Compact(key));
+            json.Writer.WriteEndArray();
             json.Writer.WriteString("text", run.KeyWarning);
             json.Writer.WriteEndObject();
             json.Drain();
@@ -688,7 +697,7 @@ internal static partial class SimDataCommand
             foreach (var cell in result.Updated)
             {
                 var f = cell.Finding;
-                context.Out.WriteLine($"{verb} {source} {Quote(f.TuningName ?? f.InstanceName)} {Quote(PathText(f))} old={Quote(cell.OldValue)} new={Quote(cell.NewValue)}");
+                context.Out.WriteLine($"{verb} {source} {Quote(f.TuningName ?? f.InstanceName)} {Quote(PathText(f))} tuning={Quote(f.TuningValue)} old={Quote(cell.OldValue)} new={Quote(cell.NewValue)}");
             }
         }
 
@@ -798,6 +807,8 @@ internal static partial class SimDataCommand
             {
                 Start(item.Written ? "updated" : "would-update");
                 Cell(cell.Finding);
+                if (cell.Finding.TuningValue is not null)
+                    w.WriteString("tuningValue", cell.Finding.TuningValue);
                 w.WriteString("oldValue", cell.OldValue);
                 w.WriteString("newValue", cell.NewValue);
                 w.WriteEndObject();
