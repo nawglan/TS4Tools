@@ -80,10 +80,27 @@ internal static partial class SimDataCommand
         the SimData has: a Boolean, an integer, a Single, a String, a localization key, a
         reference that the tuning gives as a number, or the name of the instance. A value in a
         list item is written when check paired each item of the list with the item in its place.
-        It refuses, with a reason: a list with another number of items, list items that no order
-        makes agree, the option of a variant, a resource key, a reference that the tuning gives as
-        a name, a number outside the range of its column, a part of a vector of floats, a value in
-        a list whose items moved, and a SimData whose XML form does not give back the same bytes.
+        It writes only a text that the game reads as a value of the column: a Boolean as true,
+        false, t or f (any letter case, no space around it), an integer as decimal digits with no
+        leading zero, a localization key also as 0x hex, a float with no word such as inf. For any
+        other text the game uses the default of the tunable, so the update refuses it. check still
+        reads such a text (for example 1 for a Boolean, or 0x10 for an integer).
+        It refuses each other difference with a reason code:
+          item-count          a list with another number of items
+          item-order          list items that no order makes agree
+          variant-option      the option of a variant
+          resource-key        a resource key
+          float-vector        a part of a vector of floats
+          moved-list          a value in a list whose items moved
+          unsupported-value   a value of another kind or column type
+          unreadable-value    a text that the update cannot read as a value of the column
+          game-does-not-read  a text that the game does not read as a value of the column
+          out-of-range        a number outside the range of its column
+          reference-name      a reference that the tuning gives as a name
+          instance-name       an instance name that cannot be written
+          two-differences     two differences in one value
+          xml-size-limit      a value that makes the XML form of the SimData larger than 8 MiB
+          not-exact           a SimData whose XML form does not give back the same bytes
         It never writes a cell that check does not judge (an enum, a default and the others
         above): such a cell is not compared and can still differ from the tuning. It never makes a
         SimData for a tuning that has none. Before it returns new data, it reads that data again
@@ -91,21 +108,28 @@ internal static partial class SimDataCommand
 
         A package must be the only <path>, and --output is required: the package itself is never
         written. The output is a copy of the package in which each updated SimData has its new
-        data, with the place and the compression label of its entry. When nothing is updated, no
-        output is made. An unpack folder or files change in place: each SimData file through a
-        temporary file beside it and a rename. A binary file stays binary, and a file of SimData
-        XML stays XML (the XML of this tool, which can write a decimal with other digits than
-        Sims 4 Studio, with the same value: a note: line says so). 'pack' converts such a file.
+        data, with the place and the compression label of its entry. When no SimData needs an
+        update, the output is a plain copy of the package, so exit code 0 always means that
+        --output holds the result. When a refusal or an error stops the writes, no output is
+        written, and an --output that exists already stays as it was (the summary says so). An
+        unpack folder or files change in place: each SimData file through a temporary file beside
+        it and a rename. A file that changed after the run read it is not written. A binary file
+        stays binary, and a file of SimData XML stays XML (the XML of this tool, which can write
+        a decimal with other digits than Sims 4 Studio, with the same value: a note: line says
+        so). 'pack' converts such a file.
 
         All or nothing: when a difference is refused or a SimData gives an error, nothing is
-        written. Every result is computed before the first write.
+        written. Every result is computed before the first write, and a cancel before the first
+        write changes nothing. The run keeps the new data of each SimData that it writes in
+        memory until it writes.
 
         Output: one line on standard output for each cell:
           updated <source> <tuning name> <column path> old=<value> new=<value>
-          refused <source> <tuning name> <column path> tuning=<value> simdata=<value> reason=<text>
+          refused <source> <tuning name> <column path> tuning=<value> simdata=<value> reason=<code> text=<sentence>
         A cell that the run does not write (--dry-run, or nothing written because of a refusal)
         has would-update in place of updated. The parts are written as in a differ line. Standard
-        error gets the error, warning and note lines and a summary.
+        error gets the error, warning and note lines and a summary, with the refused cells by
+        reason code.
 
         Options of update:
           --output <new.package>  The package to write (required for a package).
@@ -118,12 +142,15 @@ internal static partial class SimDataCommand
                                   A SimData that an author changed on purpose then stays as it is.
           --json                  Write the result as JSON on standard output (findings with the
                                   status updated, would-update, refused, error or warning, then a
-                                  summary).
+                                  summary). A refused finding has the code in reason and the
+                                  sentence in reasonText. Each run with exit code 1 still writes a
+                                  valid document, with "complete": false when the run stopped. A
+                                  usage error (exit code 2) writes no JSON, as in check.
 
         Exit codes of update: 0 each difference of the selected SimData is written (with --dry-run:
-        can be written) and nothing failed,
-        1 a difference is refused, a SimData or path gives an error, or a write failed, 2 usage
-        error (also a package with no --output, or --output with no package).
+        can be written) and nothing failed, 1 a difference is refused, a SimData or path gives an
+        error (also a path that does not exist), or a write failed, 2 usage error (also a package
+        with no --output, or --output with a folder or a file that is no package).
         """,
         2, int.MaxValue, ["--json", "--all", "--dry-run", "--partial", "--force"], ["--output", "--key"]);
 

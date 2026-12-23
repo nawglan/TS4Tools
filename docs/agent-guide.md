@@ -1307,13 +1307,38 @@ SimData has:
 - A reference in a `TableSetReference` or a `UInt64` column, when the tuning gives it as a number.
 - A value in a list item, when the check paired each item of the list with the item in the same place.
 
-It refuses the other differences, each with a reason. These are a list with another number of items, list items that
-no order makes agree, the option of a variant, a resource key, and a reference that the tuning gives as a name (the
-SimData can hold its hash with or without the high bit). It also refuses a number outside the range of its column, a
-part of a vector of floats, a value in a list whose items moved, a new text that would make the XML form of the SimData
-larger than 8 MiB, and a SimData whose XML form does not give back the same bytes. It never writes a cell that the
-check does not judge (an enum or a default): such a cell is not compared, and it can still differ from the tuning. It
-never makes a SimData for a tuning that has none.
+It writes only a tuning text that the game reads as a value of the column. The game reads a Boolean only as `true`,
+`false`, `t` or `f`, in any letter case, with no space around it. It reads an integer with Python's `int(text)` and a
+localization key with `int(text, 0)`. For any other text it logs an error and uses the default of the tunable, and it
+reads a reference by number only in decimal form, else as a name. So the update takes a Boolean in those four forms, an
+integer as decimal digits with an optional `-` and no leading zero, a localization key also as `0x` hex, and a float
+as digits with an optional decimal point and exponent. ASCII white space around a number is allowed, because Python
+strips it. `simdata check` still reads the other forms (for example `1` for a Boolean, or `0x10` or `True` for an
+integer) and counts such a cell as before. The update refuses it with the code `game-does-not-read`.
+
+It refuses the other differences, each with a reason. Each reason has a code, for a script:
+
+| Code | The difference |
+|---|---|
+| `item-count` | a list with another number of items |
+| `item-order` | list items that no order makes agree |
+| `variant-option` | the option of a variant |
+| `resource-key` | a resource key |
+| `float-vector` | a part of a vector of floats |
+| `moved-list` | a value in a list whose items moved |
+| `unsupported-value` | a value of another kind or column type |
+| `unreadable-value` | a text that the update cannot read as a value of the column |
+| `game-does-not-read` | a text that the game does not read as a value of the column (see above) |
+| `out-of-range` | a number outside the range of its column |
+| `reference-name` | a reference that the tuning gives as a name (the SimData can hold its hash with or without the high bit) |
+| `instance-name` | an instance name that cannot be written |
+| `two-differences` | two differences in one value |
+| `xml-size-limit` | a new text that would make the XML form of the SimData larger than 8 MiB |
+| `not-exact` | a SimData whose XML form does not give back the same bytes |
+
+It never writes a cell that the check does not judge (an enum or a default): such a cell is not compared, and it can
+still differ from the tuning. It never makes a SimData for a tuning that has none. In the library, the code is
+`SimDataRefusedCell.ReasonCode` (`SimDataRefusalReason`), next to the sentence in `Reason`.
 
 The update changes the text of the value in the XML form of the SimData and converts the XML back. Then it reads the
 new data again and runs the check again: each written cell must agree, and every other value and finding must be the
@@ -1325,9 +1350,13 @@ Where it writes:
   through a link: an `--output` that is the same file is a usage error. An existing `--output` needs `--force`. The
   output is a copy of the package in which each updated SimData has its new data, at the place and with the compression
   label of its entry. It is written under a temporary name beside it and renamed, as `replace --output` does. When no
-  SimData is updated, the tool makes no output and says so.
-- An unpack folder or files change in place, each SimData file through a temporary file beside it and a rename. A
-  binary file stays binary. A file of SimData XML stays XML: the tool writes the XML of `SimDataXml.ToXml` after it
+  SimData needs an update, the output is a plain copy of the package (`Wrote <output>: a copy, no SimData needed an
+  update`). So exit code 0 always means that `--output` holds the result. When a refusal or an error stops the writes,
+  the tool writes no output. An `--output` that exists already then stays as it was, and the summary says that it
+  holds an older result. `--dry-run` writes no output.
+- An unpack folder or files change in place, each SimData file through a temporary file beside it and a rename. Just
+  before it writes a file, the tool reads it again. A file that changed after the first read is not written, and the
+  run ends with an error. A binary file stays binary. A file of SimData XML stays XML: the tool writes the XML of `SimDataXml.ToXml` after it
   makes sure that this XML converts back to exactly the new data. The text form of that XML can differ from the text of
   Sims 4 Studio (for example a decimal with more or fewer digits) with the same value. When that changes the text of
   other values, a `note:` line counts them. `pack` converts such a file, as any edited SimData XML.
@@ -1338,25 +1367,30 @@ All or nothing: when a difference is refused or a SimData gives an error, nothin
 `--partial` writes what it can (each SimData with its cells that are not refused), still prints each `refused` line,
 and exits 1. `--dry-run` writes nothing, with the exit code of the run that writes. `--key` updates only the SimData
 with those keys (any key form of the tool). A key that matches no SimData of the input is an error. Exit code 0 means
-that each difference of the selected SimData is written (with `--dry-run`: can be written) and nothing failed.
+that each difference of the selected SimData is written (with `--dry-run`: can be written) and nothing failed. A path
+that does not exist gives the error line of `simdata check` and exit code 1, also with `--output`. `--output` with a
+folder or a file that is no package is a usage error (exit code 2).
 
 Output. One line on stdout for each cell, with the quoting of the `differ` line of `simdata check`:
 
 ```
 updated <source> <tuning name> <column path> old=<value> new=<value>
-refused <source> <tuning name> <column path> tuning=<value> simdata=<value> reason=<text>
+refused <source> <tuning name> <column path> tuning=<value> simdata=<value> reason=<code> text=<sentence>
 ```
 
 A cell that the run does not write has `would-update` in place of `updated`: with `--dry-run`, or when a refusal or an
 error stops the writes. The summary on stderr gives the SimData read, the SimData to update and their cells, the
-refused cells, the errors, the warnings, the cells that were not compared, and what the run wrote. `--json` writes
-`{"findings": [...], "summary": {...}}` on stdout, as `simdata check` does. A finding has `status` (`updated`,
-`would-update`, `refused`, `error`, `warning`), and the fields of a finding of the check, with `oldValue` and
-`newValue` for an update and `tuningValue`, `simDataValue` and `reason` for a refusal. The summary has `complete`,
-the counts, `dryRun`, `partial` and `written`.
+refused cells (with a line `Refused: <n> cell(s) (<code> <n>, ...)`), the errors, the warnings, the cells that were not
+compared, and what the run wrote. `--json` writes `{"findings": [...], "summary": {...}}` on stdout, as `simdata
+check` does. A finding has `status` (`updated`, `would-update`, `refused`, `error`, `warning`), and the fields of a
+finding of the check, with `oldValue` and `newValue` for an update. A refusal has `tuningValue`, `simDataValue`,
+`reason` (the code) and `reasonText` (the sentence). The summary has `complete`, the counts, `refusedByReason` (each
+code with its count), `notJudgedByReason`, `dryRun`, `partial` and `written`. Each run with exit code 1 still writes a
+valid document: when the run stops (an error, an existing output without `--force`, a cancel), it holds the findings
+so far and `"complete": false`. A usage error (exit code 2) writes no JSON, as in `simdata check`.
 
-This run used a copy of the game package `Delta/SP22/SimulationPreload.package` in which the mood weight of one buff
-was changed from 1 to 7 (`stale.package`):
+This run used two copies of the game package `Delta/SP22/SimulationPreload.package`: `in.package`, the unchanged
+copy, and `stale.package`, in which the mood weight of one buff was changed from 1 to 7:
 
 ```
 $ ts4tools simdata update stale.package --output fixed.package --dry-run
@@ -1382,6 +1416,9 @@ Limits:
   back the bytes of 4,442 exactly. It refused 329, because the tuning gives the reference as a name. 3 game SimData
   do not pass the check that their XML form gives back the same bytes, so the update refuses them. The real-data test
   `SimDataTuningUpdateRealDataTests` runs this.
+- The run keeps the new data of each SimData that it writes in memory until it writes: at most the decompressed size of
+  the SimData that differ, a few times. A dry run, and a run that a refusal or an error stops, drop the data as soon
+  as they know that they do not write.
 - Nothing that the command writes was checked in the game.
 
 In the library, `SimDataCheckInput.UpdateAsync` (in `TS4Tools.Wrappers`) gives one `SimDataUpdateResult` for each

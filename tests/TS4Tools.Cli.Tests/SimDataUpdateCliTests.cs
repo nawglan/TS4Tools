@@ -111,18 +111,41 @@ public class SimDataUpdateCliTests
         TempFiles(scratch.Root).Should().BeEmpty();
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Package_WithNoDifference_WritesACopy(bool existingOutput)
+    {
+        // Exit code 0 of a package run means that --output holds the result, also when no SimData needed an update. An
+        // old output (with --force) must not stay in place.
+        using var scratch = new Scratch();
+        var package = await PackageAsync(scratch, moodB: 3);
+        string output = scratch.PathOf("out.package");
+        if (existingOutput)
+            await File.WriteAllTextAsync(output, "an older result", Ct);
+
+        var run = existingOutput
+            ? await CliRunner.RunAsync("simdata", "update", package, "--output", output, "--force")
+            : await CliRunner.RunAsync("simdata", "update", package, "--output", output);
+
+        run.ExitCode.Should().Be(0, run.Err);
+        run.Out.Should().BeEmpty();
+        run.Err.Should().Contain($"Wrote {output}: a copy, no SimData needed an update");
+        (await File.ReadAllBytesAsync(output, Ct)).Should().Equal(await File.ReadAllBytesAsync(package, Ct));
+        TempFiles(scratch.Root).Should().BeEmpty();
+    }
+
     [Fact]
-    public async Task Package_WithNoDifference_WritesNoOutput()
+    public async Task Package_WithNoDifference_AndDryRun_WritesNothing()
     {
         using var scratch = new Scratch();
         var package = await PackageAsync(scratch, moodB: 3);
         string output = scratch.PathOf("out.package");
 
-        var run = await CliRunner.RunAsync("simdata", "update", package, "--output", output);
+        var run = await CliRunner.RunAsync("simdata", "update", package, "--output", output, "--dry-run");
 
         run.ExitCode.Should().Be(0, run.Err);
-        run.Out.Should().BeEmpty();
-        run.Err.Should().Contain($"Wrote nothing: no SimData to update, so no {output} was made");
+        run.Err.Should().Contain("Wrote nothing: --dry-run");
         File.Exists(output).Should().BeFalse();
     }
 
@@ -138,7 +161,8 @@ public class SimDataUpdateCliTests
 
         run.ExitCode.Should().Be(0, run.Err);
         run.Err.Should().Contain("Read 0 SimData resource(s)");
-        File.Exists(output).Should().BeFalse();
+        var content = await ContentAsync(output);
+        content.Should().ContainSingle("the output is a copy, and the update makes no SimData");
     }
 
     [Theory]
@@ -159,7 +183,7 @@ public class SimDataUpdateCliTests
         string source = Q(Source(package, 2));
         run.Out.Should().Be(
             $"{(partial ? "updated" : "would-update")} {source} buff_b mood_weight old=20 new=3{NL}"
-            + $"refused {source} buff_b icon tuning=2f7d0004:00000000:0000000000000abd simdata=00B2D882-00000000-0000000000000ABC reason=\"the update does not write a resource key\"{NL}");
+            + $"refused {source} buff_b icon tuning=2f7d0004:00000000:0000000000000abd simdata=00B2D882-00000000-0000000000000ABC reason=resource-key text=\"the update does not write a resource key\"{NL}");
         File.Exists(output).Should().Be(partial);
         if (partial)
         {
@@ -171,6 +195,23 @@ public class SimDataUpdateCliTests
         {
             run.Err.Should().Contain("Wrote nothing: 1 difference(s) refused (--partial writes the SimData that can be updated)");
         }
+
+        run.Err.Should().Contain("Refused: 1 cell(s) (resource-key 1)");
+    }
+
+    [Fact]
+    public async Task Refusal_WithAnExistingOutput_SaysThatTheOutputWasNotChanged()
+    {
+        using var scratch = new Scratch();
+        var package = await PackageAsync(scratch, iconB: "0000000000000abd");
+        string output = scratch.PathOf("out.package");
+        await File.WriteAllTextAsync(output, "an older result", Ct);
+
+        var run = await CliRunner.RunAsync("simdata", "update", package, "--output", output, "--force");
+
+        run.ExitCode.Should().Be(1);
+        run.Err.Should().Contain($"Wrote nothing: 1 difference(s) refused (--partial writes the SimData that can be updated). The existing {output} was not changed: it holds an older result");
+        (await File.ReadAllTextAsync(output, Ct)).Should().Be("an older result");
     }
 
     [Fact]
@@ -483,7 +524,8 @@ public class SimDataUpdateCliTests
         findings[0].GetProperty("type").GetString().Should().Be("Int32");
         findings[0].GetProperty("oldValue").GetString().Should().Be("20");
         findings[0].GetProperty("newValue").GetString().Should().Be("3");
-        findings[1].GetProperty("reason").GetString().Should().Be("the update does not write a resource key");
+        findings[1].GetProperty("reason").GetString().Should().Be("resource-key");
+        findings[1].GetProperty("reasonText").GetString().Should().Be("the update does not write a resource key");
         findings[1].GetProperty("tuningValue").GetString().Should().Be("2f7d0004:00000000:0000000000000abd");
         var summary = doc.RootElement.GetProperty("summary");
         summary.GetProperty("complete").GetBoolean().Should().BeTrue();
@@ -492,6 +534,11 @@ public class SimDataUpdateCliTests
         summary.GetProperty("toUpdate").GetInt32().Should().Be(1);
         summary.GetProperty("cellsToWrite").GetInt32().Should().Be(1);
         summary.GetProperty("refused").GetInt32().Should().Be(1);
+        var byReason = summary.GetProperty("refusedByReason");
+        byReason.GetProperty("resource-key").GetInt32().Should().Be(1);
+        byReason.EnumerateObject().Select(p => p.Name).Should().Equal(
+            Enum.GetValues<SimDataRefusalReason>().Select(Commands.SimDataCommand.RefusalName));
+        byReason.EnumerateObject().Sum(p => p.Value.GetInt32()).Should().Be(1);
         summary.GetProperty("notJudged").GetInt32().Should().Be(4);
         summary.GetProperty("written").GetString().Should().StartWith("Wrote nothing");
     }
@@ -541,6 +588,159 @@ public class SimDataUpdateCliTests
         run.ExitCode.Should().Be(1);
         run.Err.Should().Contain("Wrote ").And.NotContain(marker);
         run.Out.Should().Contain(marker, "standard output keeps the path as it is");
+    }
+
+    [Fact]
+    public async Task RefusalNames_AreTheEnumNamesInKebabCase()
+    {
+        Commands.SimDataCommand.RefusalName(SimDataRefusalReason.ItemCount).Should().Be("item-count");
+        Commands.SimDataCommand.RefusalName(SimDataRefusalReason.GameDoesNotRead).Should().Be("game-does-not-read");
+        Commands.SimDataCommand.RefusalName(SimDataRefusalReason.XmlSizeLimit).Should().Be("xml-size-limit");
+        Enum.GetValues<SimDataRefusalReason>().Select(Commands.SimDataCommand.RefusalName).Should().OnlyHaveUniqueItems();
+        await Task.CompletedTask;
+    }
+
+    // ---- JSON on every exit 1 ----
+
+    [Fact]
+    public async Task Json_ExistingOutput_StillWritesValidJson()
+    {
+        using var scratch = new Scratch();
+        var package = await PackageAsync(scratch);
+        string output = scratch.PathOf("out.package");
+        await File.WriteAllTextAsync(output, "old", Ct);
+
+        var run = await CliRunner.RunAsync("simdata", "update", package, "--output", output, "--json");
+
+        run.ExitCode.Should().Be(1);
+        run.Err.Should().Contain("output package exists");
+        using var doc = JsonDocument.Parse(run.Out);
+        doc.RootElement.GetProperty("findings").GetArrayLength().Should().Be(0);
+        doc.RootElement.GetProperty("summary").GetProperty("complete").GetBoolean().Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Json_KeyWithNoMatch_StillWritesValidJson()
+    {
+        using var scratch = new Scratch();
+        var package = await PackageAsync(scratch);
+
+        var run = await CliRunner.RunAsync("simdata", "update", package, "--output", scratch.PathOf("o.package"), "--json",
+            "--key", "545AC67A:0017E8F6:0000000000000009");
+
+        run.ExitCode.Should().Be(1);
+        using var doc = JsonDocument.Parse(run.Out);
+        doc.RootElement.GetProperty("summary").GetProperty("complete").GetBoolean().Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(1)] // during the reads: the first SimData of two
+    [InlineData(2)] // after the last read, before the write
+    public async Task Cancel_BeforeTheWrite_WritesNothing_AndJsonStaysValid(int cancelAfter)
+    {
+        using var scratch = new Scratch();
+        var package = await TestPackages.CreateAsync(scratch.PathOf("p.package"),
+        [
+            new(new ResourceKey(TuningType, 0, 1), Tuning("buff_a", 1, Members())),
+            new(SimDataKey(1), SimData("buff_a", 7)),
+            new(new ResourceKey(TuningType, 0, 2), Tuning("buff_b", 2, Members())),
+            new(SimDataKey(2), SimData("buff_b", 20)),
+        ]);
+        string output = scratch.PathOf("out.package");
+        using var cancel = new CancellationTokenSource();
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        int reads = 0;
+
+        int code = await CliApp.RunAsync(["simdata", "update", package, "--output", output, "--json"], stdout, stderr,
+            TS4Tools.Privacy.PathRedactor.None, AsmTuningCache.None, null, null, cancel.Token,
+            afterSimDataRead: _ =>
+            {
+                if (++reads == cancelAfter)
+                    cancel.Cancel();
+            });
+
+        code.Should().Be(1);
+        stderr.ToString().Should().Contain("cancelled");
+        File.Exists(output).Should().BeFalse();
+        TempFiles(scratch.Root).Should().BeEmpty();
+        using var doc = JsonDocument.Parse(stdout.ToString());
+        var findings = doc.RootElement.GetProperty("findings").EnumerateArray().ToList();
+        findings.Should().HaveCount(cancelAfter, "the findings so far: one cell of each SimData that was read");
+        findings.Should().AllSatisfy(f => f.GetProperty("status").GetString().Should().Be("would-update"));
+        var summary = doc.RootElement.GetProperty("summary");
+        summary.GetProperty("complete").GetBoolean().Should().BeFalse();
+        summary.GetProperty("simData").GetInt32().Should().Be(cancelAfter);
+    }
+
+    // ---- write safety ----
+
+    [Fact]
+    public async Task TwoSimDataWithOneKey_OnlyTheOneThatDiffersIsWritten()
+    {
+        // The package holds the key two times. The first entry agrees with the tuning, the second does not. The new data
+        // must go to the second entry, and the first must stay as it is.
+        using var scratch = new Scratch();
+        var package = await TestPackages.CreateAsync(scratch.PathOf("p.package"),
+        [
+            new(new ResourceKey(TuningType, 0, 2), Tuning("buff_b", 2, Members())),
+            new(SimDataKey(2), SimData("buff_b", 3)),
+            new(SimDataKey(2), SimData("buff_b", 20)),
+        ]);
+        string output = scratch.PathOf("out.package");
+
+        var run = await CliRunner.RunAsync("simdata", "update", package, "--output", output);
+
+        run.ExitCode.Should().Be(0, run.Err);
+        run.Out.Should().Be($"updated {Q(Source(package, 2))} buff_b mood_weight old=20 new=3{NL}");
+        var simData = (await ContentAsync(output)).Where(r => r.Key == SimDataKey(2)).Select(r => r.Data).ToList();
+        simData.Should().HaveCount(2);
+        simData[0].Should().Equal(SimData("buff_b", 3), "the first entry agreed and is not written");
+        simData[1].Should().Equal(SimData("buff_b", 3), "the second entry is updated");
+        (await ContentAsync(package)).Where(r => r.Key == SimDataKey(2)).Select(r => r.Data).Last().Should().Equal(SimData("buff_b", 20));
+    }
+
+    [Fact]
+    public async Task FileThatChangesBeforeTheWrite_IsNotOverwritten()
+    {
+        using var scratch = new Scratch();
+        string tuning = scratch.PathOf("6017E896_00000000_0000000000000002.xml");
+        string simData = scratch.PathOf("545AC67A_0017E8F6_0000000000000002.SimData.data");
+        await File.WriteAllBytesAsync(tuning, Tuning("buff_b", 2, Members()), Ct);
+        await File.WriteAllBytesAsync(simData, SimData("buff_b", 20), Ct);
+        byte[] edited = SimData("buff_b", 99);
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+
+        int code = await CliApp.RunAsync(["simdata", "update", tuning, simData], stdout, stderr, TS4Tools.Privacy.PathRedactor.None,
+            AsmTuningCache.None, null, null, Ct, beforeSourceCheck: path => File.WriteAllBytes(path, edited));
+
+        code.Should().Be(1);
+        stderr.ToString().Should().Contain($"error: the write failed: {Commands.SimDataCommand.Printable(simData)} changed after 'simdata update' read it, so it is not written");
+        stderr.ToString().Should().Contain($"note: not changed: {Q(simData)}");
+        (await File.ReadAllBytesAsync(simData, Ct)).Should().Equal(edited, "the edit of the other program stays");
+        TempFiles(scratch.Root).Should().BeEmpty();
+    }
+
+    // ---- a path that does not exist ----
+
+    [Fact]
+    public async Task MissingPackage_WithOutput_IsTheErrorOfCheck()
+    {
+        using var scratch = new Scratch();
+        string missing = scratch.PathOf("missing.package");
+        string output = scratch.PathOf("o.package");
+
+        var run = await CliRunner.RunAsync("simdata", "update", missing, "--output", output);
+        var check = await CliRunner.RunAsync("simdata", "check", missing);
+
+        run.ExitCode.Should().Be(1);
+        check.ExitCode.Should().Be(1);
+        string line = $"error: {Q(missing)}: path not found";
+        check.Err.Should().Contain(line);
+        run.Err.Should().Contain(line);
+        run.Err.Should().NotContain("--output is for a package");
+        File.Exists(output).Should().BeFalse();
     }
 
     // ---- the game ----

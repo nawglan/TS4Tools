@@ -59,12 +59,15 @@ public class SimDataTuningUpdateTests
         result.NewData!.Should().Equal(expected);
     }
 
-    private static SimDataRefusedCell ShouldRefuse(SimDataUpdateResult result, string path, string reasonPart)
+    private static SimDataRefusedCell ShouldRefuse(SimDataUpdateResult result, string path, string reasonPart,
+        SimDataRefusalReason? code = null)
     {
         result.Outcome.Should().Be(SimDataUpdateOutcome.Refused, result.Error);
         result.NewData.Should().BeNull();
         var cell = result.Refused.Should().ContainSingle(r => r.Finding.Path == path).Which;
         cell.Reason.Should().Contain(reasonPart);
+        if (code is not null)
+            cell.ReasonCode.Should().Be(code);
         return cell;
     }
 
@@ -73,14 +76,12 @@ public class SimDataTuningUpdateTests
     [Theory]
     [InlineData("Boolean", "True", "0", "1")]
     [InlineData("Boolean", "false", "1", "0")]
-    [InlineData("Boolean", "1", "0", "1")]
+    [InlineData("Int32", " 3 ", "20", "3")]
     [InlineData("Int8", "-3", "4", "-3")]
     [InlineData("UInt8", "200", "4", "200")]
     [InlineData("Int16", "-300", "4", "-300")]
     [InlineData("UInt16", "60000", "4", "60000")]
     [InlineData("Int32", "3", "20", "3")]
-    [InlineData("Int32", "0x10", "20", "16")]
-    [InlineData("Int32", "True", "20", "1")]
     [InlineData("UInt32", "7", "8", "7")]
     [InlineData("Int64", "-2", "2", "-2")]
     [InlineData("UInt64", "5", "6", "5")]
@@ -204,12 +205,12 @@ public class SimDataTuningUpdateTests
         // of 9 would make the list a list in another order, which the check does not count as a difference.
         var result = Update(TuningList(1, 2, 3), Numbers(3, 9, 1));
 
-        ShouldRefuse(result, "list[1]", "items in other places");
+        ShouldRefuse(result, "list[1]", "items in other places", SimDataRefusalReason.MovedList);
     }
 
     [Fact]
     public void ListOfAnotherLength_IsRefused() =>
-        ShouldRefuse(Update(TuningList(1, 2), Numbers(1, 2, 3)), "list", "does not add or remove items")
+        ShouldRefuse(Update(TuningList(1, 2), Numbers(1, 2, 3)), "list", "does not add or remove items", SimDataRefusalReason.ItemCount)
             .Finding.Type.Should().Be("Vector length");
 
     [Fact]
@@ -228,7 +229,7 @@ public class SimDataTuningUpdateTests
         var tuning = "<L n=\"list\">" + string.Concat(new[] { ("SHEEP", 3), ("GOAT", 5), ("COW", 7) }.Select(i =>
             $"<U><E n=\"kind\">{i.Item1}</E><T n=\"count\">{i.Item2}</T></U>")) + "</L>";
 
-        ShouldRefuse(Update(tuning, simData), "list", "no order of them agrees").Finding.Type.Should().Be("Vector items");
+        ShouldRefuse(Update(tuning, simData), "list", "no order of them agrees", SimDataRefusalReason.ItemOrder).Finding.Type.Should().Be("Vector items");
     }
 
     [Fact]
@@ -237,19 +238,19 @@ public class SimDataTuningUpdateTests
         uint choice = SimDataTuningCheck.Fnv32Lower("globally");
         var simData = SimData(Column("v", "Variant"), $"<V name=\"v\" variant=\"0x{choice:X8}\"/>");
 
-        ShouldRefuse(Update("<V n=\"v\" t=\"locally\" />", simData), "v", "another option of the variant");
+        ShouldRefuse(Update("<V n=\"v\" t=\"locally\" />", simData), "v", "another option of the variant", SimDataRefusalReason.VariantOption);
     }
 
     [Fact]
     public void ResourceKey_IsRefused() =>
         ShouldRefuse(Update("<T n=\"c\">2f7d0004:00000000:30f0846c783606f9</T>",
-            OneColumn("ResourceKey", "00B2D882-00000000-30F0846C783606F8")), "c", "resource key");
+            OneColumn("ResourceKey", "00B2D882-00000000-30F0846C783606F8")), "c", "resource key", SimDataRefusalReason.ResourceKey);
 
     [Theory]
     [InlineData("TableSetReference")]
     [InlineData("UInt64")]
     public void ReferenceGivenAsAName_IsRefused(string type) =>
-        ShouldRefuse(Update("<T n=\"c\">slot_OvenCook</T>", OneColumn(type, "12")), "c", "as a name");
+        ShouldRefuse(Update("<T n=\"c\">slot_OvenCook</T>", OneColumn(type, "12")), "c", "as a name", SimDataRefusalReason.ReferenceName);
 
     [Theory]
     [InlineData("Int8", "300")]
@@ -259,16 +260,88 @@ public class SimDataTuningUpdateTests
     [InlineData("LocalizationKey", "0x100000000")]
     public void NumberOutsideTheRangeOfTheColumn_IsRefused(string type, string tuning) =>
         ShouldRefuse(Update($"<T n=\"c\">{tuning}</T>", OneColumn(type, type == "LocalizationKey" ? "0x00000001" : "1")), "c",
-            "outside the range of the column");
+            "outside the range of the column", SimDataRefusalReason.OutOfRange);
 
     [Fact]
     public void FloatThatDoesNotFitInASingle_IsRefused() =>
-        ShouldRefuse(Update("<T n=\"c\">1e39</T>", OneColumn("Single", "1")), "c", "does not fit in a 32-bit float");
+        ShouldRefuse(Update("<T n=\"c\">1e39</T>", OneColumn("Single", "1")), "c", "does not fit in a 32-bit float", SimDataRefusalReason.OutOfRange);
 
     [Fact]
     public void PartOfAVectorOfFloats_IsRefused() =>
         ShouldRefuse(Update("<U n=\"c\"><T n=\"x\">1</T><T n=\"y\">0.25</T></U>", OneColumn("Float3", "1,0.5,2")), "c.y",
-            "vector of floats");
+            "vector of floats", SimDataRefusalReason.FloatVector);
+
+    [Theory]
+    [InlineData("Boolean", "1", "0")]
+    [InlineData("Boolean", "0", "1")]
+    [InlineData("Boolean", " True ", "0")]
+    [InlineData("Int32", "0x10", "20")]
+    [InlineData("Int32", "True", "20")]
+    [InlineData("Int32", "007", "20")]
+    [InlineData("UInt64", "0x10", "6")]
+    [InlineData("TableSetReference", "0x10", "6")]
+    [InlineData("LocalizationKey", "007", "0x00000000")]
+    public void TextThatTheGameDoesNotRead_IsRefused(string type, string tuning, string simData)
+    {
+        // The game reads a Boolean only as true/t/false/f (tunable_base.py lines 240-253), an integer with int(text)
+        // and a localization key with int(text, 0): for these texts it logs an error and uses the default of the
+        // tunable (tunable.py lines 133-150), or reads a reference as a name (resources.py lines 254-265). The check
+        // still reads them, so it finds the difference, and the update refuses it.
+        var check = SimDataTuningCheck.Compare([Tuning($"<T n=\"c\">{tuning}</T>")], OneColumn(type, simData), "test", Key);
+        check.Counts.Differ.Should().Be(1, "the check reads the text as a value");
+
+        ShouldRefuse(Update($"<T n=\"c\">{tuning}</T>", OneColumn(type, simData)), "c", "the game does not read",
+            SimDataRefusalReason.GameDoesNotRead);
+    }
+
+    [Theory]
+    [InlineData("true", true)]
+    [InlineData("TRUE", true)]
+    [InlineData("t", true)]
+    [InlineData("False", false)]
+    [InlineData("f", false)]
+    [InlineData("1", null)]
+    [InlineData(" True", null)]
+    [InlineData("True ", null)]
+    [InlineData("yes", null)]
+    public void GameText_Boolean_TakesOnlyWhatBoolWrapperTakes(string text, bool? value) =>
+        GameText.Boolean(text).Should().Be(value);
+
+    [Theory]
+    [InlineData("5", true, true)]
+    [InlineData(" -5\n", true, true)]
+    [InlineData("0", true, true)]
+    [InlineData("-0", true, true)]
+    [InlineData("007", false, false)]
+    [InlineData("0x10", false, true)]
+    [InlineData("-0X1f", false, true)]
+    [InlineData("0x", false, false)]
+    [InlineData("+5", false, false)]
+    [InlineData("1_000", false, false)]
+    [InlineData("True", false, false)]
+    [InlineData("\u00A05", false, false)]
+    [InlineData("", false, false)]
+    public void GameText_Integers(string text, bool decimalForm, bool base0)
+    {
+        GameText.Integer(text).Should().Be(decimalForm);
+        GameText.IntegerBase0(text).Should().Be(base0);
+    }
+
+    [Theory]
+    [InlineData("0.15", true)]
+    [InlineData(" -2.5e3 ", true)]
+    [InlineData("1.", true)]
+    [InlineData(".5", true)]
+    [InlineData("+1E-3", true)]
+    [InlineData(".", false)]
+    [InlineData("1e", false)]
+    [InlineData("1,5", false)]
+    [InlineData("inf", false)]
+    [InlineData("NaN", false)]
+    [InlineData("Infinity", false)]
+    [InlineData("1_0", false)]
+    [InlineData("0x10", false)]
+    public void GameText_Float(string text, bool read) => GameText.Float(text).Should().Be(read);
 
     // ---- the instance name ----
 
@@ -361,7 +434,7 @@ public class SimDataTuningUpdateTests
 
         var result = Update("<T n=\"n\">3</T>", simData, Partial);
 
-        ShouldRefuse(result, "n", "does not give back the same bytes");
+        ShouldRefuse(result, "n", "does not give back the same bytes", SimDataRefusalReason.NotExact);
         result.Updated.Should().BeEmpty();
     }
 
@@ -389,6 +462,7 @@ public class SimDataTuningUpdateTests
 
         result.Updated.Should().ContainSingle().Which.Finding.Path.Should().Be("a");
         result.Refused.Should().ContainSingle().Which.Reason.Should().Contain("would pass the limit");
+        result.Refused.Single().ReasonCode.Should().Be(SimDataRefusalReason.XmlSizeLimit);
         result.NewData.Should().NotBeNull();
     }
 

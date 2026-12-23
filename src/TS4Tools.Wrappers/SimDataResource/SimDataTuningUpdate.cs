@@ -50,10 +50,63 @@ public sealed class SimDataUpdateOptions
 /// <param name="NewValue">The value that the update writes, as the XML form writes it.</param>
 public sealed record SimDataUpdatedCell(SimDataCellFinding Finding, string OldValue, string NewValue);
 
+/// <summary>The class of the reason why the update does not write a difference. Each value has one stable code.</summary>
+public enum SimDataRefusalReason
+{
+    /// <summary>The list has another number of items than the tuning. The update does not add or remove items.</summary>
+    ItemCount,
+
+    /// <summary>The items of the list differ, and no order of them agrees with the tuning.</summary>
+    ItemOrder,
+
+    /// <summary>The tuning chooses another option of a variant.</summary>
+    VariantOption,
+
+    /// <summary>The value is a resource key.</summary>
+    ResourceKey,
+
+    /// <summary>The value is a part of a vector of floats.</summary>
+    FloatVector,
+
+    /// <summary>The value is in a list whose items the check paired with items in other places.</summary>
+    MovedList,
+
+    /// <summary>The update does not write a value of this kind or column type.</summary>
+    UnsupportedValue,
+
+    /// <summary>The update cannot read the text of the tuning as a value of the column type.</summary>
+    UnreadableValue,
+
+    /// <summary>
+    /// The game does not read the text of the tuning as a value of its type, so it uses the default of the tunable (for
+    /// example <c>1</c> for a Boolean, or <c>0x10</c> for an integer).
+    /// </summary>
+    GameDoesNotRead,
+
+    /// <summary>The number is outside the range of the column.</summary>
+    OutOfRange,
+
+    /// <summary>The tuning gives a reference as a name, and the SimData can hold its hash with or without the high bit.</summary>
+    ReferenceName,
+
+    /// <summary>The name of the instance cannot be written (no instance, or a name that is too long).</summary>
+    InstanceName,
+
+    /// <summary>The check found two differences in one value.</summary>
+    TwoDifferences,
+
+    /// <summary>The new value would make the XML form of the SimData larger than the limit.</summary>
+    XmlSizeLimit,
+
+    /// <summary>The XML form of the SimData does not give back the same bytes, so a write would change other bytes too.</summary>
+    NotExact,
+}
+
 /// <summary>A difference that the update does not write.</summary>
 /// <param name="Finding">The difference that the check found.</param>
-/// <param name="Reason">Why the update does not write it.</param>
-public sealed record SimDataRefusedCell(SimDataCellFinding Finding, string Reason);
+/// <param name="ReasonCode">The class of the reason, for a script.</param>
+/// <param name="Reason">Why the update does not write it, as a sentence.</param>
+public sealed record SimDataRefusedCell(SimDataCellFinding Finding, SimDataRefusalReason ReasonCode, string Reason);
 
 /// <summary>The result of the update of one SimData resource.</summary>
 public sealed class SimDataUpdateResult
@@ -306,30 +359,32 @@ public static class SimDataTuningUpdate
             if (i % CancelCheckInterval == 0)
                 cancellationToken.ThrowIfCancellationRequested();
             var cell = cells[i];
-            string? reason = Classify(cell, out string newText);
+            Refusal? reason = Classify(cell, out string newText);
             object? target = cell.Value ?? (object?)cell.Instance;
             if (reason is null && (target is null || !targets.Add(target)))
-                reason = "the check found two differences in this value";
+                reason = new(SimDataRefusalReason.TwoDifferences, "the check found two differences in this value");
             if (reason is null)
             {
                 long added = EscapedSize(newText);
                 if (xmlSize + added > MaxEditedXmlBytes)
                 {
-                    reason = string.Create(CultureInfo.InvariantCulture,
-                        $"the new value has {added:N0} bytes of XML, and the XML form of the SimData would pass the limit of {MaxEditedXmlBytes:N0} bytes");
+                    reason = new(SimDataRefusalReason.XmlSizeLimit, string.Create(CultureInfo.InvariantCulture,
+                        $"the new value has {added:N0} bytes of XML, and the XML form of the SimData would pass the limit of {MaxEditedXmlBytes:N0} bytes"));
                 }
                 else
                 {
                     xmlSize += added;
                 }
             }
-            if (reason is null)
+            if (reason is { } r)
+            {
+                refused.Add((i, new SimDataRefusedCell(cell.Finding, r.Code, r.Text)));
+            }
+            else
             {
                 plan.Add((cell, newText));
                 planIndex.Add(i);
             }
-            else
-                refused.Add((i, new SimDataRefusedCell(cell.Finding, reason)));
         }
 
         if (plan.Count > 0 && !TryExact(originalXml, binary, out string? exactReason))
@@ -337,7 +392,7 @@ public static class SimDataTuningUpdate
             // A write would change bytes outside the written cells, so the whole SimData is refused.
             string reason = $"the XML form of this SimData does not give back the same bytes, so a write would change other bytes too: {exactReason}";
             for (int i = 0; i < plan.Count; i++)
-                refused.Add((planIndex[i], new SimDataRefusedCell(plan[i].Cell.Finding, reason)));
+                refused.Add((planIndex[i], new SimDataRefusedCell(plan[i].Cell.Finding, SimDataRefusalReason.NotExact, reason)));
             plan.Clear();
         }
 
@@ -385,11 +440,22 @@ public static class SimDataTuningUpdate
         return result;
     }
 
+    /// <summary>A reason why the update does not write a difference: its class and its sentence.</summary>
+    private readonly record struct Refusal(SimDataRefusalReason Code, string Text);
+
     /// <summary>
     /// The text that the update writes for a difference, or the reason why it does not write it. The text has the form
     /// that <see cref="SimDataXml.ToXml"/> writes for the column type, so that the new data shows the same text.
     /// </summary>
-    private static string? Classify(SimDataDifferCell cell, out string newText)
+    /// <remarks>
+    /// Planned difference from the check (<see cref="SimDataTuningCheck"/>): the check reads some tuning texts as values
+    /// that the game does not read, for example <c>1</c> or <c> True </c> for a Boolean, and <c>True</c> or <c>0x10</c>
+    /// for an integer. The game then logs an error and uses the default of the tunable, so the SimData value that the
+    /// game reads from the tuning is not the value of the text. The update writes only the text forms that the game reads
+    /// (see <see cref="GameText"/>), and refuses the others with <see cref="SimDataRefusalReason.GameDoesNotRead"/>.
+    /// The check stays as it is: it counts such a cell as before.
+    /// </remarks>
+    private static Refusal? Classify(SimDataDifferCell cell, out string newText)
     {
         newText = string.Empty;
         var finding = cell.Finding;
@@ -398,75 +464,91 @@ public static class SimDataTuningUpdate
             case "instance name":
                 return InstanceName(cell, out newText);
             case "Vector length":
-                return $"the list has {finding.SimDataValue} and the tuning {finding.TuningValue}: the update does not add or remove items";
+                return new(SimDataRefusalReason.ItemCount,
+                    $"the list has {finding.SimDataValue} and the tuning {finding.TuningValue}: the update does not add or remove items");
             case "Vector items":
-                return "the items of the list differ, and no order of them agrees with the tuning: the update does not choose which item to change";
+                return new(SimDataRefusalReason.ItemOrder,
+                    "the items of the list differ, and no order of them agrees with the tuning: the update does not choose which item to change");
             case "Variant choice":
-                return "the tuning chooses another option of the variant: the update does not change an option";
+                return new(SimDataRefusalReason.VariantOption, "the tuning chooses another option of the variant: the update does not change an option");
             case "ResourceKey":
-                return "the update does not write a resource key";
+                return new(SimDataRefusalReason.ResourceKey, "the update does not write a resource key");
         }
 
         if (cell.Component >= 0)
-            return "the value is a part of a vector of floats: the update does not write vectors of floats";
+            return new(SimDataRefusalReason.FloatVector, "the value is a part of a vector of floats: the update does not write vectors of floats");
         if (cell.InMovedList)
         {
-            return "the value is in a list whose items the check paired with items in other places: a write could make "
-                + "the list a list in another order";
+            return new(SimDataRefusalReason.MovedList, "the value is in a list whose items the check paired with items in other places: a write "
+                + "could make the list a list in another order");
         }
 
         if (cell.Value is not { Kind: SimDataValueKind.Text, Element: not null, Type: { } type }
             || cell.Tuning is not { Kind: TuningNodeKind.Text } tuning)
         {
-            return $"the update does not write a value of the kind '{finding.Type}'";
+            return new(SimDataRefusalReason.UnsupportedValue, $"the update does not write a value of the kind '{finding.Type}'");
         }
 
         string raw = tuning.Text ?? string.Empty;
-        string text = raw.Trim();
         switch (type)
         {
             case SimDataType.Boolean:
-                switch (text.ToLowerInvariant())
+                return GameText.Boolean(raw) switch
                 {
-                    case "true" or "1":
-                        newText = "1";
-                        return null;
-                    case "false" or "0":
-                        newText = "0";
-                        return null;
-                    default:
-                        return $"the update cannot read '{TuningXml.Cut(raw)}' as a Boolean";
-                }
+                    true => Written("1", out newText),
+                    false => Written("0", out newText),
+                    null => GameDoesNotRead(raw, "a Boolean"),
+                };
 
             case SimDataType.LocalizationKey:
-                if (!SimDataTuningCheck.TryInteger(text, out var key))
-                    return $"the update cannot read '{TuningXml.Cut(raw)}' as a localization key";
-                return Integer(key, 32, signed: false, type, text, out newText, hex: true);
+            {
+                if (!SimDataTuningCheck.TryInteger(raw, out var key))
+                    return new(SimDataRefusalReason.UnreadableValue, $"the update cannot read '{TuningXml.Cut(raw)}' as a localization key");
+                if (!GameText.IntegerBase0(raw))
+                    return GameDoesNotRead(raw, "a localization key");
+                return Integer(key, 32, signed: false, type, raw.Trim(), out newText, hex: true);
+            }
+
             case SimDataType.Int8 or SimDataType.Int16 or SimDataType.Int32 or SimDataType.Int64:
             case SimDataType.UInt8 or SimDataType.UInt16 or SimDataType.UInt32 or SimDataType.UInt64 or SimDataType.TableSetReference:
             {
                 bool signed = type is SimDataType.Int8 or SimDataType.Int16 or SimDataType.Int32 or SimDataType.Int64;
                 int bits = SimDataTypes.Size(type) * 8;
-                if (text is "True" or "False")
-                    return Integer(text == "True" ? 1 : 0, bits, signed, type, text, out newText, hex: false);
-                if (SimDataTuningCheck.TryInteger(text, out var number))
-                    return Integer(number, bits, signed, type, text, out newText, hex: false);
-                if (type is SimDataType.TableSetReference or SimDataType.UInt64)
+                bool readable = SimDataTuningCheck.TryInteger(raw, out var number);
+                if (readable && GameText.Integer(raw))
+                    return Integer(number, bits, signed, type, raw.Trim(GameText.Space), out newText, hex: false);
+                bool reference = type is SimDataType.TableSetReference or SimDataType.UInt64;
+                if (readable || raw.Trim() is "True" or "False")
                 {
-                    return "the tuning gives the reference as a name, and the SimData can hold its hash with or without "
-                        + "the high bit: the update does not guess which one";
+                    // The game reads an integer with int(text), and a reference by number with int(text) too, else as a
+                    // name (sims4/resources.py get_resource_key). So '0x10' is no number for either.
+                    return GameDoesNotRead(raw, reference ? "a number (an integer takes the default of the tunable, a reference reads it as a name)" : "an integer");
                 }
 
-                return $"the update cannot read '{TuningXml.Cut(raw)}' as a number";
+                if (reference)
+                {
+                    return new(SimDataRefusalReason.ReferenceName, "the tuning gives the reference as a name, and the SimData can hold its hash "
+                        + "with or without the high bit: the update does not guess which one");
+                }
+
+                return new(SimDataRefusalReason.UnreadableValue, $"the update cannot read '{TuningXml.Cut(raw)}' as a number");
             }
 
             case SimDataType.Single:
             {
+                if (!GameText.Float(raw))
+                {
+                    return double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out _)
+                        ? GameDoesNotRead(raw, "a float")
+                        : new(SimDataRefusalReason.UnreadableValue, $"the update cannot read '{TuningXml.Cut(raw)}' as a number");
+                }
+
+                string text = raw.Trim(GameText.Space);
                 if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double number))
-                    return $"the update cannot read '{TuningXml.Cut(raw)}' as a number";
+                    return new(SimDataRefusalReason.UnreadableValue, $"the update cannot read '{TuningXml.Cut(raw)}' as a number");
                 float single = (float)number;
-                if (float.IsInfinity(single) && !double.IsInfinity(number))
-                    return $"the number {TuningXml.Cut(text)} does not fit in a 32-bit float";
+                if (float.IsInfinity(single))
+                    return new(SimDataRefusalReason.OutOfRange, $"the number {TuningXml.Cut(text)} does not fit in a 32-bit float");
                 newText = single.ToString("R", CultureInfo.InvariantCulture);
                 return null;
             }
@@ -476,22 +558,33 @@ public static class SimDataTuningUpdate
                 newText = raw;
                 return null;
             default:
-                return $"the update does not write a value of the type {type}";
+                return new(SimDataRefusalReason.UnsupportedValue, $"the update does not write a value of the type {type}");
         }
     }
+
+    private static Refusal? Written(string text, out string newText)
+    {
+        newText = text;
+        return null;
+    }
+
+    private static Refusal GameDoesNotRead(string raw, string what) =>
+        new(SimDataRefusalReason.GameDoesNotRead, what.Contains('(')
+            ? $"the game does not read '{TuningXml.Cut(raw)}' as {what}: the update does not write it"
+            : $"the game does not read '{TuningXml.Cut(raw)}' as {what}, so it uses the default of the tunable: the update does not write it");
 
     /// <summary>
     /// The text of an integer in a column of <paramref name="bits"/> bits, or the reason why the column cannot hold it.
     /// The check takes a value as agreeing when it has the same low bits and is in the range of a signed or an unsigned
     /// column of that width (-1 agrees with 4294967295 in a 32-bit column), so the same range is allowed here.
     /// </summary>
-    private static string? Integer(Int128 value, int bits, bool signed, SimDataType type, string text, out string newText,
+    private static Refusal? Integer(Int128 value, int bits, bool signed, SimDataType type, string text, out string newText,
         bool hex)
     {
         newText = string.Empty;
         Int128 low = -(Int128.One << (bits - 1)), high = Int128.One << bits;
         if (value < low || value >= high)
-            return $"the number {TuningXml.Cut(text)} is outside the range of the column ({type})";
+            return new(SimDataRefusalReason.OutOfRange, $"the number {TuningXml.Cut(text)} is outside the range of the column ({type})");
         Int128 stored = value & (high - 1);
         if (signed && stored >= (Int128.One << (bits - 1)))
             stored -= high;
@@ -502,15 +595,15 @@ public static class SimDataTuningUpdate
     }
 
     /// <summary>The name of the tuning as the new name of the instance, or the reason why it cannot be written.</summary>
-    private static string? InstanceName(SimDataDifferCell cell, out string newText)
+    private static Refusal? InstanceName(SimDataDifferCell cell, out string newText)
     {
         newText = cell.Finding.TuningValue ?? string.Empty;
         if (cell.Instance?.Element is null || cell.Finding.TuningValue is null)
-            return "the update does not find the instance of the name";
+            return new(SimDataRefusalReason.InstanceName, "the update does not find the instance of the name");
         if (Encoding.UTF8.GetByteCount(newText) > SimDataDecoder.MaxNameBytes)
         {
-            return string.Create(CultureInfo.InvariantCulture,
-                $"the name of the tuning has more than {SimDataDecoder.MaxNameBytes:N0} bytes, the most that a SimData name holds");
+            return new(SimDataRefusalReason.InstanceName, string.Create(CultureInfo.InvariantCulture,
+                $"the name of the tuning has more than {SimDataDecoder.MaxNameBytes:N0} bytes, the most that a SimData name holds"));
         }
 
         return null;
@@ -732,5 +825,104 @@ public static class SimDataTuningUpdate
                 return "/value" + (inner.Length == 0 ? "" : Join(inner));
             return null;
         }
+    }
+}
+
+/// <summary>
+/// The tuning texts that the game reads as a value of a type. The update writes a value only from such a text (see
+/// <c>SimDataTuningUpdate.Classify</c>). Each rule refuses at least what the game refuses, and it can refuse more: a text
+/// that it refuses is not written, and the cell stays as it is.
+/// </summary>
+/// <remarks>
+/// Source: the decompiled game scripts (Python 3.7) of December 2026, not in the repository:
+/// <list type="bullet">
+/// <item><c>core/sims4/tuning/tunable.py</c> lines 133-150: <c>Tunable.load_etree_node</c> passes the raw text of the
+/// element (<c>node.text</c>, with no trim) to <c>self._type(content)</c>. On a <c>ValueError</c> it logs an error
+/// and uses the default of the tunable. So a plain integer is <c>int(text)</c> and a float is <c>float(text)</c>.</item>
+/// <item><c>core/sims4/tuning/tunable_base.py</c> lines 240-253: <c>BoolWrapper</c> takes only <c>true</c>, <c>t</c>,
+/// <c>false</c> and <c>f</c> in any letter case, with no trim (<c>data.lower()</c>). Any other text raises
+/// <c>ValueError</c>.</item>
+/// <item><c>core/sims4/resources.py</c> lines 254-265: <c>get_resource_key</c> reads a reference by number with
+/// <c>int(text)</c>, and any other text as a name, whose FNV-64 hash it takes.</item>
+/// <item><c>core/sims4/tuning/tunable.py</c> line 1390 (<c>TunableResourceKeyReferenceBase.load_etree_node</c>) and
+/// <c>core/sims4/localization/__init__.py</c> line 112 (<c>TunableLocalizedStringFactory._convert_to_value</c>) read
+/// with <c>int(text, 0)</c>, which also takes <c>0x</c> hex.</item>
+/// </list>
+/// Python's <c>int(text)</c> takes white space around the number, a sign, decimal digits with leading zeros and
+/// underscores between digits, and Unicode digits. <c>int(text, 0)</c> takes the prefixes <c>0x</c>, <c>0o</c> and
+/// <c>0b</c>, and refuses leading zeros of a decimal number. The rules below take less: ASCII white space around the
+/// text (Python strips it too), an optional <c>-</c>, and ASCII digits with no leading zero, because the same column
+/// can hold a value that the game reads with <c>int(text, 0)</c>. A localization key also takes <c>0x</c> hex.
+/// Python's <c>float(text)</c> takes white space around the number, a sign, digits with a decimal point and an exponent,
+/// <c>inf</c>, <c>infinity</c> and <c>nan</c>, and underscores between digits. The rule takes no word and no
+/// underscore.
+/// </remarks>
+internal static class GameText
+{
+    /// <summary>The white space that Python strips around a number and that the rules take: ASCII only.</summary>
+    internal static readonly char[] Space = [' ', '\t', '\n', '\r', '\v', '\f'];
+
+    /// <summary>The value of a Boolean text that the game reads, or null when it does not read it.</summary>
+    internal static bool? Boolean(string text) => text.ToLowerInvariant() switch
+    {
+        "true" or "t" => true,
+        "false" or "f" => false,
+        _ => null,
+    };
+
+    /// <summary>True for a decimal integer that both <c>int(text)</c> and <c>int(text, 0)</c> read, with the same value.</summary>
+    internal static bool Integer(string text) => Decimal(text.AsSpan().Trim(Space));
+
+    /// <summary>True for an integer that <c>int(text, 0)</c> reads: <see cref="Integer"/>, or <c>0x</c> hex with an optional <c>-</c>.</summary>
+    internal static bool IntegerBase0(string text)
+    {
+        var span = text.AsSpan().Trim(Space);
+        if (Decimal(span))
+            return true;
+        if (span.StartsWith("-"))
+            span = span[1..];
+        return span.Length > 2 && span[0] == '0' && span[1] is 'x' or 'X' && All(span[2..], char.IsAsciiHexDigit);
+    }
+
+    /// <summary>
+    /// True for a decimal number that <c>float(text)</c> reads: an optional sign, digits with an optional decimal point
+    /// (at least one digit), and an optional exponent, with ASCII white space around it.
+    /// </summary>
+    internal static bool Float(string text)
+    {
+        var span = text.AsSpan().Trim(Space);
+        if (span.Length > 0 && span[0] is '+' or '-')
+            span = span[1..];
+        int exponent = span.IndexOfAny('e', 'E');
+        var mantissa = exponent < 0 ? span : span[..exponent];
+        int point = mantissa.IndexOf('.');
+        var whole = point < 0 ? mantissa : mantissa[..point];
+        var fraction = point < 0 ? [] : mantissa[(point + 1)..];
+        if (whole.Length + fraction.Length == 0 || !All(whole, char.IsAsciiDigit) || !All(fraction, char.IsAsciiDigit))
+            return false;
+        if (exponent < 0)
+            return true;
+        var power = span[(exponent + 1)..];
+        if (power.Length > 0 && power[0] is '+' or '-')
+            power = power[1..];
+        return power.Length > 0 && All(power, char.IsAsciiDigit);
+    }
+
+    private static bool Decimal(ReadOnlySpan<char> span)
+    {
+        if (span.StartsWith("-"))
+            span = span[1..];
+        return span.Length > 0 && All(span, char.IsAsciiDigit) && (span[0] != '0' || span.Length == 1);
+    }
+
+    private static bool All(ReadOnlySpan<char> span, Func<char, bool> test)
+    {
+        foreach (char c in span)
+        {
+            if (!test(c))
+                return false;
+        }
+
+        return true;
     }
 }

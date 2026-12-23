@@ -17,9 +17,17 @@ internal static partial class SimDataCommand
     private static readonly string[] UpdateOnlyValues = ["--output", "--key"];
 
     /// <summary>The result of one SimData, and what the run writes for it.</summary>
-    private sealed class UpdateItem(SimDataUpdateResult result)
+    private sealed class UpdateItem
     {
-        public SimDataUpdateResult Result { get; } = result;
+        private readonly bool _hasNewData;
+
+        public UpdateItem(SimDataUpdateResult result)
+        {
+            Result = result;
+            _hasNewData = result.NewData is not null;
+        }
+
+        public SimDataUpdateResult Result { get; }
 
         /// <summary>For a SimData of a package: the place of its entry among the entries with its key (0 for the first).</summary>
         public int Occurrence { get; init; }
@@ -28,7 +36,7 @@ internal static partial class SimDataCommand
         public byte[]? FileBytes { get; set; }
 
         /// <summary>For a SimData file: the bytes of the file as the run read it.</summary>
-        public byte[]? OldFileBytes { get; init; }
+        public byte[]? OldFileBytes { get; set; }
 
         /// <summary>An error of the run for this SimData (for example XML that does not give back the new data), or null.</summary>
         public string? Error { get; set; }
@@ -37,7 +45,19 @@ internal static partial class SimDataCommand
         public bool Written { get; set; }
 
         /// <summary>True when the run writes the new data, if it writes at all.</summary>
-        public bool HasNewData => Result.NewData is not null && Error is null;
+        public bool HasNewData => _hasNewData && Error is null;
+
+        /// <summary>True after <see cref="Drop"/>: the item is only reported.</summary>
+        public bool Dropped { get; private set; }
+
+        /// <summary>Lets the data of an item that the run does not write go: only its cells are reported.</summary>
+        public void Drop()
+        {
+            Result.NewData = null;
+            FileBytes = null;
+            OldFileBytes = null;
+            Dropped = true;
+        }
     }
 
     private sealed class UpdateTotals
@@ -60,9 +80,35 @@ internal static partial class SimDataCommand
 
         public int Refused { get; set; }
 
+        public Dictionary<SimDataRefusalReason, int> RefusedBy { get; } = [];
+
         public int ToUpdate { get; set; }
 
         public int CellsToWrite { get; set; }
+    }
+
+    /// <summary>The state of one run, which the JSON guard of <see cref="UpdateAsync"/> reports when the run stops.</summary>
+    private sealed class UpdateRun(bool dryRun, bool partial)
+    {
+        public bool DryRun { get; } = dryRun;
+
+        public bool Partial { get; } = partial;
+
+        public UpdateTotals Totals { get; } = new();
+
+        public List<UpdateItem> Items { get; } = [];
+
+        public List<InputSpec> InputErrors { get; } = [];
+
+        public List<string> Notes { get; } = [];
+
+        public int Inputs { get; set; }
+
+        /// <summary>The JSON document on standard output, once the report started it.</summary>
+        public JsonOutput? Json { get; set; }
+
+        /// <summary>True when the report ended the JSON document.</summary>
+        public bool Complete { get; set; }
     }
 
     private static async Task<int> UpdateAsync(ParsedArgs args, CliContext context)
@@ -70,8 +116,7 @@ internal static partial class SimDataCommand
         if (args.Has("--all"))
             throw new UsageException("option --all is for 'simdata check', not 'simdata update'");
         bool asJson = args.Has("--json");
-        bool dryRun = args.Has("--dry-run");
-        bool partial = args.Has("--partial");
+        bool force = args.Has("--force");
         string? output = args.Get("--output");
         var paths = args.Positionals.Skip(1).ToList();
         HashSet<ResourceKey>? keys = null;
@@ -84,57 +129,52 @@ internal static partial class SimDataCommand
                 throw new UsageException("option --key needs at least one key");
         }
 
-        string? package = CheckPackagePaths(paths, output, args.Has("--force"));
+        // Usage errors (exit 2) end the run before the guard below, with no JSON, as in 'simdata check'.
+        string? package = CheckPackagePaths(paths, output);
+        var run = new UpdateRun(args.Has("--dry-run"), args.Has("--partial"));
         var filter = new InputFilter(keys);
         var packages = new List<DbpfPackage>();
         try
         {
-            List<InputSpec> inputs;
-            int warnings;
-            try
+            bool outputExisted = package is not null && File.Exists(output);
+            if (outputExisted && !force)
+                throw new CliException($"output package exists: {output} (use --force to overwrite)");
+            var (inputs, warnings) = await BuildInputsAsync(paths, packages, context, filter).ConfigureAwait(false);
+            run.Inputs = inputs.Count;
+            run.Totals.Warnings = warnings;
+            if (keys is not null && keys.Where(k => !filter.Matched.Contains(k)).ToList() is { Count: > 0 } unmatched)
             {
-                (inputs, warnings) = await BuildInputsAsync(paths, packages, context, filter).ConfigureAwait(false);
-                if (keys is not null && keys.Where(k => !filter.Matched.Contains(k)).ToList() is { Count: > 0 } unmatched)
-                {
-                    throw new CliException(unmatched.Count == 1
-                        ? $"--key {KeyFormat.Compact(unmatched[0])} matches no SimData of the input"
-                        : $"--key {string.Join(",", unmatched.Select(KeyFormat.Compact))} match no SimData of the input");
-                }
-            }
-            catch (Exception) when (asJson)
-            {
-                using (var json = new JsonOutput(context.Out))
-                {
-                    json.Writer.WriteStartObject();
-                    json.Writer.WriteStartArray("findings");
-                    json.Writer.WriteEndArray();
-                    WriteUpdateJsonSummary(json.Writer, new UpdateTotals(), 0, dryRun, partial, written: null, complete: false);
-                    json.Writer.WriteEndObject();
-                }
-
-                throw;
+                throw new CliException(unmatched.Count == 1
+                    ? $"--key {KeyFormat.Compact(unmatched[0])} matches no SimData of the input"
+                    : $"--key {string.Join(",", unmatched.Select(KeyFormat.Compact))} match no SimData of the input");
             }
 
-            return await RunUpdateAsync(inputs, warnings, filter, package, output, dryRun, partial, asJson, context)
-                .ConfigureAwait(false);
+            return await RunUpdateAsync(run, inputs, filter, package, output, outputExisted, asJson, context).ConfigureAwait(false);
         }
         finally
         {
+            // Every exit 1 (an error, a failure or a cancel) still gives a valid JSON document: the findings so far and a
+            // summary with "complete": false, as 'simdata check' does.
+            if (asJson && !run.Complete)
+                EndJsonOfAStoppedRun(run, context);
+            run.Json?.Dispose();
             foreach (var p in packages)
                 await p.DisposeAsync().ConfigureAwait(false);
         }
     }
 
     /// <summary>
-    /// The rules of a package path: it is the only path, and <c>--output</c> names a new file that is not the package.
+    /// The rules of a package path, which are usage errors: it is the only path, and <c>--output</c> names another file.
     /// Returns the package path, or null when no path is a package.
     /// </summary>
-    private static string? CheckPackagePaths(List<string> paths, string? output, bool force)
+    private static string? CheckPackagePaths(List<string> paths, string? output)
     {
         var package = paths.FirstOrDefault(p => File.Exists(p) && !Directory.Exists(p) && IsPackageFile(p));
         if (package is null)
         {
-            if (output is not null)
+            // A path that does not exist gives the error of 'simdata check' (exit 1), not the --output rule: the
+            // user can have meant a package there. With no input, the run writes nothing.
+            if (output is not null && paths.Any(p => File.Exists(p) || Directory.Exists(p)))
                 throw new UsageException("--output is for a package: give one package as the only <path>, or leave out --output to update an unpack folder or files in place");
             return null;
         }
@@ -148,8 +188,6 @@ internal static partial class SimDataCommand
             throw new UsageException("cannot tell whether --output is the same file as the package; choose another output file");
         if (match == FileMatch.Same)
             throw new UsageException("--output is the same file as the package; choose another output file");
-        if (File.Exists(output) && !force)
-            throw new CliException($"output package exists: {output} (use --force to overwrite)");
         return package;
     }
 
@@ -165,23 +203,27 @@ internal static partial class SimDataCommand
         }
     }
 
-    private static async Task<int> RunUpdateAsync(List<InputSpec> inputs, int warnings, InputFilter filter, string? package,
-        string? output, bool dryRun, bool partial, bool asJson, CliContext context)
+    private static async Task<int> RunUpdateAsync(UpdateRun run, List<InputSpec> inputs, InputFilter filter, string? package,
+        string? output, bool outputExisted, bool asJson, CliContext context)
     {
         var ct = context.CancellationToken;
-        var options = new SimDataUpdateOptions { AllowPartial = partial };
-        var totals = new UpdateTotals { Warnings = warnings };
-        var items = new List<UpdateItem>();
-        var inputErrors = new List<InputSpec>();
-        var notes = new List<string>();
+        var options = new SimDataUpdateOptions { AllowPartial = run.Partial };
+        var totals = run.Totals;
+        var items = run.Items;
+        bool dropAll = run.DryRun;
 
         // 1. Every result first. Nothing is written before all SimData are read and updated in memory.
+        // Memory: the run keeps the new data (and for a file the old and the new bytes) of each SimData that it can
+        // write, until it writes. That is at most the decompressed size of the SimData of the input that differ from
+        // their tuning, two or three times, and each SimData is within the limits of its readers (SimDataXml and the
+        // package reader). A dry run, and a run that a refusal or an error stops (without --partial), keep no data:
+        // the run drops it as soon as it knows that it does not write.
         foreach (var spec in inputs)
         {
             if (spec.Input is null)
             {
                 totals.Errors++;
-                inputErrors.Add(spec);
+                run.InputErrors.Add(spec);
                 continue;
             }
 
@@ -195,33 +237,47 @@ internal static partial class SimDataCommand
                     occurrences[key] = occurrence + 1;
                 }
 
-                var item = new UpdateItem(result)
-                {
-                    Occurrence = occurrence,
-                    OldFileBytes = spec.IsPackage ? null : filter.FileData.GetValueOrDefault(result.SimDataSource),
-                };
+                var item = new UpdateItem(result) { Occurrence = occurrence };
+                if (!spec.IsPackage && filter.FileData.Remove(result.SimDataSource, out var old) && item.HasNewData)
+                    item.OldFileBytes = old;
+                // Also in a dry run: an XML form that does not give back the new data is an error of the run that writes.
                 if (!spec.IsPackage && item.HasNewData)
-                    PrepareFile(item, notes, context);
+                    PrepareFile(item, run.Notes, context);
                 items.Add(item);
                 CountUpdate(item, totals);
+                if (!dropAll && !run.Partial && (totals.Errors > 0 || totals.Refused > 0))
+                {
+                    dropAll = true;
+                    foreach (var earlier in items)
+                        earlier.Drop();
+                }
+                else if (dropAll || !item.HasNewData)
+                {
+                    item.Drop();
+                }
+
+                context.AfterSimDataRead?.Invoke(result.SimDataSource);
             }
         }
 
         // 2. Write, when the rules allow it. Ctrl+C before this point changes nothing.
         ct.ThrowIfCancellationRequested();
         bool blocked = totals.Errors > 0 || totals.Refused > 0;
-        bool write = !dryRun && (partial || !blocked);
+        bool write = !run.DryRun && (run.Partial || !blocked);
         var toWrite = write ? items.Where(i => i.HasNewData).ToList() : [];
+        // A package run that succeeds writes --output also when no SimData needs an update: exit 0 means that the output
+        // holds the result. A run that writes no SimData because of a refusal or an error leaves --output as it is.
+        bool copy = write && package is not null && toWrite.Count == 0 && !blocked;
         string? writeError = null;
         var writeNotes = new List<string>();
-        if (toWrite.Count > 0)
+        if (toWrite.Count > 0 || copy)
         {
             try
             {
                 if (package is not null)
                     await WritePackageAsync(package, output!, toWrite, ct).ConfigureAwait(false);
                 else
-                    await WriteFilesAsync(toWrite, ct).ConfigureAwait(false);
+                    await WriteFilesAsync(toWrite, context, ct).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or CliException or PackageFormatException
                                            or OperationCanceledException)
@@ -236,37 +292,26 @@ internal static partial class SimDataCommand
         }
 
         // 3. Report.
-        string written = WrittenText(toWrite, package, output, dryRun, write, blocked, partial, writeError, totals);
+        string written = WrittenText(toWrite, package, output, outputExisted, copy, run, write, blocked, writeError);
         if (asJson)
         {
-            using var json = new JsonOutput(context.Out);
-            var w = json.Writer;
-            w.WriteStartObject();
-            w.WriteStartArray("findings");
-            foreach (var spec in inputErrors)
-            {
-                w.WriteStartObject();
-                w.WriteString("status", "error");
-                w.WriteString("source", spec.Path);
-                w.WriteString("text", context.Redactor.Redact(spec.Error ?? string.Empty));
-                w.WriteEndObject();
-            }
-
-            foreach (var item in items)
-                WriteUpdateJson(w, item, context);
+            StartJson(run, context);
+            WriteJsonFindings(run, context);
+            var w = run.Json!.Writer;
             w.WriteEndArray();
-            WriteUpdateJsonSummary(w, totals, inputs.Count, dryRun, partial, written, complete: writeError is null);
+            WriteUpdateJsonSummary(w, run, written, complete: writeError is null);
             w.WriteEndObject();
+            run.Complete = true;
         }
         else
         {
-            foreach (var spec in inputErrors)
+            foreach (var spec in run.InputErrors)
                 context.Err.WriteLine($"error: {Quote(context.Redactor.Redact(spec.Path))}: {Printable(context.Redactor.Redact(spec.Error))}");
             foreach (var item in items)
                 WriteUpdateText(item, context);
-            foreach (var note in notes)
+            foreach (var note in run.Notes)
                 context.Err.WriteLine("note: " + note);
-            WriteUpdateSummary(totals, inputs.Count, written, context);
+            WriteUpdateSummary(run, written, context);
         }
 
         if (writeError is not null)
@@ -277,6 +322,59 @@ internal static partial class SimDataCommand
         }
 
         return blocked || writeError is not null ? ExitCodes.Failure : ExitCodes.Success;
+    }
+
+    /// <summary>Starts the JSON document: the object and the list of findings.</summary>
+    private static void StartJson(UpdateRun run, CliContext context)
+    {
+        run.Json = new JsonOutput(context.Out);
+        run.Json.Writer.WriteStartObject();
+        run.Json.Writer.WriteStartArray("findings");
+    }
+
+    /// <summary>Writes the findings of the run so far, and drains the writer after each SimData.</summary>
+    private static void WriteJsonFindings(UpdateRun run, CliContext context)
+    {
+        var json = run.Json!;
+        foreach (var spec in run.InputErrors)
+        {
+            json.Writer.WriteStartObject();
+            json.Writer.WriteString("status", "error");
+            json.Writer.WriteString("source", spec.Path);
+            json.Writer.WriteString("text", context.Redactor.Redact(spec.Error ?? string.Empty));
+            json.Writer.WriteEndObject();
+            json.Drain();
+        }
+
+        foreach (var item in run.Items)
+        {
+            WriteUpdateJson(json.Writer, item, context);
+            json.Drain();
+        }
+    }
+
+    /// <summary>
+    /// Ends the JSON document of a run that stopped (an error, a failure or a cancel): the findings so far, then a summary
+    /// with <c>"complete": false</c>. A document that the report started is closed where it stopped.
+    /// </summary>
+    private static void EndJsonOfAStoppedRun(UpdateRun run, CliContext context)
+    {
+        if (run.Json is null)
+        {
+            StartJson(run, context);
+            WriteJsonFindings(run, context);
+        }
+
+        var w = run.Json!.Writer;
+        while (w.CurrentDepth > 2)
+            w.WriteEndObject();
+        if (w.CurrentDepth == 2)
+            w.WriteEndArray();
+        if (w.CurrentDepth == 1)
+        {
+            WriteUpdateJsonSummary(w, run, written: null, complete: false);
+            w.WriteEndObject();
+        }
     }
 
     /// <summary>
@@ -377,6 +475,8 @@ internal static partial class SimDataCommand
         if (item.Error is not null)
             totals.Errors++;
         totals.Refused += result.Refused.Count;
+        foreach (var cell in result.Refused)
+            totals.RefusedBy[cell.ReasonCode] = totals.RefusedBy.GetValueOrDefault(cell.ReasonCode) + 1;
         if (result.Outcome != SimDataUpdateOutcome.Error && item.Error is null && result.Updated.Count > 0)
         {
             totals.ToUpdate++;
@@ -384,10 +484,15 @@ internal static partial class SimDataCommand
         }
     }
 
-    /// <summary>Writes the output package: a copy of the input in which each updated SimData entry has its new data.</summary>
+    /// <summary>
+    /// Writes the output package: a copy of the input in which each updated SimData entry has its new data. With no item,
+    /// the output is a copy of the bytes of the input.
+    /// </summary>
     private static Task WritePackageAsync(string package, string output, List<UpdateItem> items, CancellationToken ct) =>
         PackageFiles.WriteEditedCopyAsync(package, output, async (temp, token) =>
         {
+            if (items.Count == 0)
+                return;
             var copy = await DbpfPackage.OpenAsync(temp, readWrite: true, token).ConfigureAwait(false);
             await using (copy.ConfigureAwait(false))
             {
@@ -411,12 +516,13 @@ internal static partial class SimDataCommand
     /// Writes each SimData file in place, through a temporary file beside it and a rename. A file that changed after the
     /// run read it stops the write.
     /// </summary>
-    private static async Task WriteFilesAsync(List<UpdateItem> items, CancellationToken ct)
+    private static async Task WriteFilesAsync(List<UpdateItem> items, CliContext context, CancellationToken ct)
     {
         foreach (var item in items)
         {
             ct.ThrowIfCancellationRequested();
             string path = item.Result.SimDataSource;
+            context.BeforeSourceCheck?.Invoke(path);
             byte[] now = await ReadSharedAsync(path, ct).ConfigureAwait(false);
             if (!now.AsSpan().SequenceEqual(item.OldFileBytes))
                 throw new CliException($"{path} changed after 'simdata update' read it, so it is not written");
@@ -425,31 +531,37 @@ internal static partial class SimDataCommand
         }
     }
 
-    private static string WrittenText(List<UpdateItem> toWrite, string? package, string? output, bool dryRun, bool write,
-        bool blocked, bool partial, string? writeError, UpdateTotals totals)
+    private static string WrittenText(List<UpdateItem> toWrite, string? package, string? output, bool outputExisted, bool copy,
+        UpdateRun run, bool write, bool blocked, string? writeError)
     {
+        // The write of a package goes to a temporary file that is renamed at the end, so an output that existed before
+        // stays as it was when the run writes nothing.
+        string existing = package is not null && outputExisted ? $". The existing {output} was not changed: it holds an older result" : "";
         if (writeError is not null)
         {
             int changed = toWrite.Count(i => i.Written);
             return package is not null || changed == 0
-                ? "Wrote nothing: the write failed"
+                ? "Wrote nothing: the write failed" + existing
                 : string.Create(CultureInfo.InvariantCulture, $"Wrote {changed} of {toWrite.Count} file(s): the write failed");
         }
 
-        if (dryRun)
+        if (run.DryRun)
             return "Wrote nothing: --dry-run";
-        if (!write)
+        if (!write || (blocked && toWrite.Count == 0))
         {
+            var totals = run.Totals;
             var why = new List<string>();
             if (totals.Refused > 0)
                 why.Add(string.Create(CultureInfo.InvariantCulture, $"{totals.Refused} difference(s) refused"));
             if (totals.Errors > 0)
                 why.Add(string.Create(CultureInfo.InvariantCulture, $"{totals.Errors} error(s)"));
-            return $"Wrote nothing: {string.Join(" and ", why)}{(partial ? "" : " (--partial writes the SimData that can be updated)")}";
+            return $"Wrote nothing: {string.Join(" and ", why)}{(run.Partial ? "" : " (--partial writes the SimData that can be updated)")}{existing}";
         }
 
+        if (copy)
+            return $"Wrote {output}: a copy, no SimData needed an update";
         if (toWrite.Count == 0)
-            return package is not null ? $"Wrote nothing: no SimData to update, so no {output} was made" : "Wrote nothing: no SimData to update";
+            return "Wrote nothing: no SimData to update";
         return package is not null
             ? string.Create(CultureInfo.InvariantCulture, $"Wrote {output} with {toWrite.Count} updated SimData resource(s)")
             : string.Create(CultureInfo.InvariantCulture, $"Wrote {toWrite.Count} SimData file(s) in place");
@@ -479,19 +591,43 @@ internal static partial class SimDataCommand
         foreach (var cell in result.Refused)
         {
             var f = cell.Finding;
-            context.Out.WriteLine($"refused {source} {Quote(f.TuningName ?? f.InstanceName)} {Quote(PathText(f))} tuning={Quote(f.TuningValue)} simdata={Quote(f.SimDataValue)} reason={Quote(cell.Reason)}");
+            context.Out.WriteLine($"refused {source} {Quote(f.TuningName ?? f.InstanceName)} {Quote(PathText(f))} tuning={Quote(f.TuningValue)} simdata={Quote(f.SimDataValue)} reason={RefusalName(cell.ReasonCode)} text={Quote(cell.Reason)}");
         }
     }
 
     private static string PathText(SimDataCellFinding finding) => finding.Path.Length == 0 ? "(instance)" : finding.Path;
 
-    private static void WriteUpdateSummary(UpdateTotals totals, int inputs, string written, CliContext context)
+    /// <summary>The stable code of a refusal reason in the output: the name of the value in kebab case (<c>item-count</c>).</summary>
+    internal static string RefusalName(SimDataRefusalReason reason)
     {
+        string name = reason.ToString();
+        var text = new StringBuilder(name.Length + 4);
+        for (int i = 0; i < name.Length; i++)
+        {
+            if (char.IsUpper(name[i]) && i > 0)
+                text.Append('-');
+            text.Append(char.ToLowerInvariant(name[i]));
+        }
+
+        return text.ToString();
+    }
+
+    private static void WriteUpdateSummary(UpdateRun run, string written, CliContext context)
+    {
+        var totals = run.Totals;
         var cells = totals.Cells;
         context.Err.WriteLine(string.Create(CultureInfo.InvariantCulture,
-            $"Read {totals.Pairs} SimData resource(s) with tuning in {inputs} input(s): {totals.WithDifferences} with differences, {totals.ToUpdate} to update ({totals.CellsToWrite} cell(s)), {totals.Refused} cell(s) refused, errors: {totals.Errors}, warnings: {totals.Warnings}"));
+            $"Read {totals.Pairs} SimData resource(s) with tuning in {run.Inputs} input(s): {totals.WithDifferences} with differences, {totals.ToUpdate} to update ({totals.CellsToWrite} cell(s)), {totals.Refused} cell(s) refused, errors: {totals.Errors}, warnings: {totals.Warnings}"));
         context.Err.WriteLine(string.Create(CultureInfo.InvariantCulture,
             $"SimData without tuning in the input: {totals.NoTuning}, empty SimData skipped: {totals.Empty}"));
+        if (totals.Refused > 0)
+        {
+            var parts = Enum.GetValues<SimDataRefusalReason>().Where(r => totals.RefusedBy.GetValueOrDefault(r) > 0)
+                .Select(r => string.Create(CultureInfo.InvariantCulture, $"{RefusalName(r)} {totals.RefusedBy[r]}"));
+            context.Err.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                $"Refused: {totals.Refused} cell(s) ({string.Join(", ", parts)})"));
+        }
+
         if (cells.NotJudged > 0)
         {
             var parts = Reasons().Where(r => cells.NotJudgedFor(r) > 0)
@@ -562,24 +698,29 @@ internal static partial class SimDataCommand
                 w.WriteString("tuningValue", cell.Finding.TuningValue);
             if (cell.Finding.SimDataValue is not null)
                 w.WriteString("simDataValue", cell.Finding.SimDataValue);
-            w.WriteString("reason", cell.Reason);
+            w.WriteString("reason", RefusalName(cell.ReasonCode));
+            w.WriteString("reasonText", cell.Reason);
             w.WriteEndObject();
         }
     }
 
-    private static void WriteUpdateJsonSummary(Utf8JsonWriter w, UpdateTotals totals, int inputs, bool dryRun, bool partial,
-        string? written, bool complete)
+    private static void WriteUpdateJsonSummary(Utf8JsonWriter w, UpdateRun run, string? written, bool complete)
     {
+        var totals = run.Totals;
         var cells = totals.Cells;
         w.WriteStartObject("summary");
         w.WriteBoolean("complete", complete);
-        w.WriteNumber("inputs", inputs);
+        w.WriteNumber("inputs", run.Inputs);
         w.WriteNumber("simData", totals.SimData);
         w.WriteNumber("pairs", totals.Pairs);
         w.WriteNumber("withDifferences", totals.WithDifferences);
         w.WriteNumber("toUpdate", totals.ToUpdate);
         w.WriteNumber("cellsToWrite", totals.CellsToWrite);
         w.WriteNumber("refused", totals.Refused);
+        w.WriteStartObject("refusedByReason");
+        foreach (var reason in Enum.GetValues<SimDataRefusalReason>())
+            w.WriteNumber(RefusalName(reason), totals.RefusedBy.GetValueOrDefault(reason));
+        w.WriteEndObject();
         w.WriteNumber("noTuning", totals.NoTuning);
         w.WriteNumber("empty", totals.Empty);
         w.WriteNumber("errors", totals.Errors);
@@ -589,8 +730,8 @@ internal static partial class SimDataCommand
         foreach (var reason in Reasons())
             w.WriteNumber(ReasonName(reason), cells.NotJudgedFor(reason));
         w.WriteEndObject();
-        w.WriteBoolean("dryRun", dryRun);
-        w.WriteBoolean("partial", partial);
+        w.WriteBoolean("dryRun", run.DryRun);
+        w.WriteBoolean("partial", run.Partial);
         if (written is not null)
             w.WriteString("written", written);
         w.WriteEndObject();
