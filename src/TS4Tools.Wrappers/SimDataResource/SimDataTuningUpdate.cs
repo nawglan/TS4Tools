@@ -92,11 +92,13 @@ public enum SimDataRefusalReason
     /// <summary>
     /// The text is not in the one plain form that the update writes for the column type (for example <c>007</c>,
     /// <c>0x10</c>, <c>True</c> for a number, or <c>nan</c>). In a reference column the code also covers a text that is
-    /// no plain name: a text with the form of a number, a text that starts with <c>0x</c>, <c>0b</c> or <c>0o</c>, a
-    /// text with a path separator, a drive or an extension, a text with white space around it, and a text with a
-    /// character that is not printable ASCII. For those, the sentence says how the game's reader for a reference name
-    /// (<c>get_resource_key</c>) or a reader with base 0 can treat the text. The update makes no claim about how the
-    /// game reads the other texts of this code.
+    /// no plain name: a text with the form of a number, a text that starts with <c>0x</c>, <c>0b</c> or <c>0o</c> after
+    /// an optional sign (also <c>0x1F</c>, which the check reads as a number), a text with a <c>.</c>, a path separator
+    /// or a drive colon, a text with white space around it, and a text with a character that is not printable ASCII.
+    /// For those, the sentence states the property that the rule tests, what the update does, and a next step. Only the
+    /// sentence of a text with a <c>.</c>, a path separator or a drive colon says what the game's reader for a
+    /// reference name (<c>get_resource_key</c>) can do with such a text. Apart from that, the update makes no claim
+    /// about how the game reads a text of this code.
     /// </summary>
     FormNotWritten,
 
@@ -578,6 +580,17 @@ public static class SimDataTuningUpdate
                         $"the number {TuningXml.Cut(raw.Trim())} is outside the range of the column ({type})");
                 }
 
+                if (reference && GameText.BasePrefix(raw))
+                {
+                    // 0x, 0b or 0o after an optional sign: the form of a number in another base. It comes before the
+                    // branch of a readable number, so that 0x1F and -0x1F in a reference column get the next step too.
+                    // The check reads 0x1F and -0x1F as a number (no FNV-64 number beside the tuning value), and it
+                    // hashes 0b101, +0x1F or 0xylo as a name.
+                    return new(SimDataRefusalReason.FormNotWritten,
+                        $"'{TuningXml.Cut(raw)}' starts with 0x, 0b or 0o after an optional + or -, the form of a number in another base, so the "
+                        + $"update does not write it as a name, and it writes a number only from plain decimal digits: {Step(readable)}");
+                }
+
                 if (readable)
                 {
                     // For example 007, 0x10, -0x10, or a number with white space that is not ASCII around it. The
@@ -588,31 +601,21 @@ public static class SimDataTuningUpdate
 
                 if (reference && GameText.IntCanRead(raw))
                 {
-                    // For example +5, 1_000, a fullwidth or an Arabic-Indic digit. get_resource_key (resources.py lines
-                    // 254-265) tries int(text) first and hashes the text only when int() refuses it. The rule is wider
-                    // than int() (it also takes 1 2 or 5-5), so the sentence states the form of the text and not what
-                    // int() does with it.
+                    // For example +5, 1_000, 1 2, a fullwidth or an Arabic-Indic digit. get_resource_key (resources.py
+                    // lines 254-265) tries int(text) first and hashes the text only when int() refuses it. The rule is
+                    // wider than int() (it also takes 1 2 or 5-5), so the sentence states only the form of the text.
                     return new(SimDataRefusalReason.FormNotWritten,
                         $"'{TuningXml.Cut(raw)}' has only digits, '+', '-', '_', white space and control characters, so it has the form of a "
-                        + $"number, and the update does not write it as a name: write the number that the text means in plain decimal digits, "
-                        + $"or {GiveTheNumber}");
-                }
-
-                if (reference && GameText.BasePrefix(raw))
-                {
-                    // Python's int(text) refuses 0x, 0b and 0o, but a reader with base 0 (tunable.py line 1390) can
-                    // read such a text as a number (0x1F, not 0xylo), so it is no plain name.
-                    return new(SimDataRefusalReason.FormNotWritten,
-                        $"'{TuningXml.Cut(raw)}' starts with 0x, 0b or 0o after an optional + or -, which a reader with base 0 can read as a "
-                        + $"number (for example 0x1F), so the update does not write it as a name: {GiveTheNumber}");
+                        + $"number, and the update does not write it as a name: {Step(readable: false)}");
                 }
 
                 if (reference && raw.Length != raw.Trim().Length)
                 {
-                    // The check trims the text before it hashes it, and get_resource_key hashes the text as it is.
+                    // The check trims the text before it hashes it. The sentence states nothing about the game: for
+                    // " a/b", get_resource_key hashes only "b".
                     return new(SimDataRefusalReason.FormNotWritten,
-                        $"'{TuningXml.Cut(raw)}' has white space around it, which the check removes and the game's reader for a reference name "
-                        + "(get_resource_key) keeps, so the update does not write a hash: remove the white space in the tuning");
+                        $"'{TuningXml.Cut(raw)}' has white space around it, which the check removes before it hashes the name, and the update "
+                        + "writes the hash of a name only from a text with none: remove the white space in the tuning");
                 }
 
                 if (reference && !GameText.PrintableAscii(raw))
@@ -621,16 +624,17 @@ public static class SimDataTuningUpdate
                     // four of them). The lower-case rule of the game for the hash of other characters is not visible.
                     return new(SimDataRefusalReason.FormNotWritten,
                         $"'{TuningXml.Cut(raw)}' has a character that is not printable ASCII, and the update writes the hash of a name only from "
-                        + $"printable ASCII characters, because the names of the game data have only those: {GiveTheNumber}");
+                        + $"printable ASCII characters, because the names of the game data have only those: {Step(readable: false)}");
                 }
 
                 if (reference && !GameText.PlainName(raw))
                 {
                     // get_resource_key hashes os.path.splitext(os.path.split(text)[1])[0], not the whole text.
-                    // "can": for .abc, splitext keeps the whole text.
+                    // "can": for .abc, splitext keeps the whole text, and a drive counts only on Windows.
                     return new(SimDataRefusalReason.FormNotWritten,
-                        $"the game's reader for a reference name (get_resource_key) can hash only a part of '{TuningXml.Cut(raw)}' (the part after "
-                        + $"the last path separator and before the extension), so the update does not write the hash of the whole text: {GiveTheNumber}");
+                        $"'{TuningXml.Cut(raw)}' has a '.', a path separator or a drive colon, and the game's reader for a reference name "
+                        + $"(get_resource_key) can hash only a part of such a text, so the update does not write the hash of the whole text: "
+                        + Step(readable: false));
                 }
 
                 if (reference)
@@ -685,11 +689,13 @@ public static class SimDataTuningUpdate
     }
 
     /// <summary>
-    /// The next step of a refusal of a reference name. The check shows such a text with the FNV-64 hash of the whole
-    /// text, which is not the number of the resource, so the step says which number to give.
+    /// The next step of a refusal of a reference name. When the check did not read the text as a number, it shows the
+    /// FNV-64 hash of the text beside the tuning value, and the step says that the update does not write that hash.
     /// </summary>
-    private const string GiveTheNumber = "give the instance number of the resource that the reference means, in plain decimal digits, "
-        + "or change the SimData by hand (an FNV-64 number beside the tuning value is the hash of the whole text, not that number)";
+    private static string Step(bool readable) => readable
+        ? "write the instance number of the resource in plain decimal digits in the tuning, or change the SimData by hand"
+        : "write the instance number of the resource in plain decimal digits in the tuning, or change the SimData by hand (the "
+            + "FNV-64 number beside the tuning value is the hash of the text, which the update does not write for this text)";
 
     private static Refusal FormNotWritten(string raw, string rule) =>
         new(SimDataRefusalReason.FormNotWritten, $"{rule}, so it does not write '{TuningXml.Cut(raw)}'");
@@ -1006,7 +1012,11 @@ internal static class GameText
         return digit;
     }
 
-    /// <summary>True when the text starts, after an optional <c>+</c> or <c>-</c>, with <c>0x</c>, <c>0b</c> or <c>0o</c> in any letter case.</summary>
+    /// <summary>
+    /// True when the text starts, after an optional <c>+</c> or <c>-</c>, with <c>0x</c>, <c>0b</c> or <c>0o</c> in any
+    /// letter case: the form of a number in another base. In a reference column the update does not write such a text
+    /// as a name, and it does not write it as a number either (it writes a number only from plain decimal digits).
+    /// </summary>
     internal static bool BasePrefix(string text)
     {
         var span = text.AsSpan();

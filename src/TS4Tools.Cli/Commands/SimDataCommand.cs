@@ -91,14 +91,15 @@ internal static partial class SimDataCommand
         code refuses a text that is no plain name: one with the form of a number (only digits,
         +, -, _ and white space, such as +5, 1_000 or 1 2: a rule wider than Python's int() on
         purpose; ASCII digits above 64 bits get out-of-range), one that starts with 0x, 0b or
-        0o after an optional + or - (a reader with base 0 can read it as a number, for example
-        0x1F), one with ., / or \ or with : as its second character (the game can hash only a
-        part of it), one with white space around it (the check removes it and the game keeps
-        it), and one with a character that is not printable ASCII (the names of the game data
-        have only those). Except for white space, the sentence of such a refusal says which
-        number to give: the instance number of the resource, not the FNV-64 number beside the
-        tuning value, which is the hash of the whole text. check still reads all these texts
-        (for example 1 for a Boolean, or 0x10 for an integer) and counts them as before.
+        0o after an optional + or - (the form of a number in another base, also 0x1F), one
+        with ., / or \ or with : as its second character (the game can hash only a part of
+        it), one with white space around it (the check removes it before it hashes the name),
+        and one with a character that is not printable ASCII (the names of the game data have
+        only those). Except for white space, the refusal says to write the instance number of
+        the resource in plain decimal digits in the tuning: an FNV-64 number beside the tuning
+        value is the hash of the text, which the update does not write for such a text. check
+        still reads all these texts (for example 1 for a Boolean, or 0x10 for an integer) and
+        counts them as before.
         It refuses each other difference with a reason code:
           item-count          a list with another number of items
           item-order          list items that no order makes agree

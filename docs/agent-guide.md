@@ -1336,21 +1336,23 @@ number is allowed, because Python strips it. The update refuses other texts with
     purpose, so that it takes each text that `int()` reads: `int()` refuses `1 2` and `5-5`, and the game's Python
     3.7 (Unicode 11.0.0) refuses some digits that are newer. One exception: a number of ASCII digits (with an
     optional `-`) that is larger than 64 bits gets `out-of-range`.
-  - A text that starts, after an optional `+` or `-`, with `0x`, `0b` or `0o` in any letter case. `int(text)` refuses
-    it, but a reader with base 0 (`int(text, 0)`) can read it as a number (for example `0x1F`).
+  - A text that starts, after an optional `+` or `-`, with `0x`, `0b` or `0o` in any letter case: the form of a number
+    in another base. The update writes a number only from plain decimal digits, so it refuses also `0x1F`, which
+    the check reads as a number.
   - A text with `.`, `/` or `\`, or with `:` as its second character. `get_resource_key` can hash only a part of it:
     the part after the last path separator (on Windows also after a drive) and before the extension.
-  - A text with white space around it. The check removes it before it hashes the name, and `get_resource_key` keeps
-    it.
+  - A text with white space around it. The check removes it before it hashes the name.
   - A text with a character that is not printable ASCII (0x20 to 0x7E), for example `buff_Café` or a newline inside.
     The 1,414 names of the game data of December 2026 that the check compares as a name use only `0`-`9`, `A`-`Z`,
     `a`-`z`, `_` and a space inside four of them (for example `puheadModifier_ Ears_RotateIn`). The lower-case rule
     of the game for the hash of other characters is not visible.
 
   For a text with white space around it, the refusal says to remove the white space. For the other texts above, it
-  says to give the instance number of the resource that the reference means, in plain decimal digits, and for a text
-  with the form of a number also to write the number that the text means. An FNV-64 number beside the tuning value
-  is the hash of the whole text, not that number.
+  says to write the instance number of the resource in plain decimal digits in the tuning, or to change the SimData
+  by hand. An FNV-64 number beside the tuning value is the hash of the text, which the update does not write for such
+  a text. `ts4tools list <package>` shows the instance of each resource in hex (write it in decimal), and
+  `ts4tools hash <name> --algorithm fnv64 --decimal` prints the FNV-64 hash of the lower-case name of a tuning in
+  decimal (for `buff_Dust_Clean_FreshNFrisky`, 3114134875984001044).
 
   The update makes no claim about how the game reads the other texts of this code. The game scripts do
   not say which kind of tunable stands in which column type, and kinds of tunables read such texts in different

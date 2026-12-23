@@ -246,9 +246,10 @@ public class SimDataTuningUpdateTests
         ShouldRefuse(Update("<T n=\"c\">2f7d0004:00000000:30f0846c783606f9</T>",
             OneColumn("ResourceKey", "00B2D882-00000000-30F0846C783606F8")), "c", "resource key", SimDataRefusalReason.ResourceKey);
 
-    // Texts in a reference column that the update does not hash: Python's int() reads or can read them (the game reads
-    // them as a number), a number larger than 64 bits, a name whose hash get_resource_key takes of a part only, and a
-    // name with white space around it (the check trims it, the game does not).
+    // Texts in a reference column that the update does not hash: a text with the form of a number, a number larger
+    // than 64 bits, a text with a '.', a path separator or a drive colon (get_resource_key can hash only a part of it),
+    // a text with white space around it (the check removes it), a text that is not printable ASCII, and a text with
+    // the prefix of another base.
     [Theory]
     [InlineData("+5", SimDataRefusalReason.FormNotWritten, "so it has the form of a number, and the update does not write it as a name")]
     [InlineData("1_000", SimDataRefusalReason.FormNotWritten, "so it has the form of a number, and the update does not write it as a name")]
@@ -257,10 +258,10 @@ public class SimDataTuningUpdateTests
     [InlineData("\U0001D7CE", SimDataRefusalReason.FormNotWritten, "so it has the form of a number, and the update does not write it as a name")]
     [InlineData("18446744073709551616", SimDataRefusalReason.OutOfRange, "outside the range of the column")]
     [InlineData("99999999999999999999", SimDataRefusalReason.OutOfRange, "outside the range of the column")]
-    [InlineData("mymod:slot.v2", SimDataRefusalReason.FormNotWritten, "after the last path separator and before the extension")]
-    [InlineData("a/b", SimDataRefusalReason.FormNotWritten, "after the last path separator and before the extension")]
-    [InlineData("a\\b", SimDataRefusalReason.FormNotWritten, "after the last path separator and before the extension")]
-    [InlineData("x:slot", SimDataRefusalReason.FormNotWritten, "after the last path separator and before the extension")]
+    [InlineData("mymod:slot.v2", SimDataRefusalReason.FormNotWritten, "has a '.', a path separator or a drive colon")]
+    [InlineData("a/b", SimDataRefusalReason.FormNotWritten, "has a '.', a path separator or a drive colon")]
+    [InlineData("a\\b", SimDataRefusalReason.FormNotWritten, "has a '.', a path separator or a drive colon")]
+    [InlineData("x:slot", SimDataRefusalReason.FormNotWritten, "has a '.', a path separator or a drive colon")]
     [InlineData(" buff_Dust_Clean_FreshNFrisky\n", SimDataRefusalReason.FormNotWritten, "white space around it")]
     [InlineData("buff_Dust_Clean_FreshNFrisky\u00A0", SimDataRefusalReason.FormNotWritten, "white space around it")]
     [InlineData("buff_Caf\u00E9", SimDataRefusalReason.FormNotWritten, "only from printable ASCII characters")]
@@ -276,50 +277,82 @@ public class SimDataTuningUpdateTests
             ShouldRefuse(Update($"<T n=\"c\">{text}</T>", OneColumn(type, "12")), "c", reasonPart, code);
     }
 
-    // The whole sentence of each refusal of a reference name: it names the text one time and gives the next step. The
-    // texts were checked with Python 3.7.17 (the game's version): int() reads +5 and refuses 1 2 and 5-5, int(text, 0)
-    // reads 0b101, and os.path.splitext keeps the whole of .abc and gives b for a/b.
+    // The whole sentence of each refusal of a reference name: the property that the rule tests, what the update does,
+    // and a next step, with no statement about what the game does with this exact text except with "can". 0x1F, -0x1F
+    // and 0X1f are numbers for the check, so no FNV-64 number stands beside the tuning value and the parenthesis is
+    // left out. The texts were checked with Python 3.7.17 and get_resource_key (resources.py lines 254-265).
     [Theory]
     [InlineData("+5", "'+5' has only digits, '+', '-', '_', white space and control characters, so it has the form of a "
-        + "number, and the update does not write it as a name: write the number that the text means in plain "
-        + "decimal digits, or give the instance number of the resource that the reference means, in plain "
-        + "decimal digits, or change the SimData by hand (an FNV-64 number beside the tuning value is the hash "
-        + "of the whole text, not that number)")]
+        + "number, and the update does not write it as a name: write the instance number of the resource in "
+        + "plain decimal digits in the tuning, or change the SimData by hand (the FNV-64 number beside the "
+        + "tuning value is the hash of the text, which the update does not write for this text)")]
     [InlineData("1 2", "'1 2' has only digits, '+', '-', '_', white space and control characters, so it has the form of a "
-        + "number, and the update does not write it as a name: write the number that the text means in plain "
-        + "decimal digits, or give the instance number of the resource that the reference means, in plain "
-        + "decimal digits, or change the SimData by hand (an FNV-64 number beside the tuning value is the hash "
-        + "of the whole text, not that number)")]
+        + "number, and the update does not write it as a name: write the instance number of the resource in "
+        + "plain decimal digits in the tuning, or change the SimData by hand (the FNV-64 number beside the "
+        + "tuning value is the hash of the text, which the update does not write for this text)")]
     [InlineData("5-5", "'5-5' has only digits, '+', '-', '_', white space and control characters, so it has the form of a "
-        + "number, and the update does not write it as a name: write the number that the text means in plain "
-        + "decimal digits, or give the instance number of the resource that the reference means, in plain "
-        + "decimal digits, or change the SimData by hand (an FNV-64 number beside the tuning value is the hash "
-        + "of the whole text, not that number)")]
-    [InlineData("0b101", "'0b101' starts with 0x, 0b or 0o after an optional + or -, which a reader with base 0 can read as a "
-        + "number (for example 0x1F), so the update does not write it as a name: give the instance number of "
-        + "the resource that the reference means, in plain decimal digits, or change the SimData by hand (an "
-        + "FNV-64 number beside the tuning value is the hash of the whole text, not that number)")]
-    [InlineData(" slot ", "' slot ' has white space around it, which the check removes and the game's reader for a reference "
-        + "name (get_resource_key) keeps, so the update does not write a hash: remove the white space in the "
-        + "tuning")]
+        + "number, and the update does not write it as a name: write the instance number of the resource in "
+        + "plain decimal digits in the tuning, or change the SimData by hand (the FNV-64 number beside the "
+        + "tuning value is the hash of the text, which the update does not write for this text)")]
+    [InlineData("0b101", "'0b101' starts with 0x, 0b or 0o after an optional + or -, the form of a number in another base, so "
+        + "the update does not write it as a name, and it writes a number only from plain decimal digits: write"
+        + " the instance number of the resource in plain decimal digits in the tuning, or change the SimData by"
+        + " hand (the FNV-64 number beside the tuning value is the hash of the text, which the update does not "
+        + "write for this text)")]
+    [InlineData("0x1F", "'0x1F' starts with 0x, 0b or 0o after an optional + or -, the form of a number in another base, so "
+        + "the update does not write it as a name, and it writes a number only from plain decimal digits: write"
+        + " the instance number of the resource in plain decimal digits in the tuning, or change the SimData by"
+        + " hand")]
+    [InlineData("-0x1F", "'-0x1F' starts with 0x, 0b or 0o after an optional + or -, the form of a number in another base, so "
+        + "the update does not write it as a name, and it writes a number only from plain decimal digits: write"
+        + " the instance number of the resource in plain decimal digits in the tuning, or change the SimData by"
+        + " hand")]
+    [InlineData("0X1f", "'0X1f' starts with 0x, 0b or 0o after an optional + or -, the form of a number in another base, so "
+        + "the update does not write it as a name, and it writes a number only from plain decimal digits: write"
+        + " the instance number of the resource in plain decimal digits in the tuning, or change the SimData by"
+        + " hand")]
+    [InlineData("0xylo", "'0xylo' starts with 0x, 0b or 0o after an optional + or -, the form of a number in another base, so "
+        + "the update does not write it as a name, and it writes a number only from plain decimal digits: write"
+        + " the instance number of the resource in plain decimal digits in the tuning, or change the SimData by"
+        + " hand (the FNV-64 number beside the tuning value is the hash of the text, which the update does not "
+        + "write for this text)")]
+    [InlineData(" slot ", "' slot ' has white space around it, which the check removes before it hashes the name, and the "
+        + "update writes the hash of a name only from a text with none: remove the white space in the tuning")]
+    [InlineData(" a/b", "' a/b' has white space around it, which the check removes before it hashes the name, and the update "
+        + "writes the hash of a name only from a text with none: remove the white space in the tuning")]
+    [InlineData("a.b ", "'a.b ' has white space around it, which the check removes before it hashes the name, and the update "
+        + "writes the hash of a name only from a text with none: remove the white space in the tuning")]
     [InlineData("buff_Caf\u00E9", "'buff_Caf\u00E9' has a character that is not printable ASCII, and the update writes the hash of a "
-        + "name only from printable ASCII characters, because the names of the game data have only those: give "
-        + "the instance number of the resource that the reference means, in plain decimal digits, or change the"
-        + " SimData by hand (an FNV-64 number beside the tuning value is the hash of the whole text, not that "
-        + "number)")]
-    [InlineData("a/b", "the game's reader for a reference name (get_resource_key) can hash only a part of 'a/b' (the part "
-        + "after the last path separator and before the extension), so the update does not write the hash of "
-        + "the whole text: give the instance number of the resource that the reference means, in plain decimal "
-        + "digits, or change the SimData by hand (an FNV-64 number beside the tuning value is the hash of the "
-        + "whole text, not that number)")]
-    [InlineData(".abc", "the game's reader for a reference name (get_resource_key) can hash only a part of '.abc' (the part "
-        + "after the last path separator and before the extension), so the update does not write the hash of "
-        + "the whole text: give the instance number of the resource that the reference means, in plain decimal "
-        + "digits, or change the SimData by hand (an FNV-64 number beside the tuning value is the hash of the "
-        + "whole text, not that number)")]
-    public void ReferenceTextThatIsNoPlainName_GivesOneSentenceWithTheNextStep(string text, string sentence) =>
-        ShouldRefuse(Update($"<T n=\"c\">{text}</T>", OneColumn("UInt64", "12")), "c", sentence, SimDataRefusalReason.FormNotWritten)
-            .Reason.Should().Be(sentence);
+        + "name only from printable ASCII characters, because the names of the game data have only those: write"
+        + " the instance number of the resource in plain decimal digits in the tuning, or change the SimData by"
+        + " hand (the FNV-64 number beside the tuning value is the hash of the text, which the update does not "
+        + "write for this text)")]
+    [InlineData("a/b", "'a/b' has a '.', a path separator or a drive colon, and the game's reader for a reference name "
+        + "(get_resource_key) can hash only a part of such a text, so the update does not write the hash of the"
+        + " whole text: write the instance number of the resource in plain decimal digits in the tuning, or "
+        + "change the SimData by hand (the FNV-64 number beside the tuning value is the hash of the text, which"
+        + " the update does not write for this text)")]
+    [InlineData(".abc", "'.abc' has a '.', a path separator or a drive colon, and the game's reader for a reference name "
+        + "(get_resource_key) can hash only a part of such a text, so the update does not write the hash of the"
+        + " whole text: write the instance number of the resource in plain decimal digits in the tuning, or "
+        + "change the SimData by hand (the FNV-64 number beside the tuning value is the hash of the text, which"
+        + " the update does not write for this text)")]
+    public void ReferenceTextThatIsNoPlainName_GivesOneSentenceWithTheNextStep(string text, string sentence)
+    {
+        foreach (string type in new[] { "UInt64", "TableSetReference" })
+        {
+            ShouldRefuse(Update($"<T n=\"c\">{text}</T>", OneColumn(type, "12")), "c", sentence, SimDataRefusalReason.FormNotWritten)
+                .Reason.Should().Be(sentence);
+        }
+    }
+
+    [Theory]
+    [InlineData("0x1F")]
+    [InlineData("-0x1F")]
+    public void PrefixInAColumnThatIsNoReference_KeepsTheGeneralSentence(string text) =>
+        ShouldRefuse(Update($"<T n=\"c\">{text}</T>", OneColumn("Int32", "12")), "c",
+            "the update writes a number only from decimal digits with an optional '-', no leading zero and only ASCII white space around them",
+            SimDataRefusalReason.FormNotWritten);
 
     [Theory]
     [InlineData("+5", true)]
@@ -423,8 +456,8 @@ public class SimDataTuningUpdateTests
     [InlineData("Int32", "\u00A05", "20", SimDataRefusalReason.FormNotWritten, "does not write")]
     [InlineData("Int32", "007", "20", SimDataRefusalReason.FormNotWritten, "does not write '007'")]
     [InlineData("Int32", "0x10", "20", SimDataRefusalReason.FormNotWritten, "does not write '0x10'")]
-    [InlineData("UInt64", "0x10", "6", SimDataRefusalReason.FormNotWritten, "does not write '0x10'")]
-    [InlineData("TableSetReference", "0x10", "6", SimDataRefusalReason.FormNotWritten, "does not write '0x10'")]
+    [InlineData("UInt64", "0x10", "6", SimDataRefusalReason.FormNotWritten, "'0x10' starts with 0x, 0b or 0o after an optional + or -, the form of a number in another base")]
+    [InlineData("TableSetReference", "0x10", "6", SimDataRefusalReason.FormNotWritten, "'0x10' starts with 0x, 0b or 0o after an optional + or -, the form of a number in another base")]
     [InlineData("LocalizationKey", "007", "0x00000000", SimDataRefusalReason.FormNotWritten, "does not write '007'")]
     [InlineData("Single", "nan", "1", SimDataRefusalReason.FormNotWritten, "does not write 'nan'")]
     [InlineData("Single", "Infinity", "1", SimDataRefusalReason.FormNotWritten, "does not write 'Infinity'")]

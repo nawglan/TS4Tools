@@ -1362,7 +1362,8 @@ public class SimDataUpdateCliTests
             + "changed on purpose then stays as it is. A key that matches no SimData");
         // The rule of a text with the form of a number is wider than int(): the help does not say what int() reads.
         text.Should().NotContain("int() reads or can read").And.Contain("a rule wider than Python's int() on purpose")
-            .And.Contain("the instance number of the resource, not the FNV-64 number beside the tuning value");
+            .And.Contain("the refusal says to write the instance number of the resource in plain decimal digits in the tuning")
+            .And.NotContain("the game keeps it");
     }
 
     [Fact]
