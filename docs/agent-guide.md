@@ -1270,7 +1270,7 @@ the differences, the lists in another order and the cells that were not judged, 
 `tuningSource` hold the path of a file as it is, because a script opens it: for a resource of a package, the package
 path. `key` and `tuningKey` hold the keys of the SimData and of the resource that holds the tuning (a tuning file, or
 the combined tuning of a game package). For a file of an unpack folder or a loose file, they are the keys that the file
-names give. The text lines show the package and the key in one part, `<package>:<key>`, and the JSON has them in two
+names give. For the error of a combined tuning that cannot be read, `key` is the key of that combined tuning. The text lines show the package and the key in one part, `<package>:<key>`, and the JSON has them in two
 fields. `text` hides the profile folder, as the lines on stderr do. A field
 with no value is left out: an error of a path has only `status`, `source` and `text`, and only a `not-judged` finding
 has `reason`. The summary has `complete`: false when the run stopped (cancelled or failed), and the document is still
@@ -1315,7 +1315,7 @@ SimData has:
   writes the plain hash and never adds or clears the high bit. The `updated` line shows the name with its hash as
   `tuning=` and the number that it writes as `new=`. A plain name has only printable ASCII characters (a space only
   inside it), no `.`, `/` or `\`, no `:` as its second character, does not start with `0x`, `0b` or `0o` after an
-  optional `+` or `-`, and is no text that Python's `int()` reads or can read (see `form-not-written`).
+  optional `+` or `-`, and does not have the form of a number (see `form-not-written`).
 - A value in a list item, when the check paired each item of the list with the item in the same place.
 
 It writes a value only from one plain text form of the tuning: a Boolean as `true`, `false`, `t` or `f` (any letter
@@ -1329,21 +1329,28 @@ number is allowed, because Python strips it. The update refuses other texts with
   `0x10`, `True` for a number, or `nan`. `True` and `False` in a reference column also get this code, because the
   check compares them with 1 and 0, not as a name. In a reference column this code also covers a text that is no
   plain name:
-  - A text that Python's `int()` reads or can read, for example `+5`, `1_000` or a digit of another script. The rule:
-    after the removal of every white space, every control character, `_`, `+` and `-`, at least one character is
-    left and each one is a decimal digit (Unicode category Nd). The game's reader for a reference name
-    (`get_resource_key`) tries `int(text)` first and hashes the text only when `int()` refuses it. One exception: a
-    number of ASCII digits (with an optional `-`) that is larger than 64 bits gets `out-of-range`.
+  - A text with the form of a number, for example `+5`, `1_000`, `1 2` or a digit of another script. The rule: after
+    the removal of every white space, every control character, `_`, `+` and `-`, at least one character is left and
+    each one is a decimal digit (Unicode category Nd). The game's reader for a reference name (`get_resource_key`)
+    tries `int(text)` first and hashes the text only when `int()` refuses it. The rule is wider than `int()` on
+    purpose, so that it takes each text that `int()` reads: `int()` refuses `1 2` and `5-5`, and the game's Python
+    3.7 (Unicode 11.0.0) refuses some digits that are newer. One exception: a number of ASCII digits (with an
+    optional `-`) that is larger than 64 bits gets `out-of-range`.
   - A text that starts, after an optional `+` or `-`, with `0x`, `0b` or `0o` in any letter case. `int(text)` refuses
     it, but a reader with base 0 (`int(text, 0)`) can read it as a number (for example `0x1F`).
-  - A text with `.`, `/` or `\`, or with `:` as its second character. `get_resource_key` hashes only the part after
-    the last path separator (on Windows also after a drive) and before the extension.
+  - A text with `.`, `/` or `\`, or with `:` as its second character. `get_resource_key` can hash only a part of it:
+    the part after the last path separator (on Windows also after a drive) and before the extension.
   - A text with white space around it. The check removes it before it hashes the name, and `get_resource_key` keeps
     it.
   - A text with a character that is not printable ASCII (0x20 to 0x7E), for example `buff_Café` or a newline inside.
     The 1,414 names of the game data of December 2026 that the check compares as a name use only `0`-`9`, `A`-`Z`,
     `a`-`z`, `_` and a space inside four of them (for example `puheadModifier_ Ears_RotateIn`). The lower-case rule
     of the game for the hash of other characters is not visible.
+
+  For a text with white space around it, the refusal says to remove the white space. For the other texts above, it
+  says to give the instance number of the resource that the reference means, in plain decimal digits, and for a text
+  with the form of a number also to write the number that the text means. An FNV-64 number beside the tuning value
+  is the hash of the whole text, not that number.
 
   The update makes no claim about how the game reads the other texts of this code. The game scripts do
   not say which kind of tunable stands in which column type, and kinds of tunables read such texts in different
@@ -1445,7 +1452,8 @@ refused cells (with a line `Refused: <n> cell(s) (<code> <n>, ...)`), the errors
 compared, and what the run wrote. `--json` writes `{"findings": [...], "summary": {...}}` on stdout, as `simdata
 check` does. A finding has `status` (`updated`, `would-update`, `refused`, `error`, `warning`), and the fields of a
 finding of the check, with `tuningValue`, `oldValue` and `newValue` for an update. A refusal has `tuningValue`, `simDataValue`,
-`reason` (the code) and `reasonText` (the sentence). The summary has `complete`, the counts, `refusedByReason` (each
+`reason` (the code) and `reasonText` (the sentence). As in `simdata check`, the `key` of the error of a combined
+tuning that cannot be read is the key of that combined tuning. The summary has `complete`, the counts, `refusedByReason` (each
 code with its count), `notJudgedByReason`, `dryRun`, `partial` and `written`. Each run with exit code 1 still writes a
 valid document: when the run stops (an error, an existing output without `--force`, a cancel), it holds the findings
 so far and `"complete": false`. A usage error (exit code 2) writes no JSON, as in `simdata check`. When the run

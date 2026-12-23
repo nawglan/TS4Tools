@@ -91,7 +91,12 @@ public enum SimDataRefusalReason
 
     /// <summary>
     /// The text is not in the one plain form that the update writes for the column type (for example <c>007</c>,
-    /// <c>0x10</c>, <c>True</c> for a number, or <c>nan</c>). The update makes no claim about how the game reads it.
+    /// <c>0x10</c>, <c>True</c> for a number, or <c>nan</c>). In a reference column the code also covers a text that is
+    /// no plain name: a text with the form of a number, a text that starts with <c>0x</c>, <c>0b</c> or <c>0o</c>, a
+    /// text with a path separator, a drive or an extension, a text with white space around it, and a text with a
+    /// character that is not printable ASCII. For those, the sentence says how the game's reader for a reference name
+    /// (<c>get_resource_key</c>) or a reader with base 0 can treat the text. The update makes no claim about how the
+    /// game reads the other texts of this code.
     /// </summary>
     FormNotWritten,
 
@@ -134,7 +139,10 @@ public sealed class SimDataUpdateResult
     /// <summary>The name of the SimData in messages (a file path, or a package path and a key).</summary>
     public string SimDataSource { get; }
 
-    /// <summary>The key of the SimData, when it is known.</summary>
+    /// <summary>
+    /// The key of the SimData, when it is known. For the error of a combined tuning that cannot be read, it is the key
+    /// of that combined tuning, and <see cref="SimDataSource"/> is the name of that combined tuning.
+    /// </summary>
     public ResourceKey? SimDataKey { get; }
 
     /// <summary>The name of the tuning in messages, when one paired with the SimData.</summary>
@@ -581,10 +589,13 @@ public static class SimDataTuningUpdate
                 if (reference && GameText.IntCanRead(raw))
                 {
                     // For example +5, 1_000, a fullwidth or an Arabic-Indic digit. get_resource_key (resources.py lines
-                    // 254-265) tries int(text) first and hashes the text only when int() refuses it.
+                    // 254-265) tries int(text) first and hashes the text only when int() refuses it. The rule is wider
+                    // than int() (it also takes 1 2 or 5-5), so the sentence states the form of the text and not what
+                    // int() does with it.
                     return new(SimDataRefusalReason.FormNotWritten,
-                        $"Python's int() reads or can read '{TuningXml.Cut(raw)}' as a number, so the update does not write it as a name, and it "
-                        + $"writes a number only from decimal digits with an optional '-' and no leading zero: {GiveTheNumber}");
+                        $"'{TuningXml.Cut(raw)}' has only digits, '+', '-', '_', white space and control characters, so it has the form of a "
+                        + $"number, and the update does not write it as a name: write the number that the text means in plain decimal digits, "
+                        + $"or {GiveTheNumber}");
                 }
 
                 if (reference && GameText.BasePrefix(raw))
@@ -616,9 +627,10 @@ public static class SimDataTuningUpdate
                 if (reference && !GameText.PlainName(raw))
                 {
                     // get_resource_key hashes os.path.splitext(os.path.split(text)[1])[0], not the whole text.
+                    // "can": for .abc, splitext keeps the whole text.
                     return new(SimDataRefusalReason.FormNotWritten,
-                        $"the game's reader for a reference name (get_resource_key) hashes only the part of '{TuningXml.Cut(raw)}' after the last "
-                        + $"path separator and before the extension, so the update does not write the hash of the whole text: {GiveTheNumber}");
+                        $"the game's reader for a reference name (get_resource_key) can hash only a part of '{TuningXml.Cut(raw)}' (the part after "
+                        + $"the last path separator and before the extension), so the update does not write the hash of the whole text: {GiveTheNumber}");
                 }
 
                 if (reference)
@@ -672,8 +684,12 @@ public static class SimDataTuningUpdate
         return null;
     }
 
-    /// <summary>The next step of a refusal of a reference name.</summary>
-    private const string GiveTheNumber = "give the number of the reference in the tuning, or change the SimData by hand";
+    /// <summary>
+    /// The next step of a refusal of a reference name. The check shows such a text with the FNV-64 hash of the whole
+    /// text, which is not the number of the resource, so the step says which number to give.
+    /// </summary>
+    private const string GiveTheNumber = "give the instance number of the resource that the reference means, in plain decimal digits, "
+        + "or change the SimData by hand (an FNV-64 number beside the tuning value is the hash of the whole text, not that number)";
 
     private static Refusal FormNotWritten(string raw, string rule) =>
         new(SimDataRefusalReason.FormNotWritten, $"{rule}, so it does not write '{TuningXml.Cut(raw)}'");
@@ -967,11 +983,13 @@ public static class SimDataTuningUpdate
 internal static class GameText
 {
     /// <summary>
-    /// True when Python's <c>int(text)</c> reads the text as a number or can read it: after the removal of every white
-    /// space, every control character, <c>_</c>, <c>+</c> and <c>-</c>, at least one character is left and each one
-    /// is a decimal digit (Unicode category Nd, also outside the Basic Multilingual Plane). Python's <c>int()</c> strips
-    /// white space (also U+001C to U+001F, control characters), takes one sign, digits of category Nd and <c>_</c>
-    /// between digits, so this rule refuses every text that it reads, and some more.
+    /// True when the text has the form of a number: after the removal of every white space, every control character,
+    /// <c>_</c>, <c>+</c> and <c>-</c>, at least one character is left and each one is a decimal digit (Unicode category
+    /// Nd in the Unicode version of .NET, also outside the Basic Multilingual Plane). Python's <c>int(text)</c> takes
+    /// white space around the number, one sign, decimal digits and <c>_</c> between digits. The rule is wider on
+    /// purpose, so that it takes each text that <c>int()</c> reads: it also takes <c>1 2</c>, <c>5-5</c>, <c>--5</c>
+    /// or <c>_5</c>, which <c>int()</c> refuses. The game's Python 3.7 has Unicode 11.0.0 and .NET 10 has a newer
+    /// version, so the rule also takes digits that the game's <c>int()</c> refuses (for example U+16AC5 and U+1FBF5).
     /// </summary>
     internal static bool IntCanRead(string text)
     {

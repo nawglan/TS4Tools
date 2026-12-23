@@ -88,14 +88,17 @@ internal static partial class SimDataCommand
         its default for any other text (game-does-not-read). Every other form, such as 007, 0x10,
         True for a number (also in a reference column), or nan, is refused (form-not-written):
         the update makes no claim about how the game reads it. In a reference column the same
-        code refuses a text that is no plain name: one that Python's int() reads or can read
-        (+5, 1_000, a digit of another script; ASCII digits above 64 bits get out-of-range),
-        one that starts with 0x, 0b or 0o after an optional + or - (a reader with base 0 can
-        read it as a number, for example 0x1F), one with ., / or \ or with : as its second
-        character (the game hashes only a part of it), one with white space around it (the
-        check removes it and the game keeps it), and one with a character that is not
-        printable ASCII (the names of the game data have only those). check still reads all these
-        texts (for example 1 for a Boolean, or 0x10 for an integer) and counts them as before.
+        code refuses a text that is no plain name: one with the form of a number (only digits,
+        +, -, _ and white space, such as +5, 1_000 or 1 2: a rule wider than Python's int() on
+        purpose; ASCII digits above 64 bits get out-of-range), one that starts with 0x, 0b or
+        0o after an optional + or - (a reader with base 0 can read it as a number, for example
+        0x1F), one with ., / or \ or with : as its second character (the game can hash only a
+        part of it), one with white space around it (the check removes it and the game keeps
+        it), and one with a character that is not printable ASCII (the names of the game data
+        have only those). Except for white space, the sentence of such a refusal says which
+        number to give: the instance number of the resource, not the FNV-64 number beside the
+        tuning value, which is the hash of the whole text. check still reads all these texts
+        (for example 1 for a Boolean, or 0x10 for an integer) and counts them as before.
         It refuses each other difference with a reason code:
           item-count          a list with another number of items
           item-order          list items that no order makes agree
@@ -152,11 +155,11 @@ internal static partial class SimDataCommand
           --partial               Write the cells that can be written, also when others are
                                   refused or a SimData gives an error.
           --key <key>[,<key>..]   Update only the SimData with these keys (any key form of the
-                                  tool). A key that matches no SimData of the input is an error.
-                                  With an input error, that error is the error of the run, and
-                                  such a key gets a warning: the key can be in the input that
-                                  was not read.
-                                  A SimData that an author changed on purpose then stays as it is.
+                                  tool). A SimData that an author changed on purpose then stays
+                                  as it is. A key that matches no SimData of the input is an
+                                  error. With an input error, that error is the error of the
+                                  run, and such a key gets a warning: the key can be in the
+                                  input that was not read.
           --json                  Write the result as JSON on standard output (findings with the
                                   status updated, would-update, refused, error or warning, then a
                                   summary). A refused finding has the code in reason and the

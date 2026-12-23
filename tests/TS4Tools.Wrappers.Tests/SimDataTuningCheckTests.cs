@@ -1181,6 +1181,29 @@ public class SimDataTuningCheckTests
         update.TuningFile.Should().Be("mod.package");
     }
 
+    [Fact]
+    public async Task Input_CombinedTuningThatCannotBeRead_GivesAnErrorWithItsOwnKey()
+    {
+        // The error of a combined tuning that cannot be read names that combined tuning: SimDataKey is its key, as the
+        // guide and the JSON "key" say (review cycle 2, round 4).
+        var combinedKey = new ResourceKey(0x62E94D38, 0, 1);
+        var input = new SimDataCheckInput();
+        input.Add(combinedKey, "g.package:combined", "g.package", -1, _ => throw new InvalidDataException("damaged"));
+        // The combined tuning is read only when the input has a SimData.
+        input.Add(new ResourceKey(0x545AC67A, 0x0017E8F6, 9), "g.package:simdata", "g.package", -1,
+            Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">3</T>", name: "x")));
+
+        var result = (await RunAsync(input)).Should().ContainSingle(r => r.Outcome == SimDataPairOutcome.Error).Which;
+        result.SimDataKey.Should().Be(combinedKey);
+        result.SimDataSource.Should().Be("g.package:combined");
+        result.SimDataFile.Should().Be("g.package");
+
+        var updates = new List<SimDataUpdateResult>();
+        await foreach (var one in input.UpdateAsync(cancellationToken: TestContext.Current.CancellationToken))
+            updates.Add(one);
+        updates.Should().ContainSingle(r => r.Outcome == SimDataUpdateOutcome.Error).Which.SimDataKey.Should().Be(combinedKey);
+    }
+
     private static async Task<SimDataUpdateResult> SingleUpdateAsync(SimDataCheckInput input)
     {
         var results = new List<SimDataUpdateResult>();

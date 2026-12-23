@@ -1351,6 +1351,21 @@ public class SimDataUpdateCliTests
     }
 
     [Fact]
+    public async Task Help_KeepsTheSentencesOfKeyAndOfAReferenceNameInOrder()
+    {
+        // The help text with each run of white space as one space, so that the test does not depend on the line breaks.
+        var help = await CliRunner.RunAsync("simdata", "--help");
+        string text = string.Join(' ', help.Out.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
+        // "then" refers to the keys, so the sentence comes directly after them (review cycle 2, round 4).
+        text.Should().Contain("Update only the SimData with these keys (any key form of the tool). A SimData that an author "
+            + "changed on purpose then stays as it is. A key that matches no SimData");
+        // The rule of a text with the form of a number is wider than int(): the help does not say what int() reads.
+        text.Should().NotContain("int() reads or can read").And.Contain("a rule wider than Python's int() on purpose")
+            .And.Contain("the instance number of the resource, not the FNV-64 number beside the tuning value");
+    }
+
+    [Fact]
     public async Task EveryRefusalCode_IsPinned_AndIsInTheHelpAndTheGuide()
     {
         // The codes are a contract of the CLI: a rename of an enum member must not change them, and each needs a line

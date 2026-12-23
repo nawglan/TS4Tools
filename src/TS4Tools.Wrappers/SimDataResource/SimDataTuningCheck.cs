@@ -197,7 +197,10 @@ public sealed class SimDataPairResult
     /// <summary>The name of the SimData in messages (a file path, or a package path and a key).</summary>
     public string SimDataSource { get; }
 
-    /// <summary>The key of the SimData, when it is known.</summary>
+    /// <summary>
+    /// The key of the SimData, when it is known. For the error of a combined tuning that cannot be read, it is the key
+    /// of that combined tuning, and <see cref="SimDataSource"/> is the name of that combined tuning.
+    /// </summary>
     public ResourceKey? SimDataKey { get; }
 
     /// <summary>The name of the tuning in messages, when one paired with the SimData.</summary>

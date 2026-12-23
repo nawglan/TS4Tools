@@ -73,8 +73,9 @@ Decision: `ts4tools simdata update` follows four rules.
   prove for every tunable class of the column type.
 - It writes a reference that the tuning gives as a plain name as the plain FNV-64 hash of the lower-case name, and
   never adds or clears the high bit. `simdata check` stays wider: it accepts the hash with or without the high bit,
-  because it reads mods. It refuses a text that is no plain name, with the code `form-not-written`: a text that
-  Python's `int()` reads or can read (`+5`, `1_000`, a digit of another script), except a number of ASCII digits
+  because it reads mods. It refuses a text that is no plain name, with the code `form-not-written`: a text with
+  the form of a number (`+5`, `1_000`, `1 2`, a digit of another script: a rule wider than Python's `int()` on
+  purpose, so that it takes each text that `int()` reads), except a number of ASCII digits
   larger than 64 bits, which gets `out-of-range`, a text that starts with `0x`, `0b` or `0o` after an optional `+` or
   `-` (a reader with base 0 can read it as a number, for example `0x1F`), a text with `.`, `/` or `\` or with `:` as
   its second character, a text with white space around it, and a text with a character that is not printable ASCII.
