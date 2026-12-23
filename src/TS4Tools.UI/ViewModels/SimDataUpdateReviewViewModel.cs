@@ -44,6 +44,18 @@ public sealed class SimDataReviewItem
     /// <summary>The name of the SimData in the review: the name of its tuning, else of its row, else its key.</summary>
     public string Name { get; }
 
+    /// <summary>
+    /// The place of the SimData among the SimData with its key, as the texts after the review show it ("2nd of 2 with
+    /// this key"), or null when the key is unique (<see cref="SimDataUpdateReviewViewModel.PlaceText"/>).
+    /// </summary>
+    public string? PlaceText => SimDataUpdateReviewViewModel.PlaceText(Place, SameKey);
+
+    /// <summary>
+    /// The name of the SimData in a text after the review (the status, the list of failures): <see cref="Name"/>, with
+    /// its place in parentheses when another live SimData has its key, so that two such SimData do not read as one.
+    /// </summary>
+    public string ShownName => PlaceText is { } place ? $"{Name} ({place})" : Name;
+
     /// <summary>Whether the update refuses at least one difference of this SimData.</summary>
     public bool HasRefused => Result.Refused.Count > 0;
 
@@ -262,9 +274,7 @@ public sealed partial class SimDataUpdateReviewViewModel : ViewModelBase
                     : result.Updated.Count > 0
                         ? $"nothing is written, because {Count(result.Refused.Count, "value")} {(result.Refused.Count == 1 ? "is" : "are")} refused"
                         : "nothing can be written: each difference is refused";
-        string place = item.SameKey > 1
-            ? string.Create(CultureInfo.InvariantCulture, $", {Ordinal(item.Place)} of {item.SameKey} with this key")
-            : string.Empty;
+        string place = item.PlaceText is { } placeText ? ", " + placeText : string.Empty;
         yield return new SimDataReviewLine($"{item.Name} ({KeyText(item.Key)}{place}): {state}", SimDataReviewLineKind.Header);
 
         if (result.Error is { } error)
@@ -308,6 +318,15 @@ public sealed partial class SimDataUpdateReviewViewModel : ViewModelBase
         if (trimmed.EndsWith('.') && !trimmed.EndsWith("..", StringComparison.Ordinal)) trimmed = trimmed[..^1].TrimEnd();
         return trimmed;
     }
+
+    /// <summary>
+    /// The place of a SimData among the live SimData with its key ("2nd of 2 with this key"), or null when no other
+    /// live SimData has its key. The one text of the place: the review, the status and the list of failures use it.
+    /// </summary>
+    /// <param name="place">The place, from 1.</param>
+    /// <param name="sameKey">The number of live SimData with the key.</param>
+    internal static string? PlaceText(int place, int sameKey) =>
+        sameKey > 1 ? string.Create(CultureInfo.InvariantCulture, $"{Ordinal(place)} of {sameKey} with this key") : null;
 
     /// <summary>"1st", "2nd", "3rd", "4th", "11th", "21st".</summary>
     internal static string Ordinal(int number)

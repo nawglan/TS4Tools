@@ -1,0 +1,40 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:TS4Tools.UI.ViewModels"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        mc:Ignorable="d" d:DesignWidth="720" d:DesignHeight="420"
+        x:Class="TS4Tools.UI.Views.Dialogs.SimDataUpdateFailuresWindow"
+        x:DataType="vm:SimDataUpdateFailuresViewModel"
+        Title="SimData Not Written"
+        Width="720" Height="420" MinWidth="420" MinHeight="240"
+        WindowStartupLocation="CenterOwner"
+        CanResize="True">
+    <!-- No legacy counterpart: s4pe does not compare a tuning with its SimData (GitHub issue 347, point 1). The list of
+         each SimData that Update did not write, with its reason. It shows only text. -->
+
+    <DockPanel Margin="16">
+        <!-- Copy puts the text at the top and the lines on the clipboard, as in the review. -->
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,16,0,0">
+            <Button x:Name="CopyButton" DockPanel.Dock="Left" Content="Co_py" Padding="24,8" />
+            <Button x:Name="CloseButton" Content="_Close" Padding="24,8" HorizontalAlignment="Right"
+                    IsDefault="True" IsCancel="True" Command="{Binding CloseCommand}" />
+        </DockPanel>
+
+        <!-- A Copy that cannot run says why here (issue #257). -->
+        <SelectableTextBlock x:Name="ClipboardMessageText" DockPanel.Dock="Bottom" Margin="0,8,0,0"
+                             Text="{Binding ClipboardMessage}" TextWrapping="Wrap"
+                             IsVisible="{Binding ClipboardMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+
+        <TextBlock x:Name="IntroductionText" DockPanel.Dock="Top" Margin="0,0,0,8" Text="{Binding Introduction}"
+                   TextWrapping="Wrap" />
+
+        <ListBox x:Name="LinesList" ItemsSource="{Binding Lines}">
+            <ListBox.ItemTemplate>
+                <DataTemplate x:DataType="x:String">
+                    <TextBlock Text="{Binding}" TextWrapping="Wrap" />
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+    </DockPanel>
+</Window>

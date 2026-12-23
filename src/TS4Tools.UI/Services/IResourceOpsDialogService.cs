@@ -111,4 +111,10 @@ public interface IResourceOpsDialogService
     /// Update; false for Cancel or a close of the dialog.
     /// </summary>
     Task<bool> ShowSimDataUpdateAsync(SimDataUpdateReviewViewModel review);
+
+    /// <summary>
+    /// Shows the list of the SimData that Update did not write, each with its reason (GitHub issue 347, point 1). Ends
+    /// when the user closes it.
+    /// </summary>
+    Task ShowSimDataUpdateFailuresAsync(SimDataUpdateFailuresViewModel failures);
 }

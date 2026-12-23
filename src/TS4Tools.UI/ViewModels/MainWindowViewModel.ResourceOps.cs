@@ -1454,6 +1454,9 @@ public partial class MainWindowViewModel
         // the rows of an instance are visited once.
         UpdateRowNames(items, reread: false);
 
+        // A notice of a SimData that is marked deleted is hidden, and shown again after a restore (issue #347).
+        NoteSimDataDeletedMarksChanged();
+
         SetPackageDirty(true);
         OnSelectionStateChanged();
         StatusMessage = target
@@ -1522,6 +1525,10 @@ public partial class MainWindowViewModel
                 // its key, so it is not superseded any more. Edits of the loaded resource that were made while it was
                 // superseded become a change (issue #254 point 3).
                 EndSuperseded(current);
+
+                // The text of a notice of this SimData is about its old key: it goes, and the check runs for the new
+                // key (issue #347).
+                NoteSimDataKeyChanged(current);
             }
             _package.SetCompression(current, details.Settings.Compress ? ZlibCompression : (ushort)0);
 

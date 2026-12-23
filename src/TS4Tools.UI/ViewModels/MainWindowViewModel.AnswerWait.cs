@@ -175,6 +175,9 @@ public partial class MainWindowViewModel
 
         public Task<bool> ShowSimDataUpdateAsync(SimDataUpdateReviewViewModel review) =>
             owner.AwaitAnswerAsync(() => inner.ShowSimDataUpdateAsync(review));
+
+        public Task ShowSimDataUpdateFailuresAsync(SimDataUpdateFailuresViewModel failures) =>
+            owner.AwaitAnswerAsync(() => inner.ShowSimDataUpdateFailuresAsync(failures));
     }
 
     /// <summary>

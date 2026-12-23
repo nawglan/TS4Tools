@@ -49,11 +49,70 @@ Links:
 - The issue, the pull request, the design document.
 ```
 
-## D-0008: the application tells of old SimData with a notice, and writes it only after a review
+## D-0009: a delete or a key change of a SimData changes its notice at once, and Update lists each failure
 
 - Date: 2026-12-23
 - Written: 2026-12-23
 - Status: accepted
+
+Context: D-0008 accepted that the text of a notice can be out of date between a delete or a key change of its
+SimData and the next check, review or save. A notice of a deleted SimData still counted, and a notice of a SimData
+with a new key kept the name of the old tuning and the count of the old pairing. After Update, the status named only
+the first SimData that failed, and the check before the writes had no progress and no Stop. Issue
+[#347](https://github.com/nawglan/TS4Tools/issues/347) lists these points from the review of #346.
+
+Decision: This entry changes rule 1 and two sentences of the consequences of D-0008. The rest of D-0008 stays.
+
+- A notice whose SimData is marked deleted is not shown and not counted, from the moment of the delete. The notice
+  is kept: a restore shows it again, while no check, review or save dropped it (they drop it, as D-0008 says). The
+  application reads the mark from the entry that the notice holds, with no pass over the package. Dismiss removes
+  every notice, also a hidden one.
+- When Resource Details gives a SimData with a notice a new key, the notice goes at once. If the resource is still a
+  SimData, the check after a commit runs for its new key, with its own rules (the setting turns it off). It makes a
+  new notice when the SimData differs from the tuning that pairs with it now. A notice no longer follows a SimData to
+  a new key with its old text.
+- After the writes of Update, when at least one SimData was not written, a dialog lists each such SimData with its
+  reason, one line each, with Copy and Close. The status still gives the counts and the first failure, and it is set
+  before the dialog opens. A new run of the command makes a new review, so it cannot show a reason such as "changed
+  since the review": the dialog is the only place for it. The dialog shows only text.
+- The check before the writes (the new reads of the data that the review read) holds the busy state, with the count
+  of the reads in the progress bar and Stop, as the dry run of the review does. After Stop no further SimData is
+  written: each one that waits fails with the reason "stopped before the write" and keeps its notice. The SimData
+  that were written before Stop stay written.
+- After the review, a text that names a SimData gives its place among the SimData with its key ("buff_b (2nd of 2
+  with this key)") when another live SimData has that key, as the review dialog does.
+
+Options that were not taken:
+
+- Keep the old text until the next check, review or save (D-0008). The user saw a count that included a SimData
+  that is marked deleted, and a name that is wrong after a key change.
+- Drop the notice of a deleted SimData at once. A restore, which is one key press, would then lose the notice, and
+  no check runs after a restore.
+- Keep the notice of a SimData with a new key and change only its text. Its count comes from the old pairing, and
+  only a new check knows the values that differ now.
+- Write the reasons of all failures into the status. The status is one line, and the next status replaces it.
+- No busy state for the check before the writes. On a large package the reads take time, and the user could not see
+  the progress or stop them.
+
+Consequences: A command that marks entries deleted or restores them must raise the change of the notice once
+(`NoteSimDataDeletedMarksChanged`); today only Delete (`ToggleDeleted`) does that to a SimData without a replace, and
+a replace moves the notice to the new entry in the same step. A command that changes a key must call
+`NoteSimDataKeyChanged`; today only Resource Details changes a key. While the check before the writes holds the busy
+state, a change from outside the editor and a check after a commit wait for it, and a save, like every command that
+needs the busy state, is refused until it ends.
+
+Links:
+
+- [`MainWindowViewModel.SimDataCheck.cs`](src/TS4Tools.UI/ViewModels/MainWindowViewModel.SimDataCheck.cs)
+- [`SimDataUpdateFailuresViewModel.cs`](src/TS4Tools.UI/ViewModels/SimDataUpdateFailuresViewModel.cs)
+- Entry D-0008, the rules of the notice
+- Issue [#347](https://github.com/nawglan/TS4Tools/issues/347)
+
+## D-0008: the application tells of old SimData with a notice, and writes it only after a review
+
+- Date: 2026-12-23
+- Written: 2026-12-23
+- Status: accepted, in part replaced by D-0009 (rule 1 for a delete and a key change, and the report of failures)
 
 Context: Step 4 of issue [#295](https://github.com/nawglan/TS4Tools/issues/295) asks that the application tells the
 user when a SimData differs from its tuning after a commit, and that it offers the update. The issue sets three

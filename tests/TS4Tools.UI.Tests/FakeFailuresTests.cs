@@ -327,6 +327,9 @@ public sealed class FakeFailuresTests
         [nameof(FakeResourceOpsDialogService.OnSimDataUpdate)] = hook =>
             new FakeResourceOpsDialogService { OnSimDataUpdate = _ => { hook().GetAwaiter().GetResult(); return true; } }
                 .ShowSimDataUpdateAsync(new([], readOnly: false)),
+        [nameof(FakeResourceOpsDialogService.WhileSimDataFailuresAreShown)] = hook =>
+            new FakeResourceOpsDialogService { WhileSimDataFailuresAreShown = hook }
+                .ShowSimDataUpdateFailuresAsync(new(["buff_b: reason"], stopped: false)),
     };
 
     [Fact]
