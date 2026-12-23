@@ -52,8 +52,9 @@ public sealed record SimDataUpdatedCell(SimDataCellFinding Finding, string OldVa
 
 /// <summary>
 /// The class of the reason why the update does not write a difference. Each value has one stable code in the output of
-/// <c>ts4tools simdata update</c>. A new value needs a code (<c>SimDataCommand.RefusalName</c>), a line in the help of
-/// <c>simdata</c> and a row in the table of docs/agent-guide.md, "simdata update".
+/// <c>ts4tools simdata update</c> and in the review of the application: <see cref="SimDataRefusal.Code"/>. A new value
+/// needs a code there, a line in the help of <c>simdata</c> and a row in the table of docs/agent-guide.md, "simdata
+/// update".
 /// </summary>
 public enum SimDataRefusalReason
 {
@@ -117,6 +118,39 @@ public enum SimDataRefusalReason
 
     /// <summary>The XML form of the SimData does not give back the same bytes, so a write would change other bytes too.</summary>
     NotExact,
+}
+
+/// <summary>The stable code of each <see cref="SimDataRefusalReason"/>.</summary>
+public static class SimDataRefusal
+{
+    /// <summary>
+    /// The stable code of a refusal reason, for example <c>resource-key</c>. The codes are a contract of the output of
+    /// <c>ts4tools simdata update</c> (the <c>refused</c> line, the JSON and the summary) and of the review dialog of
+    /// the application, which both take them from here: a rename of a member must not change them. A new member needs
+    /// a code here, a line in the help of <c>simdata</c> and a row in docs/agent-guide.md, "simdata update".
+    /// </summary>
+    /// <param name="reason">The reason.</param>
+    /// <returns>The code: lower-case words joined by <c>-</c>.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">The value is not a member of the enum.</exception>
+    public static string Code(SimDataRefusalReason reason) => reason switch
+    {
+        SimDataRefusalReason.ItemCount => "item-count",
+        SimDataRefusalReason.ItemOrder => "item-order",
+        SimDataRefusalReason.VariantOption => "variant-option",
+        SimDataRefusalReason.ResourceKey => "resource-key",
+        SimDataRefusalReason.FloatVector => "float-vector",
+        SimDataRefusalReason.MovedList => "moved-list",
+        SimDataRefusalReason.UnsupportedValue => "unsupported-value",
+        SimDataRefusalReason.UnreadableValue => "unreadable-value",
+        SimDataRefusalReason.GameDoesNotRead => "game-does-not-read",
+        SimDataRefusalReason.FormNotWritten => "form-not-written",
+        SimDataRefusalReason.OutOfRange => "out-of-range",
+        SimDataRefusalReason.InstanceName => "instance-name",
+        SimDataRefusalReason.TwoDifferences => "two-differences",
+        SimDataRefusalReason.XmlSizeLimit => "xml-size-limit",
+        SimDataRefusalReason.NotExact => "not-exact",
+        _ => throw new ArgumentOutOfRangeException(nameof(reason), reason, "a refusal reason with no code"),
+    };
 }
 
 /// <summary>A difference that the update does not write.</summary>

@@ -11,18 +11,34 @@ namespace TS4Tools.UI.ViewModels;
 /// <remarks>No legacy counterpart: s4pe does not compare a tuning with its SimData (GitHub issue 295, step 4).</remarks>
 public sealed class SimDataReviewItem
 {
-    internal SimDataReviewItem(SimDataUpdateResult result, ResourceKey key, string name)
+    internal SimDataReviewItem(SimDataUpdateResult result, IResourceIndexEntry entry, string name, int place = 1,
+        int sameKey = 1)
     {
         Result = result;
-        Key = key;
+        Entry = entry;
+        Key = entry.Key;
         Name = name;
+        Place = place;
+        SameKey = sameKey;
     }
 
     /// <summary>The dry run of the update of this SimData (with partial writes allowed, see the remarks of the review).</summary>
     public SimDataUpdateResult Result { get; }
 
+    /// <summary>
+    /// The index entry of the SimData that the dry run read. A package can hold two live SimData with one key: the
+    /// update writes into this entry, not into the first entry with the key.
+    /// </summary>
+    public IResourceIndexEntry Entry { get; }
+
     /// <summary>The key of the SimData.</summary>
     public ResourceKey Key { get; }
+
+    /// <summary>The place of the SimData among the live SimData of the package with its key, in index order, from 1.</summary>
+    public int Place { get; }
+
+    /// <summary>The number of live SimData of the package with its key (1 when the key is unique).</summary>
+    public int SameKey { get; }
 
     /// <summary>The name of the SimData in the review: the name of its tuning, else of its row, else its key.</summary>
     public string Name { get; }
@@ -58,6 +74,9 @@ public enum SimDataReviewLineKind
 
     /// <summary>An error: the SimData or its tuning cannot be read, or the update failed.</summary>
     Error,
+
+    /// <summary>A combined tuning that cannot be read: an error of that resource, shown above the SimData.</summary>
+    TuningError,
 }
 
 /// <summary>One line of the review.</summary>
@@ -65,8 +84,8 @@ public enum SimDataReviewLineKind
 /// <param name="Kind">The kind of the line.</param>
 public sealed record SimDataReviewLine(string Text, SimDataReviewLineKind Kind)
 {
-    /// <summary>Whether the line is the first line of a SimData.</summary>
-    public bool IsHeader => Kind == SimDataReviewLineKind.Header;
+    /// <summary>Whether the line is the first line of a SimData, or the line of a combined tuning: it is bold.</summary>
+    public bool IsHeader => Kind is SimDataReviewLineKind.Header or SimDataReviewLineKind.TuningError;
 }
 
 /// <summary>
@@ -89,15 +108,20 @@ public sealed record SimDataReviewLine(string Text, SimDataReviewLineKind Kind)
 public sealed partial class SimDataUpdateReviewViewModel : ViewModelBase
 {
     private readonly bool _readOnly;
+    private readonly IReadOnlyList<SimDataReviewLine> _tuningErrors;
 
     /// <summary>Makes the review.</summary>
     /// <param name="items">The SimData with a difference or an error, in the order of the package.</param>
     /// <param name="readOnly">Whether the package is open read-only: then Update is disabled.</param>
-    public SimDataUpdateReviewViewModel(IReadOnlyList<SimDataReviewItem> items, bool readOnly)
+    /// <param name="tuningErrors">The lines of the combined tuning that cannot be read
+    /// (<see cref="CombinedTuningErrorLine"/>), shown above the SimData; null for none.</param>
+    public SimDataUpdateReviewViewModel(IReadOnlyList<SimDataReviewItem> items, bool readOnly,
+        IReadOnlyList<SimDataReviewLine>? tuningErrors = null)
     {
         ArgumentNullException.ThrowIfNull(items);
         Items = items;
         _readOnly = readOnly;
+        _tuningErrors = tuningErrors ?? [];
         HasRefusedValues = items.Any(i => i.HasRefused);
         Rebuild();
     }
@@ -153,9 +177,11 @@ public sealed partial class SimDataUpdateReviewViewModel : ViewModelBase
     private void Rebuild()
     {
         Lines.Clear();
+        foreach (var line in _tuningErrors)
+            Lines.Add(line);
         foreach (var item in Items)
         {
-            foreach (var line in LinesOf(item, WriteOtherValues))
+            foreach (var line in LinesOf(item, WriteOtherValues, _readOnly))
                 Lines.Add(line);
         }
 
@@ -172,20 +198,28 @@ public sealed partial class SimDataUpdateReviewViewModel : ViewModelBase
     }
 
     /// <summary>The lines of one SimData.</summary>
-    internal static IEnumerable<SimDataReviewLine> LinesOf(SimDataReviewItem item, bool writeOtherValues)
+    /// <param name="item">The SimData.</param>
+    /// <param name="writeOtherValues">The checkbox of the review.</param>
+    /// <param name="readOnly">Whether the package is open read-only: then nothing is written.</param>
+    internal static IEnumerable<SimDataReviewLine> LinesOf(SimDataReviewItem item, bool writeOtherValues, bool readOnly)
     {
         var result = item.Result;
-        bool written = item.IsWritten(writeOtherValues);
+        bool written = !readOnly && item.IsWritten(writeOtherValues);
         string state = result.Outcome == SimDataUpdateOutcome.Error
             ? "not written: the update failed"
             : written
                 ? item.HasRefused
                     ? $"{Count(result.Updated.Count, "value")} to write, {Count(result.Refused.Count, "value")} refused"
                     : $"{Count(result.Updated.Count, "value")} to write"
-                : result.Updated.Count > 0
-                    ? $"nothing is written, because {Count(result.Refused.Count, "value")} {(result.Refused.Count == 1 ? "is" : "are")} refused"
-                    : "nothing can be written: each difference is refused";
-        yield return new SimDataReviewLine($"{item.Name} ({KeyText(item.Key)}): {state}", SimDataReviewLineKind.Header);
+                : readOnly && result.Updated.Count > 0
+                    ? "nothing is written, because the package is open read-only"
+                    : result.Updated.Count > 0
+                        ? $"nothing is written, because {Count(result.Refused.Count, "value")} {(result.Refused.Count == 1 ? "is" : "are")} refused"
+                        : "nothing can be written: each difference is refused";
+        string place = item.SameKey > 1
+            ? string.Create(CultureInfo.InvariantCulture, $", {Ordinal(item.Place)} of {item.SameKey} with this key")
+            : string.Empty;
+        yield return new SimDataReviewLine($"{item.Name} ({KeyText(item.Key)}{place}): {state}", SimDataReviewLineKind.Header);
 
         if (result.Error is { } error)
             yield return new SimDataReviewLine("    Error: " + Printable(ErrorText.Redact(error)), SimDataReviewLineKind.Error);
@@ -202,12 +236,29 @@ public sealed partial class SimDataUpdateReviewViewModel : ViewModelBase
         {
             var f = cell.Finding;
             yield return new SimDataReviewLine(
-                $"    Refused {NameOf(f)} {PathOf(f)} ({RefusalCode(cell.ReasonCode)}): {Printable(cell.Reason)}. Tuning: {Printable(f.TuningValue ?? "(none)")}. SimData: {Printable(f.SimDataValue ?? "(none)")}",
+                $"    Refused {NameOf(f)} {PathOf(f)} ({SimDataRefusal.Code(cell.ReasonCode)}): {Printable(cell.Reason)}. Tuning: {Printable(f.TuningValue ?? "(none)")}. SimData: {Printable(f.SimDataValue ?? "(none)")}",
                 SimDataReviewLineKind.Refused);
         }
 
         foreach (var warning in result.Warnings)
             yield return new SimDataReviewLine("    Warning: " + Printable(ErrorText.Redact(warning)), SimDataReviewLineKind.Warning);
+    }
+
+    /// <summary>
+    /// The line of a combined tuning that cannot be read. The error of the library has the key of the combined tuning
+    /// and no SimData, so it is no SimData of the review.
+    /// </summary>
+    internal static SimDataReviewLine CombinedTuningErrorLine(ResourceKey key, string? error) =>
+        new($"Combined tuning {KeyText(key)} was not used: {Printable(ErrorText.Redact(error ?? "it cannot be read"))}",
+            SimDataReviewLineKind.TuningError);
+
+    /// <summary>"1st", "2nd", "3rd", "4th", "11th", "21st".</summary>
+    internal static string Ordinal(int number)
+    {
+        string suffix = (number % 100) is 11 or 12 or 13
+            ? "th"
+            : (number % 10) switch { 1 => "st", 2 => "nd", 3 => "rd", _ => "th" };
+        return string.Create(CultureInfo.InvariantCulture, $"{number:N0}{suffix}");
     }
 
     /// <summary>The key of a resource as the review and the status show it.</summary>
@@ -222,32 +273,6 @@ public sealed partial class SimDataUpdateReviewViewModel : ViewModelBase
 
     /// <summary>The path of a cell, as the command line shows it: "(instance)" for the name of the instance.</summary>
     private static string PathOf(SimDataCellFinding finding) => finding.Path.Length == 0 ? "(instance)" : Printable(finding.Path);
-
-    /// <summary>
-    /// The code of a refusal reason, as <c>ts4tools simdata update</c> prints it (SimDataUpdateCommand.RefusalName in
-    /// TS4Tools.Cli, which this project does not reference). The codes are a contract of the command line, and the
-    /// review shows the same code, so that a user can look it up in docs/agent-guide.md, "simdata update". A test
-    /// makes sure that each member has a code.
-    /// </summary>
-    internal static string RefusalCode(SimDataRefusalReason reason) => reason switch
-    {
-        SimDataRefusalReason.ItemCount => "item-count",
-        SimDataRefusalReason.ItemOrder => "item-order",
-        SimDataRefusalReason.VariantOption => "variant-option",
-        SimDataRefusalReason.ResourceKey => "resource-key",
-        SimDataRefusalReason.FloatVector => "float-vector",
-        SimDataRefusalReason.MovedList => "moved-list",
-        SimDataRefusalReason.UnsupportedValue => "unsupported-value",
-        SimDataRefusalReason.UnreadableValue => "unreadable-value",
-        SimDataRefusalReason.GameDoesNotRead => "game-does-not-read",
-        SimDataRefusalReason.FormNotWritten => "form-not-written",
-        SimDataRefusalReason.OutOfRange => "out-of-range",
-        SimDataRefusalReason.InstanceName => "instance-name",
-        SimDataRefusalReason.TwoDifferences => "two-differences",
-        SimDataRefusalReason.XmlSizeLimit => "xml-size-limit",
-        SimDataRefusalReason.NotExact => "not-exact",
-        _ => throw new ArgumentOutOfRangeException(nameof(reason), reason, "a refusal reason with no code"),
-    };
 
     /// <summary>
     /// A text of a file on one line: a line break, a tab or another control character is written as an escape

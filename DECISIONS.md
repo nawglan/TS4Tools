@@ -63,8 +63,13 @@ from a program outside the built-in editor.
 
 Decision: The application follows five rules.
 
-- The check after a commit shows a notice bar above the status bar. It does not open a dialog. The notice stays
-  until the user dismisses it, the package closes, or a later check finds no difference.
+- The check after a commit shows a notice bar above the status bar. It does not open a dialog. The notice of a
+  SimData stays until one of these: the user dismisses it; the package closes or another package opens; a later
+  check after a commit finds no difference for it; a review finds no difference for it; or the user clicks Update
+  in a review that lists it. After Update the notice stays only for a SimData whose write failed (it changed since
+  the review, its entry is gone, the write was refused, the package closed) or whose dry run gave an error. A
+  SimData that the review shows as not written because of a refused value loses its notice: the user saw the list
+  and chose. Cancel keeps every notice.
 - The check runs in the background. It reads the package on the UI thread and compares on the thread pool. It does
   not hold the busy state, and it never writes.
 - Nothing is written before the user sees the review dialog and clicks Update. Cancel is the default button.
@@ -93,11 +98,12 @@ Options that were not taken:
   when the user asks for it.
 
 Consequences: The update of the application and `ts4tools simdata update` use the same library code and the same
-refusal codes. The application has its own copy of the code names (`SimDataUpdateReviewViewModel.RefusalCode`),
-because the names of the command line are in `TS4Tools.Cli`, and a test makes sure that each reason has a name. A
-new `SimDataRefusalReason` needs a name in both places. A review writes the new data of the dry run only when the
-SimData and the tuning resources that the dry run read still hold the same bytes. If the first-time user does not
-see the notice bar, its place or its colors are worth a new look.
+refusal codes: both take the code of a reason from `SimDataRefusal.Code` in `TS4Tools.Wrappers`, and a test pins
+the code of each reason. A new `SimDataRefusalReason` needs a code there, a line in the help of `simdata` and a row
+in docs/agent-guide.md. A review writes the new data of the dry run only when the SimData and the tuning resources
+that its pairing can use still hold the same data, by length and SHA-256. A package can hold two live SimData with
+one key: the review and the notice treat each as its own SimData, and the dialog names its place among them. If
+the first-time user does not see the notice bar, its place or its colors are worth a new look.
 
 Links:
 

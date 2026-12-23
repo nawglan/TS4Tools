@@ -18,18 +18,31 @@ namespace TS4Tools.UI.ViewModels;
 /// (DECISIONS.md D-0007).</para>
 /// <para>Which writes start the check (<see cref="NoteResourceDataWritten"/>): the commit of the built-in editor (the
 /// Commit command and a commit through a commit prompt, <see cref="CommitCurrentResource"/>), and every change from
-/// outside the built-in editor: the external text editor, the hex editor, a helper, Replace Resource, Add Resource
-/// that replaces a resource and the save of the state machine editor. They all write through
-/// <see cref="ReplaceInPlace"/> or <see cref="NewResourceForOutsideChange"/>. A batch does not start it: an import, a
-/// paste, Duplicate, the DBC clean up and a merge of names (they write through <see cref="NewResource"/> with their
-/// holder, or into the package directly). Tools > Update SimData from Tuning covers them.</para>
+/// outside the built-in editor that writes data of the user: the external text editor, a helper, the hex editor,
+/// Replace Resource and the save of the state machine editor. They write through <see cref="ReplaceInPlace"/> or
+/// <see cref="NewResourceForOutsideChange"/>. Add Resource adds a new default resource and starts no check: it adds
+/// an empty entry (the check skips empty data) and then writes the data of a new wrapper into the package directly. A
+/// batch does not start it: an import, a paste, Duplicate, the DBC clean up and a merge of names (they write through
+/// <see cref="NewResource"/> with their holder, or into the package directly). A commit of combined tuning does not
+/// start it either (see <see cref="NoteResourceDataWritten"/>). Tools > Update SimData from Tuning covers them.</para>
+/// <para>When the notice of a SimData goes: on Dismiss; when the package closes or another package opens; when a later
+/// check after a commit finds no difference for it; when a review finds no difference for it
+/// (<see cref="UpdateNoticesFromReview"/>); and after Update, for each SimData of the review except one whose write
+/// failed or whose dry run gave an error (<see cref="WriteSimDataUpdatesAsync"/>). Cancel keeps every notice.</para>
+/// <para>Identity: a package can hold two live SimData with one key. Each SimData of a check or a review is its index
+/// entry, not its key: the input of the library gets a unique file token for each entry
+/// (<see cref="SimDataReadScope.Register"/>), and each result gives back the token of its SimData and of its
+/// tuning.</para>
 /// <para>The check never writes, never holds the busy state and never creates a SimData. It reads the resources of the
 /// package on the UI thread (<see cref="SimDataReadScope"/>) and compares them on the thread pool.</para>
 /// </remarks>
 public partial class MainWindowViewModel
 {
-    /// <summary>The SimData of each instance that differs from its tuning, by the key of the SimData.</summary>
-    private readonly Dictionary<ResourceKey, SimDataNotice> _simDataNotices = [];
+    /// <summary>
+    /// The SimData of each instance that differs from its tuning, by <see cref="SimDataId"/>: two live SimData with one
+    /// key have a notice each, so the count of the notice is the count of SimData resources.
+    /// </summary>
+    private readonly Dictionary<SimDataId, SimDataNotice> _simDataNotices = [];
 
     /// <summary>The running check of each instance (<see cref="StartSimDataCheck"/>). Guarded by itself.</summary>
     private readonly Dictionary<ulong, SimDataCheckRun> _simDataChecks = [];
@@ -43,11 +56,19 @@ public partial class MainWindowViewModel
     /// </summary>
     private bool _writingSimDataUpdate;
 
-    /// <summary>One SimData that differs from its tuning, as the notice counts it.</summary>
+    /// <summary>
+    /// One SimData of the package: its key, and its place among the live SimData with that key, in index order (1 for
+    /// the first). A save makes new entries and keeps their order, so the place still names the same SimData after a
+    /// save, where the entry would not.
+    /// </summary>
     /// <param name="Key">The key of the SimData.</param>
+    /// <param name="Place">Its place among the live SimData with the key, from 1.</param>
+    private readonly record struct SimDataId(ResourceKey Key, int Place);
+
+    /// <summary>One SimData that differs from its tuning, as the notice counts it.</summary>
     /// <param name="Name">Its name in the notice.</param>
     /// <param name="Differ">The number of values that differ.</param>
-    private sealed record SimDataNotice(ResourceKey Key, string Name, int Differ);
+    private sealed record SimDataNotice(string Name, int Differ);
 
     /// <summary>A check that runs after a commit (<see cref="StartSimDataCheck"/>).</summary>
     /// <param name="instance">The instance of the committed resource.</param>
@@ -102,9 +123,29 @@ public partial class MainWindowViewModel
     /// <summary>Test seam: shows the notice of one SimData, as a check that found <paramref name="differ"/> values.</summary>
     internal void ShowSimDataNoticeForTesting(ResourceKey key, string name, int differ)
     {
-        _simDataNotices[key] = new SimDataNotice(key, name, differ);
+        _simDataNotices[new SimDataId(key, 1)] = new SimDataNotice(name, differ);
         OnSimDataNoticesChanged();
     }
+
+    /// <summary>
+    /// The place of <paramref name="entry"/> among the live SimData of <paramref name="package"/> with its key, from 1,
+    /// and the number of them. (1, 1) for an entry that is not live in the package.
+    /// </summary>
+    private static (int Place, int Count) PlaceOf(DbpfPackage package, IResourceIndexEntry entry)
+    {
+        int place = 0, count = 0;
+        foreach (var current in package.Resources)
+        {
+            if (current.IsDeleted || current.Key != entry.Key) continue;
+            count++;
+            if (ReferenceEquals(current, entry)) place = count;
+        }
+
+        return place == 0 ? (1, Math.Max(count, 1)) : (place, count);
+    }
+
+    private static SimDataId IdOf(DbpfPackage package, IResourceIndexEntry entry) =>
+        new(entry.Key, PlaceOf(package, entry).Place);
 
     private void OnSimDataNoticesChanged()
     {
@@ -126,7 +167,7 @@ public partial class MainWindowViewModel
     private Task ReviewSimDataNoticeAsync()
     {
         if (_simDataNotices.Count == 0) return Task.CompletedTask;
-        return ReviewSimDataAsync([.. _simDataNotices.Keys.Select(k => k.Instance)], allOfPackage: false);
+        return ReviewSimDataAsync([.. _simDataNotices.Keys.Select(k => k.Key.Instance)], allOfPackage: false);
     }
 
     /// <summary>
@@ -261,6 +302,8 @@ public partial class MainWindowViewModel
                 List<SimDataPairResult> results;
                 try
                 {
+                    // Task.Run with an async function gives a proxy of the inner task, and this method awaits it: also
+                    // after a cancel, no task is left whose failure nobody observes.
                     results = await Task.Run(() => CollectCheckAsync(input, token), token);
                 }
                 catch (PackageChangedDuringReadException)
@@ -271,7 +314,7 @@ public partial class MainWindowViewModel
                 token.ThrowIfCancellationRequested();
                 if (IsPackageGone(run.Session)) return;
                 if (!scope.IsValid()) continue;
-                ApplySimDataCheck(run.Instance, results);
+                ApplySimDataCheck(package, run.Instance, results, scope);
                 return;
             }
         }
@@ -324,41 +367,49 @@ public partial class MainWindowViewModel
     /// Shows the result of a check of one instance: the notice of each SimData of the instance that differs, and no
     /// notice for one that agrees. A failure sets a status line (see <see cref="RunSimDataCheckAsync"/>).
     /// </summary>
-    private void ApplySimDataCheck(ulong instance, List<SimDataPairResult> results)
+    /// <remarks>Called on the UI thread while <paramref name="scope"/> is valid: the package did not change since the
+    /// reads, so each entry of a result is a live entry of <paramref name="package"/>.</remarks>
+    private void ApplySimDataCheck(DbpfPackage package, ulong instance, List<SimDataPairResult> results, SimDataReadScope scope)
     {
-        foreach (var key in _simDataNotices.Keys.Where(k => k.Instance == instance).ToList())
-            _simDataNotices.Remove(key);
+        foreach (var id in _simDataNotices.Keys.Where(k => k.Key.Instance == instance).ToList())
+            _simDataNotices.Remove(id);
 
         SimDataPairResult? failure = null;
+        IResourceIndexEntry? failedEntry = null;
         foreach (var result in results)
         {
+            var entry = scope.EntryOf(result.SimDataFile);
             if (result.Outcome == SimDataPairOutcome.Error)
             {
-                failure ??= result;
+                if (failure is null)
+                {
+                    failure = result;
+                    failedEntry = entry;
+                }
             }
-            else if (result is { Outcome: SimDataPairOutcome.Compared, SimDataKey: { } key } && result.Counts.Differ > 0)
+            else if (result.Outcome == SimDataPairOutcome.Compared && entry is not null && result.Counts.Differ > 0)
             {
-                _simDataNotices[key] = new SimDataNotice(key, NameOfSimData(key, result.TuningName), result.Counts.Differ);
+                _simDataNotices[IdOf(package, entry)] = new SimDataNotice(NameOfSimData(entry, result.TuningName), result.Counts.Differ);
             }
         }
 
         OnSimDataNoticesChanged();
         if (failure is not null)
         {
-            // The error of a combined tuning that cannot be read has the key of that combined tuning.
-            var name = failure.SimDataKey is { ResourceType: SimDataTuningCheck.SimDataTypeId } failed
-                ? NameOfSimData(failed, null)
+            // The error of a combined tuning that cannot be read has the entry of that combined tuning.
+            var name = failedEntry is { Key.ResourceType: SimDataTuningCheck.SimDataTypeId }
+                ? NameOfSimData(failedEntry, null)
                 : string.Create(CultureInfo.InvariantCulture, $"instance 0x{instance:X16}");
             StatusMessage = $"The SimData of {name} was not checked against its tuning: {SimDataUpdateReviewViewModel.Printable(ErrorText.Redact(failure.Error))}";
         }
     }
 
     /// <summary>The name of a SimData in the notice and the review: its tuning, else its row, else its key.</summary>
-    private string NameOfSimData(ResourceKey key, string? tuningName)
+    private string NameOfSimData(IResourceIndexEntry entry, string? tuningName)
     {
         if (!string.IsNullOrEmpty(tuningName)) return SimDataUpdateReviewViewModel.Printable(tuningName);
-        var row = Resources.FirstOrDefault(r => r.Key == key && !r.IsDeleted);
-        return row?.ShownName is { Length: > 0 } shown ? SimDataUpdateReviewViewModel.Printable(shown) : SimDataUpdateReviewViewModel.KeyText(key);
+        var row = Resources.FirstOrDefault(r => ReferenceEquals(r.Entry, entry));
+        return row?.ShownName is { Length: > 0 } shown ? SimDataUpdateReviewViewModel.Printable(shown) : SimDataUpdateReviewViewModel.KeyText(entry.Key);
     }
 
     /// <summary>
@@ -367,6 +418,12 @@ public partial class MainWindowViewModel
     /// resources of the same instance, combined tuning, module tuning). Each read goes through
     /// <paramref name="scope"/>. Called on the UI thread, with no await.
     /// </summary>
+    /// <remarks>
+    /// The source of each resource (the name in the messages of the library) is its key. The file of each resource is
+    /// a token of <paramref name="scope"/> that is unique for its entry: the results give it back as
+    /// <see cref="SimDataPairResult.SimDataFile"/> and <see cref="SimDataUpdateResult.TuningFile"/>, so that a result
+    /// maps to its entry also when two entries have one key. The library shows the file in no message.
+    /// </remarks>
     private static SimDataCheckInput BuildSimDataInput(DbpfPackage package, HashSet<ulong>? instances,
         SimDataReadScope scope, out int simDataCount)
     {
@@ -383,7 +440,7 @@ public partial class MainWindowViewModel
             }
 
             var e = entry;
-            input.Add(key, SimDataUpdateReviewViewModel.KeyText(key), e.MemorySize, ct => scope.ReadAsync(e, ct));
+            input.Add(key, SimDataUpdateReviewViewModel.KeyText(key), scope.Register(e), e.MemorySize, ct => scope.ReadAsync(e, ct));
         }
 
         return input;
@@ -402,8 +459,9 @@ public partial class MainWindowViewModel
     /// other operation holds the busy state, and the package did not change (<see cref="PackageMarks"/>): a change of
     /// the index of <see cref="DbpfPackage"/> is not safe against a read on another thread. A read that finds a change
     /// throws <see cref="PackageChangedDuringReadException"/>, and the caller starts again. The comparison itself runs
-    /// on the thread pool, on the data that the reads gave. The scope keeps that data: the update compares it with the
-    /// package before it writes.
+    /// on the thread pool, on the data that the reads gave. The scope keeps the length and the SHA-256 hash of that
+    /// data, not the data itself: the update compares them with the package before it writes, and a review of every
+    /// SimData of a large package does not keep all of its SimData and tuning in memory while the dialog is open.
     /// </summary>
     /// <remarks>No legacy counterpart: s4pe reads on the UI thread and blocks it. The same rule as the reads of the
     /// state machine editor (ReadAsmResourcesWithNoSaveAsync) and of the names (ReadChunkDataAsync).</remarks>
@@ -415,8 +473,9 @@ public partial class MainWindowViewModel
         private readonly (int Saves, int Holders, int Changes) _marks;
         private readonly BusyOperation? _holder;
         private readonly SynchronizationContext? _ui = SynchronizationContext.Current;
-        private readonly List<(IResourceIndexEntry Entry, ReadOnlyMemory<byte> Data)> _reads = [];
+        private readonly List<SimDataRead> _reads = [];
         private readonly HashSet<IResourceIndexEntry> _readEntries = new(ReferenceEqualityComparer.Instance);
+        private readonly Dictionary<string, IResourceIndexEntry> _byToken = new(StringComparer.Ordinal);
 
         /// <param name="vm">The view model.</param>
         /// <param name="package">The open package.</param>
@@ -434,14 +493,29 @@ public partial class MainWindowViewModel
             _holder = holder;
         }
 
-        /// <summary>The data of each resource that was read, in the order of the first read of each.</summary>
-        public IReadOnlyList<(IResourceIndexEntry Entry, ReadOnlyMemory<byte> Data)> Reads
+        /// <summary>Each resource that was read, in the order of the first read of each.</summary>
+        public IReadOnlyList<SimDataRead> Reads
         {
             get
             {
                 lock (_reads) return _reads.ToArray();
             }
         }
+
+        /// <summary>
+        /// The file token of <paramref name="entry"/> for the input of the library (see
+        /// <see cref="BuildSimDataInput"/>). Call it on the UI thread before the comparison starts.
+        /// </summary>
+        public string Register(IResourceIndexEntry entry)
+        {
+            var token = string.Create(CultureInfo.InvariantCulture, $"#{_byToken.Count}");
+            _byToken.Add(token, entry);
+            return token;
+        }
+
+        /// <summary>The entry of a file token of <see cref="Register"/>, or null for another text or null.</summary>
+        public IResourceIndexEntry? EntryOf(string? token) =>
+            token is not null && _byToken.TryGetValue(token, out var entry) ? entry : null;
 
         /// <summary>Whether the package is still as it was at the start. Call it on the UI thread.</summary>
         public bool IsValid() =>
@@ -454,23 +528,28 @@ public partial class MainWindowViewModel
             cancellationToken.ThrowIfCancellationRequested();
             if (_ui is null || SynchronizationContext.Current == _ui) return await ReadHereAsync(entry, cancellationToken);
 
+            // This method awaits the task of `done` itself, also after a cancel, so that its outcome is always observed.
+            // A wait with WaitAsync could end as cancelled while the posted read still runs: a later failure of that
+            // read would then fault a task that nobody awaits, and the handler of unobserved task exceptions of the
+            // application would report it at a random later time.
             var done = new TaskCompletionSource<ReadOnlyMemory<byte>>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var registration = cancellationToken.Register(() => done.TrySetCanceled(cancellationToken));
             _ui.Post(_ => _ = CompleteAsync(), null);
-            return await done.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            return await done.Task.ConfigureAwait(false);
 
+            // Never throws: each outcome goes into `done`.
             async Task CompleteAsync()
             {
                 try
                 {
                     done.TrySetResult(await ReadHereAsync(entry, cancellationToken));
                 }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                {
-                    done.TrySetCanceled(cancellationToken);
-                }
                 catch (Exception ex)
                 {
-                    done.TrySetException(ex);
+                    // After a cancel, any failure of the read (also PackageChangedDuringReadException, when the holder
+                    // is gone after Stop or the package closed) is a cancel: the caller no longer wants the data.
+                    if (cancellationToken.IsCancellationRequested) done.TrySetCanceled(cancellationToken);
+                    else done.TrySetException(ex);
                 }
             }
         }
@@ -493,13 +572,26 @@ public partial class MainWindowViewModel
                 throw new PackageChangedDuringReadException();
             }
 
+            // A cancel during the read is a cancel, not a change of the package.
+            cancellationToken.ThrowIfCancellationRequested();
             if (!IsValid()) throw new PackageChangedDuringReadException();
             lock (_reads)
             {
-                if (_readEntries.Add(entry)) _reads.Add((entry, data));
+                if (_readEntries.Add(entry)) _reads.Add(new SimDataRead(entry, data.Length, SHA256.HashData(data.Span)));
             }
             return data;
         }
+    }
+
+    /// <summary>One resource that a check or a review read: its entry, and the length and the SHA-256 hash of its data.</summary>
+    /// <param name="Entry">The entry that was read.</param>
+    /// <param name="Length">The length of its data in bytes.</param>
+    /// <param name="Hash">The SHA-256 hash of its data.</param>
+    private sealed record SimDataRead(IResourceIndexEntry Entry, int Length, byte[] Hash)
+    {
+        /// <summary>Whether <paramref name="data"/> is the data that was read.</summary>
+        public bool IsSameData(ReadOnlySpan<byte> data) =>
+            data.Length == Length && SHA256.HashData(data).AsSpan().SequenceEqual(Hash);
     }
 
     // ---- the review and the update ----
@@ -569,21 +661,41 @@ public partial class MainWindowViewModel
             return;
         }
 
-        UpdateNoticesFromReview(results);
-        var items = results
-            .Where(r => r.SimDataKey is not null
-                && (r.Updated.Count > 0 || r.Refused.Count > 0 || r.Outcome == SimDataUpdateOutcome.Error))
-            .Select(r => new SimDataReviewItem(r, r.SimDataKey!.Value, NameOfSimData(r.SimDataKey!.Value, r.TuningName)))
-            .ToList();
+        // The dry run held the busy state until just above, with no await since: nothing changed the package after its
+        // reads, so each entry of a result is a live entry of it.
+        var items = new List<SimDataReviewItem>();
+        var tuningErrors = new List<SimDataReviewLine>();
+        var reviewed = new List<(SimDataId Id, SimDataUpdateResult Result)>();
+        foreach (var result in results)
+        {
+            if (scope.EntryOf(result.SimDataFile) is not { } entry) continue;
+            if (entry.Key.ResourceType != SimDataTuningCheck.SimDataTypeId)
+            {
+                // A combined tuning that cannot be read: an error of that resource, not of a SimData. It is no item of
+                // the review, and the review shows it on its own line.
+                tuningErrors.Add(SimDataUpdateReviewViewModel.CombinedTuningErrorLine(entry.Key, result.Error));
+                continue;
+            }
+
+            var (place, sameKey) = PlaceOf(package, entry);
+            reviewed.Add((new SimDataId(entry.Key, place), result));
+            if (result.Updated.Count > 0 || result.Refused.Count > 0 || result.Outcome == SimDataUpdateOutcome.Error)
+                items.Add(new SimDataReviewItem(result, entry, NameOfSimData(entry, result.TuningName), place, sameKey));
+        }
+
+        UpdateNoticesFromReview(reviewed);
         if (items.Count == 0)
         {
-            StatusMessage = $"No SimData differs from its tuning ({SimDataUpdateReviewViewModel.Count(count, "SimData resource")} checked{(allOfPackage ? ", every SimData of the package" : string.Empty)}).";
+            string checkedText = $"{SimDataUpdateReviewViewModel.Count(count, "SimData resource")} checked{(allOfPackage ? ", every SimData of the package" : string.Empty)}";
+            StatusMessage = tuningErrors.Count == 0
+                ? $"No SimData differs from its tuning ({checkedText})."
+                : $"{tuningErrors[0].Text}. No other SimData differs from its tuning ({checkedText}).";
             return;
         }
 
         // The check ended: the status must not say that it still runs while the dialog is open.
         StatusMessage = $"SimData checked: {SimDataUpdateReviewViewModel.Count(items.Count, "SimData resource")} to review";
-        var review = new SimDataUpdateReviewViewModel(items, package.IsReadOnly);
+        var review = new SimDataUpdateReviewViewModel(items, package.IsReadOnly, tuningErrors);
         if (!await ResourceOpsDialogs.ShowSimDataUpdateAsync(review) || !review.CanUpdate)
         {
             StatusMessage = SimDataNotUpdatedStatus;
@@ -616,12 +728,12 @@ public partial class MainWindowViewModel
     /// loses its notice, and the count of one that still differs is the new count. The review adds no notice: the
     /// user sees the list.
     /// </summary>
-    private void UpdateNoticesFromReview(List<SimDataUpdateResult> results)
+    private void UpdateNoticesFromReview(List<(SimDataId Id, SimDataUpdateResult Result)> results)
     {
         bool changed = false;
-        foreach (var result in results)
+        foreach (var (key, result) in results)
         {
-            if (result.SimDataKey is not { } key || !_simDataNotices.TryGetValue(key, out var notice)) continue;
+            if (!_simDataNotices.TryGetValue(key, out var notice)) continue;
             int differ = result.Check?.Counts.Differ ?? 0;
             if (result.Outcome is SimDataUpdateOutcome.NoDifference or SimDataUpdateOutcome.NoTuning or SimDataUpdateOutcome.Empty
                 || (result.Outcome != SimDataUpdateOutcome.Error && differ == 0))
@@ -650,8 +762,17 @@ public partial class MainWindowViewModel
     /// built-in editor (<see cref="ChangeFromOutsideEditorAsync"/>): uncommitted edits of the SimData in the editor get
     /// the commit prompt, the write goes through <see cref="ReplaceInPlace"/>, and a deleted or superseded entry is
     /// refused as for Replace Resource. Before each write, the data that the dry run read (the SimData and the tuning
-    /// resources) must still be the data of the package; else that SimData is not written.
+    /// resources that its pairing can use) must still be the data of the package; else that SimData is not written.
+    /// Each SimData is the entry that the dry run read for it (<see cref="SimDataReviewItem.Entry"/>), so that two
+    /// SimData with one key each get their own new data.
     /// </summary>
+    /// <remarks>
+    /// The notice of a SimData of the review goes after Update when the SimData was written (also with refused values
+    /// left), and when the user saw that it is not written because a value is refused: the user saw the list and
+    /// chose. It stays for a SimData whose write failed (it changed since the review, its entry is gone, the write was
+    /// refused, the package is gone) and for one whose dry run gave an error: those still differ, as far as anyone
+    /// knows.
+    /// </remarks>
     private async Task WriteSimDataUpdatesAsync(SimDataUpdateReviewViewModel review, SimDataReadScope scope, int session)
     {
         var toWrite = review.ItemsToWrite.ToList();
@@ -668,13 +789,14 @@ public partial class MainWindowViewModel
 
         var reads = scope.Reads;
         var pending = new Queue<SimDataReviewItem>(toWrite);
+        var failedItems = new HashSet<SimDataReviewItem>(ReferenceEqualityComparer.Instance);
         (int Saves, int Holders, int Changes)? trusted = null;
         int attempts = 0;
-        bool noticesChanged = false;
 
         void Fail(SimDataReviewItem item, string reason)
         {
             failed++;
+            failedItems.Add(item);
             firstFailure ??= $"{item.Name}: {reason}";
         }
 
@@ -682,7 +804,7 @@ public partial class MainWindowViewModel
         {
             if (trusted != PackageMarks() || BusyHolder != null)
             {
-                var verify = await VerifySimDataSnapshotsAsync(pending.ToList(), reads, session);
+                var verify = await VerifySimDataSnapshotsAsync(pending.ToList(), reads, scope, session);
                 if (verify is null)
                 {
                     foreach (var gone in pending) Fail(gone, "the package is no longer open");
@@ -693,7 +815,7 @@ public partial class MainWindowViewModel
                 var still = new Queue<SimDataReviewItem>();
                 foreach (var item in pending)
                 {
-                    if (verify.Value.Changed.Contains(item.Key)) Fail(item, SimDataChangedSinceReviewReason);
+                    if (verify.Value.Failed.TryGetValue(item, out var reason)) Fail(item, reason);
                     else still.Enqueue(item);
                 }
                 pending = still;
@@ -703,8 +825,7 @@ public partial class MainWindowViewModel
 
             var next = pending.Peek();
             // No await since the check of the snapshot: the entry is the one that it read.
-            var read = reads.FirstOrDefault(r => r.Entry.Key == next.Key).Entry;
-            var entry = _package is { } open && read is not null ? FindLiveEntry(open, read) : null;
+            var entry = _package is { } open ? FindLiveEntry(open, next.Entry) : null;
             var row = entry is null ? null : Resources.FirstOrDefault(r => ReferenceEquals(r.Entry, entry));
             if (entry is null || row is null)
             {
@@ -755,7 +876,6 @@ public partial class MainWindowViewModel
             {
                 written++;
                 refusedValuesLeft += next.Result.Refused.Count;
-                noticesChanged |= _simDataNotices.Remove(next.Key);
             }
             else
             {
@@ -763,10 +883,14 @@ public partial class MainWindowViewModel
             }
         }
 
-        // The user chose for each SimData of the review: the notice of the reviewed SimData goes, also of one that was
-        // not written (it stays in the review list until the next commit of its tuning).
+        // See the remarks: the notice goes for each SimData of the review, except one whose write failed or whose dry
+        // run gave an error.
+        bool noticesChanged = false;
         foreach (var item in review.Items)
-            noticesChanged |= _simDataNotices.Remove(item.Key);
+        {
+            if (failedItems.Contains(item) || item.Result.Outcome == SimDataUpdateOutcome.Error) continue;
+            noticesChanged |= _simDataNotices.Remove(new SimDataId(item.Key, item.Place));
+        }
         if (noticesChanged) OnSimDataNoticesChanged();
 
         var status = $"SimData update: {written:N0} written, {refused:N0} not written because a value is refused, {failed:N0} failed";
@@ -795,32 +919,51 @@ public partial class MainWindowViewModel
         return same == 1 ? byKey : null;
     }
 
+    /// <summary>The status while the update makes sure that the data of the review did not change.</summary>
+    internal const string SimDataVerifyStatus = "Making sure that the SimData and its tuning did not change since the review...";
+
+    /// <summary>
+    /// Whether the read <paramref name="read"/> of the dry run matters for the SimData of <paramref name="item"/>: the
+    /// SimData itself, a resource of its instance (that is not SimData), combined tuning, module tuning, and the
+    /// resource of its tuning.
+    /// </summary>
+    private static bool MattersFor(SimDataReviewItem item, SimDataRead read, SimDataReadScope scope)
+    {
+        var key = read.Entry.Key;
+        if (key.ResourceType == SimDataTuningCheck.SimDataTypeId) return ReferenceEquals(read.Entry, item.Entry);
+        return key.Instance == item.Key.Instance
+            || key.ResourceType is SimDataCheckInput.CombinedTuningTypeId or SimDataCheckInput.ModuleTuningTypeId
+            || ReferenceEquals(read.Entry, scope.EntryOf(item.Result.TuningFile))
+            || key == item.Result.TuningKey;
+    }
+
     /// <summary>
     /// Makes sure that the data that the dry run read is still the data of the package, for the SimData of
-    /// <paramref name="items"/>: each SimData itself, and each tuning resource that its pairing can use (the resources
-    /// of its instance, combined tuning, module tuning and the resource of its tuning). Reads on the UI thread, again
-    /// after a change of the package during the reads.
+    /// <paramref name="items"/>: only the reads that matter for them (<see cref="MattersFor"/>), by length and SHA-256.
+    /// Reads on the UI thread, again after a change of the package during the reads. Sets a status first: the reads
+    /// can take a moment on a large package.
     /// </summary>
-    /// <returns>The marks of the package at the check and the keys of the SimData whose data changed; null when the
-    /// package is gone.</returns>
-    private async Task<(HashSet<ResourceKey> Changed, (int Saves, int Holders, int Changes) Marks)?> VerifySimDataSnapshotsAsync(
-        List<SimDataReviewItem> items, IReadOnlyList<(IResourceIndexEntry Entry, ReadOnlyMemory<byte> Data)> reads, int session)
+    /// <returns>The marks of the package at the check and, for each item that must not be written, the reason; null
+    /// when the package is gone.</returns>
+    private async Task<(Dictionary<SimDataReviewItem, string> Failed, (int Saves, int Holders, int Changes) Marks)?> VerifySimDataSnapshotsAsync(
+        List<SimDataReviewItem> items, IReadOnlyList<SimDataRead> reads, SimDataReadScope scope, int session)
     {
-        var simDataKeys = items.Select(i => i.Key).ToHashSet();
+        StatusMessage = SimDataVerifyStatus;
+        var relevant = reads.Where(r => items.Any(i => MattersFor(i, r, scope))).ToList();
         while (true)
         {
             if (!await WaitUntilIdleInSamePackageAsync(session) || _package is not { } package) return null;
             var marks = PackageMarks();
-            var changed = new HashSet<ResourceKey>();
-            var changedTuning = new List<ResourceKey>();
-            bool again = false;
-            foreach (var (entry, data) in reads)
-            {
-                bool isSimData = entry.Key.ResourceType == SimDataTuningCheck.SimDataTypeId;
-                if (isSimData && !simDataKeys.Contains(entry.Key)) continue;
 
+            // For each read whose data is not the data of the review: null when it changed, else the reason why it
+            // cannot be read now.
+            var notSame = new Dictionary<SimDataRead, string?>(ReferenceEqualityComparer.Instance);
+            bool again = false;
+            foreach (var read in relevant)
+            {
                 bool same;
-                if (FindLiveEntry(package, entry) is not { } current)
+                string? error = null;
+                if (FindLiveEntry(package, read.Entry) is not { } current)
                 {
                     same = false;
                 }
@@ -828,15 +971,16 @@ public partial class MainWindowViewModel
                 {
                     try
                     {
-                        if (SimDataReadForTesting is { } hold) await hold(entry.Key);
+                        if (SimDataReadForTesting is { } hold) await hold(read.Entry.Key);
                         var now = await package.GetResourceDataAsync(current);
-                        same = now.Span.SequenceEqual(data.Span);
+                        same = read.IsSameData(now.Span);
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException && ex is not OutOfMemoryException)
                     {
                         // A change of the package under the read is checked below; else data that cannot be read now
-                        // is not the data of the review.
+                        // is not the data of the review, and the reason names the cause.
                         same = false;
+                        error = $"{SimDataUpdateReviewViewModel.KeyText(read.Entry.Key)} cannot be read: {SimDataUpdateReviewViewModel.Printable(ErrorText.Of(ex))}";
                     }
                 }
 
@@ -847,22 +991,24 @@ public partial class MainWindowViewModel
                     break;
                 }
 
-                if (same) continue;
-                if (isSimData) changed.Add(entry.Key);
-                else changedTuning.Add(entry.Key);
+                if (!same) notSame[read] = error;
             }
 
             if (again) continue;
+            var failed = new Dictionary<SimDataReviewItem, string>(ReferenceEqualityComparer.Instance);
             foreach (var item in items)
             {
-                if (changedTuning.Any(k => k.Instance == item.Key.Instance
-                        || k.ResourceType is SimDataCheckInput.CombinedTuningTypeId or SimDataCheckInput.ModuleTuningTypeId
-                        || k == item.Result.TuningKey))
+                string? reason = null;
+                foreach (var (read, error) in notSame)
                 {
-                    changed.Add(item.Key);
+                    if (!MattersFor(item, read, scope)) continue;
+                    reason = error ?? SimDataChangedSinceReviewReason;
+                    if (error is not null) break;
                 }
+
+                if (reason is not null) failed[item] = reason;
             }
-            return (changed, marks);
+            return (failed, marks);
         }
     }
 }
