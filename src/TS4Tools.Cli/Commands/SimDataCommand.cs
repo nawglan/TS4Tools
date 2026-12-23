@@ -78,18 +78,17 @@ internal static partial class SimDataCommand
         simdata update takes the same paths, pairs SimData and tuning by the same rules, and
         writes each value that check lists as a differ line, when it is a scalar of a column that
         the SimData has: a Boolean, an integer, a Single, a String, a localization key, a
-        reference that the tuning gives as a number, or the name of the instance. A value in a
-        list item is written when check paired each item of the list with the item in its place.
+        reference (a number, or a name: the plain FNV-64 hash of the lower-case name, the form
+        that the game data holds), or the name of the instance. A value in a list item is
+        written when check paired each item of the list with the item in its place.
         It writes a value only from one plain text form: a Boolean as true, false, t or f (any
         letter case, no space around it), a number as decimal digits with an optional - and no
         leading zero, a localization key also as 0x hex, a float as digits with an optional sign,
         decimal point and exponent. A tunable of type bool reads only those four forms, and uses
-        its default for any other text (game-does-not-read). In a reference column, a text that is
-        no number is refused (reference-name): a reference tunable reads it as a name. Every
-        other form, such as 007, 0x10, True for a
-        number, or nan, is refused (form-not-written): the update makes no claim about how the
-        game reads it. check still reads all these texts (for example 1 for a Boolean, or 0x10 for
-        an integer) and counts them as before.
+        its default for any other text (game-does-not-read). Every other form, such as 007, 0x10,
+        True for a number (also in a reference column), or nan, is refused (form-not-written):
+        the update makes no claim about how the game reads it. check still reads all these
+        texts (for example 1 for a Boolean, or 0x10 for an integer) and counts them as before.
         It refuses each other difference with a reason code:
           item-count          a list with another number of items
           item-order          list items that no order makes agree
@@ -102,7 +101,6 @@ internal static partial class SimDataCommand
           game-does-not-read  a Boolean that a tunable of type bool does not read (see above)
           form-not-written    a text in a form that the update does not write (see above)
           out-of-range        a number outside the range of its column
-          reference-name      a text in a reference column that is no number: a name
           instance-name       an instance name that cannot be written (no instance, or too long)
           two-differences     two differences in one value
           xml-size-limit      a new value that would make the XML form of the SimData larger

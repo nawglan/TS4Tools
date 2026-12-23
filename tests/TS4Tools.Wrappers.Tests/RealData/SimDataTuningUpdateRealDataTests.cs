@@ -30,6 +30,7 @@ public class SimDataTuningUpdateRealDataTests(ITestOutputHelper output)
         public int OtherEffect;
         public int Planted;
         public int Restored;
+        public int RestoredNames;
         public readonly Dictionary<string, int> Refused = new(StringComparer.Ordinal);
     }
 
@@ -94,18 +95,20 @@ public class SimDataTuningUpdateRealDataTests(ITestOutputHelper output)
         output.WriteLine($"{packages} packages, {pairs} pairs, {noDifference} with no difference, {notExact} fail the exactness guard");
         foreach (var (reason, count) in notExactReasons.OrderByDescending(r => r.Value))
             output.WriteLine($"  not exact ({count}): {reason}");
-        int planted = 0, restored = 0;
+        int planted = 0, restored = 0, names = 0;
         foreach (var (name, kind) in kinds)
         {
             planted += kind.Planted;
             restored += kind.Restored;
+            names += kind.RestoredNames;
             output.WriteLine($"{name}: {kind.Candidates} candidates, {kind.Tries} tried, {kind.NotCompared} not compared, "
-                + $"{kind.OtherEffect} other effect, {kind.Planted} planted, {kind.Restored} restored exactly");
+                + $"{kind.OtherEffect} other effect, {kind.Planted} planted, {kind.Restored} restored exactly"
+                + (kind.RestoredNames > 0 ? $" ({kind.RestoredNames} given as a name in the tuning)" : string.Empty));
             foreach (var (reason, count) in kind.Refused)
                 output.WriteLine($"  refused ({count}): {reason}");
         }
 
-        output.WriteLine($"total: {planted} planted, {restored} restored exactly");
+        output.WriteLine($"total: {planted} planted, {restored} restored exactly, {names} of them given as a name in the tuning");
         foreach (var problem in problems.Take(50))
             output.WriteLine(problem);
 
@@ -270,6 +273,9 @@ public class SimDataTuningUpdateRealDataTests(ITestOutputHelper output)
         {
             case SimDataUpdateOutcome.Updated when update.NewData.AsSpan().SequenceEqual(original):
                 kind.Restored++;
+                // The check shows a name that differs as '<name> (FNV-64 <hash>)'.
+                if (update.Updated.Single().Finding.TuningValue?.Contains(" (FNV-64 ", StringComparison.Ordinal) == true)
+                    kind.RestoredNames++;
                 break;
             case SimDataUpdateOutcome.Updated:
                 problems.Add($"not restored: {pair.Source} {candidate.Kind} {update.Updated.Single().Finding.Path}");
@@ -281,14 +287,10 @@ public class SimDataTuningUpdateRealDataTests(ITestOutputHelper output)
                 reason = colon > 0 ? reason[..colon] : reason;
                 kind.Refused[reason] = kind.Refused.GetValueOrDefault(reason) + 1;
 
-                // The planted value has the type of its column and the tuning value agreed before, so only a
-                // reference that the tuning gives as a name, or a list whose items moved, can be refused.
-                if (!reason.Contains("as a name", StringComparison.Ordinal)
-                    && !reason.Contains("items in other places", StringComparison.Ordinal))
-                {
-                    problems.Add($"refused: {pair.Source} {candidate.Kind}: {update.Refused.Single().Reason}");
-                }
-
+                // The planted value has the type of its column and the tuning value agreed before, so the update must
+                // give the bytes of the game back. A reference that the tuning gives as a name is written as its plain
+                // FNV-64 hash, the form that the game data holds, so no refusal is allowed.
+                problems.Add($"refused: {pair.Source} {candidate.Kind} {update.Refused.Single().Finding.Path}: {update.Refused.Single().Reason}");
                 break;
             }
 

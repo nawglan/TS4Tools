@@ -162,7 +162,9 @@ The close of the main window while an external program is open (#324):
   `TuningXml` in `TS4Tools.Wrappers`.
 - `ts4tools simdata update <path>... [--output <new.package>] [--dry-run] [--partial] [--key <key>[,<key>..]]
   [--force] [--json]` writes the tuning values that `simdata check` finds different into the SimData (#295). It writes
-  only scalars of existing columns, and only from one plain text form of the tuning value. It refuses
+  only scalars of existing columns, and only from one plain text form of the tuning value. A reference that the
+  tuning gives as a name gets the plain FNV-64 hash of the lower-case name, the one form that the SimData of the game
+  holds (no cell of the game data of December 2026 has the high bit added). Nothing was checked in the game. It refuses
   the other differences with a reason code and a sentence. It does not write enum values and defaults. A package must
   be the only path, and the output goes to `--output`, never to the package. When no SimData needs an update, the
   output is a plain copy of the package. An unpack folder or files change in place, and SimData XML stays XML. One

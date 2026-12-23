@@ -719,7 +719,6 @@ internal static partial class SimDataCommand
         SimDataRefusalReason.GameDoesNotRead => "game-does-not-read",
         SimDataRefusalReason.FormNotWritten => "form-not-written",
         SimDataRefusalReason.OutOfRange => "out-of-range",
-        SimDataRefusalReason.ReferenceName => "reference-name",
         SimDataRefusalReason.InstanceName => "instance-name",
         SimDataRefusalReason.TwoDifferences => "two-differences",
         SimDataRefusalReason.XmlSizeLimit => "xml-size-limit",

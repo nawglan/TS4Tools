@@ -246,11 +246,55 @@ public class SimDataTuningUpdateTests
         ShouldRefuse(Update("<T n=\"c\">2f7d0004:00000000:30f0846c783606f9</T>",
             OneColumn("ResourceKey", "00B2D882-00000000-30F0846C783606F8")), "c", "resource key", SimDataRefusalReason.ResourceKey);
 
+    // The FNV-64 hash of the lower-case name: slot_OvenCook has the high bit set by the hash itself,
+    // buff_Dust_Clean_FreshNFrisky has it clear. The update writes the plain hash and never adds or clears the bit.
     [Theory]
-    [InlineData("TableSetReference")]
-    [InlineData("UInt64")]
-    public void ReferenceGivenAsAName_IsRefused(string type) =>
-        ShouldRefuse(Update("<T n=\"c\">slot_OvenCook</T>", OneColumn(type, "12")), "c", "as a name", SimDataRefusalReason.ReferenceName);
+    [InlineData("TableSetReference", "slot_OvenCook", "11606974341266322546")]
+    [InlineData("UInt64", "slot_OvenCook", "11606974341266322546")]
+    [InlineData("TableSetReference", "buff_Dust_Clean_FreshNFrisky", "3114134875984001044")]
+    [InlineData("UInt64", "buff_Dust_Clean_FreshNFrisky", "3114134875984001044")]
+    [InlineData("UInt64", " buff_Dust_Clean_FreshNFrisky\n", "3114134875984001044")]
+    [InlineData("UInt64", "BUFF_DUST_CLEAN_FRESHNFRISKY", "3114134875984001044")]
+    public void ReferenceGivenAsAName_IsWrittenAsThePlainHash(string type, string name, string hash)
+    {
+        SimDataTuningCheck.Fnv64Lower(name.Trim()).ToString(CultureInfo.InvariantCulture).Should().Be(hash);
+
+        var result = Update($"<T n=\"c\">{name}</T>", OneColumn(type, "12"));
+
+        ShouldUpdate(result, OneColumn(type, hash));
+        var cell = result.Updated.Should().ContainSingle().Which;
+        cell.OldValue.Should().Be("12");
+        cell.NewValue.Should().Be(hash);
+    }
+
+    [Fact]
+    public void ReferenceGivenAsAName_WithTheHashAndTheHighBitAdded_AgreesAndIsNotChanged()
+    {
+        // The check takes the hash with the high bit added as agreeing (it reads mods): there is no difference, so the
+        // update does not change the cell.
+        ulong added = SimDataTuningCheck.Fnv64Lower("buff_Dust_Clean_FreshNFrisky") | (1UL << 63);
+        var simData = OneColumn("UInt64", added.ToString(CultureInfo.InvariantCulture));
+
+        var result = Update("<T n=\"c\">buff_Dust_Clean_FreshNFrisky</T>", simData);
+
+        result.Outcome.Should().Be(SimDataUpdateOutcome.NoDifference, result.Error);
+        result.NewData.Should().BeNull();
+    }
+
+    [Fact]
+    public void ReferenceGivenAsAName_InAListItem_IsWritten_AndNoOtherByteChanges()
+    {
+        static byte[] Stored(string second) => SimData(Column("list", "Vector") + Column("n", "Int32"),
+            $"<L name=\"list\"><T type=\"UInt64\">11606974341266322546</T><T type=\"UInt64\">{second}</T></L><T name=\"n\">7</T>");
+
+        var result = Update("<L n=\"list\"><T>slot_OvenCook</T><T>buff_Dust_Clean_FreshNFrisky</T></L><T n=\"n\">7</T>", Stored("5"));
+
+        ShouldUpdate(result, Stored("3114134875984001044"));
+        result.Updated.Single().Finding.Path.Should().Be("list[1]");
+        var before = Encoding.UTF8.GetString(SimDataXml.ToXml(Stored("5"))).Split('\n');
+        var after = Encoding.UTF8.GetString(SimDataXml.ToXml(result.NewData!)).Split('\n');
+        Enumerable.Range(0, before.Length).Where(i => before[i] != after[i]).Should().ContainSingle();
+    }
 
     [Theory]
     [InlineData("Int8", "300")]
@@ -278,8 +322,10 @@ public class SimDataTuningUpdateTests
     [InlineData("Int32", "True", "20", SimDataRefusalReason.FormNotWritten, "refuses 'True' with and without base 0")]
     [InlineData("UInt32", "False", "20", SimDataRefusalReason.FormNotWritten, "refuses 'False' with and without base 0")]
     [InlineData("Int64", "True", "2", SimDataRefusalReason.FormNotWritten, "refuses 'True' with and without base 0")]
-    [InlineData("UInt64", "False", "6", SimDataRefusalReason.ReferenceName, "as a name")]
-    [InlineData("TableSetReference", "True", "6", SimDataRefusalReason.ReferenceName, "as a name")]
+    [InlineData("UInt64", "False", "6", SimDataRefusalReason.FormNotWritten, "refuses 'False' with and without base 0")]
+    [InlineData("TableSetReference", "True", "6", SimDataRefusalReason.FormNotWritten, "refuses 'True' with and without base 0")]
+    [InlineData("UInt64", " True ", "6", SimDataRefusalReason.FormNotWritten, "refuses ' True ' with and without base 0")]
+    [InlineData("UInt64", "007", "6", SimDataRefusalReason.FormNotWritten, "does not write '007'")]
     [InlineData("Int32", "-0x10", "20", SimDataRefusalReason.FormNotWritten, "does not write '-0x10'")]
     [InlineData("Int32", "\u00A05", "20", SimDataRefusalReason.FormNotWritten, "does not write")]
     [InlineData("Int32", "007", "20", SimDataRefusalReason.FormNotWritten, "does not write '007'")]
@@ -294,7 +340,7 @@ public class SimDataTuningUpdateTests
     {
         // GameDoesNotRead: a tunable of type bool reads with BoolWrapper (tunable.py line 57, tunable_base.py lines
         // 240-255) and uses its default for any other text (tunable.py lines 133-150).
-        // ReferenceName: in a reference column a text that int() refuses is a name (resources.py lines 254-265).
+        // True and False in a reference column: the check compares them with 1 and 0, so a hash would not agree.
         // FormNotWritten: any other text that is not in the one plain form of the column type. The game scripts do
         // not say which tunable class stands in which column type, so that sentence claims nothing about the game.
         // The check still reads all these texts, so it finds the difference.

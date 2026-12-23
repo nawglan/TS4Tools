@@ -98,11 +98,6 @@ public enum SimDataRefusalReason
     /// <summary>The number is outside the range of the column.</summary>
     OutOfRange,
 
-    /// <summary>
-    /// The text of the tuning in a reference column is no number. A reference tunable reads such a text as a name, and
-    /// the SimData can hold the hash of a name with or without the high bit.
-    /// </summary>
-    ReferenceName,
 
     /// <summary>The name of the instance cannot be written (no instance, or a name that is too long).</summary>
     InstanceName,
@@ -236,12 +231,11 @@ internal sealed record SimDataDifferCell(SimDataCellFinding Finding, SimDataInst
 /// </summary>
 /// <remarks>
 /// <para>What it writes: a Boolean, an integer of any width (also <c>TableSetReference</c> and a reference in a
-/// <c>UInt64</c> column, when the tuning gives a number), a <c>Single</c>, a <c>String</c> or <c>HashedString</c>, a
+/// <c>UInt64</c> column, given as a number or as a name, whose plain FNV-64 hash it writes), a <c>Single</c>, a <c>String</c> or <c>HashedString</c>, a
 /// localization key, and the name of the instance. A value in a list item is written when the check paired each item
 /// with the item in the same place.</para>
 /// <para>What it refuses, each with a reason: a list with another number of items, list items that no order makes
-/// agree, the option of a variant, a resource key, a reference that the tuning gives as a name (the SimData can hold
-/// its hash with or without the high bit), a number outside the range of its column, a part of a vector of floats, a
+/// agree, the option of a variant, a resource key, a number outside the range of its column, a part of a vector of floats, a
 /// cell in a list whose items the check paired with items in other places, and a SimData whose XML form does not give
 /// back the same bytes (a write would change other bytes too).</para>
 /// <para>How it writes: it changes the text of the element of the value in the XML form of
@@ -468,8 +462,8 @@ public static class SimDataTuningUpdate
     /// an integer. A tunable of type <c>bool</c> does not read <c>1</c> and uses its default, so the SimData value that
     /// the game reads from the tuning is then not the value of the text: the update refuses such a Boolean with
     /// <see cref="SimDataRefusalReason.GameDoesNotRead"/>. Every other text that is not in the one plain form of the
-    /// column type (see <see cref="GameText"/>) is refused with <see cref="SimDataRefusalReason.FormNotWritten"/>, or
-    /// in a reference column with <see cref="SimDataRefusalReason.ReferenceName"/> when it is no number. The game
+    /// column type (see <see cref="GameText"/>) is refused with <see cref="SimDataRefusalReason.FormNotWritten"/>. In a
+    /// reference column, a text that the check compares as a name is written as its plain FNV-64 hash. The game
     /// scripts do not say which tunable class stands in which column type, so these sentences claim nothing about the
     /// game beyond the Python reader that they name. The check stays as it is: it counts such a cell as before.
     /// </remarks>
@@ -543,12 +537,9 @@ public static class SimDataTuningUpdate
                 bool reference = type is SimDataType.TableSetReference or SimDataType.UInt64;
                 if (raw.Trim() is "True" or "False")
                 {
-                    // In a reference column the text is a name: get_resource_key (resources.py lines 254-265) takes the
-                    // FNV-64 hash of a text that int() refuses. Elsewhere it is a form that the update does not write.
-                    // The game scripts do not say which tunable class stands in which column type, so the sentence
-                    // claims nothing about the game.
-                    if (reference)
-                        return ReferenceName();
+                    // The check compares True and False with 1 and 0 in every integer column, also in a reference
+                    // column (SimDataTuningCheck.Integer), so a hash of the name would not agree with the check. The
+                    // sentence claims nothing about the game.
                     return new(SimDataRefusalReason.FormNotWritten, $"Python's int() refuses '{TuningXml.Cut(raw)}' with and without "
                         + "base 0, so the update does not write it as a number");
                 }
@@ -562,7 +553,18 @@ public static class SimDataTuningUpdate
                 }
 
                 if (reference)
-                    return ReferenceName();
+                {
+                    // A reference that the tuning gives as a name. The check hashes the trimmed text with
+                    // SimDataTuningCheck.Fnv64Lower and takes the hash with or without the high bit as agreeing: it is
+                    // wider than the game data on purpose, because it reads mods too. The update writes the one form
+                    // that the game data holds, the plain hash, and never adds or clears the high bit. Measured on the
+                    // game data of December 2026 (413 Simulation*.package files, 208,579 pairs): 20,564 cells give a
+                    // name (18,416 UInt64, 2,148 TableSetReference), each holds the plain FNV-64 hash of the lower-case
+                    // name, 10,780 of those hashes have the high bit set by the hash itself, and no cell has the high
+                    // bit added. Nothing was checked in the game.
+                    ulong hash = SimDataTuningCheck.Fnv64Lower(raw.Trim());
+                    return Integer(hash, bits, signed: false, type, raw.Trim(), out newText, hex: false);
+                }
 
                 return new(SimDataRefusalReason.UnreadableValue, $"the update cannot read '{TuningXml.Cut(raw)}' as a number");
             }
@@ -600,10 +602,6 @@ public static class SimDataTuningUpdate
         newText = text;
         return null;
     }
-
-    private static Refusal ReferenceName() =>
-        new(SimDataRefusalReason.ReferenceName, "the text of the tuning is no number. A reference tunable reads such a text as a name, and the SimData "
-            + "can hold the hash of a name with or without the high bit: the update does not guess which one");
 
     private static Refusal FormNotWritten(string raw, string rule) =>
         new(SimDataRefusalReason.FormNotWritten, $"{rule}, so it does not write '{TuningXml.Cut(raw)}'");

@@ -1304,22 +1304,22 @@ SimData has:
 
 - A Boolean, an integer of any width, a `Single`, a `String` or `HashedString`, a localization key, and the name of
   the instance.
-- A reference in a `TableSetReference` or a `UInt64` column, when the tuning gives it as a number.
+- A reference in a `TableSetReference` or a `UInt64` column. When the tuning gives it as a number, the update writes
+  that number. When the tuning gives it as a name (a text that is no number), the update writes the FNV-64 hash of the
+  lower-case name, with ASCII and other white space around the name removed. It writes the plain hash and never adds
+  or clears the high bit. The `updated` line shows that number as `new=`.
 - A value in a list item, when the check paired each item of the list with the item in the same place.
 
 It writes a value only from one plain text form of the tuning: a Boolean as `true`, `false`, `t` or `f` (any letter
 case, no space around it), a number as decimal digits with an optional `-` and no leading zero, a localization key
 also as `0x` hex, and a float as digits with an optional sign, decimal point and exponent. ASCII white space around a
-number is allowed, because Python strips it. The update refuses other texts with one of three codes:
+number is allowed, because Python strips it. The update refuses other texts with one of two codes:
 
 - `game-does-not-read`: a Boolean that a tunable of type `bool` does not read. Such a tunable reads only the four
   forms above. For any other text it logs an error and uses its default (`1` and ` True ` are such texts).
-- `reference-name`: in a reference column (`UInt64` or `TableSetReference`), a text that is no number, also `True`
-  or `False`. A reference tunable (`TunableReference`) reads such a text as a name and uses its FNV-64 hash. The
-  game scripts do not say which tunable class stands in a `UInt64` column, so the sentence of the refusal names
-  only that class.
 - `form-not-written`: any other text that is not in the one plain form of the column type, for example `007`,
-  `0x10`, `True` for a number, or `nan`. The update makes no claim about how the game reads it. The game scripts do
+  `0x10`, `True` for a number, or `nan`. `True` and `False` in a reference column also get this code, because the
+  check compares them with 1 and 0, not as a name. The update makes no claim about how the game reads it. The game scripts do
   not say which kind of tunable stands in which column type, and kinds of tunables read such texts in different
   ways: `int('007')` is 7 and `int('007', 0)` fails, `int('0x10')` fails and `int('0x10', 0)` is 16.
 
@@ -1342,7 +1342,6 @@ It refuses the other differences, each with a reason. Each reason has a code, fo
 | `game-does-not-read` | a Boolean that a tunable of type `bool` does not read (see above) |
 | `form-not-written` | a text in a form that the update does not write (see above) |
 | `out-of-range` | a number outside the range of its column |
-| `reference-name` | a text in a reference column that is no number: a name (the SimData can hold its hash with or without the high bit) |
 | `instance-name` | an instance name that cannot be written (no instance, or a name that is too long) |
 | `two-differences` | two differences in one value |
 | `xml-size-limit` | a new value that would make the XML form of the SimData larger than 8 MiB |
@@ -1449,12 +1448,19 @@ Limits:
 
 - It writes only what the check judges, so an enum or a default that differs stays as it is.
 - On the game data of December 2026, a test changed 4,771 cells of game SimData and ran the update on each. It gave
-  back the bytes of 4,442 exactly. It refused 329, because the tuning gives the reference as a name. 3 game SimData
+  back the bytes of all 4,771 exactly, also of the 329 cells whose tuning gives the reference as a name. 3 game SimData
   do not pass the check that their XML form gives back the same bytes, so the update refuses them. The real-data test
   `SimDataTuningUpdateRealDataTests` runs this.
 - The run keeps the new data of each SimData that it writes in memory until it writes: at most the decompressed size of
   the SimData that differ, a few times. A dry run, and a run that a refusal or an error stops, drop the data as soon
   as they know that they do not write.
+- The rule for a reference given as a name comes from the columns that the game data has. In the game data of
+  December 2026 (413 `Simulation*.package` files, 208,579 pairs), 20,564 cells give a name in the tuning (18,416 in
+  `UInt64` columns, 2,148 in `TableSetReference` columns). Each one holds the plain FNV-64 hash of the lower-case
+  name. In 10,780 of them the hash itself has the high bit set, and in none was the high bit added. No column holds
+  both forms. Most of these cells are in `Modifiers[].ModifierName` (17,404) and `slot_types[]` (1,986). `simdata
+  check` also takes the hash with the high bit added as agreeing, because a mod can hold that form, but the update
+  writes only the plain hash.
 - Nothing that the command writes was checked in the game.
 
 In the library, `SimDataCheckInput.UpdateAsync` (in `TS4Tools.Wrappers`) gives one `SimDataUpdateResult` for each

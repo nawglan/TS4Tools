@@ -834,6 +834,53 @@ public class SimDataUpdateCliTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReferenceGivenAsAName_IsWrittenAsThePlainHash(bool asJson)
+    {
+        // The new value is the number that is written: the FNV-64 hash of the lower-case name, as the game data holds it.
+        using var scratch = new Scratch();
+        string tuning = scratch.PathOf("6017E896_00000000_0000000000000002.xml");
+        string simData = scratch.PathOf("545AC67A_0017E8F6_0000000000000002.SimData.data");
+        await File.WriteAllBytesAsync(tuning, Tuning("buff_b", 2, "<T n=\"slot\">buff_Dust_Clean_FreshNFrisky</T>"), Ct);
+        static byte[] Stored(string slot) => SimDataXml.FromXml(Encoding.UTF8.GetBytes($"""
+            <SimData version="0x00000101" u="0x00000000">
+              <Instances>
+                <I name="buff_b" schema="Buff" type="Object">
+                  <T name="slot">{slot}</T>
+                </I>
+              </Instances>
+              <Schemas>
+                <Schema name="Buff" schema_hash="0xDCE584D3">
+                  <Columns>
+                    <Column name="slot" type="UInt64" flags="0x00000000"/>
+                  </Columns>
+                </Schema>
+              </Schemas>
+            </SimData>
+            """));
+        await File.WriteAllBytesAsync(simData, Stored("5"), Ct);
+        string[] json = asJson ? ["--json"] : [];
+
+        var run = await CliRunner.RunAsync(["simdata", "update", tuning, simData, .. json]);
+
+        run.ExitCode.Should().Be(0, run.Err);
+        (await File.ReadAllBytesAsync(simData, Ct)).Should().Equal(Stored("3114134875984001044"));
+        if (asJson)
+        {
+            using var doc = JsonDocument.Parse(run.Out);
+            var finding = doc.RootElement.GetProperty("findings").EnumerateArray().Should().ContainSingle().Which;
+            finding.GetProperty("status").GetString().Should().Be("updated");
+            finding.GetProperty("oldValue").GetString().Should().Be("5");
+            finding.GetProperty("newValue").GetString().Should().Be("3114134875984001044");
+        }
+        else
+        {
+            run.Out.Should().Be($"updated {Q(simData)} buff_b slot old=5 new=3114134875984001044{NL}");
+        }
+    }
+
     [Fact]
     public async Task LooseFiles_AreUpdatedInPlace()
     {
@@ -1301,7 +1348,7 @@ public class SimDataUpdateCliTests
         string[] codes =
         [
             "item-count", "item-order", "variant-option", "resource-key", "float-vector", "moved-list", "unsupported-value",
-            "unreadable-value", "game-does-not-read", "form-not-written", "out-of-range", "reference-name", "instance-name",
+            "unreadable-value", "game-does-not-read", "form-not-written", "out-of-range", "instance-name",
             "two-differences", "xml-size-limit", "not-exact",
         ];
         Enum.GetValues<SimDataRefusalReason>().Select(Commands.SimDataCommand.RefusalName).Should().Equal(codes);
