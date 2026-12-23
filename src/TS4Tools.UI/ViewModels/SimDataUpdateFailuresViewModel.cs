@@ -23,11 +23,15 @@ public sealed partial class SimDataUpdateFailuresViewModel : ViewModelBase
     /// <param name="lines">One line for each SimData whose update failed: its name, a colon and the reason. The
     /// caller makes each reason printable and hides the profile folder, as the review does.</param>
     /// <param name="stopped">Whether the user pressed Stop before the writes ended.</param>
-    public SimDataUpdateFailuresViewModel(IReadOnlyList<string> lines, bool stopped)
+    /// <param name="failedInReview">How many of the lines are of a SimData whose update failed in the review
+    /// already (its dry run gave an error); the others failed after it.</param>
+    public SimDataUpdateFailuresViewModel(IReadOnlyList<string> lines, bool stopped, int failedInReview = 0)
     {
         ArgumentNullException.ThrowIfNull(lines);
+        ArgumentOutOfRangeException.ThrowIfNegative(failedInReview);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(failedInReview, lines.Count);
         Lines = lines;
-        Introduction = IntroductionFor(lines.Count, stopped);
+        Introduction = IntroductionFor(lines.Count, stopped, failedInReview);
     }
 
     /// <summary>The text at the top of the dialog.</summary>
@@ -36,18 +40,27 @@ public sealed partial class SimDataUpdateFailuresViewModel : ViewModelBase
     /// <summary>The text at the top of the dialog for <paramref name="count"/> SimData.</summary>
     /// <param name="count">The number of SimData whose update failed.</param>
     /// <param name="stopped">Whether the user pressed Stop before the writes ended.</param>
-    internal static string IntroductionFor(int count, bool stopped) =>
+    /// <param name="failedInReview">How many of them failed in the review already.</param>
+    /// <remarks>
+    /// The end of the text is what the user does next, and it depends on when a SimData failed. After the review (it
+    /// changed since the review, it waited at Stop, its write failed): a new run of the command makes a new review,
+    /// which can write it (<see cref="NextStep"/>). In the review (the dry run gave an error, which the review
+    /// showed): a new run gives the same error while its cause is there (<see cref="FailedInReviewStep"/>), so the
+    /// text must not send the user to a new run for it.
+    /// </remarks>
+    internal static string IntroductionFor(int count, bool stopped, int failedInReview = 0) =>
         (stopped ? "The update was stopped. " : string.Empty)
         + (count == 1
             ? "The update of 1 SimData resource failed, and it was not written. The reason is after its name."
             : string.Create(CultureInfo.InvariantCulture, $"The update of {count:N0} SimData resources failed, and they were not written. The reason of each is after its name."))
-        + NextStep;
+        + (failedInReview < count ? NextStep : string.Empty)
+        + (failedInReview > 0 ? FailedInReviewStep : string.Empty);
 
-    /// <summary>
-    /// What the user does next, at the end of the introduction: the reasons name what happened ("changed since the
-    /// review", "stopped before the write"), and only a new review can write these SimData.
-    /// </summary>
+    /// <summary>The next step for a SimData that failed after the review.</summary>
     internal const string NextStep = " To try again, run Tools > Update SimData from Tuning: it makes a new review of the data as it is now.";
+
+    /// <summary>The next step for a SimData whose update failed in the review already.</summary>
+    internal const string FailedInReviewStep = " An update that failed in the review already fails again in a new review until the cause that its reason names is gone.";
 
     /// <summary>The lines of the list, one for each SimData whose update failed.</summary>
     public IReadOnlyList<string> Lines { get; }

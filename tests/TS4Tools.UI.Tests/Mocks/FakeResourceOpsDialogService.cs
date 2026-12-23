@@ -276,10 +276,10 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
         return FakeFailures.Run(nameof(OnSimDataUpdate), () => OnSimDataUpdate(review));
     }
 
-    /// <summary>Each list of SimData that Update did not write that was shown, in order.</summary>
+    /// <summary>Each list of SimData whose update failed that was shown, in order.</summary>
     public List<SimDataUpdateFailuresViewModel> SimDataFailuresShown { get; } = [];
 
-    /// <summary>Awaited while the list of SimData that Update did not write is shown: what the user does meanwhile.</summary>
+    /// <summary>Awaited while the list of SimData whose update failed is shown: what the user does meanwhile.</summary>
     public Func<Task>? WhileSimDataFailuresAreShown { get; set; }
 
     public async Task ShowSimDataUpdateFailuresAsync(SimDataUpdateFailuresViewModel failures)

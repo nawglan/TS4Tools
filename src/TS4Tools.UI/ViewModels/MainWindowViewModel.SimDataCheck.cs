@@ -25,8 +25,8 @@ namespace TS4Tools.UI.ViewModels;
 /// batch does not start it: an import, a paste, Duplicate, the DBC clean up and a merge of names (they write through
 /// <see cref="NewResource"/> with their holder, or into the package directly). A commit of combined tuning does not
 /// start it either (see <see cref="NoteResourceDataWritten"/>). Tools > Update SimData from Tuning covers them. Two
-/// commands that write no data start it too: a restore of a SimData that was marked deleted
-/// (<see cref="NoteSimDataDeletedMarksChanged"/>), and Resource Details when it gives a SimData with a notice a new
+/// commands that write no data start it too: a restore of a SimData or of another resource of its instance (its
+/// tuning) that was marked deleted (<see cref="NoteSimDataDeletedMarksChanged"/>), and Resource Details when it gives a SimData with a notice a new
 /// key (<see cref="NoteSimDataKeyChanged"/>).</para>
 /// <para>When the notice of a SimData goes: on Dismiss; when the package closes or another package opens; when Resource
 /// Details gives the SimData a new key (then the check runs for the new key, <see cref="NoteSimDataKeyChanged"/>);
@@ -170,33 +170,51 @@ public partial class MainWindowViewModel
     /// no check (<see cref="NoteResourceDataWritten"/> needs a live SimData of the instance). So the text of a notice
     /// that the restore shows again can be about a tuning that changed since, and a SimData with no notice can differ
     /// now. A notice shows at once with its old text, and the check renews or removes it.</para>
+    /// <para>A restore of another resource of an instance that has a live SimData starts the check too: that
+    /// resource can be the tuning of the SimData. While the tuning was marked deleted, a check found no tuning for
+    /// the SimData and removed its notice (no tuning pairs with it), and the restore pairs them again. Combined
+    /// tuning does not count, as for a commit.</para>
     /// <para>A restore of many rows is a batch, and a batch starts no check (see the remarks of this file): each
-    /// check makes one pass over the entries of the package. So when the command restored SimData of more than
-    /// <see cref="SimDataRestoreCheckLimit"/> instances, only the SimData with a notice get the check: no more than
-    /// the notices, and each of them shows a text that can be old. Tools > Update SimData from Tuning covers the
-    /// others.</para>
+    /// check makes one pass over the entries of the package. So when the command gives more than
+    /// <see cref="SimDataRestoreCheckLimit"/> instances to check, only the instances of a SimData with a notice get
+    /// the check: no more than the notices, and each of them shows a text that can be old. Tools > Update SimData
+    /// from Tuning covers the others.</para>
     /// </remarks>
     private void NoteSimDataDeletedMarksChanged(List<IResourceIndexEntry> restored)
     {
         if (_simDataNotices.Count > 0) OnSimDataNoticesChanged();
         if (restored.Count == 0 || !SettingsService.Instance.Settings.CheckSimDataAfterCommit) return;
 
-        var withNotice = _simDataNotices.Values.Select(n => n.Entry).OfType<object>()
-            .ToHashSet(ReferenceEqualityComparer.Instance);
-        var all = new HashSet<ulong>();
-        var noticed = new HashSet<ulong>();
+        // An instance counts when the command restored a SimData of it, or another resource of it (its tuning, which
+        // is not combined tuning) while a SimData of it is live: the check then pairs that SimData with it again.
+        var restoredSimData = new HashSet<ulong>();
+        var restoredOther = new HashSet<ulong>();
         foreach (var entry in restored)
         {
-            if (entry.IsDeleted || entry.Key.ResourceType != SimDataTuningCheck.SimDataTypeId) continue;
-            all.Add(entry.Key.Instance);
-            if (withNotice.Contains(entry)) noticed.Add(entry.Key.Instance);
+            if (entry.IsDeleted) continue;
+            if (entry.Key.ResourceType == SimDataTuningCheck.SimDataTypeId) restoredSimData.Add(entry.Key.Instance);
+            else if (entry.Key.ResourceType != SimDataCheckInput.CombinedTuningTypeId) restoredOther.Add(entry.Key.Instance);
         }
 
-        foreach (var instance in all.Count > SimDataRestoreCheckLimit ? noticed : all) StartSimDataCheck(instance);
+        restoredOther.ExceptWith(restoredSimData);
+        if (restoredOther.Count > 0 && _package is { } package)
+        {
+            // One pass over the entries, for the whole command. No operation holds the busy state: the command runs
+            // only when the application is idle.
+            restoredOther.IntersectWith(package.Resources
+                .Where(e => !e.IsDeleted && e.Key.ResourceType == SimDataTuningCheck.SimDataTypeId)
+                .Select(e => e.Key.Instance));
+        }
+
+        var all = restoredSimData;
+        all.UnionWith(restoredOther);
+        if (all.Count > SimDataRestoreCheckLimit)
+            all.IntersectWith(_simDataNotices.Values.Where(n => n.Entry is not null).Select(n => n.Entry!.Key.Instance));
+        foreach (var instance in all) StartSimDataCheck(instance);
     }
 
     /// <summary>
-    /// The most instances of restored SimData for which one restore starts the check of each
+    /// The most instances for which one restore starts the check of each
     /// (<see cref="NoteSimDataDeletedMarksChanged"/>). Above it the restore is a batch.
     /// </summary>
     internal const int SimDataRestoreCheckLimit = 32;
@@ -1530,6 +1548,9 @@ public partial class MainWindowViewModel
             .Where(i => !i.IsWritten(review.WriteOtherValues) && i.Result.Outcome == SimDataUpdateOutcome.Error)
             .Select(i => $"{i.ShownName}: {SimDataUpdateReviewViewModel.WithoutFinalPeriod(SimDataUpdateReviewViewModel.Printable(ErrorText.Redact(i.Result.Error)))}")
             .ToList();
+
+        // These failed in the review already: a new run does not help them (SimDataUpdateFailuresViewModel).
+        int failedInReview = failures.Count;
         int written = 0;
         bool stopped = false;
 
@@ -1691,7 +1712,7 @@ public partial class MainWindowViewModel
         // Every failure with its reason (GitHub issue 347, point 1): a new run of the command makes a new review, which
         // cannot show a reason such as "changed since the review". The dialog shows only the text made here, and
         // nothing runs after it, so a close or a change of the package while it is open changes nothing.
-        await ResourceOpsDialogs.ShowSimDataUpdateFailuresAsync(new SimDataUpdateFailuresViewModel(failures, stopped));
+        await ResourceOpsDialogs.ShowSimDataUpdateFailuresAsync(new SimDataUpdateFailuresViewModel(failures, stopped, failedInReview));
     }
 
     /// <summary>

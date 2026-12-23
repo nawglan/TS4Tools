@@ -1457,8 +1457,8 @@ public partial class MainWindowViewModel
         UpdateRowNames(items, reread: false);
 
         // A notice of a SimData that is marked deleted is hidden, and shown again after a restore. A restore also
-        // starts the check of each SimData that it restored: its tuning can have changed while it was marked (issue
-        // #347).
+        // starts the check of each SimData that it restored, and of the SimData of each tuning that it restored: the
+        // other one of the pair can have changed while this one was marked (issue #347).
         NoteSimDataDeletedMarksChanged(restored);
 
         SetPackageDirty(true);

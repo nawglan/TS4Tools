@@ -11,7 +11,7 @@
         WindowStartupLocation="CenterOwner"
         CanResize="True">
     <!-- No legacy counterpart: s4pe does not compare a tuning with its SimData (GitHub issue 347, point 1). The list of
-         each SimData that Update did not write, with its reason. It shows only text. -->
+         each SimData whose update failed, with its reason. It shows only text. -->
 
     <DockPanel Margin="16">
         <!-- Copy puts the text at the top and the lines on the clipboard, as in the review. -->

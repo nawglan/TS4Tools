@@ -1173,6 +1173,11 @@ public sealed class SimDataNoticeTests : IDisposable
         (await DataOfAsync(package, SimDataB)).Should().Equal(SimData("buff_b", 20));
         vm.SimDataNoticeText.Should().Be("The SimData of buff_b differs from its tuning in 1 value.",
             "the notice stays for a SimData whose dry run gave an error");
+
+        // The list of failures does not send the user to a new run: it would give the same error (issue #347).
+        _ops.SimDataFailuresShown.Should().ContainSingle().Which.Introduction.Should().Be(
+            "The update of 1 SimData resource failed, and it was not written. The reason is after its name."
+            + " An update that failed in the review already fails again in a new review until the cause that its reason names is gone.");
     }
 
     // ---- notices whose SimData changed ----
@@ -2152,6 +2157,38 @@ public sealed class SimDataNoticeTests : IDisposable
 
         read.Should().BeEquivalentTo(new ulong[] { 2 }, "a restore of this many SimData is a batch: only buff_b has a notice");
         vm.SimDataNoticeText.Should().Be("The SimData of buff_b differs from its tuning in 1 value.");
+    }
+
+    [Fact]
+    public async Task Restore_OfTheTuning_AfterACheckThatFoundNoTuning_ShowsTheNoticeAgain()
+    {
+        var package = CreatePackage(moodB: 20);
+        var vm = await WithNoticeAsync(package, TuningText("buff_b", 2, 5));
+        await SelectAsync(vm, TuningB);
+        vm.ToggleDeletedCommand.Execute(null);
+        vm.HasSimDataNotice.Should().BeTrue("a delete of the tuning starts no check");
+
+        // A review of the instance now finds no tuning for the SimData, and its notice goes.
+        await vm.UpdateSimDataFromTuningCommand.ExecuteAsync(null);
+        vm.HasSimDataNotice.Should().BeFalse("no tuning pairs with the SimData: " + vm.StatusMessage);
+
+        await SelectAsync(vm, TuningB);
+        vm.ToggleDeletedCommand.Execute(null);
+        await vm.SimDataChecksForTesting;
+
+        vm.SimDataNoticeText.Should().Be("The SimData of buff_b differs from its tuning in 1 value.");
+    }
+
+    [Fact]
+    public void Introduction_OfFailures_NamesTheNextStepForEachKind()
+    {
+        const string head = "The update of 2 SimData resources failed, and they were not written. The reason of each is after its name.";
+        const string run = " To try again, run Tools > Update SimData from Tuning: it makes a new review of the data as it is now.";
+        const string cause = " An update that failed in the review already fails again in a new review until the cause that its reason names is gone.";
+
+        SimDataUpdateFailuresViewModel.IntroductionFor(2, stopped: false, failedInReview: 0).Should().Be(head + run);
+        SimDataUpdateFailuresViewModel.IntroductionFor(2, stopped: false, failedInReview: 1).Should().Be(head + run + cause);
+        SimDataUpdateFailuresViewModel.IntroductionFor(2, stopped: false, failedInReview: 2).Should().Be(head + cause);
     }
 
     [Fact]

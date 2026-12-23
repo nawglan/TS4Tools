@@ -74,8 +74,10 @@ of D-0008 stays.
   every notice, also a hidden one. A restore of a SimData also runs the check after a commit for it, with its own
   rules (the setting turns it off), with or without a notice: a commit of its tuning while it was marked deleted
   started no check, so the text that the restore shows again can be old, and a SimData with no notice can differ now.
-  A restore of the SimData of more than 32 instances at once is a batch, which starts no check in D-0008: then only
-  the SimData with a notice get the check.
+  A restore of another resource of an instance with a live SimData (its tuning, but not combined tuning) runs the
+  check too: while the tuning was marked deleted, a check found no tuning for the SimData and removed its notice.
+  A restore that gives more than 32 instances to check is a batch, which starts no check in D-0008: then only the
+  SimData with a notice get the check.
 - When Resource Details gives a SimData with a notice a new key, the notice goes at once. If the resource is still a
   SimData, the check after a commit runs for its new key, with its own rules (the setting turns it off). It makes a
   new notice when the SimData differs from the tuning that pairs with it now. A notice no longer follows a SimData to
@@ -84,8 +86,10 @@ of D-0008 stays.
   its reason, one line each, with Copy and Close. The status still gives the counts and the first failure, and it is
   set before the dialog opens. A new run of the command makes a new review, so it cannot show a reason such as
   "changed since the review": the dialog is the only place for it. The dialog shows only text, and it names the next
-  step, a new run of the command. A SimData that is not written because a value is refused is not in the list: the
-  review showed it with its reason, and the status counts it.
+  step: a new run of the command for a SimData that failed after the review, and the cause to remove for a SimData
+  whose update failed in the review already (a new run gives the same error). The list holds both, because the status
+  counts both as failed and each count needs its lines. A SimData that is not written because a value is refused is
+  not in the list: the review showed it with its reason, and the status counts it on its own.
 - The check before the writes (the new reads of the data that the review read) holds the busy state, with the count
   of the reads in the progress bar and Stop, as the dry run of the review does. After Stop no further SimData is
   written: each one that waits fails with the reason "stopped before the write" and keeps its notice. The SimData
