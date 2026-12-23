@@ -30,7 +30,8 @@ namespace TS4Tools.UI.ViewModels;
 /// or it has a key of another type now, <see cref="FollowSimDataNotices"/>); when a check or a review finds no
 /// difference for it (<see cref="ApplySimDataVerdicts"/>); and after Update, for each SimData of the review except one
 /// whose write failed or whose dry run gave an error, at its write or when the dialog closes
-/// (<see cref="WriteSimDataUpdatesAsync"/>). A check or a review that cannot compare a SimData (an error of the
+/// (<see cref="WriteSimDataUpdatesAsync"/>). A SimData that is not written keeps a notice that a check made or renewed
+/// after the review: the check compared it with data that the review did not show. A check or a review that cannot compare a SimData (an error of the
 /// SimData or of its tuning, or a combined tuning that cannot be read when the SimData has no tuning) keeps its notice
 /// and does not make one. Cancel keeps every notice.</para>
 /// <para>Identity: a package can hold two live SimData with one key. Each SimData of a check or a review is its index
@@ -75,7 +76,13 @@ public partial class MainWindowViewModel
     /// <param name="Differ">The number of values that differ.</param>
     /// <param name="Entry">The entry of the SimData when the notice was made or last followed; null when it is not
     /// known (a test seam). See <see cref="FollowSimDataNotices"/>.</param>
-    private sealed record SimDataNotice(string Name, int Differ, IResourceIndexEntry? Entry);
+    /// <param name="Pass">The pass of the check or review that made the notice or last looked at it
+    /// (<see cref="ApplySimDataVerdicts"/>); 0 for the test seam. A follow of the notice to another entry keeps it.
+    /// Update uses it to remove only a notice that its own review saw (<see cref="WriteSimDataUpdatesAsync"/>).</param>
+    private sealed record SimDataNotice(string Name, int Differ, IResourceIndexEntry? Entry, long Pass = 0);
+
+    /// <summary>The number of the last pass of <see cref="ApplySimDataVerdicts"/>, for <see cref="SimDataNotice.Pass"/>.</summary>
+    private long _simDataPass;
 
     /// <summary>What one check or review found for one SimData, for its notice (<see cref="ApplySimDataVerdicts"/>).</summary>
     private enum SimDataVerdictKind
@@ -388,10 +395,14 @@ public partial class MainWindowViewModel
     /// <param name="complete">False when a result of the pass had no SimData entry: a notice with no verdict then stays.</param>
     /// <param name="addNew">Whether a SimData that differs and has no notice gets one.</param>
     /// <remarks>Call it right after <see cref="FollowSimDataNotices"/> with the same lookup, with no await between, so
-    /// that the ids of the notices and of the verdicts are the same ids.</remarks>
-    private void ApplySimDataVerdicts(HashSet<ulong>? instances, Dictionary<SimDataId, SimDataVerdict> verdicts,
+    /// that the ids of the notices and of the verdicts are the same ids. Each notice that the pass makes or looks at
+    /// (a verdict of <see cref="SimDataVerdictKind.Differs"/> or <see cref="SimDataVerdictKind.Unknown"/>) gets the
+    /// number of the pass, also when its text stays the same.</remarks>
+    /// <returns>The number of this pass.</returns>
+    private long ApplySimDataVerdicts(HashSet<ulong>? instances, Dictionary<SimDataId, SimDataVerdict> verdicts,
         bool complete, bool addNew)
     {
+        long pass = ++_simDataPass;
         bool changed = false;
         if (complete)
         {
@@ -411,21 +422,19 @@ public partial class MainWindowViewModel
                     changed |= _simDataNotices.Remove(id);
                     break;
                 case SimDataVerdictKind.Differs when has || addNew:
-                    var updated = new SimDataNotice(verdict.Name, verdict.Differ, verdict.Entry);
-                    if (notice != updated)
-                    {
-                        _simDataNotices[id] = updated;
-                        changed = true;
-                    }
+                    var updated = new SimDataNotice(verdict.Name, verdict.Differ, verdict.Entry, pass);
+                    changed |= notice is null || notice with { Pass = pass } != updated;
+                    _simDataNotices[id] = updated;
                     break;
-                case SimDataVerdictKind.Unknown when has && !ReferenceEquals(notice!.Entry, verdict.Entry):
-                    // No visible change: the notice now holds the entry that the pass read.
-                    _simDataNotices[id] = notice with { Entry = verdict.Entry };
+                case SimDataVerdictKind.Unknown when has:
+                    // No visible change: the notice now holds the entry that the pass read, and the number of the pass.
+                    _simDataNotices[id] = notice! with { Entry = verdict.Entry, Pass = pass };
                     break;
             }
         }
 
         if (changed) OnSimDataNoticesChanged();
+        return pass;
     }
 
     private void OnSimDataNoticesChanged()
@@ -1183,7 +1192,8 @@ public partial class MainWindowViewModel
                 items.Add(new SimDataReviewItem(result, entry, name, place, sameKey));
         }
 
-        ApplySimDataVerdicts(instances, verdicts, complete, addNew: false);
+        // The number of this pass marks each notice that the review saw: Update removes only those (no await between).
+        long reviewPass = ApplySimDataVerdicts(instances, verdicts, complete, addNew: false);
         if (items.Count == 0)
         {
             StatusMessage = NothingToReviewStatus(simDataResults.Select(r => r.Result.Outcome).ToList(), count,
@@ -1213,7 +1223,7 @@ public partial class MainWindowViewModel
         }
 
         // The dry run took the snapshot of the pairing with each input that had a SimData (count > 0 here).
-        await WriteSimDataUpdatesAsync(review, scope, pairing!, session);
+        await WriteSimDataUpdatesAsync(review, scope, pairing!, session, reviewPass);
     }
 
     /// <summary>
@@ -1258,19 +1268,32 @@ public partial class MainWindowViewModel
     internal const string SimDataNotUpdatedStatus = "SimData not updated";
 
     /// <summary>
-    /// The reason when a resource that the dry run read for a SimData (the SimData, its tuning, another resource of its
-    /// instance, a combined tuning or a module tuning) has other data or another key, or is gone, between the review
-    /// and the write.
+    /// The reason when the SimData or the resource of its tuning, as the dry run read them, has other data or another
+    /// key, or is gone, between the review and the write; also when the entry of the SimData has another key at the
+    /// write.
     /// </summary>
     internal const string SimDataChangedSinceReviewReason = "the SimData or its tuning changed since the review";
 
     /// <summary>
-    /// The reason when no resource that the dry run read for a SimData changed, but a resource that its pairing can use
-    /// was added, restored, marked deleted or given another key between the review and the write
-    /// (<see cref="SimDataPairingSnapshot"/>). <see cref="SimDataChangedSinceReviewReason"/> wins when both apply.
+    /// The reason when another resource that the dry run read for a SimData (a combined tuning, a module tuning or
+    /// another resource of its instance) has other data or another key, or is gone, between the review and the write,
+    /// and the SimData and its tuning did not change. <see cref="SimDataChangedSinceReviewReason"/> wins when both
+    /// apply (<see cref="SimDataItemIndex.ReasonFor"/>).
+    /// </summary>
+    internal const string SimDataInputChangedSinceReviewReason =
+        "a resource that the review read for it changed since the review (a combined tuning, a module tuning or "
+        + "another resource of its instance)";
+
+    /// <summary>
+    /// The reason when no resource that the dry run read for a SimData changed, but a resource of its instance, a
+    /// combined tuning or a module tuning was added, restored, marked deleted or given another key between the review
+    /// and the write (<see cref="SimDataPairingSnapshot"/>). The keys of the instance include every SimData of it,
+    /// which the pairing does not use: the snapshot needs them to find a SimData by its place after a save. A changed
+    /// read wins when both apply.
     /// </summary>
     internal const string SimDataPairingChangedSinceReviewReason =
-        "a resource that its pairing can use was added, removed or given another key since the review";
+        "a resource of its instance, a combined tuning or a module tuning was added, removed or given another key "
+        + "since the review";
 
     /// <summary>
     /// What a review found for the notice of one SimData: in agreement (or with no tuning, or empty), the notice goes;
@@ -1307,17 +1330,25 @@ public partial class MainWindowViewModel
     /// data, and that entry must still have the key of the dry run.
     /// </summary>
     /// <remarks>
-    /// The notice of a SimData of the review goes after Update when the SimData was written (also with refused values
-    /// left), and when the user saw that it is not written because a value is refused: the user saw the list and
-    /// chose. It stays for a SimData whose write failed (it changed since the review, its entry is gone, the write was
-    /// refused) and for one whose dry run gave an error: those still differ, as far as anyone knows. The notice of a
-    /// SimData with a refused value goes when the dialog closes, and the notice of a written SimData goes with its
-    /// write, both by the entry. So a check after a change of a tuning while the writes go on (a change from outside
-    /// the editor can be written while a commit prompt of the update is open) can make a new notice, and that notice
-    /// stays. A close of the package during the write removes every notice (<see cref="ResetSimDataChecks"/>).
+    /// <para>The notice of a SimData of the review goes after Update when the SimData was written (also with refused
+    /// values left), and when the user saw that it is not written because a value is refused: the user saw the list
+    /// and chose. It stays for a SimData whose write failed (it changed since the review, its entry is gone, the write
+    /// was refused) and for one whose dry run gave an error: those still differ, as far as anyone knows.</para>
+    /// <para>A notice that a check made or renewed after the review stays for a SimData that is not written. The
+    /// dialog blocks input to the window, but work that started before it goes on: an external editor can exit and
+    /// its commit prompt can write a tuning while the dialog is open, and the check after that write compares the
+    /// SimData with a tuning that the review did not show. So the notice of a SimData with a refused value goes when
+    /// the dialog closes only if it still has the pass of the review (<paramref name="reviewPass"/>,
+    /// <see cref="SimDataNotice.Pass"/>). The notice of a written SimData goes with its write, whatever check made
+    /// it: the check of the snapshot just found the same data as the review for everything that its pairing reads,
+    /// so a check during the dialog compared that same data, and the write makes the SimData agree. A check after a
+    /// later change of a tuning (a change from outside the editor can be written while a commit prompt of the update
+    /// is open) can make a new notice, and that notice stays. A close of the package during the write removes every
+    /// notice (<see cref="ResetSimDataChecks"/>).</para>
     /// </remarks>
+    /// <param name="reviewPass">The pass of <see cref="ApplySimDataVerdicts"/> of the review.</param>
     private async Task WriteSimDataUpdatesAsync(SimDataUpdateReviewViewModel review, SimDataReadScope scope,
-        SimDataPairingSnapshot pairing, int session)
+        SimDataPairingSnapshot pairing, int session, long reviewPass)
     {
         var toWrite = review.ItemsToWrite.ToList();
         int refused = review.Items.Count(i => !i.IsWritten(review.WriteOtherValues) && i.Result.Outcome != SimDataUpdateOutcome.Error);
@@ -1333,12 +1364,13 @@ public partial class MainWindowViewModel
         int refusedValuesLeft = 0;
 
         // The user saw that these SimData are not written because a value is refused, and chose Update: their notices
-        // go now, before the first await, while each notice still names the entry that the review read (the dialog is
-        // modal, and the review followed the notices to those entries). Later, a check after a change of their tuning
-        // during the writes can make a new notice for one of them, and that notice must stay.
+        // go now, before the first await, but only a notice that the review saw (it still has the pass of the review).
+        // A check that ran while the dialog was open (a write from an external editor or a helper that started before
+        // the review) compared them with data that the review did not show, and its notice stays. So does a notice
+        // that a check makes after this point.
         RemoveSimDataNotices(review.Items
             .Where(i => !i.IsWritten(review.WriteOtherValues) && i.Result.Outcome != SimDataUpdateOutcome.Error)
-            .Select(i => i.Entry));
+            .Select(i => i.Entry), reviewPass);
 
         var reads = scope.Reads;
         var pending = new Queue<SimDataReviewItem>(toWrite);
@@ -1428,7 +1460,10 @@ public partial class MainWindowViewModel
                         // The notice of this SimData goes with its write, not at the end of the loop: a check that a
                         // later change of its tuning starts while the loop waits (a commit prompt, the check of the
                         // snapshot) compares the new data, and a notice that it makes must stay. The write itself
-                        // starts no check (_writingSimDataUpdate).
+                        // starts no check (_writingSimDataUpdate). The notice goes whatever pass made it: the check
+                        // of the snapshot found the data of the review in each read of this SimData and the same keys
+                        // of its pairing, so a check that ran since the review compared the same data, and the
+                        // write makes the SimData agree with its tuning (see the remarks).
                         RemoveSimDataNotices([current]);
                     }
                     return new SimDataWrite(end, false, end == null ? "not written. " + StatusMessage.TrimEnd('.') : null);
@@ -1471,12 +1506,16 @@ public partial class MainWindowViewModel
     /// Removes the notice of each SimData of <paramref name="entries"/>, by the entry that the notice holds. No pass
     /// over the package: another operation can hold the busy state when the update calls it.
     /// </summary>
-    private void RemoveSimDataNotices(IEnumerable<IResourceIndexEntry> entries)
+    /// <param name="entries">The entries of the SimData.</param>
+    /// <param name="pass">When given, only a notice with this pass goes (<see cref="SimDataNotice.Pass"/>).</param>
+    private void RemoveSimDataNotices(IEnumerable<IResourceIndexEntry> entries, long? pass = null)
     {
         if (_simDataNotices.Count == 0) return;
         var set = entries.ToHashSet(ReferenceEqualityComparer.Instance);
         if (set.Count == 0) return;
-        var gone = _simDataNotices.Where(n => n.Value.Entry is { } e && set.Contains(e)).Select(n => n.Key).ToList();
+        var gone = _simDataNotices
+            .Where(n => n.Value.Entry is { } e && set.Contains(e) && (pass is null || n.Value.Pass == pass))
+            .Select(n => n.Key).ToList();
         foreach (var id in gone) _simDataNotices.Remove(id);
         if (gone.Count > 0) OnSimDataNoticesChanged();
     }
@@ -1507,6 +1546,7 @@ public partial class MainWindowViewModel
         private readonly Dictionary<IResourceIndexEntry, List<SimDataReviewItem>> _byTuningEntry = new(ReferenceEqualityComparer.Instance);
         private readonly Dictionary<ResourceKey, List<SimDataReviewItem>> _byTuningKey = [];
         private readonly Dictionary<ulong, List<SimDataReviewItem>> _byTuningInstance = [];
+        private readonly Dictionary<SimDataReviewItem, IResourceIndexEntry> _tuningEntryOf = new(ReferenceEqualityComparer.Instance);
 
         public SimDataItemIndex(List<SimDataReviewItem> items, SimDataReadScope scope)
         {
@@ -1515,7 +1555,12 @@ public partial class MainWindowViewModel
             {
                 Add(_bySimData, item.Entry, item);
                 Add(_byInstance, item.Key.Instance, item);
-                if (scope.EntryOf(item.Result.TuningFile) is { } tuning) Add(_byTuningEntry, tuning, item);
+                if (scope.EntryOf(item.Result.TuningFile) is { } tuning)
+                {
+                    Add(_byTuningEntry, tuning, item);
+                    _tuningEntryOf[item] = tuning;
+                }
+
                 if (item.Result.TuningKey is { } tuningKey)
                 {
                     Add(_byTuningKey, tuningKey, item);
@@ -1586,6 +1631,20 @@ public partial class MainWindowViewModel
 
             return found;
         }
+
+        /// <summary>
+        /// The reason for <paramref name="item"/> when <paramref name="read"/>, which matters for it, changed:
+        /// <see cref="SimDataChangedSinceReviewReason"/> when the read is the SimData of the item or the resource of
+        /// its tuning (by the entry that the dry run read for the tuning, or by the key of the tuning), else
+        /// <see cref="SimDataInputChangedSinceReviewReason"/>.
+        /// </summary>
+        public string ReasonFor(SimDataReviewItem item, SimDataRead read)
+        {
+            bool own = ReferenceEquals(read.Entry, item.Entry)
+                || (_tuningEntryOf.TryGetValue(item, out var tuning) && ReferenceEquals(read.Entry, tuning))
+                || item.Result.TuningKey == read.Key;
+            return own ? SimDataChangedSinceReviewReason : SimDataInputChangedSinceReviewReason;
+        }
     }
 
     /// <summary>
@@ -1609,7 +1668,8 @@ public partial class MainWindowViewModel
     /// delete together can leave the same keys; the resource at the place must then still hold the data of the
     /// read.</para>
     /// <para>The reason of an item: the first read that matters for it and cannot be read now, else
-    /// <see cref="SimDataChangedSinceReviewReason"/> for a read with other data or another key, else
+    /// <see cref="SimDataChangedSinceReviewReason"/> when its SimData or its tuning has other data or another key,
+    /// else <see cref="SimDataInputChangedSinceReviewReason"/> for another read with other data or another key, else
     /// <see cref="SimDataPairingChangedSinceReviewReason"/> for a change of the snapshot alone.</para>
     /// <para>Not compared: a tuning resource of another instance of the review can give a module class to this
     /// SimData (the library collects module classes from every tuning that it reads). A change of that resource fails
@@ -1677,21 +1737,23 @@ public partial class MainWindowViewModel
 
             if (again) continue;
 
-            // The reason of an item: the first read that cannot be read now and matters for it, else "changed" (see the
-            // remarks).
+            // The reason of an item: the first read that cannot be read now and matters for it, else the change of its
+            // SimData or its tuning, else the change of another read (see the remarks).
             var failed = new Dictionary<SimDataReviewItem, string>(ReferenceEqualityComparer.Instance);
             var withError = new HashSet<SimDataReviewItem>(ReferenceEqualityComparer.Instance);
             foreach (var (read, error) in notSame)
             {
                 foreach (var item in index.ItemsFor(read))
                 {
-                    if (error is null)
+                    if (error is not null)
                     {
-                        failed.TryAdd(item, SimDataChangedSinceReviewReason);
+                        if (withError.Add(item)) failed[item] = error;
                     }
-                    else if (withError.Add(item))
+                    else if (!withError.Contains(item))
                     {
-                        failed[item] = error;
+                        var reason = index.ReasonFor(item, read);
+                        if (!failed.TryGetValue(item, out var before) || before == SimDataInputChangedSinceReviewReason)
+                            failed[item] = reason;
                     }
                 }
             }

@@ -67,11 +67,16 @@ Decision: The application follows five rules.
   SimData stays until one of these: the user dismisses it; the package closes or another package opens; a later
   check after a commit or a review finds no difference for it; a later check, a review or a save finds that the
   SimData is no longer in the package (it is marked deleted, or its key has another type now); or the user clicks
-  Update in a review that lists it. After Update the notice stays only for a SimData whose write failed (it changed
-  since the review, its entry is gone, or the write was refused) or whose dry run gave an error. A
-  SimData that the review shows as not written because of a refused value loses its notice: the user saw the list
-  and chose. That notice goes when the dialog closes, and the notice of a written SimData goes at its write. So a
-  check that a change of tuning starts while the writes go on can make a new notice, and that notice stays. A check
+  Update in a review that lists it. After Update the notice that the review saw stays only for a SimData whose
+  write failed (it changed since the review, its entry is gone, or the write was refused) or whose dry run gave an
+  error. A SimData that the review shows as not written because of a refused value loses its notice: the user saw
+  the list and chose. That notice goes when the dialog closes, but only if it is still the notice that the review
+  saw. The dialog blocks input, not work that already runs: an external editor can exit and write a tuning while
+  the dialog is open. A check after that write compares the SimData with a tuning that the review did not show, so
+  the notice that it makes or renews stays. The notice of a written SimData goes at its write, whatever check made
+  it: before the write, the application found the same data and keys as the review (see Consequences), and the
+  write makes the SimData agree. So a notice that a check makes after the review stays for each SimData that is not
+  written, also when the check runs while the writes go on. A check
   or a review that cannot compare a SimData (the SimData or its tuning cannot be read, or a combined tuning that
   cannot be read can hold its tuning) keeps its notice and makes none. Cancel keeps every
   notice. A notice follows the entry of its SimData through a key change and a change of its place among SimData
@@ -121,7 +126,9 @@ marked deleted or given another key there stops the write of that SimData, and t
 makes new entries, keeps the order of the live entries and drops only the deleted ones. So after a save, the
 resource that the dry run read is the live entry with the same key and the same place among the live entries with
 that key, also when two resources have that key, and a save alone does not stop the write. If an entry with that key
-was also deleted, restored, added or given another key, the keys of the pairing differ, and the write stops. One case
+was also deleted, restored, added or given another key, the keys of the pairing usually differ, and the write stops.
+An add and a delete together can leave the same keys in the same order: a replace from outside the editor marks the
+old entry deleted and adds the new one at the end. Then the data of the resource at that place decides. One case
 is not compared: a tuning of another instance of the review can give a module class to the SimData. A change of that
 tuning stops the SimData of its own instance and the SimData whose tuning it is (the first module class of a SimData
 with no tuning of its own). It does not stop a SimData that takes a second module class from it, or a module class
