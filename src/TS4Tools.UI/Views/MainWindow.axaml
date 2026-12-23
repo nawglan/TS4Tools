@@ -299,9 +299,9 @@
              status bar and is not a status: the next status does not remove it. The notice of a SimData goes on
              Dismiss, on a close of the package or the open of another one, when a later check after a commit or a
              review finds no difference for it, when a check, a review or a save finds that the SimData is no
-             longer in the package, and after
-             Update in a review that lists it, unless its write failed or its dry run gave an error. A check or a
-             review that cannot compare the SimData keeps its notice (MainWindowViewModel.SimDataCheck.cs). No legacy
+             longer in the package, and after Update in a review that lists it, unless its write failed, its dry run
+             gave an error, or it was not written and a check made its notice after the review. A check or a review
+             that cannot compare the SimData keeps its notice (MainWindowViewModel.SimDataCheck.cs). No legacy
              counterpart: s4pe does not compare a tuning with its SimData. -->
         <Border x:Name="SimDataNoticeBar" DockPanel.Dock="Bottom" IsVisible="{Binding HasSimDataNotice}"
                 IsEnabled="{Binding !IsSaving}" Padding="8,4" BorderThickness="0,1,0,0"

@@ -183,10 +183,11 @@ The close of the main window while an external program is open (#324):
   above the status bar says so, with "Review and Update..." and "Dismiss". The notice of a SimData goes when you
   dismiss it, when the package closes, when a later check or a review finds no difference, when the SimData is no
   longer in the package at a later check, review or save (marked deleted, or given a key of another type), and after
-  Update for each SimData of the review, except one whose write failed or that could not be compared. A check or a
-  review that cannot compare a SimData (for example, its tuning cannot be read) keeps its notice. The notice stays
-  with its SimData when you change its group or instance and when you save, and it goes to the new SimData when an
-  import, a paste or a change from outside the editor replaces it. The check never changes a SimData, and a tuning
+  Update for each SimData of the review, except one whose write failed, that could not be compared, or that was not
+  written and got its notice from a check after the review. A check or a review that cannot compare a SimData (for
+  example, its tuning cannot be read) keeps its notice. The notice stays with its SimData when you change its group
+  or instance and when you save, and it goes to the new SimData when an import, a paste or a change from outside the
+  editor replaces it. The check never changes a SimData, and a tuning
   with no SimData gets none. The setting "Check the SimData after a commit of tuning" (on by default) turns the check
   off.
 - Tools > Update SimData from Tuning reviews the update of the SimData of the instances of the selected rows (#295).

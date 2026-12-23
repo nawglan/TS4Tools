@@ -63,29 +63,32 @@ from a program outside the built-in editor.
 
 Decision: The application follows five rules.
 
-- The check after a commit shows a notice bar above the status bar. It does not open a dialog. The notice of a
-  SimData stays until one of these: the user dismisses it; the package closes or another package opens; a later
-  check after a commit or a review finds no difference for it; a later check, a review or a save finds that the
-  SimData is no longer in the package (it is marked deleted, or its key has another type now); or the user clicks
-  Update in a review that lists it. After Update the notice that the review saw stays only for a SimData whose
-  write failed (it changed since the review, its entry is gone, or the write was refused) or whose dry run gave an
-  error. A SimData that the review shows as not written because of a refused value loses its notice: the user saw
-  the list and chose. That notice goes when the dialog closes, but only if it is still the notice that the review
-  saw. The dialog blocks input, not work that already runs: an external editor can exit and write a tuning while
-  the dialog is open. A check after that write compares the SimData with a tuning that the review did not show, so
-  the notice that it makes or renews stays. The notice of a written SimData goes at its write, whatever check made
-  it: before the write, the application found the same data and keys as the review (see Consequences), and the
-  write makes the SimData agree. So a notice that a check makes after the review stays for each SimData that is not
-  written, also when the check runs while the writes go on. A check
-  or a review that cannot compare a SimData (the SimData or its tuning cannot be read, or a combined tuning that
-  cannot be read can hold its tuning) keeps its notice and makes none. Cancel keeps every
-  notice. A notice follows the entry of its SimData through a key change and a change of its place among SimData
-  with one key. A replace (an import or a paste with Replace, a change from outside the editor) moves it to the new
-  entry. A save makes new entries: each save of the open package follows the notices when it starts, and when it
-  ends each notice takes the new entry at the key and the place among the live SimData with that key that its
-  SimData had. A save keeps the order of the live entries and drops only the deleted ones, so that is the same
-  SimData. A save that fails or is stopped makes no new entries. Its start still drops the notice of a SimData
-  that is marked deleted or whose key has another type now, as a check does.
+- The check after a commit shows a notice bar above the status bar. It does not open a dialog. The notice of a SimData
+  stays until one of these: the user dismisses it; the package closes or another package opens; a later check after a
+  commit or a review finds no difference for it; a later check, a review or a save finds that the SimData is no longer
+  in the package (it is marked deleted, or its key has another type now); or the user clicks Update in a review that
+  lists it. After Update the notice that the review saw stays only for a SimData whose write failed (it changed since
+  the review, its entry is gone, or the write was refused) or whose dry run gave an error. A SimData that the review
+  shows as not written because of a refused value loses its notice: the user saw the list and chose. That notice goes
+  when the dialog closes, but only if it is still the notice that the review saw. The dialog blocks input, not work that
+  already runs: an external editor can exit and write a tuning while the dialog is open. A check after that write
+  compares the SimData with a tuning that the review did not show, so the notice that it makes or renews stays. A check
+  of an instance of the review that started before the review read its data, and that still waits when the dry run ends,
+  would compare the data that the review read: the review takes it over. It cancels that check and makes the notice that
+  the check would have made, so the notice is one that the review saw. A review that is stopped, or whose package
+  closes, during its dry run takes over no check. The notice of a written SimData goes at its write, whatever check made
+  it: before the write, the application found the same data and keys as the review (see Consequences), and the write
+  makes the SimData agree. So a notice that a check makes after the review stays for each SimData that is not written,
+  also when the check runs while the writes go on. A check or a review that cannot compare a SimData (the SimData or its
+  tuning cannot be read, or a combined tuning that cannot be read can hold its tuning) keeps its notice and makes none.
+  Cancel keeps every notice, and the notices that the review made for the checks that it took over. A notice follows the
+  entry of its SimData through a key change and a change of its place among SimData with one key. A replace (an import
+  or a paste with Replace, a change from outside the editor) moves it to the new entry. A save makes new entries: each
+  save of the open package follows the notices when it starts, and when it ends each notice takes the new entry at the
+  key and the place among the live SimData with that key that its SimData had. A save keeps the order of the live
+  entries and drops only the deleted ones, so that is the same SimData. A save that fails or is stopped makes no new
+  entries. Its start still drops the notice of a SimData that is marked deleted or whose key has another type now, as a
+  check does.
 - The check runs in the background. It reads the package on the UI thread and compares on the thread pool. It does
   not hold the busy state, and it never writes.
 - Nothing is written before the user sees the review dialog and clicks Update. Cancel is the default button.

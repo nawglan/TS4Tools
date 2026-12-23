@@ -31,9 +31,12 @@ namespace TS4Tools.UI.ViewModels;
 /// difference for it (<see cref="ApplySimDataVerdicts"/>); and after Update, for each SimData of the review except one
 /// whose write failed or whose dry run gave an error, at its write or when the dialog closes
 /// (<see cref="WriteSimDataUpdatesAsync"/>). A SimData that is not written keeps a notice that a check made or renewed
-/// after the review: the check compared it with data that the review did not show. A check or a review that cannot compare a SimData (an error of the
-/// SimData or of its tuning, or a combined tuning that cannot be read when the SimData has no tuning) keeps its notice
-/// and does not make one. Cancel keeps every notice.</para>
+/// after the review: a write after the reads of the review started that check, so it compared the SimData with data
+/// that the review did not show. A check of an instance of the review that started before its reads does not run: the
+/// review takes it over and makes the notice that the check would have made (<see cref="ReviewSimDataAsync"/>). A
+/// check or a review that cannot compare a SimData (an error of the SimData or of its tuning, or a combined tuning that
+/// cannot be read when the SimData has no tuning) keeps its notice and does not make one. Cancel keeps every notice,
+/// and the notices that the review made for the checks that it took over.</para>
 /// <para>Identity: a package can hold two live SimData with one key. Each SimData of a check or a review is its index
 /// entry, not its key: the input of the library gets a unique file token for each entry
 /// (<see cref="SimDataReadScope.Register"/>), and each result gives back the token of its SimData and of its
@@ -112,7 +115,10 @@ public partial class MainWindowViewModel
 
         public int Session { get; } = session;
 
-        /// <summary>Cancelled by a new check of the same instance, or when the package goes. Disposed by the run at its end.</summary>
+        /// <summary>
+        /// Cancelled by a new check of the same instance, by a review that takes it over, or when the package goes.
+        /// Disposed by the run at its end.
+        /// </summary>
         public CancellationTokenSource Cts { get; } = new();
     }
 
@@ -388,19 +394,21 @@ public partial class MainWindowViewModel
     /// instances that the pass looked at (null: every SimData of the package), and <paramref name="verdicts"/> holds a
     /// verdict for each live SimData of them. A notice of one of those instances whose SimData has no verdict goes: no
     /// such SimData is in the package now. Else the verdict decides (<see cref="SimDataVerdictKind"/>). Only a check
-    /// after a commit makes a new notice (<paramref name="addNew"/>): the review shows its list instead.
+    /// after a commit makes a new notice (<paramref name="addNewFor"/>): the review shows its list instead. The one
+    /// exception is a review that took over the check of an instance (<see cref="ReviewSimDataAsync"/>): it makes
+    /// the notices that the check would have made.
     /// </summary>
     /// <param name="instances">The instances that the pass looked at, or null for all.</param>
     /// <param name="verdicts">The verdict of each SimData of the pass, by its id at the end of the pass.</param>
     /// <param name="complete">False when a result of the pass had no SimData entry: a notice with no verdict then stays.</param>
-    /// <param name="addNew">Whether a SimData that differs and has no notice gets one.</param>
+    /// <param name="addNewFor">The instances whose SimData gets a notice when it differs and has none; null for none.</param>
     /// <remarks>Call it right after <see cref="FollowSimDataNotices"/> with the same lookup, with no await between, so
     /// that the ids of the notices and of the verdicts are the same ids. Each notice that the pass makes or looks at
     /// (a verdict of <see cref="SimDataVerdictKind.Differs"/> or <see cref="SimDataVerdictKind.Unknown"/>) gets the
     /// number of the pass, also when its text stays the same.</remarks>
     /// <returns>The number of this pass.</returns>
     private long ApplySimDataVerdicts(HashSet<ulong>? instances, Dictionary<SimDataId, SimDataVerdict> verdicts,
-        bool complete, bool addNew)
+        bool complete, HashSet<ulong>? addNewFor)
     {
         long pass = ++_simDataPass;
         bool changed = false;
@@ -421,7 +429,7 @@ public partial class MainWindowViewModel
                 case SimDataVerdictKind.Agrees:
                     changed |= _simDataNotices.Remove(id);
                     break;
-                case SimDataVerdictKind.Differs when has || addNew:
+                case SimDataVerdictKind.Differs when has || addNewFor?.Contains(id.Key.Instance) == true:
                     var updated = new SimDataNotice(verdict.Name, verdict.Differ, verdict.Entry, pass);
                     changed |= notice is null || notice with { Pass = pass } != updated;
                     _simDataNotices[id] = updated;
@@ -564,17 +572,36 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>
+    /// Cancels the check of each instance of <paramref name="instances"/> (null: of every instance) that still waits or
+    /// runs, and takes it out of the table. Under the lock of the table, as <see cref="StartSimDataCheck"/>: a run
+    /// disposes its token source only after it left the table (<see cref="RunSimDataCheckAsync"/>). The cancelled run
+    /// ends at its next check of the token, with no result and no status.
+    /// </summary>
+    /// <returns>The instances whose check was cancelled.</returns>
+    private HashSet<ulong> CancelSimDataChecks(HashSet<ulong>? instances)
+    {
+        var cancelled = new HashSet<ulong>();
+        lock (_simDataChecks)
+        {
+            foreach (var (instance, run) in _simDataChecks.ToList())
+            {
+                if (instances is not null && !instances.Contains(instance)) continue;
+                _simDataChecks.Remove(instance);
+                run.Cts.Cancel();
+                cancelled.Add(instance);
+            }
+        }
+
+        return cancelled;
+    }
+
+    /// <summary>
     /// Cancels every check and hides the notice: the package was closed, or another one was opened
     /// (<see cref="SetPackage"/>).
     /// </summary>
     private void ResetSimDataChecks()
     {
-        lock (_simDataChecks)
-        {
-            foreach (var run in _simDataChecks.Values) run.Cts.Cancel();
-            _simDataChecks.Clear();
-        }
-
+        CancelSimDataChecks(null);
         if (_simDataNotices.Count == 0) return;
         _simDataNotices.Clear();
         OnSimDataNoticesChanged();
@@ -583,8 +610,9 @@ public partial class MainWindowViewModel
     /// <summary>
     /// The check of the SimData of one instance after a commit. It waits until no operation holds the busy state, reads
     /// the resources on the UI thread and compares them on the thread pool, and then shows or hides the notice. A
-    /// change of the package during the check starts it again; a close of the package, another package or a new check
-    /// of the instance ends it with no result. Never throws.
+    /// change of the package during the check starts it again; a close of the package, another package, a new check
+    /// of the instance or a review that takes it over (<see cref="ReviewSimDataAsync"/>) ends it with no result. Never
+    /// throws.
     /// </summary>
     /// <remarks>
     /// A check that fails (the SimData or its tuning cannot be read, a limit of the comparison) shows no dialog: the
@@ -632,7 +660,7 @@ public partial class MainWindowViewModel
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
-            // A new check of the instance, or the package went.
+            // A new check of the instance, a review that took it over, or the package went.
         }
         catch (Exception ex)
         {
@@ -729,7 +757,7 @@ public partial class MainWindowViewModel
             if (kind == SimDataVerdictKind.Unknown) notCompared.Add(entry);
         }
 
-        ApplySimDataVerdicts([instance], verdicts, complete, addNew: true);
+        ApplySimDataVerdicts([instance], verdicts, complete, addNewFor: [instance]);
         if (simDataFailure is { } failed)
         {
             // The error of a SimData wins over the error of a combined tuning: it is about the resource of the user.
@@ -1069,8 +1097,12 @@ public partial class MainWindowViewModel
     /// else null.</param>
     /// <param name="reviewScope">Which SimData the review covers (the status says so).</param>
     /// <remarks>
-    /// The review does all its work on the UI thread except the comparison. Its passes over the package and the list
-    /// use one <see cref="SimDataLookup"/> each, so they are linear in the size of the package.
+    /// <para>The review does all its work on the UI thread except the comparison. Its passes over the package and the
+    /// list use one <see cref="SimDataLookup"/> each, so they are linear in the size of the package.</para>
+    /// <para>When the dry run ends, the review takes over each check after a commit of its instances that still waits
+    /// or runs (every check, for a review of the whole package): it cancels the check and makes the notice that the
+    /// check would have made. A review that is stopped, or whose package closes, during the dry run takes over no
+    /// check: the check then runs as before.</para>
     /// </remarks>
     private async Task ReviewSimDataAsync(HashSet<ulong>? instances, SimDataReviewScope reviewScope)
     {
@@ -1098,11 +1130,16 @@ public partial class MainWindowViewModel
         SimDataPairingSnapshot? pairing = null;
         int count = 0;
         bool stopped = false;
+
+        // The instances whose check after a commit this review took over (see below).
+        HashSet<ulong> takenOver = [];
         try
         {
+            (int Saves, int Holders, int Changes) readMarks;
             while (true)
             {
-                scope = new SimDataReadScope(this, package, session, PackageMarks(), busy);
+                readMarks = PackageMarks();
+                scope = new SimDataReadScope(this, package, session, readMarks, busy);
                 var input = BuildSimDataInput(package, instances, scope, out count);
                 if (count == 0) break;
 
@@ -1118,6 +1155,17 @@ public partial class MainWindowViewModel
                     // Nothing else changes the package while the review holds the busy state, but read again if it did.
                 }
             }
+
+            // The dry run ended, and from here the review applies its verdicts on every path, with no await before
+            // that. A check after a commit of one of its instances that still waits or runs now started before the
+            // reads of the review, and it waits for the busy state that the review still holds. When it ran, it
+            // would read the data that the review just read, and its notice would get a later pass than the review:
+            // Update would then keep the notice of a SimData that the review shows as not written because of a
+            // refused value, though the user saw that and chose. So the review takes the check over: it cancels it
+            // and makes the notice that the check would have made (ApplySimDataVerdicts). A check that a write
+            // starts after this point is not cancelled. Only when the package did not change since the reads (it
+            // cannot, while the review holds the busy state): else the check runs, as it would have.
+            if (PackageMarks() == readMarks) takenOver = CancelSimDataChecks(instances);
         }
         catch (OperationCanceledException) when (busy.IsStopRequested)
         {
@@ -1149,7 +1197,8 @@ public partial class MainWindowViewModel
         if (count == 0)
         {
             // No SimData of the instances is in the package: a notice of them names a SimData that is gone.
-            ApplySimDataVerdicts(instances, [], complete: true, addNew: false);
+            // A check that the review took over would have found no SimData either, and made no notice.
+            ApplySimDataVerdicts(instances, [], complete: true, addNewFor: null);
             StatusMessage = reviewScope switch
             {
                 SimDataReviewScope.Package => "The package has no SimData to check.",
@@ -1193,7 +1242,9 @@ public partial class MainWindowViewModel
         }
 
         // The number of this pass marks each notice that the review saw: Update removes only those (no await between).
-        long reviewPass = ApplySimDataVerdicts(instances, verdicts, complete, addNew: false);
+        // A SimData of an instance whose check the review took over gets the notice that the check would have made:
+        // it stays when the user cancels the dialog, or when the review has nothing to show.
+        long reviewPass = ApplySimDataVerdicts(instances, verdicts, complete, addNewFor: takenOver);
         if (items.Count == 0)
         {
             StatusMessage = NothingToReviewStatus(simDataResults.Select(r => r.Result.Outcome).ToList(), count,
@@ -1339,7 +1390,9 @@ public partial class MainWindowViewModel
     /// its commit prompt can write a tuning while the dialog is open, and the check after that write compares the
     /// SimData with a tuning that the review did not show. So the notice of a SimData with a refused value goes when
     /// the dialog closes only if it still has the pass of the review (<paramref name="reviewPass"/>,
-    /// <see cref="SimDataNotice.Pass"/>). The notice of a written SimData goes with its write, whatever check made
+    /// <see cref="SimDataNotice.Pass"/>). A check that started before the reads of the review, and that would read
+    /// the same data later, does not give a later pass: the review took it over (<see cref="ReviewSimDataAsync"/>).
+    /// The notice of a written SimData goes with its write, whatever check made
     /// it: the check of the snapshot just found the same data as the review for everything that its pairing reads,
     /// so a check during the dialog compared that same data, and the write makes the SimData agree. A check after a
     /// later change of a tuning (a change from outside the editor can be written while a commit prompt of the update
@@ -1365,9 +1418,11 @@ public partial class MainWindowViewModel
 
         // The user saw that these SimData are not written because a value is refused, and chose Update: their notices
         // go now, before the first await, but only a notice that the review saw (it still has the pass of the review).
-        // A check that ran while the dialog was open (a write from an external editor or a helper that started before
-        // the review) compared them with data that the review did not show, and its notice stays. So does a notice
-        // that a check makes after this point.
+        // A notice with a later pass comes from a check that a write started after the reads of the review (a write
+        // from an external editor or a helper that started before the review and ended while the dialog was open): the
+        // review took over each check of its instances that started before its reads (ReviewSimDataAsync). That check
+        // compared data that the review did not show, and its notice stays. So does a notice that a check makes after
+        // this point.
         RemoveSimDataNotices(review.Items
             .Where(i => !i.IsWritten(review.WriteOtherValues) && i.Result.Outcome != SimDataUpdateOutcome.Error)
             .Select(i => i.Entry), reviewPass);
@@ -1635,14 +1690,19 @@ public partial class MainWindowViewModel
         /// <summary>
         /// The reason for <paramref name="item"/> when <paramref name="read"/>, which matters for it, changed:
         /// <see cref="SimDataChangedSinceReviewReason"/> when the read is the SimData of the item or the resource of
-        /// its tuning (by the entry that the dry run read for the tuning, or by the key of the tuning), else
+        /// its tuning (by the entry that the dry run read for the tuning), else
         /// <see cref="SimDataInputChangedSinceReviewReason"/>.
         /// </summary>
+        /// <remarks>
+        /// Not by the key of the tuning: two live resources can have that key, and only the one that the tuning came
+        /// from is the tuning. The library takes the tuning key and the tuning file of a result from one entry of its
+        /// input (a tuning file, a combined tuning or a module tuning, also for a module class), and the file is the
+        /// token of the entry that the read holds (<see cref="BuildSimDataInput"/>), so the entry finds each tuning.
+        /// </remarks>
         public string ReasonFor(SimDataReviewItem item, SimDataRead read)
         {
             bool own = ReferenceEquals(read.Entry, item.Entry)
-                || (_tuningEntryOf.TryGetValue(item, out var tuning) && ReferenceEquals(read.Entry, tuning))
-                || item.Result.TuningKey == read.Key;
+                || (_tuningEntryOf.TryGetValue(item, out var tuning) && ReferenceEquals(read.Entry, tuning));
             return own ? SimDataChangedSinceReviewReason : SimDataInputChangedSinceReviewReason;
         }
     }
