@@ -1185,7 +1185,7 @@ public sealed class SimDataNoticeTests : IDisposable
 
         _ops.SimDataReviewsShown.Should().BeEmpty();
         vm.StatusMessage.Should().Be(
-            "No SimData differs from its tuning (2 compared, 1 with no tuning in the package, every SimData of the package).");
+            "No SimData differs from its tuning (2 compared, 1 with no tuning that pairs in the package, every SimData of the package).");
     }
 
     [Fact]
@@ -1199,7 +1199,7 @@ public sealed class SimDataNoticeTests : IDisposable
 
         _ops.SimDataReviewsShown.Should().BeEmpty();
         vm.StatusMessage.Should().Be(
-            "No SimData was compared: the package holds no tuning for it (1 SimData resource checked, every SimData of the package).");
+            "No SimData was compared: no tuning of the package pairs with it (1 SimData resource checked, every SimData of the package).");
     }
 
     [Fact]
@@ -1220,7 +1220,7 @@ public sealed class SimDataNoticeTests : IDisposable
         vm.StatusMessage.Should().Be(
             "SimData update: 0 written, 0 not written because a value is refused, 2 failed. "
             + "buff_a: the SimData or its tuning changed since the review. "
-            + "1 more failed: run Tools > Update SimData from Tuning again to see it");
+            + "1 more failed: Tools > Update SimData from Tuning with no row selected lists it");
         (await DataOfAsync(package, SimDataA)).Should().Equal(SimData("buff_a", 40));
         (await DataOfAsync(package, SimDataB)).Should().Equal(SimData("buff_b", 30));
     }

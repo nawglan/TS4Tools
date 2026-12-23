@@ -1083,8 +1083,9 @@ public partial class MainWindowViewModel
 
     /// <summary>
     /// The status of a review that has nothing to show: no SimData differs. It says how many SimData were compared, and
-    /// how many were not because the package holds no tuning for them or they are empty, so that a SimData that was
-    /// not compared does not read as one that agrees. When every SimData was compared, it gives the count alone.
+    /// how many were not because no tuning of the package pairs with them or they are empty, so that a SimData that was
+    /// not compared does not read as one that agrees. "No tuning pairs" is also the case of a tuning of the instance
+    /// whose instance type does not give the group of the SimData: the text must not say that the package has none. When every SimData was compared, it gives the count alone.
     /// </summary>
     /// <param name="outcomes">The outcome of each SimData of the review (none is a change, a refusal or an error).</param>
     /// <param name="count">The number of SimData of the review.</param>
@@ -1107,12 +1108,12 @@ public partial class MainWindowViewModel
         // With a combined tuning that cannot be read, a SimData with no tuning can have its tuning there.
         var parts = new List<string>();
         if (compared > 0) parts.Add($"{compared:N0} compared");
-        if (noTuning > 0) parts.Add($"{noTuning:N0} with no tuning {(tuningError is null ? "in the package" : "found")}");
+        if (noTuning > 0) parts.Add($"{noTuning:N0} with no tuning {(tuningError is null ? "that pairs in the package" : "found")}");
         if (empty > 0) parts.Add($"{empty:N0} empty");
         string detail = string.Join(", ", parts) + suffix;
         if (compared > 0) return $"{prefix}No {other}SimData differs from its tuning ({detail}).";
         return tuningError is null && empty == 0
-            ? $"No SimData was compared: the package holds no tuning for {(noTuning == 1 ? "it" : "them")} ({SimDataUpdateReviewViewModel.Count(count, "SimData resource")} checked{suffix})."
+            ? $"No SimData was compared: no tuning of the package pairs with {(noTuning == 1 ? "it" : "them")} ({SimDataUpdateReviewViewModel.Count(count, "SimData resource")} checked{suffix})."
             : $"{prefix}No {other}SimData was compared ({detail}).";
     }
 
@@ -1310,10 +1311,12 @@ public partial class MainWindowViewModel
 
     /// <summary>
     /// The end of the status of an update when more than one SimData failed: the status names the first failure only.
-    /// A run of the review again lists each of them that still differs, with its reason, also one that had no notice.
+    /// The menu command with no row selected reviews every SimData of the package, so it lists each of them that still
+    /// differs, also one that had no notice. With a tuning or SimData row selected it reviews only that selection, so
+    /// the text names the run with no row selected.
     /// </summary>
     internal static string SimDataUpdateMoreFailed(int more) =>
-        $"{more:N0} more failed: run Tools > Update SimData from Tuning again to see {(more == 1 ? "it" : "them")}";
+        $"{more:N0} more failed: Tools > Update SimData from Tuning with no row selected lists {(more == 1 ? "it" : "them")}";
 
     /// <summary>The status while the update makes sure that the data of the review did not change.</summary>
     internal const string SimDataVerifyStatus = "Making sure that the SimData and its tuning did not change since the review...";

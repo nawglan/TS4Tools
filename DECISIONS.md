@@ -77,7 +77,8 @@ Decision: The application follows five rules.
   entry. A save makes new entries: each save of the open package follows the notices when it starts, and when it
   ends each notice takes the new entry at the key and the place among the live SimData with that key that its
   SimData had. A save keeps the order of the live entries and drops only the deleted ones, so that is the same
-  SimData. A save that fails or is stopped makes no new entries and changes no notice.
+  SimData. A save that fails or is stopped makes no new entries. Its start still drops the notice of a SimData
+  that is marked deleted or whose key has another type now, as a check does.
 - The check runs in the background. It reads the package on the UI thread and compares on the thread pool. It does
   not hold the busy state, and it never writes.
 - Nothing is written before the user sees the review dialog and clicks Update. Cancel is the default button.
