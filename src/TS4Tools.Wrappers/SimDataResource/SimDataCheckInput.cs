@@ -30,7 +30,7 @@ public sealed class SimDataCheckInput
     /// <summary>Reads the data of a resource. It throws <see cref="InvalidDataException"/> or <see cref="IOException"/> for data that cannot be read.</summary>
     public delegate ValueTask<ReadOnlyMemory<byte>> DataReader(CancellationToken cancellationToken);
 
-    private sealed record Entry(ResourceKey Key, string Source, long Size, DataReader Read);
+    private sealed record Entry(ResourceKey Key, string Source, string File, long Size, DataReader Read);
 
     /// <summary>The number of resources added.</summary>
     public int Count => _entries.Count;
@@ -41,11 +41,20 @@ public sealed class SimDataCheckInput
     /// <param name="size">The size of its data in bytes, or -1 when it is not known. A larger tuning file than
     /// <see cref="TuningXml.MaxTuningFileSize"/> is not read.</param>
     /// <param name="read">Reads its data, only when the check needs it.</param>
-    public void Add(ResourceKey key, string source, long size, DataReader read)
+    public void Add(ResourceKey key, string source, long size, DataReader read) => Add(key, source, source, size, read);
+
+    /// <summary>Adds a resource of the input that is held in a file with other resources (a package).</summary>
+    /// <param name="key">The key of the resource.</param>
+    /// <param name="source">The name of the resource in messages, for example the package path and the key.</param>
+    /// <param name="file">The path of the file that holds the resource, as a script opens it.</param>
+    /// <param name="size">The size of its data in bytes, or -1 when it is not known.</param>
+    /// <param name="read">Reads its data, only when the check needs it.</param>
+    public void Add(ResourceKey key, string source, string file, long size, DataReader read)
     {
         ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(file);
         ArgumentNullException.ThrowIfNull(read);
-        _entries.Add(new Entry(key, source, size, read));
+        _entries.Add(new Entry(key, source, file, size, read));
     }
 
     /// <summary>
@@ -96,7 +105,13 @@ public sealed class SimDataCheckInput
             {
                 check.TuningSource = pair.TuningSource;
                 result.TuningSource = pair.TuningSource;
+                check.TuningFile = result.TuningFile = pair.TuningFile;
+                check.TuningKey = result.TuningKey = pair.TuningKey;
             }
+
+            result.SimDataFile = pair.File;
+            if (result.Check is { } any)
+                any.SimDataFile = pair.File;
             if (pair.PairingWarning is not null)
                 result.Warn(pair.PairingWarning);
             yield return result;
@@ -111,15 +126,24 @@ public sealed class SimDataCheckInput
     /// <param name="Tuning">The tuning instances that pair with it (empty when none does).</param>
     /// <param name="TuningSource">The name of the tuning in messages, or null.</param>
     /// <param name="PairingWarning">A warning about the pairing, or null.</param>
+    /// <param name="File">The path of the file that holds the SimData.</param>
+    /// <param name="TuningFile">The path of the file that holds the tuning, or null.</param>
+    /// <param name="TuningKey">The key of the resource that holds the tuning, or null.</param>
     internal sealed record Pairing(ResourceKey Key, string Source, ReadOnlyMemory<byte> Binary, SimDataValueTree Tree,
-        List<TuningInstance> Tuning, string? TuningSource, string? PairingWarning)
+        List<TuningInstance> Tuning, string? TuningSource, string? PairingWarning, string File, string? TuningFile, ResourceKey? TuningKey)
     {
         /// <summary>The check of the pair, as <see cref="CheckAsync"/> gives it.</summary>
         public SimDataPairResult Compare(SimDataCheckOptions? options, CancellationToken cancellationToken)
         {
             var result = SimDataTuningCheck.Compare(Tuning, Tree, Source, Key, options, cancellationToken: cancellationToken);
+            result.SimDataFile = File;
             if (result.Outcome == SimDataPairOutcome.Compared)
+            {
                 result.TuningSource = TuningSource;
+                result.TuningFile = TuningFile;
+                result.TuningKey = TuningKey;
+            }
+
             if (PairingWarning is not null)
                 result.Warn(PairingWarning);
             return result;
@@ -200,6 +224,7 @@ public sealed class SimDataCheckInput
 
         bool moduleFilesRead = false;
         var read = new HashSet<Entry>(ReferenceEqualityComparer.Instance);
+        Dictionary<string, Entry>? bySource = null;
         foreach (var entry in simData)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -223,7 +248,7 @@ public sealed class SimDataCheckInput
 
             if (data.IsEmpty)
             {
-                yield return (new SimDataPairResult(entry.Source, entry.Key) { Outcome = SimDataPairOutcome.Empty }, null);
+                yield return (new SimDataPairResult(entry.Source, entry.Key) { Outcome = SimDataPairOutcome.Empty, SimDataFile = entry.File }, null);
                 continue;
             }
 
@@ -329,7 +354,16 @@ public sealed class SimDataCheckInput
                 }
             }
 
-            yield return (null, new Pairing(entry.Key, entry.Source, binary, tree, tuning, tuningSource, pairingWarning));
+            // The file and the key of the tuning: each tuning source is the source of an entry of the input.
+            Entry? tuningEntry = null;
+            if (tuningSource is not null)
+            {
+                bySource ??= BySource();
+                bySource.TryGetValue(tuningSource, out tuningEntry);
+            }
+
+            yield return (null, new Pairing(entry.Key, entry.Source, binary, tree, tuning, tuningSource, pairingWarning, entry.File,
+                tuningEntry?.File, tuningEntry?.Key));
         }
     }
 
@@ -367,7 +401,20 @@ public sealed class SimDataCheckInput
             or PackageFormatException;
 
     private static SimDataPairResult ErrorResult(Entry entry, string error) =>
-        new(entry.Source, entry.Key) { Outcome = SimDataPairOutcome.Error, Error = error };
+        new(entry.Source, entry.Key) { Outcome = SimDataPairOutcome.Error, Error = error, SimDataFile = entry.File };
+
+    /// <summary>The entries that are not SimData by their source, the first one for a source that two entries share.</summary>
+    private Dictionary<string, Entry> BySource()
+    {
+        var map = new Dictionary<string, Entry>(StringComparer.Ordinal);
+        foreach (var entry in _entries)
+        {
+            if (entry.Key.ResourceType != SimDataTuningCheck.SimDataTypeId)
+                map.TryAdd(entry.Source, entry);
+        }
+
+        return map;
+    }
 
     /// <summary>
     /// Reads a resource that can be a tuning file. Null instances and a null error: it is not a tuning file (another

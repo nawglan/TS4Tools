@@ -89,9 +89,12 @@ internal static partial class SimDataCommand
         True for a number (also in a reference column), or nan, is refused (form-not-written):
         the update makes no claim about how the game reads it. In a reference column the same
         code refuses a text that is no plain name: one that Python's int() reads or can read
-        (+5, 1_000, a digit of another script), one with ., / or \ or with : as its second
-        character (the game hashes only a part of it), and one with white space around it (the
-        check removes it and the game keeps it). check still reads all these
+        (+5, 1_000, a digit of another script; ASCII digits above 64 bits get out-of-range),
+        one that starts with 0x, 0b or 0o (a reader with base 0 reads it as a number), one
+        with ., / or \ or with : as its second character (the game hashes only a part of it),
+        one with white space around it (the check removes it and the game keeps it), and one
+        with a character that is not printable ASCII (the names of the game data have only
+        those). check still reads all these
         texts (for example 1 for a Boolean, or 0x10 for an integer) and counts them as before.
         It refuses each other difference with a reason code:
           item-count          a list with another number of items
@@ -390,7 +393,7 @@ internal static partial class SimDataCommand
             if (entry.IsDeleted || (filter is not null && !filter.Takes(entry.Key)))
                 continue;
             var e = entry;
-            input.Add(e.Key, path + ":" + KeyFormat.Compact(e.Key), e.MemorySize, async ct =>
+            input.Add(e.Key, path + ":" + KeyFormat.Compact(e.Key), path, e.MemorySize, async ct =>
             {
                 try
                 {
@@ -633,7 +636,8 @@ internal static partial class SimDataCommand
         {
             w.WriteStartObject();
             w.WriteString("status", status);
-            w.WriteString("source", result.SimDataSource);
+            // A path that a script opens: the package path for a resource of a package, with the key in "key".
+            w.WriteString("source", result.SimDataFile);
             if (result.SimDataKey is { } key)
                 w.WriteString("key", KeyFormat.Compact(key));
         }
@@ -666,8 +670,10 @@ internal static partial class SimDataCommand
                 SimDataCellStatus.OrderOnly => "order-only",
                 _ => "not-judged",
             });
-            if (result.TuningSource is not null)
-                w.WriteString("tuningSource", result.TuningSource);
+            if (result.TuningFile is not null)
+                w.WriteString("tuningSource", result.TuningFile);
+            if (result.TuningKey is { } tuningKey)
+                w.WriteString("tuningKey", KeyFormat.Compact(tuningKey));
             w.WriteString("instance", finding.InstanceName);
             if (finding.TuningName is not null)
                 w.WriteString("tuning", finding.TuningName);

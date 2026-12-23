@@ -875,6 +875,11 @@ public class SimDataUpdateCliTests
             finding.GetProperty("oldValue").GetString().Should().Be("5");
             finding.GetProperty("newValue").GetString().Should().Be("3114134875984001044");
             finding.GetProperty("tuningValue").GetString().Should().Be("buff_Dust_Clean_FreshNFrisky (FNV-64 3114134875984001044)");
+            // Loose files: the path of each file, and the key that its name gives.
+            finding.GetProperty("source").GetString().Should().Be(simData);
+            finding.GetProperty("key").GetString().Should().Be("545AC67A:0017E8F6:0000000000000002");
+            finding.GetProperty("tuningSource").GetString().Should().Be(tuning);
+            finding.GetProperty("tuningKey").GetString().Should().Be("6017E896:00000000:0000000000000002");
         }
         else
         {
@@ -990,9 +995,11 @@ public class SimDataUpdateCliTests
         using var doc = JsonDocument.Parse(run.Out);
         var findings = doc.RootElement.GetProperty("findings").EnumerateArray().ToList();
         findings.Select(f => f.GetProperty("status").GetString()).Should().Equal("would-update", "refused");
-        findings[0].GetProperty("source").GetString().Should().Be(Source(package, 2));
+        findings[0].GetProperty("source").GetString().Should().Be(package);
         findings[0].GetProperty("key").GetString().Should().Be("545AC67A:0017E8F6:0000000000000002");
-        findings[0].GetProperty("tuningSource").GetString().Should().Be($"{package}:6017E896:00000000:0000000000000002");
+        findings[0].GetProperty("tuningSource").GetString().Should().Be(package);
+        findings[0].GetProperty("tuningKey").GetString().Should().Be("6017E896:00000000:0000000000000002");
+        findings[1].GetProperty("source").GetString().Should().Be(package);
         findings[0].GetProperty("path").GetString().Should().Be("mood_weight");
         findings[0].GetProperty("type").GetString().Should().Be("Int32");
         findings[0].GetProperty("oldValue").GetString().Should().Be("20");

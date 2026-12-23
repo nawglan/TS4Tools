@@ -1265,9 +1265,13 @@ lines follow the same rule, after the profile folder is hidden. A path has colum
 n of a list in the tuning, and `/option` for the value of a variant. The summary on stderr counts the compared cells,
 the differences, the lists in another order and the cells that were not judged, by reason. `--json` writes
 `{"findings": [...], "summary": {...}}` on stdout. A finding has `status` (`differ`, `error`, `warning`, and with
-`--all` also `order-only`, `not-judged`, `no-tuning`), `source`, `key`, `tuningSource`, `instance`, `tuning`, `path`,
-`type`, `reason`, `tuningValue`, `simDataValue`, and `text` for an error or a warning. `source` and `tuningSource`
-hold the path as it is, because a script opens it. `text` hides the profile folder, as the lines on stderr do. A field
+`--all` also `order-only`, `not-judged`, `no-tuning`), `source`, `key`, `tuningSource`, `tuningKey`, `instance`,
+`tuning`, `path`, `type`, `reason`, `tuningValue`, `simDataValue`, and `text` for an error or a warning. `source` and
+`tuningSource` hold the path of a file as it is, because a script opens it: for a resource of a package, the package
+path. `key` and `tuningKey` hold the keys of the SimData and of the resource that holds the tuning (a tuning file, or
+the combined tuning of a game package). For a file of an unpack folder or a loose file, they are the keys that the file
+names give. The text lines show the package and the key in one part, `<package>:<key>`, and the JSON has them in two
+fields. `text` hides the profile folder, as the lines on stderr do. A field
 with no value is left out: an error of a path has only `status`, `source` and `text`, and only a `not-judged` finding
 has `reason`. The summary has `complete`: false when the run stopped (cancelled or failed), and the document is still
 valid JSON. Exit code 1 means a difference, or a path or resource that cannot be read.
@@ -1307,8 +1311,9 @@ SimData has:
 - A reference in a `TableSetReference` or a `UInt64` column. When the tuning gives it as a number, the update writes
   that number. When the tuning gives it as a plain name, the update writes the FNV-64 hash of the lower-case name. It
   writes the plain hash and never adds or clears the high bit. The `updated` line shows the name with its hash as
-  `tuning=` and the number that it writes as `new=`. A plain name has no white space around it, no `.`, `/` or `\`,
-  no `:` as its second character, and is no text that Python's `int()` reads or can read (see `form-not-written`).
+  `tuning=` and the number that it writes as `new=`. A plain name has only printable ASCII characters (a space only
+  inside it), no `.`, `/` or `\`, no `:` as its second character, does not start with `0x`, `0b` or `0o`, and is no
+  text that Python's `int()` reads or can read (see `form-not-written`).
 - A value in a list item, when the check paired each item of the list with the item in the same place.
 
 It writes a value only from one plain text form of the tuning: a Boolean as `true`, `false`, `t` or `f` (any letter
@@ -1325,11 +1330,18 @@ number is allowed, because Python strips it. The update refuses other texts with
   - A text that Python's `int()` reads or can read, for example `+5`, `1_000` or a digit of another script. The rule:
     after the removal of every white space, every control character, `_`, `+` and `-`, at least one character is
     left and each one is a decimal digit (Unicode category Nd). The game's reader for a reference name
-    (`get_resource_key`) tries `int(text)` first and hashes the text only when `int()` refuses it.
+    (`get_resource_key`) tries `int(text)` first and hashes the text only when `int()` refuses it. One exception: a
+    number of ASCII digits (with an optional `-`) that is larger than 64 bits gets `out-of-range`.
+  - A text that starts, after an optional `+` or `-`, with `0x`, `0b` or `0o` in any letter case. `int(text)` refuses
+    it, but a reader with base 0 (`int(text, 0)`) reads it as a number or tries to.
   - A text with `.`, `/` or `\`, or with `:` as its second character. `get_resource_key` hashes only the part after
     the last path separator (on Windows also after a drive) and before the extension.
   - A text with white space around it. The check removes it before it hashes the name, and `get_resource_key` keeps
     it.
+  - A text with a character that is not printable ASCII (0x20 to 0x7E), for example `buff_Café` or a newline inside.
+    The 1,414 names of the game data of December 2026 that the check compares as a name use only `0`-`9`, `A`-`Z`,
+    `a`-`z`, `_` and a space inside four of them (for example `puheadModifier_ Ears_RotateIn`). The lower-case rule
+    of the game for the hash of other characters is not visible.
 
   The update makes no claim about how the game reads the other texts of this code. The game scripts do
   not say which kind of tunable stands in which column type, and kinds of tunables read such texts in different

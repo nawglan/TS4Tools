@@ -203,6 +203,18 @@ public sealed class SimDataPairResult
     /// <summary>The name of the tuning in messages, when one paired with the SimData.</summary>
     public string? TuningSource { get; internal set; }
 
+    /// <summary>
+    /// The path of the file that holds the SimData, as a script opens it: the package path for a resource of a package,
+    /// else <see cref="SimDataSource"/>.
+    /// </summary>
+    public string SimDataFile { get => field ?? SimDataSource; internal set; }
+
+    /// <summary>The path of the file that holds the tuning (the package path for a package), when one paired.</summary>
+    public string? TuningFile { get; internal set; }
+
+    /// <summary>The key of the resource that holds the tuning (a tuning file or the combined tuning), when it is known.</summary>
+    public ResourceKey? TuningKey { get; internal set; }
+
     /// <summary>The name of the tuning instance (or module class) of the first instance of the SimData that paired.</summary>
     public string? TuningName { get; internal set; }
 

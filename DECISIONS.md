@@ -74,12 +74,15 @@ Decision: `ts4tools simdata update` follows four rules.
 - It writes a reference that the tuning gives as a plain name as the plain FNV-64 hash of the lower-case name, and
   never adds or clears the high bit. `simdata check` stays wider: it accepts the hash with or without the high bit,
   because it reads mods. It refuses a text that is no plain name, with the code `form-not-written`: a text that
-  Python's `int()` reads or can read (`+5`, `1_000`, a digit of another script), a text with `.`, `/` or `\` or with
-  `:` as its second character, and a text with white space around it. The reason: the game's reader for a reference
+  Python's `int()` reads or can read (`+5`, `1_000`, a digit of another script), except a number of ASCII digits
+  larger than 64 bits, which gets `out-of-range`, a text that starts with `0x`, `0b` or `0o` (a reader with base 0
+  reads it as a number), a text with `.`, `/` or `\` or with `:` as its second character, a text with white space
+  around it, and a text with a character that is not printable ASCII. The reason: the game's reader for a reference
   name (`get_resource_key`, `core/sims4/resources.py` lines 254-265) tries `int(text)` first, and when `int()`
   refuses the text, it hashes only the part after the last path separator and before the extension, with no trim.
   The check trims the text and hashes all of it, so a hash of such a text can differ from the one that the game
-  makes. No name cell of the game data of December 2026 has such a text.
+  makes. The names of the game data of December 2026 have only printable ASCII characters, and the lower-case rule of
+  the game for other characters is not visible. No name cell of that game data has a text that the update refuses.
 
 Options that were not taken:
 
@@ -103,7 +106,8 @@ Options that were not taken:
 Consequences: On the game data of December 2026, the real-data test changed 4,771 cells, and the update gave back
 the exact bytes of all of them. The rule for a reference name comes from the columns that the game data has. A mod
 whose SimData holds a hash with the high bit added agrees for the check, and a cell of that mod that differs gets
-the plain hash. The refusal codes are part of the output and of the JSON document, so a change of the meaning of a
+the plain hash. A mod whose reference names have characters that are not printable ASCII (a name in another
+language) gets `form-not-written` for each such cell, and the author must give the number. The refusal codes are part of the output and of the JSON document, so a change of the meaning of a
 code breaks a script that reads it. Two things are worth a new look at these rules: a test in the game of a value
 that the command wrote, and a table of the tunable class of each column, which would let the update write the
 texts that the third rule refuses.

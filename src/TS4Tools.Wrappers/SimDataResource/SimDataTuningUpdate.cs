@@ -140,6 +140,18 @@ public sealed class SimDataUpdateResult
     /// <summary>The name of the tuning in messages, when one paired with the SimData.</summary>
     public string? TuningSource { get; internal set; }
 
+    /// <summary>
+    /// The path of the file that holds the SimData, as a script opens it: the package path for a resource of a package,
+    /// else <see cref="SimDataSource"/>.
+    /// </summary>
+    public string SimDataFile { get => field ?? SimDataSource; internal set; }
+
+    /// <summary>The path of the file that holds the tuning (the package path for a package), when one paired.</summary>
+    public string? TuningFile { get; internal set; }
+
+    /// <summary>The key of the resource that holds the tuning (a tuning file or the combined tuning), when it is known.</summary>
+    public ResourceKey? TuningKey { get; internal set; }
+
     /// <summary>The name of the tuning instance (or module class) of the first instance of the SimData that paired.</summary>
     public string? TuningName { get; internal set; }
 
@@ -204,6 +216,9 @@ public sealed class SimDataUpdateResult
             Error = done.Error,
             TuningName = done.TuningName,
             TuningSource = done.TuningSource,
+            TuningFile = done.TuningFile,
+            TuningKey = done.TuningKey,
+            SimDataFile = done.SimDataFile,
         };
         foreach (var warning in done.Warnings)
             result.Warn(warning);
@@ -571,11 +586,27 @@ public static class SimDataTuningUpdate
                         + "and it writes a number only from decimal digits with an optional '-' and no leading zero");
                 }
 
+                if (reference && GameText.BasePrefix(raw))
+                {
+                    // Python's int(text) refuses 0x, 0b and 0o, but a reader with base 0 (tunable.py line 1390) reads
+                    // such a text as a number or tries to, so it is no plain name.
+                    return FormNotWritten(raw, "the text starts with 0x, 0b or 0o, which a reader with base 0 reads as a number, so the update "
+                        + "does not write it as a name");
+                }
+
                 if (reference && raw.Length != raw.Trim().Length)
                 {
                     // The check trims the text before it hashes it, and get_resource_key hashes the text as it is.
                     return FormNotWritten(raw, "the text has white space around it, which the check removes and the game's reader for a "
                         + "reference name (get_resource_key) keeps, so the update does not write a hash");
+                }
+
+                if (reference && !GameText.PrintableAscii(raw))
+                {
+                    // Each name of the game data of December 2026 has only printable ASCII characters (a space inside
+                    // four of them). The lower-case rule of the game for the hash of other characters is not visible.
+                    return FormNotWritten(raw, "the update writes the hash of a name only from printable ASCII characters, because the names "
+                        + "of the game data have only those");
                 }
 
                 if (reference && !GameText.PlainName(raw))
@@ -948,6 +979,22 @@ internal static class GameText
 
         return digit;
     }
+
+    /// <summary>True when the text starts, after an optional <c>+</c> or <c>-</c>, with <c>0x</c>, <c>0b</c> or <c>0o</c> in any letter case.</summary>
+    internal static bool BasePrefix(string text)
+    {
+        var span = text.AsSpan();
+        if (span.StartsWith("+") || span.StartsWith("-"))
+            span = span[1..];
+        return span.Length >= 2 && span[0] == '0' && (span[1] | 0x20) is 'x' or 'b' or 'o';
+    }
+
+    /// <summary>
+    /// True when each character is printable ASCII (0x20 to 0x7E). Measured on the game data of December 2026: the
+    /// 1,414 names that the check compares as a name use only space, <c>0</c>-<c>9</c>, <c>A</c>-<c>Z</c>, <c>_</c>
+    /// and <c>a</c>-<c>z</c>, and four of them have a space inside (for example <c>puheadModifier_ Ears_RotateIn</c>).
+    /// </summary>
+    internal static bool PrintableAscii(string text) => text.AsSpan().IndexOfAnyExceptInRange(' ', '~') < 0;
 
     /// <summary>True for ASCII digits with an optional <c>-</c>, after the removal of white space around them.</summary>
     internal static bool AsciiDecimal(string text)

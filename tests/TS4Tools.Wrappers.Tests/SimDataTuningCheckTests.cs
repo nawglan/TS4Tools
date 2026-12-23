@@ -1101,9 +1101,33 @@ public class SimDataTuningCheckTests
         var first = (await RunAsync(fromCombined)).Should().ContainSingle().Which;
         first.Outcome.Should().Be(SimDataPairOutcome.Compared, first.Error);
         first.TuningSource.Should().Be("combined");
+        first.TuningFile.Should().Be("combined", "with no file the source is the file");
+        first.TuningKey.Should().Be(new ResourceKey(0x62E94D38, 0, 1), "the key of the combined tuning");
+        first.SimDataFile.Should().Be("simdata");
         var second = (await RunAsync(fromSameInstance)).Should().ContainSingle().Which;
         second.Outcome.Should().Be(SimDataPairOutcome.Compared, second.Error);
         second.TuningSource.Should().Be("module");
+    }
+
+    [Fact]
+    public async Task Input_ResourceOfAPackage_GivesThePathOfTheFileAndTheKeys()
+    {
+        // A resource of a package: the source in messages holds the package and the key, the file is the package path.
+        var simData = Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">3</T>", name: "x"));
+        var tuning = "<I c=\"Buff\" i=\"buff\" m=\"buffs.buff\" n=\"x\" s=\"9\"><T n=\"c\">2</T></I>"u8.ToArray();
+        var input = new SimDataCheckInput();
+        var tuningKey = new ResourceKey(0x6017E896, 0, 9);
+        input.Add(tuningKey, "p.package:tuning", "p.package", tuning.Length, Bytes(tuning));
+        input.Add(new ResourceKey(0x545AC67A, 0x0017E8F6, 9), "p.package:simdata", "p.package", -1, simData);
+
+        var result = (await RunAsync(input)).Should().ContainSingle().Which;
+
+        result.Outcome.Should().Be(SimDataPairOutcome.Compared, result.Error);
+        result.SimDataSource.Should().Be("p.package:simdata");
+        result.SimDataFile.Should().Be("p.package");
+        result.TuningSource.Should().Be("p.package:tuning");
+        result.TuningFile.Should().Be("p.package");
+        result.TuningKey.Should().Be(tuningKey);
     }
 
     [Fact]

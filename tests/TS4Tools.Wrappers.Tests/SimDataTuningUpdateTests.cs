@@ -263,6 +263,13 @@ public class SimDataTuningUpdateTests
     [InlineData("x:slot", SimDataRefusalReason.FormNotWritten, "after the last path separator and before the extension")]
     [InlineData(" buff_Dust_Clean_FreshNFrisky\n", SimDataRefusalReason.FormNotWritten, "white space around it")]
     [InlineData("buff_Dust_Clean_FreshNFrisky\u00A0", SimDataRefusalReason.FormNotWritten, "white space around it")]
+    [InlineData("buff_Caf\u00E9", SimDataRefusalReason.FormNotWritten, "only from printable ASCII characters")]
+    [InlineData("buff_a\nb", SimDataRefusalReason.FormNotWritten, "only from printable ASCII characters")]
+    [InlineData("0b101", SimDataRefusalReason.FormNotWritten, "starts with 0x, 0b or 0o")]
+    [InlineData("0o17", SimDataRefusalReason.FormNotWritten, "starts with 0x, 0b or 0o")]
+    [InlineData("0x1FFFFFFFFFFFFFFFFFF", SimDataRefusalReason.FormNotWritten, "starts with 0x, 0b or 0o")]
+    [InlineData("0x", SimDataRefusalReason.FormNotWritten, "starts with 0x, 0b or 0o")]
+    [InlineData("-0B1", SimDataRefusalReason.FormNotWritten, "starts with 0x, 0b or 0o")]
     public void ReferenceTextThatIsNoPlainName_IsRefused(string text, SimDataRefusalReason code, string reasonPart)
     {
         foreach (string type in new[] { "UInt64", "TableSetReference" })
@@ -278,7 +285,11 @@ public class SimDataTuningUpdateTests
     [InlineData("_", false)]
     [InlineData("slot_1", false)]
     [InlineData("", false)]
-    public void IntCanRead_RefusesEveryTextThatPythonsIntReads(string text, bool expected) =>
+    // Samples only. The full list was checked once with a probe: python3 3.7.17 on this machine (Unicode 11.0.0, the
+    // version of the game) listed every code point that int() reads as one character (610) and every character that
+    // str.isspace() takes (29), and the same rule code refused all 19,520 texts made from them (d, +d, -d_d, and
+    // <space>-d<space>).
+    public void IntCanRead_Samples(string text, bool expected) =>
         GameText.IntCanRead(text).Should().Be(expected);
 
     // The FNV-64 hash of the lower-case name: slot_OvenCook has the high bit set by the hash itself,
@@ -289,6 +300,7 @@ public class SimDataTuningUpdateTests
     [InlineData("TableSetReference", "buff_Dust_Clean_FreshNFrisky", "3114134875984001044")]
     [InlineData("UInt64", "buff_Dust_Clean_FreshNFrisky", "3114134875984001044")]
     [InlineData("UInt64", "BUFF_DUST_CLEAN_FRESHNFRISKY", "3114134875984001044")]
+    [InlineData("UInt64", "puheadModifier_ Ears_RotateIn", "2325989768875208646")]
     public void ReferenceGivenAsAName_IsWrittenAsThePlainHash(string type, string name, string hash)
     {
         SimDataTuningCheck.Fnv64Lower(name.Trim()).ToString(CultureInfo.InvariantCulture).Should().Be(hash);

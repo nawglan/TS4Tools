@@ -769,15 +769,18 @@ internal static partial class SimDataCommand
         {
             w.WriteStartObject();
             w.WriteString("status", status);
-            w.WriteString("source", result.SimDataSource);
+            // A path that a script opens: the package path for a resource of a package, with the key in "key".
+            w.WriteString("source", result.SimDataFile);
             if (result.SimDataKey is { } key)
                 w.WriteString("key", KeyFormat.Compact(key));
         }
 
         void Cell(SimDataCellFinding f)
         {
-            if (result.TuningSource is not null)
-                w.WriteString("tuningSource", result.TuningSource);
+            if (result.TuningFile is not null)
+                w.WriteString("tuningSource", result.TuningFile);
+            if (result.TuningKey is { } tuningKey)
+                w.WriteString("tuningKey", KeyFormat.Compact(tuningKey));
             w.WriteString("instance", f.InstanceName);
             if (f.TuningName is not null)
                 w.WriteString("tuning", f.TuningName);
