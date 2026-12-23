@@ -81,6 +81,10 @@ Decision: This entry changes rule 1 and two sentences of the consequences of D-0
   that were written before Stop stay written.
 - After the review, a text that names a SimData gives its place among the SimData with its key ("buff_b (2nd of 2
   with this key)") when another live SimData has that key, as the review dialog does.
+- The notice bar has a line in the accent color of the theme at its top, and "Review and Update..." is an accent
+  button. A look at the real window (issue #347, point 8) showed that the bar with its first colors read as a second
+  status line in the dark theme: the same gray and the same text color as the status bar below it. In the light theme
+  the difference was small too. The text and the place of the bar stay.
 
 Options that were not taken:
 

@@ -307,14 +307,16 @@
              marked deleted its notice is hidden and not counted; a restore before such a check shows it again (issue
              #347). A check or a review that cannot compare the SimData keeps its notice
              (MainWindowViewModel.SimDataCheck.cs). No legacy counterpart: s4pe does not compare a tuning with its
-             SimData. -->
+             SimData. The line at its top and the Review button have the accent color of the theme, so that the bar
+             does not read as a second status line: with the plain colors it had the look of the status bar below it
+             in the dark theme (issue #347, point 8). -->
         <Border x:Name="SimDataNoticeBar" DockPanel.Dock="Bottom" IsVisible="{Binding HasSimDataNotice}"
-                IsEnabled="{Binding !IsSaving}" Padding="8,4" BorderThickness="0,1,0,0"
-                BorderBrush="{DynamicResource SystemControlForegroundBaseMediumLowBrush}"
+                IsEnabled="{Binding !IsSaving}" Padding="8,4" BorderThickness="0,2,0,0"
+                BorderBrush="{DynamicResource SystemControlHighlightAccentBrush}"
                 Background="{DynamicResource SystemControlBackgroundListLowBrush}">
             <DockPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="8,0,0,0">
-                    <Button x:Name="SimDataNoticeReviewButton" Content="Review and Update..."
+                    <Button x:Name="SimDataNoticeReviewButton" Classes="accent" Content="Review and Update..."
                             Command="{Binding ReviewSimDataNoticeCommand}" Padding="8,2" />
                     <Button x:Name="SimDataNoticeDismissButton" Content="Dismiss"
                             Command="{Binding DismissSimDataNoticeCommand}" Padding="8,2" />

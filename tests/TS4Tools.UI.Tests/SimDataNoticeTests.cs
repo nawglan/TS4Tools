@@ -2310,6 +2310,8 @@ public sealed class SimDataNoticeBarTests
                 bar.IsVisible.Should().BeTrue();
                 text.Text.Should().Be("The SimData of buff_b differs from its tuning in 3 values.");
                 review.Content.Should().Be("Review and Update...");
+                review.Classes.Should().Contain("accent", "the bar must not read as a second status line (issue #347, point 8)");
+                bar.BorderThickness.Top.Should().Be(2, "the accent line at the top of the bar");
                 review.Command.Should().BeSameAs(viewModel.ReviewSimDataNoticeCommand);
                 dismiss.Content.Should().Be("Dismiss");
                 status.Text.Should().Be("Another status", "the notice is not the status");
