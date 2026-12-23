@@ -50,7 +50,11 @@ public sealed class SimDataUpdateOptions
 /// <param name="NewValue">The value that the update writes, as the XML form writes it.</param>
 public sealed record SimDataUpdatedCell(SimDataCellFinding Finding, string OldValue, string NewValue);
 
-/// <summary>The class of the reason why the update does not write a difference. Each value has one stable code.</summary>
+/// <summary>
+/// The class of the reason why the update does not write a difference. Each value has one stable code in the output of
+/// <c>ts4tools simdata update</c>. A new value needs a code (<c>SimDataCommand.RefusalName</c>), a line in the help of
+/// <c>simdata</c> and a row in the table of docs/agent-guide.md, "simdata update".
+/// </summary>
 public enum SimDataRefusalReason
 {
     /// <summary>The list has another number of items than the tuning. The update does not add or remove items.</summary>
@@ -78,10 +82,18 @@ public enum SimDataRefusalReason
     UnreadableValue,
 
     /// <summary>
-    /// The game does not read the text of the tuning as a value of its type, so it uses the default of the tunable (for
-    /// example <c>1</c> for a Boolean, or <c>0x10</c> for an integer).
+    /// No tunable of the column type reads the text of the tuning as a value of that type: <c>1</c> or <c> True </c>
+    /// for a Boolean (the game uses the default of the tunable), <c>True</c> for a number (Python's <c>int</c> refuses
+    /// it with and without base 0).
     /// </summary>
     GameDoesNotRead,
+
+    /// <summary>
+    /// The update does not write a text in this form on purpose, although the game can read it (for example
+    /// <c>007</c>, <c>0x10</c> or <c>nan</c>): a tunable of the column type can read it in another way, or the form
+    /// is not one that the update writes.
+    /// </summary>
+    FormNotWritten,
 
     /// <summary>The number is outside the range of the column.</summary>
     OutOfRange,
@@ -451,9 +463,11 @@ public static class SimDataTuningUpdate
     /// Planned difference from the check (<see cref="SimDataTuningCheck"/>): the check reads some tuning texts as values
     /// that the game does not read, for example <c>1</c> or <c> True </c> for a Boolean, and <c>True</c> or <c>0x10</c>
     /// for an integer. The game then logs an error and uses the default of the tunable, so the SimData value that the
-    /// game reads from the tuning is not the value of the text. The update writes only the text forms that the game reads
-    /// (see <see cref="GameText"/>), and refuses the others with <see cref="SimDataRefusalReason.GameDoesNotRead"/>.
-    /// The check stays as it is: it counts such a cell as before.
+    /// game reads from the tuning is not the value of the text. The update refuses such a text with
+    /// <see cref="SimDataRefusalReason.GameDoesNotRead"/>. It also refuses, with
+    /// <see cref="SimDataRefusalReason.FormNotWritten"/>, each text that the game can read but that is not in one plain
+    /// form (see <see cref="GameText"/>), because a tunable of the column type can read it in another way. The check
+    /// stays as it is: it counts such a cell as before.
     /// </remarks>
     private static Refusal? Classify(SimDataDifferCell cell, out string newText)
     {
@@ -497,7 +511,8 @@ public static class SimDataTuningUpdate
                 {
                     true => Written("1", out newText),
                     false => Written("0", out newText),
-                    null => GameDoesNotRead(raw, "a Boolean"),
+                    null => new(SimDataRefusalReason.GameDoesNotRead, $"the game reads a Boolean only as true, t, false or f (any letter "
+                        + $"case, no space around it), and for '{TuningXml.Cut(raw)}' it uses the default of the tunable: the update does not write it"),
                 };
 
             case SimDataType.LocalizationKey:
@@ -505,7 +520,11 @@ public static class SimDataTuningUpdate
                 if (!SimDataTuningCheck.TryInteger(raw, out var key))
                     return new(SimDataRefusalReason.UnreadableValue, $"the update cannot read '{TuningXml.Cut(raw)}' as a localization key");
                 if (!GameText.IntegerBase0(raw))
-                    return GameDoesNotRead(raw, "a localization key");
+                {
+                    return FormNotWritten(raw,
+                        "the update writes a localization key only from decimal digits with an optional '-' and no leading zero, or from 0x hex");
+                }
+
                 return Integer(key, 32, signed: false, type, raw.Trim(), out newText, hex: true);
             }
 
@@ -518,11 +537,21 @@ public static class SimDataTuningUpdate
                 if (readable && GameText.Integer(raw))
                     return Integer(number, bits, signed, type, raw.Trim(GameText.Space), out newText, hex: false);
                 bool reference = type is SimDataType.TableSetReference or SimDataType.UInt64;
-                if (readable || raw.Trim() is "True" or "False")
+                if (raw.Trim() is "True" or "False")
                 {
-                    // The game reads an integer with int(text), and a reference by number with int(text) too, else as a
-                    // name (sims4/resources.py get_resource_key). So '0x10' is no number for either.
-                    return GameDoesNotRead(raw, reference ? "a number (an integer takes the default of the tunable, a reference reads it as a name)" : "an integer");
+                    // int(text) and int(text, 0) both refuse it, the two ways in which the game reads a number
+                    // (tunable.py lines 143-150 and 1390, resources.py lines 254-265). A reference by name reads it as
+                    // a name, which is no number either.
+                    return new(SimDataRefusalReason.GameDoesNotRead, $"Python's int() refuses '{TuningXml.Cut(raw)}' with and without "
+                        + "base 0, so the game does not read it as a number: the update does not write it");
+                }
+
+                if (readable)
+                {
+                    // Each such text is read by int(text) or by int(text, 0) (for example 007, -0x10 or 0x10), and the
+                    // two give other results, or one refuses it. Which one a column uses is not known here.
+                    return FormNotWritten(raw,
+                        "the update writes a number only from decimal digits with an optional '-' and no leading zero, because tunables read other forms in different ways");
                 }
 
                 if (reference)
@@ -539,7 +568,7 @@ public static class SimDataTuningUpdate
                 if (!GameText.Float(raw))
                 {
                     return double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out _)
-                        ? GameDoesNotRead(raw, "a float")
+                        ? FormNotWritten(raw, "the update writes a float only from digits with an optional sign, decimal point and exponent")
                         : new(SimDataRefusalReason.UnreadableValue, $"the update cannot read '{TuningXml.Cut(raw)}' as a number");
                 }
 
@@ -568,10 +597,8 @@ public static class SimDataTuningUpdate
         return null;
     }
 
-    private static Refusal GameDoesNotRead(string raw, string what) =>
-        new(SimDataRefusalReason.GameDoesNotRead, what.Contains('(')
-            ? $"the game does not read '{TuningXml.Cut(raw)}' as {what}: the update does not write it"
-            : $"the game does not read '{TuningXml.Cut(raw)}' as {what}, so it uses the default of the tunable: the update does not write it");
+    private static Refusal FormNotWritten(string raw, string rule) =>
+        new(SimDataRefusalReason.FormNotWritten, $"{rule}, so it does not write '{TuningXml.Cut(raw)}'");
 
     /// <summary>
     /// The text of an integer in a column of <paramref name="bits"/> bits, or the reason why the column cannot hold it.

@@ -272,26 +272,46 @@ public class SimDataTuningUpdateTests
             "vector of floats", SimDataRefusalReason.FloatVector);
 
     [Theory]
-    [InlineData("Boolean", "1", "0")]
-    [InlineData("Boolean", "0", "1")]
-    [InlineData("Boolean", " True ", "0")]
-    [InlineData("Int32", "0x10", "20")]
-    [InlineData("Int32", "True", "20")]
-    [InlineData("Int32", "007", "20")]
-    [InlineData("UInt64", "0x10", "6")]
-    [InlineData("TableSetReference", "0x10", "6")]
-    [InlineData("LocalizationKey", "007", "0x00000000")]
-    public void TextThatTheGameDoesNotRead_IsRefused(string type, string tuning, string simData)
+    [InlineData("Boolean", "1", "0", SimDataRefusalReason.GameDoesNotRead, "uses the default of the tunable")]
+    [InlineData("Boolean", "0", "1", SimDataRefusalReason.GameDoesNotRead, "uses the default of the tunable")]
+    [InlineData("Boolean", " True ", "0", SimDataRefusalReason.GameDoesNotRead, "uses the default of the tunable")]
+    [InlineData("Int32", "True", "20", SimDataRefusalReason.GameDoesNotRead, "refuses 'True' with and without base 0")]
+    [InlineData("UInt64", "False", "6", SimDataRefusalReason.GameDoesNotRead, "refuses 'False' with and without base 0")]
+    [InlineData("Int32", "007", "20", SimDataRefusalReason.FormNotWritten, "does not write '007'")]
+    [InlineData("Int32", "0x10", "20", SimDataRefusalReason.FormNotWritten, "does not write '0x10'")]
+    [InlineData("UInt64", "0x10", "6", SimDataRefusalReason.FormNotWritten, "does not write '0x10'")]
+    [InlineData("TableSetReference", "0x10", "6", SimDataRefusalReason.FormNotWritten, "does not write '0x10'")]
+    [InlineData("LocalizationKey", "007", "0x00000000", SimDataRefusalReason.FormNotWritten, "does not write '007'")]
+    [InlineData("Single", "nan", "1", SimDataRefusalReason.FormNotWritten, "does not write 'nan'")]
+    [InlineData("Single", "Infinity", "1", SimDataRefusalReason.FormNotWritten, "does not write 'Infinity'")]
+    public void TextThatTheUpdateDoesNotWrite_IsRefused(string type, string tuning, string simData, SimDataRefusalReason code,
+        string reasonPart)
     {
-        // The game reads a Boolean only as true/t/false/f (tunable_base.py lines 240-253), an integer with int(text)
-        // and a localization key with int(text, 0): for these texts it logs an error and uses the default of the
-        // tunable (tunable.py lines 133-150), or reads a reference as a name (resources.py lines 254-265). The check
-        // still reads them, so it finds the difference, and the update refuses it.
+        // GameDoesNotRead: no tunable of the column type reads the text. The game reads a Boolean only with BoolWrapper
+        // (tunable_base.py lines 240-253) and uses the default of the tunable for any other text (tunable.py lines
+        // 133-150). Python's int() refuses 'True' with and without base 0 (tunable.py lines 143-150 and 1390). The
+        // check still reads these texts, so it finds the difference.
+        // FormNotWritten: the game can read the text, but in more than one way (int('007') is 7, int('007', 0) fails;
+        // int('0x10') fails, int('0x10', 0) is 16; float('nan') is NaN). The update writes only one plain form.
         var check = SimDataTuningCheck.Compare([Tuning($"<T n=\"c\">{tuning}</T>")], OneColumn(type, simData), "test", Key);
         check.Counts.Differ.Should().Be(1, "the check reads the text as a value");
 
-        ShouldRefuse(Update($"<T n=\"c\">{tuning}</T>", OneColumn(type, simData)), "c", "the game does not read",
-            SimDataRefusalReason.GameDoesNotRead);
+        ShouldRefuse(Update($"<T n=\"c\">{tuning}</T>", OneColumn(type, simData)), "c", reasonPart, code);
+    }
+
+    [Theory]
+    [InlineData("Int32", "+5", "20")]
+    [InlineData("Int32", "1_000", "20")]
+    public void TextThatTheCheckDoesNotRead_IsNotWritten(string type, string tuning, string simData)
+    {
+        // Python reads both (int('+5') is 5, int('1_000') is 1000), but the check does not judge them, so there is no
+        // difference to write.
+        var check = SimDataTuningCheck.Compare([Tuning($"<T n=\"c\">{tuning}</T>")], OneColumn(type, simData), "test", Key);
+        check.Counts.Differ.Should().Be(0);
+
+        var result = Update($"<T n=\"c\">{tuning}</T>", OneColumn(type, simData));
+        result.Outcome.Should().Be(SimDataUpdateOutcome.NoDifference);
+        result.NewData.Should().BeNull();
     }
 
     [Theory]

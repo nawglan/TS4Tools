@@ -106,6 +106,38 @@ internal sealed class SourcePackage : IAsyncDisposable
     /// </summary>
     public bool ChangedSinceOpen() => _readStamp(_stream.SafeFileHandle) != _stamp;
 
+    /// <summary>
+    /// True when <see cref="ChangedSinceOpen"/>, or when the path no longer names a file with the length and the write
+    /// time of the open file: another program moved or copied a new file to the path.
+    /// </summary>
+    public bool ChangedOrReplacedSinceOpen() => ChangedSinceOpen() || FileStamp.Of(Path) != _stamp;
+
+    /// <summary>
+    /// Copies the bytes of the open file (the bytes that were read, also when another file was moved to the path) to
+    /// a new file <paramref name="destination"/>. The copy reads through the handle by offset, so it does not move the
+    /// stream of the package.
+    /// </summary>
+    /// <exception cref="CliException">The file became shorter during the copy.</exception>
+    public async Task CopyToAsync(string destination, CancellationToken ct)
+    {
+        var handle = _stream.SafeFileHandle;
+        var target = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1 << 16, FileOptions.Asynchronous);
+        await using (target.ConfigureAwait(false))
+        {
+            var buffer = new byte[1 << 16];
+            long offset = 0;
+            while (offset < _stamp.Length)
+            {
+                int count = (int)Math.Min(buffer.Length, _stamp.Length - offset);
+                int read = await RandomAccess.ReadAsync(handle, buffer.AsMemory(0, count), offset, ct).ConfigureAwait(false);
+                if (read == 0)
+                    throw new CliException($"{Path} became shorter while the tool copied it. Nothing was written.");
+                await target.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
+                offset += read;
+            }
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
         await Package.DisposeAsync().ConfigureAwait(false);

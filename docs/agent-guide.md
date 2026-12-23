@@ -1307,14 +1307,22 @@ SimData has:
 - A reference in a `TableSetReference` or a `UInt64` column, when the tuning gives it as a number.
 - A value in a list item, when the check paired each item of the list with the item in the same place.
 
-It writes only a tuning text that the game reads as a value of the column. The game reads a Boolean only as `true`,
-`false`, `t` or `f`, in any letter case, with no space around it. It reads an integer with Python's `int(text)` and a
-localization key with `int(text, 0)`. For any other text it logs an error and uses the default of the tunable, and it
-reads a reference by number only in decimal form, else as a name. So the update takes a Boolean in those four forms, an
-integer as decimal digits with an optional `-` and no leading zero, a localization key also as `0x` hex, and a float
-as digits with an optional decimal point and exponent. ASCII white space around a number is allowed, because Python
-strips it. `simdata check` still reads the other forms (for example `1` for a Boolean, or `0x10` or `True` for an
-integer) and counts such a cell as before. The update refuses it with the code `game-does-not-read`.
+It writes a value only from one plain text form of the tuning: a Boolean as `true`, `false`, `t` or `f` (any letter
+case, no space around it), a number as decimal digits with an optional `-` and no leading zero, a localization key
+also as `0x` hex, and a float as digits with an optional sign, decimal point and exponent. ASCII white space around a
+number is allowed, because Python strips it. The update refuses other texts with one of two codes:
+
+- `game-does-not-read`: no tunable of the column type reads the text as a value. The game reads a Boolean only in the
+  four forms above, and for any other text it logs an error and uses the default of the tunable (`1` and ` True ` are
+  such texts). Python's `int()` refuses `True` and `False` with and without base 0, so the game does not read them as
+  a number.
+- `form-not-written`: the game can read the text, but tunables read it in different ways, so the update does not
+  write it. For example `int('007')` is 7 and `int('007', 0)` fails, `int('0x10')` fails and `int('0x10', 0)` is 16,
+  and `float('nan')` is NaN. A reference by number reads `int(text)`, a resource key reference `int(text, 0)`.
+
+`simdata check` still reads these texts (for example `1` for a Boolean, or `0x10` or `True` for an integer) and
+counts such a cell as before. The check does not read some other forms that Python reads, such as `+5` or `1_000`,
+so it does not judge them, and the update does not write them.
 
 It refuses the other differences, each with a reason. Each reason has a code, for a script:
 
@@ -1328,7 +1336,8 @@ It refuses the other differences, each with a reason. Each reason has a code, fo
 | `moved-list` | a value in a list whose items moved |
 | `unsupported-value` | a value of another kind or column type |
 | `unreadable-value` | a text that the update cannot read as a value of the column |
-| `game-does-not-read` | a text that the game does not read as a value of the column (see above) |
+| `game-does-not-read` | a text that no tunable of the column type reads as a value (see above) |
+| `form-not-written` | a text in a form that the update does not write, although the game can read it (see above) |
 | `out-of-range` | a number outside the range of its column |
 | `reference-name` | a reference that the tuning gives as a name (the SimData can hold its hash with or without the high bit) |
 | `instance-name` | an instance name that cannot be written |
@@ -1351,9 +1360,15 @@ Where it writes:
   output is a copy of the package in which each updated SimData has its new data, at the place and with the compression
   label of its entry. It is written under a temporary name beside it and renamed, as `replace --output` does. When no
   SimData needs an update, the output is a plain copy of the package (`Wrote <output>: a copy, no SimData needed an
-  update`). So exit code 0 always means that `--output` holds the result. When a refusal or an error stops the writes,
+  update`). So exit code 0 means that `--output` holds the result, except with `--dry-run`, which writes nothing.
+  With `--key`, the line says `no selected SimData needed an update`, because the other SimData were not read. When a
+  refusal or an error stops the writes,
   the tool writes no output. An `--output` that exists already then stays as it was, and the summary says that it
   holds an older result. `--dry-run` writes no output.
+- Before the long read, the tool checks `--output`: a folder, or a path whose folder does not exist, is an error
+  (exit code 1). The tool reads the package through one open file, and the output is a copy of the bytes that it
+  read. Just before and just after that copy, it checks that the package did not change and that no other file took
+  its place. Else it writes nothing and says that the package changed after it read it (exit code 1).
 - An unpack folder or files change in place, each SimData file through a temporary file beside it and a rename. Just
   before it writes a file, the tool reads it again. A file that changed after the first read is not written, and the
   run ends with an error. A binary file stays binary. A file of SimData XML stays XML: the tool writes the XML of `SimDataXml.ToXml` after it
@@ -1368,7 +1383,7 @@ All or nothing: when a difference is refused or a SimData gives an error, nothin
 and exits 1. `--dry-run` writes nothing, with the exit code of the run that writes. `--key` updates only the SimData
 with those keys (any key form of the tool). A key that matches no SimData of the input is an error. Exit code 0 means
 that each difference of the selected SimData is written (with `--dry-run`: can be written) and nothing failed. A path
-that does not exist gives the error line of `simdata check` and exit code 1, also with `--output`. `--output` with a
+that does not exist or cannot be read gives the error line of `simdata check` and exit code 1, also with `--output`. `--output` with a
 folder or a file that is no package is a usage error (exit code 2).
 
 Output. One line on stdout for each cell, with the quoting of the `differ` line of `simdata check`:
@@ -1387,7 +1402,9 @@ finding of the check, with `oldValue` and `newValue` for an update. A refusal ha
 `reason` (the code) and `reasonText` (the sentence). The summary has `complete`, the counts, `refusedByReason` (each
 code with its count), `notJudgedByReason`, `dryRun`, `partial` and `written`. Each run with exit code 1 still writes a
 valid document: when the run stops (an error, an existing output without `--force`, a cancel), it holds the findings
-so far and `"complete": false`. A usage error (exit code 2) writes no JSON, as in `simdata check`.
+so far and `"complete": false`. A usage error (exit code 2) writes no JSON, as in `simdata check`. When the run
+writes a file, it also writes its `Wrote ...` line on stderr, so that a closed or full standard output, which loses
+the JSON, does not hide what changed.
 
 This run used two copies of the game package `Delta/SP22/SimulationPreload.package`: `in.package`, the unchanged
 copy, and `stale.package`, in which the mood weight of one buff was changed from 1 to 7:

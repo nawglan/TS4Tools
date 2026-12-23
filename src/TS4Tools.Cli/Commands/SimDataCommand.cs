@@ -80,11 +80,15 @@ internal static partial class SimDataCommand
         the SimData has: a Boolean, an integer, a Single, a String, a localization key, a
         reference that the tuning gives as a number, or the name of the instance. A value in a
         list item is written when check paired each item of the list with the item in its place.
-        It writes only a text that the game reads as a value of the column: a Boolean as true,
-        false, t or f (any letter case, no space around it), an integer as decimal digits with no
-        leading zero, a localization key also as 0x hex, a float with no word such as inf. For any
-        other text the game uses the default of the tunable, so the update refuses it. check still
-        reads such a text (for example 1 for a Boolean, or 0x10 for an integer).
+        It writes a value only from one plain text form: a Boolean as true, false, t or f (any
+        letter case, no space around it), a number as decimal digits with an optional - and no
+        leading zero, a localization key also as 0x hex, a float as digits with an optional sign,
+        decimal point and exponent. The game reads a Boolean only in those forms, and uses the
+        default of the tunable for any other text (game-does-not-read). Python's int() refuses
+        True and False, so the game does not read them as a number (game-does-not-read). The game
+        reads some other forms, such as 007, 0x10 or nan, but tunables read them in different
+        ways, so the update does not write them (form-not-written). check still reads all these
+        texts (for example 1 for a Boolean, or 0x10 for an integer) and counts them as before.
         It refuses each other difference with a reason code:
           item-count          a list with another number of items
           item-order          list items that no order makes agree
@@ -94,7 +98,8 @@ internal static partial class SimDataCommand
           moved-list          a value in a list whose items moved
           unsupported-value   a value of another kind or column type
           unreadable-value    a text that the update cannot read as a value of the column
-          game-does-not-read  a text that the game does not read as a value of the column
+          game-does-not-read  a text that no tunable of the column type reads as a value
+          form-not-written    a text in a form that the update does not write (see above)
           out-of-range        a number outside the range of its column
           reference-name      a reference that the tuning gives as a name
           instance-name       an instance name that cannot be written
@@ -109,9 +114,11 @@ internal static partial class SimDataCommand
         A package must be the only <path>, and --output is required: the package itself is never
         written. The output is a copy of the package in which each updated SimData has its new
         data, with the place and the compression label of its entry. When no SimData needs an
-        update, the output is a plain copy of the package, so exit code 0 always means that
-        --output holds the result. When a refusal or an error stops the writes, no output is
-        written, and an --output that exists already stays as it was (the summary says so). An
+        update, the output is a plain copy of the package, so exit code 0 means that --output
+        holds the result (except with --dry-run, which writes nothing). When a refusal or an
+        error stops the writes, no output is written, and an --output that exists already stays
+        as it was (the summary says so). The output is a copy of the bytes that the run read: a
+        package that changed after the run read it is an error, and nothing is written. An
         unpack folder or files change in place: each SimData file through a temporary file beside
         it and a rename. A file that changed after the run read it is not written. A binary file
         stays binary, and a file of SimData XML stays XML (the XML of this tool, which can write
@@ -145,12 +152,15 @@ internal static partial class SimDataCommand
                                   summary). A refused finding has the code in reason and the
                                   sentence in reasonText. Each run with exit code 1 still writes a
                                   valid document, with "complete": false when the run stopped. A
-                                  usage error (exit code 2) writes no JSON, as in check.
+                                  usage error (exit code 2) writes no JSON, as in check. When the
+                                  run writes a file, the Wrote line is also on standard error.
 
         Exit codes of update: 0 each difference of the selected SimData is written (with --dry-run:
         can be written) and nothing failed, 1 a difference is refused, a SimData or path gives an
-        error (also a path that does not exist), or a write failed, 2 usage error (also a package
-        with no --output, or --output with a folder or a file that is no package).
+        error (also a path that does not exist or cannot be read), --output is a folder or its
+        folder does not exist, the package changed after the run read it, or a write failed,
+        2 usage error (also a package with no --output, or --output with a folder or a file that
+        is no package).
         """,
         2, int.MaxValue, ["--json", "--all", "--dry-run", "--partial", "--force"], ["--output", "--key"]);
 
@@ -216,6 +226,12 @@ internal static partial class SimDataCommand
         public HashSet<ResourceKey> Matched { get; } = [];
 
         public Dictionary<string, byte[]> FileData { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>
+        /// The package of a <c>simdata update</c> with <c>--output</c>, opened and read through one handle, so that the
+        /// write can copy the bytes that were read and see a change of the file. Null for every other run.
+        /// </summary>
+        public SourcePackage? Source { get; init; }
 
         /// <summary>True for a resource that the input reads: every resource that is not SimData, and the selected SimData.</summary>
         public bool Takes(ResourceKey key)
@@ -284,6 +300,10 @@ internal static partial class SimDataCommand
                     {
                         inputs.Add(new InputSpec(path, null, UnpackFolder.NoUnpackFolderError(path, context.CancellationToken)));
                     }
+                }
+                else if (filter?.Source is { } source && string.Equals(source.Path, path, StringComparison.Ordinal))
+                {
+                    inputs.Add(new InputSpec(path, PackageInput(path, source.Package, context, filter), null, IsPackage: true));
                 }
                 else if (IsPackage(path))
                 {

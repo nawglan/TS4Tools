@@ -109,6 +109,9 @@ internal static partial class SimDataCommand
 
         /// <summary>True when the report ended the JSON document.</summary>
         public bool Complete { get; set; }
+
+        /// <summary>True with <c>--key</c>: the run read only the selected SimData.</summary>
+        public bool Keyed { get; init; }
     }
 
     private static async Task<int> UpdateAsync(ParsedArgs args, CliContext context)
@@ -131,14 +134,26 @@ internal static partial class SimDataCommand
 
         // Usage errors (exit 2) end the run before the guard below, with no JSON, as in 'simdata check'.
         string? package = CheckPackagePaths(paths, output);
-        var run = new UpdateRun(args.Has("--dry-run"), args.Has("--partial"));
-        var filter = new InputFilter(keys);
+        var run = new UpdateRun(args.Has("--dry-run"), args.Has("--partial")) { Keyed = keys is not null };
         var packages = new List<DbpfPackage>();
+        SourcePackage? source = null;
         try
         {
-            bool outputExisted = package is not null && File.Exists(output);
-            if (outputExisted && !force)
-                throw new CliException($"output package exists: {output} (use --force to overwrite)");
+            bool outputExisted = false;
+            if (package is not null)
+            {
+                // The output is checked before the long read, as 'blender' does: a folder, or a folder that does not
+                // exist, would only fail at the rename at the end.
+                CheckOutputPath(output!);
+                outputExisted = File.Exists(output);
+                if (outputExisted && !force)
+                    throw new CliException($"output package exists: {output} (use --force to overwrite)");
+                // The package is read through one handle, as the source of 'unpack --type'. The write copies the bytes of
+                // that handle and stops when the file changed (see WritePackageAsync).
+                source = await SourcePackage.OpenAsync(package, null, context.Redactor, context.CancellationToken).ConfigureAwait(false);
+            }
+
+            var filter = new InputFilter(keys) { Source = source };
             var (inputs, warnings) = await BuildInputsAsync(paths, packages, context, filter).ConfigureAwait(false);
             run.Inputs = inputs.Count;
             run.Totals.Warnings = warnings;
@@ -149,18 +164,37 @@ internal static partial class SimDataCommand
                     : $"--key {string.Join(",", unmatched.Select(KeyFormat.Compact))} match no SimData of the input");
             }
 
-            return await RunUpdateAsync(run, inputs, filter, package, output, outputExisted, asJson, context).ConfigureAwait(false);
+            return await RunUpdateAsync(run, inputs, filter, source, output, outputExisted, asJson, context).ConfigureAwait(false);
         }
         finally
         {
-            // Every exit 1 (an error, a failure or a cancel) still gives a valid JSON document: the findings so far and a
-            // summary with "complete": false, as 'simdata check' does.
-            if (asJson && !run.Complete)
-                EndJsonOfAStoppedRun(run, context);
-            run.Json?.Dispose();
-            foreach (var p in packages)
-                await p.DisposeAsync().ConfigureAwait(false);
+            try
+            {
+                // Every exit 1 (an error, a failure or a cancel) still gives a valid JSON document: the findings so far
+                // and a summary with "complete": false, as 'simdata check' does. A standard output that fails here
+                // ends the run with that error, and the packages are still closed.
+                if (asJson && !run.Complete)
+                    EndJsonOfAStoppedRun(run, context);
+                run.Json?.Dispose();
+            }
+            finally
+            {
+                foreach (var p in packages)
+                    await p.DisposeAsync().ConfigureAwait(false);
+                if (source is not null)
+                    await source.DisposeAsync().ConfigureAwait(false);
+            }
         }
+    }
+
+    /// <summary>Refuses an output that is a folder, or whose folder does not exist (the rules of 'blender').</summary>
+    private static void CheckOutputPath(string output)
+    {
+        if (Directory.Exists(output))
+            throw new CliException($"the output is a folder: {output}");
+        string? folder = Path.GetDirectoryName(output);
+        if (!string.IsNullOrEmpty(folder) && !Directory.Exists(folder))
+            throw new CliException($"the folder of the output does not exist: {folder}");
     }
 
     /// <summary>
@@ -169,12 +203,13 @@ internal static partial class SimDataCommand
     /// </summary>
     private static string? CheckPackagePaths(List<string> paths, string? output)
     {
-        var package = paths.FirstOrDefault(p => File.Exists(p) && !Directory.Exists(p) && IsPackageFile(p));
+        var kinds = paths.Select(p => (Path: p, Kind: KindOf(p))).ToList();
+        var package = kinds.FirstOrDefault(k => k.Kind == PathKind.Package).Path;
         if (package is null)
         {
-            // A path that does not exist gives the error of 'simdata check' (exit 1), not the --output rule: the
-            // user can have meant a package there. With no input, the run writes nothing.
-            if (output is not null && paths.Any(p => File.Exists(p) || Directory.Exists(p)))
+            // A path that does not exist or cannot be read gives the error of 'simdata check' (exit 1), not the
+            // --output rule: the user can have meant a package there. With no input, the run writes nothing.
+            if (output is not null && kinds.Any(k => k.Kind is PathKind.Folder or PathKind.Other))
                 throw new UsageException("--output is for a package: give one package as the only <path>, or leave out --output to update an unpack folder or files in place");
             return null;
         }
@@ -191,21 +226,35 @@ internal static partial class SimDataCommand
         return package;
     }
 
-    private static bool IsPackageFile(string path)
+    private enum PathKind
     {
+        Missing,
+        Unreadable,
+        Folder,
+        Package,
+        Other,
+    }
+
+    private static PathKind KindOf(string path)
+    {
+        if (Directory.Exists(path))
+            return PathKind.Folder;
+        if (!File.Exists(path))
+            return PathKind.Missing;
         try
         {
-            return IsPackage(path);
+            return IsPackage(path) ? PathKind.Package : PathKind.Other;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return false;
+            return PathKind.Unreadable;
         }
     }
 
-    private static async Task<int> RunUpdateAsync(UpdateRun run, List<InputSpec> inputs, InputFilter filter, string? package,
+    private static async Task<int> RunUpdateAsync(UpdateRun run, List<InputSpec> inputs, InputFilter filter, SourcePackage? source,
         string? output, bool outputExisted, bool asJson, CliContext context)
     {
+        string? package = source?.Path;
         var ct = context.CancellationToken;
         var options = new SimDataUpdateOptions { AllowPartial = run.Partial };
         var totals = run.Totals;
@@ -274,8 +323,8 @@ internal static partial class SimDataCommand
         {
             try
             {
-                if (package is not null)
-                    await WritePackageAsync(package, output!, toWrite, ct).ConfigureAwait(false);
+                if (source is not null)
+                    await WritePackageAsync(source, output!, toWrite, context, ct).ConfigureAwait(false);
                 else
                     await WriteFilesAsync(toWrite, context, ct).ConfigureAwait(false);
             }
@@ -295,6 +344,10 @@ internal static partial class SimDataCommand
         string written = WrittenText(toWrite, package, output, outputExisted, copy, run, write, blocked, writeError);
         if (asJson)
         {
+            // What the run wrote is also on standard error: when standard output is closed or full, the JSON is lost,
+            // and the user still learns which files changed.
+            if (writeError is null ? toWrite.Count > 0 || copy : toWrite.Any(i => i.Written))
+                context.Err.WriteLine(Printable(context.Redactor.Redact(written)));
             StartJson(run, context);
             WriteJsonFindings(run, context);
             var w = run.Json!.Writer;
@@ -486,10 +539,22 @@ internal static partial class SimDataCommand
 
     /// <summary>
     /// Writes the output package: a copy of the input in which each updated SimData entry has its new data. With no item,
-    /// the output is a copy of the bytes of the input.
+    /// the output is a copy of the bytes of the input. The copy is made from the handle that the run read, and the
+    /// package must not change before and during the copy: else nothing is written.
     /// </summary>
-    private static Task WritePackageAsync(string package, string output, List<UpdateItem> items, CancellationToken ct) =>
-        PackageFiles.WriteEditedCopyAsync(package, output, async (temp, token) =>
+    private static async Task WritePackageAsync(SourcePackage source, string output, List<UpdateItem> items, CliContext context,
+        CancellationToken ct)
+    {
+        void CheckSource()
+        {
+            if (source.ChangedOrReplacedSinceOpen())
+            {
+                throw new CliException(
+                    $"the package {source.Path} changed after 'simdata update' read it. Nothing was written. Run 'simdata update' again.");
+            }
+        }
+
+        await PackageFiles.WriteEditedCopyAsync(source.Path, output, async (temp, token) =>
         {
             if (items.Count == 0)
                 return;
@@ -507,10 +572,18 @@ internal static partial class SimDataCommand
 
                 await copy.SaveAsync(token).ConfigureAwait(false);
             }
+        }, ct, async (temp, token) =>
+        {
+            context.BeforeSourceCheck?.Invoke(source.Path);
+            CheckSource();
+            await source.CopyToAsync(temp, token).ConfigureAwait(false);
+            CheckSource();
+        }).ConfigureAwait(false);
 
-            foreach (var item in items)
-                item.Written = true;
-        }, ct);
+        // Only now is the output in place: the rename at the end of WriteEditedCopyAsync can still fail.
+        foreach (var item in items)
+            item.Written = true;
+    }
 
     /// <summary>
     /// Writes each SimData file in place, through a temporary file beside it and a rename. A file that changed after the
@@ -555,11 +628,17 @@ internal static partial class SimDataCommand
                 why.Add(string.Create(CultureInfo.InvariantCulture, $"{totals.Refused} difference(s) refused"));
             if (totals.Errors > 0)
                 why.Add(string.Create(CultureInfo.InvariantCulture, $"{totals.Errors} error(s)"));
-            return $"Wrote nothing: {string.Join(" and ", why)}{(run.Partial ? "" : " (--partial writes the SimData that can be updated)")}{existing}";
+            // The hint only when --partial would write something: a SimData with cells to write and no error.
+            string hint = !run.Partial && totals.ToUpdate > 0 ? " (--partial writes the SimData that can be updated)" : "";
+            return $"Wrote nothing: {string.Join(" and ", why)}{hint}{existing}";
         }
 
         if (copy)
-            return $"Wrote {output}: a copy, no SimData needed an update";
+        {
+            return run.Keyed
+                ? $"Wrote {output}: a copy, no selected SimData needed an update (--key: the other SimData were not read)"
+                : $"Wrote {output}: a copy, no SimData needed an update";
+        }
         if (toWrite.Count == 0)
             return "Wrote nothing: no SimData to update";
         return package is not null
@@ -597,20 +676,31 @@ internal static partial class SimDataCommand
 
     private static string PathText(SimDataCellFinding finding) => finding.Path.Length == 0 ? "(instance)" : finding.Path;
 
-    /// <summary>The stable code of a refusal reason in the output: the name of the value in kebab case (<c>item-count</c>).</summary>
-    internal static string RefusalName(SimDataRefusalReason reason)
+    /// <summary>
+    /// The stable code of a refusal reason in the output (the <c>refused</c> line, the JSON and the summary). The codes
+    /// are a contract of the CLI: a rename of a member of <see cref="SimDataRefusalReason"/> must not change them. A new
+    /// member needs a code here, a line in the help of <c>simdata</c> and a row in docs/agent-guide.md.
+    /// </summary>
+    internal static string RefusalName(SimDataRefusalReason reason) => reason switch
     {
-        string name = reason.ToString();
-        var text = new StringBuilder(name.Length + 4);
-        for (int i = 0; i < name.Length; i++)
-        {
-            if (char.IsUpper(name[i]) && i > 0)
-                text.Append('-');
-            text.Append(char.ToLowerInvariant(name[i]));
-        }
-
-        return text.ToString();
-    }
+        SimDataRefusalReason.ItemCount => "item-count",
+        SimDataRefusalReason.ItemOrder => "item-order",
+        SimDataRefusalReason.VariantOption => "variant-option",
+        SimDataRefusalReason.ResourceKey => "resource-key",
+        SimDataRefusalReason.FloatVector => "float-vector",
+        SimDataRefusalReason.MovedList => "moved-list",
+        SimDataRefusalReason.UnsupportedValue => "unsupported-value",
+        SimDataRefusalReason.UnreadableValue => "unreadable-value",
+        SimDataRefusalReason.GameDoesNotRead => "game-does-not-read",
+        SimDataRefusalReason.FormNotWritten => "form-not-written",
+        SimDataRefusalReason.OutOfRange => "out-of-range",
+        SimDataRefusalReason.ReferenceName => "reference-name",
+        SimDataRefusalReason.InstanceName => "instance-name",
+        SimDataRefusalReason.TwoDifferences => "two-differences",
+        SimDataRefusalReason.XmlSizeLimit => "xml-size-limit",
+        SimDataRefusalReason.NotExact => "not-exact",
+        _ => throw new ArgumentOutOfRangeException(nameof(reason), reason, "a refusal reason with no code"),
+    };
 
     private static void WriteUpdateSummary(UpdateRun run, string written, CliContext context)
     {

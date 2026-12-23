@@ -302,19 +302,169 @@ public class SimDataUpdateCliTests
     }
 
     [Fact]
-    public async Task FailedWrite_LeavesNoTemporaryFile()
+    public async Task OutputInAFolderThatDoesNotExist_IsAnErrorBeforeTheRead()
     {
         using var scratch = new Scratch();
         var package = await PackageAsync(scratch);
-        string output = scratch.PathOf("missing-folder", "out.package");
+        string folder = scratch.PathOf("missing-folder");
+        string output = Path.Combine(folder, "out.package");
 
         var run = await CliRunner.RunAsync("simdata", "update", package, "--output", output);
 
         run.ExitCode.Should().Be(1);
-        run.Err.Should().Contain("error: the write failed");
-        run.Err.Should().Contain("Wrote nothing: the write failed");
-        run.Out.Should().StartWith("would-update ");
+        run.Err.Should().Contain($"error: the folder of the output does not exist: {folder}");
+        run.Out.Should().BeEmpty("the run stops before it reads the package");
         TempFiles(scratch.Root).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task OutputThatIsAFolder_IsAnErrorBeforeTheRead()
+    {
+        using var scratch = new Scratch();
+        var package = await PackageAsync(scratch);
+        string output = scratch.PathOf("out.package");
+        Directory.CreateDirectory(output);
+
+        var run = await CliRunner.RunAsync("simdata", "update", package, "--output", output, "--force");
+
+        run.ExitCode.Should().Be(1);
+        run.Err.Should().Contain($"error: the output is a folder: {output}");
+        run.Err.Should().NotContain(".tmp-");
+        run.Out.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RenameThatFails_ReportsEachCellAsNotWritten(bool asJson)
+    {
+        // A folder takes the place of the output after the read, so the rename at the end of the write fails. No cell
+        // may then be reported as updated.
+        using var scratch = new Scratch();
+        var package = await PackageAsync(scratch);
+        string output = scratch.PathOf("out.package");
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        string[] args = asJson ? ["simdata", "update", package, "--output", output, "--json"] : ["simdata", "update", package, "--output", output];
+
+        int code = await CliApp.RunAsync(args, stdout, stderr, TS4Tools.Privacy.PathRedactor.None, AsmTuningCache.None, null, null, Ct,
+            afterSimDataRead: _ => Directory.CreateDirectory(Path.Combine(output, "x")));
+
+        code.Should().Be(1);
+        stderr.ToString().Should().Contain("error: the write failed");
+        if (asJson)
+        {
+            using var doc = JsonDocument.Parse(stdout.ToString());
+            doc.RootElement.GetProperty("findings").EnumerateArray().Select(f => f.GetProperty("status").GetString())
+                .Should().Equal("would-update");
+            doc.RootElement.GetProperty("summary").GetProperty("written").GetString().Should().StartWith("Wrote nothing: the write failed");
+        }
+        else
+        {
+            stdout.ToString().Should().Be($"would-update {Q(Source(package, 2))} buff_b mood_weight old=20 new=3{NL}");
+            stderr.ToString().Should().Contain("Wrote nothing: the write failed");
+        }
+
+        TempFiles(scratch.Root).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task PackageReplacedAfterTheRead_WritesNothing()
+    {
+        // Another package (with a tuning of 50) is moved over the input after the read. The run must not write data that
+        // it computed from the old package into a copy of the new one.
+        using var scratch = new Scratch();
+        var package = await PackageAsync(scratch);
+        string other = await TestPackages.CreateAsync(scratch.PathOf("other.package"),
+        [
+            new(new ResourceKey(TuningType, 0, 2), Tuning("buff_b", 2, Members(moodWeight: 50))),
+            new(SimDataKey(2), SimData("buff_b", 20)),
+        ]);
+        string output = scratch.PathOf("out.package");
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        bool moved = false;
+
+        int code = await CliApp.RunAsync(["simdata", "update", package, "--output", output], stdout, stderr,
+            TS4Tools.Privacy.PathRedactor.None, AsmTuningCache.None, null, null, Ct,
+            afterSimDataRead: _ =>
+            {
+                if (!moved)
+                {
+                    File.SetLastWriteTimeUtc(other, DateTime.UtcNow.AddMinutes(1));
+                    File.Move(other, package, overwrite: true);
+                    moved = true;
+                }
+            });
+
+        code.Should().Be(1);
+        stderr.ToString().Should().Contain($"the package {package} changed after 'simdata update' read it. Nothing was written.");
+        stdout.ToString().Should().StartWith("would-update ");
+        File.Exists(output).Should().BeFalse();
+        TempFiles(scratch.Root).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task PackageChangedBeforeTheCopy_WritesNoCopy()
+    {
+        // The copy path (no SimData needs an update) checks the package too.
+        using var scratch = new Scratch();
+        var package = await PackageAsync(scratch, moodB: 3);
+        string output = scratch.PathOf("out.package");
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+
+        int code = await CliApp.RunAsync(["simdata", "update", package, "--output", output], stdout, stderr,
+            TS4Tools.Privacy.PathRedactor.None, AsmTuningCache.None, null, null, Ct,
+            beforeSourceCheck: path => File.AppendAllText(path, "changed"));
+
+        code.Should().Be(1);
+        stderr.ToString().Should().Contain($"the package {package} changed after 'simdata update' read it. Nothing was written.");
+        File.Exists(output).Should().BeFalse();
+        TempFiles(scratch.Root).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task PackageThatCannotBeRead_IsTheErrorOfCheck()
+    {
+        if (OperatingSystem.IsWindows())
+            Assert.Skip("the test takes the read permission of a file away");
+        using var scratch = new Scratch();
+        var package = await PackageAsync(scratch);
+        string output = scratch.PathOf("o.package");
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(package, UnixFileMode.None);
+        try
+        {
+            bool readable;
+            try
+            {
+                using (File.OpenRead(package)) { }
+                readable = true;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                readable = false;
+            }
+
+            Assert.SkipWhen(readable, "the user reads a file with no permission (root)");
+            var run = await CliRunner.RunAsync("simdata", "update", package, "--output", output);
+            var check = await CliRunner.RunAsync("simdata", "check", package);
+
+            run.ExitCode.Should().Be(1, run.Err);
+            check.ExitCode.Should().Be(1);
+            string start = $"error: {Q(package)}: cannot be read: ";
+            check.Err.Should().Contain(start);
+            run.Err.Should().Contain(start);
+            run.Err.Should().NotContain("--output is for a package");
+            run.Err.Should().NotContain("--partial", "--partial cannot write anything");
+            File.Exists(output).Should().BeFalse();
+        }
+        finally
+        {
+            if (!OperatingSystem.IsWindows())
+                File.SetUnixFileMode(package, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
     }
 
     // ---- an unpack folder and files ----
@@ -740,7 +890,75 @@ public class SimDataUpdateCliTests
         check.Err.Should().Contain(line);
         run.Err.Should().Contain(line);
         run.Err.Should().NotContain("--output is for a package");
+        run.Err.Should().Contain("Wrote nothing: 1 error(s)");
+        run.Err.Should().NotContain("--partial", "--partial cannot write anything");
         File.Exists(output).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Key_WithNoDifference_SaysThatOnlyTheSelectedSimDataWereRead()
+    {
+        using var scratch = new Scratch();
+        var package = await PackageAsync(scratch); // buff_b differs, buff_a agrees
+        string output = scratch.PathOf("out.package");
+
+        var run = await CliRunner.RunAsync("simdata", "update", package, "--output", output, "--key", "545AC67A:0017E8F6:0000000000000001");
+
+        run.ExitCode.Should().Be(0, run.Err);
+        run.Err.Should().Contain($"Wrote {output}: a copy, no selected SimData needed an update (--key: the other SimData were not read)");
+    }
+
+    [Fact]
+    public async Task Json_WithAStandardOutputThatFails_StillSaysOnStandardErrorWhatWasWritten()
+    {
+        using var scratch = new Scratch();
+        var package = await PackageAsync(scratch);
+        string output = scratch.PathOf("out.package");
+        using var stdout = new FailingWriter();
+        using var stderr = new StringWriter();
+
+        int code = await CliApp.RunAsync(["simdata", "update", package, "--output", output, "--json"], stdout, stderr,
+            TS4Tools.Privacy.PathRedactor.None, AsmTuningCache.None, null, null, Ct);
+
+        code.Should().Be(1);
+        File.Exists(output).Should().BeTrue("the output was written before the JSON");
+        stderr.ToString().Should().Contain($"Wrote {output} with 1 updated SimData resource(s)");
+    }
+
+    private sealed class FailingWriter : StringWriter
+    {
+        public override void Write(char value) => throw new IOException("No space left on device");
+
+        public override void Write(string? value) => throw new IOException("No space left on device");
+
+        public override void Write(char[] buffer, int index, int count) => throw new IOException("No space left on device");
+    }
+
+    [Fact]
+    public async Task EveryRefusalCode_IsPinned_AndIsInTheHelpAndTheGuide()
+    {
+        // The codes are a contract of the CLI: a rename of an enum member must not change them, and each needs a line
+        // in the help and a row in the table of the guide.
+        string[] codes =
+        [
+            "item-count", "item-order", "variant-option", "resource-key", "float-vector", "moved-list", "unsupported-value",
+            "unreadable-value", "game-does-not-read", "form-not-written", "out-of-range", "reference-name", "instance-name",
+            "two-differences", "xml-size-limit", "not-exact",
+        ];
+        Enum.GetValues<SimDataRefusalReason>().Select(Commands.SimDataCommand.RefusalName).Should().Equal(codes);
+
+        var help = await CliRunner.RunAsync("simdata", "--help");
+        foreach (string code in codes)
+            help.Out.Should().MatchRegex($@"(?m)^\s+{Regex.Escape(code)}\s+\S", $"the help lists {code}");
+
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "TS4Tools.sln")))
+            dir = dir.Parent;
+        Assert.SkipWhen(dir is null, "the repository is not above the test folder");
+        string guide = await File.ReadAllTextAsync(Path.Combine(dir!.FullName, "docs", "agent-guide.md"), Ct);
+        string section = guide[guide.IndexOf("### simdata update", StringComparison.Ordinal)..];
+        foreach (string code in codes)
+            section.Should().Contain($"| `{code}` |", $"the guide has a row for {code}");
     }
 
     // ---- the game ----
