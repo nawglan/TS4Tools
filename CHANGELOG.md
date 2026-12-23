@@ -160,6 +160,13 @@ The close of the main window while an external program is open (#324):
   also holds package files gets a `warning:` line with their number (#320). The
   library has the same check: `SimDataCheckInput`, `SimDataTuningCheck`,
   `TuningXml` in `TS4Tools.Wrappers`.
+- `ts4tools simdata update <path>... [--output <new.package>] [--dry-run] [--partial] [--key <key>[,<key>..]]
+  [--force] [--json]` writes the tuning values that `simdata check` finds different into the SimData (#295). It writes
+  only scalars of existing columns and refuses the other differences with a reason. It does not write enum values and
+  defaults. A package must be the only path, and the output goes to `--output`, never to the package. An unpack folder
+  or files change in place, and SimData XML stays XML. One refusal or error writes nothing, unless `--partial`. Exit
+  code 0 means that each difference is written (with `--dry-run`: can be written) and nothing failed. The library has the same update:
+  `SimDataCheckInput.UpdateAsync` and `SimDataTuningUpdate` in `TS4Tools.Wrappers`.
 
 ## 0.6.2
 

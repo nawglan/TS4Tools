@@ -1,0 +1,629 @@
+// No legacy equivalent: s4pe has no CLI and does not write a SimData value from its tuning (GitHub issue 295, step 3).
+// The rule has its own tests in TS4Tools.Wrappers.Tests (SimDataTuningUpdateTests); these test the command around it.
+
+using AwesomeAssertions;
+using TS4Tools.Package;
+using TS4Tools.Wrappers;
+using TS4Tools.Wrappers.Hashing;
+using Xunit;
+
+namespace TS4Tools.Cli.Tests;
+
+public class SimDataUpdateCliTests
+{
+    private const uint TuningType = 0x6017E896; // buff tuning
+    private const uint BuffGroup = 0x0017E8F6;  // FNV-24 of "buff"
+
+    private static readonly string NL = Environment.NewLine;
+
+    private static string Q(string text) => Commands.SimDataCommand.Quote(text);
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private static byte[] Tuning(string name, ulong instance, string members) =>
+        Encoding.UTF8.GetBytes($"""<?xml version="1.0" encoding="utf-8"?><I c="Buff" i="buff" m="buffs.buff" n="{name}" s="{instance}">{members}</I>""");
+
+    private static byte[] SimData(string name, int moodWeight, string icon = "00B2D882-00000000-0000000000000ABC") =>
+        SimDataXml.FromXml(Encoding.UTF8.GetBytes($"""
+            <SimData version="0x00000101" u="0x00000000">
+              <Instances>
+                <I name="{name}" schema="Buff" type="Object">
+                  <T name="icon">{icon}</T>
+                  <T name="mood_weight">{moodWeight}</T>
+                  <L name="tags">
+                    <T type="Int64">5</T>
+                    <T type="Int64">6</T>
+                  </L>
+                </I>
+              </Instances>
+              <Schemas>
+                <Schema name="Buff" schema_hash="0xDCE584D3">
+                  <Columns>
+                    <Column name="icon" type="ResourceKey" flags="0x00000000"/>
+                    <Column name="mood_weight" type="Int32" flags="0x00000000"/>
+                    <Column name="tags" type="Vector" flags="0x00000000"/>
+                  </Columns>
+                </Schema>
+              </Schemas>
+            </SimData>
+            """));
+
+    private static string Members(int moodWeight = 3, string icon = "0000000000000abc") =>
+        $"<T n=\"icon\">2f7d0004:00000000:{icon}</T><T n=\"mood_weight\">{moodWeight}</T><L n=\"tags\"><E>A</E><E>B</E></L>";
+
+    private static ResourceKey SimDataKey(ulong instance) => new(SimDataTuningCheck.SimDataTypeId, BuffGroup, instance);
+
+    private static string Source(string package, ulong instance) => $"{package}:545AC67A:0017E8F6:{instance:X16}";
+
+    /// <summary>A package with two buffs: buff_a agrees, buff_b holds an old mood weight (20, the tuning has 3).</summary>
+    private static Task<string> PackageAsync(Scratch scratch, int moodB = 20, string iconB = "0000000000000abc", string name = "mod.package") =>
+        TestPackages.CreateAsync(scratch.PathOf(name),
+        [
+            new(new ResourceKey(TuningType, 0, 1), Tuning("buff_a", 1, Members())),
+            new(SimDataKey(1), SimData("buff_a", 3)),
+            new(new ResourceKey(TuningType, 0, 2), Tuning("buff_b", 2, Members(icon: iconB))),
+            new(SimDataKey(2), SimData("buff_b", moodB), Compression: 0x0000),
+        ]);
+
+    private static async Task<List<(ResourceKey Key, ushort Compression, byte[] Data)>> ContentAsync(string path)
+    {
+        await using var package = await DbpfPackage.OpenAsync(path, cancellationToken: Ct);
+        var list = new List<(ResourceKey, ushort, byte[])>();
+        foreach (var e in package.Resources)
+            list.Add((e.Key, e.CompressionType, (await package.GetResourceDataAsync(e, Ct)).ToArray()));
+        return list;
+    }
+
+    private static string[] TempFiles(string folder) =>
+        Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories).Where(f => Path.GetFileName(f).Contains(".tmp-", StringComparison.Ordinal)).ToArray();
+
+    // ---- a package ----
+
+    [Fact]
+    public async Task Package_WritesTheOutput_WithOnlyTheUpdatedSimDataChanged()
+    {
+        using var scratch = new Scratch();
+        var package = await PackageAsync(scratch);
+        var before = await File.ReadAllBytesAsync(package, Ct);
+        string output = scratch.PathOf("out.package");
+
+        var run = await CliRunner.RunAsync("simdata", "update", package, "--output", output);
+
+        run.ExitCode.Should().Be(0, run.Err);
+        run.Out.Should().Be($"updated {Q(Source(package, 2))} buff_b mood_weight old=20 new=3{NL}");
+        run.Err.Should().Contain("Read 2 SimData resource(s) with tuning in 1 input(s): 1 with differences, 1 to update (1 cell(s)), 0 cell(s) refused, errors: 0, warnings: 0");
+        run.Err.Should().Contain("Not compared: 4 cell(s) (enum 4). The update does not write them, and they can still differ from the tuning.");
+        run.Err.Should().Contain($"Wrote {output} with 1 updated SimData resource(s)");
+        (await File.ReadAllBytesAsync(package, Ct)).Should().Equal(before, "the input package is never written");
+
+        var a = await ContentAsync(package);
+        var b = await ContentAsync(output);
+        b.Select(r => (r.Key, r.Compression)).Should().Equal(a.Select(r => (r.Key, r.Compression)), "the order and the labels stay");
+        for (int i = 0; i < a.Count; i++)
+        {
+            if (a[i].Key == SimDataKey(2))
+                b[i].Data.Should().Equal(SimData("buff_b", 3));
+            else
+                b[i].Data.Should().Equal(a[i].Data);
+        }
+
+        (await CliRunner.RunAsync("simdata", "check", output)).ExitCode.Should().Be(0);
+        TempFiles(scratch.Root).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Package_WithNoDifference_WritesNoOutput()
+    {
+        using var scratch = new Scratch();
+        var package = await PackageAsync(scratch, moodB: 3);
+        string output = scratch.PathOf("out.package");
+
+        var run = await CliRunner.RunAsync("simdata", "update", package, "--output", output);
+
+        run.ExitCode.Should().Be(0, run.Err);
+        run.Out.Should().BeEmpty();
+        run.Err.Should().Contain($"Wrote nothing: no SimData to update, so no {output} was made");
+        File.Exists(output).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task TuningWithNoSimData_GetsNone()
+    {
+        using var scratch = new Scratch();
+        var package = await TestPackages.CreateAsync(scratch.PathOf("p.package"),
+            [new(new ResourceKey(TuningType, 0, 1), Tuning("buff_a", 1, Members()))]);
+        string output = scratch.PathOf("out.package");
+
+        var run = await CliRunner.RunAsync("simdata", "update", package, "--output", output);
+
+        run.ExitCode.Should().Be(0, run.Err);
+        run.Err.Should().Contain("Read 0 SimData resource(s)");
+        File.Exists(output).Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Refusal_WritesNothing_UnlessPartial(bool partial)
+    {
+        using var scratch = new Scratch();
+        // buff_b: the tuning names another icon (a resource key, which the update refuses) and another mood weight.
+        var package = await PackageAsync(scratch, iconB: "0000000000000abd");
+        string output = scratch.PathOf("out.package");
+
+        var run = partial
+            ? await CliRunner.RunAsync("simdata", "update", package, "--output", output, "--partial")
+            : await CliRunner.RunAsync("simdata", "update", package, "--output", output);
+
+        run.ExitCode.Should().Be(1);
+        string source = Q(Source(package, 2));
+        run.Out.Should().Be(
+            $"{(partial ? "updated" : "would-update")} {source} buff_b mood_weight old=20 new=3{NL}"
+            + $"refused {source} buff_b icon tuning=2f7d0004:00000000:0000000000000abd simdata=00B2D882-00000000-0000000000000ABC reason=\"the update does not write a resource key\"{NL}");
+        File.Exists(output).Should().Be(partial);
+        if (partial)
+        {
+            run.Err.Should().Contain($"Wrote {output} with 1 updated SimData resource(s)");
+            var simData = (await ContentAsync(output)).Single(r => r.Key == SimDataKey(2)).Data;
+            simData.Should().Equal(SimData("buff_b", 3));
+        }
+        else
+        {
+            run.Err.Should().Contain("Wrote nothing: 1 difference(s) refused (--partial writes the SimData that can be updated)");
+        }
+    }
+
+    [Fact]
+    public async Task DryRun_WritesNothing_AndExitsAsTheRunThatWrites()
+    {
+        using var scratch = new Scratch();
+        var package = await PackageAsync(scratch);
+        string output = scratch.PathOf("out.package");
+
+        var run = await CliRunner.RunAsync("simdata", "update", package, "--output", output, "--dry-run");
+
+        run.ExitCode.Should().Be(0, run.Err);
+        run.Out.Should().Be($"would-update {Q(Source(package, 2))} buff_b mood_weight old=20 new=3{NL}");
+        run.Err.Should().Contain("Wrote nothing: --dry-run");
+        File.Exists(output).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Key_LimitsTheUpdate_AndAKeyWithNoSimDataIsAnError()
+    {
+        using var scratch = new Scratch();
+        var package = await TestPackages.CreateAsync(scratch.PathOf("p.package"),
+        [
+            new(new ResourceKey(TuningType, 0, 1), Tuning("buff_a", 1, Members())),
+            new(SimDataKey(1), SimData("buff_a", 7)),
+            new(new ResourceKey(TuningType, 0, 2), Tuning("buff_b", 2, Members())),
+            new(SimDataKey(2), SimData("buff_b", 20)),
+        ]);
+        string output = scratch.PathOf("out.package");
+
+        // The S4S file name form of the key of buff_b.
+        var run = await CliRunner.RunAsync("simdata", "update", package, "--output", output, "--key", "545AC67A!0017E8F6!0000000000000002");
+
+        run.ExitCode.Should().Be(0, run.Err);
+        run.Out.Should().Be($"updated {Q(Source(package, 2))} buff_b mood_weight old=20 new=3{NL}");
+        var content = await ContentAsync(output);
+        content.Single(r => r.Key == SimDataKey(1)).Data.Should().Equal(SimData("buff_a", 7), "a SimData that --key does not name stays");
+
+        var none = await CliRunner.RunAsync("simdata", "update", package, "--output", scratch.PathOf("o2.package"),
+            "--key", "545AC67A:0017E8F6:0000000000000002,545AC67A:0017E8F6:0000000000000009");
+        none.ExitCode.Should().Be(1);
+        none.Err.Should().Contain("error: --key 545AC67A:0017E8F6:0000000000000009 matches no SimData of the input");
+        File.Exists(scratch.PathOf("o2.package")).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Output_Rules()
+    {
+        using var scratch = new Scratch();
+        var package = await PackageAsync(scratch);
+        string folder = scratch.PathOf("work");
+        (await CliRunner.RunAsync("unpack", package, folder)).ExitCode.Should().Be(0);
+        string existing = scratch.PathOf("existing.package");
+        await File.WriteAllTextAsync(existing, "old", Ct);
+
+        (await CliRunner.RunAsync("simdata", "update", package)).ExitCode.Should().Be(2, "a package needs --output");
+        (await CliRunner.RunAsync("simdata", "update", package, "--output", package)).ExitCode.Should().Be(2, "the output is the input");
+        (await CliRunner.RunAsync("simdata", "update", folder, "--output", scratch.PathOf("o.package"))).ExitCode.Should().Be(2,
+            "--output with no package");
+        (await CliRunner.RunAsync("simdata", "update", package, folder, "--output", scratch.PathOf("o.package"))).ExitCode.Should().Be(2,
+            "a package is the only path");
+        (await CliRunner.RunAsync("simdata", "update", package, "--all", "--output", scratch.PathOf("o.package"))).ExitCode.Should().Be(2);
+        (await CliRunner.RunAsync("simdata", "check", package, "--dry-run")).ExitCode.Should().Be(2);
+
+        var refused = await CliRunner.RunAsync("simdata", "update", package, "--output", existing);
+        refused.ExitCode.Should().Be(1);
+        refused.Err.Should().Contain("output package exists");
+        (await File.ReadAllTextAsync(existing, Ct)).Should().Be("old");
+
+        var forced = await CliRunner.RunAsync("simdata", "update", package, "--output", existing, "--force");
+        forced.ExitCode.Should().Be(0, forced.Err);
+        (await ContentAsync(existing)).Should().HaveCount(4);
+    }
+
+    [Fact]
+    public async Task OutputLink_ToTheInput_IsRefused()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "a symbolic link needs a privilege on Windows");
+        using var scratch = new Scratch();
+        var package = await PackageAsync(scratch);
+        string link = scratch.PathOf("link.package");
+        File.CreateSymbolicLink(link, package);
+
+        var run = await CliRunner.RunAsync("simdata", "update", package, "--output", link, "--force");
+
+        run.ExitCode.Should().Be(2);
+        run.Err.Should().Contain("--output is the same file as the package");
+    }
+
+    [Fact]
+    public async Task FailedWrite_LeavesNoTemporaryFile()
+    {
+        using var scratch = new Scratch();
+        var package = await PackageAsync(scratch);
+        string output = scratch.PathOf("missing-folder", "out.package");
+
+        var run = await CliRunner.RunAsync("simdata", "update", package, "--output", output);
+
+        run.ExitCode.Should().Be(1);
+        run.Err.Should().Contain("error: the write failed");
+        run.Err.Should().Contain("Wrote nothing: the write failed");
+        run.Out.Should().StartWith("would-update ");
+        TempFiles(scratch.Root).Should().BeEmpty();
+    }
+
+    // ---- an unpack folder and files ----
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UnpackFolder_ChangesTheFileInPlace_InItsForm(bool s4sNames)
+    {
+        using var scratch = new Scratch();
+        var package = await PackageAsync(scratch);
+        string folder = scratch.PathOf("work");
+        var unpack = s4sNames
+            ? await CliRunner.RunAsync("unpack", package, folder, "--use-s4s-filenames")
+            : await CliRunner.RunAsync("unpack", package, folder);
+        unpack.ExitCode.Should().Be(0);
+        string resources = Path.Combine(folder, "resources");
+        string file = Directory.EnumerateFiles(resources, s4sNames ? "545AC67A!0017E8F6!0000000000000002*" : "545AC67A_0017E8F6_0000000000000002*").Single();
+        string other = Directory.EnumerateFiles(resources, s4sNames ? "545AC67A!0017E8F6!0000000000000001*" : "545AC67A_0017E8F6_0000000000000001*").Single();
+        var otherTime = File.GetLastWriteTimeUtc(other);
+
+        var run = await CliRunner.RunAsync("simdata", "update", folder);
+
+        run.ExitCode.Should().Be(0, run.Err);
+        run.Out.Should().Be($"updated {Q(file)} buff_b mood_weight old=20 new=3{NL}");
+        run.Err.Should().Contain("Wrote 1 SimData file(s) in place");
+        var bytes = await File.ReadAllBytesAsync(file, Ct);
+        if (s4sNames)
+        {
+            ((char)bytes[0]).Should().Be('<', "a file of SimData XML stays XML");
+            SimDataXml.FromXml(bytes).Should().Equal(SimData("buff_b", 3));
+        }
+        else
+        {
+            bytes.Should().Equal(SimData("buff_b", 3), "a binary file stays binary");
+        }
+
+        File.GetLastWriteTimeUtc(other).Should().Be(otherTime, "a SimData with no difference is not written");
+        TempFiles(scratch.Root).Should().BeEmpty();
+        (await CliRunner.RunAsync("simdata", "check", folder)).ExitCode.Should().Be(0);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EditedTuning_UpdatedAndPacked_GivesAPackageWithNoDifference(bool s4sNames)
+    {
+        // The workflow of issue 295: an author changes a tuning, updates its SimData, and packs the folder.
+        using var scratch = new Scratch();
+        var package = await PackageAsync(scratch, moodB: 3);
+        string folder = scratch.PathOf("work");
+        var unpack = s4sNames
+            ? await CliRunner.RunAsync("unpack", package, folder, "--use-s4s-filenames")
+            : await CliRunner.RunAsync("unpack", package, folder);
+        unpack.ExitCode.Should().Be(0);
+        string resources = Path.Combine(folder, "resources");
+        string tuning = Directory.EnumerateFiles(resources, s4sNames ? "6017E896!00000000!0000000000000002*" : "6017E896_00000000_0000000000000002*").Single();
+        string text = await File.ReadAllTextAsync(tuning, Ct);
+        await File.WriteAllTextAsync(tuning, text.Replace("<T n=\"mood_weight\">3</T>", "<T n=\"mood_weight\">4</T>", StringComparison.Ordinal), Ct);
+
+        var update = await CliRunner.RunAsync("simdata", "update", folder);
+        update.ExitCode.Should().Be(0, update.Err);
+        update.Out.Should().Contain("buff_b mood_weight old=3 new=4");
+
+        string packed = scratch.PathOf("packed.package");
+        var pack = await CliRunner.RunAsync("pack", folder, packed);
+        pack.ExitCode.Should().Be(0, pack.Err);
+        var check = await CliRunner.RunAsync("simdata", "check", packed);
+        check.ExitCode.Should().Be(0, check.Out + check.Err);
+        (await ContentAsync(packed)).Single(r => r.Key == SimDataKey(2)).Data.Should().Equal(SimData("buff_b", 4));
+    }
+
+    [Fact]
+    public async Task DryRun_OnAFolder_ChangesNoFile()
+    {
+        using var scratch = new Scratch();
+        var package = await PackageAsync(scratch);
+        string folder = scratch.PathOf("work");
+        (await CliRunner.RunAsync("unpack", package, folder, "--use-s4s-filenames")).ExitCode.Should().Be(0);
+        var files = Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal).ToList();
+        var before = files.Select(f => (File.ReadAllBytes(f), File.GetLastWriteTimeUtc(f))).ToList();
+
+        var run = await CliRunner.RunAsync("simdata", "update", folder, "--dry-run");
+
+        run.ExitCode.Should().Be(0, run.Err);
+        run.Out.Should().StartWith("would-update ");
+        Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal).Should().Equal(files);
+        for (int i = 0; i < files.Count; i++)
+        {
+            File.ReadAllBytes(files[i]).Should().Equal(before[i].Item1);
+            File.GetLastWriteTimeUtc(files[i]).Should().Be(before[i].Item2);
+        }
+    }
+
+    [Fact]
+    public async Task LooseFiles_AreUpdatedInPlace()
+    {
+        using var scratch = new Scratch();
+        string tuning = scratch.PathOf("6017E896_00000000_0000000000000002.xml");
+        string simData = scratch.PathOf("545AC67A_0017E8F6_0000000000000002.SimData.data");
+        await File.WriteAllBytesAsync(tuning, Tuning("buff_b", 2, Members()), Ct);
+        await File.WriteAllBytesAsync(simData, SimData("buff_b", 20), Ct);
+
+        var run = await CliRunner.RunAsync("simdata", "update", tuning, simData);
+
+        run.ExitCode.Should().Be(0, run.Err);
+        run.Out.Should().Be($"updated {Q(simData)} buff_b mood_weight old=20 new=3{NL}");
+        (await File.ReadAllBytesAsync(simData, Ct)).Should().Equal(SimData("buff_b", 3));
+    }
+
+    [Fact]
+    public async Task S4sTextFormOfAValue_GivesANote()
+    {
+        // Sims 4 Studio writes rounded decimals, for example 0.10 where this tool writes 0.1. The rewrite keeps the
+        // value and changes the text, and a note says so.
+        using var scratch = new Scratch();
+        string tuning = scratch.PathOf("6017E896_00000000_0000000000000002.xml");
+        string simData = scratch.PathOf("545AC67A!0017E8F6!0000000000000002.buff_b.SimData.xml");
+        await File.WriteAllBytesAsync(tuning, Tuning("buff_b", 2, "<T n=\"a\">1</T><T n=\"w\">0.1</T>"), Ct);
+        await File.WriteAllTextAsync(simData, """
+            <?xml version="1.0" encoding="utf-8"?>
+            <SimData version="0x00000101" u="0x00000000">
+              <Instances>
+                <I name="buff_b" schema="Buff" type="Object">
+                  <T name="a">5</T>
+                  <T name="w">0.10</T>
+                </I>
+              </Instances>
+              <Schemas>
+                <Schema name="Buff" schema_hash="0xDCE584D3">
+                  <Columns>
+                    <Column name="a" type="Int32" flags="0x00000000"/>
+                    <Column name="w" type="Single" flags="0x00000000"/>
+                  </Columns>
+                </Schema>
+              </Schemas>
+            </SimData>
+            """, Ct);
+
+        var run = await CliRunner.RunAsync("simdata", "update", tuning, simData);
+
+        run.ExitCode.Should().Be(0, run.Err);
+        run.Err.Should().Contain("the file writes 1 value(s) in another text form than this tool");
+        var text = await File.ReadAllTextAsync(simData, Ct);
+        text.Should().Contain("<T name=\"a\">1</T>").And.Contain("<T name=\"w\">0.1</T>");
+    }
+
+    [Fact]
+    public async Task FailedWriteInAFolder_SaysWhichFilesChanged()
+    {
+        if (OperatingSystem.IsWindows())
+            Assert.Skip("the test takes the write permission of a folder away");
+        using var scratch = new Scratch();
+        string a = scratch.PathOf("a");
+        string b = scratch.PathOf("b");
+        Directory.CreateDirectory(a);
+        Directory.CreateDirectory(b);
+        foreach (var (folder, instance, name) in new[] { (a, 1UL, "buff_a"), (b, 2UL, "buff_b") })
+        {
+            await File.WriteAllBytesAsync(Path.Combine(folder, $"6017E896_00000000_{instance:X16}.xml"), Tuning(name, instance, Members()), Ct);
+            await File.WriteAllBytesAsync(Path.Combine(folder, $"545AC67A_0017E8F6_{instance:X16}.data"), SimData(name, 20), Ct);
+        }
+
+        string fileA = Path.Combine(a, "545AC67A_0017E8F6_0000000000000001.data");
+        string fileB = Path.Combine(b, "545AC67A_0017E8F6_0000000000000002.data");
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(b, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        try
+        {
+            var run = await CliRunner.RunAsync("simdata", "update", a, b);
+
+            run.ExitCode.Should().Be(1);
+            run.Err.Should().Contain("error: the write failed");
+            run.Err.Should().Contain($"note: changed: {Q(fileA)}");
+            run.Err.Should().Contain($"note: not changed: {Q(fileB)}");
+            run.Err.Should().Contain("Wrote 1 of 2 file(s): the write failed");
+            run.Out.Should().Contain($"updated {Q(fileA)}").And.Contain($"would-update {Q(fileB)}");
+        }
+        finally
+        {
+            if (!OperatingSystem.IsWindows())
+                File.SetUnixFileMode(b, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        TempFiles(scratch.Root).Should().BeEmpty();
+        (await File.ReadAllBytesAsync(fileB, Ct)).Should().Equal(SimData("buff_b", 20));
+    }
+
+    // ---- output forms ----
+
+    [Fact]
+    public async Task Json_HasFindingsAndASummary()
+    {
+        using var scratch = new Scratch();
+        var package = await PackageAsync(scratch, iconB: "0000000000000abd");
+
+        var run = await CliRunner.RunAsync("simdata", "update", package, "--output", scratch.PathOf("o.package"), "--json");
+
+        run.ExitCode.Should().Be(1);
+        using var doc = JsonDocument.Parse(run.Out);
+        var findings = doc.RootElement.GetProperty("findings").EnumerateArray().ToList();
+        findings.Select(f => f.GetProperty("status").GetString()).Should().Equal("would-update", "refused");
+        findings[0].GetProperty("source").GetString().Should().Be(Source(package, 2));
+        findings[0].GetProperty("key").GetString().Should().Be("545AC67A:0017E8F6:0000000000000002");
+        findings[0].GetProperty("tuningSource").GetString().Should().Be($"{package}:6017E896:00000000:0000000000000002");
+        findings[0].GetProperty("path").GetString().Should().Be("mood_weight");
+        findings[0].GetProperty("type").GetString().Should().Be("Int32");
+        findings[0].GetProperty("oldValue").GetString().Should().Be("20");
+        findings[0].GetProperty("newValue").GetString().Should().Be("3");
+        findings[1].GetProperty("reason").GetString().Should().Be("the update does not write a resource key");
+        findings[1].GetProperty("tuningValue").GetString().Should().Be("2f7d0004:00000000:0000000000000abd");
+        var summary = doc.RootElement.GetProperty("summary");
+        summary.GetProperty("complete").GetBoolean().Should().BeTrue();
+        summary.GetProperty("simData").GetInt32().Should().Be(2);
+        summary.GetProperty("withDifferences").GetInt32().Should().Be(1);
+        summary.GetProperty("toUpdate").GetInt32().Should().Be(1);
+        summary.GetProperty("cellsToWrite").GetInt32().Should().Be(1);
+        summary.GetProperty("refused").GetInt32().Should().Be(1);
+        summary.GetProperty("notJudged").GetInt32().Should().Be(4);
+        summary.GetProperty("written").GetString().Should().StartWith("Wrote nothing");
+    }
+
+    [Fact]
+    public async Task Quoting_OfAValueWithASpace()
+    {
+        using var scratch = new Scratch();
+        var simData = SimDataXml.FromXml(Encoding.UTF8.GetBytes("""
+            <SimData version="0x00000101" u="0x00000000">
+              <Instances><I name="buff_b" schema="S" type="Object"><T name="s">old text</T></I></Instances>
+              <Schemas><Schema name="S" schema_hash="0x00000001"><Columns><Column name="s" type="String" flags="0x00000000"/></Columns></Schema></Schemas>
+            </SimData>
+            """));
+        var package = await TestPackages.CreateAsync(scratch.PathOf("p.package"),
+        [
+            new(new ResourceKey(TuningType, 0, 2), Tuning("buff_b", 2, "<T n=\"s\">new \"text\"</T>".Replace("\"text\"", "&quot;text&quot;", StringComparison.Ordinal))),
+            new(SimDataKey(2), simData),
+        ]);
+
+        var run = await CliRunner.RunAsync("simdata", "update", package, "--output", scratch.PathOf("o.package"));
+
+        run.ExitCode.Should().Be(0, run.Err);
+        run.Out.Should().Be($"updated {Q(Source(package, 2))} buff_b s old=\"old text\" new=\"new \\\"text\\\"\"{NL}");
+    }
+
+    [Fact]
+    public async Task ProfileFolder_IsHiddenOnStandardError_AndStandardOutputKeepsThePath()
+    {
+        const string marker = "MARKER";
+        using var scratch = new Scratch();
+        string profile = scratch.PathOf(OperatingSystem.IsWindows() ? "MARKER_ACCOUNT" : @"MARKER\ACCOUNT");
+        Directory.CreateDirectory(profile);
+        var redactor = new TS4Tools.Privacy.PathRedactor(profile, null, TS4Tools.Privacy.PathRules.Current);
+        var package = await PackageAsync(scratch, iconB: "0000000000000abd", name: Path.Combine(profile, "mod.package"));
+        string output = Path.Combine(profile, "out.package");
+
+        var run = await CliRunner.RunAsync(redactor, "simdata", "update", package, package, "--output", output);
+        run.ExitCode.Should().Be(2);
+        run.Err.Should().NotContain(marker);
+
+        run = await CliRunner.RunAsync(redactor, "simdata", "update", Path.Combine(profile, "none.package"), Path.Combine(profile, "x.txt"));
+        run.ExitCode.Should().Be(1);
+        run.Err.Should().Contain("error: ").And.NotContain(marker);
+
+        run = await CliRunner.RunAsync(redactor, "simdata", "update", package, "--output", output, "--partial");
+        run.ExitCode.Should().Be(1);
+        run.Err.Should().Contain("Wrote ").And.NotContain(marker);
+        run.Out.Should().Contain(marker, "standard output keeps the path as it is");
+    }
+
+    // ---- the game ----
+
+    private const string GamePath = "/mnt/ai/SteamLibrary/steamapps/common/The Sims 4";
+
+    private static string GameRoot =>
+        Environment.GetEnvironmentVariable("TS4TOOLS_GAME_DIR") is { Length: > 0 } configured ? configured : GamePath;
+
+    [Fact]
+    public async Task GamePackage_WithAPlantedChange_GetsItsBytesBack()
+    {
+        // A small package (338 KB in December 2026) with 209 SimData and the combined tuning of their instances.
+        string game = Path.Combine(GameRoot, "Delta", "SP22", "SimulationPreload.package");
+        Assert.SkipUnless(File.Exists(game), "the game (Delta/SP22) is not installed");
+        using var scratch = new Scratch();
+        string copy = scratch.PathOf("game.package");
+        File.Copy(game, copy);
+        File.SetAttributes(copy, FileAttributes.Normal);
+
+        // Find a SimData of the copy and a Boolean of it whose flip the check finds as the only difference.
+        ResourceKey? plantedKey = null;
+        byte[]? original = null, planted = null;
+        await using (var package = await DbpfPackage.OpenAsync(copy, readWrite: true, cancellationToken: Ct))
+        {
+            var combinedEntry = package.Resources.First(e => e.Key.ResourceType == SimDataCheckInput.CombinedTuningTypeId);
+            var combined = TuningXml.ReadCombined(new CombinedTuningResource(combinedEntry.Key,
+                await package.GetResourceDataAsync(combinedEntry, Ct)));
+            foreach (var entry in package.Resources.Where(e => e.Key.ResourceType == SimDataTuningCheck.SimDataTypeId).Take(400))
+            {
+                if (!combined.Instances.TryGetValue(entry.Key.Instance, out var instances))
+                    continue;
+                var tuning = instances.Where(i => i.InstanceType is { } t && Fnv24(t) == entry.Key.ResourceGroup).Take(1).ToList();
+                if (tuning.Count == 0)
+                    continue;
+                var data = (await package.GetResourceDataAsync(entry, Ct)).ToArray();
+                if (SimDataTuningCheck.Compare(tuning, data, "game").Counts is not { Differ: 0, Agree: > 1 })
+                    continue;
+                var xml = XDocument.Parse(Encoding.UTF8.GetString(SimDataXml.ToXml(data)));
+                foreach (var t in xml.Root!.Element("Instances")!.Elements("I").Elements("T").Where(t => t.Value is "0" or "1"))
+                {
+                    t.Value = t.Value == "1" ? "0" : "1";
+                    byte[] changed;
+                    try
+                    {
+                        changed = SimDataXml.FromXml(Encoding.UTF8.GetBytes(xml.ToString()));
+                    }
+                    catch (ResourceFormatException)
+                    {
+                        t.Value = t.Value == "1" ? "0" : "1";
+                        continue;
+                    }
+
+                    if (SimDataTuningCheck.Compare(tuning, changed, "game").Counts.Differ == 1)
+                    {
+                        (plantedKey, original, planted) = (entry.Key, data, changed);
+                        break;
+                    }
+
+                    t.Value = t.Value == "1" ? "0" : "1";
+                }
+
+                if (plantedKey is not null)
+                {
+                    package.ReplaceResource(entry, planted!);
+                    await package.SaveAsync(Ct);
+                    break;
+                }
+            }
+        }
+
+        Assert.SkipWhen(plantedKey is null, "no Boolean of a SimData of the package can be planted");
+        string output = scratch.PathOf("out.package");
+        var run = await CliRunner.RunAsync("simdata", "update", copy, "--output", output, "--key", KeyFormat.Compact(plantedKey!.Value));
+
+        run.ExitCode.Should().Be(0, run.Err);
+        run.Out.Should().StartWith("updated ");
+        (await ContentAsync(output)).Single(r => r.Key == plantedKey).Data.Should().Equal(original!);
+    }
+
+    private static uint Fnv24(string text)
+    {
+        uint h = FnvHash.Fnv32(Encoding.UTF8.GetBytes(text.ToLowerInvariant()));
+        return (h >> 24) ^ (h & 0xFFFFFF);
+    }
+}

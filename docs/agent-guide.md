@@ -518,6 +518,7 @@ ts4tools replace <package> <key> <file> [--output <package>] [--force]
 ts4tools hash    <text>... [--json | --algorithm fnv24|fnv32|fnv64 [--high-bit] [--decimal]]
 ts4tools asm     <action> <path>... [--clips <path>[,..]] [--asm <name|key>] [--json] [--dry-run] [--force] [--no-tuning]
 ts4tools simdata check <path>... [--json] [--all]
+ts4tools simdata update <path>... [--output <new.package>] [--dry-run] [--partial] [--key <key>[,<key>..]] [--force] [--json]
 ts4tools blender check
 ts4tools blender export [<package>] <clip> <out.blend> [--rig <name|key>] [--rigs <path>[,..]] [--force]
 ts4tools blender export-rig <rig> <out.blend> [--rigs <path>[,..]] [--force]
@@ -1287,6 +1288,106 @@ Limits:
 In the library, `SimDataCheckInput` (in `TS4Tools.Wrappers`) takes the resources of one input and gives one
 `SimDataPairResult` for each SimData. `SimDataTuningCheck.Compare` compares one SimData with the tuning instances
 that `TuningXml.Read` or `TuningXml.ReadCombined` gives.
+
+### simdata update
+
+`ts4tools simdata update <path>... [--output <new.package>] [--dry-run] [--partial] [--key <key>[,<key>..]] [--force]
+[--json]` writes the values of the tuning into the SimData, where `simdata check` finds a difference. Use it after you
+change a tuning, so that the SimData that the game reads has the new value. `ts4tools simdata --help` gives the full
+rules and wins over this section if they disagree.
+
+What it reads: the same paths as `simdata check`, by the same code. It pairs each SimData with its tuning by the same
+rules, gives the same errors and warnings, and hides the profile folder on stderr in the same way.
+
+What it writes. It writes only a value that the check gives as a `differ` line, and only a scalar of a column that the
+SimData has:
+
+- A Boolean, an integer of any width, a `Single`, a `String` or `HashedString`, a localization key, and the name of
+  the instance.
+- A reference in a `TableSetReference` or a `UInt64` column, when the tuning gives it as a number.
+- A value in a list item, when the check paired each item of the list with the item in the same place.
+
+It refuses the other differences, each with a reason. These are a list with another number of items, list items that
+no order makes agree, the option of a variant, a resource key, and a reference that the tuning gives as a name (the
+SimData can hold its hash with or without the high bit). It also refuses a number outside the range of its column, a
+part of a vector of floats, a value in a list whose items moved, a new text that would make the XML form of the SimData
+larger than 8 MiB, and a SimData whose XML form does not give back the same bytes. It never writes a cell that the
+check does not judge (an enum or a default): such a cell is not compared, and it can still differ from the tuning. It
+never makes a SimData for a tuning that has none.
+
+The update changes the text of the value in the XML form of the SimData and converts the XML back. Then it reads the
+new data again and runs the check again: each written cell must agree, and every other value and finding must be the
+same. Else the SimData gives an `error:` line and is not written.
+
+Where it writes:
+
+- A package must be the only `<path>`, and `--output` is required. The tool never writes the package itself, also not
+  through a link: an `--output` that is the same file is a usage error. An existing `--output` needs `--force`. The
+  output is a copy of the package in which each updated SimData has its new data, at the place and with the compression
+  label of its entry. It is written under a temporary name beside it and renamed, as `replace --output` does. When no
+  SimData is updated, the tool makes no output and says so.
+- An unpack folder or files change in place, each SimData file through a temporary file beside it and a rename. A
+  binary file stays binary. A file of SimData XML stays XML: the tool writes the XML of `SimDataXml.ToXml` after it
+  makes sure that this XML converts back to exactly the new data. The text form of that XML can differ from the text of
+  Sims 4 Studio (for example a decimal with more or fewer digits) with the same value. When that changes the text of
+  other values, a `note:` line counts them. `pack` converts such a file, as any edited SimData XML.
+- Every result is computed before the first write. When a write in a folder fails, `note:` lines say which files
+  changed and which did not. Ctrl+C before the writes changes nothing.
+
+All or nothing: when a difference is refused or a SimData gives an error, nothing is written and the exit code is 1.
+`--partial` writes what it can (each SimData with its cells that are not refused), still prints each `refused` line,
+and exits 1. `--dry-run` writes nothing, with the exit code of the run that writes. `--key` updates only the SimData
+with those keys (any key form of the tool). A key that matches no SimData of the input is an error. Exit code 0 means
+that each difference of the selected SimData is written (with `--dry-run`: can be written) and nothing failed.
+
+Output. One line on stdout for each cell, with the quoting of the `differ` line of `simdata check`:
+
+```
+updated <source> <tuning name> <column path> old=<value> new=<value>
+refused <source> <tuning name> <column path> tuning=<value> simdata=<value> reason=<text>
+```
+
+A cell that the run does not write has `would-update` in place of `updated`: with `--dry-run`, or when a refusal or an
+error stops the writes. The summary on stderr gives the SimData read, the SimData to update and their cells, the
+refused cells, the errors, the warnings, the cells that were not compared, and what the run wrote. `--json` writes
+`{"findings": [...], "summary": {...}}` on stdout, as `simdata check` does. A finding has `status` (`updated`,
+`would-update`, `refused`, `error`, `warning`), and the fields of a finding of the check, with `oldValue` and
+`newValue` for an update and `tuningValue`, `simDataValue` and `reason` for a refusal. The summary has `complete`,
+the counts, `dryRun`, `partial` and `written`.
+
+This run used a copy of the game package `Delta/SP22/SimulationPreload.package` in which the mood weight of one buff
+was changed from 1 to 7 (`stale.package`):
+
+```
+$ ts4tools simdata update stale.package --output fixed.package --dry-run
+Read 209 SimData resource(s) with tuning in 1 input(s): 1 with differences, 1 to update (1 cell(s)), 0 cell(s) refused, errors: 0, warnings: 0
+SimData without tuning in the input: 0, empty SimData skipped: 0
+Not compared: 739 cell(s) (default 705, enum 34). The update does not write them, and they can still differ from the tuning.
+Wrote nothing: --dry-run
+would-update stale.package:545AC67A:0017E8F6:000000000003E215 buff_Dust_Clean_FreshNFrisky mood_weight old=7 new=1
+$ ts4tools simdata update stale.package --output fixed.package
+...
+Wrote fixed.package with 1 updated SimData resource(s)
+updated stale.package:545AC67A:0017E8F6:000000000003E215 buff_Dust_Clean_FreshNFrisky mood_weight old=7 new=1
+$ ts4tools compare in.package fixed.package
+IDENTICAL: 505 resources, header fields equal (0.1s)
+```
+
+In an unpack folder, edit the tuning file, run `ts4tools simdata update work/`, then `ts4tools pack work/ out.package`.
+
+Limits:
+
+- It writes only what the check judges, so an enum or a default that differs stays as it is.
+- On the game data of December 2026, a test changed 4,771 cells of game SimData and ran the update on each. It gave
+  back the bytes of 4,442 exactly. It refused 329, because the tuning gives the reference as a name. 3 game SimData
+  do not pass the check that their XML form gives back the same bytes, so the update refuses them. The real-data test
+  `SimDataTuningUpdateRealDataTests` runs this.
+- Nothing that the command writes was checked in the game.
+
+In the library, `SimDataCheckInput.UpdateAsync` (in `TS4Tools.Wrappers`) gives one `SimDataUpdateResult` for each
+SimData of one input, with the new data, the updated cells and the refused cells. `SimDataTuningUpdate.Update` updates
+one SimData from the tuning instances that `TuningXml.Read` or `TuningXml.ReadCombined` gives.
+`SimDataUpdateOptions.AllowPartial` is the `--partial` of the command.
 
 ### Animations in Blender
 

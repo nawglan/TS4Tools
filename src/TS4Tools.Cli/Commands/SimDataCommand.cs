@@ -8,13 +8,16 @@ using TS4Tools.Wrappers;
 namespace TS4Tools.Cli.Commands;
 
 /// <summary><c>ts4tools simdata check &lt;path&gt;...</c>: list the SimData values that differ from the tuning of the same instance.</summary>
-internal static class SimDataCommand
+internal static partial class SimDataCommand
 {
     public static readonly CommandSpec Spec = new(
         "simdata",
-        "ts4tools simdata check <path>... [--json] [--all]",
-        "Check that SimData (type 0x545AC67A) holds the values of its tuning XML. It only reads.",
+        "ts4tools simdata check <path>... [--json] [--all]\n" +
+        "       ts4tools simdata update <path>... [--output <new.package>] [--dry-run] [--partial] [--key <key>[,<key>..]] [--force] [--json]",
+        "Check that SimData (type 0x545AC67A) holds the values of its tuning XML, or write them into it.",
         """
+        simdata check reads only. simdata update writes the values that check finds different.
+
         A <path> is a package, an unpack folder (file names in the _ form or the S4S form), or a
         file whose name is a key. All files that are given on their own form one input. A folder
         with no resources folder in which no file name holds a key is an error: give each package of
@@ -71,13 +74,67 @@ internal static class SimDataCommand
 
         Exit codes: 0 no difference, 1 a difference or a path or resource that cannot be read,
         2 usage error.
+
+        simdata update takes the same paths, pairs SimData and tuning by the same rules, and
+        writes each value that check lists as a differ line, when it is a scalar of a column that
+        the SimData has: a Boolean, an integer, a Single, a String, a localization key, a
+        reference that the tuning gives as a number, or the name of the instance. A value in a
+        list item is written when check paired each item of the list with the item in its place.
+        It refuses, with a reason: a list with another number of items, list items that no order
+        makes agree, the option of a variant, a resource key, a reference that the tuning gives as
+        a name, a number outside the range of its column, a part of a vector of floats, a value in
+        a list whose items moved, and a SimData whose XML form does not give back the same bytes.
+        It never writes a cell that check does not judge (an enum, a default and the others
+        above): such a cell is not compared and can still differ from the tuning. It never makes a
+        SimData for a tuning that has none. Before it returns new data, it reads that data again
+        and checks that only the written cells changed.
+
+        A package must be the only <path>, and --output is required: the package itself is never
+        written. The output is a copy of the package in which each updated SimData has its new
+        data, with the place and the compression label of its entry. When nothing is updated, no
+        output is made. An unpack folder or files change in place: each SimData file through a
+        temporary file beside it and a rename. A binary file stays binary, and a file of SimData
+        XML stays XML (the XML of this tool, which can write a decimal with other digits than
+        Sims 4 Studio, with the same value: a note: line says so). 'pack' converts such a file.
+
+        All or nothing: when a difference is refused or a SimData gives an error, nothing is
+        written. Every result is computed before the first write.
+
+        Output: one line on standard output for each cell:
+          updated <source> <tuning name> <column path> old=<value> new=<value>
+          refused <source> <tuning name> <column path> tuning=<value> simdata=<value> reason=<text>
+        A cell that the run does not write (--dry-run, or nothing written because of a refusal)
+        has would-update in place of updated. The parts are written as in a differ line. Standard
+        error gets the error, warning and note lines and a summary.
+
+        Options of update:
+          --output <new.package>  The package to write (required for a package).
+          --force                 Overwrite an existing --output package.
+          --dry-run               Write nothing. The exit code is the code of the run that writes.
+          --partial               Write the cells that can be written, also when others are
+                                  refused or a SimData gives an error.
+          --key <key>[,<key>..]   Update only the SimData with these keys (any key form of the
+                                  tool). A key that matches no SimData of the input is an error.
+                                  A SimData that an author changed on purpose then stays as it is.
+          --json                  Write the result as JSON on standard output (findings with the
+                                  status updated, would-update, refused, error or warning, then a
+                                  summary).
+
+        Exit codes of update: 0 each difference of the selected SimData is written (with --dry-run:
+        can be written) and nothing failed,
+        1 a difference is refused, a SimData or path gives an error, or a write failed, 2 usage
+        error (also a package with no --output, or --output with no package).
         """,
-        2, int.MaxValue, ["--json", "--all"], []);
+        2, int.MaxValue, ["--json", "--all", "--dry-run", "--partial", "--force"], ["--output", "--key"]);
 
     public static async Task<int> RunAsync(ParsedArgs args, CliContext context)
     {
+        if (args.Positionals[0] == "update")
+            return await UpdateAsync(args, context).ConfigureAwait(false);
         if (args.Positionals[0] != "check")
-            throw new UsageException($"unknown action '{args.Positionals[0]}' for 'simdata' (check)");
+            throw new UsageException($"unknown action '{args.Positionals[0]}' for 'simdata' (check, update)");
+        foreach (var option in UpdateOnlyFlags.Where(args.Has).Concat(UpdateOnlyValues.Where(o => args.Get(o) is not null)))
+            throw new UsageException($"option {option} is for 'simdata update', not 'simdata check'");
         bool all = args.Has("--all");
         bool asJson = args.Has("--json");
         var packages = new List<DbpfPackage>();
@@ -117,7 +174,33 @@ internal static class SimDataCommand
     // ---- inputs ----
 
     /// <summary>One input of the check, or a path that cannot be read as one (<see cref="Error"/>).</summary>
-    private sealed record InputSpec(string Path, SimDataCheckInput? Input, string? Error);
+    /// <param name="Path">The path as given.</param>
+    /// <param name="Input">The resources of the input, or null.</param>
+    /// <param name="Error">Why the path cannot be read, or null.</param>
+    /// <param name="IsPackage">True for a package file.</param>
+    private sealed record InputSpec(string Path, SimDataCheckInput? Input, string? Error, bool IsPackage = false);
+
+    /// <summary>
+    /// What <c>simdata update</c> adds to the reading of the inputs: the keys of the SimData to read (null: all), the
+    /// keys that matched a SimData, and the bytes of each SimData file as it was read (by its path).
+    /// </summary>
+    private sealed class InputFilter(IReadOnlySet<ResourceKey>? keys)
+    {
+        public HashSet<ResourceKey> Matched { get; } = [];
+
+        public Dictionary<string, byte[]> FileData { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>True for a resource that the input reads: every resource that is not SimData, and the selected SimData.</summary>
+        public bool Takes(ResourceKey key)
+        {
+            if (key.ResourceType != SimDataTuningCheck.SimDataTypeId)
+                return true;
+            if (keys is not null && !keys.Contains(key))
+                return false;
+            Matched.Add(key);
+            return true;
+        }
+    }
 
     /// <summary>
     /// The inputs of the paths, in their order, with the loose files as one input at the end. A path that cannot be
@@ -126,7 +209,7 @@ internal static class SimDataCommand
     /// that it opens go to <paramref name="packages"/>, which the caller closes.
     /// </summary>
     private static async Task<(List<InputSpec> Inputs, int Warnings)> BuildInputsAsync(IReadOnlyList<string> paths,
-        List<DbpfPackage> packages, CliContext context)
+        List<DbpfPackage> packages, CliContext context, InputFilter? filter = null)
     {
         int warnings = 0;
         var inputs = new List<InputSpec>();
@@ -160,7 +243,7 @@ internal static class SimDataCommand
                     // gives "Checked 0 SimData" and exit code 0, which reads as a check that found nothing. A folder
                     // with a resources folder is an unpack folder, also with no file (unpack --type with no match).
                     // The rule is shared with 'asm' (UnpackFolder).
-                    var folder = FolderInput(path, out bool hasResources);
+                    var folder = FolderInput(path, out bool hasResources, filter);
                     if (folder.Count > 0 || hasResources)
                     {
                         inputs.Add(new InputSpec(path, folder, null));
@@ -179,12 +262,12 @@ internal static class SimDataCommand
                 {
                     var package = await DbpfPackage.OpenAsync(path, readWrite: false, context.CancellationToken).ConfigureAwait(false);
                     packages.Add(package);
-                    inputs.Add(new InputSpec(path, PackageInput(path, package, context), null));
+                    inputs.Add(new InputSpec(path, PackageInput(path, package, context, filter), null, IsPackage: true));
                 }
                 else if (KeyOf(Path.GetFileName(path)) is { } key)
                 {
                     files ??= new SimDataCheckInput();
-                    AddFile(files, key, path);
+                    AddFile(files, key, path, filter);
                 }
                 else
                 {
@@ -224,12 +307,12 @@ internal static class SimDataCommand
     /// </summary>
     internal static string Printable(string text) => MessageText.Printable(text);
 
-    private static SimDataCheckInput PackageInput(string path, DbpfPackage package, CliContext context)
+    private static SimDataCheckInput PackageInput(string path, DbpfPackage package, CliContext context, InputFilter? filter)
     {
         var input = new SimDataCheckInput();
         foreach (var entry in package.Resources)
         {
-            if (entry.IsDeleted)
+            if (entry.IsDeleted || (filter is not null && !filter.Takes(entry.Key)))
                 continue;
             var e = entry;
             input.Add(e.Key, path + ":" + KeyFormat.Compact(e.Key), e.MemorySize, async ct =>
@@ -250,7 +333,7 @@ internal static class SimDataCommand
     }
 
     /// <summary>The resource files of an unpack folder.</summary>
-    private static SimDataCheckInput FolderInput(string path, out bool hasResources)
+    private static SimDataCheckInput FolderInput(string path, out bool hasResources, InputFilter? filter)
     {
         string folder = UnpackFolder.ResourceFolder(path, out hasResources);
         var input = new SimDataCheckInput();
@@ -258,14 +341,25 @@ internal static class SimDataCommand
         {
             // Files whose names are not keys (manifest.json, the lists of unpack) are not resources.
             if (KeyOf(Path.GetFileName(file)) is { } key)
-                AddFile(input, key, file);
+                AddFile(input, key, file, filter);
         }
 
         return input;
     }
 
-    private static void AddFile(SimDataCheckInput input, ResourceKey key, string file) =>
-        input.Add(key, file, new FileInfo(file).Length, async ct => await ReadSharedAsync(file, ct).ConfigureAwait(false));
+    private static void AddFile(SimDataCheckInput input, ResourceKey key, string file, InputFilter? filter)
+    {
+        if (filter is not null && !filter.Takes(key))
+            return;
+        input.Add(key, file, new FileInfo(file).Length, async ct =>
+        {
+            var data = await ReadSharedAsync(file, ct).ConfigureAwait(false);
+            // The update writes a SimData file back in the form that it was read in, so it keeps the bytes.
+            if (filter is not null && key.ResourceType == SimDataTuningCheck.SimDataTypeId)
+                filter.FileData[file] = data;
+            return data;
+        });
+    }
 
     /// <summary>The key of a file name, by the rule that the folder rule uses (<see cref="UnpackFolder.KeyOf(string)"/>).</summary>
     private static ResourceKey? KeyOf(string fileName) => UnpackFolder.KeyOf(fileName);

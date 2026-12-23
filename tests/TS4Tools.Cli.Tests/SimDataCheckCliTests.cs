@@ -236,7 +236,7 @@ public class SimDataCheckCliTests
     [Theory]
     [InlineData("simdata")]
     [InlineData("simdata", "check")]
-    [InlineData("simdata", "update", "x.package")]
+    [InlineData("simdata", "frob", "x.package")]
     [InlineData("simdata", "check", "x.package", "--game")]
     public async Task Usage_Exits2(params string[] args)
     {

@@ -1555,7 +1555,7 @@ internal static class AsmCommand
         AsmValidator.Errors(document, workspace.TuningItems, key?.Instance)
             .ToHashSet(StringComparer.Ordinal);
 
-    private static async Task WriteFileAsync(string path, byte[] data, CancellationToken ct)
+    internal static async Task WriteFileAsync(string path, byte[] data, CancellationToken ct)
     {
         // A temporary file next to the target, then a rename: a failure leaves the target as it was.
         string temp = TemporaryFile.Beside(path);
