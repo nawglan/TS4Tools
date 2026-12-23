@@ -68,7 +68,7 @@ Decision: The application follows five rules.
   check after a commit or a review finds no difference for it; a later check, a review or a save finds that the
   SimData is no longer in the package (it is marked deleted, or its key has another type now); or the user clicks
   Update in a review that lists it. After Update the notice stays only for a SimData whose write failed (it changed
-  since the review, its entry is gone, the write was refused, the package closed) or whose dry run gave an error. A
+  since the review, its entry is gone, or the write was refused) or whose dry run gave an error. A
   SimData that the review shows as not written because of a refused value loses its notice: the user saw the list
   and chose. A check or a review that cannot compare a SimData (the SimData or its tuning cannot be read, or a
   combined tuning that cannot be read can hold its tuning) keeps its notice and makes none. Cancel keeps every
@@ -110,10 +110,16 @@ Options that were not taken:
 Consequences: The update of the application and `ts4tools simdata update` use the same library code and the same
 refusal codes: both take the code of a reason from `SimDataRefusal.Code` in `TS4Tools.Wrappers`, and a test pins
 the code of each reason. A new `SimDataRefusalReason` needs a code there, a line in the help of `simdata` and a row
-in docs/agent-guide.md. A review writes the new data of the dry run only when the SimData and the tuning resources
-that its pairing can use still hold the same data, by length and SHA-256. A package can hold two live SimData with
-one key: the review and the notice treat each as its own SimData, and the dialog names its place among them. If
-the first-time user does not see the notice bar, its place or its colors are worth a new look.
+in docs/agent-guide.md. A review writes the new data of the dry run for a SimData only when a new dry run would see
+the same input for it. Before the write the application compares two things. Each resource that the dry run read for
+that SimData must still be live, with the key that it had at the read and the same data by length and SHA-256. And
+the keys of the resources that its pairing can use must be the same keys in the same order: the resources of its
+instance, every combined tuning and every module tuning (type `0x03B33DDF`). A resource that was added, restored,
+marked deleted or given another key there stops the write of that SimData. A save keeps the keys and their order, so a
+save alone does not stop it. One case is not compared: a tuning of another instance of the review can also give a
+module class to the SimData, and a change of it stops only the SimData of its own instance. A package can hold two
+live SimData with one key: the review and the notice treat each as its own SimData, and the dialog names its place
+among them. If the first-time user does not see the notice bar, its place or its colors are worth a new look.
 
 Links:
 

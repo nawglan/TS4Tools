@@ -1,4 +1,6 @@
 using Avalonia.Controls;
+using Avalonia.Interactivity;
+using TS4Tools.UI.Services;
 using TS4Tools.UI.ViewModels;
 
 namespace TS4Tools.UI.Views.Dialogs;
@@ -17,6 +19,7 @@ public partial class SimDataUpdateWindow : Window
         InitializeComponent();
         DataContextChanged += OnDataContextChanged;
         Closed += OnClosed;
+        CopyButton.Click += CopyButton_Click;
     }
 
     private void OnDataContextChanged(object? sender, EventArgs e)
@@ -35,6 +38,15 @@ public partial class SimDataUpdateWindow : Window
 
     private void OnCloseRequested(object? sender, bool update) => Close(update);
 
+    // A failure shows in the dialog (SimDataUpdateReviewViewModel.CopyAsync never throws for a clipboard failure).
+    private async void CopyButton_Click(object? sender, RoutedEventArgs e)
+    {
+        if (_viewModel != null)
+        {
+            await _viewModel.CopyAsync(AvaloniaClipboardService.Of(this));
+        }
+    }
+
     private void OnClosed(object? sender, EventArgs e)
     {
         if (_viewModel != null)
@@ -43,6 +55,7 @@ public partial class SimDataUpdateWindow : Window
             _viewModel = null;
         }
 
+        CopyButton.Click -= CopyButton_Click;
         DataContextChanged -= OnDataContextChanged;
         Closed -= OnClosed;
     }

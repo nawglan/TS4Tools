@@ -189,12 +189,14 @@ The close of the main window while an external program is open (#324):
   import, a paste or a change from outside the editor replaces it. The check never changes a SimData, and a tuning
   with no SimData gets none. The setting "Check the SimData after a commit of tuning" (on by default) turns the check
   off.
-- Tools > Update SimData from Tuning reviews the update of the SimData of the selected rows, or of every SimData of
-  the package when no tuning or SimData row is selected (#295). The dialog lists each value to write, each refused
-  value with its reason code, and the warnings and errors. Nothing is written until you click Update. As with
-  `ts4tools simdata update`, a SimData with a refused value is not written, unless you choose the option that writes
-  the other values. Each SimData is written on its own. A SimData whose data, or the data of its tuning, changed
-  after the review is not written, and the status says so.
+- Tools > Update SimData from Tuning reviews the update of the SimData of the instances of the selected rows (#295).
+  With no row selected, or with every row selected, it reviews every SimData of the package. When no selected row
+  has a SimData of its instance, the status says so. The dialog lists each value to write, each refused value with
+  its reason code, and the warnings and errors, and Copy puts that list on the clipboard. Nothing is written until
+  you click Update. As with `ts4tools simdata update`, a SimData with a refused value is not written, unless you
+  choose the option that writes the other values. Each SimData is written on its own. A SimData is not written when
+  it, its tuning or the resources that its pairing can use changed after the review (other data or another key, or
+  a resource added or removed), and the status says so.
 
 ## 0.6.2
 

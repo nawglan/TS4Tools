@@ -1,5 +1,6 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using TS4Tools.UI.Services;
 using TS4Tools.Wrappers;
 
 namespace TS4Tools.UI.ViewModels;
@@ -123,15 +124,25 @@ public sealed partial class SimDataUpdateReviewViewModel : ViewModelBase
         _readOnly = readOnly;
         _tuningErrors = tuningErrors ?? [];
         HasRefusedValues = items.Any(i => i.HasRefused);
+        Introduction = IntroductionFor(HasRefusedValues);
         Rebuild();
     }
 
-    /// <summary>The text at the top of the dialog.</summary>
-    public const string Introduction =
-        "The tuning of these SimData resources holds other values than the SimData. Update writes the values of the " +
-        "tuning into the SimData. A mod author can change a SimData on purpose, so write only what you mean to change. " +
-        "A SimData with a refused value is not written at all, unless you choose the option below. Each SimData is " +
-        "written on its own: a SimData that cannot be written does not stop the others.";
+    /// <summary>
+    /// The text at the top of the dialog. The first sentence holds also when the dialog lists only SimData whose
+    /// update failed, and the sentence about the checkbox is there only when the checkbox is (a refused value). The
+    /// checkbox is below this text.
+    /// </summary>
+    public string Introduction { get; }
+
+    /// <summary>The text at the top of the dialog, with the sentence about the checkbox or without it.</summary>
+    /// <param name="hasRefusedValues">Whether a SimData of the review has a refused value.</param>
+    internal static string IntroductionFor(bool hasRefusedValues) =>
+        "These SimData resources differ from their tuning, or could not be compared with it. Update writes the values " +
+        "of the tuning into the SimData. A mod author can change a SimData on purpose, so write only what you mean to " +
+        "change. " +
+        (hasRefusedValues ? "A SimData with a refused value is not written at all, unless you choose the option below. " : string.Empty) +
+        "Each SimData is written on its own: a SimData that cannot be written does not stop the others.";
 
     /// <summary>The text of the checkbox.</summary>
     public const string WriteOtherValuesText = "Also write the other values of a SimData that has a refused value";
@@ -160,8 +171,43 @@ public sealed partial class SimDataUpdateReviewViewModel : ViewModelBase
     [NotifyCanExecuteChangedFor(nameof(UpdateCommand))]
     private bool _canUpdate;
 
+    /// <summary>A failure of Copy, shown in the dialog; empty when there is none.</summary>
+    [ObservableProperty]
+    private string _clipboardMessage = string.Empty;
+
     /// <summary>Raised when the dialog must close: true for Update, false for Cancel.</summary>
     public event EventHandler<bool>? CloseRequested;
+
+    /// <summary>
+    /// The text that Copy puts on the clipboard: the summary, then each line of the list, in order, one on each line.
+    /// The dialog is modal and the list is the only place with every refusal and error, so a user can paste it into
+    /// an issue. The lines hide the profile folder as the rest of the application does (<see cref="ErrorText.Redact"/>).
+    /// </summary>
+    public string CopyText
+    {
+        get
+        {
+            var text = new StringBuilder();
+            text.Append(Summary).Append(Environment.NewLine);
+            foreach (var line in Lines)
+                text.Append(line.Text).Append(Environment.NewLine);
+            return text.ToString();
+        }
+    }
+
+    /// <summary>Copy: puts <see cref="CopyText"/> on <paramref name="clipboard"/>.</summary>
+    /// <remarks>
+    /// A copy that cannot run (no clipboard, or the clipboard throws) sets <see cref="ClipboardMessage"/>, which the
+    /// dialog shows: it must not close the dialog or crash the application (issue #257). No legacy counterpart.
+    /// </remarks>
+    public async Task CopyAsync(IClipboardService clipboard)
+    {
+        ArgumentNullException.ThrowIfNull(clipboard);
+        var text = CopyText;
+        ClipboardMessage = await ClipboardCall.TryAsync(() => clipboard.SetTextAsync(text)) is { } failure
+            ? ClipboardCall.CopyFailed("The list", failure)
+            : string.Empty;
+    }
 
     /// <summary>The SimData that Update writes, with the current value of the checkbox.</summary>
     public IEnumerable<SimDataReviewItem> ItemsToWrite => _readOnly ? [] : Items.Where(i => i.IsWritten(WriteOtherValues));
