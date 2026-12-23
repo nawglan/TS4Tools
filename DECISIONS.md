@@ -75,14 +75,15 @@ Decision: `ts4tools simdata update` follows four rules.
   never adds or clears the high bit. `simdata check` stays wider: it accepts the hash with or without the high bit,
   because it reads mods. It refuses a text that is no plain name, with the code `form-not-written`: a text that
   Python's `int()` reads or can read (`+5`, `1_000`, a digit of another script), except a number of ASCII digits
-  larger than 64 bits, which gets `out-of-range`, a text that starts with `0x`, `0b` or `0o` (a reader with base 0
-  reads it as a number), a text with `.`, `/` or `\` or with `:` as its second character, a text with white space
-  around it, and a text with a character that is not printable ASCII. The reason: the game's reader for a reference
-  name (`get_resource_key`, `core/sims4/resources.py` lines 254-265) tries `int(text)` first, and when `int()`
-  refuses the text, it hashes only the part after the last path separator and before the extension, with no trim.
-  The check trims the text and hashes all of it, so a hash of such a text can differ from the one that the game
-  makes. The names of the game data of December 2026 have only printable ASCII characters, and the lower-case rule of
-  the game for other characters is not visible. No name cell of that game data has a text that the update refuses.
+  larger than 64 bits, which gets `out-of-range`, a text that starts with `0x`, `0b` or `0o` after an optional `+` or
+  `-` (a reader with base 0 can read it as a number, for example `0x1F`), a text with `.`, `/` or `\` or with `:` as
+  its second character, a text with white space around it, and a text with a character that is not printable ASCII.
+  The reason: the game's reader for a reference name (`get_resource_key`, `core/sims4/resources.py` lines 254-265)
+  tries `int(text)` first, and when `int()` refuses the text, it hashes only the part after the last path separator
+  and before the extension, with no trim. The check trims the text and hashes all of it, so a hash of such a text
+  can differ from the one that the game makes. The names of the game data of December 2026 have only printable ASCII
+  characters, and the lower-case rule of the game for other characters is not visible. No name cell of that game data
+  has a text that the update refuses.
 
 Options that were not taken:
 

@@ -1291,7 +1291,9 @@ Limits:
 
 In the library, `SimDataCheckInput` (in `TS4Tools.Wrappers`) takes the resources of one input and gives one
 `SimDataPairResult` for each SimData. `SimDataTuningCheck.Compare` compares one SimData with the tuning instances
-that `TuningXml.Read` or `TuningXml.ReadCombined` gives.
+that `TuningXml.Read` or `TuningXml.ReadCombined` gives. The JSON `source` and `tuningSource` are `SimDataFile` and
+`TuningFile` of the result, and the JSON `key` and `tuningKey` are `SimDataKey` and `TuningKey`. `SimDataSource` and
+`TuningSource` are the names in the text lines.
 
 ### simdata update
 
@@ -1312,8 +1314,8 @@ SimData has:
   that number. When the tuning gives it as a plain name, the update writes the FNV-64 hash of the lower-case name. It
   writes the plain hash and never adds or clears the high bit. The `updated` line shows the name with its hash as
   `tuning=` and the number that it writes as `new=`. A plain name has only printable ASCII characters (a space only
-  inside it), no `.`, `/` or `\`, no `:` as its second character, does not start with `0x`, `0b` or `0o`, and is no
-  text that Python's `int()` reads or can read (see `form-not-written`).
+  inside it), no `.`, `/` or `\`, no `:` as its second character, does not start with `0x`, `0b` or `0o` after an
+  optional `+` or `-`, and is no text that Python's `int()` reads or can read (see `form-not-written`).
 - A value in a list item, when the check paired each item of the list with the item in the same place.
 
 It writes a value only from one plain text form of the tuning: a Boolean as `true`, `false`, `t` or `f` (any letter
@@ -1333,7 +1335,7 @@ number is allowed, because Python strips it. The update refuses other texts with
     (`get_resource_key`) tries `int(text)` first and hashes the text only when `int()` refuses it. One exception: a
     number of ASCII digits (with an optional `-`) that is larger than 64 bits gets `out-of-range`.
   - A text that starts, after an optional `+` or `-`, with `0x`, `0b` or `0o` in any letter case. `int(text)` refuses
-    it, but a reader with base 0 (`int(text, 0)`) reads it as a number or tries to.
+    it, but a reader with base 0 (`int(text, 0)`) can read it as a number (for example `0x1F`).
   - A text with `.`, `/` or `\`, or with `:` as its second character. `get_resource_key` hashes only the part after
     the last path separator (on Windows also after a drive) and before the extension.
   - A text with white space around it. The check removes it before it hashes the name, and `get_resource_key` keeps
@@ -1492,7 +1494,9 @@ Limits:
 In the library, `SimDataCheckInput.UpdateAsync` (in `TS4Tools.Wrappers`) gives one `SimDataUpdateResult` for each
 SimData of one input, with the new data, the updated cells and the refused cells. `SimDataTuningUpdate.Update` updates
 one SimData from the tuning instances that `TuningXml.Read` or `TuningXml.ReadCombined` gives.
-`SimDataUpdateOptions.AllowPartial` is the `--partial` of the command.
+`SimDataUpdateOptions.AllowPartial` is the `--partial` of the command. As for the check, the JSON `source` and
+`tuningSource` are `SimDataFile` and `TuningFile` of the result, the JSON `key` and `tuningKey` are `SimDataKey` and
+`TuningKey`, and `SimDataSource` and `TuningSource` are the names in the text lines.
 
 ### Animations in Blender
 

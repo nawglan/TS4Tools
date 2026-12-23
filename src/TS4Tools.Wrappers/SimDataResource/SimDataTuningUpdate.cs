@@ -582,38 +582,43 @@ public static class SimDataTuningUpdate
                 {
                     // For example +5, 1_000, a fullwidth or an Arabic-Indic digit. get_resource_key (resources.py lines
                     // 254-265) tries int(text) first and hashes the text only when int() refuses it.
-                    return FormNotWritten(raw, "Python's int() reads or can read the text as a number, so the update does not write it as a name, "
-                        + "and it writes a number only from decimal digits with an optional '-' and no leading zero");
+                    return new(SimDataRefusalReason.FormNotWritten,
+                        $"Python's int() reads or can read '{TuningXml.Cut(raw)}' as a number, so the update does not write it as a name, and it "
+                        + $"writes a number only from decimal digits with an optional '-' and no leading zero: {GiveTheNumber}");
                 }
 
                 if (reference && GameText.BasePrefix(raw))
                 {
-                    // Python's int(text) refuses 0x, 0b and 0o, but a reader with base 0 (tunable.py line 1390) reads
-                    // such a text as a number or tries to, so it is no plain name.
-                    return FormNotWritten(raw, "the text starts with 0x, 0b or 0o, which a reader with base 0 reads as a number, so the update "
-                        + "does not write it as a name");
+                    // Python's int(text) refuses 0x, 0b and 0o, but a reader with base 0 (tunable.py line 1390) can
+                    // read such a text as a number (0x1F, not 0xylo), so it is no plain name.
+                    return new(SimDataRefusalReason.FormNotWritten,
+                        $"'{TuningXml.Cut(raw)}' starts with 0x, 0b or 0o after an optional + or -, which a reader with base 0 can read as a "
+                        + $"number (for example 0x1F), so the update does not write it as a name: {GiveTheNumber}");
                 }
 
                 if (reference && raw.Length != raw.Trim().Length)
                 {
                     // The check trims the text before it hashes it, and get_resource_key hashes the text as it is.
-                    return FormNotWritten(raw, "the text has white space around it, which the check removes and the game's reader for a "
-                        + "reference name (get_resource_key) keeps, so the update does not write a hash");
+                    return new(SimDataRefusalReason.FormNotWritten,
+                        $"'{TuningXml.Cut(raw)}' has white space around it, which the check removes and the game's reader for a reference name "
+                        + "(get_resource_key) keeps, so the update does not write a hash: remove the white space in the tuning");
                 }
 
                 if (reference && !GameText.PrintableAscii(raw))
                 {
                     // Each name of the game data of December 2026 has only printable ASCII characters (a space inside
                     // four of them). The lower-case rule of the game for the hash of other characters is not visible.
-                    return FormNotWritten(raw, "the update writes the hash of a name only from printable ASCII characters, because the names "
-                        + "of the game data have only those");
+                    return new(SimDataRefusalReason.FormNotWritten,
+                        $"'{TuningXml.Cut(raw)}' has a character that is not printable ASCII, and the update writes the hash of a name only from "
+                        + $"printable ASCII characters, because the names of the game data have only those: {GiveTheNumber}");
                 }
 
                 if (reference && !GameText.PlainName(raw))
                 {
                     // get_resource_key hashes os.path.splitext(os.path.split(text)[1])[0], not the whole text.
-                    return FormNotWritten(raw, "the game's reader for a reference name (get_resource_key) hashes only the part after the "
-                        + "last path separator and before the extension, so the update does not write the hash of the whole text");
+                    return new(SimDataRefusalReason.FormNotWritten,
+                        $"the game's reader for a reference name (get_resource_key) hashes only the part of '{TuningXml.Cut(raw)}' after the last "
+                        + $"path separator and before the extension, so the update does not write the hash of the whole text: {GiveTheNumber}");
                 }
 
                 if (reference)
@@ -666,6 +671,9 @@ public static class SimDataTuningUpdate
         newText = text;
         return null;
     }
+
+    /// <summary>The next step of a refusal of a reference name.</summary>
+    private const string GiveTheNumber = "give the number of the reference in the tuning, or change the SimData by hand";
 
     private static Refusal FormNotWritten(string raw, string rule) =>
         new(SimDataRefusalReason.FormNotWritten, $"{rule}, so it does not write '{TuningXml.Cut(raw)}'");

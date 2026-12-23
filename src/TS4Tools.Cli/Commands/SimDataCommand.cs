@@ -90,11 +90,11 @@ internal static partial class SimDataCommand
         the update makes no claim about how the game reads it. In a reference column the same
         code refuses a text that is no plain name: one that Python's int() reads or can read
         (+5, 1_000, a digit of another script; ASCII digits above 64 bits get out-of-range),
-        one that starts with 0x, 0b or 0o (a reader with base 0 reads it as a number), one
-        with ., / or \ or with : as its second character (the game hashes only a part of it),
-        one with white space around it (the check removes it and the game keeps it), and one
-        with a character that is not printable ASCII (the names of the game data have only
-        those). check still reads all these
+        one that starts with 0x, 0b or 0o after an optional + or - (a reader with base 0 can
+        read it as a number, for example 0x1F), one with ., / or \ or with : as its second
+        character (the game hashes only a part of it), one with white space around it (the
+        check removes it and the game keeps it), and one with a character that is not
+        printable ASCII (the names of the game data have only those). check still reads all these
         texts (for example 1 for a Boolean, or 0x10 for an integer) and counts them as before.
         It refuses each other difference with a reason code:
           item-count          a list with another number of items

@@ -174,14 +174,16 @@ public sealed class SimDataCheckInput
         }
 
         // The combined tuning of the input: the instances of the SimData, and all module classes.
-        var combinedInstances = new Dictionary<ulong, List<(TuningInstance Instance, string Source)>>();
-        var modules = new Dictionary<string, (TuningInstance Class, string Source)>(StringComparer.Ordinal);
-        var moduleNames = new Dictionary<string, string>(StringComparer.Ordinal); // module name -> source
+        // Each tuning keeps the entry that holds it, so that the source, the file and the key of the chosen tuning are
+        // the ones of that entry. Two entries can share a source (the public Add does not ask for a unique one).
+        var combinedInstances = new Dictionary<ulong, List<(TuningInstance Instance, Entry Entry)>>();
+        var modules = new Dictionary<string, (TuningInstance Class, Entry Entry)>(StringComparer.Ordinal);
+        var moduleNames = new Dictionary<string, Entry>(StringComparer.Ordinal); // module name -> entry
         // The length of the longest module name. A scan of the names for each SimData would cost the number of module
         // names times the number of SimData, and a file decides both. So every module name goes in through
         // AddModuleName, which keeps the length up to date.
         int longestModuleName = 0;
-        void AddModuleName(string name, string source)
+        void AddModuleName(string name, Entry source)
         {
             moduleNames.TryAdd(name, source);
             longestModuleName = Math.Max(longestModuleName, name.Length);
@@ -214,17 +216,16 @@ public sealed class SimDataCheckInput
             {
                 if (!combinedInstances.TryGetValue(id, out var known))
                     combinedInstances.Add(id, known = []);
-                known.AddRange(list.Select(i => (i, entry.Source)));
+                known.AddRange(list.Select(i => (i, entry)));
             }
             foreach (var (name, moduleClass) in combined.ModuleClasses)
-                modules.TryAdd(name, (moduleClass, entry.Source));
+                modules.TryAdd(name, (moduleClass, entry));
             foreach (var name in combined.ModuleNames)
-                AddModuleName(name, entry.Source);
+                AddModuleName(name, entry);
         }
 
         bool moduleFilesRead = false;
         var read = new HashSet<Entry>(ReferenceEqualityComparer.Instance);
-        Dictionary<string, Entry>? bySource = null;
         foreach (var entry in simData)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -253,7 +254,7 @@ public sealed class SimDataCheckInput
             }
 
             // The instance tunings of the same instance: tuning files first, then combined tuning.
-            var found = new List<(TuningInstance Instance, string Source)>();
+            var found = new List<(TuningInstance Instance, Entry Entry)>();
             string? tuningError = null;
             if (candidates.TryGetValue(entry.Key.Instance, out var files))
             {
@@ -268,13 +269,13 @@ public sealed class SimDataCheckInput
                     }
 
                     if (instances?.ModuleName is { } moduleName)
-                        AddModuleName(moduleName, file.Source);
+                        AddModuleName(moduleName, file);
                     foreach (var instance in instances?.Instances ?? [])
                     {
                         if (instance.IsModuleClass)
-                            modules.TryAdd(instance.Name, (instance, file.Source));
+                            modules.TryAdd(instance.Name, (instance, file));
                         else
-                            found.Add((instance, file.Source));
+                            found.Add((instance, file));
                     }
                 }
             }
@@ -285,7 +286,7 @@ public sealed class SimDataCheckInput
             // The group of a SimData is the FNV-24 hash of the instance type of its tuning. It chooses between
             // instances of one ID. A single instance pairs also with another group, with a warning of the comparison.
             var tuning = new List<TuningInstance>();
-            string? tuningSource = null;
+            Entry? tuningEntry = null;
             string? pairingWarning = null;
             var byGroup = found.Where(f => f.Instance.InstanceType is { Length: > 0 } t
                 && SimDataTuningCheck.Fnv24Lower(t) == entry.Key.ResourceGroup).ToList();
@@ -293,7 +294,7 @@ public sealed class SimDataCheckInput
             {
                 var chosen = byGroup.Count > 0 ? byGroup[0] : found[0];
                 tuning.Add(chosen.Instance);
-                tuningSource = chosen.Source;
+                tuningEntry = chosen.Entry;
             }
             else if (found.Count > 1)
             {
@@ -301,7 +302,7 @@ public sealed class SimDataCheckInput
                     $"{found.Count} tunings have the instance of the SimData, and the instance type of none of them gives the group 0x{entry.Key.ResourceGroup:X8}");
             }
 
-            if (tuningSource is null && pairingWarning is null && tuningError is not null)
+            if (tuningEntry is null && pairingWarning is null && tuningError is not null)
             {
                 yield return (ErrorResult(entry, tuningError), null);
                 continue;
@@ -316,16 +317,16 @@ public sealed class SimDataCheckInput
             // Module classes: by the names of the instances of the SimData. The module tuning files are read the first
             // time that a SimData needs one.
             var names = tree.Instances.Select(i => i.Name).ToList();
-            if (!moduleFilesRead && tuningSource is null && names.Any(n => !modules.ContainsKey(n)))
+            if (!moduleFilesRead && tuningEntry is null && names.Any(n => !modules.ContainsKey(n)))
             {
                 moduleFilesRead = true;
                 foreach (var file in _entries.Where(e => e.Key.ResourceType == ModuleTuningTypeId && !read.Contains(e)))
                 {
                     var (instances, _) = await ReadTuningAsync(file, cancellationToken).ConfigureAwait(false);
                     if (instances?.ModuleName is { } moduleName)
-                        AddModuleName(moduleName, file.Source);
+                        AddModuleName(moduleName, file);
                     foreach (var instance in instances?.Instances.Where(i => i.IsModuleClass) ?? [])
-                        modules.TryAdd(instance.Name, (instance, file.Source));
+                        modules.TryAdd(instance.Name, (instance, file));
                 }
             }
 
@@ -334,7 +335,7 @@ public sealed class SimDataCheckInput
             var added = new HashSet<TuningInstance>(ReferenceEqualityComparer.Instance);
             // The module of each name is found one time: the rows of a table can share one long name, and a file
             // decides how many rows there are.
-            var moduleOf = new Dictionary<string, string?>(StringComparer.Ordinal);
+            var moduleOf = new Dictionary<string, Entry?>(StringComparer.Ordinal);
             foreach (var name in names)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -343,38 +344,31 @@ public sealed class SimDataCheckInput
                     if (added.Add(moduleClass.Class))
                     {
                         tuning.Add(moduleClass.Class);
-                        tuningSource ??= moduleClass.Source;
+                        tuningEntry ??= moduleClass.Entry;
                     }
                 }
                 else if (ModuleOf(name, moduleNames, longestModuleName, moduleOf) is { } module)
                 {
                     // The module tuning states nothing for this class: every column holds a default.
                     tuning.Add(TuningInstance.EmptyModuleClass(name));
-                    tuningSource ??= module;
+                    tuningEntry ??= module;
                 }
             }
 
-            // The file and the key of the tuning: each tuning source is the source of an entry of the input.
-            Entry? tuningEntry = null;
-            if (tuningSource is not null)
-            {
-                bySource ??= BySource();
-                bySource.TryGetValue(tuningSource, out tuningEntry);
-            }
-
-            yield return (null, new Pairing(entry.Key, entry.Source, binary, tree, tuning, tuningSource, pairingWarning, entry.File,
+            yield return (null, new Pairing(entry.Key, entry.Source, binary, tree, tuning, tuningEntry?.Source, pairingWarning, entry.File,
                 tuningEntry?.File, tuningEntry?.Key));
         }
     }
 
     /// <summary>
-    /// The source of the module whose name is the longest prefix of <paramref name="className"/>
+    /// The entry (or another value) of the module whose name is the longest prefix of <paramref name="className"/>
     /// (<c>module.Class</c>), or null. A name can have 4,096 bytes and about 2,000 dots, and a small file can repeat
     /// it in thousands of rows. So the search keeps its answer for each name in <paramref name="known"/>, tries no
     /// prefix that is longer than the longest module name, and makes no string for a prefix.
     /// </summary>
-    internal static string? ModuleOf(string className, Dictionary<string, string> moduleNames, int longestModuleName,
-        Dictionary<string, string?> known)
+    internal static T? ModuleOf<T>(string className, Dictionary<string, T> moduleNames, int longestModuleName,
+        Dictionary<string, T?> known)
+        where T : class
     {
         if (longestModuleName == 0)
             return null;
@@ -402,19 +396,6 @@ public sealed class SimDataCheckInput
 
     private static SimDataPairResult ErrorResult(Entry entry, string error) =>
         new(entry.Source, entry.Key) { Outcome = SimDataPairOutcome.Error, Error = error, SimDataFile = entry.File };
-
-    /// <summary>The entries that are not SimData by their source, the first one for a source that two entries share.</summary>
-    private Dictionary<string, Entry> BySource()
-    {
-        var map = new Dictionary<string, Entry>(StringComparer.Ordinal);
-        foreach (var entry in _entries)
-        {
-            if (entry.Key.ResourceType != SimDataTuningCheck.SimDataTypeId)
-                map.TryAdd(entry.Source, entry);
-        }
-
-        return map;
-    }
 
     /// <summary>
     /// Reads a resource that can be a tuning file. Null instances and a null error: it is not a tuning file (another

@@ -250,11 +250,11 @@ public class SimDataTuningUpdateTests
     // them as a number), a number larger than 64 bits, a name whose hash get_resource_key takes of a part only, and a
     // name with white space around it (the check trims it, the game does not).
     [Theory]
-    [InlineData("+5", SimDataRefusalReason.FormNotWritten, "int() reads or can read the text as a number")]
-    [InlineData("1_000", SimDataRefusalReason.FormNotWritten, "int() reads or can read the text as a number")]
-    [InlineData("\uFF15", SimDataRefusalReason.FormNotWritten, "int() reads or can read the text as a number")]
-    [InlineData("\u0663", SimDataRefusalReason.FormNotWritten, "int() reads or can read the text as a number")]
-    [InlineData("\U0001D7CE", SimDataRefusalReason.FormNotWritten, "int() reads or can read the text as a number")]
+    [InlineData("+5", SimDataRefusalReason.FormNotWritten, "as a number, so the update does not write it as a name")]
+    [InlineData("1_000", SimDataRefusalReason.FormNotWritten, "as a number, so the update does not write it as a name")]
+    [InlineData("\uFF15", SimDataRefusalReason.FormNotWritten, "as a number, so the update does not write it as a name")]
+    [InlineData("\u0663", SimDataRefusalReason.FormNotWritten, "as a number, so the update does not write it as a name")]
+    [InlineData("\U0001D7CE", SimDataRefusalReason.FormNotWritten, "as a number, so the update does not write it as a name")]
     [InlineData("18446744073709551616", SimDataRefusalReason.OutOfRange, "outside the range of the column")]
     [InlineData("99999999999999999999", SimDataRefusalReason.OutOfRange, "outside the range of the column")]
     [InlineData("mymod:slot.v2", SimDataRefusalReason.FormNotWritten, "after the last path separator and before the extension")]
@@ -275,6 +275,26 @@ public class SimDataTuningUpdateTests
         foreach (string type in new[] { "UInt64", "TableSetReference" })
             ShouldRefuse(Update($"<T n=\"c\">{text}</T>", OneColumn(type, "12")), "c", reasonPart, code);
     }
+
+    // The whole sentence of each refusal of a reference name: it names the text one time and gives the next step.
+    [Theory]
+    [InlineData("+5", "Python's int() reads or can read '+5' as a number, so the update does not write it as a name, and it "
+        + "writes a number only from decimal digits with an optional '-' and no leading zero: give the number of the "
+        + "reference in the tuning, or change the SimData by hand")]
+    [InlineData("0b101", "'0b101' starts with 0x, 0b or 0o after an optional + or -, which a reader with base 0 can read as a "
+        + "number (for example 0x1F), so the update does not write it as a name: give the number of the reference in "
+        + "the tuning, or change the SimData by hand")]
+    [InlineData(" slot ", "' slot ' has white space around it, which the check removes and the game's reader for a reference "
+        + "name (get_resource_key) keeps, so the update does not write a hash: remove the white space in the tuning")]
+    [InlineData("buff_Caf\u00E9", "'buff_Caf\u00E9' has a character that is not printable ASCII, and the update writes the hash "
+        + "of a name only from printable ASCII characters, because the names of the game data have only those: give the "
+        + "number of the reference in the tuning, or change the SimData by hand")]
+    [InlineData("a/b", "the game's reader for a reference name (get_resource_key) hashes only the part of 'a/b' after the "
+        + "last path separator and before the extension, so the update does not write the hash of the whole text: give "
+        + "the number of the reference in the tuning, or change the SimData by hand")]
+    public void ReferenceTextThatIsNoPlainName_GivesOneSentenceWithTheNextStep(string text, string sentence) =>
+        ShouldRefuse(Update($"<T n=\"c\">{text}</T>", OneColumn("UInt64", "12")), "c", sentence, SimDataRefusalReason.FormNotWritten)
+            .Reason.Should().Be(sentence);
 
     [Theory]
     [InlineData("+5", true)]
