@@ -303,9 +303,14 @@ public partial class BinaryPropertyEditorControl : UserControl
             }
             catch (Exception ex)
             {
-                // The editor did not start, so the file holds no edit.
-                await fileSystem.DeleteFileAsync(tempPath);
+                // The editor did not start, so the file holds no edit. The notice and the end of the record come before
+                // the delete, which can wait for a network share: the user sees the failure at once, and a close of
+                // the window meanwhile does not ask about a hex editor that never opened. A window that closes
+                // during the delete can leave the file, which holds only the data of the row.
                 item.Notify($"Hex edit of {item.Name} failed: {ErrorText.Of(ex)}");
+                program?.Dispose();
+                program = null;
+                await fileSystem.DeleteFileAsync(tempPath);
                 return;
             }
 

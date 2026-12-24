@@ -366,10 +366,12 @@ public sealed class FileSystemOffUiThreadTests : IDisposable
         _fileSystem.OnDeleteFile = _ => gate.Block();
 
         await RunWithBlockedCallAsync(gate, "DeleteFile", () => vm.EditInTextEditorCommand.ExecuteAsync(null),
-            () =>
+            async () =>
             {
                 FilesOfEdits().Should().ContainSingle("the delete has not ended");
-                return Task.CompletedTask;
+                // Nothing is left to apply or keep, so the package can be closed while the delete waits.
+                vm.StatusMessage.Should().Be("Text editor closed (no changes)");
+                (await vm.ConfirmClosePackageAsync()).Should().BeTrue("the edit is not pending during the delete");
             });
 
         FilesOfEdits().Should().BeEmpty();

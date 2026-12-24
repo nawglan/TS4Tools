@@ -398,11 +398,23 @@ public partial class MainWindowViewModel
             Content = EditorFileContent.Original;
         }
 
+        /// <summary>
+        /// The run left nothing to apply or keep: the edit is no longer pending, also before the run ends. The last
+        /// step calls it before it deletes the file of the editor. That delete can wait for a network share, and a
+        /// close of the package during it must not be refused with a message about changes that do not exist (issue
+        /// #374).
+        /// </summary>
+        internal void EndPending()
+        {
+            _pending?.Dispose();
+            _pending = null;
+        }
+
         public void Dispose()
         {
             StartEnded();
             _running?.Dispose();
-            _pending?.Dispose();
+            EndPending();
         }
     }
 
@@ -470,7 +482,7 @@ public partial class MainWindowViewModel
         return RunExternalEditAsync($"{editor.Name} error",
             new StartingExternalProgram(editor.Name, GetResourceDisplayName(item)),
             edit => EditInEditorAsync(editor, package, item, key, entry, edit, apply),
-            edit => FinishEditorEditAsync(key, edit.Unapplied, edit.File, edit.Content, editor.Extension));
+            edit => FinishEditorEditAsync(key, edit.Unapplied, edit.File, edit.Content, editor.Extension, edit.EndPending));
     }
 
     /// <summary>The steps of <see cref="RunEditorEditAsync"/> inside the run.</summary>
@@ -1208,14 +1220,19 @@ public partial class MainWindowViewModel
     /// <param name="editorFile">The file that the editor worked on; null if the run ended before its name was made.</param>
     /// <param name="content">What <paramref name="editorFile"/> holds.</param>
     /// <param name="extension">The extension of a copy, with its dot (used only if the file of the editor is gone).</param>
+    /// <param name="endPending">Ends the pending count of the edit (<see cref="ExternalEditRun.EndPending"/>).</param>
     /// <remarks>No legacy counterpart: legacy commits right after the program exits, so nothing is left over.</remarks>
     private async Task FinishEditorEditAsync(ResourceKey key, byte[]? unapplied, string? editorFile,
-        EditorFileContent content, string extension)
+        EditorFileContent content, string extension, Action endPending)
     {
         if (editorFile == null) return;
 
         if (unapplied == null && content == EditorFileContent.Original)
         {
+            // Nothing is left to apply or keep, so the edit is not pending during the delete: the delete can wait for
+            // a share, and the package can be closed meanwhile. A view model that is disposed meanwhile deletes the
+            // file itself (DeleteEditorFileAsync).
+            endPending();
             await DeleteEditorFileAsync(editorFile);
             return;
         }
@@ -1348,9 +1365,9 @@ public partial class MainWindowViewModel
     /// <param name="path">The file of the editor.</param>
     /// <remarks>
     /// Each call on the file runs off the UI thread: the file is below the Documents folder, which can be a network
-    /// share that does not answer (issue #374). The path is in <see cref="_editorFileDeletes"/> during the calls. A
-    /// view model that is disposed meanwhile (the window closed after an editor that did not start) deletes the
-    /// file itself, because the process can end before the delete of this method ran.
+    /// share that does not answer (issue #374). The path is in <see cref="_editorFileDeletes"/> during the calls. The
+    /// edit is not pending then, so the window can close. A view model that is disposed meanwhile deletes the file
+    /// itself, because the process can end before the delete of this method ran.
     /// </remarks>
     private async Task DeleteEditorFileAsync(string path)
     {

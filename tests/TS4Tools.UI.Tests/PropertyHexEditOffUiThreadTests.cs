@@ -44,6 +44,16 @@ public sealed class PropertyHexEditOffUiThreadTests : IDisposable
         public byte[] Payload { get; set; } = [0, 0];
     }
 
+    /// <summary>A record of an external program that logs what the row tells it.</summary>
+    private sealed class Record(List<string> log) : IExternalProgramRecord
+    {
+        public void ProgramStarted() => log.Add("started");
+
+        public void ProgramExited() => log.Add("exited");
+
+        public void Dispose() => log.Add("disposed");
+    }
+
     private PropertyItem Row() =>
         new(_holder, typeof(Holder).GetProperty(nameof(Holder.Payload))!, _notices.Add);
 
@@ -71,7 +81,7 @@ public sealed class PropertyHexEditOffUiThreadTests : IDisposable
     /// thread" runs a posted callback meanwhile and that the blocked call is not on it, then releases the gate and
     /// waits for the command.
     /// </summary>
-    private async Task RunWithBlockedCallAsync(string call, Func<Task> command)
+    private async Task RunWithBlockedCallAsync(string call, Func<Task> command, Action? whileBlocked = null)
     {
         var run = _ui.RunAsync(command);
         try
@@ -82,6 +92,7 @@ public sealed class PropertyHexEditOffUiThreadTests : IDisposable
             await Within(_ui.RunAsync(() =>
             {
                 ranOnUi = _ui.IsCurrent;
+                whileBlocked?.Invoke();
                 return Task.CompletedTask;
             }), $"the UI thread runs a posted callback while {call} is blocked (it must not block the UI thread)");
             ranOnUi.Should().BeTrue();
@@ -130,14 +141,25 @@ public sealed class PropertyHexEditOffUiThreadTests : IDisposable
     }
 
     [Fact]
-    public async Task RunHexEdit_DeletesTheFileAfterAFailedStartOffTheUiThread()
+    public async Task RunHexEdit_DeletesTheFileAfterAFailedStartOffTheUiThread_AndTheNoticeDoesNotWaitForTheDelete()
     {
         var fileSystem = BlockingFileSystem(nameof(IFileSystemService.DeleteFileAsync), InEdits);
+        var failed = new PropertyNotice("Hex edit of Payload failed: no such program");
+        var records = new List<string>();
+        var row = new PropertyItem(_holder, typeof(Holder).GetProperty(nameof(Holder.Payload))!, _notices.Add,
+            _ => new Record(records));
 
         await RunWithBlockedCallAsync("DeleteFileAsync", () => BinaryPropertyEditorControl.RunHexEditAsync(
-            Row(), [0, 0], _ => throw new InvalidOperationException("no such program"), fileSystem: fileSystem));
+            row, [0, 0], _ => throw new InvalidOperationException("no such program"), fileSystem: fileSystem),
+            () =>
+            {
+                // The delete can wait for a share: the user sees the failure before it ends, and the record of the
+                // program is over, so a close of the window asks nothing about a hex editor.
+                _notices.Should().ContainSingle().Which.Should().Be(failed);
+                records.Should().Equal("started", "disposed");
+            });
 
-        _notices.Should().ContainSingle().Which.Should().Be(new PropertyNotice("Hex edit of Payload failed: no such program"));
+        _notices.Should().ContainSingle().Which.Should().Be(failed);
     }
 
     [Fact]
