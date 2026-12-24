@@ -367,27 +367,26 @@ public sealed class ShellEditTests
     {
         // Issue #160 for the hex editor: its change is applied with no prompt. Applied during the last await of the
         // window close (the save of the settings), it was not saved, and the window closed with no prompt.
-        var exit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        MockFileSystemService? fs = null;
-        var launcher = new FakeLauncher(async (_, args) =>
-        {
-            await exit.Task;
-            await fs!.WriteAllBytesAsync(args, new byte[] { 7, 7, 7 });
-        });
-        var (vm, mockFs, _) = await CreateAsync(new AppSettings { HexEditorCommand = "hexed" }, launcher);
-        fs = mockFs;
+        // The editor is open when the close starts, so the close asks about it first (issue #324), and the answer is
+        // "Close anyway". The test waits for the start of the editor: without the wait, the close could run before
+        // the editor was open, and then no question came (issue #357).
+        var editor = new HeldEditor();
+        var (vm, _, _, ops) = await CreateWithHeldEditorsAsync(new([editor]));
         await SelectAsync(vm, TextKey);
         vm.HasUnsavedChanges.Should().BeFalse();
         var hex = vm.ExecuteHexEditorAsync();
+        await editor.FileAsync();
+        ops.ChoiceAnswer = MainWindowViewModel.CloseAnywayAnswer;
         vm.SaveSettingsAsync = async () =>
         {
-            exit.SetResult();
+            editor.Exit.SetResult([7, 7, 7]);
             await hex.WaitAsync(TimeSpan.FromSeconds(30));
         };
 
         var canClose = await vm.PrepareWindowCloseAsync();
 
         canClose.Should().BeFalse("the change of the hex editor is not saved");
+        ops.Choices.Should().ContainSingle("the close asked about the open hex editor one time");
         vm.IsPackageDirty.Should().BeTrue();
         vm.StatusMessage.Should().Be(
             "The package changed while it was being closed. Try again: the new changes are not saved.");
