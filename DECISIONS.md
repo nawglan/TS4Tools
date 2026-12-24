@@ -109,10 +109,13 @@ Options that were not taken:
   tunings with different values. So such a SimData gets no notice until the next check, review or Tools > Update
   SimData from Tuning.
 
-Consequences: A delete of many tunings can start as many checks as there are notices. Each check makes one pass over
-the entries of the package and reads each combined tuning of the package, and each module tuning file when the
-SimData has no tuning of its own. If a package with many notices makes a
-delete slow, a limit for the delete is worth a new look.
+Consequences: One command can start many checks. A delete of many tunings, or of one combined tuning or module
+tuning file, starts at most one check for each notice. A restore of one combined tuning or module tuning file starts
+up to 32 checks, also for a SimData with no notice, and above the limit one check for each notice. Each check
+makes one pass over the entries of the package and reads each combined tuning of the package, and each module tuning
+file when the SimData has no tuning of its own. If a package with many notices or a large combined tuning makes a
+delete or a restore slow, a lower limit, or one read of the combined tuning for all checks of a command, is worth a
+new look.
 
 Links:
 
