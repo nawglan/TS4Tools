@@ -25,17 +25,24 @@ namespace TS4Tools.UI.ViewModels;
 /// batch does not start it: an import, a paste, Duplicate, the DBC clean up and a merge of names (they write through
 /// <see cref="NewResource"/> with their holder, or into the package directly). A commit of combined tuning does not
 /// start it either (see <see cref="NoteResourceDataWritten"/>). Tools > Update SimData from Tuning covers them. Two
-/// commands that write no data start it too: a restore of a SimData or of another resource of its instance (its
-/// tuning) that was marked deleted (<see cref="NoteSimDataDeletedMarksChanged"/>), and Resource Details when it gives a SimData with a notice a new
-/// key (<see cref="NoteSimDataKeyChanged"/>).</para>
+/// commands that write no data start it too: Delete (<see cref="NoteSimDataDeletedMarksChanged"/>), for a restore of a
+/// SimData or of another resource of its instance (its tuning) that was marked deleted, for a restore of a combined
+/// tuning or of a module tuning file (then for every live SimData of the package, with a limit), for a delete of
+/// another resource of an instance with a notice that is shown (its tuning), and for a delete of a combined tuning or
+/// of a module tuning file (then for every notice that is shown, because such a tuning pairs with SimData of other
+/// instances); and Resource Details when it gives a SimData with a notice a new key
+/// (<see cref="NoteSimDataKeyChanged"/>).</para>
 /// <para>When the notice of a SimData goes: on Dismiss; when the package closes or another package opens; when Resource
 /// Details gives the SimData a new key (then the check runs for the new key, <see cref="NoteSimDataKeyChanged"/>);
 /// when a later check after a commit, a review or a save finds that the SimData is no longer in the package (it was
 /// marked deleted, <see cref="FollowSimDataNotices"/>); while the SimData is marked deleted its notice is
-/// hidden, and a restore before such a check shows it again and runs the check for it (<see cref="IsShown"/>); when a check or a review finds no
-/// difference for it, finds it empty, or finds no tuning that pairs with it while every combined tuning can be read
-/// (<see cref="ApplySimDataVerdicts"/>); and after Update, for each SimData of the review except one
-/// whose write failed or whose dry run gave an error, at its write or when the dialog closes
+/// hidden, and a restore before such a check shows it again and runs the check for it (<see cref="IsShown"/>); a
+/// delete of its tuning runs the check at once: the check compares the SimData with another tuning that still pairs
+/// with it (for example a combined tuning that holds the instance), and the notice then gets the new count, or it goes
+/// when they agree; with no other tuning, the notice goes, and it stays when a combined tuning cannot be read; when a
+/// check or a review finds no difference for it, finds it empty, or finds no tuning that pairs with it while every
+/// combined tuning can be read (<see cref="ApplySimDataVerdicts"/>); and after Update, for each SimData of the review
+/// except one whose write failed or whose dry run gave an error, at its write or when the dialog closes
 /// (<see cref="WriteSimDataUpdatesAsync"/>). A SimData that is not written keeps a notice that a check made or renewed
 /// after the review: a write after the reads of the review started that check, so it compared the SimData with data
 /// that the review did not show. A check of an instance of the review that started before its reads does not run: the
@@ -162,9 +169,28 @@ public partial class MainWindowViewModel
     /// (<see cref="IsShown"/>). One call for the whole selection, not one for each row.
     /// </summary>
     /// <param name="restored">The entries that the command restored (their mark went).</param>
+    /// <param name="deleted">The entries that the command marked deleted (they had no mark before).</param>
+    /// <returns>The instances that the restore gave to check and that got no check because of
+    /// <see cref="SimDataRestoreCheckLimit"/>, for the status of the command: their count, and whether the restore gave
+    /// every live SimData of the package (it restored a combined tuning or a module tuning file). Nothing skipped when
+    /// the setting is off.</returns>
     /// <remarks>
     /// <para>A replace marks the old entry deleted too, but it moves the notice to the new entry in the same step
     /// (<see cref="MoveSimDataNotices"/>), so nothing shown changes there.</para>
+    /// <para>A delete of another resource of an instance with a notice that is shown (its tuning) starts the check of
+    /// that instance (GitHub issue 351, point 1). Else the notice still counts the values of a tuning that is marked
+    /// deleted. A delete of a combined tuning (<see cref="SimDataCheckInput.CombinedTuningTypeId"/>) or of a module
+    /// tuning file (<see cref="SimDataCheckInput.ModuleTuningTypeId"/>) starts the check of the instance of every
+    /// notice that is shown: such a tuning pairs with SimData of other instances, and the key of a notice does not tell
+    /// which tuning its SimData pairs with. The check does not read a resource that is marked deleted. It compares the
+    /// SimData with another tuning that still pairs with it (for example a combined tuning that holds the instance):
+    /// the notice then gets the new count, or it goes when they agree. With no other tuning, the notice goes with no
+    /// status line. No more checks start than there are notices, so the limit does not apply.</para>
+    /// <para>An instance with no notice that is shown gets no check, so the number of checks stays bounded by the
+    /// notices. The notice of a SimData that the same command marked deleted is hidden already. After the delete, a
+    /// SimData with no notice can pair with another tuning and differ from it, when the package holds its instance in
+    /// two tunings with different values. Such a SimData gets no notice until the next check, review or Tools > Update
+    /// SimData from Tuning.</para>
     /// <para>A restored SimData gets the check after a commit for its instance, by the rules of that check (the
     /// setting, <see cref="StartSimDataCheck"/>). While the SimData was marked deleted, a commit of its tuning started
     /// no check (<see cref="NoteResourceDataWritten"/> needs a live SimData of the instance). So the text of a notice
@@ -172,46 +198,130 @@ public partial class MainWindowViewModel
     /// now. A notice shows at once with its old text, and the check renews or removes it.</para>
     /// <para>A restore of another resource of an instance that has a live SimData starts the check too: that
     /// resource can be the tuning of the SimData. While the tuning was marked deleted, a check found no tuning for
-    /// the SimData and removed its notice (no tuning pairs with it), and the restore pairs them again. Combined
-    /// tuning does not count, as for a commit.</para>
+    /// the SimData and removed its notice (no tuning pairs with it), and the restore pairs them again. The restore does
+    /// not read the resource to find out if it is tuning (GitHub issue 351, point 3): the check reads it for that, so a
+    /// read here is the same read, done in the command on the UI thread. A check that finds no tuning in it compares
+    /// the SimData as before.</para>
+    /// <para>A restore of a combined tuning (<see cref="SimDataCheckInput.CombinedTuningTypeId"/>) or of a module
+    /// tuning file (<see cref="SimDataCheckInput.ModuleTuningTypeId"/>) gives every live SimData of the package to the
+    /// check: such a tuning pairs with SimData of other instances, and a delete of it removed the notice of each
+    /// SimData that paired with it (DECISIONS.md D-0010). The same pass over the entries finds them. A commit of
+    /// combined tuning still starts no check (<see cref="NoteResourceDataWritten"/>).</para>
     /// <para>A restore of many rows is a batch, and a batch starts no check (see the remarks of this file): each
-    /// check makes one pass over the entries of the package. So when the command gives more than
-    /// <see cref="SimDataRestoreCheckLimit"/> instances to check, only the instances of a SimData with a notice get
-    /// the check: no more than the notices, and each of them shows a text that can be old. Tools > Update SimData
-    /// from Tuning covers the others.</para>
+    /// check makes one pass over the entries of the package and reads each combined tuning of the package, and each
+    /// module tuning file when the SimData has no tuning of its own. So when the
+    /// command gives more than <see cref="SimDataRestoreCheckLimit"/> instances to check, only the instances of a
+    /// SimData with a notice get the check: no more than the notices, and each of them shows a text that can be old.
+    /// The method returns the count of the others, and the status of the command names Tools > Update SimData from
+    /// Tuning for them (GitHub issue 351, point 2). When the restore gave every live SimData of the package, the
+    /// selected row is the tuning, and that command with that selection finds no SimData. So the status then says to
+    /// select every row first.</para>
+    /// <para>With the setting off, neither a delete nor a restore starts a check. A notice that a restore shows
+    /// again, and the notice of an instance whose tuning was marked deleted, keep their text until the next check,
+    /// review or save.</para>
     /// </remarks>
-    private void NoteSimDataDeletedMarksChanged(List<IResourceIndexEntry> restored)
+    private SimDataRestoreSkip NoteSimDataDeletedMarksChanged(
+        List<IResourceIndexEntry> restored, List<IResourceIndexEntry> deleted)
     {
         if (_simDataNotices.Count > 0) OnSimDataNoticesChanged();
-        if (restored.Count == 0 || !SettingsService.Instance.Settings.CheckSimDataAfterCommit) return;
+        if (!SettingsService.Instance.Settings.CheckSimDataAfterCommit) return default;
+        if (deleted.Count > 0) CheckSimDataOfDeletedTuning(deleted);
+        if (restored.Count == 0) return default;
 
-        // An instance counts when the command restored a SimData of it, or another resource of it (its tuning, which
-        // is not combined tuning) while a SimData of it is live: the check then pairs that SimData with it again.
+        // An instance counts when the command restored a SimData of it, or another resource of it (its tuning) while a
+        // SimData of it is live: the check then pairs that SimData with it again. A restored combined tuning or module
+        // tuning file pairs with SimData of other instances, so then every live SimData of the package counts.
         var restoredSimData = new HashSet<ulong>();
         var restoredOther = new HashSet<ulong>();
+        bool wholePackage = false;
         foreach (var entry in restored)
         {
             if (entry.IsDeleted) continue;
-            if (entry.Key.ResourceType == SimDataTuningCheck.SimDataTypeId) restoredSimData.Add(entry.Key.Instance);
-            else if (entry.Key.ResourceType != SimDataCheckInput.CombinedTuningTypeId) restoredOther.Add(entry.Key.Instance);
+            var type = entry.Key.ResourceType;
+            if (type == SimDataTuningCheck.SimDataTypeId)
+            {
+                restoredSimData.Add(entry.Key.Instance);
+                continue;
+            }
+
+            if (type is SimDataCheckInput.CombinedTuningTypeId or SimDataCheckInput.ModuleTuningTypeId) wholePackage = true;
+
+            // The instance of a combined tuning means nothing for the pairing, so it is not added.
+            if (type != SimDataCheckInput.CombinedTuningTypeId) restoredOther.Add(entry.Key.Instance);
         }
 
         restoredOther.ExceptWith(restoredSimData);
-        if (restoredOther.Count > 0 && _package is { } package)
+        if ((wholePackage || restoredOther.Count > 0) && _package is { } package)
         {
             // One pass over the entries, for the whole command. No operation holds the busy state: the command runs
             // only when the application is idle.
-            restoredOther.IntersectWith(package.Resources
-                .Where(e => !e.IsDeleted && e.Key.ResourceType == SimDataTuningCheck.SimDataTypeId)
-                .Select(e => e.Key.Instance));
+            var live = SimDataInstances(package);
+            if (wholePackage) restoredOther = live;
+            else restoredOther.IntersectWith(live);
         }
 
         var all = restoredSimData;
         all.UnionWith(restoredOther);
+        int skipped = 0;
         if (all.Count > SimDataRestoreCheckLimit)
-            all.IntersectWith(_simDataNotices.Values.Where(n => n.Entry is not null).Select(n => n.Entry!.Key.Instance));
+        {
+            // The instance of a notice comes from its id, which always holds the key of its SimData.
+            int given = all.Count;
+            all.IntersectWith(_simDataNotices.Keys.Select(id => id.Key.Instance));
+            skipped = given - all.Count;
+        }
+
         foreach (var instance in all) StartSimDataCheck(instance);
+        return new SimDataRestoreSkip(skipped, wholePackage);
     }
+
+    /// <summary>
+    /// Starts the check of each instance of a notice that is shown, when the command marked a resource of that instance
+    /// deleted that is no SimData. When the command marked a combined tuning (type
+    /// <see cref="SimDataCheckInput.CombinedTuningTypeId"/>) or a module tuning file (type
+    /// <see cref="SimDataCheckInput.ModuleTuningTypeId"/>) deleted, it starts the check of the instance of every notice
+    /// that is shown: such a tuning pairs with SimData of other instances. See the remarks of
+    /// <see cref="NoteSimDataDeletedMarksChanged"/>. The caller checked the setting.
+    /// </summary>
+    private void CheckSimDataOfDeletedTuning(List<IResourceIndexEntry> deleted)
+    {
+        if (_simDataNotices.Count == 0) return;
+        var tuningInstances = new HashSet<ulong>();
+        bool everyNotice = false;
+        foreach (var entry in deleted)
+        {
+            if (!entry.IsDeleted || entry.Key.ResourceType == SimDataTuningCheck.SimDataTypeId) continue;
+            if (entry.Key.ResourceType == SimDataCheckInput.CombinedTuningTypeId)
+            {
+                // The instance of a combined tuning means nothing for the pairing, so it is not added.
+                everyNotice = true;
+                continue;
+            }
+
+            tuningInstances.Add(entry.Key.Instance);
+            if (entry.Key.ResourceType == SimDataCheckInput.ModuleTuningTypeId) everyNotice = true;
+        }
+
+        if (tuningInstances.Count == 0 && !everyNotice) return;
+
+        // IsShown skips a SimData that the command marked deleted. The instance comes from the id of the notice. The
+        // key of a notice does not tell which tuning its SimData pairs with, so a delete of a combined tuning or of a
+        // module tuning checks every notice that is shown. No more checks start than there are notices.
+        var instances = _simDataNotices
+            .Where(n => IsShown(n.Value) && (everyNotice || tuningInstances.Contains(n.Key.Key.Instance)))
+            .Select(n => n.Key.Key.Instance)
+            .ToHashSet();
+        foreach (var instance in instances) StartSimDataCheck(instance);
+    }
+
+    /// <summary>
+    /// The instances that a restore gave to check and did not check (<see cref="NoteSimDataDeletedMarksChanged"/>).
+    /// </summary>
+    /// <param name="NotChecked">The number of instances that got no check because of
+    /// <see cref="SimDataRestoreCheckLimit"/>.</param>
+    /// <param name="WholePackage">Whether the restore gave every live SimData of the package to the check: it restored a
+    /// combined tuning or a module tuning file.</param>
+    private readonly record struct SimDataRestoreSkip(int NotChecked, bool WholePackage);
 
     /// <summary>
     /// The most instances for which one restore starts the check of each
@@ -258,6 +368,12 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>
+    /// Test seam: the number of checks after a commit that <see cref="StartSimDataCheck"/> started so far. A check that
+    /// ends before its first read (no live SimData of its instance) counts too. Guarded by <see cref="_simDataChecks"/>.
+    /// </summary>
+    internal int SimDataChecksStartedForTesting { get; private set; }
+
+    /// <summary>
     /// Test seam: awaited on the UI thread before each read of a check or a review, with the key of the resource. A
     /// test can hold a check there.
     /// </summary>
@@ -269,10 +385,15 @@ public partial class MainWindowViewModel
     /// </summary>
     internal Action<SimDataUpdateResult>? SimDataUpdateResultForTesting { get; set; }
 
-    /// <summary>Test seam: shows the notice of one SimData, as a check that found <paramref name="differ"/> values.</summary>
+    /// <summary>
+    /// Test seam: shows the notice of one SimData, as a check that found <paramref name="differ"/> values. The notice
+    /// holds the first live entry of the open package with that key (place 1), so that <see cref="IsShown"/> sees a
+    /// delete mark. It holds no entry when no package is open or no live entry has the key.
+    /// </summary>
     internal void ShowSimDataNoticeForTesting(ResourceKey key, string name, int differ)
     {
-        _simDataNotices[new SimDataId(key, 1)] = new SimDataNotice(name, differ, null);
+        var entry = _package?.Resources.FirstOrDefault(e => !e.IsDeleted && e.Key == key);
+        _simDataNotices[new SimDataId(key, 1)] = new SimDataNotice(name, differ, entry);
         OnSimDataNoticesChanged();
     }
 
@@ -682,6 +803,7 @@ public partial class MainWindowViewModel
         {
             if (_simDataChecks.Remove(instance, out var old)) old.Cts.Cancel();
             _simDataChecks[instance] = run;
+            SimDataChecksStartedForTesting++;
             _simDataCheckTasks.RemoveAll(t => t.IsCompleted);
             _simDataCheckTasks.Add(RunSimDataCheckAsync(run));
         }

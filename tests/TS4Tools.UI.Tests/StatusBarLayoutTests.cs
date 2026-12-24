@@ -3,6 +3,8 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.LogicalTree;
+using Avalonia.Media;
+using Avalonia.VisualTree;
 using AwesomeAssertions;
 using TS4Tools.UI.Services;
 using TS4Tools.UI.Tests.Mocks;
@@ -455,6 +457,64 @@ public sealed class StatusBarLayoutTests
                 status.ContextMenu!.Close();
             }
         });
+
+    /// <summary>
+    /// TextBlock.TextTrimming and TextBlock.MaxLines are inherited properties, and a tooltip is in the logical tree of
+    /// its control. The tooltip of the cut status took the one-line limit and the ellipsis of the status, so the real
+    /// window showed the tooltip cut to one line too. The tooltip of the status and the tooltip of the path show the
+    /// whole text, wrapped over several lines, and keep the line breaks of a status that has them.
+    /// </summary>
+    [Fact]
+    public Task TooltipsOfTheStatusAndThePath_ShowTheWholeText_OverSeveralLines() =>
+        WithWindowAsync(800, LongStatus, LongPath, (window, status, path) =>
+        {
+            NeededWidth(status).Should().BeGreaterThan(status.Bounds.Width, "the status is cut");
+            AssertWholeTextInTooltip(window, status, LongStatus, minLines: 2);
+            AssertWholeTextInTooltip(window, path, LongPath, minLines: 2);
+
+            const string lines = "Commit error: the data cannot be written.\nThe second line.\nThe third line.";
+            ((MainWindowViewModel)window.DataContext!).StatusMessage = lines;
+            window.UpdateLayout();
+            AssertWholeTextInTooltip(window, status, lines, minLines: 3);
+        });
+
+    private static void AssertWholeTextInTooltip(MainWindow window, TextBlock owner, string text, int minLines)
+    {
+        ToolTip.SetIsOpen(owner, true);
+        try
+        {
+            window.UpdateLayout();
+            ToolTip.GetIsOpen(owner).Should().BeTrue("the tooltip of {0} opens", owner.Name);
+            var tip = OpenToolTip(owner);
+            tip.UpdateLayout();
+            var block = tip.GetVisualDescendants().OfType<TextBlock>().Should().ContainSingle().Subject;
+            block.Text.Should().Be(text);
+            block.TextTrimming.Should().Be(TextTrimming.None, "the tooltip of {0} is not cut", owner.Name);
+            block.MaxLines.Should().Be(0, "the tooltip of {0} has no line limit", owner.Name);
+            var shown = block.TextLayout.TextLines;
+            shown.Count.Should().BeGreaterThanOrEqualTo(minLines, "the tooltip of {0} wraps", owner.Name);
+            string.Concat(shown.SelectMany(line => line.TextRuns).Select(run => run.Text.ToString()))
+                .Should().NotContain("…", "the tooltip of {0} shows the whole text", owner.Name);
+            block.Bounds.Width.Should().BeLessThan(window.Bounds.Width / 2, "the tooltip of {0} has a maximum width", owner.Name);
+        }
+        finally
+        {
+            ToolTip.SetIsOpen(owner, false);
+        }
+    }
+
+    /// <summary>
+    /// The tooltip control of a control. Avalonia keeps it in the internal attached property ToolTip.ToolTipProperty,
+    /// and gives no public way to it. A test that cannot find the property fails with its name.
+    /// </summary>
+    private static ToolTip OpenToolTip(Control owner)
+    {
+        var field = typeof(ToolTip).GetField("ToolTipProperty", BindingFlags.NonPublic | BindingFlags.Static);
+        field.Should().NotBeNull("Avalonia keeps the tooltip control in ToolTip.ToolTipProperty");
+        var tip = owner.GetValue((AvaloniaProperty)field!.GetValue(null)!) as ToolTip;
+        tip.Should().NotBeNull("an open tooltip has its control");
+        return tip!;
+    }
 
     private static IEnumerable<MenuItem> AllMenuItems(IEnumerable<object?> items)
     {

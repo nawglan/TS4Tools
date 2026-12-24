@@ -49,11 +49,86 @@ Links:
 - The issue, the pull request, the design document.
 ```
 
-## D-0009: a delete or a key change of a SimData changes its notice at once, and Update lists each failure
+## D-0010: a delete of a tuning checks the SimData of its notice, and a restore above the limit says what it did not check
 
 - Date: 2026-12-23
 - Written: 2026-12-23
 - Status: accepted
+
+Context: D-0009 made the notice follow a delete, a restore and a key change of its SimData at once. The review of
+#350 left four cases open (issue [#351](https://github.com/nawglan/TS4Tools/issues/351)). A delete of a tuning
+started no check, so the notice still counted the values of a tuning that was marked deleted. A restore above the
+limit of 32 instances checked only the SimData with a notice, and no text told the user so. A restore of a resource
+that is no tuning started a check that found nothing new. After Dismiss, a restore of a SimData that still differed
+showed a new notice.
+
+Decision: This entry replaces the words "but not combined tuning" of one statement of D-0009: "A restore of another
+resource of an instance with a live SimData (its tuning, but not combined tuning) runs the check too". A restore of a
+combined tuning now runs the check too (see below). The rest of D-0009 stays.
+
+- A delete (Delete, `ToggleDeleted`) of a resource that is no SimData starts the check after a commit for its
+  instance, when a notice of that instance is shown. The check does not read a resource that is marked
+  deleted. It compares the SimData with another tuning that still pairs with it (for example a combined tuning that
+  holds the instance): the notice then gets the new count, or it goes when they agree. With no other tuning, the
+  notice goes with no status line. A delete of a combined tuning or of a module tuning file runs the check for every
+  SimData with a notice, because such a tuning pairs with SimData of other instances. No more checks start than there
+  are notices, so the limit of a restore does not apply. An instance with no notice that is shown gets no check, and
+  neither does an instance whose SimData the same command marked deleted: its notice is hidden already. With the
+  setting "Check the SimData after a commit of tuning" off, no check starts and the notice keeps its text, as for a
+  restore.
+- A restore of a combined tuning or of a module tuning file gives every live SimData of the package to the check, with
+  the limit of a restore, so that a delete and a restore of such a tuning bring the notice back. The delete removed the
+  notice of each SimData that paired with that tuning, for the reason that D-0009 gives for the restore of a plain
+  tuning. A commit of combined tuning still starts no check, as D-0008 states.
+- When a restore gives more than 32 instances to check, its status counts the instances that got no check and names
+  the command for them: "Restored 40 resource(s). The SimData of 33 instances was not checked against its tuning:
+  use Tools > Update SimData from Tuning." Tools > Update SimData from Tuning reviews the instances of the selected
+  rows, and the whole package when every row or no row is selected. After a restore of a combined tuning or of a
+  module tuning file, the selected row is that tuning, and the command with that selection finds no SimData. So when
+  that restore gave the instances to check, the second sentence is: "The SimData of 33 instances was not checked
+  against its tuning: use Tools > Update SimData from Tuning with every row selected (Edit > Select All, with the
+  filter off)." The command comes first, so that a status bar that cuts the sentence hides only the detail. Edit >
+  Select All selects only the rows that the filter shows. With the setting off, no instance is skipped because of the
+  limit, and the status has no second sentence.
+- A restore of a resource that is no tuning, in an instance with a live SimData, still starts the check. The restore
+  does not read the resource to find out.
+- After Dismiss, a restore of a SimData that still differs still shows a new notice, as D-0009 states.
+
+Options that were not taken:
+
+- Read the restored resource in the restore, and start the check only for tuning. The check reads the resource for
+  that purpose already (`SimDataCheckInput` reads each resource of the instance and tests it with
+  `TuningXml.LooksLikeTuning`). A read in the restore is the same read, done in the command on the UI thread, and it
+  saves only the rest of the check of one instance.
+- Keep a dismissed SimData quiet until its data changes. A check after a commit makes a notice after Dismiss too, so a
+  second rule for a restore would make the two differ. The user can dismiss the notice again.
+- Remove the notice at the delete of the tuning, with no check. Another tuning of the instance can still pair with
+  the SimData, and only a check knows that.
+- Start the check of every instance of a deleted tuning, also with no notice. After the delete, a SimData with no
+  notice can pair with another tuning (a combined tuning that holds the instance) and differ from it. But the number
+  of checks would no longer be bounded by the notices, and the case needs a package that holds the instance in two
+  tunings with different values. So such a SimData gets no notice until the next check, review or Tools > Update
+  SimData from Tuning.
+
+Consequences: One command can start many checks. A delete of many tunings, or of one combined tuning or module
+tuning file, starts at most one check for each notice. A restore of one combined tuning or module tuning file starts
+up to 32 checks, also for a SimData with no notice, and above the limit one check for each notice. Each check
+makes one pass over the entries of the package and reads each combined tuning of the package, and each module tuning
+file when the SimData has no tuning of its own. If a package with many notices or a large combined tuning makes a
+delete or a restore slow, a lower limit, or one read of the combined tuning for all checks of a command, is worth a
+new look.
+
+Links:
+
+- [`MainWindowViewModel.SimDataCheck.cs`](src/TS4Tools.UI/ViewModels/MainWindowViewModel.SimDataCheck.cs)
+- Entry D-0009, the notice after a delete, a restore and a key change
+- Issue [#351](https://github.com/nawglan/TS4Tools/issues/351)
+
+## D-0009: a delete or a key change of a SimData changes its notice at once, and Update lists each failure
+
+- Date: 2026-12-23
+- Written: 2026-12-23
+- Status: accepted, in part replaced by D-0010 (a restore of combined tuning)
 
 Context: D-0008 accepted that the text of a notice can be out of date between a delete or a key change of its
 SimData and the next check, review or save. A notice of a deleted SimData still counted, and a notice of a SimData
