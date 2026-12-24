@@ -190,37 +190,36 @@ The close of the main window while an external program is open (#324):
   helper, the hex editor, Replace Resource, the save of the state machine editor) start the check. Add Resource, an
   import, a paste and Duplicate do not. A commit of a module tuning file also runs the check for every SimData of the
   module group (group `0x006CA304`), and a commit of combined tuning runs it for every SimData of the package (#355).
-  Above 32 instances such a commit runs it only for the SimData with a notice, and the notice then says "The SimData of
-  33 instances was not checked against its tuning." "Review and Update..." of the notice reviews the SimData of those
-  instances too. An instance leaves that count when a check or a review compared its SimData (a review from the notice,
-  or Tools > Update SimData from Tuning for its row or for the package), and the sentence goes with the last one, when
-  you dismiss the notice and when the package closes. A restore above its limit of 32 instances adds its instances to
-  the same sentence. A SimData outside the module group gets that check only when it has the instance of the module tuning
-  file. When a value differs, a notice above the status
-  bar says so, with "Review and Update..." and "Dismiss". The notice of a SimData goes when you dismiss it, when the
-  package closes, when a later check or a review finds no difference (or finds the SimData empty, or finds no tuning
-  that pairs with it), when you give the SimData a new key in Resource Details (the check then runs for the new key,
-  and gives a new notice if the SimData differs from the tuning of that key), when the SimData is marked deleted at a
-  later check, review or save, and after Update for each SimData of the review, except one whose write failed, whose
-  update failed in the review, or that was not written and got its notice from a check after the review. While the
-  SimData is marked deleted, its notice is hidden and not counted, and a restore before such a check, review or save
-  shows it again. A restore of a SimData, or of its tuning, runs the check for that SimData, with or without a
-  notice, because a commit while one of the two was marked deleted compared nothing; a restore that covers more than
-  32 instances at once runs it only for the SimData with a notice, and its status gives the number of instances that
-  it did not check and names Tools > Update SimData from Tuning. A delete of the tuning of a SimData with a notice
-  runs the check at once. The check compares the SimData with another tuning that still pairs with it (for example a
-  combined tuning that holds the instance): the notice then gets the new count, or it goes when they agree. With no
-  other tuning, the notice goes. A delete of a combined tuning or of a module tuning file runs the check for every
-  SimData with a notice, because such a tuning pairs with SimData of other instances. A restore of such a tuning runs
-  the check for the same SimData as a commit of it, with the same limit of 32 instances. Above the limit, its status
-  says to use Tools > Update SimData from Tuning with every row selected (Edit > Select All, with the filter off).
-  The check keeps the notice when a combined tuning of the package cannot be read. It also keeps the notice of a
-  SimData when a module tuning file cannot be read, no instance tuning has the instance of the SimData, and no tuning
-  that was read states its module class. A check or a review that cannot
-  compare a SimData (for example, its tuning cannot be read) keeps its notice. The notice stays with its SimData when
-  you save, and it goes to the new SimData when an import, a paste or a change from outside the editor replaces it.
-  The check never changes a SimData, and a tuning with no SimData gets none. The setting "Check the SimData after a
-  commit of tuning" (on by default) turns the check off.
+  Above 32 instances such a commit runs it only for the SimData with a notice, and the notice then says "The SimData
+  of 33 instances was not checked against its tuning." "Review and Update..." of the notice reviews the SimData of
+  those instances too. An instance leaves that count when a check or a review compared its SimData (a review from the
+  notice, or Tools > Update SimData from Tuning for its row or for the package), and the sentence goes with the last
+  one, when you dismiss the notice and when the package closes. A restore above its limit of 32 instances adds its
+  instances to the same sentence. A SimData outside the module group gets that check only when it has the instance of
+  the module tuning file. When a value differs, a notice above the status bar says so, with "Review and Update..." and
+  "Dismiss". The notice of a SimData goes when you dismiss it, when the package closes, when a later check or a review
+  finds no difference (or finds the SimData empty, or finds no tuning that pairs with it), when you give the SimData a
+  new key in Resource Details (the check then runs for the new key, and gives a new notice if the SimData differs from
+  the tuning of that key), when the SimData is marked deleted at a later check, review or save, and after Update for
+  each SimData of the review, except one whose write failed, whose update failed in the review, or that was not
+  written and got its notice from a check after the review. While the SimData is marked deleted, its notice is hidden
+  and not counted, and a restore before such a check, review or save shows it again. A restore of a SimData, or of its
+  tuning, runs the check for that SimData, with or without a notice, because a commit while one of the two was marked
+  deleted compared nothing; a restore that covers more than 32 instances at once runs it only for the SimData with a
+  notice, and its status gives the number of instances that it did not check and names Tools > Update SimData from
+  Tuning. A delete of the tuning of a SimData with a notice runs the check at once. The check compares the SimData
+  with another tuning that still pairs with it (for example a combined tuning that holds the instance): the notice
+  then gets the new count, or it goes when they agree. With no other tuning, the notice goes. A delete of a combined
+  tuning or of a module tuning file runs the check for every SimData with a notice, because such a tuning pairs with
+  SimData of other instances. A restore of such a tuning runs the check for the same SimData as a commit of it, with
+  the same limit of 32 instances. Above the limit, its status says to use Tools > Update SimData from Tuning with
+  every row selected (Edit > Select All, with the filter off). The check keeps the notice when a combined tuning of
+  the package cannot be read. It also keeps the notice of a SimData when a module tuning file cannot be read, no
+  instance tuning has the instance of the SimData, and no tuning that was read states its module class. A check or a
+  review that cannot compare a SimData (for example, its tuning cannot be read) keeps its notice. The notice stays
+  with its SimData when you save, and it goes to the new SimData when an import, a paste or a change from outside the
+  editor replaces it. The check never changes a SimData, and a tuning with no SimData gets none. The setting "Check
+  the SimData after a commit of tuning" (on by default) turns the check off.
 - Tools > Update SimData from Tuning reviews the update of the SimData of the instances of the selected rows (#295).
   With no row selected, or with every row selected, it reviews every SimData of the package. When no selected row has
   a SimData of its instance, the status says so. When no SimData differs, the status says if it checked the package or

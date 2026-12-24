@@ -72,8 +72,8 @@ check" that is about a module tuning file. The rest of D-0008 and D-0010 stays.
   instance of every live SimData of the module group (`0x006CA304`, `SimDataTuningCheck.ModuleGroup`). Its key type is
   enough, as for a combined tuning and as in the library: the quick test for tuning (`TuningXml.LooksLikeTuning`)
   says no to module tuning that the XML reader reads, for example UTF-16. A file that the reader cannot read gives
-  the error of the check: the notice of a SimData stays, and the status line names the SimData and the file, as for
-  each check that cannot compare (D-0008).
+  the error of the check to each SimData that the next statement names: its notice stays, and the status line names
+  the SimData and the file, as for each check that cannot compare (D-0008).
 - The library (`SimDataCheckInput.PairAsync`) gives an error result, not "no tuning", to a SimData whose class can be
   in a module tuning file (type `0x03B33DDF`) that cannot be read. That is a SimData for which no instance tuning (a
   tuning that is not a module) has its instance, and that has a name of the form `module.Class` that no tuning that
