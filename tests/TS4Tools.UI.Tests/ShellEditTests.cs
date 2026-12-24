@@ -1388,6 +1388,9 @@ public sealed class ShellEditTests
         await editor.FileAsync();
         vm.ExternalProgramsStartingForTesting.Should().Be(0);
         vm.ExternalProgramsRunningForTesting.Should().Be(1);
+        vm.StatusMessage.Should().Be(
+            $"The window stays open. An external program is being started: {program} for {DisplayName(vm, TextKey)}. Try again.",
+            "the start of the editor does not replace the reason that the window stayed open");
         (await vm.PrepareWindowCloseAsync()).Should().BeFalse("the user kept the window open");
         ops.Choices.Should().ContainSingle("the editor is open now, so the close asks");
 
@@ -1416,7 +1419,7 @@ public sealed class ShellEditTests
     }
 
     [Fact]
-    public async Task EditorIsBeingStarted_TheEditorDoesNotStart_NothingStaysBeingStarted()
+    public async Task EditorDoesNotStart_NothingStaysOpenOrBeingStarted()
     {
         var launcher = new FakeLauncher((_, _) => throw new InvalidOperationException("no such program"));
         var (vm, _, _) = await CreateAsync(new AppSettings { TextEditorCommand = "ed" }, launcher);

@@ -4233,10 +4233,6 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             return;
         }
 
-        // Shown during the read of the resource and the write of its file, which take time for a large resource. The
-        // shared step sets the same text again right before the editor starts.
-        StatusMessage = "Opening hex editor...";
-
         // Through the launcher seam, as the text editor: UseShellExecute = false. Data that is not applied is kept
         // (issue #165, FinishEditorEditAsync).
         // The settings are read where the steps need them, from the live object (see ExternalEditor).

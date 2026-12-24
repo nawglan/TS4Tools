@@ -476,6 +476,11 @@ public partial class MainWindowViewModel
     private async Task EditInEditorAsync(ExternalEditor editor, DbpfPackage package, ResourceItemViewModel item,
         ResourceKey key, IResourceIndexEntry entry, ExternalEditRun edit, Func<ExternalEditRun, byte[], Task> apply)
     {
+        // Shown during the read of the resource and the write of its file, which take time for a large resource. It
+        // is set only here, before the first await: a close of the window during the start sets a status that says
+        // why the window stays open (RefuseWindowCloseWhileProgramStarts), and that status must stay when the
+        // editor opens (issue #358).
+        StatusMessage = $"Opening {editor.Name.ToLowerInvariant()}...";
         var data = await package.GetResourceDataAsync(entry);
         var file = _fileSystem.CombinePath(_fileSystem.GetTempPath(), ExternalEditFileName(key, editor.Extension));
         edit.File = file;
@@ -483,7 +488,6 @@ public partial class MainWindowViewModel
         var writtenTime = _fileSystem.GetLastWriteTimeUtc(file);
 
         var quote = editor.WantsQuotes() ? "\"" : "";
-        StatusMessage = $"Opening {editor.Name.ToLowerInvariant()}...";
 
         // While the editor is open, the close of the window asks first (issue #324). Until here the close was
         // refused, because the editor was being started (issue #358). A start that throws ends the record with the

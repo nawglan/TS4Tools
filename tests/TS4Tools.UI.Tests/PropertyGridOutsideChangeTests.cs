@@ -1213,6 +1213,27 @@ public sealed class PropertyGridOutsideChangeTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task MainWindow_TwoProgramsAreBeingStarted_TheStatusNamesTheFirstAndCountsTheOther()
+    {
+        var vm = await OpenAsync();
+        await SelectAsync(vm, StblKey);
+        if (!vm.ShowPropertyGrid) vm.TogglePropertyGridCommand.Execute(null);
+        var resource = StblResourceName(vm);
+        using var first = vm.CurrentPropertyGrid!.ExternalProgram!(
+            new ExternalProgramStart("Hex editor", "First", Path.Combine(_tempDir, "first.bin")));
+        using var second = vm.CurrentPropertyGrid!.ExternalProgram!(
+            new ExternalProgramStart("Hex editor", "Second", Path.Combine(_tempDir, "second.bin")));
+        vm.ExternalProgramsStartingForTesting.Should().Be(2);
+
+        var canClose = await vm.PrepareWindowCloseAsync();
+
+        canClose.Should().BeFalse("two programs are being started");
+        _opsDialogs.Choices.Should().BeEmpty();
+        vm.StatusMessage.Should().Be(
+            $"The window stays open. An external program is being started: Hex editor for the property First of {resource}, and 1 more. Try again.");
+    }
+
+    [Fact]
     public async Task MainWindow_HexEditOfAGridRowTheWriteOfTheFileFails_NothingStaysRecordedAndTheRowHasANotice()
     {
         var vm = await OpenAsync();
