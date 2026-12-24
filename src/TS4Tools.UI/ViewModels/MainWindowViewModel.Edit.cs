@@ -458,7 +458,8 @@ public partial class MainWindowViewModel
         finally
         {
             // The steps ended, so no program is being started any more. A run whose program did not start has only
-            // a file with the data of the resource left, which the last step removes: the window can close then.
+            // a file with the data of the resource left: the window can close then. The last step removes the file
+            // of an editor, and a helper deleted its file inside the steps.
             edit.StartEnded();
             await finish(edit);
         }
@@ -515,8 +516,8 @@ public partial class MainWindowViewModel
         var argument = Services.ProcessLauncher.PathArgument(file, editor.WantsQuotes());
 
         // While the editor is open, the close of the window asks first (issue #324). Until here the close was
-        // refused, because the editor was being started (issue #358). A start that throws ends the record with the
-        // run (ExternalEditRun.Dispose).
+        // refused, because the editor was being started (issue #358). A start that throws ends the record in the
+        // last step, before the delete of the file (ExternalEditRun.EndPending), or at the end of the run.
         edit.BeginRunning(editor.Name, GetResourceDisplayName(item), file);
         await ProcessLauncher.RunAsync(editor.Command(), argument);
 
@@ -1229,7 +1230,9 @@ public partial class MainWindowViewModel
     /// <param name="editorFile">The file that the editor worked on; null if the run ended before its name was made.</param>
     /// <param name="content">What <paramref name="editorFile"/> holds.</param>
     /// <param name="extension">The extension of a copy, with its dot (used only if the file of the editor is gone).</param>
-    /// <param name="endPending">Ends the pending count of the edit (<see cref="ExternalEditRun.EndPending"/>).</param>
+    /// <param name="endPending">
+    /// Ends the pending count of the edit and the record of its program (<see cref="ExternalEditRun.EndPending"/>).
+    /// </param>
     /// <remarks>No legacy counterpart: legacy commits right after the program exits, so nothing is left over.</remarks>
     private async Task FinishEditorEditAsync(ResourceKey key, byte[]? unapplied, string? editorFile,
         EditorFileContent content, string extension, Action endPending)
