@@ -13,7 +13,7 @@ namespace TS4Tools.UI.Services;
 /// caller's context. Each synchronous method blocks the calling thread: use it only for a local file, and use the async
 /// form for a path that the user chose. The file of an external edit is no longer surely local: it is below the
 /// Documents folder (<see cref="ExternalEditFolder"/>), which can be a network or cloud folder. Some calls on that file
-/// still use the synchronous methods and block, and a follow-up issue covers them. Legacy s4pe has no counterpart: it
+/// still use the synchronous methods and block (GitHub issue 374). Legacy s4pe has no counterpart: it
 /// calls System.IO on the UI thread.
 /// </para>
 /// <para>
