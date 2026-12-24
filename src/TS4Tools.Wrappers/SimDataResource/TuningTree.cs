@@ -343,12 +343,15 @@ public static class TuningXml
             throw new ResourceFormatException($"The tuning file has {xml.Length} bytes, more than the limit of {MaxTuningFileSize}.");
         var bytes = MemoryMarshal.TryGetArray(xml, out var segment) ? segment : new ArraySegment<byte>(xml.ToArray());
         using var stream = new MemoryStream(bytes.Array!, bytes.Offset, bytes.Count, writable: false);
-        using var reader = XmlReader.Create(stream, Settings(MaxTuningFileSize * 4L));
-        var builder = new Builder(reader, null);
         var result = new List<TuningInstance>();
         string? moduleName = null;
         try
         {
+            // The reader is made inside the try: XmlReader.Create reads the first bytes to find the encoding, and it
+            // throws an XmlException for some of them (an encoding that the system does not have, a byte that is not
+            // valid after a byte order mark).
+            using var reader = XmlReader.Create(stream, Settings(MaxTuningFileSize * 4L));
+            var builder = new Builder(reader, null);
             reader.MoveToContent();
             switch (reader.LocalName)
             {

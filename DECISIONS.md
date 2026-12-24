@@ -69,8 +69,10 @@ the part of "A restore of a combined tuning or of a module tuning file gives eve
 check" that is about a module tuning file. The rest of D-0008 and D-0010 stays.
 
 - A commit of a module tuning file gives to the check the instance of the file, when a live SimData has it, and the
-  instance of every live SimData of the module group (`0x006CA304`, `SimDataTuningCheck.ModuleGroup`). The data must
-  pass the test for tuning, as for any tuning (`TuningXml.LooksLikeTuning` and the size limit).
+  instance of every live SimData of the module group (`0x006CA304`, `SimDataTuningCheck.ModuleGroup`). Its key type is
+  enough, as for a combined tuning and as in the library: the quick test for tuning (`TuningXml.LooksLikeTuning`)
+  says no to module tuning that the XML reader reads, for example UTF-16. A file that the reader cannot read gives
+  the error of the check, and the notice of a SimData stays.
 - A commit of a combined tuning gives to the check the instance of every live SimData of the package, as a restore
   of a combined tuning does. Its key type is enough. Its data can be the binary `DATA` form or `<combined>` XML, and
   it can be far larger than the size limit of a tuning file, so the test for tuning does not apply to it.

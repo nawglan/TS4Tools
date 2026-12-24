@@ -2964,8 +2964,8 @@ public sealed class SimDataNoticeTests : IDisposable
     [Fact]
     public async Task Review_WithAModuleTuningWhoseTextIsNotTuningXml_KeepsTheNoticeOfTheModuleSimData()
     {
-        // A character before the root: the commit starts no check, because the text is no tuning. The review may not
-        // take the SimData as one with no tuning, which would count as "agrees".
+        // A character before the root: the XML reader cannot read the file. The check after the commit and the review
+        // may not take the SimData as one with no tuning, which would count as "agrees".
         var vm = await OpenAsync(CreatePackageWithModuleTuning());
         await CommitTuningAsync(vm, ModuleTuningKey, ModuleTuningText(5));
         const string notice = "The SimData of ui.ui_tuning.UiTuning differs from its tuning in 1 value.";
@@ -2978,6 +2978,23 @@ public sealed class SimDataNoticeTests : IDisposable
         await vm.SimDataChecksForTesting;
 
         vm.SimDataNoticeText.Should().Be(notice, vm.StatusMessage);
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task Commit_OfAModuleTuningThatTheQuickTestRefuses_AndTheReaderReads_ChecksTheModuleSimData(bool utf16, bool longComment)
+    {
+        // UTF-16, or a comment of more than 4 KiB before the root: valid tuning, and the quick test says no. The key
+        // type starts the check, as in the library.
+        string text = (longComment ? $"<!-- {new string('c', 5000)} -->" : string.Empty) + ModuleTuningText(5);
+        byte[] data = utf16 ? [.. Encoding.Unicode.GetPreamble(), .. Encoding.Unicode.GetBytes(text)] : Encoding.UTF8.GetBytes(text);
+        TuningXml.LooksLikeTuning(data).Should().BeFalse("the test is about data that the quick test refuses");
+        var vm = await OpenAsync(CreatePackageWithModuleTuning());
+
+        await ReplaceAsync(vm, ModuleTuningKey, data);
+
+        vm.SimDataNoticeText.Should().Be("The SimData of ui.ui_tuning.UiTuning differs from its tuning in 1 value.");
     }
 
     [Fact]

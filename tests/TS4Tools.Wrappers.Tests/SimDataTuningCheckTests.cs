@@ -1415,16 +1415,17 @@ public class SimDataTuningCheckTests
     }
 
     [Theory]
-    [InlineData("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!-- c: 4 -> 5 -->\n", false)]
+    [InlineData("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!-- LONG -->\n", false)]
     [InlineData("<!-- LONG -->", false)]
     [InlineData("", true)]
     public async Task Input_ModuleFileThatTheQuickTestRefuses_AndTheReaderReads_IsRead(string before, bool utf16)
     {
-        // A '>' in a comment, a comment of more than 4 KiB before the root, and UTF-16: valid tuning for the XML
-        // reader. The module SimData is compared, and gets no error.
+        // A comment of more than 4 KiB before the root, and UTF-16: valid tuning for the XML reader. The module
+        // SimData is compared, and gets no error.
         string text = before.Replace("LONG", new string('c', 5000), StringComparison.Ordinal)
             + "<M n=\"ui.ui_tuning\" s=\"1\"><C n=\"UiTuning\"><T n=\"c\">4</T></C></M>";
         byte[] module = utf16 ? [.. Encoding.Unicode.GetPreamble(), .. Encoding.Unicode.GetBytes(text)] : Encoding.UTF8.GetBytes(text);
+        TuningXml.LooksLikeTuning(module).Should().BeFalse("the test is about data that the quick test refuses");
         var input = new SimDataCheckInput();
         input.Add(new ResourceKey(0x03B33DDF, 0, 1), "module", module.Length, Bytes(module));
         input.Add(new ResourceKey(0x545AC67A, SimDataTuningCheck.ModuleGroup, 5), "sd", -1,
@@ -1434,6 +1435,33 @@ public class SimDataTuningCheckTests
 
         results.Should().ContainSingle().Which.Outcome.Should().Be(SimDataPairOutcome.Compared);
         results[0].Findings.Should().ContainSingle(f => f.Status == SimDataCellStatus.Differ && f.Path == "c");
+    }
+
+    [Theory]
+    [InlineData(new byte[] { 0x4C, 0x6F, 0xA7, 0x94, 0x93, 0x40 })]
+    [InlineData(new byte[] { 0xEF, 0xBB, 0xBF, 0x80, 0x3C, 0x4D })]
+    [InlineData(new byte[] { 0x00, 0x00, 0xFE, 0xFF, 0x01, 0x02 })]
+    public async Task Input_ModuleFileWhoseFirstBytesStopTheXmlReader_GivesAnErrorForTheModuleSimData_AndTheCheckGoesOn(byte[] data)
+    {
+        // The XML reader throws for these bytes when it is made, before it reads an element: the mark of an encoding
+        // that the system does not have, and a byte that is not valid after a byte order mark. That must be the error
+        // of the pair, and the check of the other SimData must go on.
+        var tuning = "<I c=\"Buff\" i=\"buff\" m=\"buffs.buff\" n=\"buff_plain\" s=\"6\"><T n=\"c\">7</T></I>"u8.ToArray();
+        var input = new SimDataCheckInput();
+        input.Add(new ResourceKey(0x03B33DDF, 0, 1), "damaged module", data.Length, Bytes(data));
+        input.Add(new ResourceKey(0x6017E896, 0, 6), "tuning", tuning.Length, Bytes(tuning));
+        input.Add(new ResourceKey(0x545AC67A, SimDataTuningCheck.ModuleGroup, 5), "sd module", -1,
+            Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">5</T>", name: "ui.ui_tuning.UiTuning")));
+        input.Add(new ResourceKey(0x545AC67A, SimDataTuningCheck.Fnv24Lower("buff"), 6), "sd plain", -1,
+            Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">5</T>", name: "buff_plain")));
+
+        var results = await RunAsync(input);
+
+        results.Should().HaveCount(2);
+        results[0].Outcome.Should().Be(SimDataPairOutcome.Error);
+        results[0].Error.Should().StartWith(
+            "the module tuning damaged module cannot be read, so its classes are not known: The tuning is not valid XML. ");
+        results[1].Outcome.Should().Be(SimDataPairOutcome.Compared);
     }
 
     [Theory]

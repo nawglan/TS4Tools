@@ -937,13 +937,16 @@ public partial class MainWindowViewModel
     /// <param name="key">The key of the written resource.</param>
     /// <param name="data">The data that was written.</param>
     /// <remarks>
-    /// <para>What is tuning is the rule of the library (<see cref="TuningXml.LooksLikeTuning"/> and
-    /// <see cref="TuningXml.MaxTuningFileSize"/>, which <see cref="SimDataCheckInput"/> uses): no second rule. A
-    /// combined tuning (<see cref="SimDataCheckInput.CombinedTuningTypeId"/>) is the exception: its key type is
-    /// enough. Its data can be the binary <c>DATA</c> form or <c>&lt;combined&gt;</c> XML, and it can be far larger
-    /// than the size limit of a tuning file. The library reads each combined tuning of the package by its type, and
-    /// the check reports one that it cannot read. When the package holds no SimData that the resource can pair with,
-    /// nothing happens, and nothing is created.</para>
+    /// <para>What is tuning is the rule of the library, which <see cref="SimDataCheckInput"/> uses: no second rule. A
+    /// resource of a plain type is tuning when it passes the quick test (<see cref="TuningXml.LooksLikeTuning"/> and
+    /// <see cref="TuningXml.MaxTuningFileSize"/>). For a combined tuning
+    /// (<see cref="SimDataCheckInput.CombinedTuningTypeId"/>) and a module tuning file
+    /// (<see cref="SimDataCheckInput.ModuleTuningTypeId"/>) the key type is enough, as in the library. The data of a
+    /// combined tuning can be the binary <c>DATA</c> form or <c>&lt;combined&gt;</c> XML, and it can be far larger
+    /// than the size limit of a tuning file. The quick test says no to module tuning that the XML reader reads
+    /// (UTF-16, a long comment before the root). The library reads each such resource of the package by its type,
+    /// and the check reports one that it cannot read: the notice of a SimData then stays. When the package holds no
+    /// SimData that the resource can pair with, nothing happens, and nothing is created.</para>
     /// <para>A module tuning file (<see cref="SimDataCheckInput.ModuleTuningTypeId"/>) and a combined tuning pair with
     /// SimData of other instances, as for a restore of such a tuning (<see cref="SimDataTuningReachOf"/>, DECISIONS.md
     /// D-0011). Above <see cref="SimDataRestoreCheckLimit"/> instances, only the instances of a SimData with a notice
@@ -958,7 +961,7 @@ public partial class MainWindowViewModel
         if (!SettingsService.Instance.Settings.CheckSimDataAfterCommit) return;
         var reach = SimDataTuningReachOf(key.ResourceType);
         if (key.ResourceType != SimDataTuningCheck.SimDataTypeId
-            && reach != SimDataTuningReach.EveryInstance
+            && reach == SimDataTuningReach.OwnInstance
             && (data.Length > TuningXml.MaxTuningFileSize || !TuningXml.LooksLikeTuning(data.Span)))
         {
             return;
