@@ -42,6 +42,9 @@ The folder of the files of external edits (#179):
   temporary folder of the system, as in 0.6.2.
 - A helper program or a script that looks for these files in the temporary folder must look in the new folder. The
   `{}` of a helper command now gives a path in the new folder. The names of the files do not change.
+- The text editor and the hex editor get the path of the file in quotes when the path has white space, also with
+  the "wants quotes" setting off. The path of a Documents folder often has a space on Windows, and without quotes
+  the editor opens no file. A path with no white space follows the setting, as before.
 - Tools > Open Kept Edits Folder opens the folder in the file manager. When no edit was kept yet, the folder does not
   exist and the status says so.
 - The file of Edit > Open in Text Editor (the preview text) stays in the temporary folder. It never holds an edit.

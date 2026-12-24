@@ -72,6 +72,9 @@ Decision:
   goes to the temporary folder of the system, so that an edit never fails because of the new folder.
 - Tools > Open Kept Edits Folder opens the folder in the file manager, so the user can find a kept file after the
   status message is gone. The command does not create the folder.
+- The path of a file goes to the text editor and the hex editor in quotes when it has white space, also with the
+  "wants quotes" setting off. The path of a Documents folder often has a space on Windows (a profile name of two
+  words, a OneDrive folder of an organization), and the temporary folder mostly has none.
 - The file of Edit > Open in Text Editor stays in the temporary folder: the application never reads it back, so it
   never holds a kept edit.
 

@@ -232,9 +232,9 @@ public partial class MainWindowViewModel
         var file = _fileSystem.CombinePath(_fileSystem.GetTempPath(), $"ts4tools-{Guid.NewGuid():N}.txt");
         await _fileSystem.WriteAllTextAsync(file, NormaliseLines(text));
 
-        var quote = settings.TextEditorWantsQuotes ? "\"" : "";
         StatusMessage = "Opened preview in the text editor";
-        LastTextEditorSession = RunEditorAndDeleteAsync(command, quote + file + quote, file);
+        LastTextEditorSession = RunEditorAndDeleteAsync(command,
+            Services.ProcessLauncher.PathArgument(file, settings.TextEditorWantsQuotes), file);
     }
 
     private async Task RunEditorAndDeleteAsync(string command, string arguments, string file)
@@ -490,13 +490,13 @@ public partial class MainWindowViewModel
             data.ToArray(), path => edit.File = path);
         var writtenTime = _fileSystem.GetLastWriteTimeUtc(file);
 
-        var quote = editor.WantsQuotes() ? "\"" : "";
+        var argument = Services.ProcessLauncher.PathArgument(file, editor.WantsQuotes());
 
         // While the editor is open, the close of the window asks first (issue #324). Until here the close was
         // refused, because the editor was being started (issue #358). A start that throws ends the record with the
         // run (ExternalEditRun.Dispose).
         edit.BeginRunning(editor.Name, GetResourceDisplayName(item), file);
-        await ProcessLauncher.RunAsync(editor.Command(), quote + file + quote);
+        await ProcessLauncher.RunAsync(editor.Command(), argument);
 
         // From the exit of the editor until the change is applied or kept, the package is not closed or replaced
         // (RefuseWhileExternalEditPending): the edit is pending from here, not from the commit prompt. The editor is

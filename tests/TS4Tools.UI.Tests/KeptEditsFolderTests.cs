@@ -192,6 +192,38 @@ public sealed class KeptEditsFolderTests
         await vm.DisposeAsync();
     }
 
+    /// <summary>
+    /// A Documents folder often has a space in its path on Windows. With the "wants quotes" setting off, such a
+    /// path still reaches the editor as one argument.
+    /// </summary>
+    [Fact]
+    public async Task EditInTextEditor_TheDocumentsPathHasASpace_ThePathIsInQuotes_AlsoWithTheSettingOff()
+    {
+        string? arguments = null;
+        var launcher = new FakeLauncher(args =>
+        {
+            arguments = args;
+            return Task.CompletedTask;
+        });
+        var (vm, _) = await CreateAsync(new MockFileSystemService { DocumentsPath = "/mock/One Drive/Documents" }, launcher);
+
+        await vm.EditInTextEditorCommand.ExecuteAsync(null);
+
+        arguments.Should().StartWith("\"/mock/One Drive/Documents/TS4Tools/Edits/S4_").And.EndWith(".txt\"");
+        await vm.DisposeAsync();
+    }
+
+    [Theory]
+    [InlineData("/tmp/a.txt", false, "/tmp/a.txt")]
+    [InlineData("/tmp/a.txt", true, "\"/tmp/a.txt\"")]
+    [InlineData("/home/a b/a.txt", false, "\"/home/a b/a.txt\"")]
+    [InlineData("/home/a b/a.txt", true, "\"/home/a b/a.txt\"")]
+    [InlineData("/home/a\tb/a.txt", false, "\"/home/a\tb/a.txt\"")]
+    public void PathArgument_QuotesWhenTheSettingAsks_OrThePathHasWhiteSpace(string path, bool wantsQuotes, string expected)
+    {
+        ProcessLauncher.PathArgument(path, wantsQuotes).Should().Be(expected);
+    }
+
     [Fact]
     public async Task EditInTextEditor_NoDocumentsFolder_TheFileIsInTemp()
     {

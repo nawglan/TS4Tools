@@ -216,7 +216,7 @@ public partial class BinaryPropertyEditorControl : UserControl
         process.StartInfo = new System.Diagnostics.ProcessStartInfo
         {
             FileName = command,
-            Arguments = wantsQuotes ? $"\"{tempPath}\"" : tempPath,
+            Arguments = ProcessLauncher.PathArgument(tempPath, wantsQuotes),
             UseShellExecute = true
         };
         if (!process.Start()) return false;
