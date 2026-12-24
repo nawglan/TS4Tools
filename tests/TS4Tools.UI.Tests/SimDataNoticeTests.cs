@@ -2365,6 +2365,37 @@ public sealed class SimDataNoticeTests : IDisposable
     }
 
     [Fact]
+    public async Task Delete_OfACombinedTuning_ChecksTheSimDataOfAnInstanceItHolds_AndTheNoticeGoes()
+    {
+        // The SimData has no tuning file of its own: its tuning is in the combined tuning, under another key
+        // instance. The SimData gets its notice from a replace of the SimData.
+        var combined = new ResourceKey(SimDataCheckInput.CombinedTuningTypeId, 0, 0x99);
+        var package = DbpfPackage.CreateNew();
+        package.AddResource(combined, Encoding.UTF8.GetBytes(
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?><combined><R n=\"buff\">"
+            + TuningText("buff_b", 2, 5).Replace("<?xml version=\"1.0\" encoding=\"utf-8\"?>", "")
+            + "</R></combined>"));
+        package.AddResource(SimDataB, SimData("buff_b", 3));
+        var vm = await OpenAsync(package);
+        _fileSystem.SetupFile("/in/buff_b.bin", SimData("buff_b", 4));
+        _ops.ReplaceFiles.Enqueue("/in/buff_b.bin");
+        await SelectAsync(vm, SimDataB);
+        await vm.ReplaceResourceCommand.ExecuteAsync(null);
+        await vm.SimDataChecksForTesting;
+        vm.HasSimDataNotice.Should().BeTrue("the SimData differs from the combined tuning in mood_weight");
+        await SelectAsync(vm, combined);
+        int started = vm.SimDataChecksStartedForTesting;
+
+        vm.ToggleDeletedCommand.Execute(null);
+        await vm.SimDataChecksForTesting;
+
+        vm.SimDataChecksStartedForTesting.Should().Be(started + 1,
+            "a combined tuning pairs with SimData of other instances, so its delete checks every notice");
+        vm.HasSimDataNotice.Should().BeFalse("no tuning pairs with the SimData now");
+        vm.SimDataNoticeText.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task Delete_OfAResourceOfAnotherInstance_LeavesTheNoticeAlone()
     {
         var vm = await WithNoticeAsync(CreatePackage(moodB: 20), TuningText("buff_b", 2, 5));

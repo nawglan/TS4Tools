@@ -193,8 +193,8 @@ The close of the main window while an external program is open (#324):
   it did not check and names Tools > Update SimData from Tuning. A delete of the tuning of a SimData with a notice runs
   the check at once. The check compares the SimData with another tuning that still pairs with it (for example a
   combined tuning that holds the instance): the notice then gets the new count, or it goes when they agree. With no
-  other tuning, the notice goes. A delete of a module tuning runs the check for every SimData with a notice, because a
-  module tuning pairs with SimData of other instances. The check keeps the notice when a combined tuning of the
+  other tuning, the notice goes. A delete of a combined tuning or of a module tuning file runs the check for every
+  SimData with a notice, because such a tuning pairs with SimData of other instances. The check keeps the notice when a combined tuning of the
   package cannot be read. A check or a review that cannot compare a SimData (for
   example, its tuning cannot be read) keeps its notice. The notice stays with its SimData when you save, and it goes to the new SimData when an import, a paste
   or a change from outside the editor replaces it. The check never changes a SimData, and a tuning

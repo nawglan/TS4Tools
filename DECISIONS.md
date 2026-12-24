@@ -64,13 +64,14 @@ showed a new notice.
 
 Decision: This entry adds to D-0009 and replaces no statement of it.
 
-- A delete (Delete, `ToggleDeleted`) of a resource that is no SimData and no combined tuning starts the check after a
-  commit for its instance, when a notice of that instance is shown. The check does not read a resource that is marked
+- A delete (Delete, `ToggleDeleted`) of a resource that is no SimData starts the check after a commit for its
+  instance, when a notice of that instance is shown. The check does not read a resource that is marked
   deleted. It compares the SimData with another tuning that still pairs with it (for example a combined tuning that
   holds the instance): the notice then gets the new count, or it goes when they agree. With no other tuning, the
-  notice goes with no status line. A delete of a module tuning runs the check for every SimData with a notice, because
-  a module tuning pairs with SimData of other instances. No more checks start than there are notices, so the limit of
-  a restore does not apply. An instance with no notice that is shown gets no check, and neither does an instance whose
+  notice goes with no status line. A delete of a combined tuning or of a module tuning file runs the check for every
+  SimData with a notice, because such a tuning pairs with SimData of other instances. A restore of a combined tuning
+  still starts no check, as D-0009 states, and a commit of combined tuning starts none, as D-0008 states. No more
+  checks start than there are notices, so the limit of a restore does not apply. An instance with no notice that is shown gets no check, and neither does an instance whose
   SimData the same command marked deleted: its notice is hidden already. With the setting "Check the SimData after a
   commit of tuning" off, no check starts and the notice keeps its text, as for a restore.
 - When a restore gives more than 32 instances to check, its status counts the instances that got no check and names
@@ -98,7 +99,8 @@ Options that were not taken:
   SimData from Tuning.
 
 Consequences: A delete of many tunings can start as many checks as there are notices. Each check makes one pass over
-the entries of the package and reads each combined tuning of the package. If a package with many notices makes a
+the entries of the package and reads each combined tuning of the package, and each module tuning file when the
+SimData has no tuning of its own. If a package with many notices makes a
 delete slow, a limit for the delete is worth a new look.
 
 Links:
