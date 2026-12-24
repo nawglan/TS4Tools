@@ -366,8 +366,9 @@ public partial class MainWindowViewModel
     /// </summary>
     /// <param name="instances">The number of instances that got no check.</param>
     /// <param name="selectEveryRow">True when the command wrote or restored a combined tuning or a module tuning file:
-    /// the selected row is then that tuning, and Tools > Update SimData from Tuning with that selection finds no
-    /// SimData of the other instances. With no filter, Edit > Select All selects every row, and the review then takes
+    /// its SimData have other instances, so Tools > Update SimData from Tuning with the row of that tuning selected
+    /// finds none of them. A commit through the prompt of a selection change has another row selected, and that
+    /// selection does not reach them either. With no filter, Edit > Select All selects every row, and the review then takes
     /// the whole package.</param>
     internal static string SimDataNotCheckedText(int instances, bool selectEveryRow) =>
         $"The SimData of {SimDataUpdateReviewViewModel.Count(instances, "instance")} was not checked against its tuning: use Tools > Update SimData from Tuning"
@@ -880,8 +881,8 @@ public partial class MainWindowViewModel
     /// D-0011). Above <see cref="SimDataRestoreCheckLimit"/> instances, only the instances of a SimData with a notice
     /// get the check, as for a restore (<see cref="StartSimDataChecksWithLimit"/>). For a module tuning file the own
     /// instance of the file follows that rule too: the SimData that pairs with a module class is in the module group,
-    /// and one rule for every instance is the same rule as for a restore. When instances were skipped, a status line
-    /// counts them after the command has set its own status (<see cref="ReportSimDataNotCheckedAsync"/>).</para>
+    /// and one rule for every instance is the same rule as for a restore. When instances were skipped, a sentence
+    /// that counts them goes after the status of the command (<see cref="ReportSimDataNotCheckedAsync"/>).</para>
     /// </remarks>
     private void NoteResourceDataWritten(ResourceKey key, ReadOnlyMemory<byte> data)
     {
@@ -923,7 +924,7 @@ public partial class MainWindowViewModel
         lock (_simDataChecks)
         {
             _simDataCheckTasks.RemoveAll(t => t.IsCompleted);
-            _simDataCheckTasks.Add(ReportSimDataNotCheckedAsync(skipped, _packageSession));
+            _simDataCheckTasks.Add(ReportSimDataNotCheckedAsync(skipped, _packageSession, StatusMessage));
         }
     }
 
@@ -940,22 +941,35 @@ public partial class MainWindowViewModel
     /// note that the user must see (the resource is marked deleted, the edits in the editor were dropped), and a save
     /// that ran the commit through its prompt can have set "Save error: ..." as its only report. A status that already
     /// ends with the sentence stays as it is, so one command that writes many tunings shows the sentence one time.
+    /// <para>A commit through the prompt of a selection change sets no status of its own
+    /// (<see cref="HandleSelectedResourceChangedAsync"/>). The status that is shown is then the one of an older command,
+    /// for example "Commit error: ..." of a commit that failed before. The sentence after it would say that this
+    /// commit failed. So when the status is still <paramref name="statusAtWrite"/>, the text of the write, the
+    /// sentence goes after "Changes committed". The Commit command with the same status before and after gets the same
+    /// text that way.</para>
     /// </remarks>
     /// <param name="skipped">The number of instances that got no check.</param>
     /// <param name="session">The package session of the commit.</param>
-    private async Task ReportSimDataNotCheckedAsync(int skipped, int session)
+    /// <param name="statusAtWrite">The status that was shown at the write, before the command set its own.</param>
+    private async Task ReportSimDataNotCheckedAsync(int skipped, int session, string? statusAtWrite)
     {
         // Nobody waits for this task as a step of a holder (MainWindowViewModel.AnswerWait.cs).
         LeaveHolderFlow();
         try
         {
-            // The commit ends first: it sets its status, and this line comes after it.
+            // The commit ends first: it sets its status, and the sentence comes after it.
             await Task.Yield();
             if (!await WaitUntilIdleInSamePackageAsync(session)) return;
 
-            // The selected row is the written tuning, which is a combined tuning or a module tuning file: a plain
-            // tuning has one instance, so it is never above the limit.
-            StatusMessage = AppendToStatus(StatusMessage, SimDataNotCheckedText(skipped, selectEveryRow: true));
+            // The text always says to select every row: the command wrote a combined tuning or a module tuning file
+            // (a plain tuning has one instance, so it is never above the limit), and its SimData have other
+            // instances. Whatever row is selected now, Tools > Update SimData from Tuning with that selection does
+            // not reach them.
+            string sentence = SimDataNotCheckedText(skipped, selectEveryRow: true);
+            string? status = StatusMessage;
+            bool commandSetNoStatus = string.Equals(status, statusAtWrite, StringComparison.Ordinal)
+                && status?.EndsWith(sentence, StringComparison.Ordinal) != true;
+            StatusMessage = AppendToStatus(commandSetNoStatus ? ChangesCommittedStatus : status, sentence);
         }
         catch (Exception ex)
         {

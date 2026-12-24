@@ -2658,7 +2658,7 @@ public sealed class SimDataNoticeTests : IDisposable
     /// <summary>
     /// Replaces the resource <paramref name="key"/> with <paramref name="data"/> through Replace Resource (a change from
     /// outside the built-in editor), and waits for the checks. It runs on a UI thread, as
-    /// <see cref="CommitTuningAsync"/> does: the status line of skipped instances must come after the status of the
+    /// <see cref="CommitTuningAsync"/> does: the sentence of the skipped instances must come after the status of the
     /// command.
     /// </summary>
     private async Task ReplaceAsync(MainWindowViewModel vm, ResourceKey key, byte[] data)
@@ -2678,7 +2678,7 @@ public sealed class SimDataNoticeTests : IDisposable
         await vm.SimDataChecksForTesting;
     }
 
-    /// <summary>The status line after a command whose instances were above the limit, with every row to select.</summary>
+    /// <summary>The sentence after a command whose instances were above the limit, with every row to select.</summary>
     private static string NotCheckedEveryRow(int instances) =>
         $"The SimData of {instances} instances was not checked against its tuning: use Tools > Update SimData from Tuning with every row selected (Edit > Select All, with the filter off).";
 
@@ -2826,6 +2826,47 @@ public sealed class SimDataNoticeTests : IDisposable
         vm.HasSimDataNotice.Should().BeFalse("its check found that it agrees with the new class now");
         vm.StatusMessage.Should().Be($"Changes committed. {NotCheckedEveryRow(count - 1)}",
             "the sentence comes after the status of the commit, and the selected row is the module tuning file");
+    }
+
+    [Fact]
+    public async Task Commit_OfAModuleTuning_ThroughThePromptOfASelectionChange_AboveTheLimit_PutsTheSentenceAfterChangesCommitted()
+    {
+        // The prompt path sets no status of its own. The status of an older command is still shown, and the sentence
+        // after it would read as a part of that command: after "Commit error: ..." it would say that this commit failed.
+        const int count = MainWindowViewModel.SimDataRestoreCheckLimit + 1;
+        var vm = await OpenAsync(CreatePackageWithModuleTuning(count));
+        using var ui = new SingleThreadSynchronizationContext();
+        await ui.RunAsync(async () =>
+        {
+            await SelectAsync(vm, ModuleTuningKey);
+            var editor = vm.CurrentEditorViewModel.Should().BeOfType<TextEditorViewModel>().Subject;
+            editor.Text = ModuleTuningText(5);
+            vm.StatusMessage = "Commit error: an older command";
+            _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+
+            await SelectAsync(vm, ModuleSimDataKey(0x20));
+            await vm.SimDataChecksForTesting;
+        });
+
+        _dialogs.CommitPrompts.Should().ContainSingle();
+        vm.StatusMessage.Should().Be($"Changes committed. {NotCheckedEveryRow(count)}",
+            "the commit set no status, so the sentence may not go after the status of the older command");
+    }
+
+    [Fact]
+    public async Task Commit_OfAModuleTuning_ChecksASimDataOfAnotherGroupWithTheInstanceOfTheFile()
+    {
+        // The instance of the file gets the check in any group, next to the SimData of the module group.
+        var package = CreatePackageWithModuleTuning();
+        package.AddResource(new ResourceKey(SimDataTuningCheck.SimDataTypeId, BuffGroup, ModuleTuningKey.Instance),
+            SimData("buff_own", 9));
+        var vm = await OpenAsync(package);
+        int started = vm.SimDataChecksStartedForTesting;
+
+        await CommitTuningAsync(vm, ModuleTuningKey, ModuleTuningText(5));
+
+        vm.SimDataChecksStartedForTesting.Should().Be(started + 2,
+            "one check for the instance of the module SimData and one for the instance of the file");
     }
 
     [Fact]

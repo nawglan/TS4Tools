@@ -1619,13 +1619,16 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         switch (CommitCurrentResource())
         {
             case CommitResult.Committed:
-                StatusMessage = "Changes committed";
+                StatusMessage = ChangesCommittedStatus;
                 break;
             case CommitResult.Unchanged:
                 StatusMessage = NoChangesToCommitStatus;
                 break;
         }
     }
+
+    /// <summary>The status after the Commit command wrote the edits into the package.</summary>
+    private const string ChangesCommittedStatus = "Changes committed";
 
     /// <summary>The status after the Commit command found that the data to commit is the stored data.</summary>
     private const string NoChangesToCommitStatus =

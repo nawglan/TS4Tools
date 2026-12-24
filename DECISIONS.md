@@ -87,9 +87,11 @@ check" that is about a module tuning file. The rest of D-0008 and D-0010 stays.
   sentence of the status of a restore of such a tuning, from the same code. The sentence does not replace the status:
   that status can hold a note that the user must see (the resource is marked deleted, the edits in the editor were
   dropped), and a save that ran the commit through its prompt can have set "Save error: ..." as its only report. A
-  status that already ends with the sentence stays as it is.
+  status that already ends with the sentence stays as it is. A commit through the prompt of a selection change sets
+  no status of its own, so the status that is shown is the one of an older command. When the status did not change
+  since the write, the sentence goes after "Changes committed".
 - A commit of a SimData, and of a plain tuning, does not change.
-- With the setting "Check the SimData after a commit of tuning" off, a commit starts no check and sets no line.
+- With the setting "Check the SimData after a commit of tuning" off, a commit starts no check and adds no sentence.
 
 The decision rests on these facts, measured on 2026-12-23:
 
