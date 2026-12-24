@@ -237,20 +237,24 @@ public partial class BinaryPropertyEditorControl : UserControl
     /// <param name="item">The row.</param>
     /// <param name="data">The data of the row.</param>
     /// <param name="runEditor">Runs the editor on the file and waits; false if there was no process to wait for.</param>
-    /// <param name="writeFile">Writes the data to the file; null writes it with <see cref="File.WriteAllBytesAsync(string, byte[], CancellationToken)"/>.
-    /// A test holds the write here.</param>
+    /// <param name="writeFile">Writes the data to the file; null writes it with
+    /// <see cref="IFileSystemService.WriteAllBytesAsync"/> of <paramref name="fileSystem"/>, which opens the file off
+    /// the calling thread. A test holds the write here.</param>
+    /// <param name="fileSystem">Does every call on the file, off the calling thread, because the folder of kept edits
+    /// can be on a network share (GitHub issue 374); null is <see cref="FileSystemService.Instance"/>.</param>
     internal static async Task RunHexEditAsync(PropertyItem item, byte[] data, Func<string, Task<bool>> runEditor,
-        Func<string, byte[], Task>? writeFile = null)
+        Func<string, byte[], Task>? writeFile = null, IFileSystemService? fileSystem = null)
     {
         // The file can hold an edit that is not applied (CompleteHexEditAsync keeps it), so it goes to the folder of
         // kept edits, as the files of the editors of a resource and of the helpers (ExternalEditFolder).
         var fileName = ExternalEditFile.PropertyHexEditName(item.Name);
-        var fileSystem = FileSystemService.Instance;
+        fileSystem ??= FileSystemService.Instance;
         // The path that the file gets when the folder of kept edits can be created. The record starts with it, and
         // gets the path of the temporary folder below when the create fails.
         var folder = ExternalEditFolder.Of(fileSystem) ?? fileSystem.GetTempPath();
         var tempPath = Path.Combine(folder, fileName);
-        writeFile ??= static (path, bytes) => File.WriteAllBytesAsync(path, bytes);
+        var service = fileSystem;
+        writeFile ??= (path, bytes) => service.WriteAllBytesAsync(path, bytes);
         // The host (the main window) records the editor from before the create of the folder and the write of its
         // file: it does not close while the editor is being started (issue #358), a close of the window asks while
         // the editor is open, and the edit is pending from the exit of the editor until the row has the data (issue
@@ -281,14 +285,14 @@ public partial class BinaryPropertyEditorControl : UserControl
                     await writeFile(tempPath, data);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
-                    && folder != Path.GetTempPath())
+                    && folder != fileSystem.GetTempPath())
                 {
                     // The folder of kept edits takes no new file: the file goes to the temporary folder, as before
                     // that folder existed. The delete of the part that the write left runs off the UI thread, while
                     // the old record still covers the start. Then the record gets the new path with no await between
                     // the end of one record and the start of the next, so the window does not close in between.
                     await fileSystem.DeleteFileAsync(tempPath);
-                    tempPath = Path.Combine(Path.GetTempPath(), fileName);
+                    tempPath = Path.Combine(fileSystem.GetTempPath(), fileName);
                     program?.Dispose();
                     program = item.BeginExternalProgram("Hex editor", tempPath);
                     await writeFile(tempPath, data);
@@ -300,7 +304,7 @@ public partial class BinaryPropertyEditorControl : UserControl
             catch (Exception ex)
             {
                 // The editor did not start, so the file holds no edit.
-                DeleteQuietly(tempPath);
+                await fileSystem.DeleteFileAsync(tempPath);
                 item.Notify($"Hex edit of {item.Name} failed: {ErrorText.Of(ex)}");
                 return;
             }
@@ -315,7 +319,7 @@ public partial class BinaryPropertyEditorControl : UserControl
             }
 
             program?.ProgramExited();
-            await CompleteHexEditAsync(item, tempPath, data);
+            await CompleteHexEditAsync(item, tempPath, data, fileSystem);
         }
         finally
         {
@@ -351,24 +355,29 @@ public partial class BinaryPropertyEditorControl : UserControl
     /// <param name="item">The row that Edit started on.</param>
     /// <param name="tempPath">The file that the editor got.</param>
     /// <param name="original">The data that was written to the file before the editor started.</param>
-    internal static async Task CompleteHexEditAsync(PropertyItem item, string tempPath, byte[] original)
+    /// <param name="fileSystem">Does every call on the file, off the calling thread (GitHub issue 374); null is
+    /// <see cref="FileSystemService.Instance"/>.</param>
+    internal static async Task CompleteHexEditAsync(PropertyItem item, string tempPath, byte[] original,
+        IFileSystemService? fileSystem = null)
     {
+        fileSystem ??= FileSystemService.Instance;
         byte[] newData;
         try
         {
-            newData = await File.ReadAllBytesAsync(tempPath);
+            newData = await fileSystem.ReadAllBytesAsync(tempPath);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // A file that is still there can hold the edit. A file that is gone (the editor removed it) holds nothing.
-            item.Notify($"Hex edit of {item.Name} failed: {ErrorText.Of(ex).TrimEnd('.')}.", File.Exists(tempPath) ? tempPath : null);
+            var stays = await fileSystem.FileExistsAsync(tempPath);
+            item.Notify($"Hex edit of {item.Name} failed: {ErrorText.Of(ex).TrimEnd('.')}.", stays ? tempPath : null);
             return;
         }
 
         if (newData.AsSpan().SequenceEqual(original))
         {
             // No change: the file holds the data that the row has.
-            DeleteQuietly(tempPath);
+            await fileSystem.DeleteFileAsync(tempPath);
             return;
         }
 
@@ -385,13 +394,8 @@ public partial class BinaryPropertyEditorControl : UserControl
             return;
         }
 
-        DeleteQuietly(tempPath);
-    }
-
-    private static void DeleteQuietly(string path)
-    {
-        try { File.Delete(path); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* a leftover temp file is harmless */ }
+        // A leftover file that cannot be deleted is harmless: DeleteFileAsync ignores the failure.
+        await fileSystem.DeleteFileAsync(tempPath);
     }
 
     /// <summary>
