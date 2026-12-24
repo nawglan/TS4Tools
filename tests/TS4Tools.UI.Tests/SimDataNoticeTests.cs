@@ -2170,6 +2170,154 @@ public sealed class SimDataNoticeTests : IDisposable
 
         read.Should().BeEquivalentTo(new ulong[] { 2 }, "a restore of this many SimData is a batch: only buff_b has a notice");
         vm.SimDataNoticeText.Should().Be("The SimData of buff_b differs from its tuning in 1 value.");
+        int restored = extra + 2;
+        vm.StatusMessage.Should().Be(
+            $"Restored {restored} resource(s). The SimData of {restored - 1} instances was not checked against its tuning: use Tools > Update SimData from Tuning.",
+            "the status names the instances that the restore did not check (issue #351)");
+    }
+
+    [Fact]
+    public async Task Restore_OfSimDataOfAsManyInstancesAsTheLimit_ChecksEachOne()
+    {
+        // buff_a and buff_b, and SimData of more instances, so that the restore gives exactly the limit to check.
+        const int extra = MainWindowViewModel.SimDataRestoreCheckLimit - 2;
+        var package = CreatePackage(moodB: 20);
+        var expected = new HashSet<ulong> { 1, 2 };
+        for (ulong i = 0; i < extra; i++)
+        {
+            ulong instance = 100 + i;
+            expected.Add(instance);
+            package.AddResource(new ResourceKey(TuningType, 0, instance), Tuning($"buff_x{i}", instance, 3));
+            package.AddResource(new ResourceKey(SimDataTuningCheck.SimDataTypeId, BuffGroup, instance), SimData($"buff_x{i}", 9));
+        }
+
+        var vm = await WithNoticeAsync(package, TuningText("buff_b", 2, 5));
+        vm.SelectedResources.Clear();
+        foreach (var row in vm.Resources.Where(r => r.Key.ResourceType == SimDataTuningCheck.SimDataTypeId))
+            vm.SelectedResources.Add(row);
+        vm.ToggleDeletedCommand.Execute(null);
+        var read = new HashSet<ulong>();
+        vm.SimDataReadForTesting = key =>
+        {
+            read.Add(key.Instance);
+            return Task.CompletedTask;
+        };
+
+        // Many checks run at once: in the window they all continue on the UI thread, so the test gives them one.
+        using (var ui = new SingleThreadSynchronizationContext())
+        {
+            await ui.RunAsync(async () =>
+            {
+                vm.ToggleDeletedCommand.Execute(null);
+                await vm.SimDataChecksForTesting;
+            });
+        }
+
+        expected.Should().HaveCount(MainWindowViewModel.SimDataRestoreCheckLimit);
+        read.Should().BeEquivalentTo(expected, "a restore of no more instances than the limit checks each of them");
+        vm.StatusMessage.Should().Be($"Restored {MainWindowViewModel.SimDataRestoreCheckLimit} resource(s)",
+            "every instance was checked, so the status names none");
+    }
+
+    [Fact]
+    public async Task Delete_OfTheTuningOfANotice_ChecksAtOnce_AndTheNoticeGoes()
+    {
+        var vm = await WithNoticeAsync(CreatePackage(moodB: 20), TuningText("buff_b", 2, 5));
+        await SelectAsync(vm, TuningB);
+        int started = vm.SimDataChecksStartedForTesting;
+
+        vm.ToggleDeletedCommand.Execute(null);
+        await vm.SimDataChecksForTesting;
+
+        vm.SimDataChecksStartedForTesting.Should().Be(started + 1, "a delete of the tuning checks its SimData (issue #351)");
+        vm.HasSimDataNotice.Should().BeFalse("no tuning pairs with the SimData now");
+        vm.SimDataNoticeText.Should().BeEmpty();
+        vm.StatusMessage.Should().Be("Marked 1 resource(s) deleted", "a check that finds no tuning sets no status");
+    }
+
+    [Fact]
+    public async Task Delete_OfTheTuningOfANotice_WithTheSettingOff_KeepsTheNoticeAndStartsNoCheck()
+    {
+        var vm = await WithNoticeAsync(CreatePackage(moodB: 20), TuningText("buff_b", 2, 5));
+        await SelectAsync(vm, TuningB);
+        SettingsService.Instance.Settings.CheckSimDataAfterCommit = false;
+        int started = vm.SimDataChecksStartedForTesting;
+
+        vm.ToggleDeletedCommand.Execute(null);
+        await vm.SimDataChecksForTesting;
+
+        vm.SimDataChecksStartedForTesting.Should().Be(started, "the setting turns the check off");
+        vm.SimDataNoticeText.Should().Be("The SimData of buff_b differs from its tuning in 1 value.");
+    }
+
+    [Fact]
+    public async Task Delete_OfTheTuningAndItsSimDataInOneCommand_StartsNoCheck()
+    {
+        var vm = await WithNoticeAsync(CreatePackage(moodB: 20), TuningText("buff_b", 2, 5));
+        vm.SelectedResource = null;
+        await vm.PendingSelectionTask;
+        vm.SelectedResources.Add(vm.Resources.Single(r => r.Key == TuningB));
+        vm.SelectedResources.Add(vm.Resources.Single(r => r.Key == SimDataB));
+        int started = vm.SimDataChecksStartedForTesting;
+
+        vm.ToggleDeletedCommand.Execute(null);
+        await vm.SimDataChecksForTesting;
+
+        vm.SimDataChecksStartedForTesting.Should().Be(started, "the notice of the SimData is hidden already");
+        vm.HasSimDataNotice.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Delete_OfTheTuningAndItsSimDataInOneCommand_StartsNoCheck_AlsoForANoticeWithNoEntry()
+    {
+        // The notice of the test seam holds no entry, so IsShown cannot see the mark: the key of the notice decides.
+        var vm = await OpenAsync(CreatePackage(moodB: 20));
+        vm.ShowSimDataNoticeForTesting(SimDataB, "buff_b", 1);
+        vm.SelectedResource = null;
+        await vm.PendingSelectionTask;
+        vm.SelectedResources.Add(vm.Resources.Single(r => r.Key == TuningB));
+        vm.SelectedResources.Add(vm.Resources.Single(r => r.Key == SimDataB));
+        int started = vm.SimDataChecksStartedForTesting;
+
+        vm.ToggleDeletedCommand.Execute(null);
+        await vm.SimDataChecksForTesting;
+
+        vm.SimDataChecksStartedForTesting.Should().Be(started, "the command marked the SimData of the notice deleted");
+    }
+
+    [Fact]
+    public async Task Delete_OfAResourceOfAnotherInstance_LeavesTheNoticeAlone()
+    {
+        var vm = await WithNoticeAsync(CreatePackage(moodB: 20), TuningText("buff_b", 2, 5));
+        await SelectAsync(vm, TuningA);
+        int started = vm.SimDataChecksStartedForTesting;
+
+        vm.ToggleDeletedCommand.Execute(null);
+        await vm.SimDataChecksForTesting;
+
+        vm.SimDataChecksStartedForTesting.Should().Be(started, "buff_a has no notice");
+        vm.SimDataNoticeText.Should().Be("The SimData of buff_b differs from its tuning in 1 value.");
+    }
+
+    [Fact]
+    public async Task Restore_OfAResourceThatIsNoTuning_InAnInstanceWithALiveSimData_MakesNoNoticeAndNoStatus()
+    {
+        // The restore does not read the resource: the check reads it, finds no tuning in it, and compares the SimData
+        // with its tuning as before (issue #351, point 3). buff_b agrees with its tuning.
+        var package = CreatePackage();
+        var image = new ResourceKey(0x12345678, 0, 2);
+        package.AddResource(image, Encoding.UTF8.GetBytes("not tuning"));
+        var vm = await OpenAsync(package);
+        await SelectAsync(vm, image);
+        vm.ToggleDeletedCommand.Execute(null);
+        int started = vm.SimDataChecksStartedForTesting;
+
+        vm.ToggleDeletedCommand.Execute(null);
+        await vm.SimDataChecksForTesting;
+
+        vm.SimDataChecksStartedForTesting.Should().Be(started + 1, "the restore cannot tell that the resource is no tuning");
+        vm.HasSimDataNotice.Should().BeFalse();
+        vm.StatusMessage.Should().Be("Restored 1 resource(s)");
     }
 
     [Fact]
@@ -2178,11 +2326,10 @@ public sealed class SimDataNoticeTests : IDisposable
         var package = CreatePackage(moodB: 20);
         var vm = await WithNoticeAsync(package, TuningText("buff_b", 2, 5));
         await SelectAsync(vm, TuningB);
-        vm.ToggleDeletedCommand.Execute(null);
-        vm.HasSimDataNotice.Should().BeTrue("a delete of the tuning starts no check");
 
-        // A review of the instance now finds no tuning for the SimData, and its notice goes.
-        await vm.UpdateSimDataFromTuningCommand.ExecuteAsync(null);
+        // The check that the delete starts finds no tuning for the SimData, and its notice goes.
+        vm.ToggleDeletedCommand.Execute(null);
+        await vm.SimDataChecksForTesting;
         vm.HasSimDataNotice.Should().BeFalse("no tuning pairs with the SimData: " + vm.StatusMessage);
 
         await SelectAsync(vm, TuningB);

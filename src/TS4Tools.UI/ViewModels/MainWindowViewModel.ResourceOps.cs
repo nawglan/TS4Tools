@@ -1436,6 +1436,7 @@ public partial class MainWindowViewModel
 
         var target = SelectionDeletedState != true;
         var restored = new List<IResourceIndexEntry>();
+        var deleted = new List<IResourceIndexEntry>();
         foreach (var item in items)
         {
             if (ResolveEntry(item) is not IMutableResourceIndexEntry entry) continue;
@@ -1449,7 +1450,7 @@ public partial class MainWindowViewModel
 
             // Edits of the loaded resource that were made while it was superseded become a change (issue #254 point 3).
             if (markChanged) EndSuperseded(entry);
-            if (markChanged && !target) restored.Add(entry);
+            if (markChanged) (target ? deleted : restored).Add(entry);
         }
 
         // A deleted row no longer gives the name of its instance to the other rows (issue #268). One batch, so that
@@ -1458,14 +1459,19 @@ public partial class MainWindowViewModel
 
         // A notice of a SimData that is marked deleted is hidden, and shown again after a restore. A restore also
         // starts the check of each SimData that it restored, and of the SimData of each tuning that it restored: the
-        // other one of the pair can have changed while this one was marked (issue #347).
-        NoteSimDataDeletedMarksChanged(restored);
+        // other one of the pair can have changed while this one was marked (issue #347). A delete of a tuning starts
+        // the check of a SimData of its instance with a notice: the notice counts the values of that tuning
+        // (issue #351). Above a limit, a restore checks only the SimData with a notice, and the status counts the
+        // instances that it did not check.
+        int notChecked = NoteSimDataDeletedMarksChanged(restored, deleted);
 
         SetPackageDirty(true);
         OnSelectionStateChanged();
         StatusMessage = target
             ? $"Marked {items.Count} resource(s) deleted"
-            : $"Restored {items.Count} resource(s)";
+            : notChecked == 0
+                ? $"Restored {items.Count} resource(s)"
+                : $"Restored {items.Count} resource(s). The SimData of {SimDataUpdateReviewViewModel.Count(notChecked, "instance")} was not checked against its tuning: use Tools > Update SimData from Tuning.";
     }
 
     /// <summary>

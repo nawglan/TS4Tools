@@ -49,6 +49,59 @@ Links:
 - The issue, the pull request, the design document.
 ```
 
+## D-0010: a delete of a tuning checks the SimData of its notice, and a restore above the limit says what it did not check
+
+- Date: 2026-12-23
+- Written: 2026-12-23
+- Status: accepted
+
+Context: D-0009 made the notice follow a delete, a restore and a key change of its SimData at once. The review of
+#350 left four cases open (issue [#351](https://github.com/nawglan/TS4Tools/issues/351)). A delete of a tuning
+started no check, so the notice still counted the values of a tuning that was marked deleted. A restore above the
+limit of 32 instances checked only the SimData with a notice, and no text told the user so. A restore of a resource
+that is no tuning started a check that found nothing new. After Dismiss, a restore of a SimData that still differed
+showed a new notice.
+
+Decision: This entry adds to D-0009 and replaces no statement of it.
+
+- A delete (Delete, `ToggleDeleted`) of a resource that is no SimData and no combined tuning starts the check after a
+  commit for its instance, when a notice of that instance is shown. The check does not read a resource that is marked
+  deleted. So it finds no tuning for the SimData and removes the notice with no status line, or it renews the notice
+  when another tuning still pairs with the SimData. No more checks start than there are notices, so the limit of a
+  restore does not apply. An instance with no notice that is shown gets no check, and neither does an instance whose
+  SimData the same command marked deleted: its notice is hidden already. With the setting "Check the SimData after a
+  commit of tuning" off, no check starts and the notice keeps its text, as for a restore.
+- When a restore gives more than 32 instances to check, its status counts the instances that got no check and names
+  the command for them: "Restored 40 resource(s). The SimData of 33 instances was not checked against its tuning:
+  use Tools > Update SimData from Tuning." With the setting off, no instance is skipped because of the limit, and the
+  status has no second sentence.
+- A restore of a resource that is no tuning, in an instance with a live SimData, still starts the check. The restore
+  does not read the resource to find out.
+- After Dismiss, a restore of a SimData that still differs still shows a new notice, as D-0009 states.
+
+Options that were not taken:
+
+- Read the restored resource in the restore, and start the check only for tuning. The check reads the resource for
+  that purpose already (`SimDataCheckInput` reads each resource of the instance and tests it with
+  `TuningXml.LooksLikeTuning`). A read in the restore is the same read, done in the command on the UI thread, and it
+  saves only the rest of the check of one instance.
+- Keep a dismissed SimData quiet until its data changes. A check after a commit makes a notice after Dismiss too, so a
+  second rule for a restore would make the two differ. The user can dismiss the notice again.
+- Remove the notice at the delete of the tuning, with no check. Another tuning of the instance can still pair with
+  the SimData, and only a check knows that.
+- Start the check of every instance of a deleted tuning, also with no notice. A SimData with no tuning gets no notice,
+  so the check could only cost a pass over the entries.
+
+Consequences: A delete of many tunings can start as many checks as there are notices, each with one pass over the
+entries of the package. If a package with many notices makes a delete slow, a limit for the delete is worth a new
+look.
+
+Links:
+
+- [`MainWindowViewModel.SimDataCheck.cs`](src/TS4Tools.UI/ViewModels/MainWindowViewModel.SimDataCheck.cs)
+- Entry D-0009, the notice after a delete, a restore and a key change
+- Issue [#351](https://github.com/nawglan/TS4Tools/issues/351)
+
 ## D-0009: a delete or a key change of a SimData changes its notice at once, and Update lists each failure
 
 - Date: 2026-12-23

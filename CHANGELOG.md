@@ -189,7 +189,9 @@ The close of the main window while an external program is open (#324):
   SimData is marked deleted, its notice is hidden and not counted, and a restore before such a check, review or save
   shows it again. A restore of a SimData, or of its tuning, runs the check for that SimData, with or without a
   notice, because a commit while one of the two was marked deleted compared nothing; a restore that covers more than
-  32 instances at once runs it only for the SimData with a notice. A check or a review that cannot compare a SimData (for example, its tuning cannot be read) keeps
+  32 instances at once runs it only for the SimData with a notice, and its status gives the number of instances that
+  it did not check and names Tools > Update SimData from Tuning. A delete of the tuning of a SimData with a notice runs
+  the check at once: it finds no tuning, and the notice goes. A check or a review that cannot compare a SimData (for example, its tuning cannot be read) keeps
   its notice. The notice stays with its SimData when you save, and it goes to the new SimData when an import, a paste
   or a change from outside the editor replaces it. The check never changes a SimData, and a tuning
   with no SimData gets none. The setting "Check the SimData after a commit of tuning" (on by default) turns the check

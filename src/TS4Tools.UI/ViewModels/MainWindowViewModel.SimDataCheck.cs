@@ -25,14 +25,16 @@ namespace TS4Tools.UI.ViewModels;
 /// batch does not start it: an import, a paste, Duplicate, the DBC clean up and a merge of names (they write through
 /// <see cref="NewResource"/> with their holder, or into the package directly). A commit of combined tuning does not
 /// start it either (see <see cref="NoteResourceDataWritten"/>). Tools > Update SimData from Tuning covers them. Two
-/// commands that write no data start it too: a restore of a SimData or of another resource of its instance (its
-/// tuning) that was marked deleted (<see cref="NoteSimDataDeletedMarksChanged"/>), and Resource Details when it gives a SimData with a notice a new
-/// key (<see cref="NoteSimDataKeyChanged"/>).</para>
+/// commands that write no data start it too: Delete (<see cref="NoteSimDataDeletedMarksChanged"/>), for a restore of a
+/// SimData or of another resource of its instance (its tuning) that was marked deleted, and for a delete of another
+/// resource of an instance with a notice that is shown (its tuning); and Resource Details when it gives a SimData with
+/// a notice a new key (<see cref="NoteSimDataKeyChanged"/>).</para>
 /// <para>When the notice of a SimData goes: on Dismiss; when the package closes or another package opens; when Resource
 /// Details gives the SimData a new key (then the check runs for the new key, <see cref="NoteSimDataKeyChanged"/>);
 /// when a later check after a commit, a review or a save finds that the SimData is no longer in the package (it was
 /// marked deleted, <see cref="FollowSimDataNotices"/>); while the SimData is marked deleted its notice is
-/// hidden, and a restore before such a check shows it again and runs the check for it (<see cref="IsShown"/>); when a check or a review finds no
+/// hidden, and a restore before such a check shows it again and runs the check for it (<see cref="IsShown"/>); a
+/// delete of its tuning runs the check at once, which then finds no tuning for it; when a check or a review finds no
 /// difference for it, finds it empty, or finds no tuning that pairs with it while every combined tuning can be read
 /// (<see cref="ApplySimDataVerdicts"/>); and after Update, for each SimData of the review except one
 /// whose write failed or whose dry run gave an error, at its write or when the dialog closes
@@ -162,9 +164,19 @@ public partial class MainWindowViewModel
     /// (<see cref="IsShown"/>). One call for the whole selection, not one for each row.
     /// </summary>
     /// <param name="restored">The entries that the command restored (their mark went).</param>
+    /// <param name="deleted">The entries that the command marked deleted (they had no mark before).</param>
+    /// <returns>The number of instances that the restore gave to check and that got no check because of
+    /// <see cref="SimDataRestoreCheckLimit"/>. The command names them in its status. 0 when the setting is off.</returns>
     /// <remarks>
     /// <para>A replace marks the old entry deleted too, but it moves the notice to the new entry in the same step
     /// (<see cref="MoveSimDataNotices"/>), so nothing shown changes there.</para>
+    /// <para>A delete of another resource of an instance with a notice that is shown (its tuning, but not combined
+    /// tuning) starts the check of that instance (GitHub issue 351, point 1). Else the notice still counts the values
+    /// of a tuning that is marked deleted. The check does not read a resource that is marked deleted, so it finds no
+    /// tuning for the SimData and removes the notice with no status line, or it renews the notice when another tuning
+    /// still pairs with the SimData. No more checks start than there are notices, so the limit does not apply. An
+    /// instance with no notice that is shown gets no check: a SimData with no tuning gets no notice, and the notice of
+    /// a SimData that the same command marked deleted is hidden already.</para>
     /// <para>A restored SimData gets the check after a commit for its instance, by the rules of that check (the
     /// setting, <see cref="StartSimDataCheck"/>). While the SimData was marked deleted, a commit of its tuning started
     /// no check (<see cref="NoteResourceDataWritten"/> needs a live SimData of the instance). So the text of a notice
@@ -173,17 +185,25 @@ public partial class MainWindowViewModel
     /// <para>A restore of another resource of an instance that has a live SimData starts the check too: that
     /// resource can be the tuning of the SimData. While the tuning was marked deleted, a check found no tuning for
     /// the SimData and removed its notice (no tuning pairs with it), and the restore pairs them again. Combined
-    /// tuning does not count, as for a commit.</para>
+    /// tuning does not count, as for a commit. The restore does not read the resource to find out if it is tuning
+    /// (GitHub issue 351, point 3): the check reads it for that, so a read here is the same read, done in the command
+    /// on the UI thread. A check that finds no tuning in it compares the SimData as before.</para>
     /// <para>A restore of many rows is a batch, and a batch starts no check (see the remarks of this file): each
     /// check makes one pass over the entries of the package. So when the command gives more than
     /// <see cref="SimDataRestoreCheckLimit"/> instances to check, only the instances of a SimData with a notice get
-    /// the check: no more than the notices, and each of them shows a text that can be old. Tools > Update SimData
-    /// from Tuning covers the others.</para>
+    /// the check: no more than the notices, and each of them shows a text that can be old. The method returns the
+    /// count of the others, and the status of the command names Tools > Update SimData from Tuning for them (GitHub
+    /// issue 351, point 2).</para>
+    /// <para>With the setting off, neither a delete nor a restore starts a check. A notice that a restore shows
+    /// again, and the notice of an instance whose tuning was marked deleted, keep their text until the next check,
+    /// review or save.</para>
     /// </remarks>
-    private void NoteSimDataDeletedMarksChanged(List<IResourceIndexEntry> restored)
+    private int NoteSimDataDeletedMarksChanged(List<IResourceIndexEntry> restored, List<IResourceIndexEntry> deleted)
     {
         if (_simDataNotices.Count > 0) OnSimDataNoticesChanged();
-        if (restored.Count == 0 || !SettingsService.Instance.Settings.CheckSimDataAfterCommit) return;
+        if (!SettingsService.Instance.Settings.CheckSimDataAfterCommit) return 0;
+        if (deleted.Count > 0) CheckSimDataOfDeletedTuning(deleted);
+        if (restored.Count == 0) return 0;
 
         // An instance counts when the command restored a SimData of it, or another resource of it (its tuning, which
         // is not combined tuning) while a SimData of it is live: the check then pairs that SimData with it again.
@@ -208,9 +228,45 @@ public partial class MainWindowViewModel
 
         var all = restoredSimData;
         all.UnionWith(restoredOther);
+        int skipped = 0;
         if (all.Count > SimDataRestoreCheckLimit)
-            all.IntersectWith(_simDataNotices.Values.Where(n => n.Entry is not null).Select(n => n.Entry!.Key.Instance));
+        {
+            // The instance of a notice comes from its id: the entry of a notice of the test seam is null.
+            int given = all.Count;
+            all.IntersectWith(_simDataNotices.Keys.Select(id => id.Key.Instance));
+            skipped = given - all.Count;
+        }
+
         foreach (var instance in all) StartSimDataCheck(instance);
+        return skipped;
+    }
+
+    /// <summary>
+    /// Starts the check of each instance of a notice that is shown, when the command marked a resource of that instance
+    /// deleted that is no SimData and no combined tuning (see the remarks of
+    /// <see cref="NoteSimDataDeletedMarksChanged"/>). The caller checked the setting.
+    /// </summary>
+    private void CheckSimDataOfDeletedTuning(List<IResourceIndexEntry> deleted)
+    {
+        if (_simDataNotices.Count == 0) return;
+        var tuningInstances = new HashSet<ulong>();
+        var deletedSimData = new HashSet<ResourceKey>();
+        foreach (var entry in deleted)
+        {
+            if (!entry.IsDeleted) continue;
+            if (entry.Key.ResourceType == SimDataTuningCheck.SimDataTypeId) deletedSimData.Add(entry.Key);
+            else if (entry.Key.ResourceType != SimDataCheckInput.CombinedTuningTypeId) tuningInstances.Add(entry.Key.Instance);
+        }
+
+        if (tuningInstances.Count == 0) return;
+
+        // The instance comes from the id of the notice: the entry of a notice of the test seam is null, and then
+        // IsShown does not see that the command marked its SimData deleted, so the key of the id decides.
+        var instances = _simDataNotices
+            .Where(n => IsShown(n.Value) && !deletedSimData.Contains(n.Key.Key) && tuningInstances.Contains(n.Key.Key.Instance))
+            .Select(n => n.Key.Key.Instance)
+            .ToHashSet();
+        foreach (var instance in instances) StartSimDataCheck(instance);
     }
 
     /// <summary>
@@ -256,6 +312,12 @@ public partial class MainWindowViewModel
             lock (_simDataChecks) return Task.WhenAll(_simDataCheckTasks.ToArray());
         }
     }
+
+    /// <summary>
+    /// Test seam: the number of checks after a commit that <see cref="StartSimDataCheck"/> started so far. A check that
+    /// ends before its first read (no live SimData of its instance) counts too. Guarded by <see cref="_simDataChecks"/>.
+    /// </summary>
+    internal int SimDataChecksStartedForTesting { get; private set; }
 
     /// <summary>
     /// Test seam: awaited on the UI thread before each read of a check or a review, with the key of the resource. A
@@ -682,6 +744,7 @@ public partial class MainWindowViewModel
         {
             if (_simDataChecks.Remove(instance, out var old)) old.Cts.Cancel();
             _simDataChecks[instance] = run;
+            SimDataChecksStartedForTesting++;
             _simDataCheckTasks.RemoveAll(t => t.IsCompleted);
             _simDataCheckTasks.Add(RunSimDataCheckAsync(run));
         }
