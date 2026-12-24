@@ -257,9 +257,16 @@ public partial class BinaryPropertyEditorControl : UserControl
         writeFile ??= (path, bytes) => service.WriteAllBytesAsync(path, bytes);
         // The host (the main window) records the editor from before the create of the folder and the write of its
         // file: it does not close while the editor is being started (issue #358), a close of the window asks while
-        // the editor is open, and the edit is pending from the exit of the editor until the row has the data (issue
-        // #324).
+        // the editor is open, and the edit is pending from the exit of the editor until the row has the data or the
+        // file is found to hold no change (issue #324). The record ends before the delete of a file that holds
+        // nothing to keep (EndRecord): the delete can wait for a network share (issue #374).
         IExternalProgramRecord? program = null;
+        void EndRecord()
+        {
+            program?.Dispose();
+            program = null;
+        }
+
         try
         {
             bool waited;
@@ -308,8 +315,7 @@ public partial class BinaryPropertyEditorControl : UserControl
                 // the window meanwhile does not ask about a hex editor that never opened. A window that closes
                 // during the delete can leave the file, which holds only the data of the row.
                 item.Notify($"Hex edit of {item.Name} failed: {ErrorText.Of(ex)}");
-                program?.Dispose();
-                program = null;
+                EndRecord();
                 await fileSystem.DeleteFileAsync(tempPath);
                 return;
             }
@@ -324,11 +330,11 @@ public partial class BinaryPropertyEditorControl : UserControl
             }
 
             program?.ProgramExited();
-            await CompleteHexEditAsync(item, tempPath, data, fileSystem);
+            await CompleteHexEditAsync(item, tempPath, data, fileSystem, EndRecord);
         }
         finally
         {
-            program?.Dispose();
+            EndRecord();
         }
     }
 
@@ -362,8 +368,13 @@ public partial class BinaryPropertyEditorControl : UserControl
     /// <param name="original">The data that was written to the file before the editor started.</param>
     /// <param name="fileSystem">Does every call on the file, off the calling thread (GitHub issue 374); null is
     /// <see cref="FileSystemService.Instance"/>.</param>
+    /// <param name="endRecord">Ends the record of the editor in the host; null for none. It is called before the
+    /// delete of a file that holds nothing to keep (no change, or the row has the data). That delete can wait for a
+    /// network share, and the host must not refuse a close of the package meanwhile with a message about an edit
+    /// that is not applied. A window that closes during the delete can leave the file, which holds no edit that is
+    /// not applied.</param>
     internal static async Task CompleteHexEditAsync(PropertyItem item, string tempPath, byte[] original,
-        IFileSystemService? fileSystem = null)
+        IFileSystemService? fileSystem = null, Action? endRecord = null)
     {
         fileSystem ??= FileSystemService.Instance;
         byte[] newData;
@@ -382,6 +393,7 @@ public partial class BinaryPropertyEditorControl : UserControl
         if (newData.AsSpan().SequenceEqual(original))
         {
             // No change: the file holds the data that the row has.
+            endRecord?.Invoke();
             await fileSystem.DeleteFileAsync(tempPath);
             return;
         }
@@ -400,6 +412,7 @@ public partial class BinaryPropertyEditorControl : UserControl
         }
 
         // A leftover file that cannot be deleted is harmless: DeleteFileAsync ignores the failure.
+        endRecord?.Invoke();
         await fileSystem.DeleteFileAsync(tempPath);
     }
 

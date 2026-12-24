@@ -414,6 +414,41 @@ public sealed class FileSystemOffUiThreadTests : IDisposable
     }
 
     [Fact]
+    public async Task EditInTextEditor_TheViewModelIsDisposedWhileTheLookAfterAFailedDeleteBlocks_TheFileStays()
+    {
+        // The editor still holds its file, so the delete did nothing, and it can save an edit while the look for the
+        // file waits for the share. No write time is recorded yet, so a dispose in that moment must not delete the
+        // file: it can hold that edit (issue #179).
+        var vm = await CreateWithTextResourceAsync();
+        using var gate = new CallGate(Timeout);
+        _fileSystem.FailDelete = _ =>
+        {
+            _fileSystem.OnFileExists = _ => gate.Block();
+            return true;
+        };
+
+        var run = _ui.RunAsync(() => vm.EditInTextEditorCommand.ExecuteAsync(null));
+        try
+        {
+            await gate.WaitEnteredAsync("the last step looks for the file after the delete");
+            var file = FilesOfEdits().Should().ContainSingle("the delete failed").Subject;
+            byte[] savedLater = [4, 2];
+            _fileSystem.SetupFile(file, savedLater);
+            _fileSystem.FailDelete = null;
+
+            await DisposeOnUiAsync(vm);
+
+            _fileSystem.SingleFileWith(savedLater).Should().Be(file, "dispose deletes no file whose delete can have failed");
+        }
+        finally
+        {
+            gate.Release();
+        }
+
+        await Within(run, "the command ends after the gate was released");
+    }
+
+    [Fact]
     public async Task EditInTextEditor_TheViewModelIsDisposedWhileTheDeleteBlocks_DisposeDeletesTheFile()
     {
         // The editor did not start, so the window can close during the last step. The process can end before a

@@ -661,6 +661,13 @@ public sealed class HelperInstance
     /// start: the result is a failure with the message of the exception, and the file is deleted, as for a helper
     /// that cannot start. No legacy counterpart: legacy blocks its window.
     /// </param>
+    /// <param name="nothingToApply">
+    /// Called when the run returns no data and keeps no file, right before the file of the run is deleted. A caller
+    /// that counts the edit as pending from <paramref name="processExited"/> can end the count here: the delete can
+    /// wait for a network share, and nothing is left to apply (issue #374). It is not called for a helper that uses
+    /// the clipboard, which has no file. It is called on the synchronization context of the caller, as
+    /// <paramref name="processExited"/> is. No legacy counterpart: legacy blocks its window.
+    /// </param>
     /// <returns>
     /// The result. After a normal exit it holds data when the helper can have changed it: the write time of its file
     /// changed or cannot be read, the helper ignores the write time, or it uses the clipboard. That data can be the
@@ -680,12 +687,14 @@ public sealed class HelperInstance
         IClipboardService? clipboard = null,
         Action? processExited = null,
         TimeProvider? clock = null,
-        Action<string?>? processStarted = null)
+        Action<string?>? processStarted = null,
+        Action? nothingToApply = null)
     {
         var exited = OnCallerContext(processExited);
         var started = OnCallerContext(processStarted);
+        var nothing = OnCallerContext(nothingToApply);
         return UsesFileExport
-            ? await ExecuteWithFileAsync(resourceData, resourceName, properties, started, exited, clock)
+            ? await ExecuteWithFileAsync(resourceData, resourceName, properties, started, exited, clock, nothing)
             : await ExecuteWithClipboardAsync(resourceData, properties, clipboard, started, exited);
     }
 
@@ -766,8 +775,12 @@ public sealed class HelperInstance
         IReadOnlyDictionary<string, string>? properties,
         Action<string?>? processStarted,
         Action? processExited,
-        TimeProvider? clock)
+        TimeProvider? clock,
+        Action? nothingToApply)
     {
+        // True when the result holds the data of the file: the caller still has to apply it.
+        var returnsData = false;
+
         // Every run has a file of its own: a file that could not be read is kept, and a later run for the same
         // resource must not write over it or delete it (see ExternalEditFile).
         var fileName = NewRunFileName(resourceName, clock);
@@ -829,6 +842,7 @@ public sealed class HelperInstance
             if (state != HelperFileState.NoChanges)
             {
                 var modifiedData = await FileSystem.ReadAllBytesAsync(tempFile);
+                returnsData = true;
                 return new HelperExecutionResult
                 {
                     Success = true,
@@ -864,6 +878,9 @@ public sealed class HelperInstance
             {
                 if (keptFile == null && tempFile != null)
                 {
+                    // Nothing is left to apply or keep, so the caller need not count the edit as pending during
+                    // the delete, which can wait for a network share.
+                    if (!returnsData) nothingToApply?.Invoke();
                     await FileSystem.DeleteFileAsync(tempFile);
                 }
             }

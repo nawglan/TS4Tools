@@ -346,7 +346,8 @@ public partial class MainWindowViewModel
         internal EditorFileContent Content { get; set; } = EditorFileContent.Original;
 
         /// <summary>
-        /// Counts the edit as pending from the exit of its program until the run ends; a second call does nothing.
+        /// Counts the edit as pending from the exit of its program until the run ends, or until the last step finds
+        /// nothing to apply or keep (<see cref="EndPending"/>). A second call while it is pending does nothing.
         /// The read of the result is an await, and a close that ends during it would leave the edit with no package.
         /// </summary>
         internal void BeginPending() => _pending ??= owner.BeginExternalEdit();
@@ -400,9 +401,9 @@ public partial class MainWindowViewModel
 
         /// <summary>
         /// The run left nothing to apply or keep: the edit is no longer pending, also before the run ends. The last
-        /// step calls it before it deletes the file of the editor. That delete can wait for a network share, and a
-        /// close of the package during it must not be refused with a message about changes that do not exist (issue
-        /// #374).
+        /// step calls it before it deletes the file of the editor, and a helper calls it before it deletes its file.
+        /// That delete can wait for a network share, and a close of the package during it must not be refused with
+        /// a message about changes that do not exist (issue #374).
         /// </summary>
         internal void EndPending()
         {
@@ -421,7 +422,8 @@ public partial class MainWindowViewModel
     /// <summary>
     /// Runs one external edit with the same life for every caller: the steps of the caller, a status for an
     /// exception, and then in every case the last step (which keeps data that was not applied) and the end of the
-    /// pending count. The edit stays pending until its data is kept: a close must not end the program before
+    /// pending count. A run with nothing to apply or keep ends the count earlier, before the delete of its file
+    /// (<see cref="ExternalEditRun.EndPending"/>). The edit stays pending until its data is kept: a close must not end the program before
     /// that. The program counts as being started from the first line, before the first await of the steps, so the
     /// close of the window is refused during the read of the resource and the write of the file
     /// (<see cref="RefuseWindowCloseWhileProgramStarts"/>, issue #358).
@@ -922,7 +924,8 @@ public partial class MainWindowViewModel
     /// and the close of the window is refused then (<see cref="RefuseWindowCloseWhileProgramStarts"/>). From there
     /// it is open until it exits, and the close of the window
     /// asks about it as "Hex editor for the property Data of my_tuning". From its exit until the row has its data
-    /// (or a notice names the file that keeps it), the edit is pending, as for the other external edits
+    /// (or a notice names the file that keeps it, or the file is found to hold no change), the edit is pending, as
+    /// for the other external edits
     /// (<see cref="ExternalEditRun.ProgramExited"/>): the read of the file is an await, and a close during it would
     /// lose the edit.
     /// </summary>
@@ -1365,9 +1368,11 @@ public partial class MainWindowViewModel
     /// <param name="path">The file of the editor.</param>
     /// <remarks>
     /// Each call on the file runs off the UI thread: the file is below the Documents folder, which can be a network
-    /// share that does not answer (issue #374). The path is in <see cref="_editorFileDeletes"/> during the calls. The
-    /// edit is not pending then, so the window can close. A view model that is disposed meanwhile deletes the file
-    /// itself, because the process can end before the delete of this method ran.
+    /// share that does not answer (issue #374). The edit is not pending then, so the window can close. The path is
+    /// in <see cref="_editorFileDeletes"/> during the delete only. A view model that is disposed during the delete
+    /// deletes the file itself, because the process can end before the delete of this method ran. A view model that
+    /// is disposed during the two calls after the delete leaves the file: the delete can have failed then, an editor
+    /// that still holds the file can have saved an edit, and no write time is recorded yet to tell (issue #179).
     /// </remarks>
     private async Task DeleteEditorFileAsync(string path)
     {
@@ -1375,14 +1380,15 @@ public partial class MainWindowViewModel
         try
         {
             await _fileSystem.DeleteFileAsync(path);
-            if (await _fileSystem.FileExistsAsync(path) && await TryGetWriteTimeAsync(path) is { } writeTime)
-            {
-                _leftoverEditorFiles[path] = writeTime;
-            }
         }
         finally
         {
             _editorFileDeletes.Remove(path);
+        }
+
+        if (await _fileSystem.FileExistsAsync(path) && await TryGetWriteTimeAsync(path) is { } writeTime)
+        {
+            _leftoverEditorFiles[path] = writeTime;
         }
     }
 
@@ -1428,12 +1434,13 @@ public partial class MainWindowViewModel
     private readonly Dictionary<string, DateTime> _leftoverEditorFiles = [];
 
     /// <summary>
-    /// The editor files that <see cref="DeleteEditorFileAsync"/> is deleting now. Only the UI thread changes the set.
+    /// The editor files whose delete by <see cref="DeleteEditorFileAsync"/> has not returned. Only the UI thread
+    /// changes the set.
     /// </summary>
     private readonly HashSet<string> _editorFileDeletes = [];
 
     /// <summary>
-    /// Deletes the editor files whose delete failed earlier, and those whose delete has not ended
+    /// Deletes the editor files whose delete failed earlier, and those whose delete has not returned
     /// (<see cref="_editorFileDeletes"/>). Called when the view model is disposed. A file whose
     /// write time changed since its delete failed is not deleted: the editor wrote to it after the run was found to
     /// hold no edit, so it can hold one now. Nothing can tell the user at this point, so the file stays in its folder
@@ -1466,7 +1473,8 @@ public partial class MainWindowViewModel
 
         _leftoverEditorFiles.Clear();
 
-        // No time to compare: these files had no failed delete, and their run left no edit to keep.
+        // No time to compare: the delete of these files has not returned, so this is the same delete, done now. A
+        // file whose delete returned and can have failed is not in the set.
         foreach (var path in _editorFileDeletes) _fileSystem.DeleteFile(path);
     }
 

@@ -179,10 +179,13 @@ public sealed class PropertyHexEditOffUiThreadTests : IDisposable
         var missing = Path.Combine(_tempDir, "no-such-folder", "edit.bin");
         var fileSystem = BlockingFileSystem(nameof(IFileSystemService.FileExistsAsync), p => p == missing);
 
+        var ended = 0;
+
         await RunWithBlockedCallAsync("FileExistsAsync", () => BinaryPropertyEditorControl.CompleteHexEditAsync(
-            Row(), missing, [0, 0], fileSystem));
+            Row(), missing, [0, 0], fileSystem, () => ended++));
 
         _notices.Should().ContainSingle().Which.KeptFile.Should().BeNull();
+        ended.Should().Be(0, "the record ends early only before the delete of a file with nothing to keep");
     }
 
     [Fact]
@@ -191,8 +194,11 @@ public sealed class PropertyHexEditOffUiThreadTests : IDisposable
         var file = await NewFileAsync([0, 0]);
         var fileSystem = BlockingFileSystem(nameof(IFileSystemService.DeleteFileAsync), p => p == file);
 
+        var ended = 0;
+
         await RunWithBlockedCallAsync("DeleteFileAsync", () => BinaryPropertyEditorControl.CompleteHexEditAsync(
-            Row(), file, [0, 0], fileSystem));
+            Row(), file, [0, 0], fileSystem, () => ended++),
+            () => ended.Should().Be(1, "the record of the editor ends before the delete, which can wait for a share"));
 
         File.Exists(file).Should().BeFalse();
     }
@@ -203,8 +209,15 @@ public sealed class PropertyHexEditOffUiThreadTests : IDisposable
         var file = await NewFileAsync([7, 8]);
         var fileSystem = BlockingFileSystem(nameof(IFileSystemService.DeleteFileAsync), p => p == file);
 
+        var ended = 0;
+
         await RunWithBlockedCallAsync("DeleteFileAsync", () => BinaryPropertyEditorControl.CompleteHexEditAsync(
-            Row(), file, [0, 0], fileSystem));
+            Row(), file, [0, 0], fileSystem, () => ended++),
+            () =>
+            {
+                _holder.Payload.Should().Equal(7, 8);
+                ended.Should().Be(1, "the row has the data, so the record ends before the delete");
+            });
 
         _holder.Payload.Should().Equal(7, 8);
         File.Exists(file).Should().BeFalse();

@@ -51,9 +51,10 @@ public readonly record struct ExternalProgramStart(string Program, string Proper
 
 /// <summary>
 /// The record of an external program of a property grid row (<see cref="ExternalProgramStart"/>) in its host, from
-/// before the file of the program is written until the data that it returned is applied or kept. The program is
-/// being started until <see cref="ProgramStarted"/>, then open until <see cref="ProgramExited"/>. Dispose the record
-/// at the end.
+/// before the file of the program is written until the data that it returned is applied or kept, or its file is
+/// found to hold no change. The program is being started until <see cref="ProgramStarted"/>, then open until
+/// <see cref="ProgramExited"/>. Dispose the record at the end. The delete of a file that holds nothing to keep comes
+/// after the dispose: it can wait for a network share, and the host must not say that an edit is pending then.
 /// </summary>
 public interface IExternalProgramRecord : IDisposable
 {

@@ -125,9 +125,10 @@ public sealed class HelperFileOffUiThreadTests : IDisposable
     /// <paramref name="call"/>, checks that the "UI thread" runs a posted callback meanwhile and that the blocked call
     /// is not on it, then releases the gate and returns the result of the run.
     /// </summary>
-    private async Task<HelperExecutionResult> RunWithBlockedCallAsync(HelperInstance helper, string call, byte[] data)
+    private async Task<HelperExecutionResult> RunWithBlockedCallAsync(HelperInstance helper, string call, byte[] data,
+        Action? nothingToApply = null, Action? whileBlocked = null)
     {
-        var run = _ui.RunAsync(() => helper.ExecuteAsync(data, _resourceName));
+        var run = _ui.RunAsync(() => helper.ExecuteAsync(data, _resourceName, nothingToApply: nothingToApply));
         try
         {
             await _gate.WaitEnteredAsync($"the helper run calls {call}");
@@ -137,6 +138,7 @@ public sealed class HelperFileOffUiThreadTests : IDisposable
                 $"the UI thread runs a posted callback while {call} is blocked (it must not block the UI thread)");
             ranOnUi.Should().BeTrue();
             _gate.Thread.Should().NotBe(_ui.ThreadId, $"{call} must not be called on the UI thread");
+            whileBlocked?.Invoke();
         }
         finally
         {
@@ -190,10 +192,14 @@ public sealed class HelperFileOffUiThreadTests : IDisposable
         Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
         var helper = Instance(AppendLine, nameof(FileSystemService.ReadAllBytesAsync), occurrence: 1);
 
-        var result = await RunWithBlockedCallAsync(helper, "the read of the changed file", "x\n"u8.ToArray());
+        var nothingToApply = 0;
+
+        var result = await RunWithBlockedCallAsync(helper, "the read of the changed file", "x\n"u8.ToArray(),
+            () => nothingToApply++);
 
         result.Success.Should().BeTrue(result.ErrorMessage);
         Encoding.UTF8.GetString(result.ModifiedData!).Should().Be("x\ny\n");
+        nothingToApply.Should().Be(0, "the caller still has to apply the data that the run returns");
         HelperFiles().Should().BeEmpty("the data was read, so the file is deleted");
     }
 
@@ -263,9 +269,15 @@ public sealed class HelperFileOffUiThreadTests : IDisposable
     {
         Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
         var helper = Instance(DoNothing, nameof(FileSystemService.DeleteFileAsync), occurrence: 1);
+        var calls = new List<int>();
 
-        var result = await RunWithBlockedCallAsync(helper, "the delete of the file", [1]);
+        var result = await RunWithBlockedCallAsync(helper, "the delete of the file", [1],
+            () => calls.Add(Environment.CurrentManagedThreadId),
+            // The delete can wait for a share. The caller already knows that nothing is left to apply, so it does not
+            // count the edit as pending meanwhile.
+            () => calls.Should().Equal([_ui.ThreadId], "the callback ran on the UI thread, before the delete"));
 
+        calls.Should().ContainSingle();
         result.Success.Should().BeTrue(result.ErrorMessage);
         result.ModifiedData.Should().BeNull("the helper changed nothing");
         HelperFiles().Should().BeEmpty("the file holds nothing to keep, so it is deleted");
