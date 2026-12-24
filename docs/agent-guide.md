@@ -1308,7 +1308,7 @@ has at most `TuningXml.MaxTuningFileSize` bytes and starts like tuning (`TuningX
 empty data are not tuning. Call it when your code must know if data that was written is tuning for the check. Do not
 repeat the rule in your code. The method judges one key with one data, so it does not find every change that can
 change a result of the check. Your code must handle three cases itself: a change of a SimData, a delete, and new data
-that is not tuning in the place of data that was tuning.
+that is not tuning in the place of data that was tuning. The application handles all three (see "simdata update").
 
 ### simdata update
 
@@ -1318,6 +1318,12 @@ change a tuning, so that the SimData that the game reads has the new value. `ts4
 rules and wins over this section if they disagree. The application has the same update for each SimData in Tools >
 Update SimData from Tuning, with a review of each value before it writes. It writes each SimData on its own, so one
 that cannot be written does not stop the others. It checks the SimData after a commit of tuning or of a SimData.
+A commit can also put data that the check does not read as tuning in the place of a tuning: empty data, data that is
+no XML, or a plain tuning in UTF-16. The application then checks each SimData of that instance that has a notice. For
+empty data in the place of a combined tuning or a module tuning file, it checks each SimData that has a notice. When
+a notice goes because the SimData has no tuning now, the status line names the resource. For empty data, the line says
+that the resource is empty. For other data, it says that the check reads tuning only as UTF-8 XML of at most 32 MiB
+whose first element (`<I>` or `<M>`) starts in the first 4 KiB.
 
 What it reads: the same paths as `simdata check`, by the same code. It pairs each SimData with its tuning by the same
 rules, gives the same errors and warnings, and hides the profile folder on stderr in the same way.

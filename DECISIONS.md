@@ -49,6 +49,65 @@ Links:
 - The issue, the pull request, the design document.
 ```
 
+## D-0012: a write of data that is not tuning checks the notices of its instance, and says why a notice went
+
+- Date: 2026-12-24
+- Written: 2026-12-24
+- Status: accepted
+
+Context: The check after a commit started only when the written data was tuning by
+`SimDataCheckInput.CanBeTuning` or was a SimData. A commit that put other data in the place of a tuning (a plain
+tuning saved as UTF-16, data that is no XML, empty data) started no check. The notice then still counted the values
+of a tuning that the check no longer read (issue [#369](https://github.com/nawglan/TS4Tools/issues/369)). The quick
+test of the library (`TuningXml.LooksLikeTuning`) reads only UTF-8 XML, so a UTF-16 tuning that `TuningXml.Read`
+reads is left out with no error.
+
+Decision:
+
+- A write of empty data, or of data of a resource that is no SimData and that `CanBeTuning` says no to, follows the
+  rule of a delete of tuning (D-0010): the check runs for the instance of each notice that is shown when it is the
+  instance of the written key, and for every notice that is shown when the type is a combined tuning or a module
+  tuning file (that happens only with empty data). No more checks start than there are notices, so the limit does not
+  apply. The write does not read the old data. An empty SimData follows the same rule for its own instance.
+- When such a check removes a notice that was shown because the SimData has no tuning now (the result "no tuning"),
+  the status line names the SimData and the written resource and says why: "The SimData of buff_b is no longer
+  compared with a tuning: the check does not read 6017E896:00000000:0000000000000002 as tuning. It reads tuning only
+  as UTF-8 XML of at most 32 MiB whose first element (<I> or <M>) starts in the first 4 KiB: save a tuning in UTF-16
+  or another encoding as UTF-8, and keep the text before the first element short." The line gives the whole rule of
+  `CanBeTuning` for a plain type, so that it is also true for a UTF-8 tuning with a long comment before its first
+  element. For empty data the second part is "6017E896:00000000:0000000000000002 is empty." An error line of the
+  same check wins. No line
+  comes when the notice stays, when it goes because the SimData agrees with another tuning, or when the package no
+  longer holds a live entry with that key. This differs from a delete, which removes the notice with no status line
+  (D-0010): the user asked for the delete, but a write of UTF-16 text looks like the same tuning to the user.
+- A check carries the record of such a write (its key). A new check of the same instance takes the record over from
+  the check that it cancels, unless the new check comes from a write of that same key.
+- Every check that one write starts shares that record, and the record collects the notices that went. A write of
+  empty data over a combined tuning or a module tuning file starts one check for each notice. The status line of the
+  last check counts the notices of all of them: "2 SimData resources are no longer compared with a tuning:
+  62E94D38:00000000:0000000000000099 is empty." A line for each check would name only the SimData of the check that
+  ends last.
+
+Options that were not taken:
+
+- No status line. The notice would go with no word, and a user who saved a tuning as UTF-16 would think that the
+  SimData agrees with it.
+- Read UTF-16 tuning in the quick test. `CanBeTuning` is the rule of the library for every caller (issue #364), and a
+  change of it changes what the check and `ts4tools simdata check` read. That is a separate decision.
+- Start the check for every instance of the written key, also with no notice. Such an instance has no notice that can
+  be wrong, and the number of checks would no longer be bounded by the notices.
+
+Consequences: Add Resource writes empty data first, so a new entry in the instance of a notice starts a check. When
+the new entry replaces the tuning of a notice, the line of empty data replaces the status of the add, because the new
+resource of a tuning type is empty. A review that takes over such a check does not carry the key, so it sets
+no line.
+
+Links:
+
+- [`MainWindowViewModel.SimDataCheck.cs`](src/TS4Tools.UI/ViewModels/MainWindowViewModel.SimDataCheck.cs)
+- Entry D-0010, the check after a delete of a tuning
+- Issue [#369](https://github.com/nawglan/TS4Tools/issues/369)
+
 ## D-0011: a commit of a combined tuning or a module tuning file checks the SimData that it can pair with
 
 - Date: 2026-12-24
