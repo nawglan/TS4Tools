@@ -83,15 +83,19 @@ check" that is about a module tuning file. The rest of D-0008 and D-0010 stays.
   restore.
 - When a commit or a restore skips instances because of the limit, the notice bar says so: "The SimData of 33
   instances was not checked against its tuning." The sentence comes after the text about the SimData that differ, when
-  there is one. It shows at the write, and it stays until a review of the whole package compared every SimData, the
-  user clicks Dismiss, or the package closes. A later command that skips instances sets its own count.
-- While the notice has that sentence, its "Review and Update..." reviews every SimData of the package, not only the
-  SimData with a notice. The notice does not know which instances got no check.
-- A review of the whole package (from the notice, or Tools > Update SimData from Tuning with every row or no row
-  selected) removes the sentence when it compared every SimData. It then makes the notice of each SimData that
-  differs, as the check of that SimData would have made it, so that Cancel leaves those notices. The sentence stays
-  when a combined tuning cannot be read or the review is stopped: some SimData were not compared then. A review of
-  some rows leaves it too.
+  there is one. It shows at the write. The application keeps the set of those instances, not only their number. A
+  later command that skips instances adds them to the set, so the number does not go down while SimData that got no
+  check remain.
+- "Review and Update..." of the notice reviews the SimData with a notice and the SimData of the instances of the set.
+- An instance leaves the set when a check after a commit or a review looked at it and compared every SimData of it.
+  That is true for every review: from the notice, and Tools > Update SimData from Tuning for the selected rows or for
+  the package. So the review that the status of a restore names (D-0010) takes its instances out of the sentence. The
+  pass makes the notice of each SimData of such an instance that differs, as the skipped check would have made it, so
+  that Cancel leaves those notices. An instance stays in the set when a SimData of it was not compared: the SimData or
+  its tuning cannot be read, or a combined tuning that can hold its tuning cannot be read. A review that is stopped
+  removes none. An instance with no SimData in the package leaves the set at the next review that looks at it, and it
+  counts until then.
+- The sentence goes with the last instance of the set, when the user clicks Dismiss, and when the package closes.
 - The status of a restore keeps its second sentence, as D-0010 states. A commit adds nothing to the status line.
 - A commit of a SimData, and of a plain tuning, does not change.
 - With the setting "Check the SimData after a commit of tuning" off, a commit starts no check, and no instance is
@@ -137,8 +141,9 @@ Options that were not taken:
 Consequences: One commit can now start up to 32 checks. Each check makes one pass over the entries of the package and
 reads each combined tuning of the package. So a commit of a combined tuning in a package with up to 32 SimData reads
 it up to 32 times. If that is slow, one read of the combined tuning for all checks of a command is worth a new look.
-"Review and Update..." of a notice with the sentence about skipped instances reviews the whole package, which takes
-longer than a review of some SimData in a large package: the review has Stop. A new type of tuning that pairs with
+"Review and Update..." of a notice with the sentence about skipped instances reviews those instances too, which takes
+longer in a large package than a review of the SimData with a notice: the review has Stop. The set holds one number
+for each skipped instance, at most one for each SimData of the package. A new type of tuning that pairs with
 SimData of other instances needs a reach in `SimDataTuningReachOf`.
 
 Links:

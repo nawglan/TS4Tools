@@ -188,10 +188,11 @@ The close of the main window while an external program is open (#324):
   import, a paste and Duplicate do not. A commit of a module tuning file also runs the check for every SimData of the
   module group (group `0x006CA304`), and a commit of combined tuning runs it for every SimData of the package (#355).
   Above 32 instances such a commit runs it only for the SimData with a notice, and the notice then says "The SimData of
-  33 instances was not checked against its tuning." While the notice says so, "Review and Update..." reviews every
-  SimData of the package. That sentence goes when a review of the whole package compared every SimData, when you
-  dismiss the notice and when the package closes. A restore above its limit of 32 instances adds the same sentence to
-  the notice. A SimData outside the module group gets that check only when it has the instance of the module tuning
+  33 instances was not checked against its tuning." "Review and Update..." of the notice reviews the SimData of those
+  instances too. An instance leaves that count when a check or a review compared its SimData (a review from the notice,
+  or Tools > Update SimData from Tuning for its row or for the package), and the sentence goes with the last one, when
+  you dismiss the notice and when the package closes. A restore above its limit of 32 instances adds its instances to
+  the same sentence. A SimData outside the module group gets that check only when it has the instance of the module tuning
   file. When a value differs, a notice above the status
   bar says so, with "Review and Update..." and "Dismiss". The notice of a SimData goes when you dismiss it, when the
   package closes, when a later check or a review finds no difference (or finds the SimData empty, or finds no tuning

@@ -55,10 +55,10 @@ namespace TS4Tools.UI.ViewModels;
 /// and the notices that the review made for the checks that it took over.</para>
 /// <para>The sentence about instances that got no check: a commit or a restore that gives more than
 /// <see cref="SimDataRestoreCheckLimit"/> instances to check runs the check only for the instances of a SimData with a
-/// notice, and the notice then counts the others (<see cref="_simDataNotChecked"/>, DECISIONS.md D-0011). While the
-/// notice has that sentence, its Review and Update... reviews every SimData of the package. The sentence goes on
-/// Dismiss, when the package closes or another package opens, and when a review of the whole package compared every
-/// SimData: that review makes the notice of each SimData that differs.</para>
+/// notice, and the notice then counts the others (<see cref="_simDataNotChecked"/>, DECISIONS.md D-0011). Review and
+/// Update... of the notice reviews the SimData of those instances too. An instance leaves the count when a check or a
+/// review compared every SimData of it: that pass makes the notice of each SimData of it that differs. The sentence
+/// goes with the last instance, on Dismiss, and when the package closes or another package opens.</para>
 /// <para>Identity: a package can hold two live SimData with one key. Each SimData of a check or a review is its index
 /// entry, not its key: the input of the library gets a unique file token for each entry
 /// (<see cref="SimDataReadScope.Register"/>), and each result gives back the token of its SimData and of its
@@ -146,22 +146,26 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>
-    /// The number of instances that the last command above <see cref="SimDataRestoreCheckLimit"/> gave to check and
-    /// did not check (<see cref="StartSimDataChecksWithLimit"/>), or 0. The notice says so until a review of the whole
-    /// package compared them, the user dismisses the notice, or the package closes (DECISIONS.md D-0011).
+    /// The instances that a command above <see cref="SimDataRestoreCheckLimit"/> gave to check and did not check
+    /// (<see cref="StartSimDataChecksWithLimit"/>). The notice counts them. An instance leaves the set when a check
+    /// or a review compared every SimData of it (<see cref="ApplySimDataVerdicts"/>). The set is emptied when the user
+    /// dismisses the notice and when the package closes (DECISIONS.md D-0011).
     /// </summary>
     /// <remarks>
-    /// It is in the notice and not in the status line. A commit can be a step of another command (a save, Save As, a
-    /// close, a change of the selection), and that command sets its own status after the commit: a sentence in the
-    /// status line is replaced before the user can read it. Nothing replaces the notice.
+    /// <para>It is in the notice and not in the status line. A commit can be a step of another command (a save, Save
+    /// As, a close, a change of the selection), and that command sets its own status after the commit: a sentence in
+    /// the status line is replaced before the user can read it. Nothing replaces the notice.</para>
+    /// <para>It is a set and not a count. A second command adds its instances to those of the first, so the number
+    /// does not go down while SimData that got no check remain. And a review of some rows removes exactly the
+    /// instances that it compared: the status of a restore names that review (DECISIONS.md D-0010).</para>
     /// </remarks>
-    private int _simDataNotChecked;
+    private readonly HashSet<ulong> _simDataNotChecked = [];
 
     /// <summary>
     /// Whether the window shows the notice: a SimData differs from its tuning, or a command did not check the SimData
     /// of some instances because of the limit.
     /// </summary>
-    public bool HasSimDataNotice => _simDataNotChecked > 0 || _simDataNotices.Values.Any(IsShown);
+    public bool HasSimDataNotice => _simDataNotChecked.Count > 0 || _simDataNotices.Values.Any(IsShown);
 
     /// <summary>
     /// The text of the notice, or an empty text. It counts only the notices that are shown (<see cref="IsShown"/>).
@@ -172,7 +176,7 @@ public partial class MainWindowViewModel
     {
         get
         {
-            string notChecked = _simDataNotChecked > 0 ? SimDataNotCheckedNotice(_simDataNotChecked) : string.Empty;
+            string notChecked = _simDataNotChecked.Count > 0 ? SimDataNotCheckedNotice(_simDataNotChecked.Count) : string.Empty;
             var shown = _simDataNotices.Values.Where(IsShown).ToList();
             if (shown.Count == 0) return notChecked;
             int values = shown.Sum(n => n.Differ);
@@ -185,8 +189,8 @@ public partial class MainWindowViewModel
 
     /// <summary>
     /// The sentence of the notice for instances that a command gave to check and did not check because of
-    /// <see cref="SimDataRestoreCheckLimit"/>. "Review and Update..." of the notice then reviews every SimData of the
-    /// package (<see cref="ReviewSimDataNoticeAsync"/>), so the sentence names no command.
+    /// <see cref="SimDataRestoreCheckLimit"/>. "Review and Update..." of the notice reviews the SimData of those
+    /// instances too (<see cref="ReviewSimDataNoticeAsync"/>), so the sentence names no command.
     /// </summary>
     internal static string SimDataNotCheckedNotice(int instances) =>
         $"The SimData of {SimDataUpdateReviewViewModel.Count(instances, "instance")} was not checked against its tuning.";
@@ -375,9 +379,8 @@ public partial class MainWindowViewModel
     /// notices. A commit and a restore use this one rule (DECISIONS.md D-0010 and D-0011).
     /// </summary>
     /// <remarks>
-    /// When it skips instances, the notice says so from now on (<see cref="_simDataNotChecked"/>): the count of this
-    /// command replaces the count of an earlier one. The notice is set here, with no wait, so it shows before the
-    /// command ends.
+    /// The instances that it skips go into <see cref="_simDataNotChecked"/>, and the notice counts them from now on.
+    /// That is done here, with no wait, so the notice shows before the command ends.
     /// </remarks>
     /// <param name="instances">The instances to check. The method removes from it the instances that it skips.</param>
     /// <returns>The number of instances that got no check because of the limit.</returns>
@@ -387,15 +390,17 @@ public partial class MainWindowViewModel
         if (instances.Count > SimDataRestoreCheckLimit)
         {
             // The instance of a notice comes from its id, which always holds the key of its SimData.
-            int given = instances.Count;
-            instances.IntersectWith(_simDataNotices.Keys.Select(id => id.Key.Instance));
-            skipped = given - instances.Count;
-        }
+            var withNotice = _simDataNotices.Keys.Select(id => id.Key.Instance).ToHashSet();
+            int before = _simDataNotChecked.Count;
+            foreach (var instance in instances)
+            {
+                if (withNotice.Contains(instance)) continue;
+                skipped++;
+                _simDataNotChecked.Add(instance);
+            }
 
-        if (skipped > 0 && skipped != _simDataNotChecked)
-        {
-            _simDataNotChecked = skipped;
-            OnSimDataNoticesChanged();
+            instances.IntersectWith(withNotice);
+            if (_simDataNotChecked.Count != before) OnSimDataNoticesChanged();
         }
 
         foreach (var instance in instances) StartSimDataCheck(instance);
@@ -769,9 +774,11 @@ public partial class MainWindowViewModel
     /// instances that the pass looked at (null: every SimData of the package), and <paramref name="verdicts"/> holds a
     /// verdict for each live SimData of them. A notice of one of those instances whose SimData has no verdict goes: no
     /// such SimData is in the package now. Else the verdict decides (<see cref="SimDataVerdictKind"/>). Only a check
-    /// after a commit makes a new notice (<paramref name="addNewFor"/>): the review shows its list instead. The one
-    /// exception is a review that took over the check of an instance (<see cref="ReviewSimDataAsync"/>): it makes
-    /// the notices that the check would have made.
+    /// after a commit makes a new notice (<paramref name="addNewFor"/>): the review shows its list instead. Two
+    /// exceptions: a review that took over the check of an instance (<see cref="ReviewSimDataAsync"/>) makes the
+    /// notices that the check would have made, and so does any pass for an instance that a command did not check
+    /// because of the limit (<see cref="_simDataNotChecked"/>). Such an instance then leaves that set when the pass
+    /// compared every SimData of it, so the sentence of the notice counts one instance less.
     /// </summary>
     /// <param name="instances">The instances that the pass looked at, or null for all.</param>
     /// <param name="verdicts">The verdict of each SimData of the pass, by its id at the end of the pass.</param>
@@ -804,7 +811,8 @@ public partial class MainWindowViewModel
                 case SimDataVerdictKind.Agrees:
                     changed |= _simDataNotices.Remove(id);
                     break;
-                case SimDataVerdictKind.Differs when has || addNewFor?.Contains(id.Key.Instance) == true:
+                case SimDataVerdictKind.Differs when has || addNewFor?.Contains(id.Key.Instance) == true
+                    || _simDataNotChecked.Contains(id.Key.Instance):
                     var updated = new SimDataNotice(verdict.Name, verdict.Differ, verdict.Entry, pass);
                     changed |= notice is null || notice with { Pass = pass } != updated;
                     _simDataNotices[id] = updated;
@@ -814,6 +822,18 @@ public partial class MainWindowViewModel
                     _simDataNotices[id] = notice! with { Entry = verdict.Entry, Pass = pass };
                     break;
             }
+        }
+
+        // An instance that a command did not check because of the limit is checked now, when the pass looked at it and
+        // compared every SimData of it (no verdict is Unknown). Its SimData that differ got their notices above. An
+        // instance with no verdict has no SimData in the package now, so nothing of it is left to check. Not when a
+        // result had no entry: a SimData of the instance can be the one that was not compared.
+        if (complete && _simDataNotChecked.Count > 0)
+        {
+            var notCompared = verdicts.Where(v => v.Value.Kind == SimDataVerdictKind.Unknown)
+                .Select(v => v.Key.Key.Instance).ToHashSet();
+            changed |= _simDataNotChecked.RemoveWhere(
+                i => (instances is null || instances.Contains(i)) && !notCompared.Contains(i)) > 0;
         }
 
         if (changed) OnSimDataNoticesChanged();
@@ -826,17 +846,6 @@ public partial class MainWindowViewModel
         OnPropertyChanged(nameof(SimDataNoticeText));
     }
 
-    /// <summary>
-    /// Removes the sentence of the notice about the instances that a command did not check
-    /// (<see cref="_simDataNotChecked"/>): a review of the whole package compared them.
-    /// </summary>
-    private void EndSimDataNotChecked()
-    {
-        if (_simDataNotChecked == 0) return;
-        _simDataNotChecked = 0;
-        OnSimDataNoticesChanged();
-    }
-
     /// <summary>Hides the notice. A later check after a commit can show it again.</summary>
     /// <remarks>
     /// It removes every notice, also one that is hidden because its SimData is marked deleted (<see cref="IsShown"/>):
@@ -847,22 +856,20 @@ public partial class MainWindowViewModel
     [RelayCommand]
     private void DismissSimDataNotice()
     {
-        if (_simDataNotices.Count == 0 && _simDataNotChecked == 0) return;
+        if (_simDataNotices.Count == 0 && _simDataNotChecked.Count == 0) return;
         _simDataNotices.Clear();
-        _simDataNotChecked = 0;
+        _simDataNotChecked.Clear();
         OnSimDataNoticesChanged();
     }
 
     /// <summary>
-    /// Reviews the update of the SimData that the notice counts (Review and Update... of the notice). When the notice
-    /// says that a command did not check the SimData of some instances, it reviews every SimData of the package: the
-    /// notice does not know which instances those are, and the review of the package compares them all.
+    /// Reviews the update of the SimData that the notice counts (Review and Update... of the notice): the SimData with
+    /// a notice, and the SimData of the instances that a command did not check (<see cref="_simDataNotChecked"/>).
     /// </summary>
     [RelayCommand(CanExecute = nameof(IsIdle))]
     private Task ReviewSimDataNoticeAsync()
     {
-        if (_simDataNotChecked > 0) return ReviewSimDataAsync(null, SimDataReviewScope.Package);
-        if (_simDataNotices.Count == 0) return Task.CompletedTask;
+        if (_simDataNotices.Count == 0 && _simDataNotChecked.Count == 0) return Task.CompletedTask;
 
         // The instances come from the notices after they were followed (ReviewSimDataAsync).
         return ReviewSimDataAsync(null, SimDataReviewScope.Notice);
@@ -871,7 +878,7 @@ public partial class MainWindowViewModel
     /// <summary>Which SimData a review covers.</summary>
     private enum SimDataReviewScope
     {
-        /// <summary>The SimData of the instances of the notices.</summary>
+        /// <summary>The SimData of the instances of the notices, and of the instances that a command did not check.</summary>
         Notice,
 
         /// <summary>The SimData of the instances of the selected rows.</summary>
@@ -1009,9 +1016,9 @@ public partial class MainWindowViewModel
     private void ResetSimDataChecks()
     {
         CancelSimDataChecks(null);
-        if (_simDataNotices.Count == 0 && _simDataNotChecked == 0) return;
+        if (_simDataNotices.Count == 0 && _simDataNotChecked.Count == 0) return;
         _simDataNotices.Clear();
-        _simDataNotChecked = 0;
+        _simDataNotChecked.Clear();
         OnSimDataNoticesChanged();
     }
 
@@ -1523,14 +1530,14 @@ public partial class MainWindowViewModel
         if (FollowSimDataNotices(new SimDataLookup(package, Resources))) OnSimDataNoticesChanged();
         if (reviewScope == SimDataReviewScope.Notice)
         {
-            if (_simDataNotices.Count == 0)
+            if (_simDataNotices.Count == 0 && _simDataNotChecked.Count == 0)
             {
                 busy.Dispose();
                 StatusMessage = "No SimData to check: the SimData of the notice is no longer in the package.";
                 return;
             }
 
-            instances = [.. _simDataNotices.Keys.Select(k => k.Key.Instance)];
+            instances = [.. _simDataNotices.Keys.Select(k => k.Key.Instance), .. _simDataNotChecked];
         }
 
         List<SimDataUpdateResult> results = [];
@@ -1608,7 +1615,6 @@ public partial class MainWindowViewModel
             // No SimData of the instances is in the package: a notice of them names a SimData that is gone.
             // A check that the review took over would have found no SimData either, and made no notice.
             ApplySimDataVerdicts(instances, [], complete: true, addNewFor: null);
-            if (allOfPackage) EndSimDataNotChecked();
             StatusMessage = reviewScope switch
             {
                 SimDataReviewScope.Package => "The package has no SimData to check.",
@@ -1654,15 +1660,7 @@ public partial class MainWindowViewModel
         // The number of this pass marks each notice that the review saw: Update removes only those (no await between).
         // A SimData of an instance whose check the review took over gets the notice that the check would have made:
         // it stays when the user cancels the dialog, or when the review has nothing to show.
-        // A review of the whole package compares the SimData that a command did not check because of the limit
-        // (_simDataNotChecked). It makes the notice that the check of each of them would have made, so that the
-        // SimData that differ keep a notice when the user cancels the dialog, and the sentence about the instances
-        // that were not checked goes. Not when a result had no entry or a combined tuning cannot be read: then some
-        // SimData were not compared, and the sentence stays true.
-        bool comparesNotChecked = allOfPackage && _simDataNotChecked > 0 && complete && tuningErrors.Count == 0;
-        long reviewPass = ApplySimDataVerdicts(instances, verdicts, complete,
-            addNewFor: comparesNotChecked ? SimDataInstances(package) : takenOver);
-        if (comparesNotChecked) EndSimDataNotChecked();
+        long reviewPass = ApplySimDataVerdicts(instances, verdicts, complete, addNewFor: takenOver);
         if (items.Count == 0)
         {
             StatusMessage = NothingToReviewStatus(simDataResults.Select(r => r.Result.Outcome).ToList(), count,

@@ -2823,16 +2823,83 @@ public sealed class SimDataNoticeTests : IDisposable
     }
 
     [Fact]
-    public async Task NotCheckedNotice_ToolsUpdateOfASelection_KeepsTheSentence()
+    public async Task NotCheckedNotice_ToolsUpdateOfASelection_TakesOnlyTheInstancesOfTheSelectionOutOfTheCount()
     {
-        // A review of some rows does not compare the other instances, so the sentence stays true.
+        // A review of some rows compares only their instances: the others still got no check.
         var (vm, instances, _) = await WithNotCheckedNoticeAsync();
         await SelectAsync(vm, SimDataB);
 
         await vm.UpdateSimDataFromTuningCommand.ExecuteAsync(null);
         await vm.SimDataChecksForTesting;
 
-        vm.SimDataNoticeText.Should().Contain(NotCheckedNotice(instances));
+        vm.SimDataNoticeText.Should().Be(
+            $"The SimData of buff_b differs from its tuning in 1 value. {NotCheckedNotice(instances - 1)}",
+            "the review compared buff_b: it gets the notice that its check would have made, and it leaves the count");
+    }
+
+    [Fact]
+    public async Task NotCheckedNotice_AReviewThatCannotReadTheCombinedTuning_KeepsTheCount()
+    {
+        // With a combined tuning that cannot be read, a SimData with no tuning of its own was not compared: its tuning
+        // can be in that combined tuning. So no instance leaves the count.
+        var (vm, instances, _) = await WithNotCheckedNoticeAsync();
+        await ReplaceAsync(vm, new ResourceKey(SimDataCheckInput.CombinedTuningTypeId, 0, 0x99), "not a combined tuning"u8.ToArray());
+        vm.SimDataNoticeText.Should().Be(NotCheckedNotice(instances));
+
+        await vm.ReviewSimDataNoticeCommand.ExecuteAsync(null);
+        await vm.SimDataChecksForTesting;
+
+        vm.SimDataNoticeText.Should().Be(NotCheckedNotice(instances), vm.StatusMessage);
+    }
+
+    [Fact]
+    public async Task NotCheckedNotice_ASecondCommandAddsItsInstances_AndTheCountDoesNotGoDown()
+    {
+        // The combined tuning skips every instance. A module tuning file then skips only the module group: the
+        // instances of the first command still got no check, so the count stays the union of both.
+        const int modules = MainWindowViewModel.SimDataRestoreCheckLimit + 1;
+        var combined = new ResourceKey(SimDataCheckInput.CombinedTuningTypeId, 0, 0x99);
+        var package = CreatePackageWithModuleTuning(modules);
+        package.AddResource(combined, CombinedTuning(5));
+        package.AddResource(SimDataB, SimData("buff_b", 5));
+        var vm = await OpenAsync(package);
+        await ReplaceAsync(vm, combined, CombinedTuning(7));
+        vm.SimDataNoticeText.Should().Be(NotCheckedNotice(modules + 1));
+
+        await CommitTuningAsync(vm, ModuleTuningKey, ModuleTuningText(5));
+
+        vm.SimDataNoticeText.Should().Be(NotCheckedNotice(modules + 1));
+    }
+
+    [Fact]
+    public async Task Restore_AboveTheLimit_ThenToolsUpdateWithTheRestoredRowsSelected_TakesTheSentenceAway()
+    {
+        // The status of the restore names Tools > Update SimData from Tuning for the selected rows. That review
+        // compares every instance that the restore skipped, so the notice may not still say that they got no check.
+        const int count = MainWindowViewModel.SimDataRestoreCheckLimit + 1;
+        var package = DbpfPackage.CreateNew();
+        for (ulong i = 0; i < count; i++)
+        {
+            ulong instance = 100 + i;
+            package.AddResource(new ResourceKey(TuningType, 0, instance), Tuning($"buff_x{i}", instance, 9));
+            package.AddResource(new ResourceKey(SimDataTuningCheck.SimDataTypeId, BuffGroup, instance), SimData($"buff_x{i}", 9));
+        }
+
+        // Only the SimData rows are selected, so the command reviews the selection and not the package.
+        var vm = await OpenAsync(package);
+        vm.SelectedResources.Clear();
+        foreach (var row in vm.Resources.Where(r => r.Key.ResourceType == SimDataTuningCheck.SimDataTypeId))
+            vm.SelectedResources.Add(row);
+        vm.ToggleDeletedCommand.Execute(null);
+        vm.ToggleDeletedCommand.Execute(null);
+        await vm.SimDataChecksForTesting;
+        vm.SimDataNoticeText.Should().Be(NotCheckedNotice(count));
+        vm.StatusMessage.Should().EndWith("use Tools > Update SimData from Tuning.");
+
+        await vm.UpdateSimDataFromTuningCommand.ExecuteAsync(null);
+        await vm.SimDataChecksForTesting;
+
+        vm.HasSimDataNotice.Should().BeFalse(vm.SimDataNoticeText);
     }
 
     [Fact]
@@ -2847,7 +2914,7 @@ public sealed class SimDataNoticeTests : IDisposable
     }
 
     [Fact]
-    public async Task Commit_OfACombinedTuning_WithTheSettingOff_StartsNoCheck_AndSetsNoStatusOfSkippedInstances()
+    public async Task Commit_OfACombinedTuning_WithTheSettingOff_StartsNoCheck_AndTheNoticeCountsNoInstance()
     {
         const int count = MainWindowViewModel.SimDataRestoreCheckLimit + 1;
         var combined = new ResourceKey(SimDataCheckInput.CombinedTuningTypeId, 0, 0x99);
