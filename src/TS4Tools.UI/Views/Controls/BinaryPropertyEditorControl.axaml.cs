@@ -236,19 +236,25 @@ public partial class BinaryPropertyEditorControl : UserControl
     /// <param name="item">The row.</param>
     /// <param name="data">The data of the row.</param>
     /// <param name="runEditor">Runs the editor on the file and waits; false if there was no process to wait for.</param>
-    internal static async Task RunHexEditAsync(PropertyItem item, byte[] data, Func<string, Task<bool>> runEditor)
+    /// <param name="writeFile">Writes the data to the file; null writes it with <see cref="File.WriteAllBytesAsync(string, byte[], CancellationToken)"/>.
+    /// A test holds the write here.</param>
+    internal static async Task RunHexEditAsync(PropertyItem item, byte[] data, Func<string, Task<bool>> runEditor,
+        Func<string, byte[], Task>? writeFile = null)
     {
         var tempPath = Path.Combine(Path.GetTempPath(), $"ts4tools_{item.Name}_{Guid.NewGuid():N}.bin");
-        // The host (the main window) records the editor from right before its start, so that a close of the window
-        // asks while it is open, and holds the edit as pending from its exit until the row has the data (issue #324).
+        // The host (the main window) records the editor from before the write of its file: it does not close while
+        // the editor is being started (issue #358), a close of the window asks while the editor is open, and the
+        // edit is pending from the exit of the editor until the row has the data (issue #324).
         IExternalProgramRecord? program = null;
         try
         {
             bool waited;
             try
             {
-                await File.WriteAllBytesAsync(tempPath, data);
                 program = item.BeginExternalProgram("Hex editor", tempPath);
+                if (writeFile != null) await writeFile(tempPath, data);
+                else await File.WriteAllBytesAsync(tempPath, data);
+                program?.ProgramStarted();
                 waited = await runEditor(tempPath);
             }
             catch (Exception ex)

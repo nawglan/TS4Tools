@@ -51,10 +51,18 @@ public readonly record struct ExternalProgramStart(string Program, string Proper
 
 /// <summary>
 /// The record of an external program of a property grid row (<see cref="ExternalProgramStart"/>) in its host, from
-/// right before the program starts until the data that it returned is applied or kept. Dispose it at the end.
+/// before the file of the program is written until the data that it returned is applied or kept. The program is
+/// being started until <see cref="ProgramStarted"/>, then open until <see cref="ProgramExited"/>. Dispose the record
+/// at the end.
 /// </summary>
 public interface IExternalProgramRecord : IDisposable
 {
+    /// <summary>
+    /// The file of the program is written, and the program starts right after this call: it is open from here.
+    /// Until this call the program is being started, and the host does not close (issue #358).
+    /// </summary>
+    void ProgramStarted();
+
     /// <summary>
     /// The program exited. It is no longer open, and its data is applied or kept until <see cref="IDisposable.Dispose"/>.
     /// </summary>
@@ -412,7 +420,8 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
     /// <summary>
     /// Records an external program that a command of this row starts on <paramref name="file"/> in the host of the
     /// tree, such as the main window, which asks before it closes while the program is open (issue #324). Call it
-    /// right before the program starts.
+    /// before the file is written (the host does not close while the program is being started, issue #358), and
+    /// call <see cref="IExternalProgramRecord.ProgramStarted"/> right before the program starts.
     /// </summary>
     /// <param name="program">The name of the program, with a capital letter, such as "Hex editor".</param>
     /// <param name="file">The file that the program works on.</param>

@@ -139,6 +139,12 @@ The close of the main window while an external program is open (#324):
 - A helper that is read-only (it cannot return changes) gets no question.
 - A program that starts while the close is in progress stops the close. The status is "The window stays open. An
   external program started while the window was closing: <program> for <resource>. Try again."
+- While a program is being started, the close of the window is refused with no question (#358). The start is the
+  time from the command (the text editor, the hex editor, a helper, or Edit on a binary row) until the program is
+  open: TS4Tools reads the resource and writes the file of the program then. The status is "The window stays open.
+  An external program is being started: <program> for <resource>. Try again.", with ", and <n> more" after the first
+  program when more programs are being started. Close the window again when the program is open: the close then asks
+  the question above. The start of a read-only helper does not stop the close.
 - The close of only the package (not the window) asks no question while a program is open. After the hex editor
   of a binary row exits, it is refused in the same way as the close of the window until the row has the data.
 

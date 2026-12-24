@@ -1055,6 +1055,8 @@ public sealed class PropertyGridOutsideChangeTests : IAsyncDisposable
 
         private sealed class Record(List<string> log, Func<int> writes) : IExternalProgramRecord
         {
+            public void ProgramStarted() => log.Add("started");
+
             public void ProgramExited() => log.Add($"exited, writes {writes()}");
 
             public void Dispose() => log.Add($"disposed, writes {writes()}");
@@ -1074,16 +1076,22 @@ public sealed class PropertyGridOutsideChangeTests : IAsyncDisposable
         var row = top.Children!.Single(p => p.Name == nameof(StrictBytesHolder.Payload));
         string? seen = null;
 
+        // Issue #358: the record begins before the file is written and is open after it.
         await BinaryPropertyEditorControl.RunHexEditAsync(row, [0, 0], async file =>
         {
             seen = file;
-            log.Should().ContainSingle("the record begins before the editor starts");
+            log.Should().Equal($"begin Hex editor Payload {file}", "file written", "started");
             await File.WriteAllBytesAsync(file, [5, 6]);
             return true;
+        }, async (file, data) =>
+        {
+            log.Should().ContainSingle("the record begins before the file is written").Which.Should().StartWith("begin ");
+            await File.WriteAllBytesAsync(file, data);
+            log.Add("file written");
         });
 
         holder.Inner.Payload.Should().Equal(5, 6);
-        log.Should().Equal($"begin Hex editor Payload {seen}", "exited, writes 0", "disposed, writes 1");
+        log.Should().Equal($"begin Hex editor Payload {seen}", "file written", "started", "exited, writes 0", "disposed, writes 1");
     }
 
     [Theory]
@@ -1105,7 +1113,7 @@ public sealed class PropertyGridOutsideChangeTests : IAsyncDisposable
         });
 
         if (!throws) File.Delete(seen!);
-        log.Should().Equal($"begin Hex editor Payload {seen}", "disposed, writes 0");
+        log.Should().Equal($"begin Hex editor Payload {seen}", "started", "disposed, writes 0");
     }
 
     /// <summary>A binary row with a hex editor that stays open until the test ends it.</summary>
@@ -1150,6 +1158,120 @@ public sealed class PropertyGridOutsideChangeTests : IAsyncDisposable
         vm.ExternalEditsPendingForTesting.Should().Be(0);
         (await vm.PrepareWindowCloseAsync()).Should().BeTrue("nothing is open or pending any more");
         _opsDialogs.Choices.Should().ContainSingle();
+    }
+
+    /// <summary>The name of the resource of <see cref="StblKey"/> as the status of the close gives it.</summary>
+    private static string StblResourceName(MainWindowViewModel vm) => vm.SelectedResource!.ShownName is { Length: > 0 } shown
+        ? shown
+        : $"TGI {StblKey.ResourceType:X8}-{StblKey.ResourceGroup:X8}-{StblKey.Instance:X16}";
+
+    [Fact]
+    public async Task MainWindow_HexEditOfAGridRowIsBeingStarted_TheCloseIsRefusedWithNoQuestion()
+    {
+        // Issue #358: the file of the editor is written before the editor starts. The window must not close then.
+        var vm = await OpenAsync();
+        await SelectAsync(vm, StblKey);
+        if (!vm.ShowPropertyGrid) vm.TogglePropertyGridCommand.Execute(null);
+        var row = vm.CurrentPropertyGrid!.Properties[0];
+        var resource = StblResourceName(vm);
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var exit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var run = BinaryPropertyEditorControl.RunHexEditAsync(row, [0, 0], async file =>
+        {
+            started.SetResult(file);
+            await exit.Task;
+            return true;
+        }, async (file, data) =>
+        {
+            reached.SetResult();
+            await release.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            await File.WriteAllBytesAsync(file, data);
+        });
+        await reached.Task.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+        vm.ExternalProgramsStartingForTesting.Should().Be(1);
+        vm.ExternalProgramsRunningForTesting.Should().Be(0);
+
+        var canClose = await vm.PrepareWindowCloseAsync();
+
+        canClose.Should().BeFalse("the editor is being started");
+        _opsDialogs.Choices.Should().BeEmpty();
+        vm.StatusMessage.Should().Be(
+            $"The window stays open. An external program is being started: Hex editor for the property {row.Name} of {resource}. Try again.");
+
+        release.SetResult();
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+        vm.ExternalProgramsStartingForTesting.Should().Be(0);
+        vm.ExternalProgramsRunningForTesting.Should().Be(1);
+
+        exit.SetResult();
+        await run;
+        vm.ExternalProgramsRunningForTesting.Should().Be(0);
+        vm.ExternalEditsPendingForTesting.Should().Be(0);
+        (await vm.PrepareWindowCloseAsync()).Should().BeTrue("nothing is being started, open or pending any more");
+    }
+
+    [Fact]
+    public async Task MainWindow_HexEditOfAGridRowTheWriteOfTheFileFails_NothingStaysRecordedAndTheRowHasANotice()
+    {
+        var vm = await OpenAsync();
+        await SelectAsync(vm, StblKey);
+        if (!vm.ShowPropertyGrid) vm.TogglePropertyGridCommand.Execute(null);
+        var row = vm.CurrentPropertyGrid!.Properties[0];
+        var editorRuns = 0;
+
+        await BinaryPropertyEditorControl.RunHexEditAsync(row, [0, 0], _ =>
+        {
+            editorRuns++;
+            return Task.FromResult(true);
+        }, (_, _) => throw new IOException("disk full"));
+
+        editorRuns.Should().Be(0, "the file was not written, so no editor starts");
+        vm.ExternalProgramsStartingForTesting.Should().Be(0);
+        vm.ExternalProgramsRunningForTesting.Should().Be(0);
+        vm.ExternalEditsPendingForTesting.Should().Be(0);
+        await vm.PropertyGridNoticeTask;
+        vm.StatusMessage.Should().Contain($"Hex edit of {row.Name} failed: ").And.Contain("disk full");
+        (await vm.PrepareWindowCloseAsync()).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task MainWindow_GridProgramRecord_FollowsTheStatesFromStartedToDisposed()
+    {
+        var vm = await OpenAsync();
+        await SelectAsync(vm, StblKey);
+        if (!vm.ShowPropertyGrid) vm.TogglePropertyGridCommand.Execute(null);
+        var start = new ExternalProgramStart("Hex editor", "Payload", Path.Combine(_tempDir, "edit.bin"));
+        void Should(int starting, int running, int pending)
+        {
+            vm.ExternalProgramsStartingForTesting.Should().Be(starting, "programs being started");
+            vm.ExternalProgramsRunningForTesting.Should().Be(running, "programs open");
+            vm.ExternalEditsPendingForTesting.Should().Be(pending, "edits pending");
+        }
+
+        var record = vm.CurrentPropertyGrid!.ExternalProgram!(start);
+        Should(1, 0, 0);
+        record.ProgramStarted();
+        Should(0, 1, 0);
+        record.ProgramStarted();
+        Should(0, 1, 0);
+        record.ProgramExited();
+        Should(0, 0, 1);
+        record.ProgramStarted();
+        Should(0, 0, 1);
+        record.Dispose();
+        Should(0, 0, 0);
+        record.ProgramStarted();
+        Should(0, 0, 0);
+
+        // An exit with no earlier start (the editor did not report it) still keeps the edit.
+        var noStart = vm.CurrentPropertyGrid!.ExternalProgram!(start);
+        Should(1, 0, 0);
+        noStart.ProgramExited();
+        Should(0, 0, 1);
+        noStart.Dispose();
+        Should(0, 0, 0);
     }
 
     [Theory]

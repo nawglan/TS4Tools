@@ -22,6 +22,35 @@ public sealed class GatedHelperClipboard : FakeClipboardService
     }
 
     /// <summary>
+    /// A clipboard for a helper whose process stays open (issue #358): the helper program is open until the test
+    /// completes <paramref name="result"/>. The wait of the first constructor is before the start of the program, so
+    /// it is the time that the program is being started. Here the wait is in the process: it ends when the file
+    /// <paramref name="gateFile"/> exists, and that file is made when <paramref name="result"/> completes.
+    /// </summary>
+    /// <param name="result">The result of the helper; the test completes it.</param>
+    /// <param name="gateFile">The file that the process waits for.</param>
+    /// <returns>The clipboard.</returns>
+    public static GatedHelperClipboard ForOpenProgram(Task<byte[]?> result, string gateFile) => new(result, gateFile);
+
+    private GatedHelperClipboard(Task<byte[]?> result, string gateFile)
+    {
+        OnSetHelperData = _ =>
+        {
+            _reached.TrySetResult();
+            return Task.CompletedTask;
+        };
+        OnGetHelperData = () => result;
+        _ = result.ContinueWith(_ => File.WriteAllText(gateFile, ""), CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+    }
+
+    /// <summary>The arguments of a shell helper that waits for <paramref name="gateFile"/> (the clipboard form).</summary>
+    /// <param name="gateFile">The file that ends the process.</param>
+    /// <returns>The arguments for the command <c>sh</c>.</returns>
+    public static string WaitForGateArguments(string gateFile) =>
+        $"-c \"while [ ! -e \\\"$0\\\" ] && [ -d \\\"${{0%/*}}\\\" ]; do sleep 0.02; done\" \"{gateFile}\"";
+
+    /// <summary>
     /// Completes when the resource is handed to the helper: the view model then waits for the helper.
     /// </summary>
     public Task Reached => _reached.Task;
