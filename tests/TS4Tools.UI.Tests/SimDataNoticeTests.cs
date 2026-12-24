@@ -2315,6 +2315,55 @@ public sealed class SimDataNoticeTests : IDisposable
         vm.SimDataNoticeText.Should().Be("The SimData of buff_b differs from its tuning in 2 values.");
     }
 
+    /// <summary>
+    /// A module SimData (group <see cref="SimDataTuningCheck.ModuleGroup"/>) whose one instance is the class
+    /// <paramref name="name"/> of a module tuning, with one column <c>c</c>.
+    /// </summary>
+    private static byte[] ModuleSimData(string name, int c) =>
+        SimDataXml.FromXml(Encoding.UTF8.GetBytes($"""
+            <SimData version="0x00000101" u="0x00000000">
+              <Instances>
+                <I name="{name}" schema="S" type="Object"><T name="c">{c}</T></I>
+              </Instances>
+              <Schemas>
+                <Schema name="S" schema_hash="0x00000001">
+                  <Columns><Column name="c" type="Int32" flags="0x00000000"/></Columns>
+                </Schema>
+              </Schemas>
+            </SimData>
+            """));
+
+    [Fact]
+    public async Task Delete_OfAModuleTuning_ChecksTheModuleSimDataOfAnotherInstance_AndTheNoticeGoes()
+    {
+        // The module tuning file and the module SimData have different instances: the library pairs them by the name
+        // of the class (SimDataCheckInput). The SimData gets its notice from a replace of the SimData.
+        var moduleTuning = new ResourceKey(SimDataCheckInput.ModuleTuningTypeId, 0, 0x10);
+        var moduleSimData = new ResourceKey(SimDataTuningCheck.SimDataTypeId, SimDataTuningCheck.ModuleGroup, 0x20);
+        var package = DbpfPackage.CreateNew();
+        package.AddResource(moduleTuning,
+            "<M n=\"ui.ui_tuning\" s=\"16\"><C n=\"UiTuning\"><T n=\"c\">4</T></C></M>"u8.ToArray());
+        package.AddResource(moduleSimData, ModuleSimData("ui.ui_tuning.UiTuning", 4));
+        var vm = await OpenAsync(package);
+        _fileSystem.SetupFile("/in/module.bin", ModuleSimData("ui.ui_tuning.UiTuning", 5));
+        _ops.ReplaceFiles.Enqueue("/in/module.bin");
+        await SelectAsync(vm, moduleSimData);
+        await vm.ReplaceResourceCommand.ExecuteAsync(null);
+        await vm.SimDataChecksForTesting;
+        vm.HasSimDataNotice.Should().BeTrue("the module SimData differs from its module class in c");
+        vm.SimDataNoticeText.Should().EndWith("differs from its tuning in 1 value.");
+        await SelectAsync(vm, moduleTuning);
+        int started = vm.SimDataChecksStartedForTesting;
+
+        vm.ToggleDeletedCommand.Execute(null);
+        await vm.SimDataChecksForTesting;
+
+        vm.SimDataChecksStartedForTesting.Should().Be(started + 1,
+            "a module tuning pairs with SimData of other instances, so its delete checks every notice");
+        vm.HasSimDataNotice.Should().BeFalse("no tuning pairs with the module SimData now");
+        vm.SimDataNoticeText.Should().BeEmpty();
+    }
+
     [Fact]
     public async Task Delete_OfAResourceOfAnotherInstance_LeavesTheNoticeAlone()
     {

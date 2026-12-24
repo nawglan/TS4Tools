@@ -191,9 +191,11 @@ The close of the main window while an external program is open (#324):
   notice, because a commit while one of the two was marked deleted compared nothing; a restore that covers more than
   32 instances at once runs it only for the SimData with a notice, and its status gives the number of instances that
   it did not check and names Tools > Update SimData from Tuning. A delete of the tuning of a SimData with a notice runs
-  the check at once. The check removes the notice when no other tuning pairs with the SimData, and it renews the
-  notice when another tuning still pairs (for example a combined tuning that holds the instance). It keeps the notice
-  when a combined tuning of the package cannot be read. A check or a review that cannot compare a SimData (for
+  the check at once. The check compares the SimData with another tuning that still pairs with it (for example a
+  combined tuning that holds the instance): the notice then gets the new count, or it goes when they agree. With no
+  other tuning, the notice goes. A delete of a module tuning runs the check for every SimData with a notice, because a
+  module tuning pairs with SimData of other instances. The check keeps the notice when a combined tuning of the
+  package cannot be read. A check or a review that cannot compare a SimData (for
   example, its tuning cannot be read) keeps its notice. The notice stays with its SimData when you save, and it goes to the new SimData when an import, a paste
   or a change from outside the editor replaces it. The check never changes a SimData, and a tuning
   with no SimData gets none. The setting "Check the SimData after a commit of tuning" (on by default) turns the check
