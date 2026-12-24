@@ -928,6 +928,10 @@ public class SimDataTuningCheckTests
     [InlineData("<I n=\"x\" />", true)]
     [InlineData("<?xml version=\"1.0\"?>\n<!-- c --><M n=\"m\" s=\"1\">", true)]
     [InlineData("\uFEFF<I>", true)]
+    [InlineData("<!-- c: 4 -> 5 --><M n=\"m\" s=\"1\">", true)]
+    [InlineData("<?xml version=\"1.0\" note=\"a>b\"?><I n=\"x\" />", true)]
+    [InlineData("<!-- <M n=\"m\"> --><Instances>", false)]
+    [InlineData("<!-- no end <M n=\"m\">", false)]
     [InlineData("<Instances>", false)]
     [InlineData("DATA", false)]
     [InlineData("", false)]
@@ -1336,6 +1340,241 @@ public class SimDataTuningCheckTests
         results[0].Findings.Should().ContainSingle(f => f.Status == SimDataCellStatus.Differ && f.Path == "c");
         results[1].Outcome.Should().Be(SimDataPairOutcome.Compared);
         results[1].Counts.NotJudgedFor(SimDataNotJudgedReason.Default).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Input_ModuleFileThatCannotBeRead_GivesAnErrorForTheSimDataOfAModuleClass_AndNoTuningForAnotherSimData()
+    {
+        // The class of the SimData can be in the module tuning file that cannot be read, so "no tuning" would say
+        // more than the check knows (GitHub issue 355). A SimData whose name has no dot is no module class.
+        var broken = "<M n=\"ui.ui_tuning\" s=\"1\"><C n=\"UiTuning\"><T n=\"c\">4</T></C>"u8.ToArray();
+        var input = new SimDataCheckInput();
+        input.Add(new ResourceKey(0x03B33DDF, 0, 1), "broken module", broken.Length, Bytes(broken));
+        input.Add(new ResourceKey(0x545AC67A, SimDataTuningCheck.ModuleGroup, 5), "sd module", -1,
+            Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">5</T>", name: "ui.ui_tuning.UiTuning")));
+        input.Add(new ResourceKey(0x545AC67A, 0x1234, 6), "sd plain", -1,
+            Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">5</T>", name: "buff_plain")));
+
+        var results = await RunAsync(input);
+
+        results[0].Outcome.Should().Be(SimDataPairOutcome.Error);
+        results[0].Error.Should().StartWith("the module tuning broken module cannot be read, so its classes are not known: ");
+        results[1].Outcome.Should().Be(SimDataPairOutcome.NoTuning);
+    }
+
+    [Fact]
+    public async Task Input_ModuleFileThatCannotBeRead_AndACombinedTuningThatNamesTheModule_GivesAnError_AndAClassThatTheCombinedTuningStatesIsCompared()
+    {
+        // The combined tuning names the module and states the class Other, not the class UiTuning. Without the broken
+        // file, UiTuning would be a class with defaults only. The broken file can state a value for it, so a
+        // comparison with defaults would say more than the check knows.
+        var broken = "<M n=\"ui.ui_tuning\" s=\"1\"><C n=\"UiTuning\"><T n=\"c\">4</T></C>"u8.ToArray();
+        var combined = "<combined><R n=\"module\"><M n=\"ui.ui_tuning\" s=\"2\"><C n=\"Other\"><T n=\"c\">5</T></C></M></R></combined>"u8.ToArray();
+        var input = new SimDataCheckInput();
+        input.Add(new ResourceKey(SimDataCheckInput.CombinedTuningTypeId, 0, 9), "combined", combined.Length, Bytes(combined));
+        input.Add(new ResourceKey(0x03B33DDF, 0, 1), "broken module", broken.Length, Bytes(broken));
+        input.Add(new ResourceKey(0x545AC67A, SimDataTuningCheck.ModuleGroup, 5), "sd", -1,
+            Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">5</T>", name: "ui.ui_tuning.UiTuning")));
+        input.Add(new ResourceKey(0x545AC67A, SimDataTuningCheck.ModuleGroup, 6), "sd other", -1,
+            Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">5</T>", name: "ui.ui_tuning.Other")));
+
+        var results = await RunAsync(input);
+
+        results[0].Outcome.Should().Be(SimDataPairOutcome.Error);
+        results[0].Error.Should().StartWith("the module tuning broken module cannot be read, so its classes are not known: ");
+        results[1].Outcome.Should().Be(SimDataPairOutcome.Compared);
+        results[1].Findings.Should().NotContain(f => f.Status == SimDataCellStatus.Differ);
+    }
+
+    [Theory]
+    [InlineData("x<M n=\"ui.ui_tuning\" s=\"1\"><C n=\"UiTuning\"><T n=\"c\">4</T></C></M>", true, "The tuning is not valid XML. ")]
+    [InlineData("x<M n=\"ui.ui_tuning\" s=\"1\"><C n=\"UiTuning\"><T n=\"c\">4</T></C></M>", false, "The tuning is not valid XML. ")]
+    [InlineData("<Module n=\"ui.ui_tuning\" />", true, "The root element <Module> is not <I> or <M>.")]
+    [InlineData("<Module n=\"ui.ui_tuning\" />", false, "The root element <Module> is not <I> or <M>.")]
+    [InlineData("not XML", false, "The tuning is not valid XML. ")]
+    public async Task Input_ModuleFileWhoseDataIsNotTuningXml_GivesAnErrorForTheModuleSimData(string text, bool ownFirst, string reason)
+    {
+        // The start of the data does not look like tuning, but the type says that it is module tuning: its classes are
+        // not known, as for a file with an XML error. The SimData of the instance of the file reads it as the tuning
+        // of its instance, and the SimData of another instance through the read of the module files.
+        var input = new SimDataCheckInput();
+        input.Add(new ResourceKey(0x03B33DDF, 0, 1), "odd module", text.Length, Bytes(Encoding.UTF8.GetBytes(text)));
+        void AddOwn() => input.Add(new ResourceKey(0x545AC67A, SimDataTuningCheck.ModuleGroup, 1), "sd own", -1,
+            Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">5</T>", name: "ui.ui_tuning.UiTuning")));
+        if (ownFirst) AddOwn();
+        input.Add(new ResourceKey(0x545AC67A, SimDataTuningCheck.ModuleGroup, 5), "sd other", -1,
+            Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">5</T>", name: "ui.ui_tuning.UiTuning")));
+        if (!ownFirst) AddOwn();
+
+        var results = await RunAsync(input);
+
+        results.Should().HaveCount(2).And.OnlyContain(r => r.Outcome == SimDataPairOutcome.Error);
+        results.Single(r => r.SimDataSource == "sd other").Error.Should()
+            .StartWith("the module tuning odd module cannot be read, so its classes are not known: " + reason);
+        results.Single(r => r.SimDataSource == "sd own").Error.Should().StartWith("the tuning odd module cannot be read: " + reason);
+    }
+
+    [Theory]
+    [InlineData("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!-- LONG -->\n", false)]
+    [InlineData("<!-- LONG -->", false)]
+    [InlineData("", true)]
+    public async Task Input_ModuleFileThatTheQuickTestRefuses_AndTheReaderReads_IsRead(string before, bool utf16)
+    {
+        // A comment of more than 4 KiB before the root, and UTF-16: valid tuning for the XML reader. The module
+        // SimData is compared, and gets no error.
+        string text = before.Replace("LONG", new string('c', 5000), StringComparison.Ordinal)
+            + "<M n=\"ui.ui_tuning\" s=\"1\"><C n=\"UiTuning\"><T n=\"c\">4</T></C></M>";
+        byte[] module = utf16 ? [.. Encoding.Unicode.GetPreamble(), .. Encoding.Unicode.GetBytes(text)] : Encoding.UTF8.GetBytes(text);
+        TuningXml.LooksLikeTuning(module).Should().BeFalse("the test is about data that the quick test refuses");
+        var input = new SimDataCheckInput();
+        input.Add(new ResourceKey(0x03B33DDF, 0, 1), "module", module.Length, Bytes(module));
+        input.Add(new ResourceKey(0x545AC67A, SimDataTuningCheck.ModuleGroup, 5), "sd", -1,
+            Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">5</T>", name: "ui.ui_tuning.UiTuning")));
+
+        var results = await RunAsync(input);
+
+        results.Should().ContainSingle().Which.Outcome.Should().Be(SimDataPairOutcome.Compared);
+        results[0].Findings.Should().ContainSingle(f => f.Status == SimDataCellStatus.Differ && f.Path == "c");
+    }
+
+    [Theory]
+    [InlineData(new byte[] { 0x4C, 0x6F, 0xA7, 0x94, 0x93, 0x40 })]
+    [InlineData(new byte[] { 0xEF, 0xBB, 0xBF, 0x80, 0x3C, 0x4D })]
+    [InlineData(new byte[] { 0x00, 0x00, 0xFE, 0xFF, 0x00, 0x11, 0x00, 0x00 })]
+    public async Task Input_ModuleFileWhoseFirstBytesStopTheXmlReader_GivesAnErrorForTheModuleSimData_AndTheCheckGoesOn(byte[] data)
+    {
+        // The XML reader throws for these bytes when it is made, before it reads an element: the mark of an encoding
+        // that the system does not have, a byte that is not valid after a UTF-8 byte order mark, and a code unit above
+        // U+10FFFF after a UTF-32 byte order mark. That must be the error of the pair, and the check of the other
+        // SimData must go on.
+        var tuning = "<I c=\"Buff\" i=\"buff\" m=\"buffs.buff\" n=\"buff_plain\" s=\"6\"><T n=\"c\">7</T></I>"u8.ToArray();
+        var input = new SimDataCheckInput();
+        input.Add(new ResourceKey(0x03B33DDF, 0, 1), "damaged module", data.Length, Bytes(data));
+        input.Add(new ResourceKey(0x6017E896, 0, 6), "tuning", tuning.Length, Bytes(tuning));
+        input.Add(new ResourceKey(0x545AC67A, SimDataTuningCheck.ModuleGroup, 5), "sd module", -1,
+            Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">5</T>", name: "ui.ui_tuning.UiTuning")));
+        input.Add(new ResourceKey(0x545AC67A, SimDataTuningCheck.Fnv24Lower("buff"), 6), "sd plain", -1,
+            Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">5</T>", name: "buff_plain")));
+
+        var results = await RunAsync(input);
+
+        results.Should().HaveCount(2);
+        results[0].Outcome.Should().Be(SimDataPairOutcome.Error);
+        results[0].Error.Should().StartWith(
+            "the module tuning damaged module cannot be read, so its classes are not known: The tuning is not valid XML. ");
+        results[1].Outcome.Should().Be(SimDataPairOutcome.Compared);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Input_ModuleFileOverTheSizeLimit_GivesAnErrorForTheModuleSimData(bool sizeKnown)
+    {
+        // With a known size the data is not read. With no known size (-1) the data is read, and its length decides.
+        long size = TuningXml.MaxTuningFileSize + 1L;
+        var data = new byte[sizeKnown ? 4 : size];
+        var input = new SimDataCheckInput();
+        input.Add(new ResourceKey(0x03B33DDF, 0, 1), "large module", sizeKnown ? size : -1, Bytes(data));
+        input.Add(new ResourceKey(0x545AC67A, SimDataTuningCheck.ModuleGroup, 5), "sd", -1,
+            Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">5</T>", name: "ui.ui_tuning.UiTuning")));
+
+        var results = await RunAsync(input);
+
+        results.Should().ContainSingle().Which.Outcome.Should().Be(SimDataPairOutcome.Error);
+        results[0].Error.Should().Be("the module tuning large module cannot be read, so its classes are not known: "
+            + $"The tuning file has {size} bytes, more than the limit of {TuningXml.MaxTuningFileSize}.");
+    }
+
+    [Fact]
+    public async Task Input_ModuleFileWithNoData_AndAResourceOfAnotherTypeThatIsNotTuning_GiveNoError()
+    {
+        // No data marks a deleted resource. A resource of another type with the instance of the SimData (an image,
+        // for example) is no tuning file, and that is no error.
+        var image = "not XML"u8.ToArray();
+        var input = new SimDataCheckInput();
+        input.Add(new ResourceKey(0x03B33DDF, 0, 1), "empty module", 0, Bytes([]));
+        input.Add(new ResourceKey(0x00B2D882, 0, 5), "image", image.Length, Bytes(image));
+        input.Add(new ResourceKey(0x545AC67A, SimDataTuningCheck.ModuleGroup, 5), "sd", -1,
+            Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">5</T>", name: "ui.ui_tuning.UiTuning")));
+
+        var results = await RunAsync(input);
+
+        results.Should().ContainSingle().Which.Outcome.Should().Be(SimDataPairOutcome.NoTuning);
+    }
+
+    [Fact]
+    public async Task Input_ModuleFileThatCannotBeRead_GivesNoErrorToASimDataThatPairsWithATuningOfItsInstance()
+    {
+        // The SimData has a name with a dot, and it pairs with the instance tuning of its instance. The broken module
+        // file has nothing to do with it, so the pair is compared.
+        var broken = "<M n=\"ui.ui_tuning\" s=\"1\"><C n=\"UiTuning\"><T n=\"c\">4</T></C>"u8.ToArray();
+        var tuning = "<I c=\"Buff\" i=\"buff\" m=\"buffs.buff\" n=\"buff.dotted\" s=\"5\"><T n=\"c\">7</T></I>"u8.ToArray();
+        var input = new SimDataCheckInput();
+        input.Add(new ResourceKey(0x03B33DDF, 0, 1), "broken module", broken.Length, Bytes(broken));
+        input.Add(new ResourceKey(0x6017E896, 0, 5), "tuning", tuning.Length, Bytes(tuning));
+
+        // The module SimData comes first: it makes the check read the broken file, so the error is known when the
+        // SimData with the instance tuning is paired.
+        input.Add(new ResourceKey(0x545AC67A, SimDataTuningCheck.ModuleGroup, 7), "sd module", -1,
+            Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">5</T>", name: "ui.ui_tuning.UiTuning")));
+        input.Add(new ResourceKey(0x545AC67A, SimDataTuningCheck.Fnv24Lower("buff"), 5), "sd", -1,
+            Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">5</T>", name: "buff.dotted")));
+
+        var results = await RunAsync(input);
+
+        results.Should().HaveCount(2);
+        results[0].Outcome.Should().Be(SimDataPairOutcome.Error, "the module file error is known from here on");
+        results[1].Outcome.Should().Be(SimDataPairOutcome.Compared);
+        results[1].Findings.Should().ContainSingle(f => f.Status == SimDataCellStatus.Differ && f.Path == "c");
+    }
+
+    [Fact]
+    public async Task Input_ModuleFileThatCannotBeRead_KeepsThePairingWarningOfASimDataWithTwoTuningsOfItsInstance()
+    {
+        // Two instance tunings have the instance, and the group of the SimData chooses none: that result with its
+        // warning stays, and the broken module file adds no error.
+        var broken = "<M n=\"ui.ui_tuning\" s=\"1\"><C n=\"UiTuning\"><T n=\"c\">4</T></C>"u8.ToArray();
+        var first = "<I c=\"Buff\" i=\"buff\" m=\"buffs.buff\" n=\"buff.dotted\" s=\"5\"><T n=\"c\">7</T></I>"u8.ToArray();
+        var second = "<I c=\"Trait\" i=\"trait\" m=\"traits.traits\" n=\"trait.dotted\" s=\"5\"><T n=\"c\">7</T></I>"u8.ToArray();
+        var input = new SimDataCheckInput();
+        input.Add(new ResourceKey(0x03B33DDF, 0, 1), "broken module", broken.Length, Bytes(broken));
+        input.Add(new ResourceKey(0x6017E896, 0, 5), "first", first.Length, Bytes(first));
+        input.Add(new ResourceKey(0xCB5FDDC7, 0, 5), "second", second.Length, Bytes(second));
+        input.Add(new ResourceKey(0x545AC67A, SimDataTuningCheck.ModuleGroup, 7), "sd module", -1,
+            Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">5</T>", name: "ui.ui_tuning.UiTuning")));
+        input.Add(new ResourceKey(0x545AC67A, 0x00123456, 5), "sd", -1,
+            Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">5</T>", name: "buff.dotted")));
+
+        var results = await RunAsync(input);
+
+        results.Should().HaveCount(2);
+        results[0].Outcome.Should().Be(SimDataPairOutcome.Error, "the module file error is known from here on");
+        results[1].Outcome.Should().NotBe(SimDataPairOutcome.Error);
+        results[1].Error.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Input_ModuleFileThatCannotBeRead_WithASimDataOfItsInstance_GivesAnErrorForAModuleSimDataOfAnotherInstance(bool ownFirst)
+    {
+        // The SimData of instance 1 reads the file as the tuning of its instance. A module SimData of another instance
+        // must get the error of that file too, before and after that SimData in the input.
+        var broken = "<M n=\"ui.ui_tuning\" s=\"1\"><C n=\"UiTuning\"><T n=\"c\">4</T></C>"u8.ToArray();
+        var input = new SimDataCheckInput();
+        input.Add(new ResourceKey(0x03B33DDF, 0, 1), "broken module", broken.Length, Bytes(broken));
+        void AddOwn() => input.Add(new ResourceKey(0x545AC67A, SimDataTuningCheck.ModuleGroup, 1), "sd own", -1,
+            Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">5</T>", name: "ui.ui_tuning.Other")));
+        if (ownFirst) AddOwn();
+        input.Add(new ResourceKey(0x545AC67A, SimDataTuningCheck.ModuleGroup, 5), "sd other", -1,
+            Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">5</T>", name: "ui.ui_tuning.UiTuning")));
+        if (!ownFirst) AddOwn();
+
+        var results = await RunAsync(input);
+
+        results.Should().HaveCount(2).And.OnlyContain(r => r.Outcome == SimDataPairOutcome.Error);
+        results.Single(r => r.SimDataSource == "sd other").Error.Should()
+            .StartWith("the module tuning broken module cannot be read, so its classes are not known: ");
     }
 
     [Fact]

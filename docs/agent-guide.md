@@ -1285,6 +1285,11 @@ Limits:
 - A list of very many wide items can end as "too complex": the comparison of one SimData stops at a step limit
   (`SimDataTuningCheck.MaxSteps`) and gives an `error:` line.
 - It does not read the game, so a mod SimData whose tuning is in the game, or in another package, has no tuning.
+- When a module tuning file (type `0x03B33DDF`) of the input cannot be read (for example an XML error, a root that is
+  not `<I>` or `<M>`, or a file over the size limit), a SimData gets an `error:` line that names the file when no instance tuning (a
+  tuning that is not a module) has its instance and it has a name of the form `module.Class` that no tuning that was
+  read states, because its class can be in that file. Each such
+  SimData gets the line, so `simdata update` writes nothing then, or the other SimData with `--partial`.
 - On the game data of December 2026 (413 `Simulation*.package` files, each one input) it found no difference and no
   error in 208,579 pairs. It compared 1,624,127 cells and did not judge 1,148,090. The real-data test
   `SimDataTuningCheckRealDataTests` runs this check. Nothing that the command reports was checked in the game.

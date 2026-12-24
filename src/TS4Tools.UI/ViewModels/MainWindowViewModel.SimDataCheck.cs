@@ -23,11 +23,14 @@ namespace TS4Tools.UI.ViewModels;
 /// <see cref="NewResourceForOutsideChange"/>. Add Resource adds a new default resource and starts no check: it adds
 /// an empty entry (the check skips empty data) and then writes the data of a new wrapper into the package directly. A
 /// batch does not start it: an import, a paste, Duplicate, the DBC clean up and a merge of names (they write through
-/// <see cref="NewResource"/> with their holder, or into the package directly). A commit of combined tuning does not
-/// start it either (see <see cref="NoteResourceDataWritten"/>). Tools > Update SimData from Tuning covers them. Two
-/// commands that write no data start it too: Delete (<see cref="NoteSimDataDeletedMarksChanged"/>), for a restore of a
-/// SimData or of another resource of its instance (its tuning) that was marked deleted, for a restore of a combined
-/// tuning or of a module tuning file (then for every live SimData of the package, with a limit), for a delete of
+/// <see cref="NewResource"/> with their holder, or into the package directly). Tools > Update SimData from Tuning
+/// covers them. A write starts the check for the SimData of its instance. A write of a module tuning file also starts
+/// it for every live SimData of the module group, and a write of a combined tuning for every live SimData of the
+/// package, with a limit (<see cref="NoteResourceDataWritten"/>, DECISIONS.md D-0011). Two commands that write no data
+/// start it too: Delete (<see cref="NoteSimDataDeletedMarksChanged"/>), for a restore of a SimData or of another
+/// resource of its instance (its tuning) that was marked deleted, for a restore of a combined tuning (then for every
+/// live SimData of the package, with a limit) or of a module tuning file (then also for every live SimData of the
+/// module group, with a limit), for a delete of
 /// another resource of an instance with a notice that is shown (its tuning), and for a delete of a combined tuning or
 /// of a module tuning file (then for every notice that is shown, because such a tuning pairs with SimData of other
 /// instances); and Resource Details when it gives a SimData with a notice a new key
@@ -50,6 +53,12 @@ namespace TS4Tools.UI.ViewModels;
 /// check or a review that cannot compare a SimData (an error of the SimData or of its tuning, or a combined tuning that
 /// cannot be read when the SimData has no tuning) keeps its notice and does not make one. Cancel keeps every notice,
 /// and the notices that the review made for the checks that it took over.</para>
+/// <para>The sentence about instances that got no check: a commit or a restore that gives more than
+/// <see cref="SimDataRestoreCheckLimit"/> instances to check runs the check only for the instances of a SimData with a
+/// notice, and the notice then counts the others (<see cref="_simDataNotChecked"/>, DECISIONS.md D-0011). Review and
+/// Update... of the notice reviews the SimData of those instances too. An instance leaves the count when a check or a
+/// review compared every SimData of it: that pass makes the notice of each SimData of it that differs. The sentence
+/// goes with the last instance, on Dismiss, and when the package closes or another package opens.</para>
 /// <para>Identity: a package can hold two live SimData with one key. Each SimData of a check or a review is its index
 /// entry, not its key: the input of the library gets a unique file token for each entry
 /// (<see cref="SimDataReadScope.Register"/>), and each result gives back the token of its SimData and of its
@@ -136,24 +145,55 @@ public partial class MainWindowViewModel
         public CancellationTokenSource Cts { get; } = new();
     }
 
-    /// <summary>Whether the window shows the notice of SimData that differs from its tuning.</summary>
-    public bool HasSimDataNotice => _simDataNotices.Values.Any(IsShown);
+    /// <summary>
+    /// The instances that a command above <see cref="SimDataRestoreCheckLimit"/> gave to check and did not check
+    /// (<see cref="StartSimDataChecksWithLimit"/>). The notice counts them. An instance leaves the set when a check
+    /// or a review compared every SimData of it (<see cref="ApplySimDataVerdicts"/>). The set is emptied when the user
+    /// dismisses the notice and when the package closes (DECISIONS.md D-0011).
+    /// </summary>
+    /// <remarks>
+    /// <para>It is in the notice and not in the status line. A commit can be a step of another command (a save, Save
+    /// As, a close, a change of the selection), and that command sets its own status after the commit: a sentence in
+    /// the status line is replaced before the user can read it. Nothing replaces the notice.</para>
+    /// <para>It is a set and not a count. A second command adds its instances to those of the first, so the number
+    /// does not go down while SimData that got no check remain. And a review of some rows removes exactly the
+    /// instances that it compared: the status of a restore names that review (DECISIONS.md D-0010).</para>
+    /// </remarks>
+    private readonly HashSet<ulong> _simDataNotChecked = [];
 
-    /// <summary>The text of the notice, or an empty text. It counts only the notices that are shown (<see cref="IsShown"/>).</summary>
+    /// <summary>
+    /// Whether the window shows the notice: a SimData differs from its tuning, or a command did not check the SimData
+    /// of some instances because of the limit.
+    /// </summary>
+    public bool HasSimDataNotice => _simDataNotChecked.Count > 0 || _simDataNotices.Values.Any(IsShown);
+
+    /// <summary>
+    /// The text of the notice, or an empty text. It counts only the notices that are shown (<see cref="IsShown"/>).
+    /// When a command did not check some instances because of the limit, a sentence that counts them comes last
+    /// (<see cref="SimDataNotCheckedNotice"/>).
+    /// </summary>
     public string SimDataNoticeText
     {
         get
         {
+            string notChecked = _simDataNotChecked.Count > 0 ? SimDataNotCheckedNotice(_simDataNotChecked.Count) : string.Empty;
             var shown = _simDataNotices.Values.Where(IsShown).ToList();
-            if (shown.Count == 0) return string.Empty;
+            if (shown.Count == 0) return notChecked;
             int values = shown.Sum(n => n.Differ);
-            if (shown.Count == 1)
-            {
-                return $"The SimData of {shown[0].Name} differs from its tuning in {SimDataUpdateReviewViewModel.Count(values, "value")}.";
-            }
-            return $"{shown.Count:N0} SimData resources differ from their tuning in {SimDataUpdateReviewViewModel.Count(values, "value")}.";
+            string differs = shown.Count == 1
+                ? $"The SimData of {shown[0].Name} differs from its tuning in {SimDataUpdateReviewViewModel.Count(values, "value")}."
+                : $"{shown.Count:N0} SimData resources differ from their tuning in {SimDataUpdateReviewViewModel.Count(values, "value")}.";
+            return notChecked.Length == 0 ? differs : $"{differs} {notChecked}";
         }
     }
+
+    /// <summary>
+    /// The sentence of the notice for instances that a command gave to check and did not check because of
+    /// <see cref="SimDataRestoreCheckLimit"/>. "Review and Update..." of the notice reviews the SimData of those
+    /// instances too (<see cref="ReviewSimDataNoticeAsync"/>), so the sentence names no command.
+    /// </summary>
+    internal static string SimDataNotCheckedNotice(int instances) =>
+        $"The SimData of {SimDataUpdateReviewViewModel.Count(instances, "instance")} was not checked against its tuning.";
 
     /// <summary>
     /// Whether a notice is shown and counted: not while its SimData is marked deleted (GitHub issue 347, point 6). The
@@ -172,8 +212,8 @@ public partial class MainWindowViewModel
     /// <param name="deleted">The entries that the command marked deleted (they had no mark before).</param>
     /// <returns>The instances that the restore gave to check and that got no check because of
     /// <see cref="SimDataRestoreCheckLimit"/>, for the status of the command: their count, and whether the restore gave
-    /// every live SimData of the package (it restored a combined tuning or a module tuning file). Nothing skipped when
-    /// the setting is off.</returns>
+    /// SimData of other instances (it restored a combined tuning or a module tuning file). Nothing skipped when the
+    /// setting is off.</returns>
     /// <remarks>
     /// <para>A replace marks the old entry deleted too, but it moves the notice to the new entry in the same step
     /// (<see cref="MoveSimDataNotices"/>), so nothing shown changes there.</para>
@@ -202,20 +242,23 @@ public partial class MainWindowViewModel
     /// not read the resource to find out if it is tuning (GitHub issue 351, point 3): the check reads it for that, so a
     /// read here is the same read, done in the command on the UI thread. A check that finds no tuning in it compares
     /// the SimData as before.</para>
-    /// <para>A restore of a combined tuning (<see cref="SimDataCheckInput.CombinedTuningTypeId"/>) or of a module
-    /// tuning file (<see cref="SimDataCheckInput.ModuleTuningTypeId"/>) gives every live SimData of the package to the
-    /// check: such a tuning pairs with SimData of other instances, and a delete of it removed the notice of each
-    /// SimData that paired with it (DECISIONS.md D-0010). The same pass over the entries finds them. A commit of
-    /// combined tuning still starts no check (<see cref="NoteResourceDataWritten"/>).</para>
+    /// <para>A restore of a combined tuning (<see cref="SimDataCheckInput.CombinedTuningTypeId"/>) gives every live
+    /// SimData of the package to the check, and a restore of a module tuning file
+    /// (<see cref="SimDataCheckInput.ModuleTuningTypeId"/>) gives the live SimData of its own instance and every live
+    /// SimData of the module group (<see cref="SimDataTuningReachOf"/>): such a tuning pairs with SimData of other
+    /// instances, and a delete of it removed the notice of each SimData that paired with it (DECISIONS.md D-0010 and
+    /// D-0011). The same pass over the entries finds them. A commit of such a tuning gives the same instances
+    /// (<see cref="NoteResourceDataWritten"/>).</para>
     /// <para>A restore of many rows is a batch, and a batch starts no check (see the remarks of this file): each
     /// check makes one pass over the entries of the package and reads each combined tuning of the package, and each
     /// module tuning file when the SimData has no tuning of its own. So when the
     /// command gives more than <see cref="SimDataRestoreCheckLimit"/> instances to check, only the instances of a
     /// SimData with a notice get the check: no more than the notices, and each of them shows a text that can be old.
     /// The method returns the count of the others, and the status of the command names Tools > Update SimData from
-    /// Tuning for them (GitHub issue 351, point 2). When the restore gave every live SimData of the package, the
-    /// selected row is the tuning, and that command with that selection finds no SimData. So the status then says to
-    /// select every row first.</para>
+    /// Tuning for them (GitHub issue 351, point 2). When the restore gave SimData of other instances (it restored a
+    /// combined tuning or a module tuning file), the selected row is the tuning, and that command with that selection
+    /// finds no SimData of the other instances. So the status then says to select every row first
+    /// (<see cref="SimDataNotCheckedText"/>).</para>
     /// <para>With the setting off, neither a delete nor a restore starts a check. A notice that a restore shows
     /// again, and the notice of an instance whose tuning was marked deleted, keep their text until the next check,
     /// review or save.</para>
@@ -230,10 +273,11 @@ public partial class MainWindowViewModel
 
         // An instance counts when the command restored a SimData of it, or another resource of it (its tuning) while a
         // SimData of it is live: the check then pairs that SimData with it again. A restored combined tuning or module
-        // tuning file pairs with SimData of other instances, so then every live SimData of the package counts.
+        // tuning file pairs with SimData of other instances: then every live SimData of the package counts, or every
+        // live SimData of the module group (SimDataTuningReachOf).
         var restoredSimData = new HashSet<ulong>();
         var restoredOther = new HashSet<ulong>();
-        bool wholePackage = false;
+        var reach = SimDataTuningReach.OwnInstance;
         foreach (var entry in restored)
         {
             if (entry.IsDeleted) continue;
@@ -244,36 +288,139 @@ public partial class MainWindowViewModel
                 continue;
             }
 
-            if (type is SimDataCheckInput.CombinedTuningTypeId or SimDataCheckInput.ModuleTuningTypeId) wholePackage = true;
+            var reachOfEntry = SimDataTuningReachOf(type);
+            if (reachOfEntry > reach) reach = reachOfEntry;
 
             // The instance of a combined tuning means nothing for the pairing, so it is not added.
             if (type != SimDataCheckInput.CombinedTuningTypeId) restoredOther.Add(entry.Key.Instance);
         }
 
         restoredOther.ExceptWith(restoredSimData);
-        if ((wholePackage || restoredOther.Count > 0) && _package is { } package)
+        if ((reach != SimDataTuningReach.OwnInstance || restoredOther.Count > 0) && _package is { } package)
         {
             // One pass over the entries, for the whole command. No operation holds the busy state: the command runs
             // only when the application is idle.
-            var live = SimDataInstances(package);
-            if (wholePackage) restoredOther = live;
-            else restoredOther.IntersectWith(live);
+            restoredOther = SimDataInstancesToCheck(package, restoredOther, reach);
         }
 
         var all = restoredSimData;
         all.UnionWith(restoredOther);
-        int skipped = 0;
-        if (all.Count > SimDataRestoreCheckLimit)
+        int skipped = StartSimDataChecksWithLimit(all);
+        return new SimDataRestoreSkip(skipped, SelectEveryRow: reach != SimDataTuningReach.OwnInstance);
+    }
+
+    /// <summary>
+    /// Which live SimData a tuning can pair with, for the instances that a commit or a restore of it gives to the check
+    /// (<see cref="SimDataInstancesToCheck"/>, DECISIONS.md D-0011). The order counts: a command that restores several
+    /// tunings takes the widest reach of them.
+    /// </summary>
+    private enum SimDataTuningReach
+    {
+        /// <summary>A plain tuning: only the SimData of its own instance.</summary>
+        OwnInstance,
+
+        /// <summary>
+        /// A module tuning file (<see cref="SimDataCheckInput.ModuleTuningTypeId"/>): the SimData of its own instance
+        /// and every SimData of the module group (<see cref="SimDataTuningCheck.ModuleGroup"/>).
+        /// </summary>
+        ModuleGroup,
+
+        /// <summary>A combined tuning (<see cref="SimDataCheckInput.CombinedTuningTypeId"/>): every SimData of the package.</summary>
+        EveryInstance,
+    }
+
+    /// <summary>The reach of a resource of type <paramref name="type"/> that is tuning (<see cref="SimDataTuningReach"/>).</summary>
+    /// <remarks>
+    /// The library pairs a module SimData with a class of a module tuning file by its row name <c>module.Class</c>
+    /// (<see cref="SimDataCheckInput"/>), and the instance of the SimData is not the instance of the file. Measured on
+    /// 2026-12-23: in the game (3,227 packages) each of the 487 live SimData of the module group has a row name of that
+    /// form, and none of the 319,790 live SimData of other groups has a row name with a dot. In 708 packages of mods, 69
+    /// SimData outside the module group have a row name with a dot, but none of them has the name of a class of a
+    /// module tuning file of its package. The instance of a module SimData is the FNV-64 hash of its row name in only
+    /// 254 of the 487 game SimData, so the instance cannot be found from the tuning: the group is the rule. A SimData
+    /// outside the module group whose row name is a module class gets no check from this rule. Tools > Update SimData
+    /// from Tuning finds it.
+    /// </remarks>
+    private static SimDataTuningReach SimDataTuningReachOf(uint type) => type switch
+    {
+        SimDataCheckInput.CombinedTuningTypeId => SimDataTuningReach.EveryInstance,
+        SimDataCheckInput.ModuleTuningTypeId => SimDataTuningReach.ModuleGroup,
+        _ => SimDataTuningReach.OwnInstance,
+    };
+
+    /// <summary>
+    /// The instances of the live SimData of <paramref name="package"/> that a commit or a restore gives to the check:
+    /// each one of <paramref name="own"/> that has a live SimData, and each live SimData that a tuning with
+    /// <paramref name="reach"/> can pair with. One pass over the entries.
+    /// </summary>
+    /// <param name="package">The open package.</param>
+    /// <param name="own">The instances of the written or restored resources (not of a combined tuning).</param>
+    /// <param name="reach">The widest reach of the written or restored tunings.</param>
+    private static HashSet<ulong> SimDataInstancesToCheck(DbpfPackage package, HashSet<ulong> own, SimDataTuningReach reach)
+    {
+        var result = new HashSet<ulong>();
+        foreach (var entry in package.Resources)
         {
-            // The instance of a notice comes from its id, which always holds the key of its SimData.
-            int given = all.Count;
-            all.IntersectWith(_simDataNotices.Keys.Select(id => id.Key.Instance));
-            skipped = given - all.Count;
+            if (entry.IsDeleted || entry.Key.ResourceType != SimDataTuningCheck.SimDataTypeId) continue;
+            if (reach == SimDataTuningReach.EveryInstance
+                || (reach == SimDataTuningReach.ModuleGroup && entry.Key.ResourceGroup == SimDataTuningCheck.ModuleGroup)
+                || own.Contains(entry.Key.Instance))
+            {
+                result.Add(entry.Key.Instance);
+            }
         }
 
-        foreach (var instance in all) StartSimDataCheck(instance);
-        return new SimDataRestoreSkip(skipped, wholePackage);
+        return result;
     }
+
+    /// <summary>
+    /// Starts the check of each instance of <paramref name="instances"/>. Above <see cref="SimDataRestoreCheckLimit"/>
+    /// the command is a batch, and only the instances of a SimData with a notice get the check: no more than the
+    /// notices. A commit and a restore use this one rule (DECISIONS.md D-0010 and D-0011).
+    /// </summary>
+    /// <remarks>
+    /// The instances that it skips go into <see cref="_simDataNotChecked"/>, and the notice counts them from now on.
+    /// That is done here, with no wait, so the notice shows before the command ends.
+    /// </remarks>
+    /// <param name="instances">The instances to check. The method removes from it the instances that it skips.</param>
+    /// <returns>The number of instances that got no check because of the limit.</returns>
+    private int StartSimDataChecksWithLimit(HashSet<ulong> instances)
+    {
+        int skipped = 0;
+        if (instances.Count > SimDataRestoreCheckLimit)
+        {
+            // The instance of a notice comes from its id, which always holds the key of its SimData.
+            var withNotice = _simDataNotices.Keys.Select(id => id.Key.Instance).ToHashSet();
+            int before = _simDataNotChecked.Count;
+            foreach (var instance in instances)
+            {
+                if (withNotice.Contains(instance)) continue;
+                skipped++;
+                _simDataNotChecked.Add(instance);
+            }
+
+            instances.IntersectWith(withNotice);
+            if (_simDataNotChecked.Count != before) OnSimDataNoticesChanged();
+        }
+
+        foreach (var instance in instances) StartSimDataCheck(instance);
+        return skipped;
+    }
+
+    /// <summary>
+    /// The second sentence of the status of a restore that gave instances to check and did not check them because of
+    /// <see cref="SimDataRestoreCheckLimit"/>: it counts them and names the command for them (DECISIONS.md D-0010). The
+    /// command comes first, so that a cut of the status bar hides only the detail. The notice counts them too
+    /// (<see cref="SimDataNotCheckedNotice"/>).
+    /// </summary>
+    /// <param name="instances">The number of instances that got no check.</param>
+    /// <param name="selectEveryRow">True when the command restored a combined tuning or a module tuning file: its
+    /// SimData have other instances, so Tools > Update SimData from Tuning with the row of that tuning selected finds
+    /// none of them. With no filter, Edit > Select All selects every row, and the review then takes the whole
+    /// package.</param>
+    internal static string SimDataNotCheckedText(int instances, bool selectEveryRow) =>
+        $"The SimData of {SimDataUpdateReviewViewModel.Count(instances, "instance")} was not checked against its tuning: use Tools > Update SimData from Tuning"
+        + (selectEveryRow ? " with every row selected (Edit > Select All, with the filter off)." : ".");
 
     /// <summary>
     /// Starts the check of each instance of a notice that is shown, when the command marked a resource of that instance
@@ -319,13 +466,15 @@ public partial class MainWindowViewModel
     /// </summary>
     /// <param name="NotChecked">The number of instances that got no check because of
     /// <see cref="SimDataRestoreCheckLimit"/>.</param>
-    /// <param name="WholePackage">Whether the restore gave every live SimData of the package to the check: it restored a
-    /// combined tuning or a module tuning file.</param>
-    private readonly record struct SimDataRestoreSkip(int NotChecked, bool WholePackage);
+    /// <param name="SelectEveryRow">Whether the restore restored a combined tuning or a module tuning file: it then gave
+    /// SimData of other instances to the check, and the status says to select every row
+    /// (<see cref="SimDataNotCheckedText"/>).</param>
+    private readonly record struct SimDataRestoreSkip(int NotChecked, bool SelectEveryRow);
 
     /// <summary>
-    /// The most instances for which one restore starts the check of each
-    /// (<see cref="NoteSimDataDeletedMarksChanged"/>). Above it the restore is a batch.
+    /// The most instances for which one restore (<see cref="NoteSimDataDeletedMarksChanged"/>) or one commit
+    /// (<see cref="NoteResourceDataWritten"/>) starts the check of each. Above it the command is a batch
+    /// (<see cref="StartSimDataChecksWithLimit"/>).
     /// </summary>
     internal const int SimDataRestoreCheckLimit = 32;
 
@@ -625,14 +774,17 @@ public partial class MainWindowViewModel
     /// instances that the pass looked at (null: every SimData of the package), and <paramref name="verdicts"/> holds a
     /// verdict for each live SimData of them. A notice of one of those instances whose SimData has no verdict goes: no
     /// such SimData is in the package now. Else the verdict decides (<see cref="SimDataVerdictKind"/>). Only a check
-    /// after a commit makes a new notice (<paramref name="addNewFor"/>): the review shows its list instead. The one
-    /// exception is a review that took over the check of an instance (<see cref="ReviewSimDataAsync"/>): it makes
-    /// the notices that the check would have made.
+    /// after a commit makes a new notice (<paramref name="addNewFor"/>): the review shows its list instead. Two
+    /// exceptions: a review that took over the check of an instance (<see cref="ReviewSimDataAsync"/>) makes the
+    /// notices that the check would have made, and so does any pass for an instance that a command did not check
+    /// because of the limit (<see cref="_simDataNotChecked"/>). Such an instance then leaves that set when the pass
+    /// compared every SimData of it, so the sentence of the notice counts one instance less.
     /// </summary>
     /// <param name="instances">The instances that the pass looked at, or null for all.</param>
     /// <param name="verdicts">The verdict of each SimData of the pass, by its id at the end of the pass.</param>
     /// <param name="complete">False when a result of the pass had no SimData entry: a notice with no verdict then stays.</param>
-    /// <param name="addNewFor">The instances whose SimData gets a notice when it differs and has none; null for none.</param>
+    /// <param name="addNewFor">The instances whose SimData gets a notice when it differs and has none, in addition to
+    /// the instances of <see cref="_simDataNotChecked"/>, which always get one; null for no other instance.</param>
     /// <remarks>Call it right after <see cref="FollowSimDataNotices"/> with the same lookup, with no await between, so
     /// that the ids of the notices and of the verdicts are the same ids. Each notice that the pass makes or looks at
     /// (a verdict of <see cref="SimDataVerdictKind.Differs"/> or <see cref="SimDataVerdictKind.Unknown"/>) gets the
@@ -660,7 +812,8 @@ public partial class MainWindowViewModel
                 case SimDataVerdictKind.Agrees:
                     changed |= _simDataNotices.Remove(id);
                     break;
-                case SimDataVerdictKind.Differs when has || addNewFor?.Contains(id.Key.Instance) == true:
+                case SimDataVerdictKind.Differs when has || addNewFor?.Contains(id.Key.Instance) == true
+                    || _simDataNotChecked.Contains(id.Key.Instance):
                     var updated = new SimDataNotice(verdict.Name, verdict.Differ, verdict.Entry, pass);
                     changed |= notice is null || notice with { Pass = pass } != updated;
                     _simDataNotices[id] = updated;
@@ -670,6 +823,18 @@ public partial class MainWindowViewModel
                     _simDataNotices[id] = notice! with { Entry = verdict.Entry, Pass = pass };
                     break;
             }
+        }
+
+        // An instance that a command did not check because of the limit is checked now, when the pass looked at it and
+        // compared every SimData of it (no verdict is Unknown). Its SimData that differ got their notices above. An
+        // instance with no verdict has no SimData in the package now, so nothing of it is left to check. Not when a
+        // result had no entry: a SimData of the instance can be the one that was not compared.
+        if (complete && _simDataNotChecked.Count > 0)
+        {
+            var notCompared = verdicts.Where(v => v.Value.Kind == SimDataVerdictKind.Unknown)
+                .Select(v => v.Key.Key.Instance).ToHashSet();
+            changed |= _simDataNotChecked.RemoveWhere(
+                i => (instances is null || instances.Contains(i)) && !notCompared.Contains(i)) > 0;
         }
 
         if (changed) OnSimDataNoticesChanged();
@@ -692,16 +857,20 @@ public partial class MainWindowViewModel
     [RelayCommand]
     private void DismissSimDataNotice()
     {
-        if (_simDataNotices.Count == 0) return;
+        if (_simDataNotices.Count == 0 && _simDataNotChecked.Count == 0) return;
         _simDataNotices.Clear();
+        _simDataNotChecked.Clear();
         OnSimDataNoticesChanged();
     }
 
-    /// <summary>Reviews the update of the SimData that the notice counts (Review and Update... of the notice).</summary>
+    /// <summary>
+    /// Reviews the update of the SimData that the notice counts (Review and Update... of the notice): the SimData with
+    /// a notice, and the SimData of the instances that a command did not check (<see cref="_simDataNotChecked"/>).
+    /// </summary>
     [RelayCommand(CanExecute = nameof(IsIdle))]
     private Task ReviewSimDataNoticeAsync()
     {
-        if (_simDataNotices.Count == 0) return Task.CompletedTask;
+        if (_simDataNotices.Count == 0 && _simDataNotChecked.Count == 0) return Task.CompletedTask;
 
         // The instances come from the notices after they were followed (ReviewSimDataAsync).
         return ReviewSimDataAsync(null, SimDataReviewScope.Notice);
@@ -710,7 +879,7 @@ public partial class MainWindowViewModel
     /// <summary>Which SimData a review covers.</summary>
     private enum SimDataReviewScope
     {
-        /// <summary>The SimData of the instances of the notices.</summary>
+        /// <summary>The SimData of the instances of the notices, and of the instances that a command did not check.</summary>
         Notice,
 
         /// <summary>The SimData of the instances of the selected rows.</summary>
@@ -761,35 +930,48 @@ public partial class MainWindowViewModel
 
     /// <summary>
     /// Called after resource data from the user went into the open package (see the remarks of this file for the
-    /// paths). For tuning XML or a SimData that has a SimData of the same instance in the package, it starts the check
-    /// of that instance, if the setting is on. It only starts work, and it returns at once.
+    /// paths). If the setting is on, it starts the check of the SimData that the written resource can pair with: for
+    /// a SimData or plain tuning XML, the SimData of its instance; for a module tuning file, also every SimData of the
+    /// module group; for a combined tuning, every SimData of the package. It only starts work, and it returns at once.
     /// </summary>
     /// <param name="key">The key of the written resource.</param>
     /// <param name="data">The data that was written.</param>
     /// <remarks>
-    /// What is tuning is the rule of the library (<see cref="TuningXml.LooksLikeTuning"/> and
-    /// <see cref="TuningXml.MaxTuningFileSize"/>, which <see cref="SimDataCheckInput"/> uses): no second rule. A
-    /// combined tuning (0x62E94D38) holds many instances and does not start a check: Tools > Update SimData from
-    /// Tuning covers it. When the package holds no SimData of the instance, nothing happens, and nothing is created.
+    /// <para>What is tuning is the rule of the library. The test below repeats that rule, and it must follow each
+    /// change of it: the read of a tuning file in <see cref="SimDataCheckInput"/> (its <c>ReadTuningAsync</c>) and its
+    /// read of combined tuning by type. When the two differ, a commit starts no check for data that the check reads,
+    /// or starts a check that reads nothing. A resource of a plain type is tuning when it passes the quick test (<see cref="TuningXml.LooksLikeTuning"/> and
+    /// <see cref="TuningXml.MaxTuningFileSize"/>). For a combined tuning
+    /// (<see cref="SimDataCheckInput.CombinedTuningTypeId"/>) and a module tuning file
+    /// (<see cref="SimDataCheckInput.ModuleTuningTypeId"/>) the key type is enough, as in the library. The data of a
+    /// combined tuning can be the binary <c>DATA</c> form or <c>&lt;combined&gt;</c> XML, and it can be far larger
+    /// than the size limit of a tuning file. The quick test says no to module tuning that the XML reader reads
+    /// (UTF-16, a long comment before the root). The library reads each such resource of the package by its type,
+    /// and the check reports one that it cannot read: the notice of a SimData then stays. When the package holds no
+    /// SimData that the resource can pair with, nothing happens, and nothing is created.</para>
+    /// <para>A module tuning file (<see cref="SimDataCheckInput.ModuleTuningTypeId"/>) and a combined tuning pair with
+    /// SimData of other instances, as for a restore of such a tuning (<see cref="SimDataTuningReachOf"/>, DECISIONS.md
+    /// D-0011). Above <see cref="SimDataRestoreCheckLimit"/> instances, only the instances of a SimData with a notice
+    /// get the check, as for a restore (<see cref="StartSimDataChecksWithLimit"/>). For a module tuning file the own
+    /// instance of the file follows that rule too: the SimData that pairs with a module class is in the module group,
+    /// and one rule for every instance is the same rule as for a restore. When instances were skipped, the notice
+    /// counts them (<see cref="_simDataNotChecked"/>).</para>
     /// </remarks>
     private void NoteResourceDataWritten(ResourceKey key, ReadOnlyMemory<byte> data)
     {
         if (_writingSimDataUpdate || _package is not { } package || data.IsEmpty) return;
         if (!SettingsService.Instance.Settings.CheckSimDataAfterCommit) return;
+        var reach = SimDataTuningReachOf(key.ResourceType);
         if (key.ResourceType != SimDataTuningCheck.SimDataTypeId
-            && (key.ResourceType == SimDataCheckInput.CombinedTuningTypeId
-                || data.Length > TuningXml.MaxTuningFileSize || !TuningXml.LooksLikeTuning(data.Span)))
+            && reach == SimDataTuningReach.OwnInstance
+            && (data.Length > TuningXml.MaxTuningFileSize || !TuningXml.LooksLikeTuning(data.Span)))
         {
             return;
         }
 
-        if (!package.Resources.Any(e => !e.IsDeleted && e.Key.ResourceType == SimDataTuningCheck.SimDataTypeId
-                && e.Key.Instance == key.Instance))
-        {
-            return;
-        }
-
-        StartSimDataCheck(key.Instance);
+        // The instance of a combined tuning means nothing for the pairing, so it is not added.
+        HashSet<ulong> own = reach == SimDataTuningReach.EveryInstance ? [] : [key.Instance];
+        StartSimDataChecksWithLimit(SimDataInstancesToCheck(package, own, reach));
     }
 
     /// <summary>
@@ -840,8 +1022,9 @@ public partial class MainWindowViewModel
     private void ResetSimDataChecks()
     {
         CancelSimDataChecks(null);
-        if (_simDataNotices.Count == 0) return;
+        if (_simDataNotices.Count == 0 && _simDataNotChecked.Count == 0) return;
         _simDataNotices.Clear();
+        _simDataNotChecked.Clear();
         OnSimDataNoticesChanged();
     }
 
@@ -1353,14 +1536,14 @@ public partial class MainWindowViewModel
         if (FollowSimDataNotices(new SimDataLookup(package, Resources))) OnSimDataNoticesChanged();
         if (reviewScope == SimDataReviewScope.Notice)
         {
-            if (_simDataNotices.Count == 0)
+            if (_simDataNotices.Count == 0 && _simDataNotChecked.Count == 0)
             {
                 busy.Dispose();
                 StatusMessage = "No SimData to check: the SimData of the notice is no longer in the package.";
                 return;
             }
 
-            instances = [.. _simDataNotices.Keys.Select(k => k.Key.Instance)];
+            instances = [.. _simDataNotices.Keys.Select(k => k.Key.Instance), .. _simDataNotChecked];
         }
 
         List<SimDataUpdateResult> results = [];

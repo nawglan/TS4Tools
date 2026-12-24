@@ -319,7 +319,12 @@
              gave an error, or it was not written and a check made its notice after the review. While the SimData is
              marked deleted its notice is hidden and not counted; a restore before such a check shows it again and runs the check for it (issue
              #347). A check or a review that cannot compare the SimData keeps its notice
-             (MainWindowViewModel.SimDataCheck.cs). No legacy counterpart: s4pe does not compare a tuning with its
+             (MainWindowViewModel.SimDataCheck.cs). The bar also shows when no SimData differs: a commit or a restore
+             above the limit of 32 instances did not check the SimData of some instances, and the text counts them
+             ("The SimData of 33 instances was not checked against its tuning.", issue #355). Review and Update...
+             then reviews the SimData of those instances too. An instance leaves the count when a check or a review
+             compared its SimData, and the sentence goes with the last one, on Dismiss and on a close of the package
+             (DECISIONS.md D-0011). No legacy counterpart: s4pe does not compare a tuning with its
              SimData. The line at its top and the Review button have the accent color of the theme, so that the bar
              does not read as a second status line: with the plain colors it had the look of the status bar below it
              in the dark theme (issue #347, point 8). -->

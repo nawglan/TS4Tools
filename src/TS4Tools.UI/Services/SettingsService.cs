@@ -235,7 +235,10 @@ public sealed class AppSettings
 
     /// <summary>
     /// Whether the application checks the SimData of the same instance after a commit of tuning XML or of a SimData
-    /// itself, and shows a notice when a value differs (GitHub issue 295, step 4). Off: no check after a commit; Tools > Update SimData from Tuning
+    /// itself, and shows a notice when a value differs (GitHub issue 295, step 4). A commit of a module tuning file also
+    /// checks the SimData of the module group, and a commit of combined tuning every SimData of the package (GitHub
+    /// issue 355). Above 32 instances such a commit checks only the SimData that has a notice, and the notice counts the
+    /// instances that it did not check. Off: no check after a commit; Tools > Update SimData from Tuning
     /// still works. No legacy counterpart: s4pe does not compare a tuning with its SimData.
     /// </summary>
     public bool CheckSimDataAfterCommit { get; set; } = true;

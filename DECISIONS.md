@@ -49,11 +49,138 @@ Links:
 - The issue, the pull request, the design document.
 ```
 
+## D-0011: a commit of a combined tuning or a module tuning file checks the SimData that it can pair with
+
+- Date: 2026-12-24
+- Written: 2026-12-24
+- Status: accepted
+
+Context: The check after a commit ran only for the instance of the written resource. A module tuning file (type
+`0x03B33DDF`) pairs with SimData of other instances: the library pairs a module SimData with a class of the file by
+its row name `module.Class`. So a commit of such a file found no SimData of its own instance and checked nothing. A
+combined tuning (type `0x62E94D38`) holds many instances, and D-0008 excluded its commit. D-0010 closed the same gap
+for a delete and a restore, but a restore of a module tuning file gave every live SimData of the package to the
+check. Issue [#355](https://github.com/nawglan/TS4Tools/issues/355) asks to close the gap for a commit.
+
+Decision: This entry replaces three statements. In D-0008, the words "A commit of combined tuning (type `0x62E94D38`)
+and a batch (an import, a paste, Duplicate) start no check", for the combined tuning only: a batch still starts no
+check. In D-0010, the sentence "A commit of combined tuning still starts no check, as D-0008 states." And in D-0010,
+the part of "A restore of a combined tuning or of a module tuning file gives every live SimData of the package to the
+check" that is about a module tuning file. The rest of D-0008 and D-0010 stays.
+
+- A commit of a module tuning file gives to the check the instance of the file, when a live SimData has it, and the
+  instance of every live SimData of the module group (`0x006CA304`, `SimDataTuningCheck.ModuleGroup`). Its key type is
+  enough, as for a combined tuning and as in the library: the quick test for tuning (`TuningXml.LooksLikeTuning`)
+  says no to module tuning that the XML reader reads, for example UTF-16. A file that the reader cannot read gives
+  the error of the check to each SimData that the next statement names: its notice stays, and the status line names
+  the SimData and the file, as for each check that cannot compare (D-0008).
+- The library (`SimDataCheckInput.PairAsync`) gives an error result, not "no tuning", to a SimData whose class can be
+  in a module tuning file (type `0x03B33DDF`) that cannot be read. That is a SimData for which no instance tuning (a
+  tuning that is not a module) has its instance, and that has a name of the form `module.Class` that no tuning that
+  was read states. The error names the file. For a file of that type the XML reader decides if it can be read, not
+  the quick test of its first bytes, which keeps images and other data of other types out. A file with a root that
+  is not `<I>` or `<M>`, or over the size limit, is a file that cannot be read. `ts4tools simdata check` and
+  `simdata update` use the library, so they give the error too: exit code 1, and `simdata update` writes nothing
+  without `--partial`.
+- A commit of a combined tuning gives to the check the instance of every live SimData of the package, as a restore
+  of a combined tuning does. Its key type is enough. Its data can be the binary `DATA` form or `<combined>` XML, and
+  it can be far larger than the size limit of a tuning file, so the test for tuning does not apply to it.
+- A restore of a module tuning file gives the same instances as a commit of it, and no longer every live SimData of
+  the package. A restore of a combined tuning still gives every live SimData of the package. A delete does not change:
+  it checks every notice that is shown, so the notices bound it.
+- The limit of a restore (32 instances) applies to a commit too, with the same rule: above it, only the instances of
+  a SimData with a notice get the check. For a module tuning file the own instance of the file follows the same rule.
+  The SimData that pairs with a module class is in the module group, and one rule for every instance is the rule of a
+  restore.
+- When a commit or a restore skips instances because of the limit, the notice bar says so: "The SimData of 33
+  instances was not checked against its tuning." The sentence comes after the text about the SimData that differ, when
+  there is one. It shows at the write. The application keeps the set of those instances, not only their number. A
+  later command that skips instances adds them to the set, so the number does not go down while SimData that got no
+  check remain.
+- "Review and Update..." of the notice reviews the SimData with a notice and the SimData of the instances of the set.
+- An instance leaves the set when a check after a commit or a review looked at it and compared every SimData of it.
+  That is true for every review: from the notice, and Tools > Update SimData from Tuning for the selected rows or for
+  the package. So the review that the status of a restore names (D-0010) takes its instances out of the sentence. The
+  pass makes the notice of each SimData of such an instance that differs, as the skipped check would have made it, so
+  that Cancel leaves those notices. An instance stays in the set when a SimData of it was not compared: the SimData or
+  its tuning cannot be read, or a combined tuning or a module tuning file that can hold its tuning cannot be read. A
+  review that is stopped removes none. An instance with no SimData in the package leaves the set at the next review
+  that looks at it, and it counts until then.
+- The sentence goes with the last instance of the set, when the user clicks Dismiss, and when the package closes.
+- The status of a restore keeps its second sentence, as D-0010 states. A commit adds no sentence about skipped
+  instances to the status line.
+- A commit of a SimData, and of a plain tuning, does not change.
+- With the setting "Check the SimData after a commit of tuning" off, a commit starts no check, and no instance is
+  skipped because of the limit.
+
+The decision rests on these facts, measured on 2026-12-23:
+
+- Game data (3,227 packages): 487 live SimData are in the module group, and each has a row name of the form
+  `module.Class`. Of the 319,790 live SimData in other groups, none has a row name with a dot. So in the game, the
+  SimData that pairs with a module class is only in the module group. The game has no resource of type `0x03B33DDF`:
+  its module tuning is in combined tuning. One game package holds at most 141 SimData of the module group, and 3
+  packages hold more than 32.
+- Mods (708 packages): 6 live SimData are in the module group, in 4 packages, at most 2 in one package. 19 packages
+  hold module tuning files (108 files, at most 31 in one package). 69 SimData outside the module group have a row name
+  with a dot, but none of them has the name of a class of a module tuning file of its package. The combined tuning
+  of mods was not read for this. 12 packages hold a module tuning file and SimData only in other groups.
+- The instance of a module SimData is the FNV-64 hash of its row name in 254 of the 487 game SimData, and not in the
+  other 233.
+
+A known gap: a SimData outside the module group whose row name is a module class gets no check after a commit or a
+restore of the module tuning file. The measured data holds no such SimData. Tools > Update SimData from Tuning finds
+it.
+
+Options that were not taken:
+
+- Check every live SimData of the package after a commit of a module tuning file, as the restore did. 12 packages of
+  mods hold a module tuning file and SimData only of other groups. A package with more than 32 such SimData would
+  reach the limit for no result, and the notice would ask the user to review the whole package.
+- Find the instance of a module SimData from the hash of `module.Class`. Only 254 of the 487 game SimData have that
+  instance, so the check would miss the others.
+- Give "no tuning" to a module SimData when a module tuning file cannot be read, as the library did before. A commit
+  of a module tuning file with an XML error now starts the check of the module SimData. "No tuning" counts as "agrees"
+  for a notice, so that commit removed a true notice of a SimData that differs, and a review took such an instance out
+  of the set with no comparison.
+- Let the quick test of the first bytes decide if a file of the module tuning type is tuning. That test says no to
+  tuning that the XML reader reads (a long comment before the root, UTF-16), so a valid file got an error with a
+  false reason, or was left out with no error.
+- Keep only the number of skipped instances, with "Review and Update..." of the notice for the whole package. A second
+  command with fewer skipped instances made the number go down. The review of the selected rows, which the status of
+  a restore names (D-0010), could not take its instances out of the sentence. And the review of the whole package
+  offered to write SimData that the notice does not name.
+- Tell of the skipped instances in the status line after the commit, as a restore does. A commit is often a step of
+  another command: a save, Save As, a close or a change of the selection asks, commits and then sets its own status.
+  Three ways were tried in the review of this change. A line that replaced the status removed "Save error: ..." and
+  the note of a resource that is marked deleted. A sentence after the status went after the status of an older command
+  when the commit set none. And Save As replaced the sentence with "Package saved" while its file picker was open. The
+  next status line replaces a status line, which is the reason that D-0008 gives for the notice.
+- Keep no check for a combined tuning and show only a status line. The user would then have to start the review for
+  each commit, also for a package with a few SimData, where the check costs little.
+- No limit. A game package holds up to 141 SimData of the module group, and a combined tuning can pair with every
+  SimData of a package. Each check reads each combined tuning of the package, so the work of one commit would grow
+  with the package.
+
+Consequences: One commit can now start up to 32 checks. Each check makes one pass over the entries of the package and
+reads each combined tuning of the package. So a commit of a combined tuning in a package with up to 32 SimData reads
+it up to 32 times. If that is slow, one read of the combined tuning for all checks of a command is worth a new look.
+"Review and Update..." of a notice with the sentence about skipped instances reviews those instances too, which takes
+longer in a large package than a review of the SimData with a notice: the review has Stop. The set holds one number
+for each skipped instance, at most one for each SimData of the package. A new type of tuning that pairs with
+SimData of other instances needs a reach in `SimDataTuningReachOf`.
+
+Links:
+
+- [`MainWindowViewModel.SimDataCheck.cs`](src/TS4Tools.UI/ViewModels/MainWindowViewModel.SimDataCheck.cs)
+- Entry D-0008, the rules of the notice, and entry D-0010, the delete and the restore of a tuning
+- Issue [#355](https://github.com/nawglan/TS4Tools/issues/355)
+
 ## D-0010: a delete of a tuning checks the SimData of its notice, and a restore above the limit says what it did not check
 
 - Date: 2026-12-23
 - Written: 2026-12-23
-- Status: accepted
+- Status: accepted, in part replaced by D-0011 (a commit of combined tuning, and the SimData that a restore of a
+  module tuning file gives to the check)
 
 Context: D-0009 made the notice follow a delete, a restore and a key change of its SimData at once. The review of
 #350 left four cases open (issue [#351](https://github.com/nawglan/TS4Tools/issues/351)). A delete of a tuning
@@ -210,7 +337,8 @@ Links:
 
 - Date: 2026-12-23
 - Written: 2026-12-23
-- Status: accepted, in part replaced by D-0009 (rule 1 for a delete and a key change, and the report of failures)
+- Status: accepted, in part replaced by D-0009 (rule 1 for a delete and a key change, and the report of failures) and
+  D-0011 (a commit of combined tuning)
 
 Context: Step 4 of issue [#295](https://github.com/nawglan/TS4Tools/issues/295) asks that the application tells the
 user when a SimData differs from its tuning after a commit, and that it offers the update. The issue sets three

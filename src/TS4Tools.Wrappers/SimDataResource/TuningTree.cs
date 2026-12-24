@@ -292,7 +292,9 @@ public static class TuningXml
 
     /// <summary>
     /// True when the data starts like a tuning file: XML whose first element is <c>&lt;I</c> or <c>&lt;M</c>. It reads at
-    /// most the first 4 KiB and does not check the rest.
+    /// most the first 4 KiB and does not check the rest. A comment ends at <c>--&gt;</c> and a declaration at
+    /// <c>?&gt;</c>, so a <c>&gt;</c> inside one of them does not end it. It reads UTF-8 only: <see cref="Read"/> reads
+    /// more (another encoding, a longer text before the root), so false is no proof that the data is not tuning.
     /// </summary>
     public static bool LooksLikeTuning(ReadOnlySpan<byte> data)
     {
@@ -309,11 +311,13 @@ public static class TuningXml
             byte next = data[i + 1];
             if (next is (byte)'?' or (byte)'!')
             {
-                // A declaration or a comment: skip to its end.
-                int close = data[i..end].IndexOf((byte)'>');
+                // A declaration or a comment: skip to its end. The end of a comment is "-->" and that of a declaration
+                // or a processing instruction is "?>": a '>' inside one of them (<!-- 4 -> 5 -->) is not its end.
+                ReadOnlySpan<byte> terminator = data[i..end].StartsWith("<!--"u8) ? "-->"u8 : next == (byte)'?' ? "?>"u8 : ">"u8;
+                int close = data[i..end].IndexOf(terminator);
                 if (close < 0)
                     return false;
-                i += close + 1;
+                i += close + terminator.Length;
                 continue;
             }
 
@@ -339,12 +343,15 @@ public static class TuningXml
             throw new ResourceFormatException($"The tuning file has {xml.Length} bytes, more than the limit of {MaxTuningFileSize}.");
         var bytes = MemoryMarshal.TryGetArray(xml, out var segment) ? segment : new ArraySegment<byte>(xml.ToArray());
         using var stream = new MemoryStream(bytes.Array!, bytes.Offset, bytes.Count, writable: false);
-        using var reader = XmlReader.Create(stream, Settings(MaxTuningFileSize * 4L));
-        var builder = new Builder(reader, null);
         var result = new List<TuningInstance>();
         string? moduleName = null;
         try
         {
+            // The reader is made inside the try: XmlReader.Create reads the first bytes to find the encoding, and it
+            // throws an XmlException for some of them (an encoding that the system does not have, a byte that is not
+            // valid after a byte order mark).
+            using var reader = XmlReader.Create(stream, Settings(MaxTuningFileSize * 4L));
+            var builder = new Builder(reader, null);
             reader.MoveToContent();
             switch (reader.LocalName)
             {
