@@ -1301,11 +1301,14 @@ that `TuningXml.Read` or `TuningXml.ReadCombined` gives. The JSON `source` and `
 `TuningSource` are the names in the text lines.
 
 `SimDataCheckInput.CanBeTuning(key, data)` says if the check takes a resource as tuning. It is the one rule for that
-question, and the check uses it for each resource that is not a SimData: a tuning file, and a combined tuning. A
-combined tuning (type `0x62E94D38`) and a module tuning file (type `0x03B33DDF`) are tuning by their type. A resource
-of another type is tuning when it has at most `TuningXml.MaxTuningFileSize` bytes and starts like tuning
-(`TuningXml.LooksLikeTuning`). A SimData and empty data are not tuning. Call it when your code must know if a change
-of a resource can change a result of the check. Do not repeat the rule in your code.
+question. The check uses it for each resource that it reads to find tuning: each combined tuning, each module tuning
+file that it needs, and each other resource that has the instance of a SimData. A combined tuning (type `0x62E94D38`)
+and a module tuning file (type `0x03B33DDF`) are tuning by their type. A resource of another type is tuning when it
+has at most `TuningXml.MaxTuningFileSize` bytes and starts like tuning (`TuningXml.LooksLikeTuning`). A SimData and
+empty data are not tuning. Call it when your code must know if data that was written is tuning for the check. Do not
+repeat the rule in your code. The method judges one key with one data, so it does not find every change that can
+change a result of the check. Your code must handle three cases itself: a change of a SimData, a delete, and new data
+that is not tuning in the place of data that was tuning.
 
 ### simdata update
 

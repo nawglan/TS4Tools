@@ -436,16 +436,19 @@ public sealed class SimDataCheckInput
 
     /// <summary>
     /// True when a resource of type <paramref name="type"/> is tuning by its type alone: a combined tuning
-    /// (<see cref="CombinedTuningTypeId"/>) or a module tuning file (<see cref="ModuleTuningTypeId"/>). The check reads
-    /// each such resource of the input, and one that it cannot read is an error.
+    /// (<see cref="CombinedTuningTypeId"/>) or a module tuning file (<see cref="ModuleTuningTypeId"/>). The quick test of
+    /// the start of the data does not apply to it. When the check reads such a resource and the read fails, that is
+    /// an error. The check reads each combined tuning. It reads a module tuning file that has the instance of a
+    /// SimData, and every module tuning file when a SimData needs a module class.
     /// </summary>
     private static bool IsTuningByType(uint type) => type is CombinedTuningTypeId or ModuleTuningTypeId;
 
     /// <summary>
-    /// True when the check takes a resource with this key and this data as tuning: it reads the resource, and it
-    /// reports an error when the read fails. This is the one rule for "is this resource tuning". The check uses it
-    /// for each resource that is not a SimData (a tuning file, and a combined tuning), and a caller that must know if a change of a resource can change a result of
-    /// the check (the application, after a commit) uses it too.
+    /// True when the check takes a resource with this key and this data as tuning: when it reads the resource, it
+    /// reads it as tuning, and it reports an error when that read fails. This is the one rule for "is this resource
+    /// tuning". The check uses it for each resource that it reads to find tuning: each combined tuning, each module
+    /// tuning file that it needs, and each other resource that has the instance of a SimData. A caller that must know
+    /// if data that was written is tuning for the check (the application, after a commit) uses it too.
     /// </summary>
     /// <param name="key">The key of the resource.</param>
     /// <param name="data">The decompressed data of the resource.</param>
@@ -468,6 +471,9 @@ public sealed class SimDataCheckInput
     /// <para>Legacy has no counterpart: s4pi has no check of SimData against tuning. Two copies of this rule, one
     /// here and one in the application, differed one time, and a commit of a module tuning file in UTF-16 then
     /// started no check (GitHub issue 364).</para>
+    /// <para>The method judges one key with one data. It does not say if a change of a resource can change a result
+    /// of the check. A caller that watches changes must handle three cases itself: a change of a SimData, a delete
+    /// (empty data), and new data that is not tuning in the place of data that was tuning.</para>
     /// </remarks>
     public static bool CanBeTuning(ResourceKey key, ReadOnlySpan<byte> data)
     {

@@ -292,7 +292,7 @@ public partial class MainWindowViewModel
             if (reachOfEntry > reach) reach = reachOfEntry;
 
             // The instance of a combined tuning means nothing for the pairing, so it is not added.
-            if (type != SimDataCheckInput.CombinedTuningTypeId) restoredOther.Add(entry.Key.Instance);
+            if (reachOfEntry != SimDataTuningReach.EveryInstance) restoredOther.Add(entry.Key.Instance);
         }
 
         restoredOther.ExceptWith(restoredSimData);
@@ -351,8 +351,9 @@ public partial class MainWindowViewModel
     /// <summary>
     /// True when a tuning of type <paramref name="type"/> can pair with SimData of other instances: its reach is wider
     /// than its own instance (<see cref="SimDataTuningReachOf"/>). The review reads each such resource of the package
-    /// for every SimData. It asks the reach, so that <see cref="SimDataTuningReachOf"/> is the one place in the
-    /// application that names those types.
+    /// for every SimData. The code of the commit, the restore, the delete and the review asks the reach, so that the
+    /// switch of <see cref="SimDataTuningReachOf"/> is the one place in the code of the application that decides by
+    /// those types.
     /// </summary>
     private static bool SimDataTuningIsShared(uint type) => SimDataTuningReachOf(type) != SimDataTuningReach.OwnInstance;
 
@@ -446,15 +447,13 @@ public partial class MainWindowViewModel
         foreach (var entry in deleted)
         {
             if (!entry.IsDeleted || entry.Key.ResourceType == SimDataTuningCheck.SimDataTypeId) continue;
-            if (entry.Key.ResourceType == SimDataCheckInput.CombinedTuningTypeId)
-            {
-                // The instance of a combined tuning means nothing for the pairing, so it is not added.
-                everyNotice = true;
-                continue;
-            }
+            // The reach decides, as for a commit and a restore (SimDataTuningReachOf). A tuning that pairs with SimData
+            // of other instances checks every notice that is shown.
+            var reach = SimDataTuningReachOf(entry.Key.ResourceType);
+            if (reach != SimDataTuningReach.OwnInstance) everyNotice = true;
 
-            tuningInstances.Add(entry.Key.Instance);
-            if (entry.Key.ResourceType == SimDataCheckInput.ModuleTuningTypeId) everyNotice = true;
+            // The instance of a combined tuning means nothing for the pairing, so it is not added.
+            if (reach != SimDataTuningReach.EveryInstance) tuningInstances.Add(entry.Key.Instance);
         }
 
         if (tuningInstances.Count == 0 && !everyNotice) return;
@@ -946,8 +945,8 @@ public partial class MainWindowViewModel
     /// <param name="data">The data that was written.</param>
     /// <remarks>
     /// <para>What is tuning is the rule of the library, and this method has no test of its own:
-    /// <see cref="SimDataCheckInput.CanBeTuning"/> decides, the method that the check uses for each resource that is
-    /// not a SimData (GitHub issue 364). So a commit starts a check for exactly the data that the check reads as tuning or as
+    /// <see cref="SimDataCheckInput.CanBeTuning"/> decides, the method that the check uses for each resource that it
+    /// reads as tuning (GitHub issue 364). So a commit starts a check for exactly the data that the check reads as tuning or as
     /// SimData. The library reads each combined tuning and each module tuning file of the package by its type, and
     /// the check reports one that it cannot read: the notice of a SimData then stays. When the package holds no
     /// SimData that the resource can pair with, nothing happens, and nothing is created.</para>
