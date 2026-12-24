@@ -1354,8 +1354,32 @@ public class SimDataTuningCheckTests
         var results = await RunAsync(input);
 
         results[0].Outcome.Should().Be(SimDataPairOutcome.Error);
-        results[0].Error.Should().StartWith("the module tuning broken module cannot be read: ");
+        results[0].Error.Should().StartWith("the module tuning broken module cannot be read, so its classes are not known: ");
         results[1].Outcome.Should().Be(SimDataPairOutcome.NoTuning);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Input_ModuleFileThatCannotBeRead_WithASimDataOfItsInstance_GivesAnErrorForAModuleSimDataOfAnotherInstance(bool ownFirst)
+    {
+        // The SimData of instance 1 reads the file as the tuning of its instance. A module SimData of another instance
+        // must get the error of that file too, before and after that SimData in the input.
+        var broken = "<M n=\"ui.ui_tuning\" s=\"1\"><C n=\"UiTuning\"><T n=\"c\">4</T></C>"u8.ToArray();
+        var input = new SimDataCheckInput();
+        input.Add(new ResourceKey(0x03B33DDF, 0, 1), "broken module", broken.Length, Bytes(broken));
+        void AddOwn() => input.Add(new ResourceKey(0x545AC67A, SimDataTuningCheck.ModuleGroup, 1), "sd own", -1,
+            Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">5</T>", name: "ui.ui_tuning.Other")));
+        if (ownFirst) AddOwn();
+        input.Add(new ResourceKey(0x545AC67A, SimDataTuningCheck.ModuleGroup, 5), "sd other", -1,
+            Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">5</T>", name: "ui.ui_tuning.UiTuning")));
+        if (!ownFirst) AddOwn();
+
+        var results = await RunAsync(input);
+
+        results.Should().HaveCount(2).And.OnlyContain(r => r.Outcome == SimDataPairOutcome.Error);
+        results.Single(r => r.SimDataSource == "sd other").Error.Should()
+            .StartWith("the module tuning broken module cannot be read, so its classes are not known: ");
     }
 
     [Fact]

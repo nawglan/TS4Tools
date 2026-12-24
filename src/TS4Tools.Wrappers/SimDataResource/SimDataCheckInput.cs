@@ -15,7 +15,9 @@ namespace TS4Tools.Wrappers;
 /// of the input. An instance of a SimData whose name is <c>module.Class</c> pairs with that class of module tuning
 /// (tuning files of type 0x03B33DDF, and combined tuning). A tuning with no SimData is not reported, and neither the
 /// check nor the update (<see cref="UpdateAsync"/>) makes a SimData.</para>
-/// <para>A resource that cannot be read gives an error result for its pair, and the check goes on with the others.</para>
+/// <para>A resource that cannot be read gives an error result for its pair, and the check goes on with the others.
+/// When a tuning file of type 0x03B33DDF cannot be read, each SimData with no tuning and a name of the form
+/// <c>module.Class</c> gets an error result that names the file, not "no tuning": its class can be in that file.</para>
 /// </remarks>
 public sealed class SimDataCheckInput
 {
@@ -268,6 +270,11 @@ public sealed class SimDataCheckInput
                     if (error is not null)
                     {
                         tuningError ??= $"the tuning {file.Source} cannot be read: {error}";
+
+                        // The read of the module files below leaves out a file that was read here. So its error is
+                        // kept here too, for a module SimData of another instance whose class can be in this file.
+                        if (file.Key.ResourceType == ModuleTuningTypeId)
+                            moduleFileError ??= ModuleFileError(file, error);
                         continue;
                     }
 
@@ -327,7 +334,7 @@ public sealed class SimDataCheckInput
                 {
                     var (instances, moduleError) = await ReadTuningAsync(file, cancellationToken).ConfigureAwait(false);
                     if (moduleError is not null)
-                        moduleFileError ??= $"the module tuning {file.Source} cannot be read: {moduleError}";
+                        moduleFileError ??= ModuleFileError(file, moduleError);
                     if (instances?.ModuleName is { } moduleName)
                         AddModuleName(moduleName, file);
                     foreach (var instance in instances?.Instances.Where(i => i.IsModuleClass) ?? [])
@@ -416,6 +423,13 @@ public sealed class SimDataCheckInput
     /// Reads a resource that can be a tuning file. Null instances and a null error: it is not a tuning file (another
     /// resource of the same instance, for example an image).
     /// </summary>
+    /// <summary>
+    /// The error of a SimData with no tuning whose class can be in a module tuning file that cannot be read. The
+    /// classes of that file are not known, so the text does not say that the file holds the class.
+    /// </summary>
+    private static string ModuleFileError(Entry file, string error) =>
+        $"the module tuning {file.Source} cannot be read, so its classes are not known: {error}";
+
     private static async ValueTask<(TuningDocument? Instances, string? Error)> ReadTuningAsync(Entry file,
         CancellationToken cancellationToken)
     {

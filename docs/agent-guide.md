@@ -1286,7 +1286,8 @@ Limits:
   (`SimDataTuningCheck.MaxSteps`) and gives an `error:` line.
 - It does not read the game, so a mod SimData whose tuning is in the game, or in another package, has no tuning.
 - When a module tuning file (type `0x03B33DDF`) of the input cannot be read, a SimData with no tuning whose name has
-  the form `module.Class` gets an `error:` line that names the file, because its class can be in that file.
+  the form `module.Class` gets an `error:` line that names the file, because its class can be in that file. Each such
+  SimData gets the line, so `simdata update` writes nothing then, or the other SimData with `--partial`.
 - On the game data of December 2026 (413 `Simulation*.package` files, each one input) it found no difference and no
   error in 208,579 pairs. It compared 1,624,127 cells and did not judge 1,148,090. The real-data test
   `SimDataTuningCheckRealDataTests` runs this check. Nothing that the command reports was checked in the game.

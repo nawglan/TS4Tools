@@ -2939,6 +2939,29 @@ public sealed class SimDataNoticeTests : IDisposable
     }
 
     [Fact]
+    public async Task Review_WithAModuleTuningThatCannotBeRead_AndASimDataOfItsInstance_KeepsTheNoticeOfTheOtherModuleSimData()
+    {
+        // The SimData with the instance of the file comes first, so the review reads the file as the tuning of that
+        // instance. The module SimData of the other instance must still not count as compared.
+        var package = DbpfPackage.CreateNew();
+        package.AddResource(ModuleTuningKey, Encoding.UTF8.GetBytes(ModuleTuningText(4)));
+        package.AddResource(ModuleSimDataKey(ModuleTuningKey.Instance), ModuleSimData("ui.ui_tuning.UiTuning", 4));
+        package.AddResource(ModuleSimDataKey(0x20), ModuleSimData("ui.ui_tuning.UiTuning", 4));
+        var vm = await OpenAsync(package);
+        await CommitTuningAsync(vm, ModuleTuningKey, ModuleTuningText(5));
+        string notice = vm.SimDataNoticeText;
+        notice.Should().StartWith("2 SimData resources differ");
+        await CommitTuningAsync(vm, ModuleTuningKey, "<M n=\"ui.ui_tuning\" s=\"16\"><C n=\"UiTuning\"><T n=\"c\">6</T></C>");
+        vm.SimDataNoticeText.Should().Be(notice);
+        _ops.OnSimDataUpdate = _ => false;
+
+        await vm.ReviewSimDataNoticeCommand.ExecuteAsync(null);
+        await vm.SimDataChecksForTesting;
+
+        vm.SimDataNoticeText.Should().Be(notice, "the review compared no SimData");
+    }
+
+    [Fact]
     public async Task NotCheckedNotice_AReviewWithAModuleTuningThatCannotBeRead_KeepsTheCount()
     {
         const int modules = MainWindowViewModel.SimDataRestoreCheckLimit + 1;
