@@ -187,10 +187,12 @@ The close of the main window while an external program is open (#324):
   helper, the hex editor, Replace Resource, the save of the state machine editor) start the check. Add Resource, an
   import, a paste and Duplicate do not. A commit of a module tuning file also runs the check for every SimData of the
   module group (group `0x006CA304`), and a commit of combined tuning runs it for every SimData of the package (#355).
-  Above 32 instances such a commit runs it only for the SimData with a notice, and then a sentence after the status of
-  the command gives the number of instances that it did not check and says to use Tools > Update SimData from Tuning
-  with every row selected (Edit > Select All, with the filter off). A SimData outside the module group gets that check
-  only when it has the instance of the module tuning file. When a value differs, a notice above the status
+  Above 32 instances such a commit runs it only for the SimData with a notice, and the notice then says "The SimData of
+  33 instances was not checked against its tuning." While the notice says so, "Review and Update..." reviews every
+  SimData of the package. That sentence goes when a review of the whole package compared every SimData, when you
+  dismiss the notice and when the package closes. A restore above its limit of 32 instances adds the same sentence to
+  the notice. A SimData outside the module group gets that check only when it has the instance of the module tuning
+  file. When a value differs, a notice above the status
   bar says so, with "Review and Update..." and "Dismiss". The notice of a SimData goes when you dismiss it, when the
   package closes, when a later check or a review finds no difference (or finds the SimData empty, or finds no tuning
   that pairs with it), when you give the SimData a new key in Resource Details (the check then runs for the new key,

@@ -81,17 +81,21 @@ check" that is about a module tuning file. The rest of D-0008 and D-0010 stays.
   a SimData with a notice get the check. For a module tuning file the own instance of the file follows the same rule.
   The SimData that pairs with a module class is in the module group, and one rule for every instance is the rule of a
   restore.
-- When a commit skips instances because of the limit, a sentence goes after the status of the command, when the
-  command has ended: "Changes committed. The SimData of 33 instances was not checked against its tuning: use Tools >
-  Update SimData from Tuning with every row selected (Edit > Select All, with the filter off)." It is the second
-  sentence of the status of a restore of such a tuning, from the same code. The sentence does not replace the status:
-  that status can hold a note that the user must see (the resource is marked deleted, the edits in the editor were
-  dropped), and a save that ran the commit through its prompt can have set "Save error: ..." as its only report. A
-  status that already ends with the sentence stays as it is. A commit through the prompt of a selection change sets
-  no status of its own, so the status that is shown is the one of an older command. When the status did not change
-  since the write, the sentence goes after "Changes committed".
+- When a commit or a restore skips instances because of the limit, the notice bar says so: "The SimData of 33
+  instances was not checked against its tuning." The sentence comes after the text about the SimData that differ, when
+  there is one. It shows at the write, and it stays until a review of the whole package compared every SimData, the
+  user clicks Dismiss, or the package closes. A later command that skips instances sets its own count.
+- While the notice has that sentence, its "Review and Update..." reviews every SimData of the package, not only the
+  SimData with a notice. The notice does not know which instances got no check.
+- A review of the whole package (from the notice, or Tools > Update SimData from Tuning with every row or no row
+  selected) removes the sentence when it compared every SimData. It then makes the notice of each SimData that
+  differs, as the check of that SimData would have made it, so that Cancel leaves those notices. The sentence stays
+  when a combined tuning cannot be read or the review is stopped: some SimData were not compared then. A review of
+  some rows leaves it too.
+- The status of a restore keeps its second sentence, as D-0010 states. A commit adds nothing to the status line.
 - A commit of a SimData, and of a plain tuning, does not change.
-- With the setting "Check the SimData after a commit of tuning" off, a commit starts no check and adds no sentence.
+- With the setting "Check the SimData after a commit of tuning" off, a commit starts no check, and no instance is
+  skipped because of the limit.
 
 The decision rests on these facts, measured on 2026-12-23:
 
@@ -115,9 +119,15 @@ Options that were not taken:
 
 - Check every live SimData of the package after a commit of a module tuning file, as the restore did. 12 packages of
   mods hold a module tuning file and SimData only of other groups. A package with more than 32 such SimData would
-  reach the limit for no result, and the status would ask the user to review the whole package.
+  reach the limit for no result, and the notice would ask the user to review the whole package.
 - Find the instance of a module SimData from the hash of `module.Class`. Only 254 of the 487 game SimData have that
   instance, so the check would miss the others.
+- Tell of the skipped instances in the status line after the commit, as a restore does. A commit is often a step of
+  another command: a save, Save As, a close or a change of the selection asks, commits and then sets its own status.
+  Three ways were tried in the review of this change. A line that replaced the status removed "Save error: ..." and
+  the note of a resource that is marked deleted. A sentence after the status went after the status of an older command
+  when the commit set none. And Save As replaced the sentence with "Package saved" while its file picker was open. The
+  next status line replaces a status line, which is the reason that D-0008 gives for the notice.
 - Keep no check for a combined tuning and show only a status line. The user would then have to start the review for
   each commit, also for a package with a few SimData, where the check costs little.
 - No limit. A game package holds up to 141 SimData of the module group, and a combined tuning can pair with every
@@ -127,7 +137,9 @@ Options that were not taken:
 Consequences: One commit can now start up to 32 checks. Each check makes one pass over the entries of the package and
 reads each combined tuning of the package. So a commit of a combined tuning in a package with up to 32 SimData reads
 it up to 32 times. If that is slow, one read of the combined tuning for all checks of a command is worth a new look.
-A new type of tuning that pairs with SimData of other instances needs a reach in `SimDataTuningReachOf`.
+"Review and Update..." of a notice with the sentence about skipped instances reviews the whole package, which takes
+longer than a review of some SimData in a large package: the review has Stop. A new type of tuning that pairs with
+SimData of other instances needs a reach in `SimDataTuningReachOf`.
 
 Links:
 

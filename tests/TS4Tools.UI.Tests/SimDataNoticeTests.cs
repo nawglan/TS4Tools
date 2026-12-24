@@ -2265,8 +2265,10 @@ public sealed class SimDataNoticeTests : IDisposable
         await vm.SimDataChecksForTesting;
 
         read.Should().BeEquivalentTo(new ulong[] { 2 }, "a restore of this many SimData is a batch: only buff_b has a notice");
-        vm.SimDataNoticeText.Should().Be("The SimData of buff_b differs from its tuning in 1 value.");
         int restored = extra + 2;
+        vm.SimDataNoticeText.Should().Be(
+            $"The SimData of buff_b differs from its tuning in 1 value. {NotCheckedNotice(restored - 1)}",
+            "the notice counts the instances that got no check too (issue #355)");
         vm.StatusMessage.Should().Be(
             $"Restored {restored} resource(s). The SimData of {restored - 1} instances was not checked against its tuning: use Tools > Update SimData from Tuning.",
             "the status names the instances that the restore did not check (issue #351)");
@@ -2620,7 +2622,7 @@ public sealed class SimDataNoticeTests : IDisposable
         await vm.SimDataChecksForTesting;
 
         vm.SimDataChecksStartedForTesting.Should().Be(started, "no SimData has a notice, and the restore is a batch");
-        vm.HasSimDataNotice.Should().BeFalse();
+        vm.SimDataNoticeText.Should().Be(NotCheckedNotice(count), "the notice counts the instances that got no check");
         vm.StatusMessage.Should().Be(
             $"Restored 1 resource(s). The SimData of {count} instances was not checked against its tuning: use Tools > Update SimData from Tuning with every row selected (Edit > Select All, with the filter off).",
             "the selected row is the combined tuning, so the review needs every row selected");
@@ -2658,8 +2660,7 @@ public sealed class SimDataNoticeTests : IDisposable
     /// <summary>
     /// Replaces the resource <paramref name="key"/> with <paramref name="data"/> through Replace Resource (a change from
     /// outside the built-in editor), and waits for the checks. It runs on a UI thread, as
-    /// <see cref="CommitTuningAsync"/> does: the sentence of the skipped instances must come after the status of the
-    /// command.
+    /// <see cref="CommitTuningAsync"/> does.
     /// </summary>
     private async Task ReplaceAsync(MainWindowViewModel vm, ResourceKey key, byte[] data)
     {
@@ -2678,7 +2679,11 @@ public sealed class SimDataNoticeTests : IDisposable
         await vm.SimDataChecksForTesting;
     }
 
-    /// <summary>The sentence after a command whose instances were above the limit, with every row to select.</summary>
+    /// <summary>The sentence of the notice after a command whose instances were above the limit.</summary>
+    private static string NotCheckedNotice(int instances) =>
+        $"The SimData of {instances} instances was not checked against its tuning.";
+
+    /// <summary>The second sentence of the status of a restore whose instances were above the limit, with every row to select.</summary>
     private static string NotCheckedEveryRow(int instances) =>
         $"The SimData of {instances} instances was not checked against its tuning: use Tools > Update SimData from Tuning with every row selected (Edit > Select All, with the filter off).";
 
@@ -2737,7 +2742,7 @@ public sealed class SimDataNoticeTests : IDisposable
     }
 
     [Fact]
-    public async Task Commit_OfACombinedTuning_WithSimDataOfMoreInstancesThanTheLimit_StartsNoCheck_AndTheStatusSaysToSelectEveryRow()
+    public async Task Commit_OfACombinedTuning_WithSimDataOfMoreInstancesThanTheLimit_StartsNoCheck_AndTheNoticeCountsTheInstances()
     {
         const int count = MainWindowViewModel.SimDataRestoreCheckLimit + 1;
         var combined = new ResourceKey(SimDataCheckInput.CombinedTuningTypeId, 0, 0x99);
@@ -2750,43 +2755,95 @@ public sealed class SimDataNoticeTests : IDisposable
         await ReplaceAsync(vm, combined, CombinedTuning(7));
 
         vm.SimDataChecksStartedForTesting.Should().Be(started, "no SimData has a notice, and the commit is above the limit");
-        vm.HasSimDataNotice.Should().BeFalse();
-        vm.StatusMessage.Should().StartWith("Replaced with ", "the status of the command stays")
-            .And.EndWith(" bytes. " + NotCheckedEveryRow(count),
-                "the sentence comes after the status of the command, and the selected row is the combined tuning");
+        vm.HasSimDataNotice.Should().BeTrue("the notice says that instances got no check");
+        vm.SimDataNoticeText.Should().Be(NotCheckedNotice(count));
+        vm.StatusMessage.Should().StartWith("Replaced with ").And.EndWith(" bytes", "the status of the command stays as it is");
+    }
+
+    /// <summary>
+    /// A package above the limit whose combined tuning holds the tuning of buff_b, opened, and then the combined tuning
+    /// replaced with one that gives buff_b another value: the notice says that no instance was checked.
+    /// </summary>
+    private async Task<(MainWindowViewModel Vm, int Instances, DbpfPackage Package)> WithNotCheckedNoticeAsync()
+    {
+        const int extra = MainWindowViewModel.SimDataRestoreCheckLimit;
+        var combined = new ResourceKey(SimDataCheckInput.CombinedTuningTypeId, 0, 0x99);
+        var package = CreatePackageWithCombinedTuning(combined);
+        package.AddResource(SimDataB, SimData("buff_b", 5));
+        for (ulong i = 0; i < extra; i++)
+            package.AddResource(new ResourceKey(SimDataTuningCheck.SimDataTypeId, BuffGroup, 100 + i), SimData($"buff_x{i}", 9));
+        var vm = await OpenAsync(package);
+        await ReplaceAsync(vm, combined, CombinedTuning(7));
+        vm.SimDataNoticeText.Should().Be(NotCheckedNotice(extra + 1));
+        return (vm, extra + 1, package);
     }
 
     [Fact]
-    public async Task Commit_OfACombinedTuningThatIsMarkedDeleted_AboveTheLimit_KeepsTheNoteOfTheMarkInTheStatus()
+    public async Task NotCheckedNotice_ReviewAndUpdate_ReviewsThePackage_AndCancelLeavesTheNoticeOfTheSimDataThatDiffers()
     {
-        // The status of the command holds a note that the user must see: the sentence of the skipped instances may
-        // not replace it.
-        const int count = MainWindowViewModel.SimDataRestoreCheckLimit + 1;
-        var combined = new ResourceKey(SimDataCheckInput.CombinedTuningTypeId, 0, 0x99);
-        var package = CreatePackageWithCombinedTuning(combined);
-        for (ulong i = 0; i < count; i++)
-            package.AddResource(new ResourceKey(SimDataTuningCheck.SimDataTypeId, BuffGroup, 100 + i), SimData($"buff_x{i}", 9));
-        var vm = await OpenAsync(package);
-        await SelectAsync(vm, combined);
-        vm.ToggleDeletedCommand.Execute(null);
+        var (vm, _, _) = await WithNotCheckedNoticeAsync();
+        SimDataUpdateReviewViewModel? shown = null;
+        _ops.OnSimDataUpdate = review =>
+        {
+            shown = review;
+            return false;
+        };
+
+        await vm.ReviewSimDataNoticeCommand.ExecuteAsync(null);
         await vm.SimDataChecksForTesting;
 
-        await ReplaceAsync(vm, combined, CombinedTuning(7));
-
-        vm.StatusMessage.Should().StartWith("Replaced with ")
-            .And.EndWith(" bytes. The resource is marked deleted: restore it, or the next save drops the change. "
-                + NotCheckedEveryRow(count));
+        shown.Should().NotBeNull("the review of the whole package finds buff_b, which no check compared");
+        vm.SimDataNoticeText.Should().Be("The SimData of buff_b differs from its tuning in 1 value.",
+            "the review compared every SimData: the sentence about the instances goes, and buff_b gets the notice that its check would have made");
+        vm.StatusMessage.Should().Be(MainWindowViewModel.SimDataNotUpdatedStatus);
     }
 
-    [Theory]
-    [InlineData(null, "S.")]
-    [InlineData("", "S.")]
-    [InlineData("Changes committed", "Changes committed. S.")]
-    [InlineData("Save error: no space.", "Save error: no space. S.")]
-    [InlineData("Changes committed. S.", "Changes committed. S.")]
-    public void AppendToStatus_KeepsTheStatus_AndAddsTheSentenceOneTime(string? status, string expected)
+    [Fact]
+    public async Task NotCheckedNotice_ReviewAndUpdate_Update_WritesTheSimData_AndTheNoticeGoes()
     {
-        MainWindowViewModel.AppendToStatus(status, "S.").Should().Be(expected);
+        var (vm, _, package) = await WithNotCheckedNoticeAsync();
+        _ops.OnSimDataUpdate = _ => true;
+
+        await vm.ReviewSimDataNoticeCommand.ExecuteAsync(null);
+        await vm.SimDataChecksForTesting;
+
+        vm.HasSimDataNotice.Should().BeFalse(vm.SimDataNoticeText);
+        (await DataOfAsync(package, SimDataB)).Should().Equal(SimData("buff_b", 7));
+    }
+
+    [Fact]
+    public async Task NotCheckedNotice_Dismiss_HidesIt()
+    {
+        var (vm, _, _) = await WithNotCheckedNoticeAsync();
+
+        vm.DismissSimDataNoticeCommand.Execute(null);
+
+        vm.HasSimDataNotice.Should().BeFalse();
+        vm.SimDataNoticeText.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task NotCheckedNotice_ToolsUpdateOfASelection_KeepsTheSentence()
+    {
+        // A review of some rows does not compare the other instances, so the sentence stays true.
+        var (vm, instances, _) = await WithNotCheckedNoticeAsync();
+        await SelectAsync(vm, SimDataB);
+
+        await vm.UpdateSimDataFromTuningCommand.ExecuteAsync(null);
+        await vm.SimDataChecksForTesting;
+
+        vm.SimDataNoticeText.Should().Contain(NotCheckedNotice(instances));
+    }
+
+    [Fact]
+    public async Task NotCheckedNotice_GoesWhenThePackageCloses()
+    {
+        var (vm, _, _) = await WithNotCheckedNoticeAsync();
+        _dialogs.SaveAnswers.Enqueue(SavePromptResult.DontSave);
+
+        await vm.ClosePackageCommand.ExecuteAsync(null);
+
+        vm.HasSimDataNotice.Should().BeFalse();
     }
 
     [Fact]
@@ -2805,8 +2862,8 @@ public sealed class SimDataNoticeTests : IDisposable
         await ReplaceAsync(vm, combined, CombinedTuning(7));
 
         vm.SimDataChecksStartedForTesting.Should().Be(started, "the setting turns the check off");
-        vm.HasSimDataNotice.Should().BeFalse();
-        vm.StatusMessage.Should().NotContain("was not checked");
+        vm.HasSimDataNotice.Should().BeFalse("with the setting off no instance is skipped because of the limit");
+        vm.SimDataNoticeText.Should().BeEmpty();
     }
 
     [Fact]
@@ -2823,34 +2880,9 @@ public sealed class SimDataNoticeTests : IDisposable
         await CommitTuningAsync(vm, ModuleTuningKey, ModuleTuningText(5));
 
         vm.SimDataChecksStartedForTesting.Should().Be(started + 1, "above the limit only the SimData with a notice is checked");
-        vm.HasSimDataNotice.Should().BeFalse("its check found that it agrees with the new class now");
-        vm.StatusMessage.Should().Be($"Changes committed. {NotCheckedEveryRow(count - 1)}",
-            "the sentence comes after the status of the commit, and the selected row is the module tuning file");
-    }
-
-    [Fact]
-    public async Task Commit_OfAModuleTuning_ThroughThePromptOfASelectionChange_AboveTheLimit_PutsTheSentenceAfterChangesCommitted()
-    {
-        // The prompt path sets no status of its own. The status of an older command is still shown, and the sentence
-        // after it would read as a part of that command: after "Commit error: ..." it would say that this commit failed.
-        const int count = MainWindowViewModel.SimDataRestoreCheckLimit + 1;
-        var vm = await OpenAsync(CreatePackageWithModuleTuning(count));
-        using var ui = new SingleThreadSynchronizationContext();
-        await ui.RunAsync(async () =>
-        {
-            await SelectAsync(vm, ModuleTuningKey);
-            var editor = vm.CurrentEditorViewModel.Should().BeOfType<TextEditorViewModel>().Subject;
-            editor.Text = ModuleTuningText(5);
-            vm.StatusMessage = "Commit error: an older command";
-            _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
-
-            await SelectAsync(vm, ModuleSimDataKey(0x20));
-            await vm.SimDataChecksForTesting;
-        });
-
-        _dialogs.CommitPrompts.Should().ContainSingle();
-        vm.StatusMessage.Should().Be($"Changes committed. {NotCheckedEveryRow(count)}",
-            "the commit set no status, so the sentence may not go after the status of the older command");
+        vm.SimDataNoticeText.Should().Be(NotCheckedNotice(count - 1),
+            "the check of the SimData with a notice found that it agrees with the new class now, and the others got no check");
+        vm.StatusMessage.Should().Be("Changes committed");
     }
 
     [Fact]

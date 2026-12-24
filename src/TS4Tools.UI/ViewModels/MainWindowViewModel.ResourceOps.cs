@@ -1467,7 +1467,7 @@ public partial class MainWindowViewModel
         // check. Tools > Update SimData from Tuning reviews the instances of the selected rows: after a restore of a
         // combined or module tuning, the selected row is that tuning, so the status says to use the command with
         // every row selected (with no filter, Edit > Select All selects every row, and the review takes the package).
-        // A commit of such a tuning sets the same text (SimDataNotCheckedText).
+        // The notice counts those instances too, and a commit above the limit tells of them only in the notice.
         var skip = NoteSimDataDeletedMarksChanged(restored, deleted);
 
         SetPackageDirty(true);
