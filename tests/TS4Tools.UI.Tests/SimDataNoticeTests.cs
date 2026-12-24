@@ -115,6 +115,16 @@ public sealed class SimDataNoticeTests : IDisposable
     /// <summary>Commits <paramref name="text"/> as the new text of the tuning <paramref name="key"/> in the built-in editor.</summary>
     private static async Task CommitTuningAsync(MainWindowViewModel vm, ResourceKey key, string text)
     {
+        if (SynchronizationContext.Current is null)
+        {
+            // The check starts inside the commit, and the commit sets its status after that. In the window the check
+            // continues on the UI thread, so it comes after the commit. With no context it continues on a pool thread
+            // and can set its status first: the status of the commit then replaces it (seen on the Windows CI run).
+            using var ui = new SingleThreadSynchronizationContext();
+            await ui.RunAsync(() => CommitTuningAsync(vm, key, text));
+            return;
+        }
+
         await SelectAsync(vm, key);
         var editor = vm.CurrentEditorViewModel.Should().BeOfType<TextEditorViewModel>().Subject;
         editor.Text = text;
