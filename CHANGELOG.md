@@ -187,9 +187,10 @@ The close of the main window while an external program is open (#324):
   `TS4Tools.Wrappers`, and `SimDataRefusal.Code` gives the code of each refusal reason.
 - The application checks the SimData of the same instance after a commit of tuning XML, or of a SimData itself (#295).
   The commit of the built-in editor and each change from outside it that writes your data (the external editor, a
-  helper, the hex editor, Replace Resource, the save of the state machine editor) start the check. Add Resource, an
-  import, a paste and Duplicate do not. A commit of a module tuning file also runs the check for every SimData of the
-  module group (group `0x006CA304`), and a commit of combined tuning runs it for every SimData of the package (#355).
+  helper, the hex editor, Replace Resource, the save of the state machine editor) start the check. An import, a paste
+  and Duplicate do not, and Add Resource does only in the case of empty data below. A commit of a module tuning file
+  also runs the check for every SimData of the module group (group `0x006CA304`), and a commit of combined tuning
+  runs it for every SimData of the package (#355).
   Above 32 instances such a commit runs it only for the SimData with a notice, and the notice then says "The SimData
   of 33 instances was not checked against its tuning." "Review and Update..." of the notice reviews the SimData of
   those instances too. An instance leaves that count when a check or a review compared its SimData (a review from the
@@ -209,7 +210,11 @@ The close of the main window while an external program is open (#324):
   notice, and its status gives the number of instances that it did not check and names Tools > Update SimData from
   Tuning. A delete of the tuning of a SimData with a notice runs the check at once. The check compares the SimData
   with another tuning that still pairs with it (for example a combined tuning that holds the instance): the notice
-  then gets the new count, or it goes when they agree. With no other tuning, the notice goes. A delete of a combined
+  then gets the new count, or it goes when they agree. With no other tuning, the notice goes. A change that puts data
+  that the check does not read as tuning in the place of the tuning (empty data, data that is no XML, or a plain
+  tuning saved as UTF-16) runs the check for the SimData with a notice of that instance in the same way (#369). When
+  the notice goes because the SimData has no tuning now, the status line names the resource and says why. Add
+  Resource writes empty data first, so it runs that check too. A delete of a combined
   tuning or of a module tuning file runs the check for every SimData with a notice, because such a tuning pairs with
   SimData of other instances. A restore of such a tuning runs the check for the same SimData as a commit of it, with
   the same limit of 32 instances. Above the limit, its status says to use Tools > Update SimData from Tuning with

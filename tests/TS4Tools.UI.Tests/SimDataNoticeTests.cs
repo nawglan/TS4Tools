@@ -2535,10 +2535,10 @@ public sealed class SimDataNoticeTests : IDisposable
     }
 
     /// <summary>The XML form of a combined tuning that holds the tuning of buff_b with <paramref name="moodWeight"/>.</summary>
-    private static byte[] CombinedTuning(int moodWeight) =>
+    private static byte[] CombinedTuning(int moodWeight, string icon = "0000000000000abc") =>
         Encoding.UTF8.GetBytes(
             "<?xml version=\"1.0\" encoding=\"utf-8\"?><combined><R n=\"buff\">"
-            + TuningText("buff_b", 2, moodWeight).Replace("<?xml version=\"1.0\" encoding=\"utf-8\"?>", "")
+            + TuningText("buff_b", 2, moodWeight, icon).Replace("<?xml version=\"1.0\" encoding=\"utf-8\"?>", "")
             + "</R></combined>");
 
     [Fact]
@@ -2628,6 +2628,274 @@ public sealed class SimDataNoticeTests : IDisposable
             "the selected row is the combined tuning, so the review needs every row selected");
     }
 
+    // ---- a write of data that is not tuning in the place of a tuning (issue #369) ----
+
+    /// <summary>The status after a write of data that the check does not read as tuning over the tuning of buff_b.</summary>
+    private const string TuningBNotReadAsTuningStatus =
+        "The SimData of buff_b is no longer compared with a tuning: the check does not read 6017E896:00000000:0000000000000002 as tuning. It reads tuning only as UTF-8 XML whose first element is <I> or <M>, so save a tuning in UTF-16 or another encoding as UTF-8.";
+
+    /// <summary>The status after a write of empty data over the tuning of buff_b.</summary>
+    private const string TuningBEmptyStatus =
+        "The SimData of buff_b is no longer compared with a tuning: 6017E896:00000000:0000000000000002 is empty.";
+
+    /// <summary>The tuning of buff_b with mood weight <paramref name="moodWeight"/>, as UTF-16 text with a byte order mark.</summary>
+    private static byte[] Utf16Tuning(int moodWeight) =>
+        [.. Encoding.Unicode.GetPreamble(), .. Encoding.Unicode.GetBytes(TuningText("buff_b", 2, moodWeight).Replace("utf-8", "utf-16"))];
+
+    /// <summary>Data that is no XML: the start of a PNG file.</summary>
+    private static readonly byte[] NotXml = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0x0D];
+
+    [Fact]
+    public async Task Replace_OfTheTuningWithTheSameTuningAsUtf16_ChecksTheSimData_RemovesTheNotice_AndSaysWhy()
+    {
+        // The notice comes from a real check: the commit of the tuning with mood weight 5 (the SimData has 20).
+        var vm = await WithNoticeAsync(CreatePackage(moodB: 20), TuningText("buff_b", 2, 5));
+        vm.SimDataNoticeText.Should().Be("The SimData of buff_b differs from its tuning in 1 value.");
+        int started = vm.SimDataChecksStartedForTesting;
+
+        await ReplaceAsync(vm, TuningB, Utf16Tuning(5));
+
+        vm.SimDataChecksStartedForTesting.Should().Be(started + 1, "the instance has a notice that is shown");
+        vm.HasSimDataNotice.Should().BeFalse("the check reads no tuning for the SimData now");
+        vm.SimDataNoticeText.Should().BeEmpty();
+        vm.StatusMessage.Should().Be(TuningBNotReadAsTuningStatus);
+    }
+
+    [Fact]
+    public async Task Replace_OfTheTuningWithDataThatIsNoXml_RemovesTheNotice_AndSaysWhy()
+    {
+        var vm = await WithNoticeAsync(CreatePackage(moodB: 20), TuningText("buff_b", 2, 5));
+        int started = vm.SimDataChecksStartedForTesting;
+
+        await ReplaceAsync(vm, TuningB, NotXml);
+
+        vm.SimDataChecksStartedForTesting.Should().Be(started + 1);
+        vm.HasSimDataNotice.Should().BeFalse();
+        vm.StatusMessage.Should().Be(TuningBNotReadAsTuningStatus);
+    }
+
+    [Fact]
+    public async Task Replace_OfTheTuningWithAnEmptyFile_RemovesTheNotice_AndSaysThatItIsEmpty()
+    {
+        var vm = await WithNoticeAsync(CreatePackage(moodB: 20), TuningText("buff_b", 2, 5));
+        int started = vm.SimDataChecksStartedForTesting;
+
+        await ReplaceAsync(vm, TuningB, []);
+
+        vm.SimDataChecksStartedForTesting.Should().Be(started + 1);
+        vm.HasSimDataNotice.Should().BeFalse();
+        vm.StatusMessage.Should().Be(TuningBEmptyStatus);
+    }
+
+    [Fact]
+    public async Task Replace_OfTheSimDataOfTheNoticeWithAnEmptyFile_RemovesTheNotice_WithNoStatusOfTheCheck()
+    {
+        var vm = await WithNoticeAsync(CreatePackage(moodB: 20), TuningText("buff_b", 2, 5));
+        int started = vm.SimDataChecksStartedForTesting;
+
+        await ReplaceAsync(vm, SimDataB, []);
+
+        vm.SimDataChecksStartedForTesting.Should().Be(started + 1, "an empty SimData follows the rule of the notices");
+        vm.HasSimDataNotice.Should().BeFalse("the check finds the SimData empty");
+        vm.StatusMessage.Should().Be("Replaced with 0 bytes", "an empty SimData is no tuning that the check leaves out");
+    }
+
+    [Fact]
+    public async Task Replace_WithDataThatIsNoTuning_InAnInstanceWithNoNotice_StartsNoCheck()
+    {
+        var vm = await WithNoticeAsync(CreatePackage(moodB: 20), TuningText("buff_b", 2, 5));
+        int started = vm.SimDataChecksStartedForTesting;
+
+        await ReplaceAsync(vm, TuningA, Utf16Tuning(5));
+        await ReplaceAsync(vm, TuningA, []);
+
+        vm.SimDataChecksStartedForTesting.Should().Be(started, "buff_a has no notice");
+        vm.SimDataNoticeText.Should().Be("The SimData of buff_b differs from its tuning in 1 value.");
+        vm.StatusMessage.Should().Be("Replaced with 0 bytes");
+    }
+
+    [Fact]
+    public async Task Replace_WithDataThatIsNoTuning_InAPackageWithNoNotice_StartsNoCheck()
+    {
+        var vm = await OpenAsync(CreatePackage(moodB: 20));
+
+        await ReplaceAsync(vm, TuningB, NotXml);
+
+        vm.SimDataChecksStartedForTesting.Should().Be(0, "no notice is shown");
+        vm.HasSimDataNotice.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Replace_OfTheTuningWithDataThatIsNoTuning_WhenACombinedTuningStillHoldsTheInstance_RenewsTheNotice()
+    {
+        // The combined tuning differs from the SimData in 2 values (mood weight and icon). The tuning file pairs first;
+        // after the write the SimData pairs with the combined tuning.
+        var package = CreatePackage(moodB: 20);
+        package.AddResource(new ResourceKey(SimDataCheckInput.CombinedTuningTypeId, 0, 0x99),
+            CombinedTuning(5, icon: "0000000000000def"));
+        var vm = await WithNoticeAsync(package, TuningText("buff_b", 2, 5));
+        vm.SimDataNoticeText.Should().Be("The SimData of buff_b differs from its tuning in 1 value.");
+        int started = vm.SimDataChecksStartedForTesting;
+
+        await ReplaceAsync(vm, TuningB, Utf16Tuning(5));
+
+        vm.SimDataChecksStartedForTesting.Should().Be(started + 1);
+        vm.SimDataNoticeText.Should().Be("The SimData of buff_b differs from its tuning in 2 values.");
+        vm.StatusMessage.Should().Be($"Replaced with {Utf16Tuning(5).Length:N0} bytes",
+            "the SimData is still compared with a tuning");
+    }
+
+    [Fact]
+    public async Task Replace_OfTheTuningWithDataThatIsNoTuning_WithTheSettingOff_StartsNoCheck_AndKeepsTheNotice()
+    {
+        var vm = await WithNoticeAsync(CreatePackage(moodB: 20), TuningText("buff_b", 2, 5));
+        SettingsService.Instance.Settings.CheckSimDataAfterCommit = false;
+        int started = vm.SimDataChecksStartedForTesting;
+
+        await ReplaceAsync(vm, TuningB, Utf16Tuning(5));
+        await ReplaceAsync(vm, TuningB, []);
+
+        vm.SimDataChecksStartedForTesting.Should().Be(started, "the setting turns the check off");
+        vm.SimDataNoticeText.Should().Be("The SimData of buff_b differs from its tuning in 1 value.");
+    }
+
+    /// <summary>
+    /// Holds the first read of the next check until the task that the method returns is completed, and returns a task
+    /// that ends when that read is reached.
+    /// </summary>
+    private static (TaskCompletionSource Held, Task Reached) HoldTheFirstRead(MainWindowViewModel vm)
+    {
+        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int reads = 0;
+        vm.SimDataReadForTesting = _ =>
+        {
+            if (Interlocked.Increment(ref reads) != 1) return Task.CompletedTask;
+            reached.TrySetResult();
+            return held.Task;
+        };
+        return (held, reached.Task);
+    }
+
+    [Fact]
+    public async Task Replace_WithDataThatIsNoTuning_ThenAWriteOfTheSimDataBeforeTheCheckEnds_StillSaysWhy()
+    {
+        // The write of the SimData starts a check of the instance that replaces the first one. The new check takes
+        // over the key of the resource that is not read as tuning.
+        var vm = await WithNoticeAsync(CreatePackage(moodB: 20), TuningText("buff_b", 2, 5));
+        using var ui = new SingleThreadSynchronizationContext();
+        await ui.RunAsync(async () =>
+        {
+            var (held, reached) = HoldTheFirstRead(vm);
+            await ReplaceAsync(vm, TuningB, NotXml, wait: false);
+            await reached.WaitAsync(TimeSpan.FromSeconds(10));
+            int started = vm.SimDataChecksStartedForTesting;
+
+            await ReplaceAsync(vm, SimDataB, SimData("buff_b", 30), wait: false);
+            vm.SimDataChecksStartedForTesting.Should().Be(started + 1);
+            held.SetResult();
+            await vm.SimDataChecksForTesting.WaitAsync(TimeSpan.FromSeconds(10));
+        }).WaitAsync(TimeSpan.FromSeconds(30));
+
+        vm.HasSimDataNotice.Should().BeFalse();
+        vm.StatusMessage.Should().Be(TuningBNotReadAsTuningStatus);
+    }
+
+    [Fact]
+    public async Task Replace_WithDataThatIsNoTuning_ThenAWriteOfTuningWithTheSameKeyBeforeTheCheckEnds_SetsNoSuchStatus()
+    {
+        var vm = await WithNoticeAsync(CreatePackage(moodB: 20), TuningText("buff_b", 2, 5));
+        using var ui = new SingleThreadSynchronizationContext();
+        await ui.RunAsync(async () =>
+        {
+            var (held, reached) = HoldTheFirstRead(vm);
+            await ReplaceAsync(vm, TuningB, NotXml, wait: false);
+            await reached.WaitAsync(TimeSpan.FromSeconds(10));
+
+            await ReplaceAsync(vm, TuningB, Tuning("buff_b", 2, 7), wait: false);
+            held.SetResult();
+            await vm.SimDataChecksForTesting.WaitAsync(TimeSpan.FromSeconds(10));
+        }).WaitAsync(TimeSpan.FromSeconds(30));
+
+        vm.SimDataNoticeText.Should().Be("The SimData of buff_b differs from its tuning in 1 value.");
+        vm.StatusMessage.Should().Be($"Replaced with {Tuning("buff_b", 2, 7).Length:N0} bytes");
+    }
+
+    [Fact]
+    public async Task Replace_WithDataThatIsNoTuning_ThenADeleteOfThatResourceBeforeTheCheckEnds_SetsNoSuchStatus()
+    {
+        // The status names the written resource: when it is marked deleted before the check ends, the status would be
+        // wrong, so the check sets none.
+        var vm = await WithNoticeAsync(CreatePackage(moodB: 20), TuningText("buff_b", 2, 5));
+        using var ui = new SingleThreadSynchronizationContext();
+        await ui.RunAsync(async () =>
+        {
+            var (held, reached) = HoldTheFirstRead(vm);
+            await ReplaceAsync(vm, TuningB, NotXml, wait: false);
+            await reached.WaitAsync(TimeSpan.FromSeconds(10));
+
+            vm.ToggleDeletedCommand.Execute(null);
+            held.SetResult();
+            await vm.SimDataChecksForTesting.WaitAsync(TimeSpan.FromSeconds(10));
+        }).WaitAsync(TimeSpan.FromSeconds(30));
+
+        vm.HasSimDataNotice.Should().BeFalse();
+        vm.StatusMessage.Should().Be("Marked 1 resource(s) deleted");
+    }
+
+    [Fact]
+    public async Task AddResource_OfANewEntryInTheInstanceOfANotice_ChecksIt_AndKeepsTheNoticeAndTheStatusOfTheAdd()
+    {
+        // Add Resource writes empty data first. The instance has a notice, so the check runs, and the tuning still pairs.
+        var vm = await WithNoticeAsync(CreatePackage(moodB: 20), TuningText("buff_b", 2, 5));
+        _ops.OnResourceDetails = d =>
+        {
+            d.SetKey(new ResourceKey(0x220557DA, 0, 2));
+            return true;
+        };
+        int started = vm.SimDataChecksStartedForTesting;
+
+        using var ui = new SingleThreadSynchronizationContext();
+        await ui.RunAsync(async () =>
+        {
+            await vm.AddResourceCommand.ExecuteAsync(null);
+            await vm.PendingSelectionTask;
+            await vm.SimDataChecksForTesting;
+        });
+
+        vm.SimDataChecksStartedForTesting.Should().Be(started + 1);
+        vm.SimDataNoticeText.Should().Be("The SimData of buff_b differs from its tuning in 1 value.");
+        vm.StatusMessage.Should().StartWith("Added resource: ");
+    }
+
+    [Fact]
+    public async Task AddResource_ThatReplacesTheTuningOfANotice_RemovesTheNotice_AndSaysWhy()
+    {
+        // Add Resource writes empty data in the place of the tuning, then the data of a new resource of its type, which
+        // is empty for a tuning type. The status of the check replaces the status of the add: it is the one that says
+        // why the notice went.
+        var vm = await WithNoticeAsync(CreatePackage(moodB: 20), TuningText("buff_b", 2, 5));
+        _ops.OnResourceDetails = d =>
+        {
+            d.SetKey(TuningB);
+            d.Settings.Replace = true;
+            return true;
+        };
+        int started = vm.SimDataChecksStartedForTesting;
+
+        using var ui = new SingleThreadSynchronizationContext();
+        await ui.RunAsync(async () =>
+        {
+            await vm.AddResourceCommand.ExecuteAsync(null);
+            await vm.PendingSelectionTask;
+            await vm.SimDataChecksForTesting;
+        });
+
+        vm.SimDataChecksStartedForTesting.Should().Be(started + 1);
+        vm.HasSimDataNotice.Should().BeFalse("the new resource is empty, so the SimData has no tuning");
+        vm.StatusMessage.Should().Be(TuningBEmptyStatus);
+    }
+
     // ---- a commit and a restore of a combined tuning or a module tuning file (issue #355, D-0011) ----
 
     private static readonly ResourceKey ModuleTuningKey = new(SimDataCheckInput.ModuleTuningTypeId, 0, 0x10);
@@ -2660,14 +2928,15 @@ public sealed class SimDataNoticeTests : IDisposable
     /// <summary>
     /// Replaces the resource <paramref name="key"/> with <paramref name="data"/> through Replace Resource (a change from
     /// outside the built-in editor), and waits for the checks. It runs on a UI thread, as
-    /// <see cref="CommitTuningAsync"/> does.
+    /// <see cref="CommitTuningAsync"/> does. With <paramref name="wait"/> false it does not wait for the checks: the
+    /// caller then runs on a UI thread.
     /// </summary>
-    private async Task ReplaceAsync(MainWindowViewModel vm, ResourceKey key, byte[] data)
+    private async Task ReplaceAsync(MainWindowViewModel vm, ResourceKey key, byte[] data, bool wait = true)
     {
         if (SynchronizationContext.Current is null)
         {
             using var ui = new SingleThreadSynchronizationContext();
-            await ui.RunAsync(() => ReplaceAsync(vm, key, data));
+            await ui.RunAsync(() => ReplaceAsync(vm, key, data, wait));
             return;
         }
 
@@ -2676,7 +2945,7 @@ public sealed class SimDataNoticeTests : IDisposable
         _ops.ReplaceFiles.Enqueue(path);
         await SelectAsync(vm, key);
         await vm.ReplaceResourceCommand.ExecuteAsync(null);
-        await vm.SimDataChecksForTesting;
+        if (wait) await vm.SimDataChecksForTesting;
     }
 
     /// <summary>The sentence of the notice after a command whose instances were above the limit.</summary>
