@@ -349,11 +349,11 @@ public partial class MainWindowViewModel
     };
 
     /// <summary>
-    /// True when a tuning of type <paramref name="type"/> can pair with SimData of other instances: its reach is wider
-    /// than its own instance (<see cref="SimDataTuningReachOf"/>). The review reads each such resource of the package
-    /// for every SimData. The code of the commit, the restore, the delete and the review asks the reach, so that the
-    /// switch of <see cref="SimDataTuningReachOf"/> is the one place in the code of the application that decides by
-    /// those types.
+    /// True when a tuning of type <paramref name="type"/> can pair with SimData of other instances: its reach is
+    /// wider than its own instance (<see cref="SimDataTuningReachOf"/>). Each such resource of the package can
+    /// matter for any SimData of the review. The code of the commit, the restore, the delete and the review asks
+    /// the reach, so that the switch of <see cref="SimDataTuningReachOf"/> is the one place in the code of the
+    /// application that decides by those types.
     /// </summary>
     private static bool SimDataTuningIsShared(uint type) => SimDataTuningReachOf(type) != SimDataTuningReach.OwnInstance;
 
@@ -944,12 +944,15 @@ public partial class MainWindowViewModel
     /// <param name="key">The key of the written resource.</param>
     /// <param name="data">The data that was written.</param>
     /// <remarks>
-    /// <para>What is tuning is the rule of the library, and this method has no test of its own:
-    /// <see cref="SimDataCheckInput.CanBeTuning"/> decides, the method that the check uses for each resource that it
-    /// reads as tuning (GitHub issue 364). So a commit starts a check for exactly the data that the check reads as tuning or as
-    /// SimData. The library reads each combined tuning and each module tuning file of the package by its type, and
-    /// the check reports one that it cannot read: the notice of a SimData then stays. When the package holds no
-    /// SimData that the resource can pair with, nothing happens, and nothing is created.</para>
+    /// <para>What is tuning is the rule of the library, and this method has no test of its own: <see
+    /// cref="SimDataCheckInput.CanBeTuning"/> decides, the method that the check uses for each resource that it
+    /// reads as tuning (GitHub issue 364). So a commit starts a check for exactly the data that the check reads as
+    /// tuning or as SimData. The library takes each combined tuning and each module tuning file as tuning by its
+    /// type. The check reads each combined tuning, a module tuning file that has the instance of a SimData, and
+    /// every module tuning file when a SimData needs a module class. It reports a read that fails as an error, and
+    /// the notice of a SimData then stays. It does not read a module tuning file that no SimData needs, so damage
+    /// in such a file gives no error. When the package holds no SimData that the resource can pair with, nothing
+    /// happens, and nothing is created.</para>
     /// <para>A module tuning file (<see cref="SimDataCheckInput.ModuleTuningTypeId"/>) and a combined tuning pair with
     /// SimData of other instances, as for a restore of such a tuning (<see cref="SimDataTuningReachOf"/>, DECISIONS.md
     /// D-0011). Above <see cref="SimDataRestoreCheckLimit"/> instances, only the instances of a SimData with a notice
