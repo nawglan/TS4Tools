@@ -1345,6 +1345,127 @@ public sealed class ShellEditTests
         vm.ExternalProgramsRunningForTesting.Should().Be(0);
     }
 
+    // Issue #358: the window closes while an external editor is being started (the file of the editor is written).
+
+    /// <summary>Holds the write of the file of the editor; <see cref="Reached"/> says that the write waits.</summary>
+    private sealed class HeldFileWrite
+    {
+        public TaskCompletionSource Reached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task HoldAsync(string path)
+        {
+            Reached.TrySetResult();
+            await Release.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EditorIsBeingStarted_WindowClose_IsRefusedWithNoQuestion_AndTheNextCloseAfterTheStartAsks(bool hex)
+    {
+        var editor = new HeldEditor();
+        var (vm, fs, _, ops) = await CreateWithHeldEditorsAsync(new([editor]));
+        await SelectAsync(vm, TextKey);
+        var held = new HeldFileWrite();
+        fs.BeforeWriteBytes = held.HoldAsync;
+        var run = hex ? vm.ExecuteHexEditorAsync() : vm.EditInTextEditorCommand.ExecuteAsync(null);
+        await held.Reached.Task.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+        var program = hex ? "Hex editor" : "Text editor";
+        vm.ExternalProgramsStartingForTesting.Should().Be(1);
+        vm.ExternalProgramsRunningForTesting.Should().Be(0);
+
+        var canClose = await vm.PrepareWindowCloseAsync();
+
+        canClose.Should().BeFalse("the editor is being started");
+        ops.Choices.Should().BeEmpty("the editor is not open yet, so the question would name a program that is not open");
+        vm.StatusMessage.Should().Be(
+            $"The window stays open. An external program is being started: {program} for {DisplayName(vm, TextKey)}. Try again.");
+
+        held.Release.SetResult();
+        await editor.FileAsync();
+        vm.ExternalProgramsStartingForTesting.Should().Be(0);
+        vm.ExternalProgramsRunningForTesting.Should().Be(1);
+        vm.StatusMessage.Should().Be(
+            $"The window stays open. An external program is being started: {program} for {DisplayName(vm, TextKey)}. Try again.",
+            "the start of the editor does not replace the reason that the window stayed open");
+        (await vm.PrepareWindowCloseAsync()).Should().BeFalse("the user kept the window open");
+        ops.Choices.Should().ContainSingle("the editor is open now, so the close asks");
+
+        editor.Exit.SetResult(null);
+        await run;
+        vm.ExternalProgramsStartingForTesting.Should().Be(0);
+        vm.ExternalProgramsRunningForTesting.Should().Be(0);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EditorIsBeingStarted_TheWriteOfTheFileFails_NothingStaysBeingStarted(bool hex)
+    {
+        var (vm, fs, _, ops) = await CreateWithHeldEditorsAsync(new());
+        await SelectAsync(vm, TextKey);
+        fs.FailWriteBytes = _ => true;
+
+        await (hex ? vm.ExecuteHexEditorAsync() : vm.EditInTextEditorCommand.ExecuteAsync(null));
+
+        fs.FailWriteBytes = null;
+        vm.ExternalProgramsStartingForTesting.Should().Be(0);
+        vm.ExternalProgramsRunningForTesting.Should().Be(0);
+        (await vm.PrepareWindowCloseAsync()).Should().BeTrue("no program is being started or open");
+        ops.Choices.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task EditorDoesNotStart_NothingStaysOpenOrBeingStarted()
+    {
+        var launcher = new FakeLauncher((_, _) => throw new InvalidOperationException("no such program"));
+        var (vm, _, _) = await CreateAsync(new AppSettings { TextEditorCommand = "ed" }, launcher);
+        var ops = new FakeResourceOpsDialogService { ChoiceAnswer = MainWindowViewModel.KeepOpenAnswer };
+        vm.ResourceOpsDialogs = ops;
+        await SelectAsync(vm, TextKey);
+
+        await vm.EditInTextEditorCommand.ExecuteAsync(null);
+
+        vm.ExternalProgramsStartingForTesting.Should().Be(0);
+        vm.ExternalProgramsRunningForTesting.Should().Be(0);
+        (await vm.PrepareWindowCloseAsync()).Should().BeTrue("no program is being started or open");
+        ops.Choices.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task EditorStartsDuringTheClose_TheCloseIsRefusedAsBeingStarted()
+    {
+        var editor = new HeldEditor();
+        var (vm, fs, _, ops) = await CreateWithHeldEditorsAsync(new([editor]));
+        await SelectAsync(vm, TextKey);
+        var held = new HeldFileWrite();
+        Task? run = null;
+        vm.SaveSettingsAsync = async () =>
+        {
+            // An editor starts during a later await of the close, and its write of the file is held.
+            fs.BeforeWriteBytes = held.HoldAsync;
+            run = vm.EditInTextEditorCommand.ExecuteAsync(null);
+            await held.Reached.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        };
+
+        var canClose = await vm.PrepareWindowCloseAsync();
+
+        vm.SaveSettingsAsync = MainWindowViewModel.NoSettingsSave;
+        canClose.Should().BeFalse("an editor is being started");
+        ops.Choices.Should().BeEmpty();
+        vm.StatusMessage.Should().Be(
+            $"The window stays open. An external program is being started: Text editor for {DisplayName(vm, TextKey)}. Try again.");
+
+        held.Release.SetResult();
+        await editor.FileAsync();
+        editor.Exit.SetResult(null);
+        await run!;
+        vm.ExternalProgramsStartingForTesting.Should().Be(0);
+    }
+
     [Fact]
     public async Task EditorRunning_CloseAnyway_TheWindowCloses()
     {

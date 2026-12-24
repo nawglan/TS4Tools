@@ -52,6 +52,11 @@ public sealed class BusyStateTests : IDisposable
 
     public void Dispose()
     {
+        // A test that failed can leave a helper process that waits: its file ends it.
+        foreach (var gate in _gates)
+        {
+            try { File.WriteAllText(gate, ""); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
         try { Directory.Delete(_tempDir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
     }
 
@@ -1736,35 +1741,152 @@ public sealed class BusyStateTests : IDisposable
     }
 
     /// <summary>
+    /// A clipboard for a helper whose process really stays open until the test completes <paramref name="result"/>
+    /// (issue #358: a helper that is being started is not open, and the close of the window refuses it with no
+    /// question). <paramref name="arguments"/> are the arguments of the helper for the command <c>sh</c>. The files
+    /// of the gate are in the folder of the test, which the end of the test removes.
+    /// </summary>
+    private GatedHelperClipboard OpenProgramClipboard(TaskCompletionSource<byte[]?> result, out string arguments)
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var gate = Path.Combine(_tempDir, "gate-" + Guid.NewGuid().ToString("N"));
+        _gates.Add(gate);
+        arguments = GatedHelperClipboard.WaitForGateArguments(gate);
+        return GatedHelperClipboard.ForOpenProgram(result.Task, gate);
+    }
+
+    /// <summary>The files that open helper programs wait for; <see cref="Dispose"/> makes them, so that no process stays.</summary>
+    private readonly List<string> _gates = [];
+
+    /// <summary>Waits until the helper program is open (it is no longer being started).</summary>
+    private static async Task WaitForOpenProgramAsync(MainWindowViewModel vm)
+    {
+        var until = DateTime.UtcNow.AddSeconds(30);
+        while (vm.ExternalProgramsRunningForTesting != 1)
+        {
+            if (DateTime.UtcNow > until) throw new TimeoutException($"The helper program is not open; status: {vm.StatusMessage}");
+            await Task.Delay(10);
+        }
+    }
+
+    /// <summary>
     /// Opens a package, makes an unsaved change and starts a helper on its resource that waits for
     /// <paramref name="result"/>.
     /// </summary>
     private async Task<(MainWindowViewModel Vm, string Path, Task Helper)> StartHelperOnDirtyPackageAsync(
-        TaskCompletionSource<byte[]?> result)
+        TaskCompletionSource<byte[]?> result, bool programStaysOpen = false)
     {
         var path = await CreatePackageFileAsync(1);
         var vm = await OpenAsync(path);
-        var clipboard = new GatedHelperClipboard(result.Task);
+        var arguments = "-c \"exit 0\"";
+        var clipboard = programStaysOpen ? OpenProgramClipboard(result, out arguments) : new GatedHelperClipboard(result.Task);
         vm.Clipboard = clipboard;
         vm.SelectedResource = vm.Resources[0];
         await vm.PendingSelectionTask;
         vm.ToggleCompressedCommand.Execute(null); // an unsaved change: the close asks to save
         vm.IsPackageDirty.Should().BeTrue();
         var helper = vm.ExecuteHelperAsync(new HelperInstance(
+            new HelperDefinition
+            {
+                Id = "test",
+                Label = "Test helper",
+                Command = "sh",
+                Arguments = arguments
+            },
+            vm.Resources[0].Key.ResourceType, 0, 1));
+        await WaitUntilTheHelperRunsAsync(vm, clipboard, helper);
+        if (programStaysOpen) await WaitForOpenProgramAsync(vm);
+        return (vm, path, helper);
+    }
+
+    /// <summary>The name of the first resource as the close and its question give it.</summary>
+    private static string ResourceName(MainWindowViewModel vm)
+    {
+        var item = vm.Resources[0];
+        return !string.IsNullOrEmpty(item.ShownName)
+            ? item.ShownName
+            : $"TGI {item.Key.ResourceType:X8}-{item.Key.ResourceGroup:X8}-{item.Key.Instance:X16}";
+    }
+
+    [Fact]
+    public async Task CloseWindow_HelperIsBeingStarted_TheCloseIsRefusedWithNoQuestion_AndTheCloseAfterTheHelperEndsWorks()
+    {
+        // Issue #358: the helper waits at the clipboard before its program starts, which is the start phase. The
+        // program is not open then, so the question would name a program that is not open.
+        var path = await CreatePackageFileAsync(1);
+        var vm = await OpenAsync(path);
+        var result = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var clipboard = new GatedHelperClipboard(result.Task);
+        vm.Clipboard = clipboard;
+        vm.SelectedResource = vm.Resources[0];
+        await vm.PendingSelectionTask;
+        var helper = vm.ExecuteHelperAsync(new HelperInstance(
             new HelperDefinition { Id = "test", Label = "Test helper", Command = "sh", Arguments = "-c \"exit 0\"" },
             vm.Resources[0].Key.ResourceType, 0, 1));
         await WaitUntilTheHelperRunsAsync(vm, clipboard, helper);
-        return (vm, path, helper);
+        vm.ExternalProgramsStartingForTesting.Should().Be(1);
+        vm.ExternalProgramsRunningForTesting.Should().Be(0);
+
+        var canClose = await vm.PrepareWindowCloseAsync();
+
+        canClose.Should().BeFalse("the helper is being started");
+        _ops.Choices.Should().BeEmpty();
+        vm.StatusMessage.Should().Be(
+            $"The window stays open. An external program is being started: Test helper for {ResourceName(vm)}. Try again.");
+
+        result.SetResult([0, 1]);
+        await helper.WaitAsync(TimeSpan.FromSeconds(30));
+        vm.ExternalProgramsStartingForTesting.Should().Be(0);
+        (await vm.PrepareWindowCloseAsync()).Should().BeTrue("the helper ended and nothing else is open");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task CloseWindow_ReadOnlyHelperIsBeingStarted_TheCloseIsNotRefused()
+    {
+        // Issue #358: a read-only helper cannot return an edit, so its start does not stop the close, as the close
+        // asks nothing about its open program.
+        var path = await CreatePackageFileAsync(1);
+        var vm = await OpenAsync(path);
+        var result = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var clipboard = new GatedHelperClipboard(result.Task);
+        vm.Clipboard = clipboard;
+        vm.SelectedResource = vm.Resources[0];
+        await vm.PendingSelectionTask;
+        var helper = vm.ExecuteHelperAsync(new HelperInstance(
+            new HelperDefinition
+            {
+                Id = "test",
+                Label = "Test helper",
+                Command = "sh",
+                Arguments = "-c \"exit 0\"",
+                IsReadOnly = true
+            },
+            vm.Resources[0].Key.ResourceType, 0, 1));
+        await WaitUntilTheHelperRunsAsync(vm, clipboard, helper);
+        vm.ExternalProgramsStartingForTesting.Should().Be(0, "a read-only helper is not counted");
+
+        var canClose = await vm.PrepareWindowCloseAsync();
+
+        canClose.Should().BeTrue("nothing is open that can return an edit");
+        _ops.Choices.Should().BeEmpty();
+
+        result.SetResult([0, 1]);
+        await helper.WaitAsync(TimeSpan.FromSeconds(30));
+        await vm.DisposeAsync();
     }
 
     [Fact]
     public async Task CloseWindow_HelperCommitsAfterTheSaveOfTheClose_TheWindowStaysOpen_AndTheNextCloseSavesTheCommit()
     {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
         // Issue #160, case 2: the user closes the window and answers Save. The helper ends during that save and the
         // user commits; the commit waits for the save and is applied after it. Before the fix the window then
         // closed with no second prompt: the status bar said the resource was updated, but the file did not have it.
         var result = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var (vm, path, helper) = await StartHelperOnDirtyPackageAsync(result);
+        var (vm, path, helper) = await StartHelperOnDirtyPackageAsync(result, programStaysOpen: true);
+        // The helper program is open, so the close asks first (issue #324).
+        _ops.ChoiceAnswer = MainWindowViewModel.CloseAnywayAnswer;
         _dialogs.SaveAnswers.Enqueue(SavePromptResult.Save);
         _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
         var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1802,20 +1924,24 @@ public sealed class BusyStateTests : IDisposable
     [Fact]
     public async Task CloseWindow_HelperCommitsWhileTheSettingsAreSaved_TheWindowStaysOpen()
     {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
         // The package has no unsaved changes, so the close does not ask. The helper ends and its commit is applied
         // during the last await of the close (the save of the settings). Before the fix the window then closed with
         // the commit unsaved and no prompt.
         var path = await CreatePackageFileAsync(1);
         var vm = await OpenAsync(path);
         var result = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var clipboard = new GatedHelperClipboard(result.Task);
+        var clipboard = OpenProgramClipboard(result, out var arguments);
         vm.Clipboard = clipboard;
         vm.SelectedResource = vm.Resources[0];
         await vm.PendingSelectionTask;
         var helper = vm.ExecuteHelperAsync(new HelperInstance(
-            new HelperDefinition { Id = "test", Label = "Test helper", Command = "sh", Arguments = "-c \"exit 0\"" },
+            new HelperDefinition { Id = "test", Label = "Test helper", Command = "sh", Arguments = arguments },
             vm.Resources[0].Key.ResourceType, 0, 1));
         await WaitUntilTheHelperRunsAsync(vm, clipboard, helper);
+        await WaitForOpenProgramAsync(vm);
+        // The helper program is open, so the close asks first (issue #324).
+        _ops.ChoiceAnswer = MainWindowViewModel.CloseAnywayAnswer;
         _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
         vm.SaveSettingsAsync = async () =>
         {
@@ -1837,10 +1963,13 @@ public sealed class BusyStateTests : IDisposable
     [Fact]
     public async Task CloseWindow_CommitPromptStillOpenAfterTheSaveOfTheClose_TheWindowStaysOpen()
     {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
         // Issue #160, case 2 with the commit prompt still open when the close has saved: before the fix the window
         // closed under the prompt, and the answer then went to a package that was already gone.
         var result = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var (vm, _, helper) = await StartHelperOnDirtyPackageAsync(result);
+        var (vm, _, helper) = await StartHelperOnDirtyPackageAsync(result, programStaysOpen: true);
+        // The helper program is open, so the close asks first (issue #324).
+        _ops.ChoiceAnswer = MainWindowViewModel.CloseAnywayAnswer;
         _dialogs.SaveAnswers.Enqueue(SavePromptResult.Save);
         _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
         var shown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1983,9 +2112,12 @@ public sealed class BusyStateTests : IDisposable
     [Fact]
     public async Task CloseWindow_HelperCommitsWhileTheSavePromptIsOpen_Save_TheWindowClosesWithTheCommitSaved()
     {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
         // A commit that is applied before the save of the close starts is in that save: the close is not refused.
         var result = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var (vm, path, helper) = await StartHelperOnDirtyPackageAsync(result);
+        var (vm, path, helper) = await StartHelperOnDirtyPackageAsync(result, programStaysOpen: true);
+        // The helper program is open, so the close asks first (issue #324).
+        _ops.ChoiceAnswer = MainWindowViewModel.CloseAnywayAnswer;
         _dialogs.SaveAnswers.Enqueue(SavePromptResult.Save);
         _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
         _dialogs.WhileSavePromptIsShown = async () =>

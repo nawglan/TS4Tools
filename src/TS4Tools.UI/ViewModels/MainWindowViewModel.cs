@@ -2758,6 +2758,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// <returns>
     /// True if the window may close. False if it stays open: each case where <see cref="ConfirmClosePackageAsync"/>
     /// returns false, and also an operation that holds the busy state, an external edit that is pending, an external
+    /// program of an edit that is being started (<see cref="RefuseWindowCloseWhileProgramStarts"/>), an external
     /// program of an edit that is still open and that the user did not choose to leave
     /// (<see cref="RefuseWindowCloseWhileProgramRunsAsync"/>), or a change
     /// of the package, or a resource with uncommitted edits that the user made while the settings were saved (no
@@ -2817,9 +2818,13 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         // the legacy save blocks the UI thread, so the window cannot be closed during it.
         if (await RefuseWindowCloseAsync()) return false;
 
+        // An external program of an edit that is being started (its run reads the resource or writes the file of the
+        // program): the window stays open, and the user tries again (issue #358).
+        if (RefuseWindowCloseWhileProgramStarts()) return false;
+
         // An external program of an edit that is still open: ask whether to close anyway (issue #324). The answer
-        // holds for the programs that the question named, and only for this close. An operation can start during
-        // the question, so the check after the next step covers it.
+        // holds for the programs that the question named, and only for this close. An operation or the run of
+        // another program can start during the question, so the check after the next step covers it.
         if (await RefuseWindowCloseWhileProgramRunsAsync() is not { } programsAsked) return false;
 
         // Each state machine editor with edits, of any package: its window does not ask when the main window closes.
@@ -3022,6 +3027,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         // changes that nothing read gives no data: the helper keeps that file (HelperExecutionResult.UnreadFile), and
         // the status says where it is.
         await RunExternalEditAsync("Helper error",
+            // A read-only helper cannot return an edit, so the close of the window does not ask about it, and its
+            // start does not stop the close either.
+            helper.IsReadOnly ? null : new StartingExternalProgram(helper.Label, resourceDisplayName),
             async edit =>
             {
                 var data = await package.GetResourceDataAsync(entry);
@@ -4224,10 +4232,6 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             StatusMessage = "Resource not found";
             return;
         }
-
-        // Shown during the read of the resource and the write of its file, which take time for a large resource. The
-        // shared step sets the same text again right before the editor starts.
-        StatusMessage = "Opening hex editor...";
 
         // Through the launcher seam, as the text editor: UseShellExecute = false. Data that is not applied is kept
         // (issue #165, FinishEditorEditAsync).

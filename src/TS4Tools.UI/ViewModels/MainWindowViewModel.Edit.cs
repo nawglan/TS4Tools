@@ -312,16 +312,23 @@ public partial class MainWindowViewModel
         string Name, Func<string> Command, Func<bool> WantsQuotes, Func<bool> IgnoreTimestamp, string Extension);
 
     /// <summary>
-    /// The state of one external edit (the text editor, the hex editor or a helper) from the start of its program to
+    /// The state of one external edit (the text editor, the hex editor or a helper) from the start of its run to
     /// its end: the file of the program, the edited data that is not applied yet, what the file holds, and the scope
     /// that counts the edit as pending (<see cref="BeginExternalEdit"/>). <see cref="RunExternalEditAsync"/> owns
     /// it; the steps of a caller change it.
     /// </summary>
+    /// <param name="owner">The view model of the edit.</param>
+    /// <param name="starting">
+    /// The program that the run starts, which counts as being started from here until <see cref="BeginRunning"/> or
+    /// <see cref="StartEnded"/> (issue #358). Null for a program that the close of the window does not ask about
+    /// (a read-only helper).
+    /// </param>
     /// <remarks>No legacy counterpart: legacy commits right after the program exits, so nothing is left over.</remarks>
-    private sealed class ExternalEditRun(MainWindowViewModel owner) : IDisposable
+    private sealed class ExternalEditRun(MainWindowViewModel owner, StartingExternalProgram? starting) : IDisposable
     {
         private PendingExternalEdit? _pending;
         private RunningExternalProgramScope? _running;
+        private StartingExternalProgramScope? _starting = starting == null ? null : owner.BeginStartingProgram(starting);
 
         /// <summary>
         /// The file that an editor works on; null until its name is made. It is written inside the run, so a write
@@ -352,8 +359,22 @@ public partial class MainWindowViewModel
         /// <param name="program">The name of the program, such as "Text editor" or the label of a helper.</param>
         /// <param name="resource">The name of the edited resource (<see cref="GetResourceDisplayName"/>).</param>
         /// <param name="file">The file that the program works on; null for a helper that uses the clipboard.</param>
-        internal void BeginRunning(string program, string resource, string? file) =>
+        internal void BeginRunning(string program, string resource, string? file)
+        {
+            // Open first, then not being started: a close finds one of the two at every moment.
             _running ??= owner.BeginRunningProgram(new RunningExternalProgram(program, resource, file));
+            StartEnded();
+        }
+
+        /// <summary>
+        /// The start of the program ended: the program is open (<see cref="BeginRunning"/>), or it did not start.
+        /// The run no longer counts as being started. A second call does nothing.
+        /// </summary>
+        internal void StartEnded()
+        {
+            _starting?.Dispose();
+            _starting = null;
+        }
 
         /// <summary>
         /// The program of the edit exited: the edit is pending from here (<see cref="BeginPending"/>), and the program
@@ -363,6 +384,7 @@ public partial class MainWindowViewModel
         {
             BeginPending();
             _running?.Dispose();
+            StartEnded();
         }
 
         /// <summary>
@@ -378,6 +400,7 @@ public partial class MainWindowViewModel
 
         public void Dispose()
         {
+            StartEnded();
             _running?.Dispose();
             _pending?.Dispose();
         }
@@ -387,19 +410,23 @@ public partial class MainWindowViewModel
     /// Runs one external edit with the same life for every caller: the steps of the caller, a status for an
     /// exception, and then in every case the last step (which keeps data that was not applied) and the end of the
     /// pending count. The edit stays pending until its data is kept: a close must not end the program before
-    /// that.
+    /// that. The program counts as being started from the first line, before the first await of the steps, so the
+    /// close of the window is refused during the read of the resource and the write of the file
+    /// (<see cref="RefuseWindowCloseWhileProgramStarts"/>, issue #358).
     /// </summary>
     /// <param name="errorStatus">The start of the status when a step throws, such as "Helper error".</param>
+    /// <param name="starting">The program that the steps start, or null for one that the close of the window does
+    /// not ask about (a read-only helper).</param>
     /// <param name="steps">The steps of the caller, from the read of the resource to the commit.</param>
     /// <param name="finish">The last step: it deletes or keeps the file and the data.</param>
     /// <remarks>
     /// Before issue #179 each of the three callers had this code. No legacy counterpart: legacy commits right after
     /// the program exits (legacy_references/Sims4Tools/s4pe/MainForm.cs lines 3147-3200 and 3217-3241).
     /// </remarks>
-    private async Task RunExternalEditAsync(string errorStatus, Func<ExternalEditRun, Task> steps,
-        Func<ExternalEditRun, Task> finish)
+    private async Task RunExternalEditAsync(string errorStatus, StartingExternalProgram? starting,
+        Func<ExternalEditRun, Task> steps, Func<ExternalEditRun, Task> finish)
     {
-        using var edit = new ExternalEditRun(this);
+        using var edit = new ExternalEditRun(this, starting);
         try
         {
             await steps(edit);
@@ -410,6 +437,9 @@ public partial class MainWindowViewModel
         }
         finally
         {
+            // The steps ended, so no program is being started any more. A run whose program did not start has only
+            // a file with the data of the resource left, which the last step removes: the window can close then.
+            edit.StartEnded();
             await finish(edit);
         }
     }
@@ -437,6 +467,7 @@ public partial class MainWindowViewModel
         // another key before the last step, and a kept file must carry the key of the data that the editor got.
         var key = item.Key;
         return RunExternalEditAsync($"{editor.Name} error",
+            new StartingExternalProgram(editor.Name, GetResourceDisplayName(item)),
             edit => EditInEditorAsync(editor, package, item, key, entry, edit, apply),
             edit => FinishEditorEditAsync(key, edit.Unapplied, edit.File, edit.Content, editor.Extension));
     }
@@ -445,6 +476,11 @@ public partial class MainWindowViewModel
     private async Task EditInEditorAsync(ExternalEditor editor, DbpfPackage package, ResourceItemViewModel item,
         ResourceKey key, IResourceIndexEntry entry, ExternalEditRun edit, Func<ExternalEditRun, byte[], Task> apply)
     {
+        // Shown during the read of the resource and the write of its file, which take time for a large resource. It
+        // is set only here, before the first await: a close of the window during the start sets a status that says
+        // why the window stays open (RefuseWindowCloseWhileProgramStarts), and that status must stay when the
+        // editor opens (issue #358).
+        StatusMessage = $"Opening {editor.Name.ToLowerInvariant()}...";
         var data = await package.GetResourceDataAsync(entry);
         var file = _fileSystem.CombinePath(_fileSystem.GetTempPath(), ExternalEditFileName(key, editor.Extension));
         edit.File = file;
@@ -452,10 +488,10 @@ public partial class MainWindowViewModel
         var writtenTime = _fileSystem.GetLastWriteTimeUtc(file);
 
         var quote = editor.WantsQuotes() ? "\"" : "";
-        StatusMessage = $"Opening {editor.Name.ToLowerInvariant()}...";
 
-        // While the editor is open, the close of the window asks first (issue #324). A start that throws ends the
-        // record with the run (ExternalEditRun.Dispose).
+        // While the editor is open, the close of the window asks first (issue #324). Until here the close was
+        // refused, because the editor was being started (issue #358). A start that throws ends the record with the
+        // run (ExternalEditRun.Dispose).
         edit.BeginRunning(editor.Name, GetResourceDisplayName(item), file);
         await ProcessLauncher.RunAsync(editor.Command(), quote + file + quote);
 
@@ -732,7 +768,7 @@ public partial class MainWindowViewModel
     /// <summary>
     /// The external programs of edits (the text editor, the hex editor, a helper that can return an edit, the hex
     /// editor of a binary row in the property grid) that are still open: from right before the start of each program
-    /// until its exit. Only
+    /// until its exit. Before that, the program is being started (<see cref="_externalProgramsStarting"/>). Only
     /// <see cref="RunningExternalProgramScope"/> changes the list. At its exit the edit of a program becomes
     /// pending (<see cref="ExternalEditRun.ProgramExited"/>). The close of the window asks while a program is in the
     /// list (<see cref="RefuseWindowCloseWhileProgramRunsAsync"/>).
@@ -787,8 +823,87 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>
+    /// The external programs of edits that are being started: from the start of the run of each edit (the command
+    /// of the text editor, the hex editor or a helper, or the Edit command of a binary row in the property grid)
+    /// until its program is open (<see cref="_externalProgramsRunning"/>) or did not start. In that time the run
+    /// reads the resource and writes the file of the program. Only <see cref="StartingExternalProgramScope"/>
+    /// changes the list. The close of the window is refused while a program is in the list
+    /// (<see cref="RefuseWindowCloseWhileProgramStarts"/>, issue #358).
+    /// </summary>
+    private readonly List<StartingExternalProgram> _externalProgramsStarting = [];
+
+    /// <summary>The number of external programs that are being started (<see cref="_externalProgramsStarting"/>), for tests.</summary>
+    internal int ExternalProgramsStartingForTesting => _externalProgramsStarting.Count;
+
+    /// <summary>
+    /// One external program of an edit that is being started. It is a class, not a record, so that two programs
+    /// with the same names stay two items.
+    /// </summary>
+    /// <param name="program">The name of the program, such as "Text editor" or the label of a helper.</param>
+    /// <param name="resource">The name of the edited resource (<see cref="GetResourceDisplayName"/>).</param>
+    private sealed class StartingExternalProgram(string program, string resource)
+    {
+        /// <summary>The program and the resource for a text, such as "Text editor for my_tuning".</summary>
+        internal string Description { get; } = $"{program} for {resource}";
+    }
+
+    /// <summary>
+    /// Records <paramref name="program"/> as being started until the returned scope is disposed. The scope is the
+    /// only code that changes <see cref="_externalProgramsStarting"/>, so a path cannot leave a program in the list.
+    /// </summary>
+    /// <remarks>No legacy counterpart: the legacy window is disabled from the click to the exit of the program.</remarks>
+    private StartingExternalProgramScope BeginStartingProgram(StartingExternalProgram program) => new(this, program);
+
+    /// <summary>One external program that is being started; see <see cref="BeginStartingProgram"/>.</summary>
+    private sealed class StartingExternalProgramScope : IDisposable
+    {
+        private readonly MainWindowViewModel _owner;
+        private StartingExternalProgram? _program;
+
+        internal StartingExternalProgramScope(MainWindowViewModel owner, StartingExternalProgram program)
+        {
+            _owner = owner;
+            _program = program;
+            owner._externalProgramsStarting.Add(program);
+        }
+
+        public void Dispose()
+        {
+            if (_program is not { } program) return;
+            _program = null;
+            _owner._externalProgramsStarting.Remove(program);
+        }
+    }
+
+    /// <summary>
+    /// The check of a close of the window while an external program of an edit is being started (issue #358): the
+    /// window stays open, and the status names the program. The start is short (the read of the resource and the
+    /// write of the file of the program), so the user can try again. After it the program is open, and the close
+    /// asks (<see cref="RefuseWindowCloseWhileProgramRunsAsync"/>).
+    /// </summary>
+    /// <returns>True if the window must stay open.</returns>
+    /// <remarks>
+    /// Planned difference from legacy: the legacy window is disabled from the click to the exit of the program
+    /// (legacy_references/Sims4Tools/s4pe/MainForm.cs lines 3147-3200), so it cannot be closed during the start.
+    /// Here the window stays usable (issue #168). Before this check a close during the start asked nothing: the
+    /// program was not open yet and no edit was pending. The window closed, and the program could then open on a
+    /// file that nothing read. The close does not ask its question here, because the question would name a program
+    /// as open that is not, and "Close anyway" would end the application in the middle of the start.
+    /// </remarks>
+    private bool RefuseWindowCloseWhileProgramStarts()
+    {
+        if (_externalProgramsStarting.Count == 0) return false;
+        var more = _externalProgramsStarting.Count - 1;
+        StatusMessage = "The window stays open. An external program is being started: "
+            + _externalProgramsStarting[0].Description + (more > 0 ? $", and {more} more" : "") + ". Try again.";
+        return true;
+    }
+
+    /// <summary>
     /// Records an external program of a property grid row (<see cref="PropertyGridViewModel.ExternalProgram"/>): the
-    /// hex editor of a binary row. It is open from right before its start until it exits, and the close of the window
+    /// hex editor of a binary row. It is being started until <see cref="IExternalProgramRecord.ProgramStarted"/>,
+    /// and the close of the window is refused then (<see cref="RefuseWindowCloseWhileProgramStarts"/>). From there
+    /// it is open until it exits, and the close of the window
     /// asks about it as "Hex editor for the property Data of my_tuning". From its exit until the row has its data
     /// (or a notice names the file that keeps it), the edit is pending, as for the other external edits
     /// (<see cref="ExternalEditRun.ProgramExited"/>): the read of the file is an await, and a close during it would
@@ -804,28 +919,48 @@ public partial class MainWindowViewModel
     private PropertyGridProgramRecord BeginPropertyGridProgram(string? resource, ExternalProgramStart start)
     {
         var subject = resource == null ? $"the property {start.Property}" : $"the property {start.Property} of {resource}";
-        return new PropertyGridProgramRecord(this, BeginRunningProgram(new RunningExternalProgram(start.Program, subject, start.File)));
+        return new PropertyGridProgramRecord(this, start.Program, subject, start.File);
     }
 
     /// <summary>One external program of a property grid row; see <see cref="BeginPropertyGridProgram"/>.</summary>
-    private sealed class PropertyGridProgramRecord(MainWindowViewModel owner, RunningExternalProgramScope running)
+    private sealed class PropertyGridProgramRecord(MainWindowViewModel owner, string program, string subject, string file)
         : IExternalProgramRecord
     {
-        private RunningExternalProgramScope? _running = running;
+        private StartingExternalProgramScope? _starting =
+            owner.BeginStartingProgram(new StartingExternalProgram(program, subject));
+        private RunningExternalProgramScope? _running;
         private PendingExternalEdit? _pending;
+        private bool _ended;
+
+        public void ProgramStarted()
+        {
+            // Only the first call of a record that is being started opens the program.
+            if (_starting is not { } starting) return;
+            // Open first, then not being started: a close finds one of the two at every moment.
+            _running = owner.BeginRunningProgram(new RunningExternalProgram(program, subject, file));
+            starting.Dispose();
+            _starting = null;
+        }
 
         public void ProgramExited()
         {
-            // After Dispose nothing is left to apply, so the edit does not become pending.
-            if (_running is not { } running) return;
-            // Pending first, then not open: a close finds one of the two at every moment.
+            // After Dispose nothing is left to apply, so the edit does not become pending. A second call changes
+            // nothing.
+            if (_ended || _pending != null) return;
+            // Pending first, then not open: a close finds one of the two at every moment. A caller that did not
+            // call ProgramStarted gets the same, so that its edit is not lost.
             _pending = owner.BeginExternalEdit();
-            running.Dispose();
+            _running?.Dispose();
             _running = null;
+            _starting?.Dispose();
+            _starting = null;
         }
 
         public void Dispose()
         {
+            _ended = true;
+            _starting?.Dispose();
+            _starting = null;
             _running?.Dispose();
             _running = null;
             _pending?.Dispose();
@@ -950,7 +1085,8 @@ public partial class MainWindowViewModel
     /// <summary>
     /// The check of the close of the window after each later await of the close: a program that started after the
     /// question (<see cref="RefuseWindowCloseWhileProgramRunsAsync"/>) was not named in it, so the close stops, and
-    /// the next close asks again. A program that exited meanwhile is pending, and
+    /// the next close asks again. A program that is being started stops the close too
+    /// (<see cref="RefuseWindowCloseWhileProgramStarts"/>). A program that exited meanwhile is pending, and
     /// <see cref="RefuseWhileExternalEditPending"/> refuses for it.
     /// </summary>
     /// <param name="asked">The programs that the question of this close named.</param>
@@ -958,6 +1094,7 @@ public partial class MainWindowViewModel
     /// <remarks>No legacy counterpart: the legacy window is disabled while the program runs.</remarks>
     private bool RefuseWhileUnaskedProgramRuns(IReadOnlySet<RunningExternalProgram> asked)
     {
+        if (RefuseWindowCloseWhileProgramStarts()) return true;
         if (_externalProgramsRunning.FirstOrDefault(program => !asked.Contains(program)) is not { } unasked) return false;
         StatusMessage = "The window stays open. An external program started while the window was closing: "
             + $"{unasked.Description}. Try again.";
