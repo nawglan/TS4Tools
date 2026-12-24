@@ -182,12 +182,16 @@ The close of the main window while an external program is open (#324):
   import, a paste, Duplicate and a commit of combined tuning do not. When a value differs, a notice above the status
   bar says so, with "Review and Update..." and "Dismiss". The notice of a SimData goes when you dismiss it, when the
   package closes, when a later check or a review finds no difference (or finds the SimData empty, or finds no tuning
-  that pairs with it), when the SimData is no longer in the package at a later check, review or save (marked deleted,
-  or given a key of another type), and after Update for each SimData of the review, except one whose write failed,
-  whose update failed in the review, or that was not written and got its notice from a check after the review. A check
-  or a review that cannot compare a SimData (for example, its tuning cannot be read) keeps its notice. The notice
-  stays with its SimData when you change its group or instance and when you save, and it goes to the new SimData when
-  an import, a paste or a change from outside the editor replaces it. The check never changes a SimData, and a tuning
+  that pairs with it), when you give the SimData a new key in Resource Details (the check then runs for the new key,
+  and gives a new notice if the SimData differs from the tuning of that key), when the SimData is marked deleted at a
+  later check, review or save, and after Update for each SimData of the review, except one whose write failed, whose
+  update failed in the review, or that was not written and got its notice from a check after the review. While the
+  SimData is marked deleted, its notice is hidden and not counted, and a restore before such a check, review or save
+  shows it again. A restore of a SimData, or of its tuning, runs the check for that SimData, with or without a
+  notice, because a commit while one of the two was marked deleted compared nothing; a restore that covers more than
+  32 instances at once runs it only for the SimData with a notice. A check or a review that cannot compare a SimData (for example, its tuning cannot be read) keeps
+  its notice. The notice stays with its SimData when you save, and it goes to the new SimData when an import, a paste
+  or a change from outside the editor replaces it. The check never changes a SimData, and a tuning
   with no SimData gets none. The setting "Check the SimData after a commit of tuning" (on by default) turns the check
   off.
 - Tools > Update SimData from Tuning reviews the update of the SimData of the instances of the selected rows (#295).
@@ -198,9 +202,18 @@ The close of the main window while an external program is open (#324):
   simdata update`, a SimData with a refused value is not written, unless you choose the option that writes the other
   values. Each SimData is written on its own. Before it writes a SimData, the application compares the data and the
   keys of the resources that the review read for it, and the keys of the resources of its instance, of the combined
-  tuning and of the module tuning. When what it compares differs from the review, the SimData is not written. The
-  status gives the reason of the first SimData that failed and counts the others. A save after the review does not
-  stop the write. A SimData that is not written keeps a notice that a check made after the review.
+  tuning and of the module tuning. When what it compares differs from the review, the SimData is not written. This
+  comparison shows its progress and has Stop, and other commands wait or are refused while it runs. After Stop, no
+  further SimData is written: each one that still waited gets the reason "stopped before the write", and the SimData
+  that were written before stay written. When the update of a SimData failed (it changed since the review, it
+  cannot be read or written, or you clicked Stop), the status gives the counts and the first reason, and a dialog
+  lists each such SimData with its reason and says what to do next; Copy puts that list on the clipboard. The reason
+  of a SimData whose update failed in the review already starts with "failed in the review": a new run gives the same
+  error until its cause is gone. A SimData that is not written
+  because a value is refused is only counted in the status: the review showed it with its reason. When two
+  SimData have one key, these texts give the place of each ("2nd of 2 with this key"). A save after the review does
+  not stop the write. A SimData that is not written keeps a notice that a check made after the review. The menu item
+  has a tooltip with the rule for what the command covers.
 
 ## 0.6.2
 

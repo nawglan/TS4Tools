@@ -158,7 +158,8 @@
                 <Separator />
                 <!-- A TS4Tools addition (issue #295): the SimData of the instances of the selected rows, or every
                      SimData of the package when no row or every row is selected. No legacy counterpart. -->
-                <MenuItem x:Name="UpdateSimDataMenuItem" Header="Update Sim_Data from Tuning..." Command="{Binding UpdateSimDataFromTuningCommand}" IsEnabled="{Binding HasOpenPackage}" />
+                <MenuItem x:Name="UpdateSimDataMenuItem" Header="Update Sim_Data from Tuning..." Command="{Binding UpdateSimDataFromTuningCommand}" IsEnabled="{Binding HasOpenPackage}"
+                          ToolTip.Tip="Compares the SimData with its tuning and shows a review before it writes anything. With some rows selected it covers the SimData of the instances of those rows. With no row or every row selected it covers every SimData of the package." />
             </MenuItem>
             <MenuItem Header="_View">
                 <MenuItem Header="_Refresh" Command="{Binding RefreshCommand}" InputGesture="F5" IsEnabled="{Binding HasOpenPackage}" />
@@ -297,19 +298,25 @@
 
         <!-- The notice of SimData that differs from its tuning after a commit (issue #295, step 4). It sits above the
              status bar and is not a status: the next status does not remove it. The notice of a SimData goes on
-             Dismiss, on a close of the package or the open of another one, when a later check after a commit or a
-             review finds no difference for it (or finds it empty, or finds no tuning that pairs with it), when a check, a review or a save finds that the SimData is no
-             longer in the package, and after Update in a review that lists it, unless its write failed, its dry run
-             gave an error, or it was not written and a check made its notice after the review. A check or a review
-             that cannot compare the SimData keeps its notice (MainWindowViewModel.SimDataCheck.cs). No legacy
-             counterpart: s4pe does not compare a tuning with its SimData. -->
+             Dismiss, on a close of the package or the open of another one, when Resource Details gives the SimData a
+             new key (the check then runs for the new key), when a later check after a commit or a review finds no
+             difference for it (or finds it empty, or finds no tuning that pairs with it), when a check, a review or a
+             save finds that the SimData is no longer in the package, and after Update in a review that lists it,
+             unless its write failed, its dry run
+             gave an error, or it was not written and a check made its notice after the review. While the SimData is
+             marked deleted its notice is hidden and not counted; a restore before such a check shows it again and runs the check for it (issue
+             #347). A check or a review that cannot compare the SimData keeps its notice
+             (MainWindowViewModel.SimDataCheck.cs). No legacy counterpart: s4pe does not compare a tuning with its
+             SimData. The line at its top and the Review button have the accent color of the theme, so that the bar
+             does not read as a second status line: with the plain colors it had the look of the status bar below it
+             in the dark theme (issue #347, point 8). -->
         <Border x:Name="SimDataNoticeBar" DockPanel.Dock="Bottom" IsVisible="{Binding HasSimDataNotice}"
-                IsEnabled="{Binding !IsSaving}" Padding="8,4" BorderThickness="0,1,0,0"
-                BorderBrush="{DynamicResource SystemControlForegroundBaseMediumLowBrush}"
+                IsEnabled="{Binding !IsSaving}" Padding="8,4" BorderThickness="0,2,0,0"
+                BorderBrush="{DynamicResource SystemControlHighlightAccentBrush}"
                 Background="{DynamicResource SystemControlBackgroundListLowBrush}">
             <DockPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="8,0,0,0">
-                    <Button x:Name="SimDataNoticeReviewButton" Content="Review and Update..."
+                    <Button x:Name="SimDataNoticeReviewButton" Classes="accent" Content="Review and Update..."
                             Command="{Binding ReviewSimDataNoticeCommand}" Padding="8,2" />
                     <Button x:Name="SimDataNoticeDismissButton" Content="Dismiss"
                             Command="{Binding DismissSimDataNoticeCommand}" Padding="8,2" />

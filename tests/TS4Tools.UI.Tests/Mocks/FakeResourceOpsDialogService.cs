@@ -275,4 +275,17 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
         if (WhileSimDataUpdateIsShown is { } action) await FakeFailures.RunAsync(nameof(WhileSimDataUpdateIsShown), action);
         return FakeFailures.Run(nameof(OnSimDataUpdate), () => OnSimDataUpdate(review));
     }
+
+    /// <summary>Each list of SimData whose update failed that was shown, in order.</summary>
+    public List<SimDataUpdateFailuresViewModel> SimDataFailuresShown { get; } = [];
+
+    /// <summary>Awaited while the list of SimData whose update failed is shown: what the user does meanwhile.</summary>
+    public Func<Task>? WhileSimDataFailuresAreShown { get; set; }
+
+    public async Task ShowSimDataUpdateFailuresAsync(SimDataUpdateFailuresViewModel failures)
+    {
+        Record(nameof(ShowSimDataUpdateFailuresAsync));
+        SimDataFailuresShown.Add(failures);
+        if (WhileSimDataFailuresAreShown is { } action) await FakeFailures.RunAsync(nameof(WhileSimDataFailuresAreShown), action);
+    }
 }

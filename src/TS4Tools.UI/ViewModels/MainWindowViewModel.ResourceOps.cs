@@ -1435,6 +1435,7 @@ public partial class MainWindowViewModel
         if (items.Count == 0) return;
 
         var target = SelectionDeletedState != true;
+        var restored = new List<IResourceIndexEntry>();
         foreach (var item in items)
         {
             if (ResolveEntry(item) is not IMutableResourceIndexEntry entry) continue;
@@ -1448,11 +1449,17 @@ public partial class MainWindowViewModel
 
             // Edits of the loaded resource that were made while it was superseded become a change (issue #254 point 3).
             if (markChanged) EndSuperseded(entry);
+            if (markChanged && !target) restored.Add(entry);
         }
 
         // A deleted row no longer gives the name of its instance to the other rows (issue #268). One batch, so that
         // the rows of an instance are visited once.
         UpdateRowNames(items, reread: false);
+
+        // A notice of a SimData that is marked deleted is hidden, and shown again after a restore. A restore also
+        // starts the check of each SimData that it restored, and of the SimData of each tuning that it restored: the
+        // other one of the pair can have changed while this one was marked (issue #347).
+        NoteSimDataDeletedMarksChanged(restored);
 
         SetPackageDirty(true);
         OnSelectionStateChanged();
@@ -1522,6 +1529,10 @@ public partial class MainWindowViewModel
                 // its key, so it is not superseded any more. Edits of the loaded resource that were made while it was
                 // superseded become a change (issue #254 point 3).
                 EndSuperseded(current);
+
+                // The text of a notice of this SimData is about its old key: it goes, and the check runs for the new
+                // key (issue #347).
+                NoteSimDataKeyChanged(current);
             }
             _package.SetCompression(current, details.Settings.Compress ? ZlibCompression : (ushort)0);
 

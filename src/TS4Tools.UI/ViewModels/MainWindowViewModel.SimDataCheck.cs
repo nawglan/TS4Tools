@@ -24,10 +24,15 @@ namespace TS4Tools.UI.ViewModels;
 /// an empty entry (the check skips empty data) and then writes the data of a new wrapper into the package directly. A
 /// batch does not start it: an import, a paste, Duplicate, the DBC clean up and a merge of names (they write through
 /// <see cref="NewResource"/> with their holder, or into the package directly). A commit of combined tuning does not
-/// start it either (see <see cref="NoteResourceDataWritten"/>). Tools > Update SimData from Tuning covers them.</para>
-/// <para>When the notice of a SimData goes: on Dismiss; when the package closes or another package opens; when a later
-/// check after a commit, a review or a save finds that the SimData is no longer in the package (it was marked deleted,
-/// or it has a key of another type now, <see cref="FollowSimDataNotices"/>); when a check or a review finds no
+/// start it either (see <see cref="NoteResourceDataWritten"/>). Tools > Update SimData from Tuning covers them. Two
+/// commands that write no data start it too: a restore of a SimData or of another resource of its instance (its
+/// tuning) that was marked deleted (<see cref="NoteSimDataDeletedMarksChanged"/>), and Resource Details when it gives a SimData with a notice a new
+/// key (<see cref="NoteSimDataKeyChanged"/>).</para>
+/// <para>When the notice of a SimData goes: on Dismiss; when the package closes or another package opens; when Resource
+/// Details gives the SimData a new key (then the check runs for the new key, <see cref="NoteSimDataKeyChanged"/>);
+/// when a later check after a commit, a review or a save finds that the SimData is no longer in the package (it was
+/// marked deleted, <see cref="FollowSimDataNotices"/>); while the SimData is marked deleted its notice is
+/// hidden, and a restore before such a check shows it again and runs the check for it (<see cref="IsShown"/>); when a check or a review finds no
 /// difference for it, finds it empty, or finds no tuning that pairs with it while every combined tuning can be read
 /// (<see cref="ApplySimDataVerdicts"/>); and after Update, for each SimData of the review except one
 /// whose write failed or whose dry run gave an error, at its write or when the dialog closes
@@ -42,7 +47,8 @@ namespace TS4Tools.UI.ViewModels;
 /// entry, not its key: the input of the library gets a unique file token for each entry
 /// (<see cref="SimDataReadScope.Register"/>), and each result gives back the token of its SimData and of its
 /// tuning. A notice holds the entry of its SimData and the <see cref="SimDataId"/> of that entry. It follows that
-/// SimData through a change of its key, a replace and a save (<see cref="FollowSimDataNotices"/>).</para>
+/// SimData through a change of its place among SimData with one key, a replace and a save
+/// (<see cref="FollowSimDataNotices"/>).</para>
 /// <para>The check never writes, never holds the busy state and never creates a SimData. It reads the resources of the
 /// package on the UI thread (<see cref="SimDataReadScope"/>) and compares them on the thread pool.</para>
 /// </remarks>
@@ -124,22 +130,119 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>Whether the window shows the notice of SimData that differs from its tuning.</summary>
-    public bool HasSimDataNotice => _simDataNotices.Count > 0;
+    public bool HasSimDataNotice => _simDataNotices.Values.Any(IsShown);
 
-    /// <summary>The text of the notice, or an empty text.</summary>
+    /// <summary>The text of the notice, or an empty text. It counts only the notices that are shown (<see cref="IsShown"/>).</summary>
     public string SimDataNoticeText
     {
         get
         {
-            if (_simDataNotices.Count == 0) return string.Empty;
-            int values = _simDataNotices.Values.Sum(n => n.Differ);
-            if (_simDataNotices.Count == 1)
+            var shown = _simDataNotices.Values.Where(IsShown).ToList();
+            if (shown.Count == 0) return string.Empty;
+            int values = shown.Sum(n => n.Differ);
+            if (shown.Count == 1)
             {
-                var notice = _simDataNotices.Values.Single();
-                return $"The SimData of {notice.Name} differs from its tuning in {SimDataUpdateReviewViewModel.Count(values, "value")}.";
+                return $"The SimData of {shown[0].Name} differs from its tuning in {SimDataUpdateReviewViewModel.Count(values, "value")}.";
             }
-            return $"{_simDataNotices.Count:N0} SimData resources differ from their tuning in {SimDataUpdateReviewViewModel.Count(values, "value")}.";
+            return $"{shown.Count:N0} SimData resources differ from their tuning in {SimDataUpdateReviewViewModel.Count(values, "value")}.";
         }
+    }
+
+    /// <summary>
+    /// Whether a notice is shown and counted: not while its SimData is marked deleted (GitHub issue 347, point 6). The
+    /// notice is kept then, so that a restore of the SimData shows it again, until a check, a review or a save drops it
+    /// (<see cref="FollowSimDataNotices"/>). Read from the entry that the notice holds, with no pass over the package:
+    /// the command that changes the mark raises the change of the notice (<see cref="NoteSimDataDeletedMarksChanged"/>).
+    /// </summary>
+    private static bool IsShown(SimDataNotice notice) => notice.Entry is not { IsDeleted: true };
+
+    /// <summary>
+    /// Called once by a command that marked entries deleted or restored them (Delete, <see cref="ToggleDeleted"/>),
+    /// after its last change: a notice whose SimData it marked is hidden or shown again at once
+    /// (<see cref="IsShown"/>). One call for the whole selection, not one for each row.
+    /// </summary>
+    /// <param name="restored">The entries that the command restored (their mark went).</param>
+    /// <remarks>
+    /// <para>A replace marks the old entry deleted too, but it moves the notice to the new entry in the same step
+    /// (<see cref="MoveSimDataNotices"/>), so nothing shown changes there.</para>
+    /// <para>A restored SimData gets the check after a commit for its instance, by the rules of that check (the
+    /// setting, <see cref="StartSimDataCheck"/>). While the SimData was marked deleted, a commit of its tuning started
+    /// no check (<see cref="NoteResourceDataWritten"/> needs a live SimData of the instance). So the text of a notice
+    /// that the restore shows again can be about a tuning that changed since, and a SimData with no notice can differ
+    /// now. A notice shows at once with its old text, and the check renews or removes it.</para>
+    /// <para>A restore of another resource of an instance that has a live SimData starts the check too: that
+    /// resource can be the tuning of the SimData. While the tuning was marked deleted, a check found no tuning for
+    /// the SimData and removed its notice (no tuning pairs with it), and the restore pairs them again. Combined
+    /// tuning does not count, as for a commit.</para>
+    /// <para>A restore of many rows is a batch, and a batch starts no check (see the remarks of this file): each
+    /// check makes one pass over the entries of the package. So when the command gives more than
+    /// <see cref="SimDataRestoreCheckLimit"/> instances to check, only the instances of a SimData with a notice get
+    /// the check: no more than the notices, and each of them shows a text that can be old. Tools > Update SimData
+    /// from Tuning covers the others.</para>
+    /// </remarks>
+    private void NoteSimDataDeletedMarksChanged(List<IResourceIndexEntry> restored)
+    {
+        if (_simDataNotices.Count > 0) OnSimDataNoticesChanged();
+        if (restored.Count == 0 || !SettingsService.Instance.Settings.CheckSimDataAfterCommit) return;
+
+        // An instance counts when the command restored a SimData of it, or another resource of it (its tuning, which
+        // is not combined tuning) while a SimData of it is live: the check then pairs that SimData with it again.
+        var restoredSimData = new HashSet<ulong>();
+        var restoredOther = new HashSet<ulong>();
+        foreach (var entry in restored)
+        {
+            if (entry.IsDeleted) continue;
+            if (entry.Key.ResourceType == SimDataTuningCheck.SimDataTypeId) restoredSimData.Add(entry.Key.Instance);
+            else if (entry.Key.ResourceType != SimDataCheckInput.CombinedTuningTypeId) restoredOther.Add(entry.Key.Instance);
+        }
+
+        restoredOther.ExceptWith(restoredSimData);
+        if (restoredOther.Count > 0 && _package is { } package)
+        {
+            // One pass over the entries, for the whole command. No operation holds the busy state: the command runs
+            // only when the application is idle.
+            restoredOther.IntersectWith(package.Resources
+                .Where(e => !e.IsDeleted && e.Key.ResourceType == SimDataTuningCheck.SimDataTypeId)
+                .Select(e => e.Key.Instance));
+        }
+
+        var all = restoredSimData;
+        all.UnionWith(restoredOther);
+        if (all.Count > SimDataRestoreCheckLimit)
+            all.IntersectWith(_simDataNotices.Values.Where(n => n.Entry is not null).Select(n => n.Entry!.Key.Instance));
+        foreach (var instance in all) StartSimDataCheck(instance);
+    }
+
+    /// <summary>
+    /// The most instances for which one restore starts the check of each
+    /// (<see cref="NoteSimDataDeletedMarksChanged"/>). Above it the restore is a batch.
+    /// </summary>
+    internal const int SimDataRestoreCheckLimit = 32;
+
+    /// <summary>
+    /// Called by Resource Details after it gave <paramref name="entry"/> a new key (GitHub issue 347, point 6). The text
+    /// of a notice of that SimData names the tuning of the old key and counts the values of the old pairing, so the
+    /// notice goes at once. If the entry is still a live SimData, the check after a commit runs for its new instance,
+    /// by its own rules (the setting, <see cref="StartSimDataCheck"/>): it makes a new notice when the SimData differs
+    /// from the tuning that pairs with it now. With the setting off, the notice only goes. A key change of a SimData
+    /// with no notice changes nothing here.
+    /// </summary>
+    /// <remarks>
+    /// Before issue 347 the notice followed the entry to its new key and kept its old text until the next check, review
+    /// or save (<see cref="FollowSimDataNotices"/> still follows an entry by reference, for the place among SimData with
+    /// one key). No legacy counterpart.
+    /// </remarks>
+    private void NoteSimDataKeyChanged(IResourceIndexEntry entry)
+    {
+        if (_simDataNotices.Count == 0) return;
+        var gone = _simDataNotices.Where(n => ReferenceEquals(n.Value.Entry, entry)).Select(n => n.Key).ToList();
+        if (gone.Count == 0) return;
+        foreach (var id in gone) _simDataNotices.Remove(id);
+        OnSimDataNoticesChanged();
+
+        if (entry.IsDeleted || entry.Key.ResourceType != SimDataTuningCheck.SimDataTypeId) return;
+        if (!SettingsService.Instance.Settings.CheckSimDataAfterCommit) return;
+        StartSimDataCheck(entry.Key.Instance);
     }
 
     /// <summary>
@@ -241,16 +344,16 @@ public partial class MainWindowViewModel
     /// <summary>
     /// Brings the notices up to date with the package: before a check or a review uses them, and at the start of each
     /// save (<see cref="FollowSimDataNoticesBeforeSave"/>). A notice follows the entry of its SimData: after a delete,
-    /// a restore or a key change of another SimData with the same key its place among them is new, and after a change
-    /// of the group or the instance of its own key the notice keeps naming it. A notice whose SimData is marked
-    /// deleted, or has a key of another type now, goes. A SimData that is restored after its notice went gets a notice
-    /// again from the next check or review that finds a difference.
+    /// a restore or a key change of another SimData with the same key its place among them is new. A notice whose
+    /// SimData is marked deleted, or has a key of another type now, goes. A SimData that is restored after its notice
+    /// went gets a notice again from the next check or review that finds a difference.
     /// </summary>
     /// <remarks>
     /// <para>Why the entry and the id both: the entry follows the commands that change a key or a mark in place (they
-    /// change the entry, not the list). No such command has one common point, so the notices are followed here, and
-    /// not by a hook in each command. Until then the text of the notice can name a SimData that is gone, and a click on
-    /// Review and Update brings it up to date. The id is derived from the entry each time.</para>
+    /// change the entry, not the list). The id is derived from the entry each time. What is shown changes at once:
+    /// a notice of a SimData that is marked deleted is hidden (<see cref="IsShown"/>), and Resource Details removes the
+    /// notice of a SimData whose key it changed (<see cref="NoteSimDataKeyChanged"/>). This method still drops a
+    /// notice whose entry has a key of another type: it does not depend on the hooks of the commands for that.</para>
     /// <para>A save makes every entry new, and an entry cannot follow that. So each save of the open package follows
     /// the notices when it starts, while the old entries are still the index and the save holds the busy state, and
     /// then each notice holds a live SimData and its exact id. After the save, each notice whose entry is no longer in
@@ -459,6 +562,12 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>Hides the notice. A later check after a commit can show it again.</summary>
+    /// <remarks>
+    /// It removes every notice, also one that is hidden because its SimData is marked deleted (<see cref="IsShown"/>):
+    /// the user dismissed the notice, and a restore of that SimData must not bring back its old text. The check that
+    /// the restore starts (<see cref="NoteSimDataDeletedMarksChanged"/>) makes a new notice when the SimData still
+    /// differs, as a check after a commit does.
+    /// </remarks>
     [RelayCommand]
     private void DismissSimDataNotice()
     {
@@ -1409,7 +1518,11 @@ public partial class MainWindowViewModel
     /// <para>The notice of a SimData of the review goes after Update when the SimData was written (also with refused
     /// values left), and when the user saw that it is not written because a value is refused: the user saw the list
     /// and chose. It stays for a SimData whose write failed (it changed since the review, its entry is gone, the write
-    /// was refused) and for one whose dry run gave an error: those still differ, as far as anyone knows.</para>
+    /// was refused, the user pressed Stop during the check before it) and for one whose dry run gave an error: those
+    /// still differ, as far as anyone knows.</para>
+    /// <para>The status gives the counts and the first failure. When a SimData failed, a dialog then lists each failure
+    /// with its reason (<see cref="SimDataUpdateFailuresViewModel"/>). A name in these texts gives the place of the
+    /// SimData when another SimData has its key (<see cref="SimDataReviewItem.ShownName"/>).</para>
     /// <para>A notice that a check made or renewed after the review stays for a SimData that is not written. The
     /// dialog blocks input to the window, but work that started before it goes on: an external editor can exit and
     /// its commit prompt can write a tuning while the dialog is open, and the check after that write compares the
@@ -1431,12 +1544,17 @@ public partial class MainWindowViewModel
         var toWrite = review.ItemsToWrite.ToList();
         int refused = review.Items.Count(i => !i.IsWritten(review.WriteOtherValues) && i.Result.Outcome != SimDataUpdateOutcome.Error);
 
-        // Each SimData that failed, as "name: reason", in order: those whose dry run gave an error first.
+        // Each SimData that failed, as "name: reason", in order: those whose dry run gave an error first. The name has
+        // the place of the SimData when another one has its key (SimDataReviewItem.ShownName).
         var failures = review.Items
             .Where(i => !i.IsWritten(review.WriteOtherValues) && i.Result.Outcome == SimDataUpdateOutcome.Error)
-            .Select(i => $"{i.Name}: {SimDataUpdateReviewViewModel.Printable(ErrorText.Redact(i.Result.Error))}")
+            .Select(i => $"{i.ShownName}: {SimDataUpdateFailuresViewModel.FailedInReviewMark}: {SimDataUpdateReviewViewModel.WithoutFinalPeriod(SimDataUpdateReviewViewModel.Printable(ErrorText.Redact(i.Result.Error)))}")
             .ToList();
+
+        // These failed in the review already: a new run does not help them (SimDataUpdateFailuresViewModel).
+        int failedInReview = failures.Count;
         int written = 0;
+        bool stopped = false;
 
         // The refused values of the SimData that were written with the option for the other values.
         int refusedValuesLeft = 0;
@@ -1461,7 +1579,7 @@ public partial class MainWindowViewModel
         // this loop (ReplaceInPlace) changes the data of an entry, not the entries or the list, so it stays valid then.
         SimDataLookup? lookup = null;
 
-        void Fail(SimDataReviewItem item, string reason) => failures.Add($"{item.Name}: {reason}");
+        void Fail(SimDataReviewItem item, string reason) => failures.Add($"{item.ShownName}: {reason}");
 
         while (pending.Count > 0)
         {
@@ -1471,6 +1589,17 @@ public partial class MainWindowViewModel
                 if (verify is null)
                 {
                     foreach (var gone in pending) Fail(gone, "the package is no longer open");
+                    pending.Clear();
+                    break;
+                }
+
+                if (verify.Value.Stopped)
+                {
+                    // Stop during the check of the snapshot: no further SimData is written. Each SimData that waits
+                    // fails, and keeps its notice, as any SimData that is not written. The SimData that were written
+                    // before stay written.
+                    stopped = true;
+                    foreach (var left in pending) Fail(left, SimDataStoppedBeforeWriteReason);
                     pending.Clear();
                     break;
                 }
@@ -1524,7 +1653,7 @@ public partial class MainWindowViewModel
                     try
                     {
                         end = ReplaceInPlace(package, row, current, data,
-                            $"Updated the SimData of {next.Name} from its tuning");
+                            $"Updated the SimData of {next.ShownName} from its tuning");
                     }
                     finally
                     {
@@ -1572,14 +1701,20 @@ public partial class MainWindowViewModel
             }
         }
 
-        // The status names the first failure only: each failure goes to the debug output.
-        foreach (var failure in failures) Debug.WriteLine($"[TS4Tools] SimData update failed: {failure}");
-        var status = $"SimData update: {written:N0} written, {refused:N0} not written because a value is refused, {failures.Count:N0} failed";
+        // The status gives the counts and names the first failure. It is set before the list of failures opens, so
+        // that it is right while the list is open.
+        var status = $"SimData update{(stopped ? " stopped" : string.Empty)}: {written:N0} written, {refused:N0} not written because a value is refused, {failures.Count:N0} failed";
         if (refusedValuesLeft > 0)
             status += $". {SimDataUpdateReviewViewModel.Count(refusedValuesLeft, "refused value")} of the written SimData {(refusedValuesLeft == 1 ? "stays as it is" : "stay as they are")}";
         if (failures.Count > 0) status += $". {failures[0]}";
-        if (failures.Count > 1) status += $". {SimDataUpdateMoreFailed(failures.Count - 1)}";
+        if (failures.Count > 1) status += string.Create(CultureInfo.InvariantCulture, $". {failures.Count - 1:N0} more failed");
         StatusMessage = status;
+        if (failures.Count == 0) return;
+
+        // Every failure with its reason (GitHub issue 347, point 1): a new run of the command makes a new review, which
+        // cannot show a reason such as "changed since the review". The dialog shows only the text made here, and
+        // nothing runs after it, so a close or a change of the package while it is open changes nothing.
+        await ResourceOpsDialogs.ShowSimDataUpdateFailuresAsync(new SimDataUpdateFailuresViewModel(failures, stopped, failedInReview));
     }
 
     /// <summary>
@@ -1601,17 +1736,17 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>
-    /// The end of the status of an update when more than one SimData failed: the status names the first failure only.
-    /// The menu command with no row selected, or with every row selected, reviews every SimData of the package, so it
-    /// lists each of them that still differs, also one that had no notice. With some rows selected it reviews only the
-    /// SimData of their instances, so the text names the run with no row selected. A user gets there right after the
-    /// package opens, or with Ctrl+click on the selected row; Edit > Select All with no filter gives the same review.
+    /// The name of the busy operation while the update makes sure that the data of the review did not change
+    /// (<see cref="VerifySimDataSnapshotsAsync"/>). The data is every resource that the review read for the SimData: the
+    /// SimData, its tuning, combined tuning, module tuning and the other resources of its instance.
     /// </summary>
-    internal static string SimDataUpdateMoreFailed(int more) =>
-        $"{more:N0} more failed: Tools > Update SimData from Tuning with no row selected or all rows selected lists {(more == 1 ? "it" : "them")}";
+    internal const string SimDataVerifyName = "Making sure that the data of the review did not change";
 
     /// <summary>The status while the update makes sure that the data of the review did not change.</summary>
-    internal const string SimDataVerifyStatus = "Making sure that the SimData and its tuning did not change since the review...";
+    internal const string SimDataVerifyStatus = SimDataVerifyName + "...";
+
+    /// <summary>The reason of each SimData that was not written because the user pressed Stop during the check.</summary>
+    internal const string SimDataStoppedBeforeWriteReason = "stopped before the write";
 
     /// <summary>
     /// Which items of a review each read of its dry run matters for: the SimData itself, a resource of its instance
@@ -1733,16 +1868,34 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>
+    /// What <see cref="VerifySimDataSnapshotsAsync"/> found: for each item that must not be written, the reason; the
+    /// marks of the package at the check; and whether the user pressed Stop (then <paramref name="Failed"/> is empty and
+    /// no item may be written).
+    /// </summary>
+    private readonly record struct SimDataVerifyResult(Dictionary<SimDataReviewItem, string> Failed,
+        (int Saves, int Holders, int Changes) Marks, bool Stopped);
+
+    /// <summary>
     /// Makes sure that a new dry run would see the same input for the SimData of <paramref name="items"/>, so that the
     /// new data of the review is still the right data for them. Two things are compared. First, each resource that
     /// the dry run read and that matters for them (<see cref="SimDataItemIndex"/>): it must still be a live resource
     /// with the key that it had at the read, and hold the same data, by length and SHA-256. Second, the keys of the
     /// resources that their pairing can use (<see cref="SimDataPairingSnapshot"/>): no such resource may have been
     /// added, restored, marked deleted or given another key. Reads on the UI thread, again after a change of the
-    /// package during the reads. Sets a status first: the reads can take a moment on a large package (each read is
-    /// awaited, so the window stays responsive).
+    /// package during the reads.
     /// </summary>
     /// <remarks>
+    /// <para>The reads hold the busy state (<see cref="SimDataVerifyName"/>), with the count of the reads in the
+    /// progress bar and Stop, as the dry run of the review does (GitHub issue 347, points 2 and 3): on a large package
+    /// they take time. The holder takes the state after the wait for it, with no await between, so it gets it. It
+    /// releases the state before it returns, with no await after its last look at the package: the caller then finds
+    /// the marks of the check (<see cref="PackageMarks"/>, taken after the start of the holder) and no holder, and
+    /// writes. While the state is held, the work that waits for it waits (a change from outside the editor with its
+    /// commit prompt, a check after a commit), and a command that needs it is refused (a save, a commit, a delete).
+    /// None of them is a step of this method,
+    /// and the write of the update (<see cref="ChangeFromOutsideEditorAsync"/>) runs only after the release, so nothing
+    /// waits for itself. Stop is checked before each read (<see cref="BusyOperation.ContinueAsync"/>), never inside
+    /// one.</para>
     /// <para>A save between the review and the write makes new entries with the same keys in the same order: a read
     /// finds its new entry at its key and its place among the live entries with that key
     /// (<see cref="SimDataRead.EntryNow"/>), also when two live resources have that key, and the keys of the snapshot
@@ -1762,92 +1915,116 @@ public partial class MainWindowViewModel
     /// instance tuning), but not a SimData that takes a second module class from it, or a module class beside its
     /// instance tuning.</para>
     /// </remarks>
-    /// <returns>The marks of the package at the check and, for each item that must not be written, the reason; null
-    /// when the package is gone.</returns>
-    private async Task<(Dictionary<SimDataReviewItem, string> Failed, (int Saves, int Holders, int Changes) Marks)?> VerifySimDataSnapshotsAsync(
+    /// <returns>What the check found; null when the package is gone.</returns>
+    private async Task<SimDataVerifyResult?> VerifySimDataSnapshotsAsync(
         List<SimDataReviewItem> items, IReadOnlyList<SimDataRead> reads, SimDataReadScope scope,
         SimDataPairingSnapshot pairing, int session)
     {
-        StatusMessage = SimDataVerifyStatus;
         var index = new SimDataItemIndex(items, scope);
         var relevant = reads.Where(index.MattersForAny).ToList();
         while (true)
         {
             if (!await WaitUntilIdleInSamePackageAsync(session) || _package is not { } package) return null;
-            var marks = PackageMarks();
 
-            // No operation holds the busy state, and each read below checks the marks after it: the lookup and the
-            // snapshot are valid for each read that is used.
-            var lookup = new SimDataLookup(package, []);
-            var pairingNow = SimDataPairingSnapshot.Take(package, pairing.Instances);
-
-            // Each read whose data is not the data of the review, in the order of the reads: null when it changed, else
-            // the reason why it cannot be read now.
-            var notSame = new List<(SimDataRead Read, string? Error)>();
-            bool again = false;
-            foreach (var read in relevant)
+            // No await since the wait: no operation holds the state, so the holder gets it. If one did, wait again.
+            if (TryBeginBusy(SimDataVerifyName, "resources") is not { } busy) continue;
+            try
             {
-                bool same;
-                string? error = null;
-                if (read.EntryNow(lookup) is not { } current)
+                // After the start of the holder, which counts in the marks: the caller compares them with no holder.
+                var marks = PackageMarks();
+
+                // This method holds the busy state, and each read below checks the marks after it: the lookup and the
+                // snapshot are valid for each read that is used.
+                var lookup = new SimDataLookup(package, []);
+                var pairingNow = SimDataPairingSnapshot.Take(package, pairing.Instances);
+
+                // Each read whose data is not the data of the review, in the order of the reads: null when it changed,
+                // else the reason why it cannot be read now.
+                var notSame = new List<(SimDataRead Read, string? Error)>();
+                bool again = false;
+                busy.Report(0, relevant.Count);
+                for (int i = 0; i < relevant.Count; i++)
                 {
-                    same = false;
-                }
-                else
-                {
-                    try
+                    if (!await busy.ContinueAsync(i))
                     {
-                        if (SimDataReadForTesting is { } hold) await hold(read.Entry.Key);
-                        var now = await package.GetResourceDataAsync(current);
-                        same = read.IsSameData(now.Span);
+                        if (IsPackageGone(session)) return null;
+                        return new SimDataVerifyResult([], marks, Stopped: true);
                     }
-                    catch (Exception ex) when (ex is not OperationCanceledException && ex is not OutOfMemoryException)
+
+                    var read = relevant[i];
+                    bool same;
+                    string? error = null;
+                    if (read.EntryNow(lookup) is not { } current)
                     {
-                        // A change of the package under the read is checked below; else data that cannot be read now
-                        // is not the data of the review, and the reason names the cause.
                         same = false;
-                        error = $"{SimDataUpdateReviewViewModel.KeyText(read.Entry.Key)} cannot be read: {SimDataUpdateReviewViewModel.Printable(ErrorText.Of(ex))}";
+                    }
+                    else
+                    {
+                        try
+                        {
+                            if (SimDataReadForTesting is { } hold) await hold(read.Entry.Key);
+                            var now = await package.GetResourceDataAsync(current);
+                            same = read.IsSameData(now.Span);
+                        }
+                        catch (Exception ex) when (ex is not OperationCanceledException && ex is not OutOfMemoryException)
+                        {
+                            // A change of the package under the read is checked below; else data that cannot be read
+                            // now is not the data of the review, and the reason names the cause.
+                            same = false;
+                            error = $"{SimDataUpdateReviewViewModel.KeyText(read.Entry.Key)} cannot be read: {SimDataUpdateReviewViewModel.WithoutFinalPeriod(SimDataUpdateReviewViewModel.Printable(ErrorText.Of(ex)))}";
+                        }
+                    }
+
+                    if (IsPackageGone(session)) return null;
+                    if (!ReferenceEquals(BusyHolder, busy) || PackageMarks() != marks || !ReferenceEquals(_package, package))
+                    {
+                        // Nothing else changes the package while this method holds the busy state, but read again if
+                        // it did.
+                        again = true;
+                        break;
+                    }
+
+                    if (!same) notSame.Add((read, error));
+                    busy.Report(i + 1, relevant.Count);
+                }
+
+                if (again) continue;
+
+                // A Stop during the last read: the caller writes nothing more, as for a Stop before a read.
+                if (busy.IsStopRequested) return new SimDataVerifyResult([], marks, Stopped: true);
+
+                // The reason of an item: the first read that cannot be read now and matters for it, else the change of
+                // its SimData or its tuning, else the change of another read (see the remarks).
+                var failed = new Dictionary<SimDataReviewItem, string>(ReferenceEqualityComparer.Instance);
+                var withError = new HashSet<SimDataReviewItem>(ReferenceEqualityComparer.Instance);
+                foreach (var (read, error) in notSame)
+                {
+                    foreach (var item in index.ItemsFor(read))
+                    {
+                        if (error is not null)
+                        {
+                            if (withError.Add(item)) failed[item] = error;
+                        }
+                        else if (!withError.Contains(item))
+                        {
+                            var reason = index.ReasonFor(item, read);
+                            if (!failed.TryGetValue(item, out var before) || before == SimDataInputChangedSinceReviewReason)
+                                failed[item] = reason;
+                        }
                     }
                 }
 
-                if (IsPackageGone(session)) return null;
-                if (BusyHolder != null || PackageMarks() != marks || !ReferenceEquals(_package, package))
-                {
-                    again = true;
-                    break;
-                }
-
-                if (!same) notSame.Add((read, error));
+                // A changed read gave its reason above, and it wins: it names what changed for the SimData itself.
+                var (shared, changedInstances) = pairing.DifferencesFrom(pairingNow);
+                foreach (var item in index.ItemsFor(shared, changedInstances))
+                    failed.TryAdd(item, SimDataPairingChangedSinceReviewReason);
+                return new SimDataVerifyResult(failed, marks, Stopped: false);
             }
-
-            if (again) continue;
-
-            // The reason of an item: the first read that cannot be read now and matters for it, else the change of its
-            // SimData or its tuning, else the change of another read (see the remarks).
-            var failed = new Dictionary<SimDataReviewItem, string>(ReferenceEqualityComparer.Instance);
-            var withError = new HashSet<SimDataReviewItem>(ReferenceEqualityComparer.Instance);
-            foreach (var (read, error) in notSame)
+            finally
             {
-                foreach (var item in index.ItemsFor(read))
-                {
-                    if (error is not null)
-                    {
-                        if (withError.Add(item)) failed[item] = error;
-                    }
-                    else if (!withError.Contains(item))
-                    {
-                        var reason = index.ReasonFor(item, read);
-                        if (!failed.TryGetValue(item, out var before) || before == SimDataInputChangedSinceReviewReason)
-                            failed[item] = reason;
-                    }
-                }
+                // No await between this release and the return: the caller sees the marks of the check and no holder.
+                busy.Dispose();
             }
-
-            // A changed read gave its reason above, and it wins: it names what changed for the SimData itself.
-            var (shared, changedInstances) = pairing.DifferencesFrom(pairingNow);
-            foreach (var item in index.ItemsFor(shared, changedInstances))
-                failed.TryAdd(item, SimDataPairingChangedSinceReviewReason);
-            return (failed, marks);
         }
     }
 }
