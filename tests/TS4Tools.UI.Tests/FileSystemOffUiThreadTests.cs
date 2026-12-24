@@ -257,6 +257,240 @@ public sealed class FileSystemOffUiThreadTests : IDisposable
         path.Should().Be(Path.Combine(_fileSystem.GetTempPath(), "S4_x.txt"));
     }
 
+    /// <summary>
+    /// <see cref="CreateWithTextResourceAsync"/> with a text editor that runs <paramref name="onRun"/> on the path of
+    /// its file.
+    /// </summary>
+    private async Task<MainWindowViewModel> CreateWithTextEditorAsync(Func<string, Task> onRun)
+    {
+        var vm = await CreateWithTextResourceAsync();
+        await Within(_ui.RunAsync(() =>
+        {
+            vm.ProcessLauncher = new FakeLauncher(onRun);
+            return Task.CompletedTask;
+        }), "the editor is set");
+        return vm;
+    }
+
+    /// <summary>An editor that saves <paramref name="edited"/> to its file, with a later write time.</summary>
+    private Func<string, Task> SaveInEditor(byte[] edited) => async file =>
+    {
+        await _fileSystem.WriteAllBytesAsync(file, edited);
+        _fileSystem.SetupLastWriteTime(file, _fileSystem.GetLastWriteTimeUtc(file).AddSeconds(5));
+    };
+
+    /// <summary>The paths below the folder of kept edits that the mock holds a file for.</summary>
+    private List<string> FilesOfEdits()
+    {
+        var edits = ExternalEditFolder.Of(_fileSystem)!;
+        return _fileSystem.WrittenFiles.Keys.Where(f => f.StartsWith(edits, StringComparison.Ordinal)).ToList();
+    }
+
+    [Fact]
+    public async Task EditInTextEditor_TheReadOfTheWriteTimeAfterTheWriteBlocks_TheUiThreadIsFree_ThenTheEditorRuns()
+    {
+        // Issue #374: each call on the file of the editor leaves the UI thread, as the create of its folder does.
+        var vm = await CreateWithTextResourceAsync();
+        using var gate = new CallGate(Timeout);
+        _fileSystem.OnGetLastWriteTime = _ => gate.Block();
+
+        await RunWithBlockedCallAsync(gate, "GetLastWriteTimeUtc", () => vm.EditInTextEditorCommand.ExecuteAsync(null),
+            () =>
+            {
+                ((FakeLauncher)vm.ProcessLauncher).Runs.Should().BeEmpty("the editor starts after the read of the time");
+                return Task.CompletedTask;
+            });
+
+        ((FakeLauncher)vm.ProcessLauncher).Runs.Should().ContainSingle();
+        vm.StatusMessage.Should().Be("Text editor closed (no changes)");
+        await DisposeOnUiAsync(vm);
+    }
+
+    [Fact]
+    public async Task EditInTextEditor_TheLookForTheFileAfterTheEditorBlocks_TheUiThreadIsFree_AndTheEditIsPending()
+    {
+        var vm = await CreateWithTextEditorAsync(_ =>
+        {
+            // The first look for the file after the exit of the editor blocks.
+            _fileSystem.OnFileExists = _ => Gate.Block();
+            return Task.CompletedTask;
+        });
+        using var gate = Gate = new CallGate(Timeout);
+
+        await RunWithBlockedCallAsync(gate, "FileExists", () => vm.EditInTextEditorCommand.ExecuteAsync(null),
+            async () => (await vm.ConfirmClosePackageAsync()).Should().BeFalse("the edit is pending during the look"));
+
+        vm.StatusMessage.Should().Be("Text editor closed (no changes)");
+        FilesOfEdits().Should().BeEmpty("the file of a run with no edit is deleted");
+        await DisposeOnUiAsync(vm);
+    }
+
+    /// <summary>
+    /// Makes the read of the file of the editor fail, as for a file that the editor still holds, and blocks the next
+    /// look for a file in <paramref name="gate"/>.
+    /// </summary>
+    private void FailTheReadThenBlockFileExists(CallGate gate) =>
+        _fileSystem.BeforeReadBytes = _ =>
+        {
+            _fileSystem.OnFileExists = _ => gate.Block();
+            throw new IOException("the file is in use");
+        };
+
+    /// <summary>The gate of a test whose editor callback sets a hook that blocks.</summary>
+    private CallGate Gate { get; set; } = null!;
+
+    [Fact]
+    public async Task EditInTextEditor_TheReadOfTheWriteTimeAfterTheEditorBlocks_TheUiThreadIsFree_ThenTheEditIsRead()
+    {
+        byte[] edited = [.. "line two"u8];
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard);
+        var vm = await CreateWithTextEditorAsync(async file =>
+        {
+            await SaveInEditor(edited)(file);
+            _fileSystem.OnGetLastWriteTime = _ => Gate.Block();
+        });
+        using var gate = Gate = new CallGate(Timeout);
+
+        await RunWithBlockedCallAsync(gate, "GetLastWriteTimeUtc", () => vm.EditInTextEditorCommand.ExecuteAsync(null),
+            async () => (await vm.ConfirmClosePackageAsync()).Should().BeFalse("the edit is pending during the read"));
+
+        _dialogs.CommitPrompts.Should().ContainSingle("the changed time makes the file an edit, which is read");
+        await DisposeOnUiAsync(vm);
+    }
+
+    [Fact]
+    public async Task EditInTextEditor_TheDeleteOfTheFileAfterTheRunBlocks_TheUiThreadIsFree_ThenTheFileIsGone()
+    {
+        var vm = await CreateWithTextResourceAsync();
+        using var gate = new CallGate(Timeout);
+        _fileSystem.OnDeleteFile = _ => gate.Block();
+
+        await RunWithBlockedCallAsync(gate, "DeleteFile", () => vm.EditInTextEditorCommand.ExecuteAsync(null),
+            () =>
+            {
+                FilesOfEdits().Should().ContainSingle("the delete has not ended");
+                return Task.CompletedTask;
+            });
+
+        FilesOfEdits().Should().BeEmpty();
+        await DisposeOnUiAsync(vm);
+    }
+
+    [Fact]
+    public async Task EditInTextEditor_TheChecksAfterAFailedDeleteBlock_TheUiThreadIsFree_AndDisposeDeletesTheFile()
+    {
+        // The editor still holds its file, so the delete does nothing. The look for the file and the read of its
+        // time come after the delete, and each one leaves the UI thread too.
+        var vm = await CreateWithTextResourceAsync();
+        using var exists = new CallGate(Timeout);
+        using var time = new CallGate(Timeout);
+        _fileSystem.FailDelete = _ =>
+        {
+            _fileSystem.OnFileExists = _ => exists.Block();
+            _fileSystem.OnGetLastWriteTime = _ => time.Block();
+            return true;
+        };
+
+        var run = _ui.RunAsync(() => vm.EditInTextEditorCommand.ExecuteAsync(null));
+        foreach (var (gate, call) in new[] { (exists, "FileExists"), (time, "GetLastWriteTimeUtc") })
+        {
+            await gate.WaitEnteredAsync($"the last step calls {call}");
+            await Within(_ui.RunAsync(() => Task.CompletedTask), $"the UI thread is free while {call} is blocked");
+            gate.Thread.Should().NotBe(_ui.ThreadId, $"{call} must not be called on the UI thread");
+            gate.Release();
+        }
+
+        await Within(run, "the command ends");
+        FilesOfEdits().Should().ContainSingle("the delete failed");
+        _fileSystem.FailDelete = null;
+        _fileSystem.OnFileExists = null;
+        _fileSystem.OnGetLastWriteTime = null;
+
+        await DisposeOnUiAsync(vm);
+
+        FilesOfEdits().Should().BeEmpty("dispose deletes a file whose delete failed and whose time did not change");
+    }
+
+    [Fact]
+    public async Task EditInTextEditor_TheViewModelIsDisposedWhileTheDeleteBlocks_DisposeDeletesTheFile()
+    {
+        // The editor did not start, so the window can close during the last step. The process can end before a
+        // delete on the thread pool ran: dispose deletes the file itself.
+        var vm = await CreateWithTextEditorAsync(_ => throw new InvalidOperationException("no such editor"));
+        using var gate = new CallGate(Timeout);
+        var deletes = 0;
+        _fileSystem.OnDeleteFile = _ =>
+        {
+            if (Interlocked.Increment(ref deletes) == 1) gate.Block();
+        };
+
+        var run = _ui.RunAsync(() => vm.EditInTextEditorCommand.ExecuteAsync(null));
+        try
+        {
+            await gate.WaitEnteredAsync("the last step deletes the file");
+            FilesOfEdits().Should().ContainSingle("the first delete is blocked");
+
+            await DisposeOnUiAsync(vm);
+
+            FilesOfEdits().Should().BeEmpty("dispose deleted the file while the first delete was blocked");
+        }
+        finally
+        {
+            gate.Release();
+        }
+
+        await Within(run, "the command ends after the gate was released");
+    }
+
+    [Fact]
+    public async Task EditInTextEditor_TheLookForAKeptFileBlocks_TheUiThreadIsFree_AndTheStatusNamesTheFile()
+    {
+        byte[] edited = [.. "line two"u8];
+        string? editorFile = null;
+        var vm = await CreateWithTextEditorAsync(async file =>
+        {
+            editorFile = file;
+            await SaveInEditor(edited)(file);
+        });
+        // The read of the edit fails, so the edit is not applied and its file is kept. The look for the file in the
+        // last step is the first one after the read.
+        using var gate = new CallGate(Timeout);
+        FailTheReadThenBlockFileExists(gate);
+
+        await RunWithBlockedCallAsync(gate, "FileExists", () => vm.EditInTextEditorCommand.ExecuteAsync(null));
+
+        vm.StatusMessage.Should().Be(
+            $"Text editor error: the file is in use. The edited data was kept: {ErrorText.Redact(editorFile!)}");
+        _fileSystem.SingleFileWith(edited).Should().Be(editorFile);
+        await DisposeOnUiAsync(vm);
+    }
+
+    [Fact]
+    public async Task EditInTextEditor_AStatusSetWhileTheLookForAKeptFileBlocks_IsReplacedByAMessageThatNamesTheFile()
+    {
+        byte[] edited = [.. "line two"u8];
+        string? editorFile = null;
+        var vm = await CreateWithTextEditorAsync(async file =>
+        {
+            editorFile = file;
+            await SaveInEditor(edited)(file);
+        });
+        using var gate = new CallGate(Timeout);
+        FailTheReadThenBlockFileExists(gate);
+
+        await RunWithBlockedCallAsync(gate, "FileExists", () => vm.EditInTextEditorCommand.ExecuteAsync(null),
+            () =>
+            {
+                vm.StatusMessage = "Another operation ended";
+                return Task.CompletedTask;
+            });
+
+        vm.StatusMessage.Should().Be(
+            $"Changes from an external program were not applied. The edited data was kept: {ErrorText.Redact(editorFile!)}",
+            "the note about the file does not go onto the end of the status of another operation");
+        await DisposeOnUiAsync(vm);
+    }
+
     // ---- Export to Package -------------------------------------------------------------------------------------
 
     [Fact]

@@ -11,10 +11,11 @@ namespace TS4Tools.UI.Services;
 /// (before it opens a file or asks about a path). On a dropped network share or a slow drive one call can block for
 /// seconds, and on the UI thread the window would not repaint (GitHub issues 202 and 204). The await comes back to the
 /// caller's context. Each synchronous method blocks the calling thread: use it only for a local file, and use the async
-/// form for a path that the user chose. The file of an external edit is no longer surely local: it is below the
-/// Documents folder (<see cref="ExternalEditFolder"/>), which can be a network or cloud folder. Some calls on that file
-/// still use the synchronous methods and block (GitHub issue 374). Legacy s4pe has no counterpart: it
-/// calls System.IO on the UI thread.
+/// form for a path that the user chose. The file of an external edit is not surely local either: it is below the
+/// Documents folder (<see cref="ExternalEditFolder"/>), which can be a network or cloud folder. So the calls on that
+/// file use the async form too (GitHub issue 374). The one exception is the delete of leftover editor files when the
+/// main view model is disposed: the window is closed then, and the process does not wait for work on the thread pool.
+/// Legacy s4pe has no counterpart: it calls System.IO on the UI thread.
 /// </para>
 /// <para>
 /// The interface is not used outside this repository: TS4Tools.UI is an application (no package, and no plugin
