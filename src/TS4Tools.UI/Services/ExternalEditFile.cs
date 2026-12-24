@@ -2,8 +2,10 @@ namespace TS4Tools.UI.Services;
 
 /// <summary>
 /// The names of the files that an external program works on: the file of one run of the text editor, the hex
-/// editor or a helper, and the copy of data that a helper returned and that was not applied. Every such file has
-/// the form <c>S4_type_group_instance_time_random[_name]extension</c>.
+/// editor or a helper, and the copy of data that a helper returned and that was not applied. Every such file of a
+/// resource has the form <c>S4_type_group_instance_time_random[_name]extension</c>. The file of the hex editor of a
+/// row of the property grid has another form, <c>ts4tools_row_random.bin</c> (<see cref="PropertyHexEditName"/>).
+/// <see cref="IsExternalEditFileName"/> recognizes both forms.
 /// </summary>
 /// <remarks>
 /// <para>

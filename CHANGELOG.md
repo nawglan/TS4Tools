@@ -52,8 +52,9 @@ The folder of the files of external edits (#179):
 - Tools > Open Kept Edits Folder opens the folder in the file manager. It also counts the files of external edits in
   the temporary folder: files of 0.6.2 and earlier, and files that went there because the folder took no file. When
   the temporary folder holds such files, the status says how many. When the folder does not exist and the temporary
-  folder holds such files, the command opens the temporary folder. When neither holds such a file, the command opens
-  nothing and the status says where it looked. When the start of the file manager fails, the status names the folder
+  folder holds such files, the command opens the temporary folder. When the folder does not exist and the temporary
+  folder holds no such file, the command opens nothing and the status says where it looked. A folder that exists is
+  opened also when it is empty. When the start of the file manager fails, the status names the folder
   and the cause. The count leaves out a helper file that 0.6.1 kept for a resource with a name, because the name of
   such a file can be the name of an export.
 - The file of Edit > Open in Text Editor (the preview text) stays in the temporary folder. It never holds an edit.

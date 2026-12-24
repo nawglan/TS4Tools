@@ -895,16 +895,21 @@ public sealed class PropertyGridOutsideChangeTests : IAsyncDisposable
     }
 
     /// <summary>
-    /// When the folder of kept edits takes no file, the hex editor gets a file in the temporary folder, and the host
-    /// records that path.
+    /// When the folder of kept edits takes no file, the hex editor gets a file in the temporary folder. The host gets
+    /// a new record with that path, so that the close question of the window names the file that exists.
     /// </summary>
     [Fact]
-    public async Task RunHexEdit_TheKeptEditsFolderTakesNoFile_TheFileIsInTemp()
+    public async Task RunHexEdit_TheKeptEditsFolderTakesNoFile_TheFileIsInTemp_AndTheHostRecordsThatPath()
     {
+        var holder = new StrictBytesHolder();
+        var log = new List<string>();
+        var host = new LoggingProgramHost(log, () => holder.Writes);
+        var row = new PropertyItem(holder, typeof(StrictBytesHolder).GetProperty(nameof(StrictBytesHolder.Payload))!,
+            notice: null, host.Begin);
         var writes = new List<string>();
         string? seen = null;
 
-        await BinaryPropertyEditorControl.RunHexEditAsync(StrictRow(new StrictBytesHolder(), []), [0, 0], file =>
+        await BinaryPropertyEditorControl.RunHexEditAsync(row, [0, 0], file =>
             {
                 seen = file;
                 return Task.FromResult(true);
@@ -921,6 +926,58 @@ public sealed class PropertyGridOutsideChangeTests : IAsyncDisposable
         Path.GetDirectoryName(writes[0]).Should().Be(TestAssemblySetup.EditsFolder);
         seen.Should().Be(writes[1]);
         Path.GetDirectoryName(seen).Should().Be(Path.GetDirectoryName(Path.Combine(Path.GetTempPath(), "x")));
+        File.Exists(writes[0]).Should().BeFalse();
+        log.Should().Equal(
+            $"begin Hex editor Payload {writes[0]}", "disposed, writes 0",
+            $"begin Hex editor Payload {seen}", "started", "exited, writes 0", "disposed, writes 0");
+    }
+
+    /// <summary>
+    /// When the folder of kept edits cannot be created, the file goes to the temporary folder with one write, and
+    /// the host gets a new record with that path.
+    /// </summary>
+    [Fact]
+    public async Task RunHexEdit_TheKeptEditsFolderCannotBeCreated_TheFileIsInTemp_AndTheHostRecordsThatPath()
+    {
+        // A file in the place of the TS4Tools folder: the create of Edits below it fails.
+        var documents = Path.Combine(Path.GetTempPath(), "ts4tools-ui-documents-file-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(documents);
+        File.WriteAllText(Path.Combine(documents, UserDataFolder.AppFolderName), "not a folder");
+        UserDataFolder.UseDocumentsForTesting(documents);
+        try
+        {
+            var holder = new StrictBytesHolder();
+            var log = new List<string>();
+            var host = new LoggingProgramHost(log, () => holder.Writes);
+            var row = new PropertyItem(holder, typeof(StrictBytesHolder).GetProperty(nameof(StrictBytesHolder.Payload))!,
+                notice: null, host.Begin);
+            var writes = new List<string>();
+            string? seen = null;
+
+            await BinaryPropertyEditorControl.RunHexEditAsync(row, [0, 0], file =>
+                {
+                    seen = file;
+                    return Task.FromResult(true);
+                },
+                (path, bytes) =>
+                {
+                    writes.Add(path);
+                    return File.WriteAllBytesAsync(path, bytes);
+                });
+
+            writes.Should().ContainSingle().Which.Should().Be(seen);
+            Path.GetDirectoryName(seen).Should().Be(Path.GetDirectoryName(Path.Combine(Path.GetTempPath(), "x")));
+            var inEdits = Path.Combine(documents, UserDataFolder.AppFolderName, ExternalEditFolder.FolderName,
+                Path.GetFileName(seen!));
+            log.Should().Equal(
+                $"begin Hex editor Payload {inEdits}", "disposed, writes 0",
+                $"begin Hex editor Payload {seen}", "started", "exited, writes 0", "disposed, writes 0");
+        }
+        finally
+        {
+            UserDataFolder.UseDocumentsForTesting(TestAssemblySetup.DocumentsFolder);
+            Directory.Delete(documents, recursive: true);
+        }
     }
 
     /// <summary>An editor that does not start leaves no file, and the user gets one notice with the cause.</summary>
