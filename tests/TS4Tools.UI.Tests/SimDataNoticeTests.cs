@@ -2632,7 +2632,7 @@ public sealed class SimDataNoticeTests : IDisposable
 
     /// <summary>The status after a write of data that the check does not read as tuning over the tuning of buff_b.</summary>
     private const string TuningBNotReadAsTuningStatus =
-        "The SimData of buff_b is no longer compared with a tuning: the check does not read 6017E896:00000000:0000000000000002 as tuning. It reads tuning only as UTF-8 XML whose first element is <I> or <M>, so save a tuning in UTF-16 or another encoding as UTF-8.";
+        "The SimData of buff_b is no longer compared with a tuning: the check does not read 6017E896:00000000:0000000000000002 as tuning. It reads tuning only as UTF-8 XML of at most 32 MiB whose first element (<I> or <M>) starts in the first 4 KiB: save a tuning in UTF-16 or another encoding as UTF-8, and keep the text before the first element short.";
 
     /// <summary>The status after a write of empty data over the tuning of buff_b.</summary>
     private const string TuningBEmptyStatus =
@@ -2697,7 +2697,7 @@ public sealed class SimDataNoticeTests : IDisposable
 
         vm.SimDataChecksStartedForTesting.Should().Be(started + 1, "an empty SimData follows the rule of the notices");
         vm.HasSimDataNotice.Should().BeFalse("the check finds the SimData empty");
-        vm.StatusMessage.Should().Be("Replaced with 0 bytes", "an empty SimData is no tuning that the check leaves out");
+        vm.StatusMessage.Should().Be("Replaced with 0 bytes", "the check finds the SimData empty, which gives no status");
     }
 
     [Fact]
@@ -2804,6 +2804,12 @@ public sealed class SimDataNoticeTests : IDisposable
     [Fact]
     public async Task Replace_WithDataThatIsNoTuning_ThenAWriteOfTuningWithTheSameKeyBeforeTheCheckEnds_SetsNoSuchStatus()
     {
+        // The second write is tuning for the check (its first element is <M>), but it holds no instance tuning, so the
+        // SimData has no tuning and the notice goes. The check reads the resource as tuning now, so the line that
+        // says that it does not would be wrong: the second write of the same key drops the first one.
+        byte[] moduleText = Encoding.UTF8.GetBytes(
+            """<?xml version="1.0" encoding="utf-8"?><M n="buffs.other" s="2"><C n="Other"><T n="mood_weight">5</T></C></M>""");
+        SimDataCheckInput.CanBeTuning(TuningB, moduleText).Should().BeTrue();
         var vm = await WithNoticeAsync(CreatePackage(moodB: 20), TuningText("buff_b", 2, 5));
         using var ui = new SingleThreadSynchronizationContext();
         await ui.RunAsync(async () =>
@@ -2812,13 +2818,41 @@ public sealed class SimDataNoticeTests : IDisposable
             await ReplaceAsync(vm, TuningB, NotXml, wait: false);
             await reached.WaitAsync(TimeSpan.FromSeconds(10));
 
-            await ReplaceAsync(vm, TuningB, Tuning("buff_b", 2, 7), wait: false);
+            await ReplaceAsync(vm, TuningB, moduleText, wait: false);
             held.SetResult();
             await vm.SimDataChecksForTesting.WaitAsync(TimeSpan.FromSeconds(10));
         }).WaitAsync(TimeSpan.FromSeconds(30));
 
-        vm.SimDataNoticeText.Should().Be("The SimData of buff_b differs from its tuning in 1 value.");
-        vm.StatusMessage.Should().Be($"Replaced with {Tuning("buff_b", 2, 7).Length:N0} bytes");
+        vm.HasSimDataNotice.Should().BeFalse("the SimData has no tuning now");
+        vm.StatusMessage.Should().Be($"Replaced with {moduleText.Length:N0} bytes");
+    }
+
+    [Fact]
+    public async Task Replace_OfACombinedTuningWithAnEmptyFile_RemovesTheNoticesOfItsInstances_AndOneStatusCountsThem()
+    {
+        // The combined tuning is the only tuning of buff_a and buff_b. The write of empty data starts one check for
+        // each notice, and the status of the last check counts the notices of both.
+        var combined = new ResourceKey(SimDataCheckInput.CombinedTuningTypeId, 0, 0x99);
+        byte[] combinedData = Encoding.UTF8.GetBytes(
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?><combined><R n=\"buff\">"
+            + TuningText("buff_a", 1, 5).Replace("<?xml version=\"1.0\" encoding=\"utf-8\"?>", "")
+            + TuningText("buff_b", 2, 5).Replace("<?xml version=\"1.0\" encoding=\"utf-8\"?>", "")
+            + "</R></combined>");
+        var package = DbpfPackage.CreateNew();
+        package.AddResource(combined, combinedData);
+        package.AddResource(SimDataA, SimData("buff_a", 9));
+        package.AddResource(SimDataB, SimData("buff_b", 20));
+        var vm = await OpenAsync(package);
+        await ReplaceAsync(vm, combined, combinedData);
+        vm.SimDataNoticeText.Should().Be("2 SimData resources differ from their tuning in 2 values.");
+        int started = vm.SimDataChecksStartedForTesting;
+
+        await ReplaceAsync(vm, combined, []);
+
+        vm.SimDataChecksStartedForTesting.Should().Be(started + 2, "each notice that is shown gets the check");
+        vm.HasSimDataNotice.Should().BeFalse();
+        vm.StatusMessage.Should().Be(
+            "2 SimData resources are no longer compared with a tuning: 62E94D38:00000000:0000000000000099 is empty.");
     }
 
     [Fact]

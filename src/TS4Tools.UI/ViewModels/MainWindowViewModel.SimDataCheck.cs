@@ -120,9 +120,26 @@ public partial class MainWindowViewModel
     /// carries (<see cref="SimDataCheckRun.NotReadAsTuning"/>).
     /// </summary>
     /// <param name="Key">The key of the written resource.</param>
-    /// <param name="NotReadAsTuning">True when the resource is no SimData and the check does not read its new data as
-    /// tuning.</param>
-    private readonly record struct SimDataCheckWrite(ResourceKey Key, bool NotReadAsTuning);
+    /// <param name="NotReadAsTuning">The record of the write when the resource is no SimData and the check does not read
+    /// its new data as tuning, else null. Every check that one write starts gets the same record.</param>
+    private readonly record struct SimDataCheckWrite(ResourceKey Key, SimDataNotTuningWrite? NotReadAsTuning);
+
+    /// <summary>
+    /// One write that gave a resource data that the check does not read as tuning (empty data, or data that
+    /// <see cref="SimDataCheckInput.CanBeTuning"/> says no to), and the notices that went because of it. Every check
+    /// that the write starts holds this one object: a write of empty data over a combined tuning or a module tuning
+    /// file starts the check of every notice that is shown, and the status line of the last check counts the notices
+    /// of all of them (<see cref="NotReadAsTuningStatus"/>). A line for each check would name only the SimData of the
+    /// check that ends last. Used on the UI thread only (<see cref="ApplySimDataCheck"/>).
+    /// </summary>
+    /// <param name="key">The key of the written resource.</param>
+    private sealed class SimDataNotTuningWrite(ResourceKey key)
+    {
+        public ResourceKey Key { get; } = key;
+
+        /// <summary>The name of each notice that a check of this write removed because its SimData has no tuning now.</summary>
+        public List<string> Gone { get; } = [];
+    }
 
     /// <summary>The number of the last pass of <see cref="ApplySimDataVerdicts"/>, for <see cref="SimDataNotice.Pass"/>.</summary>
     private long _simDataPass;
@@ -149,21 +166,21 @@ public partial class MainWindowViewModel
     /// <summary>A check that runs after a commit (<see cref="StartSimDataCheck"/>).</summary>
     /// <param name="instance">The instance of the committed resource.</param>
     /// <param name="session">The package session of the commit.</param>
-    /// <param name="notReadAsTuning">The key of a written resource whose data the check does not read as tuning, or
-    /// null (<see cref="NotReadAsTuning"/>).</param>
-    private sealed class SimDataCheckRun(ulong instance, int session, ResourceKey? notReadAsTuning)
+    /// <param name="notReadAsTuning">The write of a resource whose data the check does not read as tuning, or null
+    /// (<see cref="NotReadAsTuning"/>).</param>
+    private sealed class SimDataCheckRun(ulong instance, int session, SimDataNotTuningWrite? notReadAsTuning)
     {
         public ulong Instance { get; } = instance;
 
         public int Session { get; } = session;
 
         /// <summary>
-        /// The key of a resource that a write gave data that the check does not read as tuning (empty data, or data
-        /// that <see cref="SimDataCheckInput.CanBeTuning"/> says no to), or null. When the check then removes a notice
+        /// The write that gave a resource data that the check does not read as tuning (empty data, or data that
+        /// <see cref="SimDataCheckInput.CanBeTuning"/> says no to), or null. When the check then removes a notice
         /// that was shown because its SimData has no tuning now, the status says why
         /// (<see cref="NotReadAsTuningStatus"/>, GitHub issue 369).
         /// </summary>
-        public ResourceKey? NotReadAsTuning { get; } = notReadAsTuning;
+        public SimDataNotTuningWrite? NotReadAsTuning { get; } = notReadAsTuning;
 
         /// <summary>
         /// Cancelled by a new check of the same instance, by a review that takes it over, or when the package goes.
@@ -1035,11 +1052,11 @@ public partial class MainWindowViewModel
             // the notices that it can concern get the check, by the rule of a delete. A type with a wider reach comes
             // here only with empty data: else the type makes it tuning.
             StartSimDataChecksOfNotices(own, reach != SimDataTuningReach.OwnInstance,
-                new SimDataCheckWrite(key, NotReadAsTuning: !isSimData));
+                new SimDataCheckWrite(key, isSimData ? null : new SimDataNotTuningWrite(key)));
             return;
         }
 
-        StartSimDataChecksWithLimit(SimDataInstancesToCheck(package, own, reach), new SimDataCheckWrite(key, NotReadAsTuning: false));
+        StartSimDataChecksWithLimit(SimDataInstancesToCheck(package, own, reach), new SimDataCheckWrite(key, NotReadAsTuning: null));
     }
 
     /// <summary>
@@ -1049,11 +1066,11 @@ public partial class MainWindowViewModel
     /// <param name="instance">The instance to check.</param>
     /// <param name="write">The write that starts the check, or null for a command that writes no data.</param>
     /// <remarks>
-    /// The new check carries the key of a written resource that the check does not read as tuning
-    /// (<see cref="SimDataCheckRun.NotReadAsTuning"/>): the key of <paramref name="write"/> when it is such a write.
-    /// Else it takes the key of the check that it cancels, so that a second write of the instance (for example of its
-    /// SimData) does not lose the status of the first one, unless <paramref name="write"/> writes that same key: the
-    /// new data then decides.
+    /// The new check carries the write of a resource that the check does not read as tuning
+    /// (<see cref="SimDataCheckRun.NotReadAsTuning"/>): <paramref name="write"/> when it is such a write. Else it takes
+    /// the one of the check that it cancels, so that a second write of the instance (for example of its SimData) does
+    /// not lose the status of the first one, unless <paramref name="write"/> writes that same key: the new data then
+    /// decides.
     /// </remarks>
     private void StartSimDataCheck(ulong instance, SimDataCheckWrite? write = null)
     {
@@ -1061,10 +1078,10 @@ public partial class MainWindowViewModel
         {
             _simDataChecks.Remove(instance, out var old);
             old?.Cts.Cancel();
-            ResourceKey? notReadAsTuning = write switch
+            var notReadAsTuning = write switch
             {
-                { NotReadAsTuning: true } w => w.Key,
-                { } w when old?.NotReadAsTuning == w.Key => null,
+                { NotReadAsTuning: { } notTuning } => notTuning,
+                { } w when old?.NotReadAsTuning?.Key == w.Key => null,
                 _ => old?.NotReadAsTuning,
             };
             var run = new SimDataCheckRun(instance, _packageSession, notReadAsTuning);
@@ -1224,15 +1241,15 @@ public partial class MainWindowViewModel
     /// A combined tuning that cannot be read can hold the tuning of a SimData that the check then finds with no
     /// tuning: such a SimData keeps its notice too, because nothing was compared.</para>
     /// <para>The line of a write that is not read as tuning (GitHub issue 369): a plain tuning in UTF-16 is XML that the
-    /// game reads, but the check leaves it out with no error, and the notice then goes with no word. The line comes only
-    /// when the result of a SimData whose shown notice went is "no tuning". When the SimData now pairs with another
+    /// reader of the library reads (<see cref="TuningXml.Read"/>), but the check leaves it out with no error, and the
+    /// notice then goes with no word. The line comes only when the result of a SimData whose shown notice went is "no tuning". When the SimData now pairs with another
     /// tuning (for example a combined tuning that holds the instance), the notice gets the new count or goes because
     /// they agree, and no line comes: the written resource was not the only tuning of the SimData, and the result is
     /// correct. No line comes either when the package holds no live entry with that key now (it was marked deleted
     /// since the write): the line would name a resource that the package no longer holds.</para>
     /// </remarks>
     private void ApplySimDataCheck(DbpfPackage package, ulong instance, List<SimDataPairResult> results,
-        SimDataReadScope scope, ResourceKey? notReadAsTuning)
+        SimDataReadScope scope, SimDataNotTuningWrite? notReadAsTuning)
     {
         var lookup = new SimDataLookup(package, Resources);
         if (FollowSimDataNotices(lookup)) OnSimDataNoticesChanged();
@@ -1305,14 +1322,16 @@ public partial class MainWindowViewModel
 
             StatusMessage = status;
         }
-        else if (notReadAsTuning is { } key)
+        else if (notReadAsTuning is { } written)
         {
             var gone = noTuning.Where(id => shownBefore.ContainsKey(id) && !_simDataNotices.ContainsKey(id)).ToList();
-            var live = package.Resources.Where(e => !e.IsDeleted && e.Key == key).ToList();
+            var live = package.Resources.Where(e => !e.IsDeleted && e.Key == written.Key).ToList();
             if (gone.Count > 0 && live.Count > 0)
             {
-                StatusMessage = NotReadAsTuningStatus(gone.Count == 1 ? shownBefore[gone[0]] : null, gone.Count, instance,
-                    key, empty: live.All(e => e.MemorySize == 0));
+                // The checks of one write share the list: the line of the last one counts the notices of all of them.
+                written.Gone.AddRange(gone.Select(id => shownBefore[id]));
+                StatusMessage = NotReadAsTuningStatus(written.Gone.Count == 1 ? written.Gone[0] : null, written.Gone.Count,
+                    written.Key, empty: live.All(e => e.MemorySize == 0));
             }
         }
     }
@@ -1322,26 +1341,28 @@ public partial class MainWindowViewModel
     /// the resource <paramref name="key"/> data that the check does not read as tuning (GitHub issue 369).
     /// </summary>
     /// <param name="name">The name of the notice that went, when one went; null for more than one.</param>
-    /// <param name="count">The number of notices that went.</param>
-    /// <param name="instance">The instance of the check.</param>
+    /// <param name="count">The number of notices that went, over every check that the write started.</param>
     /// <param name="key">The key of the written resource.</param>
     /// <param name="empty">True when the resource is empty now.</param>
     /// <remarks>
-    /// The check reads a resource of a plain tuning type as tuning only when its start looks like tuning: UTF-8 XML
-    /// whose first element is <c>&lt;I</c> or <c>&lt;M</c> in the first 4 KiB (<see cref="TuningXml.LooksLikeTuning"/>,
-    /// <see cref="SimDataCheckInput.CanBeTuning"/>). The second sentence names that rule, so that a user who saved a
-    /// tuning as UTF-16 learns what to do. The text says "a tuning", not "the tuning": the resource can hold other data
-    /// (an image) on purpose.
+    /// The check reads a resource of a plain tuning type as tuning only when it has at most
+    /// <see cref="TuningXml.MaxTuningFileSize"/> bytes (32 MiB) and its start looks like tuning: UTF-8 XML whose first
+    /// element is <c>&lt;I</c> or <c>&lt;M</c> in the first 4 KiB (<see cref="TuningXml.LooksLikeTuning"/>,
+    /// <see cref="SimDataCheckInput.CanBeTuning"/>). The second sentence gives the whole rule, so that a user who saved
+    /// a tuning as UTF-16, or with a long comment before the first element, learns what to do. The text says "a
+    /// tuning", not "the tuning": the resource can hold other data (an image) on purpose. The line for more than one
+    /// notice names no instance: a write of empty data over a combined tuning or a module tuning file removes notices
+    /// of several instances.
     /// </remarks>
-    internal static string NotReadAsTuningStatus(string? name, int count, ulong instance, ResourceKey key, bool empty)
+    internal static string NotReadAsTuningStatus(string? name, int count, ResourceKey key, bool empty)
     {
         string subject = name is not null
             ? $"The SimData of {name} is"
-            : string.Create(CultureInfo.InvariantCulture, $"{count:N0} SimData resources of instance 0x{instance:X16} are");
+            : string.Create(CultureInfo.InvariantCulture, $"{count:N0} SimData resources are");
         string keyText = SimDataUpdateReviewViewModel.KeyText(key);
         return empty
             ? $"{subject} no longer compared with a tuning: {keyText} is empty."
-            : $"{subject} no longer compared with a tuning: the check does not read {keyText} as tuning. It reads tuning only as UTF-8 XML whose first element is <I> or <M>, so save a tuning in UTF-16 or another encoding as UTF-8.";
+            : $"{subject} no longer compared with a tuning: the check does not read {keyText} as tuning. It reads tuning only as UTF-8 XML of at most 32 MiB whose first element (<I> or <M>) starts in the first 4 KiB: save a tuning in UTF-16 or another encoding as UTF-8, and keep the text before the first element short.";
     }
 
     /// <summary>The name of a SimData in the notice and the review: its tuning, else its row, else its key.</summary>

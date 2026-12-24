@@ -59,8 +59,8 @@ Context: The check after a commit started only when the written data was tuning 
 `SimDataCheckInput.CanBeTuning` or was a SimData. A commit that put other data in the place of a tuning (a plain
 tuning saved as UTF-16, data that is no XML, empty data) started no check. The notice then still counted the values
 of a tuning that the check no longer read (issue [#369](https://github.com/nawglan/TS4Tools/issues/369)). The quick
-test of the library (`TuningXml.LooksLikeTuning`) reads only UTF-8 XML, so a UTF-16 tuning that the game reads is left
-out with no error.
+test of the library (`TuningXml.LooksLikeTuning`) reads only UTF-8 XML, so a UTF-16 tuning that `TuningXml.Read`
+reads is left out with no error.
 
 Decision:
 
@@ -72,13 +72,21 @@ Decision:
 - When such a check removes a notice that was shown because the SimData has no tuning now (the result "no tuning"),
   the status line names the SimData and the written resource and says why: "The SimData of buff_b is no longer
   compared with a tuning: the check does not read 6017E896:00000000:0000000000000002 as tuning. It reads tuning only
-  as UTF-8 XML whose first element is <I> or <M>, so save a tuning in UTF-16 or another encoding as UTF-8." For empty
-  data the second part is "6017E896:00000000:0000000000000002 is empty." An error line of the same check wins. No line
+  as UTF-8 XML of at most 32 MiB whose first element (<I> or <M>) starts in the first 4 KiB: save a tuning in UTF-16
+  or another encoding as UTF-8, and keep the text before the first element short." The line gives the whole rule of
+  `CanBeTuning` for a plain type, so that it is also true for a UTF-8 tuning with a long comment before its first
+  element. For empty data the second part is "6017E896:00000000:0000000000000002 is empty." An error line of the
+  same check wins. No line
   comes when the notice stays, when it goes because the SimData agrees with another tuning, or when the package no
   longer holds a live entry with that key. This differs from a delete, which removes the notice with no status line
   (D-0010): the user asked for the delete, but a write of UTF-16 text looks like the same tuning to the user.
-- A check carries the key of such a write. A new check of the same instance takes the key over from the check that it
-  cancels, unless the new check comes from a write of that same key.
+- A check carries the record of such a write (its key). A new check of the same instance takes the record over from
+  the check that it cancels, unless the new check comes from a write of that same key.
+- Every check that one write starts shares that record, and the record collects the notices that went. A write of
+  empty data over a combined tuning or a module tuning file starts one check for each notice. The status line of the
+  last check counts the notices of all of them: "2 SimData resources are no longer compared with a tuning:
+  62E94D38:00000000:0000000000000099 is empty." A line for each check would name only the SimData of the check that
+  ends last.
 
 Options that were not taken:
 
