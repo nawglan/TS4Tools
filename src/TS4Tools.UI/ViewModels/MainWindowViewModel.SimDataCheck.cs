@@ -34,8 +34,9 @@ namespace TS4Tools.UI.ViewModels;
 /// when a later check after a commit, a review or a save finds that the SimData is no longer in the package (it was
 /// marked deleted, <see cref="FollowSimDataNotices"/>); while the SimData is marked deleted its notice is
 /// hidden, and a restore before such a check shows it again and runs the check for it (<see cref="IsShown"/>); a
-/// delete of its tuning runs the check at once, which then finds no tuning for it; when a check or a review finds no
-/// difference for it, finds it empty, or finds no tuning that pairs with it while every combined tuning can be read
+/// delete of its tuning runs the check at once, which removes the notice when no other tuning pairs with the SimData,
+/// renews it when another tuning still pairs, and keeps it when a combined tuning cannot be read; when a check or a
+/// review finds no difference for it, finds it empty, or finds no tuning that pairs with it while every combined tuning can be read
 /// (<see cref="ApplySimDataVerdicts"/>); and after Update, for each SimData of the review except one
 /// whose write failed or whose dry run gave an error, at its write or when the dialog closes
 /// (<see cref="WriteSimDataUpdatesAsync"/>). A SimData that is not written keeps a notice that a check made or renewed
@@ -189,9 +190,9 @@ public partial class MainWindowViewModel
     /// (GitHub issue 351, point 3): the check reads it for that, so a read here is the same read, done in the command
     /// on the UI thread. A check that finds no tuning in it compares the SimData as before.</para>
     /// <para>A restore of many rows is a batch, and a batch starts no check (see the remarks of this file): each
-    /// check makes one pass over the entries of the package. So when the command gives more than
-    /// <see cref="SimDataRestoreCheckLimit"/> instances to check, only the instances of a SimData with a notice get
-    /// the check: no more than the notices, and each of them shows a text that can be old. The method returns the
+    /// check makes one pass over the entries of the package and reads each combined tuning of the package. So when the
+    /// command gives more than <see cref="SimDataRestoreCheckLimit"/> instances to check, only the instances of a
+    /// SimData with a notice get the check: no more than the notices, and each of them shows a text that can be old. The method returns the
     /// count of the others, and the status of the command names Tools > Update SimData from Tuning for them (GitHub
     /// issue 351, point 2).</para>
     /// <para>With the setting off, neither a delete nor a restore starts a check. A notice that a restore shows
@@ -231,7 +232,7 @@ public partial class MainWindowViewModel
         int skipped = 0;
         if (all.Count > SimDataRestoreCheckLimit)
         {
-            // The instance of a notice comes from its id: the entry of a notice of the test seam is null.
+            // The instance of a notice comes from its id, which always holds the key of its SimData.
             int given = all.Count;
             all.IntersectWith(_simDataNotices.Keys.Select(id => id.Key.Instance));
             skipped = given - all.Count;
@@ -250,20 +251,17 @@ public partial class MainWindowViewModel
     {
         if (_simDataNotices.Count == 0) return;
         var tuningInstances = new HashSet<ulong>();
-        var deletedSimData = new HashSet<ResourceKey>();
         foreach (var entry in deleted)
         {
-            if (!entry.IsDeleted) continue;
-            if (entry.Key.ResourceType == SimDataTuningCheck.SimDataTypeId) deletedSimData.Add(entry.Key);
-            else if (entry.Key.ResourceType != SimDataCheckInput.CombinedTuningTypeId) tuningInstances.Add(entry.Key.Instance);
+            if (!entry.IsDeleted || entry.Key.ResourceType == SimDataTuningCheck.SimDataTypeId) continue;
+            if (entry.Key.ResourceType != SimDataCheckInput.CombinedTuningTypeId) tuningInstances.Add(entry.Key.Instance);
         }
 
         if (tuningInstances.Count == 0) return;
 
-        // The instance comes from the id of the notice: the entry of a notice of the test seam is null, and then
-        // IsShown does not see that the command marked its SimData deleted, so the key of the id decides.
+        // IsShown skips a SimData that the command marked deleted. The instance comes from the id of the notice.
         var instances = _simDataNotices
-            .Where(n => IsShown(n.Value) && !deletedSimData.Contains(n.Key.Key) && tuningInstances.Contains(n.Key.Key.Instance))
+            .Where(n => IsShown(n.Value) && tuningInstances.Contains(n.Key.Key.Instance))
             .Select(n => n.Key.Key.Instance)
             .ToHashSet();
         foreach (var instance in instances) StartSimDataCheck(instance);
@@ -331,10 +329,15 @@ public partial class MainWindowViewModel
     /// </summary>
     internal Action<SimDataUpdateResult>? SimDataUpdateResultForTesting { get; set; }
 
-    /// <summary>Test seam: shows the notice of one SimData, as a check that found <paramref name="differ"/> values.</summary>
+    /// <summary>
+    /// Test seam: shows the notice of one SimData, as a check that found <paramref name="differ"/> values. The notice
+    /// holds the first live entry of the open package with that key (place 1), so that <see cref="IsShown"/> sees a
+    /// delete mark. It holds no entry when no package is open or no live entry has the key.
+    /// </summary>
     internal void ShowSimDataNoticeForTesting(ResourceKey key, string name, int differ)
     {
-        _simDataNotices[new SimDataId(key, 1)] = new SimDataNotice(name, differ, null);
+        var entry = _package?.Resources.FirstOrDefault(e => !e.IsDeleted && e.Key == key);
+        _simDataNotices[new SimDataId(key, 1)] = new SimDataNotice(name, differ, entry);
         OnSimDataNoticesChanged();
     }
 

@@ -92,9 +92,9 @@ Options that were not taken:
 - Start the check of every instance of a deleted tuning, also with no notice. A SimData with no tuning gets no notice,
   so the check could only cost a pass over the entries.
 
-Consequences: A delete of many tunings can start as many checks as there are notices, each with one pass over the
-entries of the package. If a package with many notices makes a delete slow, a limit for the delete is worth a new
-look.
+Consequences: A delete of many tunings can start as many checks as there are notices. Each check makes one pass over
+the entries of the package and reads each combined tuning of the package. If a package with many notices makes a
+delete slow, a limit for the delete is worth a new look.
 
 Links:
 

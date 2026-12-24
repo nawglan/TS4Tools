@@ -2268,21 +2268,51 @@ public sealed class SimDataNoticeTests : IDisposable
     }
 
     [Fact]
-    public async Task Delete_OfTheTuningAndItsSimDataInOneCommand_StartsNoCheck_AlsoForANoticeWithNoEntry()
+    public async Task Delete_OfTheTuningAndOneOfTwoSimDataWithOneKey_ChecksTheOther()
     {
-        // The notice of the test seam holds no entry, so IsShown cannot see the mark: the key of the notice decides.
-        var vm = await OpenAsync(CreatePackage(moodB: 20));
-        vm.ShowSimDataNoticeForTesting(SimDataB, "buff_b", 1);
+        // Both SimData have a real notice. The command marks the tuning and the first SimData deleted: the notice of
+        // the second one is about a tuning that is gone, so the check must run and remove it.
+        var package = CreatePackageWithTwoSimDataB(SimData("buff_b", 20), SimData("buff_b", 30));
+        var vm = await WithNoticeAsync(package, TuningText("buff_b", 2, 5));
+        vm.SimDataNoticeText.Should().Be("2 SimData resources differ from their tuning in 2 values.");
+        var first = package.Resources.First(e => e.Key == SimDataB);
         vm.SelectedResource = null;
         await vm.PendingSelectionTask;
         vm.SelectedResources.Add(vm.Resources.Single(r => r.Key == TuningB));
-        vm.SelectedResources.Add(vm.Resources.Single(r => r.Key == SimDataB));
+        vm.SelectedResources.Add(vm.Resources.Single(r => ReferenceEquals(r.Entry, first)));
+        int started = vm.SimDataChecksStartedForTesting;
+
+        vm.ToggleDeletedCommand.Execute(null);
+        first.IsDeleted.Should().BeTrue();
+        vm.SimDataChecksStartedForTesting.Should().Be(started + 1, "the second SimData still has a notice");
+        await vm.SimDataChecksForTesting;
+
+        vm.HasSimDataNotice.Should().BeFalse("no tuning pairs with the second SimData now");
+    }
+
+    [Fact]
+    public async Task Delete_OfTheTuningOfANotice_WhenAnotherTuningStillPairs_RenewsTheNotice()
+    {
+        // Two tunings of one instance (the key differs in the group). The first one pairs, the second one differs from
+        // the SimData in 2 values. After the delete of the first the check pairs the second.
+        var first = new ResourceKey(TuningType, 0, 2);
+        var second = new ResourceKey(TuningType, 1, 2);
+        var package = DbpfPackage.CreateNew();
+        package.AddResource(first, Tuning("buff_b", 2, 3));
+        package.AddResource(second, Tuning("buff_b", 2, 5, icon: "0000000000000def"));
+        package.AddResource(SimDataB, SimData("buff_b", 20));
+        var vm = await OpenAsync(package);
+        await CommitTuningAsync(vm, first, TuningText("buff_b", 2, 5));
+        vm.SimDataNoticeText.Should().Be("The SimData of buff_b differs from its tuning in 1 value.");
+        await SelectAsync(vm, first);
         int started = vm.SimDataChecksStartedForTesting;
 
         vm.ToggleDeletedCommand.Execute(null);
         await vm.SimDataChecksForTesting;
 
-        vm.SimDataChecksStartedForTesting.Should().Be(started, "the command marked the SimData of the notice deleted");
+        vm.SimDataChecksStartedForTesting.Should().Be(started + 1);
+        vm.HasSimDataNotice.Should().BeTrue("the second tuning still pairs with the SimData");
+        vm.SimDataNoticeText.Should().Be("The SimData of buff_b differs from its tuning in 2 values.");
     }
 
     [Fact]
