@@ -19,19 +19,20 @@ namespace TS4Tools.Wrappers;
 /// these: each SimData; each combined tuning; each other resource that has the instance of a SimData; and every
 /// module tuning file (type 0x03B33DDF) that was not read yet, the first time that a SimData for which no instance
 /// tuning was chosen (none has its instance, or several have it and none gives its group) has an instance name that
-/// no module class that was read has. So the check does not read a module tuning file that no SimData needs, and
-/// damage in such a file gives no error. <see cref="CanBeTuning"/> decides if the data of a resource that is not a
-/// SimData is tuning.</para>
+/// no module class that was read has. That name does not need the form of a module class, so a SimData that cannot
+/// pair with a module class starts that read too. A module tuning file that the check does not read gives no error,
+/// also when it is damaged. <see cref="CanBeTuning"/> decides if the data of a resource that is not a SimData is
+/// tuning.</para>
 /// <para>Errors. A SimData that cannot be read gives an error result, and the check goes on with the others. A
 /// combined tuning that cannot be read gives one error result of its own, with the key of the combined tuning, before
 /// the results of the SimData (<see cref="CheckAsync"/>): no SimData gets that error. A resource with the instance of
 /// a SimData whose read fails (the data cannot be read, or the data is tuning by <see cref="CanBeTuning"/> and the
-/// reader of the tuning refuses it) gives an error result to that SimData when no tuning that was read has its
-/// instance. When a tuning file of type 0x03B33DDF cannot be read (the full XML reader decides, not a test of its
-/// first bytes), a SimData gets an error result that names the file when no instance tuning (a tuning that is not a
-/// module) has its instance and it has a name of the form <c>module.Class</c> that no tuning that was read states:
-/// its class can be in that file. Apart from the cases of this paragraph, a read that fails gives no error to a
-/// SimData.</para>
+/// reader of the tuning refuses it) gives an error result to that SimData when no instance tuning (a tuning that is
+/// not a module, in a tuning file or in a combined tuning) has its instance. When a tuning file of type 0x03B33DDF
+/// cannot be read (the full XML reader decides, not a test of its first bytes), a SimData gets an error result that
+/// names the file when no instance tuning has its instance and it has a name of the form <c>module.Class</c> that no
+/// tuning that was read states: its class can be in that file. Apart from the cases of this paragraph, a read that
+/// fails gives no error to a SimData.</para>
 /// </remarks>
 public sealed class SimDataCheckInput
 {
