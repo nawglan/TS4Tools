@@ -402,7 +402,9 @@ public sealed class MockFileSystemService : IFileSystemService
         {
             if (OnGetFileNames is { } onGetFileNames) FakeFailures.Run(nameof(OnGetFileNames), () => onGetFileNames(folder), FakeFailureScope.AssertionsOnly);
             Log($"GetFileNamesAsync: {folder} {searchPattern}");
-            var trimmed = Path.TrimEndingDirectorySeparator(folder);
+            // Both sides go through Path.GetDirectoryName: on Windows it writes each separator as "\", so a
+            // folder that starts with "/" still equals the folder of a file in it.
+            var trimmed = Path.GetDirectoryName(Path.Combine(Path.TrimEndingDirectorySeparator(folder), "x"));
             lock (_lock)
             {
                 return _files.Keys.Concat(_textFiles.Keys)

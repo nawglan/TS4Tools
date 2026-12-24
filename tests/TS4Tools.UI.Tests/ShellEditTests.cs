@@ -215,7 +215,8 @@ public sealed class ShellEditTests
 
         // Issue #179: the file of the editor is in the folder of kept edits below Documents, and the status that
         // names the kept file hides the Documents folder.
-        Path.GetDirectoryName(editorFile).Should().Be(Path.Combine("/mock/documents", "TS4Tools", "Edits"));
+        Path.GetDirectoryName(editorFile).Should().Be(
+            Path.GetDirectoryName(Path.Combine("/mock/documents", "TS4Tools", "Edits", "x")));
         vm.StatusMessage.Should().Be(
             $"Text editor error: the file is in use. The edited data was kept: {{Documents}}{editorFile!["/mock/documents".Length..]}");
         mockFs.BeforeReadBytes = null;

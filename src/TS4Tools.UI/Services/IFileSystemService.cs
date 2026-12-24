@@ -53,8 +53,9 @@ public interface IFileSystemService
     Task WriteAllTextAsync(string path, string contents, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Checks if a file exists. It blocks the calling thread: only for a local file such as an editor temporary file;
-    /// for a path that the user chose, use <see cref="FileExistsAsync"/>.
+    /// Checks if a file exists. It blocks the calling thread: only for a local file, such as a file in the temporary
+    /// folder of the system. For a path that the user chose, use <see cref="FileExistsAsync"/>. The file of an
+    /// external edit is not surely local (see the remarks of the interface).
     /// </summary>
     bool FileExists(string path);
 
@@ -78,8 +79,9 @@ public interface IFileSystemService
     /// <summary>
     /// Deletes a file if it exists. When there is no file, it does nothing. It does not throw when the delete fails:
     /// the failure is ignored, so a caller that must know whether the file is gone looks for it afterward. It blocks
-    /// the calling thread: only for a local file such as an editor temporary file; for a path that the user chose, use
-    /// <see cref="DeleteFileAsync"/>.
+    /// the calling thread: only for a local file, such as a file in the temporary folder of the system. For a path
+    /// that the user chose, use <see cref="DeleteFileAsync"/>. The file of an external edit is not surely local (see
+    /// the remarks of the interface).
     /// </summary>
     void DeleteFile(string path);
 

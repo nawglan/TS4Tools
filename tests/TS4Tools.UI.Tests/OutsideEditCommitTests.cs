@@ -299,7 +299,7 @@ public sealed class OutsideEditCommitTests : IAsyncDisposable
 
         var kept = _fileSystem.SingleFileWith([9, 9]);
         Path.GetDirectoryName(kept).Should().Be(
-            folderFails ? Path.GetDirectoryName(Path.Combine("/tmp/mock", "x")) : MockEditsFolder);
+            Path.GetDirectoryName(Path.Combine(folderFails ? "/tmp/mock" : MockEditsFolder, "x")));
         _fileSystem.CreatedDirectories.Should().Contain(MockEditsFolder);
         if (folderFails)
         {

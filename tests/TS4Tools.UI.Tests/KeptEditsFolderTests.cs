@@ -31,6 +31,10 @@ public sealed class KeptEditsFolderTests
     /// <summary>The temporary folder of <see cref="MockFileSystemService"/>, as a folder of a path.</summary>
     private static readonly string MockTempFolder = Path.GetDirectoryName(Path.Combine("/tmp/mock", "x"))!;
 
+    // The folder of kept edits of the mock as Path.GetDirectoryName gives it for a file in it. On Windows that
+    // method writes each separator as "\", and MockEditsFolder starts with "/".
+    private static readonly string MockEditsFolderOfAFile = Path.GetDirectoryName(Path.Combine(MockEditsFolder, "x"))!;
+
     [Fact]
     public void Of_IsTheEditsFolderOfTheApplicationBelowDocuments()
     {
@@ -186,7 +190,7 @@ public sealed class KeptEditsFolderTests
 
         await vm.EditInTextEditorCommand.ExecuteAsync(null);
 
-        Path.GetDirectoryName(editorFile).Should().Be(MockEditsFolder);
+        Path.GetDirectoryName(editorFile).Should().Be(MockEditsFolderOfAFile);
         fs.CreatedDirectories.Should().Contain(MockEditsFolder);
         fs.WrittenFiles.Should().NotContainKey(editorFile!, "a file that holds no edit is deleted as before");
         await vm.DisposeAsync();
@@ -209,7 +213,8 @@ public sealed class KeptEditsFolderTests
 
         await vm.EditInTextEditorCommand.ExecuteAsync(null);
 
-        arguments.Should().StartWith("\"/mock/One Drive/Documents/TS4Tools/Edits/S4_").And.EndWith(".txt\"");
+        arguments.Should().StartWith("\"" + Path.Combine("/mock/One Drive/Documents", "TS4Tools", "Edits", "S4_"))
+            .And.EndWith(".txt\"");
         await vm.DisposeAsync();
     }
 
