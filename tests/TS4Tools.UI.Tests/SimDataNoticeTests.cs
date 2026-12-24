@@ -1963,6 +1963,54 @@ public sealed class SimDataNoticeTests : IDisposable
     }
 
     [Fact]
+    public async Task Update_WhoseFirstFailureIsAFailureInTheReview_NamesItInTheStatus()
+    {
+        // Issue 352, point 2: the other status line tests have a failure after the review. Here buff_a is written and
+        // the dry run of buff_b gives an error, so the first failure is a failure in the review.
+        var package = CreatePackage(moodB: 20, moodA: 7);
+        var vm = await OpenAsync(package);
+        vm.SimDataUpdateResultForTesting = r => FailAfterTheComparison(r, SimDataB);
+        _ops.OnSimDataUpdate = r => r.CanUpdate;
+
+        await vm.UpdateSimDataFromTuningCommand.ExecuteAsync(null);
+
+        vm.StatusMessage.Should().Be(
+            "SimData update: 1 written, 0 not written because a value is refused, 1 failed. "
+            + "buff_b: failed in the review: the updated SimData cannot be written: a test error");
+    }
+
+    [Fact]
+    public async Task Update_WithAFailureInTheReviewAndAFailureAfterIt_ListsTheFailureInTheReviewFirst()
+    {
+        // Issue 352, point 3: one real update gives both kinds of failure. buff_b fails in the review, and buff_a
+        // fails after it because its SimData changes while the review is open. buff_a comes first in the review, so
+        // an order by the review would put it first: the list must put buff_b first.
+        var package = CreatePackage(moodB: 20, moodA: 9);
+        var vm = await OpenAsync(package);
+        vm.SimDataUpdateResultForTesting = r => FailAfterTheComparison(r, SimDataB);
+        _ops.WhileSimDataUpdateIsShown = () =>
+        {
+            package.ReplaceResource(package.Resources.Single(e => e.Key == SimDataA), SimData("buff_a", 40));
+            return Task.CompletedTask;
+        };
+        _ops.OnSimDataUpdate = _ => true;
+
+        await vm.UpdateSimDataFromTuningCommand.ExecuteAsync(null);
+
+        vm.StatusMessage.Should().Be(
+            "SimData update: 0 written, 0 not written because a value is refused, 2 failed. "
+            + "buff_b: failed in the review: the updated SimData cannot be written: a test error. 1 more failed");
+        var failures = _ops.SimDataFailuresShown.Should().ContainSingle().Subject;
+        failures.Lines.Should().Equal(
+            "buff_b: failed in the review: the updated SimData cannot be written: a test error",
+            "buff_a: the SimData or its tuning changed since the review");
+        failures.Introduction.Should().Be(SimDataUpdateFailuresViewModel.IntroductionFor(2, stopped: false, failedInReview: 1));
+        failures.Introduction.Should().Contain("A line with \"failed in the review\" fails again");
+        (await DataOfAsync(package, SimDataA)).Should().Equal(SimData("buff_a", 40));
+        (await DataOfAsync(package, SimDataB)).Should().Equal(SimData("buff_b", 20));
+    }
+
+    [Fact]
     public async Task Update_WhenThePackageClosesWhileTheListOfFailuresIsOpen_ChangesNothingAfterIt()
     {
         // The list shows only text: nothing after it reads the package or the review.
@@ -2071,6 +2119,50 @@ public sealed class SimDataNoticeTests : IDisposable
         var failures = _ops.SimDataFailuresShown.Should().ContainSingle().Subject;
         failures.Lines.Should().Equal("buff_b: stopped before the write");
         failures.Introduction.Should().Be("The update was stopped. The update of 1 SimData resource failed, and it was not written. The reason is after its name. To try again, run Tools > Update SimData from Tuning: it makes a new review of the data as it is now.");
+    }
+
+    [Fact]
+    public async Task Update_StopDuringTheCheckBeforeTheWriteOfASecondRound_KeepsTheWrittenSimData_AndStopsTheRest()
+    {
+        // Issue 352, point 4. buff_a is written in the first round. buff_b has an uncommitted edit, and the commit
+        // prompt of its write commits it: the package changed, so the check before the write runs a second time. The
+        // user presses Stop in that second check. buff_a stays written, and buff_b is not written.
+        var package = CreatePackage(moodB: 20);
+        var vm = await OpenAsync(package);
+        await CommitTuningAsync(vm, TuningA, TuningText("buff_a", 1, 4));
+        await CommitTuningAsync(vm, TuningB, TuningText("buff_b", 2, 5));
+        await SelectAsync(vm, SimDataB);
+        var viewer = vm.CurrentEditorViewModel.Should().BeOfType<SimDataViewerViewModel>().Subject;
+        viewer.Tables.SelectMany(t => t.Rows).SelectMany(r => r.Cells).Single(c => c.FieldName == "mood_weight").EditValue = "7";
+        vm.IsResourceDirty.Should().BeTrue();
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        bool secondRound = false;
+        _dialogs.WhileCommitPromptIsShown = () =>
+        {
+            secondRound = true;
+            return Task.CompletedTask;
+        };
+        int readsInSecondRound = 0;
+        vm.SimDataReadForTesting = _ =>
+        {
+            // Only the reads of the check before the write hold the busy state (a check after a commit does not).
+            if (secondRound && vm.IsBusy && ++readsInSecondRound == 1) vm.StopBusyCommand.Execute(null);
+            return Task.CompletedTask;
+        };
+        _ops.OnSimDataUpdate = _ => true;
+
+        await vm.ReviewSimDataNoticeCommand.ExecuteAsync(null);
+        await vm.SimDataChecksForTesting;
+
+        _dialogs.CommitPrompts.Should().ContainSingle();
+        readsInSecondRound.Should().Be(1, "no read starts after Stop");
+        (await DataOfAsync(package, SimDataA)).Should().Equal(SimData("buff_a", 4), "buff_a was written in the first round");
+        (await DataOfAsync(package, SimDataB)).Should().Equal(SimData("buff_b", 7), "the committed edit stays");
+        vm.IsBusy.Should().BeFalse();
+        vm.StatusMessage.Should().Be(
+            "SimData update stopped: 1 written, 0 not written because a value is refused, 1 failed. buff_b: stopped before the write");
+        var failures = _ops.SimDataFailuresShown.Should().ContainSingle().Subject;
+        failures.Lines.Should().Equal("buff_b: stopped before the write");
     }
 
     // ---- a delete or a key change of the SimData of a notice (issue #347) ----
@@ -2217,6 +2309,43 @@ public sealed class SimDataNoticeTests : IDisposable
         read.Should().BeEquivalentTo(expected, "a restore of no more instances than the limit checks each of them");
         vm.StatusMessage.Should().Be($"Restored {MainWindowViewModel.SimDataRestoreCheckLimit} resource(s)",
             "every instance was checked, so the status names none");
+    }
+
+    [Fact]
+    public async Task Restore_OfSimDataOfOneInstanceMoreThanTheLimit_IsABatch_AndChecksOnlyThoseWithANotice()
+    {
+        // Issue 352, point 1: 33 instances (buff_a, buff_b and 31 more) are the first count over the limit. The restore
+        // above the limit counts instances, not resources: each instance has one tuning and one SimData here. The test
+        // of the limit itself (32 instances) is the one above.
+        const int extra = MainWindowViewModel.SimDataRestoreCheckLimit - 1;
+        var package = CreatePackage(moodB: 20);
+        for (ulong i = 0; i < extra; i++)
+        {
+            ulong instance = 100 + i;
+            package.AddResource(new ResourceKey(TuningType, 0, instance), Tuning($"buff_x{i}", instance, 3));
+            package.AddResource(new ResourceKey(SimDataTuningCheck.SimDataTypeId, BuffGroup, instance), SimData($"buff_x{i}", 9));
+        }
+
+        var vm = await WithNoticeAsync(package, TuningText("buff_b", 2, 5));
+        vm.SelectedResources.Clear();
+        foreach (var row in vm.Resources.Where(r => r.Key.ResourceType == SimDataTuningCheck.SimDataTypeId))
+            vm.SelectedResources.Add(row);
+        vm.ToggleDeletedCommand.Execute(null);
+        var read = new HashSet<ulong>();
+        vm.SimDataReadForTesting = key =>
+        {
+            read.Add(key.Instance);
+            return Task.CompletedTask;
+        };
+
+        vm.ToggleDeletedCommand.Execute(null);
+        await vm.SimDataChecksForTesting;
+
+        int instances = extra + 2;
+        instances.Should().Be(MainWindowViewModel.SimDataRestoreCheckLimit + 1);
+        read.Should().BeEquivalentTo(new ulong[] { 2 }, "one instance over the limit makes the restore a batch");
+        vm.StatusMessage.Should().Be(
+            $"Restored {instances} resource(s). The SimData of {instances - 1} instances was not checked against its tuning: use Tools > Update SimData from Tuning.");
     }
 
     [Fact]
