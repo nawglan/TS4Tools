@@ -73,6 +73,49 @@ internal static partial class ExternalEditFile
     internal static bool IsRunNamePart(string namePart) =>
         RunSuffixAtStartRegex().IsMatch(namePart) || OldRunSuffixRegex().IsMatch(namePart);
 
+    // The start of the name of a file of an external edit of a resource: S4_type_group_instance_ (Stem), and the rest.
+    [GeneratedRegex("^S4_[0-9A-Fa-f]{8}_[0-9A-Fa-f]{8}_[0-9A-Fa-f]{16}_(?<rest>.+)$")]
+    private static partial Regex ResourceRunFileRegex();
+
+    // The name of the file of the hex editor of a row of the property grid (PropertyHexEditName).
+    [GeneratedRegex("^ts4tools_.+_[0-9a-f]{32}\\.bin$")]
+    private static partial Regex PropertyHexEditFileRegex();
+
+    /// <summary>
+    /// The start of the name of the file of the hex editor of a row of the property grid. Tools > Open Kept Edits
+    /// Folder lists the temporary folder with it (<see cref="IsExternalEditFileName"/>).
+    /// </summary>
+    internal const string PropertyHexEditPrefix = "ts4tools_";
+
+    /// <summary>
+    /// A new name for the file of the hex editor of a row of the property grid:
+    /// <c>ts4tools_&lt;row name&gt;_&lt;32 hex digits&gt;.bin</c>. <see cref="IsExternalEditFileName"/> is the read side.
+    /// </summary>
+    /// <param name="rowName">The name of the row.</param>
+    internal static string PropertyHexEditName(string rowName) =>
+        $"{PropertyHexEditPrefix}{rowName}_{Guid.NewGuid():N}.bin";
+
+    /// <summary>
+    /// Whether <paramref name="fileName"/> is the name of a file of an external edit: a name of <see cref="NewName"/>
+    /// (and of 0.6.1 and earlier, as far as <see cref="IsRunNamePart"/> knows them), or a name of
+    /// <see cref="PropertyHexEditName"/>. An export name (<c>S4_type_group_instance_name.xml</c>) and the preview file
+    /// of Open in Text Editor (<c>ts4tools-&lt;guid&gt;.txt</c>) are not.
+    /// </summary>
+    /// <param name="fileName">The name of the file, with no folder.</param>
+    /// <remarks>No legacy counterpart: legacy keeps no file of an external edit, so it never looks for one.</remarks>
+    internal static bool IsExternalEditFileName(string fileName)
+    {
+        if (PropertyHexEditFileRegex().IsMatch(fileName)) return true;
+        if (ResourceRunFileRegex().Match(fileName) is not { Success: true } match) return false;
+
+        // The name part of the run has no extension: the extension is the text from the last dot. A run with no
+        // extension and a resource name with a dot loses a part of the name here, and IsRunNamePart looks only at
+        // the start of a new name part, so the answer stays the same.
+        var rest = match.Groups["rest"].Value;
+        var dot = rest.LastIndexOf('.');
+        return IsRunNamePart(dot < 0 ? rest : rest[..dot]);
+    }
+
     /// <summary>The most bytes of a whole file name on the file systems in use.</summary>
     private const int MaxFileNameBytes = 255;
 

@@ -466,6 +466,10 @@ public sealed class FakeFailuresTests
             new MockFileSystemService { OnDeleteFile = _ => hook().GetAwaiter().GetResult() }.DeleteFile("/file");
             return Task.CompletedTask;
         },
+        [nameof(MockFileSystemService.OnCreateDirectory)] = hook =>
+            new MockFileSystemService { OnCreateDirectory = _ => hook().GetAwaiter().GetResult() }.CreateDirectoryAsync("/folder"),
+        [nameof(MockFileSystemService.OnGetFileNames)] = hook =>
+            new MockFileSystemService { OnGetFileNames = _ => hook().GetAwaiter().GetResult() }.GetFileNamesAsync("/folder", "*"),
         [nameof(MockFileSystemService.OnWriteBytes)] = hook =>
             new MockFileSystemService { OnWriteBytes = (_, _) => hook().GetAwaiter().GetResult() }.WriteAllBytesAsync("/file", new byte[] { 1 }),
         [nameof(MockFileSystemService.OnGetPathKind)] = hook =>

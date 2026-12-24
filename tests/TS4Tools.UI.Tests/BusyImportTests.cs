@@ -250,7 +250,7 @@ public sealed class BusyImportTests : IDisposable
         vm.Resources.Should().HaveCount(6, "the source of the stop is added as a whole, the next one is not");
         vm.Resources.Select(r => r.Key).Should().NotContain(SourceKey(1));
         _ops.Messages.Should().ContainSingle();
-        vm.LastStopReport.Should().Be(new StopReport(1, 2, StopUnit.SourcePackagesImported, new StopPackageState.Unsaved()));
+        vm.ShouldShowStopReport(_ops, new StopReport(1, 2, StopUnit.SourcePackagesImported, new StopPackageState.Unsaved()));
         await vm.DisposeAsync();
     }
 
@@ -273,7 +273,7 @@ public sealed class BusyImportTests : IDisposable
 
         await vm.ImportFromPackageCommand.ExecuteAsync(null);
 
-        vm.LastStopReport.Should().Be(new StopReport(0, 2, StopUnit.SourcePackagesImported, new StopPackageState.NotChanged()));
+        vm.ShouldShowStopReport(_ops, new StopReport(0, 2, StopUnit.SourcePackagesImported, new StopPackageState.NotChanged()));
         _ops.Messages.Should().BeEmpty("the package did not change, so no dialog is shown");
         vm.Resources.Should().ContainSingle();
         vm.IsPackageDirty.Should().BeFalse();
@@ -303,7 +303,7 @@ public sealed class BusyImportTests : IDisposable
         vm.IsBusy.Should().BeFalse();
         vm.IsSaving.Should().BeFalse();
         _ops.Messages.Should().ContainSingle();
-        vm.LastStopReport.Should().Be(
+        vm.ShouldShowStopReport(_ops,
             new StopReport(4, 5, StopUnit.SourcePackagesImported, new StopPackageState.AutoSaved(3, 5, 4)));
         vm.Resources.Select(r => r.Key).Should().Contain(SourceKey(4));
         vm.Resources.Select(r => r.Key).Should().NotContain(SourceKey(5));
@@ -334,7 +334,7 @@ public sealed class BusyImportTests : IDisposable
         await vm.ImportFromPackageCommand.ExecuteAsync(null);
 
         _ops.Messages.Should().ContainSingle();
-        vm.LastStopReport.Should().Be(
+        vm.ShouldShowStopReport(_ops,
             new StopReport(3, 5, StopUnit.SourcePackagesImported, new StopPackageState.AutoSaved(3, 5, null)));
         vm.IsPackageDirty.Should().BeFalse();
         (await KeysOnDiskAsync(path)).Should().Contain([SourceKey(1), SourceKey(2), SourceKey(3)]);
@@ -702,7 +702,7 @@ public sealed class BusyImportTests : IDisposable
         await vm.ImportFromPackageCommand.ExecuteAsync(null);
 
         _ops.Messages.Should().ContainSingle();
-        vm.LastStopReport.Should().Be(
+        vm.ShouldShowStopReport(_ops,
             new StopReport(2, 3, StopUnit.SourcePackagesImported, new StopPackageState.AutoSaved(1, 3, null)));
         vm.IsPackageDirty.Should().BeFalse("the second source changed nothing after the first save");
         await vm.DisposeAsync();
@@ -793,7 +793,7 @@ public sealed class BusyImportTests : IDisposable
 
         LiveStringTables(vm).Should().Be(1 + 2 * 2, "one key is merged, the two others still have two tables each");
         _ops.Messages.Should().ContainSingle();
-        vm.LastStopReport.Should().Be(new StopReport(1, 3, StopUnit.DuplicateStringTablesMerged,
+        vm.ShouldShowStopReport(_ops, new StopReport(1, 3, StopUnit.DuplicateStringTablesMerged,
             new StopPackageState.DbcCleanUpNotFinished(2, 2, AutoSave: false)));
 
         vm.BetweenItemsForTesting = null;
@@ -1140,7 +1140,7 @@ public sealed class BusyImportTests : IDisposable
         vm.Resources.Select(r => r.Key).Should().Contain(SourceKey(1));
         vm.Resources.Select(r => r.Key).Should().NotContain([SourceKey(2), SourceKey(9)]);
         _ops.Messages.Should().ContainSingle();
-        vm.LastStopReport.Should().Be(
+        vm.ShouldShowStopReport(_ops,
             new StopReport(1, 2, StopUnit.SourcePackagesImported, new StopPackageState.Unsaved()) { OtherFilesNotImported = 1 });
         await vm.DisposeAsync();
     }
@@ -1195,7 +1195,7 @@ public sealed class BusyImportTests : IDisposable
         yields.Should().Be(2, "one yield before the second resource and one before the third");
         vm.Resources.Should().HaveCount(6, "two copies were pasted before the stop");
         _ops.Messages.Should().ContainSingle();
-        vm.LastStopReport.Should().Be(new StopReport(2, 4, StopUnit.ResourcesPasted, new StopPackageState.Unsaved()));
+        vm.ShouldShowStopReport(_ops, new StopReport(2, 4, StopUnit.ResourcesPasted, new StopPackageState.Unsaved()));
         await vm.DisposeAsync();
     }
 

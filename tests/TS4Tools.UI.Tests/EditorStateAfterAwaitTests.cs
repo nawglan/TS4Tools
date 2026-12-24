@@ -619,7 +619,7 @@ public sealed class EditorStateAfterAwaitTests : IAsyncDisposable
         vm.IsBusy.Should().BeFalse();
         var report = vm.LastStopReport;
         report!.ReadFailure.Should().NotBeNullOrEmpty();
-        report.Should().Be(new StopReport(1, 3, StopUnit.ResourcesDuplicated, new StopPackageState.Unsaved()) { ReadFailure = report.ReadFailure });
+        vm.ShouldShowStopReport(_ops, new StopReport(1, 3, StopUnit.ResourcesDuplicated, new StopPackageState.Unsaved()) { ReadFailure = report.ReadFailure });
         _ops.Messages.Should().ContainSingle();
         vm.Resources.Should().HaveCount(4, "the copy made before the failure stays");
         vm.IsPackageDirty.Should().BeTrue();

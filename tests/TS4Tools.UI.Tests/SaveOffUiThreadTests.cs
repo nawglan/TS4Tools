@@ -766,7 +766,7 @@ public sealed class SaveOffUiThreadTests : IDisposable
         gate.Release();
         await Within(run, "the export ends after the gate was released");
 
-        vm.LastStopReport.Should().Be(new StopReport(1, 3, StopUnit.ResourcesWrittenToPackage, new StopPackageState.NotChanged()) { Target = "target.package" });
+        vm.ShouldShowStopReport(_ops, new StopReport(1, 3, StopUnit.ResourcesWrittenToPackage, new StopPackageState.NotChanged()) { Target = "target.package" });
         _ops.Messages.Should().BeEmpty();
         vm.IsBusy.Should().BeFalse();
         holder.OffersStopAgain.Should().BeFalse();
@@ -856,7 +856,7 @@ public sealed class SaveOffUiThreadTests : IDisposable
         }
         await Within(run, "the export ends");
 
-        vm.LastStopReport.Should().Be(new StopReport(1, 3, StopUnit.ResourcesWrittenToPackage, new StopPackageState.NotChanged()) { Target = "target.package" });
+        vm.ShouldShowStopReport(_ops, new StopReport(1, 3, StopUnit.ResourcesWrittenToPackage, new StopPackageState.NotChanged()) { Target = "target.package" });
         vm.IsBusy.Should().BeFalse();
         (await CountResourcesAsync(target)).Should().Be(1);
         TemporaryFiles().Should().BeEmpty();
@@ -1404,7 +1404,7 @@ public sealed class SaveOffUiThreadTests : IDisposable
         vm.IsSaving.Should().BeFalse();
         vm.CanStopBusy.Should().BeFalse();
         _ops.Messages.Should().ContainSingle();
-        vm.LastStopReport.Should().Be(
+        vm.ShouldShowStopReport(_ops,
             new StopReport(1, 2, StopUnit.SourcePackagesImported, new StopPackageState.AutoSaved(0, 2, 1)));
         vm.IsPackageDirty.Should().BeTrue();
         vm.Resources.Select(r => r.Key).Should().Contain(KeyOf(101)).And.NotContain(KeyOf(102));

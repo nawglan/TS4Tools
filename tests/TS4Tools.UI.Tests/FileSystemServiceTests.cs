@@ -426,6 +426,32 @@ public class FileSystemServiceTests
     }
 
     [Fact]
+    public async Task FileSystemService_GetFileNamesAsync_GivesTheNamesOfTheMatchingFiles_AndNothingForAMissingFolder()
+    {
+        var folder = NewTempFolder();
+        try
+        {
+            await File.WriteAllBytesAsync(Path.Combine(folder, "S4_a.xml"), [1], TestContext.Current.CancellationToken);
+            await File.WriteAllBytesAsync(Path.Combine(folder, "x.bin"), [1], TestContext.Current.CancellationToken);
+            await File.WriteAllBytesAsync(Path.Combine(folder, "x.bin2"), [1], TestContext.Current.CancellationToken);
+            Directory.CreateDirectory(Path.Combine(folder, "S4_folder"));
+            Directory.CreateDirectory(Path.Combine(folder, "sub"));
+            await File.WriteAllBytesAsync(Path.Combine(folder, "sub", "S4_b.xml"), [1], TestContext.Current.CancellationToken);
+
+            (await FileSystemService.Instance.GetFileNamesAsync(folder, "S4_*")).Should().Equal("S4_a.xml");
+            (await FileSystemService.Instance.GetFileNamesAsync(folder, "*.bin")).Should().Equal(
+                ["x.bin"], "the match is simple: *.bin does not take x.bin2, as the Win32 match of Windows does");
+            (await FileSystemService.Instance.GetFileNamesAsync(Path.Combine(folder, "none"), "*")).Should().BeEmpty();
+            (await FileSystemService.Instance.GetFileNamesAsync(Path.Combine(folder, "x.bin"), "*")).Should().BeEmpty(
+                "a file is no folder");
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task FileSystemService_DeleteFileAsync_DeletesTheFile_AndDoesNothingWhenThereIsNone()
     {
         var folder = NewTempFolder();
@@ -627,11 +653,14 @@ public class FileSystemServiceTests
                 await service.WriteAllBytesAsync(Path.Combine(folder, "c.bin"), new byte[] { 2 });
                 (await service.ReadAllBytesAsync(Path.Combine(folder, "c.bin"))).Should().Equal(2);
                 await service.DeleteFileAsync(file);
+                await service.CreateDirectoryAsync(Path.Combine(folder, "d", "e"));
+                (await service.GetFileNamesAsync(folder, "*.txt")).Should().Equal("b.txt");
             });
 
+            Directory.Exists(Path.Combine(folder, "d", "e")).Should().BeTrue();
             threads.Select(t => t.Call).Distinct().Should().BeEquivalentTo(
                 "FileExistsAsync", "GetPathKindsAsync", "WriteAllTextAsync", "ReadAllTextAsync", "WriteAllBytesAsync",
-                "ReadAllBytesAsync", "DeleteFileAsync");
+                "ReadAllBytesAsync", "DeleteFileAsync", "CreateDirectoryAsync", "GetFileNamesAsync");
             threads.Should().OnlyContain(t => t.Thread != ui.ThreadId, "each call leaves the calling thread first");
         }
         finally

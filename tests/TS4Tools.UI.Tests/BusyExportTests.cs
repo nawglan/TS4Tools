@@ -388,7 +388,7 @@ public sealed class BusyExportTests : IDisposable
 
         await vm.ExportToPackageCommand.ExecuteAsync(null);
 
-        vm.LastStopReport.Should().Be(new StopReport(0, 3, StopUnit.ResourcesWrittenToPackage, new StopPackageState.NotChanged()) { Target = "target.package" });
+        vm.ShouldShowStopReport(_ops, new StopReport(0, 3, StopUnit.ResourcesWrittenToPackage, new StopPackageState.NotChanged()) { Target = "target.package" });
         (await File.ReadAllBytesAsync(target)).Should().Equal(before, "the target file was not rewritten");
         await vm.DisposeAsync();
     }
@@ -424,7 +424,7 @@ public sealed class BusyExportTests : IDisposable
         await vm.ExportToPackageCommand.ExecuteAsync(null);
 
         vm.IsBusy.Should().BeFalse();
-        vm.LastStopReport.Should().Be(new StopReport(0, 3, StopUnit.ResourcesWrittenToPackage, new StopPackageState.NotChanged()) { Target = "target.package" });
+        vm.ShouldShowStopReport(_ops, new StopReport(0, 3, StopUnit.ResourcesWrittenToPackage, new StopPackageState.NotChanged()) { Target = "target.package" });
         (await File.ReadAllBytesAsync(target)).Should().Equal(before, "the target file was not rewritten");
         await vm.DisposeAsync();
     }

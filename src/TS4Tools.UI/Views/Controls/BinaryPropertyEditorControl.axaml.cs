@@ -244,13 +244,17 @@ public partial class BinaryPropertyEditorControl : UserControl
     {
         // The file can hold an edit that is not applied (CompleteHexEditAsync keeps it), so it goes to the folder of
         // kept edits, as the files of the editors of a resource and of the helpers (ExternalEditFolder).
-        var fileName = $"ts4tools_{item.Name}_{Guid.NewGuid():N}.bin";
-        var folder = ExternalEditFolder.ForRun(FileSystemService.Instance);
+        var fileName = ExternalEditFile.PropertyHexEditName(item.Name);
+        var fileSystem = FileSystemService.Instance;
+        // The path that the file gets when the folder of kept edits can be created. The record starts with it, and
+        // gets the path of the temporary folder below when the create fails.
+        var folder = ExternalEditFolder.Of(fileSystem) ?? fileSystem.GetTempPath();
         var tempPath = Path.Combine(folder, fileName);
         writeFile ??= static (path, bytes) => File.WriteAllBytesAsync(path, bytes);
-        // The host (the main window) records the editor from before the write of its file: it does not close while
-        // the editor is being started (issue #358), a close of the window asks while the editor is open, and the
-        // edit is pending from the exit of the editor until the row has the data (issue #324).
+        // The host (the main window) records the editor from before the create of the folder and the write of its
+        // file: it does not close while the editor is being started (issue #358), a close of the window asks while
+        // the editor is open, and the edit is pending from the exit of the editor until the row has the data (issue
+        // #324).
         IExternalProgramRecord? program = null;
         try
         {
@@ -258,6 +262,20 @@ public partial class BinaryPropertyEditorControl : UserControl
             try
             {
                 program = item.BeginExternalProgram("Hex editor", tempPath);
+                // The create of the folder runs off the UI thread: the Documents folder can be a network share. The
+                // record of the start covers the wait, so the window does not close during it.
+                var runFolder = await ExternalEditFolder.ForRunAsync(fileSystem);
+                if (runFolder != folder)
+                {
+                    // The folder cannot be created: the file goes to the temporary folder. The record gets the new
+                    // path with no await between the end of one record and the start of the next, so the window
+                    // does not close in between.
+                    folder = runFolder;
+                    tempPath = Path.Combine(folder, fileName);
+                    program?.Dispose();
+                    program = item.BeginExternalProgram("Hex editor", tempPath);
+                }
+
                 try
                 {
                     await writeFile(tempPath, data);
@@ -266,9 +284,10 @@ public partial class BinaryPropertyEditorControl : UserControl
                     && folder != Path.GetTempPath())
                 {
                     // The folder of kept edits takes no new file: the file goes to the temporary folder, as before
-                    // that folder existed. The record gets the new path with no await between, so the window does
-                    // not close in between.
-                    DeleteQuietly(tempPath);
+                    // that folder existed. The delete of the part that the write left runs off the UI thread, while
+                    // the old record still covers the start. Then the record gets the new path with no await between
+                    // the end of one record and the start of the next, so the window does not close in between.
+                    await fileSystem.DeleteFileAsync(tempPath);
                     tempPath = Path.Combine(Path.GetTempPath(), fileName);
                     program?.Dispose();
                     program = item.BeginExternalProgram("Hex editor", tempPath);

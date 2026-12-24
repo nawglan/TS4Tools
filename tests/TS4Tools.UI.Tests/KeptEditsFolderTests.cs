@@ -46,32 +46,32 @@ public sealed class KeptEditsFolderTests
     }
 
     [Fact]
-    public void ForRun_CreatesTheFolder()
+    public async Task ForRun_CreatesTheFolder()
     {
         var fs = new MockFileSystemService();
 
-        ExternalEditFolder.ForRun(fs).Should().Be(MockEditsFolder);
+        (await ExternalEditFolder.ForRunAsync(fs)).Should().Be(MockEditsFolder);
 
         fs.CreatedDirectories.Should().Contain(MockEditsFolder);
     }
 
     [Fact]
-    public void ForRun_NoDocumentsFolder_IsTheTemporaryFolder()
+    public async Task ForRun_NoDocumentsFolder_IsTheTemporaryFolder()
     {
         var fs = new MockFileSystemService { DocumentsPath = "" };
 
-        ExternalEditFolder.ForRun(fs).Should().Be("/tmp/mock");
+        (await ExternalEditFolder.ForRunAsync(fs)).Should().Be("/tmp/mock");
 
         fs.CreatedDirectories.Should().BeEmpty();
     }
 
     [Theory]
     [MemberData(nameof(CreateErrors))]
-    public void ForRun_TheFolderCannotBeCreated_IsTheTemporaryFolder(Exception error)
+    public async Task ForRun_TheFolderCannotBeCreated_IsTheTemporaryFolder(Exception error)
     {
         var fs = new MockFileSystemService { CreateDirectoryError = _ => error };
 
-        ExternalEditFolder.ForRun(fs).Should().Be("/tmp/mock");
+        (await ExternalEditFolder.ForRunAsync(fs)).Should().Be("/tmp/mock");
     }
 
     public static TheoryData<Exception> CreateErrors() =>
@@ -129,7 +129,7 @@ public sealed class KeptEditsFolderTests
     }
 
     [Fact]
-    public void RealFileSystem_TheFolderCannotBeCreated_IsTheTemporaryFolder()
+    public async Task RealFileSystem_TheFolderCannotBeCreated_IsTheTemporaryFolder()
     {
         // A file in the place of the TS4Tools folder: the create of Edits below it fails.
         var documents = Path.Combine(Path.GetTempPath(), "ts4tools-ui-documents-file-" + Guid.NewGuid().ToString("N"));
@@ -138,7 +138,7 @@ public sealed class KeptEditsFolderTests
         UserDataFolder.UseDocumentsForTesting(documents);
         try
         {
-            ExternalEditFolder.ForRun(FileSystemService.Instance).Should().Be(Path.GetTempPath());
+            (await ExternalEditFolder.ForRunAsync(FileSystemService.Instance)).Should().Be(Path.GetTempPath());
         }
         finally
         {
@@ -148,9 +148,9 @@ public sealed class KeptEditsFolderTests
     }
 
     [Fact]
-    public void RealFileSystem_ForRun_CreatesTheEditsFolder()
+    public async Task RealFileSystem_ForRun_CreatesTheEditsFolder()
     {
-        ExternalEditFolder.ForRun(FileSystemService.Instance).Should().Be(TestAssemblySetup.EditsFolder);
+        (await ExternalEditFolder.ForRunAsync(FileSystemService.Instance)).Should().Be(TestAssemblySetup.EditsFolder);
 
         Directory.Exists(TestAssemblySetup.EditsFolder).Should().BeTrue();
     }
@@ -274,14 +274,73 @@ public sealed class KeptEditsFolderTests
         await vm.DisposeAsync();
     }
 
+    /// <summary>A name of a file of an external edit of a resource (<see cref="ExternalEditFile.NewName"/>).</summary>
+    private const string RunFile = "S4_03B33DDF_00000000_0000000000003333_20261224-101500-123Z_0a1b2c3d_my_name.xml";
+
+    /// <summary>The name of a file of the hex editor of a row (<see cref="ExternalEditFile.PropertyHexEditName"/>).</summary>
+    private const string RowFile = "ts4tools_Data_0123456789abcdef0123456789abcdef.bin";
+
+    [Theory]
+    [InlineData(RunFile)]
+    [InlineData("S4_03B33DDF_00000000_0000000000003333_20261224-101500-123Z_0a1b2c3d.xml")]
+    [InlineData("S4_03B33DDF_00000000_0000000000003333_20261224-101500-123Z_0a1b2c3d")]
+    [InlineData("S4_03B33DDF_00000000_0000000000003333_20261224-101500-123Z_0a1b2c3d_a.b")]
+    [InlineData("S4_220557DA_80000000_0123456789ABCDEF_20261224-101500-123Z_0a1b2c3d.stbl")]
+    [InlineData("S4_03B33DDF_00000000_0000000000003333_20251224-101500_0a1b2c3d.xml")]
+    [InlineData(RowFile)]
+    [InlineData("ts4tools_[0]_0123456789abcdef0123456789abcdef.bin")]
+    public void IsExternalEditFileName_TakesTheNamesOfTheFilesOfExternalEdits(string name)
+    {
+        ExternalEditFile.IsExternalEditFileName(name).Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("S4_03B33DDF_00000000_0000000000003333_name.xml")]
+    [InlineData("S4_03B33DDF_00000000_0000000000003333.xml")]
+    [InlineData("S4_03B33DDF_00000000_0000000000003333_20261224-101500-123Z_0a1b2c3dname.xml")]
+    [InlineData("S4_03B33DDF_00000000_333_20261224-101500-123Z_0a1b2c3d.xml")]
+    [InlineData("S4_03B33DDF_00000000_0000000000003333_my_name_20251224-101500_0a1b2c3d")]
+    [InlineData("ts4tools-0123456789abcdef0123456789abcdef.txt")]
+    [InlineData("ts4tools-3f2504e0-4f89-11d3-9a0c-0305e82c3301.txt")]
+    [InlineData("ts4tools_Data_0123456789abcdef0123456789abcdef.txt")]
+    [InlineData("ts4tools_Data_0123456789ABCDEF0123456789ABCDEF.bin")]
+    [InlineData("ts4tools__0123456789abcdef0123456789abcde.bin")]
+    [InlineData("other.txt")]
+    public void IsExternalEditFileName_RefusesOtherNames(string name)
+    {
+        ExternalEditFile.IsExternalEditFileName(name).Should().BeFalse();
+    }
+
+    [Fact]
+    public void IsExternalEditFileName_TakesTheNamesThatTheWritersMake()
+    {
+        ExternalEditFile.IsExternalEditFileName(ExternalEditFile.NewName(TextKey, ".xml", "a:name/with.dots"))
+            .Should().BeTrue();
+        ExternalEditFile.IsExternalEditFileName(ExternalEditFile.NewName(TextKey, "")).Should().BeTrue();
+        ExternalEditFile.IsExternalEditFileName(ExternalEditFile.PropertyHexEditName("Data")).Should().BeTrue();
+    }
+
+    /// <summary>A view model of <see cref="CreateAsync"/> whose open of a folder is recorded in <paramref name="opened"/>.</summary>
+    private static async Task<MainWindowViewModel> CreateForOpenAsync(MockFileSystemService fs, List<string> opened,
+        string? openError = null)
+    {
+        var (vm, _) = await CreateAsync(fs);
+        vm.OpenFolder = folder =>
+        {
+            opened.Add(folder);
+            return openError;
+        };
+        return vm;
+    }
+
     [Fact]
     public async Task OpenKeptEditsFolder_TheFolderExists_OpensIt_AndTheStatusHidesTheProfile()
     {
         var fs = new MockFileSystemService();
         fs.SetupDirectory(MockEditsFolder);
-        var (vm, _) = await CreateAsync(fs);
+        fs.SetupFile(Path.Combine("/tmp/mock", "S4_03B33DDF_00000000_0000000000003333_name.xml"), [1]);
         var opened = new List<string>();
-        vm.OpenExternal = opened.Add;
+        var vm = await CreateForOpenAsync(fs, opened);
 
         using (ErrorText.UseRedactor(new PathRedactor("/mock", null, PathRules.Current)))
         {
@@ -290,37 +349,138 @@ public sealed class KeptEditsFolderTests
 
         opened.Should().Equal(MockEditsFolder);
         vm.StatusMessage.Should().Be(
-            $"Opened the folder of kept edits: ~{MockEditsFolder["/mock".Length..]}");
+            $"Opened the folder of kept edits: ~{MockEditsFolder["/mock".Length..]}",
+            "an export name in the temporary folder is no file of an external edit");
         await vm.DisposeAsync();
     }
 
-    [Fact]
-    public async Task OpenKeptEditsFolder_NoFolderYet_SaysSo_AndOpensNothing()
+    [Theory]
+    [InlineData(1, "1 file of an external edit")]
+    [InlineData(2, "2 files of external edits")]
+    public async Task OpenKeptEditsFolder_TheFolderExists_AndTempHoldsFilesOfEdits_SaysHowMany(int count, string files)
     {
-        var (vm, fs) = await CreateAsync(new MockFileSystemService());
+        var fs = new MockFileSystemService();
+        fs.SetupDirectory(MockEditsFolder);
+        fs.SetupFile(Path.Combine("/tmp/mock", RunFile), [1]);
+        if (count > 1) fs.SetupFile(Path.Combine("/tmp/mock", RowFile), [2]);
+        fs.SetupFile(Path.Combine("/tmp/mock", "ts4tools-0123456789abcdef0123456789abcdef.txt"), [3]);
         var opened = new List<string>();
-        vm.OpenExternal = opened.Add;
+        var vm = await CreateForOpenAsync(fs, opened);
 
         await vm.OpenKeptEditsFolderCommand.ExecuteAsync(null);
 
-        opened.Should().BeEmpty();
-        vm.StatusMessage.Should().Be($"No edit was kept yet: the folder {MockEditsFolder} does not exist");
+        opened.Should().Equal(MockEditsFolder);
+        vm.StatusMessage.Should().Be(
+            $"Opened the folder of kept edits: {MockEditsFolder}. The temporary folder /tmp/mock holds {files} too");
+        await vm.DisposeAsync();
+    }
+
+    [Theory]
+    [InlineData("/mock/documents", 1, "It holds 1 file of an external edit. Its name starts")]
+    [InlineData("/mock/documents", 2, "It holds 2 files of external edits. Their names start")]
+    [InlineData("", 2, "It holds 2 files of external edits. Their names start")]
+    public async Task OpenKeptEditsFolder_NoFolder_AndTempHoldsFilesOfEdits_OpensTemp(string documents, int count,
+        string holds)
+    {
+        var fs = new MockFileSystemService { DocumentsPath = documents };
+        fs.SetupFile(Path.Combine("/tmp/mock", RunFile), [1]);
+        if (count > 1) fs.SetupFile(Path.Combine("/tmp/mock", RowFile), [2]);
+        var opened = new List<string>();
+        var vm = await CreateForOpenAsync(fs, opened);
+
+        await vm.OpenKeptEditsFolderCommand.ExecuteAsync(null);
+
+        opened.Should().Equal("/tmp/mock");
+        vm.StatusMessage.Should().Be($"Opened the temporary folder /tmp/mock. {holds} with S4_ or ts4tools_");
         fs.CreatedDirectories.Should().NotContain(MockEditsFolder, "the command does not create the folder");
         await vm.DisposeAsync();
     }
 
     [Fact]
-    public async Task OpenKeptEditsFolder_NoDocumentsFolder_NamesTheTemporaryFolder()
+    public async Task OpenKeptEditsFolder_NoFolder_AndNoFileOfAnEdit_SaysWhereItLooked_AndOpensNothing()
     {
-        var (vm, _) = await CreateAsync(new MockFileSystemService { DocumentsPath = "" });
+        var fs = new MockFileSystemService();
+        fs.SetupFile(Path.Combine("/tmp/mock", "S4_03B33DDF_00000000_0000000000003333_name.xml"), [1]);
         var opened = new List<string>();
-        vm.OpenExternal = opened.Add;
+        var vm = await CreateForOpenAsync(fs, opened);
 
         await vm.OpenKeptEditsFolderCommand.ExecuteAsync(null);
 
         opened.Should().BeEmpty();
         vm.StatusMessage.Should().Be(
-            "The system gives no Documents folder, so kept edits are in the temporary folder: /tmp/mock");
+            $"No file of an external edit is in {MockEditsFolder} (it does not exist) or in the temporary folder /tmp/mock");
+        fs.CreatedDirectories.Should().NotContain(MockEditsFolder, "the command does not create the folder");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task OpenKeptEditsFolder_NoDocumentsFolder_AndNoFileOfAnEdit_SaysWhereItLooked_AndOpensNothing()
+    {
+        var opened = new List<string>();
+        var vm = await CreateForOpenAsync(new MockFileSystemService { DocumentsPath = "" }, opened);
+
+        await vm.OpenKeptEditsFolderCommand.ExecuteAsync(null);
+
+        opened.Should().BeEmpty();
+        vm.StatusMessage.Should().Be(
+            "No file of an external edit is in the temporary folder /tmp/mock. The system gives no Documents folder");
+        await vm.DisposeAsync();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OpenKeptEditsFolder_TheOpenFails_SaysSo_AndNamesTheFolderAndTheCause(bool folderExists)
+    {
+        var fs = new MockFileSystemService();
+        if (folderExists) fs.SetupDirectory(MockEditsFolder);
+        else fs.SetupFile(Path.Combine("/tmp/mock", RunFile), [1]);
+        var opened = new List<string>();
+        var vm = await CreateForOpenAsync(fs, opened, "No application is associated with the file.");
+
+        await vm.OpenKeptEditsFolderCommand.ExecuteAsync(null);
+
+        var folder = folderExists ? MockEditsFolder : "/tmp/mock";
+        opened.Should().Equal(folder);
+        vm.StatusMessage.Should().Be($"Could not open the folder {folder}: No application is associated with the "
+            + "file. Open it in the file manager");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task OpenKeptEditsFolder_AfterAnEditWhoseFolderCannotBeCreated_OpensTemp_AndCountsTheKeptFile()
+    {
+        // The folder of kept edits cannot be created (Controlled folder access): the edit goes to the temporary
+        // folder, and the data that the editor saved cannot be read, so the file is kept there. The command then
+        // finds it in the temporary folder.
+        var edited = "<I n=\"edited\"/>"u8.ToArray();
+        MockFileSystemService? fileSystem = null;
+        string? editorFile = null;
+        var launcher = new FakeLauncher(async args =>
+        {
+            editorFile = args;
+            await fileSystem!.WriteAllBytesAsync(args, edited);
+        });
+        var fs = new MockFileSystemService { CreateDirectoryError = _ => new UnauthorizedAccessException("protected") };
+        fileSystem = fs;
+        var (vm, _) = await CreateAsync(fs, launcher);
+        fs.BeforeReadBytes = _ => throw new IOException("the file is in use");
+        await vm.EditInTextEditorCommand.ExecuteAsync(null);
+        fs.BeforeReadBytes = null;
+        Path.GetDirectoryName(editorFile).Should().Be(MockTempFolder);
+        fs.WrittenFiles.Should().ContainKey(editorFile!, "the file holds an edit that was not applied");
+        var opened = new List<string>();
+        vm.OpenFolder = folder =>
+        {
+            opened.Add(folder);
+            return null;
+        };
+
+        await vm.OpenKeptEditsFolderCommand.ExecuteAsync(null);
+
+        opened.Should().Equal("/tmp/mock");
+        vm.StatusMessage.Should().Be(
+            "Opened the temporary folder /tmp/mock. It holds 1 file of an external edit. Its name starts with S4_ or ts4tools_");
         await vm.DisposeAsync();
     }
 }

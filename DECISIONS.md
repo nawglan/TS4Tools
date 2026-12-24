@@ -65,13 +65,18 @@ Decision:
 
 - The files of external edits go to `<Documents>/TS4Tools/Edits`: the file of one run of the text editor, the hex
   editor or a helper, the file of the hex editor of a row of the property grid, and the copy of data of a helper
-  that was not applied. The names of the files do not change. A file that holds no edit is deleted after the run,
-  so in normal use the folder holds only kept edits.
-- The application creates the folder at the first run that needs it. It decides the folder once for each run. When
+  that was not applied. The names of the files do not change. A file that holds no edit is deleted after the run.
+  The folder holds the kept edits. It also holds the file of a run that did not end (the window closed while the
+  program was open, or the application or the computer stopped), and the file of the hex editor of a row when the
+  hex editor gave the file to a program that the application could not wait for. The application never deletes
+  these files. The user can delete them.
+- Each run creates the folder when it is missing, off the UI thread. It decides the folder once for each run. When
   the system gives no Documents folder, the folder cannot be created, or the write of the file in it fails, the file
   goes to the temporary folder of the system, so that an edit never fails because of the new folder.
 - Tools > Open Kept Edits Folder opens the folder in the file manager, so the user can find a kept file after the
-  status message is gone. The command does not create the folder.
+  status message is gone. The command does not create the folder. It looks at the disk each time, and it keeps no
+  record of the files. It counts the files of external edits in the temporary folder. When the folder does not exist
+  and the temporary folder holds such files, it opens the temporary folder.
 - The path of a file goes to the text editor and the hex editor in quotes when it has white space, also with the
   "wants quotes" setting off. The path of a Documents folder often has a space on Windows (a profile name of two
   words, a OneDrive folder of an organization), and the temporary folder mostly has none.
@@ -89,8 +94,10 @@ Options that were not taken:
   needs no log.
 
 Consequences: A helper program or a script that looked for these files in the temporary folder must look in the new
-folder. A Documents folder that a security setting protects (Windows "Controlled folder access") or that a cloud
-service syncs gets these files, or the files go to the temporary folder after a failed write. The behavior with a
+folder. The files that 0.6.2 and earlier kept stay in the temporary folder: the application does not move them, and
+Tools > Open Kept Edits Folder says when the temporary folder holds such files. A Documents folder that a security
+setting protects (Windows "Controlled folder access") or that a cloud service syncs gets these files, or the files go
+to the temporary folder after a failed write. The behavior with a
 real Documents folder on Windows and macOS was not tested.
 
 Links:

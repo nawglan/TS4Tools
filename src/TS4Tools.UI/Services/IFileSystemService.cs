@@ -10,8 +10,10 @@ namespace TS4Tools.UI.Services;
 /// The rule: every method whose name ends in <c>Async</c> leaves the calling thread before it touches the file system
 /// (before it opens a file or asks about a path). On a dropped network share or a slow drive one call can block for
 /// seconds, and on the UI thread the window would not repaint (GitHub issues 202 and 204). The await comes back to the
-/// caller's context. Each synchronous method blocks the calling thread: use it only for a local file, such as an
-/// editor temporary file, and use the async form for a path that the user chose. Legacy s4pe has no counterpart: it
+/// caller's context. Each synchronous method blocks the calling thread: use it only for a local file, and use the async
+/// form for a path that the user chose. The file of an external edit is no longer surely local: it is below the
+/// Documents folder (<see cref="ExternalEditFolder"/>), which can be a network or cloud folder. Some calls on that file
+/// still use the synchronous methods and block, and a follow-up issue covers them. Legacy s4pe has no counterpart: it
 /// calls System.IO on the UI thread.
 /// </para>
 /// <para>
@@ -96,6 +98,22 @@ public interface IFileSystemService
     /// Creates a directory if it doesn't exist.
     /// </summary>
     void CreateDirectory(string path);
+
+    /// <summary>
+    /// <see cref="CreateDirectory"/> off the calling thread (see the remarks of the interface), with the same
+    /// contract: it creates the folder and its parents when they are missing, and it throws when the create fails.
+    /// </summary>
+    Task CreateDirectoryAsync(string path);
+
+    /// <summary>
+    /// The names (with no folder) of the files directly in <paramref name="folder"/> whose names match
+    /// <paramref name="searchPattern"/>, off the calling thread (see the remarks of the interface). The pattern takes
+    /// <c>*</c> and <c>?</c> and no other wildcard. The list is empty when the folder is missing or cannot be read: the
+    /// call never throws for a missing folder, an IO error or a missing permission.
+    /// </summary>
+    /// <param name="folder">The folder.</param>
+    /// <param name="searchPattern">The pattern of the names, such as <c>S4_*</c>.</param>
+    Task<IReadOnlyList<string>> GetFileNamesAsync(string folder, string searchPattern);
 
     /// <summary>
     /// Combines path segments into a single path.

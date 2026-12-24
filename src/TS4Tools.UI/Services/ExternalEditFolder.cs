@@ -5,14 +5,18 @@ namespace TS4Tools.UI.Services;
 /// the copy of data that a helper returned and that was not applied (<see cref="ExternalEditFile"/>), and the file of
 /// the hex editor of a row of the property grid (<c>BinaryPropertyEditorControl.RunHexEditAsync</c>). The folder
 /// is <c>&lt;Documents&gt;/TS4Tools/Edits</c>. A file that holds no edit that was not applied is deleted after the
-/// run, so in normal use the folder holds only kept edits.
+/// run. Other files stay in the folder: a kept edit, the file of a run that did not end (the window closed while the
+/// program was open, or the application or the computer stopped), the file of the hex editor of a row when the hex
+/// editor gave the file to a program that the application could not wait for (that program can still have the file
+/// open), and a file that the application could not delete and that the program wrote to later. The application
+/// never deletes these files. The user can delete them.
 /// </summary>
 /// <remarks>
 /// <para>
 /// Source: legacy_references/Sims4Tools/s4pi Extras/Helpers/Helpers.cs lines 126 and 209 (the file of a helper and
-/// of the hex and text editor of a resource is in <c>Path.GetTempPath()</c>) and
-/// legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1215-1218 (the file of the text editor is in
-/// <c>Path.GetTempPath()</c>).
+/// of the hex and text editor of a resource is in <c>Path.GetTempPath()</c>). The preview file of Open in Text Editor
+/// (legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1215-1218) is not one of these files: it holds no edit, and it
+/// stays in the temporary folder.
 /// </para>
 /// <para>
 /// Planned difference from legacy: legacy writes these files to the temporary folder of the system. This code writes
@@ -23,7 +27,7 @@ namespace TS4Tools.UI.Services;
 /// </para>
 /// <para>
 /// The temporary folder stays the fallback, so that an edit never fails because of the new folder: the system gives
-/// no Documents folder, the folder cannot be created (<see cref="ForRun"/>), or a file cannot be written in it
+/// no Documents folder, the folder cannot be created (<see cref="ForRunAsync"/>), or a file cannot be written in it
 /// (<see cref="WriteNewFileAsync"/>). The choice is made once for each run of an edit, when its file is written.
 /// </para>
 /// </remarks>
@@ -34,7 +38,7 @@ internal static class ExternalEditFolder
 
     /// <summary>
     /// The folder of kept edits, <c>&lt;Documents&gt;/TS4Tools/Edits</c>, or null when the system gives no Documents
-    /// folder. The folder can be missing: <see cref="ForRun"/> creates it.
+    /// folder. The folder can be missing: <see cref="ForRunAsync"/> creates it.
     /// </summary>
     /// <param name="fileSystem">The file system, which gives the Documents folder.</param>
     internal static string? Of(IFileSystemService fileSystem)
@@ -48,15 +52,17 @@ internal static class ExternalEditFolder
     /// <summary>
     /// The folder for the file of one run of an external edit: the folder of kept edits, which this call creates when
     /// it is missing, or the temporary folder of the system when there is no Documents folder or the create fails.
+    /// The create runs off the calling thread (<see cref="IFileSystemService.CreateDirectoryAsync"/>): the Documents
+    /// folder can be a network share or a cloud folder, and a share that does not answer must not freeze the window.
     /// </summary>
     /// <param name="fileSystem">The file system.</param>
     /// <returns>The folder. It exists, unless the temporary folder of the system is gone.</returns>
-    internal static string ForRun(IFileSystemService fileSystem)
+    internal static async Task<string> ForRunAsync(IFileSystemService fileSystem)
     {
         if (Of(fileSystem) is not { } folder) return fileSystem.GetTempPath();
         try
         {
-            fileSystem.CreateDirectory(folder);
+            await fileSystem.CreateDirectoryAsync(folder);
             return folder;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException
@@ -70,8 +76,9 @@ internal static class ExternalEditFolder
 
     /// <summary>
     /// Writes the data of an external edit to a new file named <paramref name="fileName"/> in the folder of
-    /// <see cref="ForRun"/>. When the write in the folder of kept edits fails, the file that it left is deleted and
-    /// the data goes to a file of the same name in the temporary folder of the system.
+    /// <see cref="ForRunAsync"/>. When the write in the folder of kept edits fails, the file that it left is deleted
+    /// and the data goes to a file of the same name in the temporary folder of the system. Each step runs off the
+    /// calling thread.
     /// </summary>
     /// <param name="fileSystem">The file system.</param>
     /// <param name="fileName">The name of the file (<see cref="ExternalEditFile.NewName"/>).</param>
@@ -84,7 +91,7 @@ internal static class ExternalEditFolder
     internal static async Task<string> WriteNewFileAsync(IFileSystemService fileSystem, string fileName,
         ReadOnlyMemory<byte> data, Action<string>? beforeWrite = null)
     {
-        var folder = ForRun(fileSystem);
+        var folder = await ForRunAsync(fileSystem);
         var temp = fileSystem.GetTempPath();
         var path = fileSystem.CombinePath(folder, fileName);
         if (folder != temp)
@@ -99,7 +106,7 @@ internal static class ExternalEditFolder
             {
                 // The folder exists but takes no new file (full drive, no permission). A part of the data can be in
                 // the file, and the file holds no edit: it goes.
-                fileSystem.DeleteFile(path);
+                await fileSystem.DeleteFileAsync(path);
                 path = fileSystem.CombinePath(temp, fileName);
             }
         }
