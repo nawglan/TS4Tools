@@ -318,7 +318,8 @@ public sealed class HelperFileOffUiThreadTests : IDisposable
     }
 
     /// <summary>A view model, made on the "UI thread", with a package of one resource, selected.</summary>
-    private async Task<MainWindowViewModel> CreateViewModelAsync(FakeDialogService dialogs)
+    private async Task<MainWindowViewModel> CreateViewModelAsync(FakeDialogService dialogs,
+        FakeResourceOpsDialogService? ops = null)
     {
         var made = _ui.RunAsync(async () =>
         {
@@ -326,6 +327,7 @@ public sealed class HelperFileOffUiThreadTests : IDisposable
             {
                 Clipboard = new FakeClipboardService(),
                 ProcessLauncher = new FakeLauncher(),
+                ResourceOpsDialogs = ops ?? new FakeResourceOpsDialogService(),
                 SaveSettingsAsync = MainWindowViewModel.NoSettingsSave,
                 ShellSettings = new AppSettings(),
             };
@@ -383,19 +385,47 @@ public sealed class HelperFileOffUiThreadTests : IDisposable
     public async Task ViewModel_AHelperThatDidNotStart_IsNotOpenWhileTheDeleteOfItsFileBlocks()
     {
         // The helper is recorded as open right before its start. After a failed start, a close of the window during
-        // the delete must not ask about a program that never opened: the fake dialogs fail the test for a question
-        // that has no answer.
-        var dialogs = new FakeDialogService();
-        var vm = await CreateViewModelAsync(dialogs);
+        // the delete must not ask about a program that never opened.
+        var ops = new FakeResourceOpsDialogService();
+        var vm = await CreateViewModelAsync(new FakeDialogService(), ops);
         var helper = Instance(DoNothing, nameof(FileSystemService.DeleteFileAsync), occurrence: 1,
             command: Path.Combine(Path.GetTempPath(), "no-such-program-" + Guid.NewGuid().ToString("N")), anyPath: true);
 
         await RunInViewModelWithBlockedDeleteAsync(vm, helper, async () =>
         {
-            vm.StatusMessage.Should().NotContain("still open");
+            vm.ExternalProgramsRunningForTesting.Should().Be(0);
             (await vm.PrepareWindowCloseAsync()).Should().BeTrue("no program is open and no edit is pending");
         });
 
-        dialogs.CommitPrompts.Should().BeEmpty();
+        ops.Choices.Should().BeEmpty("the close asked about no program");
+    }
+
+    [Fact]
+    public async Task ViewModel_AHelperRunThatFailsBeforeTheStart_IsNotBeingStartedWhileTheDeleteOfItsFileBlocks()
+    {
+        // The share drops after the write of the file: the read of its write time fails, so the helper never starts.
+        // The run counts as being started until its steps end, and the delete of the file is inside the steps. A
+        // close of the window during the delete must not be refused for a program that never starts.
+        var ops = new FakeResourceOpsDialogService();
+        var vm = await CreateViewModelAsync(new FakeDialogService(), ops);
+        var helper = new HelperInstance(
+            new HelperDefinition { Id = "test", Command = "sh", Arguments = DoNothing },
+            HelperKey.ResourceType, HelperKey.ResourceGroup, HelperKey.Instance)
+        {
+            FileSystem = new FileSystemService((name, _) =>
+            {
+                if (name == nameof(FileSystemService.GetLastWriteTimeUtcAsync)) throw new IOException("the share is gone");
+                if (name == nameof(FileSystemService.DeleteFileAsync)) _gate.Block();
+            })
+        };
+
+        await RunInViewModelWithBlockedDeleteAsync(vm, helper, async () =>
+        {
+            vm.ExternalProgramsStartingForTesting.Should().Be(0);
+            (await vm.PrepareWindowCloseAsync()).Should().BeTrue("no program is being started");
+        });
+
+        vm.StatusMessage.Should().StartWith("Helper error: the share is gone");
+        ops.Choices.Should().BeEmpty("the close asked about no program");
     }
 }

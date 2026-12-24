@@ -346,8 +346,9 @@ public partial class MainWindowViewModel
         internal EditorFileContent Content { get; set; } = EditorFileContent.Original;
 
         /// <summary>
-        /// Counts the edit as pending from the exit of its program until the run ends, or until the last step finds
-        /// nothing to apply or keep (<see cref="EndPending"/>). A second call while it is pending does nothing.
+        /// Counts the edit as pending from the exit of its program until the run ends, or until the run finds
+        /// nothing to apply or keep (<see cref="EndPending"/>: the last step of an editor run, or a helper before it
+        /// deletes its file). A second call while it is pending does nothing.
         /// The read of the result is an await, and a close that ends during it would leave the edit with no package.
         /// </summary>
         internal void BeginPending() => _pending ??= owner.BeginExternalEdit();
@@ -405,25 +406,23 @@ public partial class MainWindowViewModel
         /// That delete can wait for a network share, and a close of the package during it must not be refused with
         /// a message about changes that do not exist (issue #374).
         /// <para>
-        /// The program is no longer recorded as open either. Both callers come after the program ended or failed to
-        /// start. A program that failed to start was recorded as open right before the start
-        /// (<see cref="BeginRunning"/>), and without this step a close of the window during the delete would ask
-        /// about a program that never opened.
+        /// The program is no longer recorded as open or as being started either: this is all that the end of the
+        /// run does (<see cref="Dispose"/>). Both callers come after the program ended, failed to start, or was
+        /// never started because a step before the start failed. A program that failed to start was recorded as
+        /// open right before the start (<see cref="BeginRunning"/>), and a helper run that failed before the start
+        /// still counts as being started inside the steps. Without this, a close of the window during the delete
+        /// would ask about a program that never opened, or would be refused for a program that never starts.
         /// </para>
         /// </summary>
         internal void EndPending()
         {
+            StartEnded();
             _running?.Dispose();
             _pending?.Dispose();
             _pending = null;
         }
 
-        public void Dispose()
-        {
-            StartEnded();
-            _running?.Dispose();
-            EndPending();
-        }
+        public void Dispose() => EndPending();
     }
 
     /// <summary>

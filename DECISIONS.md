@@ -69,7 +69,7 @@ Decision:
   The folder holds the kept edits. It also holds the file of a run that did not end (the window closed while the
   program was open, or the application or the computer stopped), and the file of the hex editor of a row when the
   hex editor gave the file to a program that the application could not wait for. The application never deletes
-  these files. The user can delete them. (A file that holds no edit can stay too: see `Later facts`.)
+  these files. The user can delete them.
 - Each run creates the folder when it is missing, off the UI thread. It decides the folder once for each run. When
   the system gives no Documents folder, the folder cannot be created, or the write of the file in it fails, the file
   goes to the temporary folder of the system, so that an edit never fails because of the new folder.
@@ -82,12 +82,6 @@ Decision:
   words, a OneDrive folder of an organization), and the temporary folder mostly has none.
 - The file of Edit > Open in Text Editor stays in the temporary folder: the application never reads it back, so it
   never holds a kept edit.
-
-Later facts: On 2026-12-24 (issue [#374](https://github.com/nawglan/TS4Tools/issues/374)) the calls on these files
-moved off the UI thread, because the Documents folder can be a network share that does not answer. The delete of a
-file that holds no edit can then wait, and the window can close during the wait. The process can end before the
-delete ran, and the file then stays in the folder. Such a file holds no edit that was not applied. One call stays on
-the UI thread: the delete of leftover editor files when the main view model is disposed, after the window closed.
 
 Options that were not taken:
 
