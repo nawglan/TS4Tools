@@ -212,9 +212,11 @@ The close of the main window while an external program is open (#324):
   with another tuning that still pairs with it (for example a combined tuning that holds the instance): the notice
   then gets the new count, or it goes when they agree. With no other tuning, the notice goes. A change that puts data
   that the check does not read as tuning in the place of the tuning (empty data, data that is no XML, or a plain
-  tuning saved as UTF-16) runs the check for the SimData with a notice of that instance in the same way (#369). When
-  the notice goes because the SimData has no tuning now, the status line names the resource and says why. Add
-  Resource writes empty data first, so it runs that check too. A delete of a combined
+  tuning saved as UTF-16) runs the check for the SimData with a notice of that instance in the same way (#369). Empty
+  data in the place of a combined tuning or a module tuning file runs it for every SimData with a notice, as a delete
+  of such a tuning does. When a notice goes because the SimData has no tuning now, the status line names the resource
+  and says why, and it counts the notices when more than one goes. Add Resource writes empty data first, so it runs
+  that check too. A delete of a combined
   tuning or of a module tuning file runs the check for every SimData with a notice, because such a tuning pairs with
   SimData of other instances. A restore of such a tuning runs the check for the same SimData as a commit of it, with
   the same limit of 32 instances. Above the limit, its status says to use Tools > Update SimData from Tuning with
