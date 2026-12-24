@@ -32,7 +32,7 @@ namespace TS4Tools.UI.ViewModels;
 /// never await. The batch does not pass the token of the holder to the work of one item, so that no resource is
 /// left half added.</item>
 /// <item>After it released the state, a batch that was stopped reports with <see cref="ReportBatchStoppedAsync"/>
-/// (and <see cref="StoppedSummary"/>, <see cref="UnsavedNothingWritten"/>): a dialog if it changed the package,
+/// and a <see cref="StopReport"/>: a dialog if it changed the package,
 /// else the status bar.</item>
 /// <item>A batch that saves while it holds the state (an import with auto-save) passes its holder to the save:
 /// <c>SaveCurrentPackageAsync(busy, editsAsked)</c>, with the edits that a commit prompt asked about while the batch
@@ -1248,37 +1248,29 @@ public partial class MainWindowViewModel
         if (ReferenceEquals(BusyHolder, operation)) NotifyBusyStateChanged();
     }
 
-    /// <summary>The first sentence of the message after a stop, such as "Stopped. 12 of 40 resources duplicated."</summary>
-    /// <param name="done">Items done before the stop.</param>
-    /// <param name="total">Items the batch had to do.</param>
-    /// <param name="unit">The plural noun of the items, such as "resources".</param>
-    /// <param name="pastParticiple">What was done to them, such as "duplicated".</param>
-    internal static string StoppedSummary(int done, int total, string unit, string pastParticiple) =>
-        $"Stopped. {done:N0} of {total:N0} {unit} {pastParticiple}.";
-
-    /// <summary>What a stop means for the file, for a batch that changed the package and did not save it.</summary>
-    internal const string UnsavedNothingWritten = "The package has unsaved changes. Nothing was written to the file.";
+    /// <summary>The last stop report of <see cref="ReportBatchStoppedAsync"/>, for the tests. Null until a stop.</summary>
+    internal StopReport? LastStopReport { get; private set; }
 
     /// <summary>
     /// Ends a batch that was stopped: the summary goes to the status bar, and a batch that changed the package also
     /// shows it in a dialog with what it means for the file. Call it after the busy state is released.
     /// </summary>
     /// <param name="title">The dialog title (the command name).</param>
-    /// <param name="summary">The result, from <see cref="StoppedSummary"/>.</param>
-    /// <param name="packageState">What the result means for the package and its file (for example
-    /// <see cref="UnsavedNothingWritten"/>); null if the batch did not change the package (no dialog).</param>
+    /// <param name="report">The result and what it means for the package. Its
+    /// <see cref="StopReport.DialogText"/> is null if the batch did not change the package (no dialog).</param>
     /// <remarks>
     /// If the batch dropped uncommitted edits, the end of its busy state started a message about them
     /// (<see cref="EndReplacedEditsDrop"/>). The dialog waits until the user closed that message: the dialogs open one
     /// at a time, in the order of the events, and the stop report does not lie on top of the message about lost work.
     /// </remarks>
-    private async Task ReportBatchStoppedAsync(string title, string summary, string? packageState)
+    private async Task ReportBatchStoppedAsync(string title, StopReport report)
     {
-        StatusMessage = summary;
-        if (packageState != null)
+        LastStopReport = report;
+        StatusMessage = report.Summary;
+        if (report.DialogText is { } dialog)
         {
             await ReplacedEditsNoticeTask; // never faults
-            await ResourceOpsDialogs.ShowMessageAsync($"{summary}\n\n{packageState}", title);
+            await ResourceOpsDialogs.ShowMessageAsync(dialog, title);
         }
     }
 
@@ -1605,7 +1597,7 @@ public partial class MainWindowViewModel
         /// seam between two items, before an item that awaits (it can show a dialog), and when the loop ends (also
         /// with a stop or an exception). So no window and no reader of the properties sees a count older than the
         /// one of the last yield, and the last count of a batch is always shown. The text that names a count after a
-        /// batch (<see cref="StoppedSummary"/>, the status) comes from the counts of the batch, not from the
+        /// batch (<see cref="StopReport"/>, the status) comes from the counts of the batch, not from the
         /// properties. No legacy counterpart: legacy batches show no progress.
         /// </remarks>
         private void ReportDeferred(int completed, int total)

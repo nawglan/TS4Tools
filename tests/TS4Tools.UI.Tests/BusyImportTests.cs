@@ -249,8 +249,8 @@ public sealed class BusyImportTests : IDisposable
         rowsAtYields.Should().Contain(rows => rows > 1 && rows < 6, "the window gets turns while the source is added");
         vm.Resources.Should().HaveCount(6, "the source of the stop is added as a whole, the next one is not");
         vm.Resources.Select(r => r.Key).Should().NotContain(SourceKey(1));
-        _ops.Messages.Should().ContainSingle().Which.Should().Be(
-            "Stopped. 1 of 2 source packages imported.\n\nThe package has unsaved changes. Nothing was written to the file.");
+        _ops.Messages.Should().ContainSingle();
+        vm.LastStopReport.Should().Be(new StopReport(1, 2, StopUnit.SourcePackagesImported, new StopPackageState.Unsaved()));
         await vm.DisposeAsync();
     }
 
@@ -273,7 +273,7 @@ public sealed class BusyImportTests : IDisposable
 
         await vm.ImportFromPackageCommand.ExecuteAsync(null);
 
-        vm.StatusMessage.Should().Be("Stopped. 0 of 2 source packages imported.");
+        vm.LastStopReport.Should().Be(new StopReport(0, 2, StopUnit.SourcePackagesImported, new StopPackageState.NotChanged()));
         _ops.Messages.Should().BeEmpty("the package did not change, so no dialog is shown");
         vm.Resources.Should().ContainSingle();
         vm.IsPackageDirty.Should().BeFalse();
@@ -302,11 +302,9 @@ public sealed class BusyImportTests : IDisposable
         saves.Should().Be(4);
         vm.IsBusy.Should().BeFalse();
         vm.IsSaving.Should().BeFalse();
-        vm.StatusMessage.Should().Be("Stopped. 4 of 5 source packages imported.");
-        _ops.Messages.Should().ContainSingle().Which.Should().Be(
-            "Stopped. 4 of 5 source packages imported.\n\n" +
-            "3 of 5 source packages were imported and saved to the file. " +
-            "The resources of the 4th package are in the package but are not saved.");
+        _ops.Messages.Should().ContainSingle();
+        vm.LastStopReport.Should().Be(
+            new StopReport(4, 5, StopUnit.SourcePackagesImported, new StopPackageState.AutoSaved(3, 5, 4)));
         vm.Resources.Select(r => r.Key).Should().Contain(SourceKey(4));
         vm.Resources.Select(r => r.Key).Should().NotContain(SourceKey(5));
         vm.IsPackageDirty.Should().BeTrue();
@@ -335,8 +333,9 @@ public sealed class BusyImportTests : IDisposable
 
         await vm.ImportFromPackageCommand.ExecuteAsync(null);
 
-        _ops.Messages.Should().ContainSingle().Which.Should().Be(
-            "Stopped. 3 of 5 source packages imported.\n\n3 of 5 source packages were imported and saved to the file.");
+        _ops.Messages.Should().ContainSingle();
+        vm.LastStopReport.Should().Be(
+            new StopReport(3, 5, StopUnit.SourcePackagesImported, new StopPackageState.AutoSaved(3, 5, null)));
         vm.IsPackageDirty.Should().BeFalse();
         (await KeysOnDiskAsync(path)).Should().Contain([SourceKey(1), SourceKey(2), SourceKey(3)]);
         await vm.DisposeAsync();
@@ -702,8 +701,9 @@ public sealed class BusyImportTests : IDisposable
 
         await vm.ImportFromPackageCommand.ExecuteAsync(null);
 
-        _ops.Messages.Should().ContainSingle().Which.Should().Be(
-            "Stopped. 2 of 3 source packages imported.\n\n1 of 3 source packages were imported and saved to the file.");
+        _ops.Messages.Should().ContainSingle();
+        vm.LastStopReport.Should().Be(
+            new StopReport(2, 3, StopUnit.SourcePackagesImported, new StopPackageState.AutoSaved(1, 3, null)));
         vm.IsPackageDirty.Should().BeFalse("the second source changed nothing after the first save");
         await vm.DisposeAsync();
     }
@@ -792,11 +792,9 @@ public sealed class BusyImportTests : IDisposable
         await vm.ImportDbcCommand.ExecuteAsync(null);
 
         LiveStringTables(vm).Should().Be(1 + 2 * 2, "one key is merged, the two others still have two tables each");
-        _ops.Messages.Should().ContainSingle().Which.Should().Be(
-            "Stopped. 1 of 3 duplicate string tables merged.\n\n" +
-            "2 of 2 source packages were imported. The package has unsaved changes. Nothing was written to the file.\n\n" +
-            "The DBC clean up did not finish: the other duplicate string tables are not merged. " +
-            "To finish it, use Resource > Clean Up DBC Import.");
+        _ops.Messages.Should().ContainSingle();
+        vm.LastStopReport.Should().Be(new StopReport(1, 3, StopUnit.DuplicateStringTablesMerged,
+            new StopPackageState.DbcCleanUpNotFinished(2, 2, AutoSave: false)));
 
         vm.BetweenItemsForTesting = null;
         await vm.CleanUpDbcCommand.ExecuteAsync(null);
@@ -1141,9 +1139,9 @@ public sealed class BusyImportTests : IDisposable
 
         vm.Resources.Select(r => r.Key).Should().Contain(SourceKey(1));
         vm.Resources.Select(r => r.Key).Should().NotContain([SourceKey(2), SourceKey(9)]);
-        _ops.Messages.Should().ContainSingle().Which.Should().Be(
-            "Stopped. 1 of 2 source packages imported. The other file was not imported.\n\n" +
-            "The package has unsaved changes. Nothing was written to the file.");
+        _ops.Messages.Should().ContainSingle();
+        vm.LastStopReport.Should().Be(
+            new StopReport(1, 2, StopUnit.SourcePackagesImported, new StopPackageState.Unsaved()) { OtherFilesNotImported = 1 });
         await vm.DisposeAsync();
     }
 
@@ -1196,8 +1194,8 @@ public sealed class BusyImportTests : IDisposable
 
         yields.Should().Be(2, "one yield before the second resource and one before the third");
         vm.Resources.Should().HaveCount(6, "two copies were pasted before the stop");
-        _ops.Messages.Should().ContainSingle().Which.Should().Be(
-            "Stopped. 2 of 4 resources pasted.\n\nThe package has unsaved changes. Nothing was written to the file.");
+        _ops.Messages.Should().ContainSingle();
+        vm.LastStopReport.Should().Be(new StopReport(2, 4, StopUnit.ResourcesPasted, new StopPackageState.Unsaved()));
         await vm.DisposeAsync();
     }
 

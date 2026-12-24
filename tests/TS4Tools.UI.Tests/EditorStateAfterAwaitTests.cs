@@ -617,8 +617,10 @@ public sealed class EditorStateAfterAwaitTests : IAsyncDisposable
         await vm.DuplicateResourceCommand.ExecuteAsync(null);
 
         vm.IsBusy.Should().BeFalse();
-        vm.StatusMessage.Should().StartWith("Stopped. 1 of 3 resources duplicated. A resource could not be read: ");
-        _ops.Messages.Should().ContainSingle().Which.Should().EndWith(MainWindowViewModel.UnsavedNothingWritten);
+        var report = vm.LastStopReport;
+        report!.ReadFailure.Should().NotBeNullOrEmpty();
+        report.Should().Be(new StopReport(1, 3, StopUnit.ResourcesDuplicated, new StopPackageState.Unsaved()) { ReadFailure = report.ReadFailure });
+        _ops.Messages.Should().ContainSingle();
         vm.Resources.Should().HaveCount(4, "the copy made before the failure stays");
         vm.IsPackageDirty.Should().BeTrue();
     }

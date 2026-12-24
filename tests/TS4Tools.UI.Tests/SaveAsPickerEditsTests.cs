@@ -1095,7 +1095,8 @@ public sealed class SaveAsPickerEditsTests : IAsyncDisposable
         _autoSaveQuestions.Should().BeEmpty("an import that was stopped asks nothing");
         _dialogs.CommitPrompts.Should().BeEmpty();
         vm.Resources.Should().NotContain(r => r.Key == LooseKey || r.Key == OtherKey || r.Key == SecondSourceKey);
-        vm.StatusMessage.Should().Be("Stopped. 0 of 2 source packages imported. The other file was not imported.");
+        vm.LastStopReport.Should().Be(
+            new StopReport(0, 2, StopUnit.SourcePackagesImported, new StopPackageState.NotChanged()) { OtherFilesNotImported = 1 });
         _ops.Messages.Should().BeEmpty("the import did not change the package");
         vm.IsResourceDirty.Should().BeTrue("the edits stay in the editor");
         vm.IsBusy.Should().BeFalse();

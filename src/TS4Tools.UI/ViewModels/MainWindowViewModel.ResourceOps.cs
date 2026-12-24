@@ -1244,19 +1244,14 @@ public partial class MainWindowViewModel
             }
         }
 
-        var packageState = last != null ? UnsavedNothingWritten : null;
+        var stopReport = new StopReport(done, items.Count, StopUnit.ResourcesDuplicated, ChangedState(last != null));
         switch (end)
         {
             case DuplicateEnd.ReadFailed:
-                var reason = ErrorText.Of(readFailure!);
-                await ReportBatchStoppedAsync(title, items.Count == 1
-                    ? $"Resource not duplicated: {reason}"
-                    : $"{StoppedSummary(done, items.Count, "resources", "duplicated")} A resource could not be read: {reason}",
-                    packageState);
+                await ReportBatchStoppedAsync(title, stopReport with { ReadFailure = ErrorText.Of(readFailure!) });
                 return;
             case DuplicateEnd.Stopped:
-                await ReportBatchStoppedAsync(title, StoppedSummary(done, items.Count, "resources", "duplicated"),
-                    packageState);
+                await ReportBatchStoppedAsync(title, stopReport);
                 return;
         }
 
@@ -1814,8 +1809,8 @@ public partial class MainWindowViewModel
 
         if (stopped)
         {
-            await ReportBatchStoppedAsync("Paste", StoppedSummary(added, total, "resources", "pasted"),
-                changed ? UnsavedNothingWritten : null);
+            await ReportBatchStoppedAsync("Paste",
+                new StopReport(added, total, StopUnit.ResourcesPasted, ChangedState(changed)));
             return;
         }
 
@@ -2257,9 +2252,6 @@ public partial class MainWindowViewModel
         await ReportPackageImportEndAsync(title, result);
     }
 
-    /// <summary>The command that runs the DBC clean up on its own, as the message after a stop names it.</summary>
-    private const string DbcCleanUpCommandName = "Resource > Clean Up DBC Import";
-
     /// <summary>
     /// Imports DBC (or package) files as a database cache: duplicate XML, STBL and name map resources are
     /// kept and then merged, resources of the Sims3Pack manifest type are dropped.
@@ -2325,8 +2317,8 @@ public partial class MainWindowViewModel
         {
             ImportEnd.SaveFailed => ReportPackageImportSaveFailedAsync(title, result, cleanUp switch
             {
-                null => DbcCleanUpDidNotRun,
-                { Stopped: true } => DbcCleanUpDidNotFinish,
+                null => StopPackageState.DbcCleanUpDidNotRun,
+                { Stopped: true } => StopPackageState.DbcCleanUpDidNotFinish,
                 { Failed: true } => "The DBC clean up failed. Its changes up to the error are not saved.",
                 _ => "The DBC clean up ran. Its changes are not saved.",
             }),
@@ -2352,36 +2344,22 @@ public partial class MainWindowViewModel
         if (cleanUp == null)
         {
             // Stopped before the clean up.
-            var state = PackageImportStoppedState(result);
-            await ReportBatchStoppedAsync(title, PackageImportStoppedSummary(result),
-                state == null ? null : $"{state}\n\n{DbcCleanUpDidNotRun}");
+            var report = PackageImportStopReport(result);
+            await ReportBatchStoppedAsync(title,
+                report with { PackageState = new StopPackageState.DbcCleanUpNotRun(report.PackageState) });
             return;
         }
 
         if (cleanUp.Stopped)
         {
-            var imported = result.AutoSave
-                ? $"{result.Saved:N0} of {result.Sources:N0} source packages were imported and saved to the file. " +
-                  "The changes of the clean up are not saved."
-                : $"{result.Imported:N0} of {result.Sources:N0} source packages were imported. {UnsavedNothingWritten}";
-            await ReportBatchStoppedAsync(title,
-                StoppedSummary(cleanUp.Merged, cleanUp.Total, "duplicate string tables", "merged"),
-                $"{imported}\n\n{DbcCleanUpDidNotFinish}");
+            await ReportBatchStoppedAsync(title, new StopReport(cleanUp.Merged, cleanUp.Total,
+                StopUnit.DuplicateStringTablesMerged, new StopPackageState.DbcCleanUpNotFinished(
+                    result.AutoSave ? result.Saved : result.Imported, result.Sources, result.AutoSave)));
             return;
         }
 
         StatusMessage = cleanUp.Failed ? "DBC import finished. The clean up failed." : "DBC import finished";
     }
-
-    /// <summary>What a DBC import that ended before its clean up means for the string tables.</summary>
-    private const string DbcCleanUpDidNotRun =
-        "The DBC clean up did not run: duplicate string tables are not merged. To merge them, use " +
-        DbcCleanUpCommandName + ".";
-
-    /// <summary>What a DBC import whose clean up was stopped means for the string tables.</summary>
-    private const string DbcCleanUpDidNotFinish =
-        "The DBC clean up did not finish: the other duplicate string tables are not merged. To finish it, use " +
-        DbcCleanUpCommandName + ".";
 
     /// <summary>The question that <see cref="CleanUpDbcCommand"/> asks before it changes the package.</summary>
     private const string CleanUpDbcConfirmation =
@@ -2429,11 +2407,9 @@ public partial class MainWindowViewModel
 
         if (result.Stopped)
         {
-            await ReportBatchStoppedAsync(title,
-                StoppedSummary(result.Merged, result.Total, "duplicate string tables", "merged"),
-                result.Merged > 0
-                    ? $"{UnsavedNothingWritten} The other duplicate string tables are not merged."
-                    : null);
+            await ReportBatchStoppedAsync(title, new StopReport(result.Merged, result.Total,
+                StopUnit.DuplicateStringTablesMerged,
+                result.Merged > 0 ? new StopPackageState.CleanUpNotFinished() : new StopPackageState.NotChanged()));
             return;
         }
 
@@ -2769,8 +2745,8 @@ public partial class MainWindowViewModel
 
         if (stopped)
         {
-            await ReportBatchStoppedAsync(title, StoppedSummary(imported, total, "thumbnails", "imported"),
-                changed ? UnsavedNothingWritten : null);
+            await ReportBatchStoppedAsync(title,
+                new StopReport(imported, total, StopUnit.ThumbnailsImported, ChangedState(changed)));
             return;
         }
 
@@ -3135,16 +3111,8 @@ public partial class MainWindowViewModel
     /// imported.
     /// </summary>
     private Task ReportBatchPackagesStoppedAsync(string title, PackageImportResult packageResult, int resourceCount)
-    {
-        var summary = PackageImportStoppedSummary(packageResult);
-        if (resourceCount > 0)
-        {
-            summary += resourceCount == 1
-                ? " The other file was not imported."
-                : $" The other {resourceCount:N0} files were not imported.";
-        }
-        return ReportBatchStoppedAsync(title, summary, PackageImportStoppedState(packageResult));
-    }
+        => ReportBatchStoppedAsync(title,
+            PackageImportStopReport(packageResult) with { OtherFilesNotImported = resourceCount });
 
     /// <summary>The end of a Batch Import that was stopped while the other files of its list were imported.</summary>
     /// <param name="title">The dialog title (the command name).</param>
@@ -3156,24 +3124,19 @@ public partial class MainWindowViewModel
     private Task ReportBatchFilesStoppedAsync(string title, PackageImportResult? packageResult, int imported,
         int resourceCount, bool filesChanged, string? noAnswerFile)
     {
-        var saved = packageResult is { AutoSave: true, Saved: > 0 }
-            ? $"{packageResult.Saved:N0} of {packageResult.Sources:N0} source packages were imported and saved to the file."
-            : null;
-        string? state;
-        if (filesChanged)
+        StopPackageState state;
+        if (packageResult is { AutoSave: true, Saved: > 0 } saved)
         {
-            state = saved == null
-                ? UnsavedNothingWritten
-                : $"{saved} The files imported after them are in the package but are not saved.";
+            state = filesChanged
+                ? new StopPackageState.AutoSavedThenFilesUnsaved(saved.Saved, saved.Sources)
+                : new StopPackageState.AutoSaved(saved.Saved, saved.Sources, null);
         }
         else
         {
-            state = saved ?? (packageResult is { Changed: true } ? UnsavedNothingWritten : null);
+            state = ChangedState(filesChanged || packageResult is { Changed: true });
         }
-        var summary = noAnswerFile == null
-            ? StoppedSummary(imported, resourceCount, "files", "imported")
-            : ReadNoAnswerStatus(noAnswerFile, $"{imported:N0} of {resourceCount:N0} files imported.");
-        return ReportBatchStoppedAsync(title, summary, state);
+        return ReportBatchStoppedAsync(title,
+            new StopReport(imported, resourceCount, StopUnit.FilesImported, state) { NoAnswerPath = noAnswerFile });
     }
 
     // Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 639-652 (GetFiles: subfolders first)
@@ -3321,32 +3284,31 @@ public partial class MainWindowViewModel
         SaveFailed,
     }
 
-    /// <summary>"Stopped. 3 of 5 source packages imported."</summary>
-    private static string PackageImportStoppedSummary(PackageImportResult result) =>
-        StoppedSummary(result.Imported, result.Sources, "source packages", "imported");
-
     /// <summary>
-    /// What a stopped import of packages means for the file; null if the import did not change the package.
+    /// The stop report of an import of packages, such as "Stopped. 3 of 5 source packages imported.", with what the
+    /// stop means for the file.
     /// </summary>
-    private static string? PackageImportStoppedState(PackageImportResult result)
+    private static StopReport PackageImportStopReport(PackageImportResult result) =>
+        new(result.Imported, result.Sources, StopUnit.SourcePackagesImported, PackageImportStoppedState(result));
+
+    /// <summary>What a stopped import of packages means for the file.</summary>
+    private static StopPackageState PackageImportStoppedState(PackageImportResult result)
     {
-        if (!result.Changed) return null;
-        return result.AutoSave ? AutoSavedState(result) : UnsavedNothingWritten;
+        if (!result.Changed) return new StopPackageState.NotChanged();
+        return result.AutoSave ? AutoSavedState(result) : new StopPackageState.Unsaved();
     }
 
     /// <summary>
     /// For an import with auto-save: which source packages were saved to the file, and which one is in the package
     /// but not saved. Counts by the number of sources imported; the unsaved one is named by its position in the list.
     /// </summary>
-    private static string AutoSavedState(PackageImportResult result)
-    {
-        var saved = result.Saved == 0
-            ? "No source package was saved to the file."
-            : $"{result.Saved:N0} of {result.Sources:N0} source packages were imported and saved to the file.";
-        return result.Unsaved is { } unsaved
-            ? $"{saved} The resources of the {Ordinal(unsaved)} package are in the package but are not saved."
-            : saved;
-    }
+    private static StopPackageState.AutoSaved AutoSavedState(PackageImportResult result) =>
+        new(result.Saved, result.Sources, result.Unsaved);
+
+    /// <summary>The state of a batch that changed the package and did not save it, or did not change it.</summary>
+    /// <param name="changed">Whether the batch changed the package.</param>
+    private static StopPackageState ChangedState(bool changed) =>
+        changed ? new StopPackageState.Unsaved() : new StopPackageState.NotChanged();
 
     /// <summary>"Import ended: the auto-save did not save the package. 2 of 5 source packages imported."</summary>
     private static string PackageImportSaveFailedSummary(PackageImportResult result) =>
@@ -3367,7 +3329,7 @@ public partial class MainWindowViewModel
         string? otherFiles = null)
     {
         var summary = PackageImportSaveFailedSummary(result) + otherFiles;
-        var state = AutoSavedState(result);
+        var state = AutoSavedState(result).Text;
         if (result.SourcesNotStarted > 0)
         {
             state += result.SourcesNotStarted == 1
@@ -3404,22 +3366,9 @@ public partial class MainWindowViewModel
         };
 #pragma warning restore CS8524
 
-    /// <summary>"1st", "2nd", "3rd", "4th", "11th", "21st", ...</summary>
-    private static string Ordinal(int n)
-    {
-        var suffix = (n % 100) is 11 or 12 or 13 ? "th" : (n % 10) switch
-        {
-            1 => "st",
-            2 => "nd",
-            3 => "rd",
-            _ => "th",
-        };
-        return $"{n:N0}{suffix}";
-    }
-
     /// <summary>Ends a stopped import of packages with its message (a dialog if it changed the package).</summary>
     private Task ReportPackageImportStoppedAsync(string title, PackageImportResult result) =>
-        ReportBatchStoppedAsync(title, PackageImportStoppedSummary(result), PackageImportStoppedState(result));
+        ReportBatchStoppedAsync(title, PackageImportStopReport(result));
 
     /// <summary>
     /// Imports resources from packages: name maps are merged (if names are used), everything else is added
@@ -3941,16 +3890,10 @@ public partial class MainWindowViewModel
         var outcome = new ExportOutcome(folder, total, exported, end, notTried, log);
         // The status text is kept for the failure dialog, which puts the result of Copy List in front of it.
         var status = ExportStatusText(outcome);
-        if (end == ExportEnd.Stopped)
-        {
-            // The package is not changed, so the stop needs no dialog of its own (packageState null): it goes to the
-            // status bar, and the failure dialog below follows when files failed.
-            await ReportBatchStoppedAsync("Export", status, null);
-        }
-        else
-        {
-            StatusMessage = status;
-        }
+        // Also after a stop: the package is not changed, so the stop needs no dialog of its own. It goes to the status
+        // bar, and the failure dialog below follows when files failed. The text of a stop comes from
+        // ExportStatusText and not from a StopReport, because the failure dialog and the other ends share it.
+        StatusMessage = status;
 
         if (log.Count > 0) await ReportExportFailuresAsync(outcome, status);
     }
@@ -4109,9 +4052,8 @@ public partial class MainWindowViewModel
         var exported = 0;
         var total = 0;
         var targetName = Path.GetFileName(targetPath);
-        string StoppedText() => exported > 0
-            ? $"Stopped. {exported:N0} of {total:N0} resources written to {targetName}."
-            : $"Stopped. 0 of {total:N0} resources exported. Nothing was written to {targetName}.";
+        StopReport StoppedReport() =>
+            new(exported, total, StopUnit.ResourcesWrittenToPackage, new StopPackageState.NotChanged()) { Target = targetName };
 
         // Off the UI thread: the target is a path that the user chose, and on a dropped share the check can block for
         // seconds (GitHub issue 204). What the user can do while it waits: the busy state is held from before it, so
@@ -4145,7 +4087,7 @@ public partial class MainWindowViewModel
         {
             total = ResolveForExport(items).Count;
             busy.Dispose();
-            await ReportBatchStoppedAsync("Export to package", StoppedText(), null);
+            await ReportBatchStoppedAsync("Export to package", StoppedReport());
             return;
         }
         var isNew = !check.Value;
@@ -4295,14 +4237,14 @@ public partial class MainWindowViewModel
             busy.Dispose();
             // In the finally: the close of the target must not skip the dialog if it fails too.
             await ShowSaveDamagedAsync(damaged);
-            if (stoppedAtOpen) await ReportBatchStoppedAsync("Export to package", StoppedText(), null);
+            if (stoppedAtOpen) await ReportBatchStoppedAsync("Export to package", StoppedReport());
             if (noAnswer != null) StatusMessage = noAnswer;
         }
 
         if (stopped)
         {
             // The open package is not changed, so the message goes to the status bar only.
-            await ReportBatchStoppedAsync("Export to package", StoppedText(), null);
+            await ReportBatchStoppedAsync("Export to package", StoppedReport());
         }
     }
 

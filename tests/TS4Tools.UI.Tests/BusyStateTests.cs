@@ -1189,7 +1189,7 @@ public sealed class BusyStateTests : IDisposable
         }
 
         vm.Resources.Should().HaveCount(3, "the item in work when Stop was pressed is finished");
-        vm.StatusMessage.Should().Be("Stopped. 1 of 2 resources duplicated.");
+        vm.LastStopReport.Should().Be(new StopReport(1, 2, StopUnit.ResourcesDuplicated, new StopPackageState.Unsaved()));
         _ops.Messages.Should().ContainSingle();
         await vm.DisposeAsync();
     }

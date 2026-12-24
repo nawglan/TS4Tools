@@ -243,8 +243,7 @@ public sealed class FileSystemOffUiThreadTests : IDisposable
         // The decision: Stop abandons the wait at once (the check may never return), and the late answer is ignored.
         var late = await StopWhileBlockedAsync(vm, gate, "FileExists", () => vm.ExportToPackageCommand.ExecuteAsync(null));
 
-        const string stoppedText = "Stopped. 0 of 2 resources exported. Nothing was written to target.package.";
-        vm.StatusMessage.Should().Be(stoppedText);
+        vm.LastStopReport.Should().Be(new StopReport(0, 2, StopUnit.ResourcesWrittenToPackage, new StopPackageState.NotChanged()) { Target = "target.package" });
         await CheckAnotherCommandRunsAsync(vm);
         var status = vm.StatusMessage;
         (await ReleaseLateAsync(gate, late)).Should().Be(true, "the late answer: the target is there");
@@ -813,7 +812,7 @@ public sealed class FileSystemOffUiThreadTests : IDisposable
 
         var late = await StopWhileBlockedAsync(vm, gate, "DbpfPackage.OpenAsync", () => vm.ExportToPackageCommand.ExecuteAsync(null));
 
-        vm.StatusMessage.Should().Be("Stopped. 0 of 2 resources exported. Nothing was written to target.package.");
+        vm.LastStopReport.Should().Be(new StopReport(0, 2, StopUnit.ResourcesWrittenToPackage, new StopPackageState.NotChanged()) { Target = "target.package" });
         await CheckAnotherCommandRunsAsync(vm);
         var package = (await ReleaseLateAsync(gate, late)).Should().BeOfType<DbpfPackage>().Subject;
         var read = () => package.OpenFileStamp();
@@ -1175,9 +1174,11 @@ public sealed class FileSystemOffUiThreadTests : IDisposable
         // the status names the file that did not answer and the true count.
         var late = await StopWhileBlockedAsync(vm, gate, "ReadAllBytesAsync", () => vm.ImportBatchFilesAsync(files, "Batch Import"));
 
-        var stoppedText = $"Stopped waiting for {files[1]}: it did not answer. 1 of 3 files imported.";
+        vm.LastStopReport.Should().Be(
+            new StopReport(1, 3, StopUnit.FilesImported, new StopPackageState.Unsaved()) { NoAnswerPath = files[1] });
+        var stoppedText = vm.LastStopReport!.Summary;
         vm.StatusMessage.Should().Be(stoppedText);
-        _ops.Messages.Should().ContainSingle().Which.Should().Be($"{stoppedText}\n\n{MainWindowViewModel.UnsavedNothingWritten}");
+        _ops.Messages.Should().ContainSingle();
         vm.IsBusy.Should().BeFalse();
         var rows = vm.Resources.Select(r => r.Key).ToList();
         rows.Should().Contain(KeyOf(5)).And.NotContain(KeyOf(6)).And.NotContain(KeyOf(7));
