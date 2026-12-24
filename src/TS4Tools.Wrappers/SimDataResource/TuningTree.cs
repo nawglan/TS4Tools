@@ -292,7 +292,9 @@ public static class TuningXml
 
     /// <summary>
     /// True when the data starts like a tuning file: XML whose first element is <c>&lt;I</c> or <c>&lt;M</c>. It reads at
-    /// most the first 4 KiB and does not check the rest.
+    /// most the first 4 KiB and does not check the rest. A comment ends at <c>--&gt;</c> and a declaration at
+    /// <c>?&gt;</c>, so a <c>&gt;</c> inside one of them does not end it. It reads UTF-8 only: <see cref="Read"/> reads
+    /// more (another encoding, a longer text before the root), so false is no proof that the data is not tuning.
     /// </summary>
     public static bool LooksLikeTuning(ReadOnlySpan<byte> data)
     {
@@ -309,11 +311,13 @@ public static class TuningXml
             byte next = data[i + 1];
             if (next is (byte)'?' or (byte)'!')
             {
-                // A declaration or a comment: skip to its end.
-                int close = data[i..end].IndexOf((byte)'>');
+                // A declaration or a comment: skip to its end. The end of a comment is "-->" and that of a declaration
+                // or a processing instruction is "?>": a '>' inside one of them (<!-- 4 -> 5 -->) is not its end.
+                ReadOnlySpan<byte> terminator = data[i..end].StartsWith("<!--"u8) ? "-->"u8 : next == (byte)'?' ? "?>"u8 : ">"u8;
+                int close = data[i..end].IndexOf(terminator);
                 if (close < 0)
                     return false;
-                i += close + 1;
+                i += close + terminator.Length;
                 continue;
             }
 

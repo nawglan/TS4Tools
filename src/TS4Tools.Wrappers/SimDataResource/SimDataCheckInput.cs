@@ -16,7 +16,7 @@ namespace TS4Tools.Wrappers;
 /// (tuning files of type 0x03B33DDF, and combined tuning). A tuning with no SimData is not reported, and neither the
 /// check nor the update (<see cref="UpdateAsync"/>) makes a SimData.</para>
 /// <para>A resource that cannot be read gives an error result for its pair, and the check goes on with the others.
-/// When a tuning file of type 0x03B33DDF cannot be read (also when its data is not tuning XML or is too large), a
+/// When a tuning file of type 0x03B33DDF cannot be read (the full XML reader decides, not a test of its first bytes), a
 /// SimData gets an error result that names the file when no instance tuning (a tuning that is not a module) has its
 /// instance and it has a name of the form <c>module.Class</c> that no tuning that was read states: its class can be in
 /// that file.</para>
@@ -268,10 +268,8 @@ public sealed class SimDataCheckInput
             {
                 foreach (var file in files)
                 {
-                    var (instances, error, notTuning) = await ReadTuningAsync(file, cancellationToken).ConfigureAwait(false);
+                    var (instances, error) = await ReadTuningAsync(file, cancellationToken).ConfigureAwait(false);
                     read.Add(file);
-                    if (notTuning is not null && file.Key.ResourceType == ModuleTuningTypeId)
-                        moduleFileError ??= ModuleFileError(file, notTuning);
                     if (error is not null)
                     {
                         tuningError ??= $"the tuning {file.Source} cannot be read: {error}";
@@ -337,9 +335,9 @@ public sealed class SimDataCheckInput
                 moduleFilesRead = true;
                 foreach (var file in _entries.Where(e => e.Key.ResourceType == ModuleTuningTypeId && !read.Contains(e)))
                 {
-                    var (instances, moduleError, notTuning) = await ReadTuningAsync(file, cancellationToken).ConfigureAwait(false);
-                    if ((moduleError ?? notTuning) is { } reason)
-                        moduleFileError ??= ModuleFileError(file, reason);
+                    var (instances, moduleError) = await ReadTuningAsync(file, cancellationToken).ConfigureAwait(false);
+                    if (moduleError is not null)
+                        moduleFileError ??= ModuleFileError(file, moduleError);
                     if (instances?.ModuleName is { } moduleName)
                         AddModuleName(moduleName, file);
                     foreach (var instance in instances?.Instances.Where(i => i.IsModuleClass) ?? [])
@@ -438,18 +436,29 @@ public sealed class SimDataCheckInput
 
     /// <summary>
     /// Reads a resource that can be a tuning file. Null instances and a null error: it is not a tuning file (another
-    /// resource of the same instance, for example an image). <c>NotTuning</c> then says why, when the resource has
-    /// data: it is too large, or its data does not start as tuning XML. For a resource of another type that is the
-    /// usual case and no error. For a resource of the type <see cref="ModuleTuningTypeId"/> the caller takes it as a
-    /// module tuning file that cannot be read, because its classes are not known (GitHub issue 355). A resource with
-    /// no data (the mark of a deleted resource) has no reason.
+    /// resource of the same instance, for example an image), or it has no data (the mark of a deleted resource).
     /// </summary>
-    private static async ValueTask<(TuningDocument? Instances, string? Error, string? NotTuning)> ReadTuningAsync(Entry file,
+    /// <remarks>
+    /// A resource of another type is a tuning file when it is within the size limit and its start looks like tuning
+    /// (<see cref="TuningXml.LooksLikeTuning"/>): that quick test keeps images and other data out, with no error. A
+    /// resource of the type <see cref="ModuleTuningTypeId"/> is tuning by its type. So the quick test does not decide
+    /// for it: the XML reader reads it, and each failure is an error with the reason of the reader (too large, no XML,
+    /// another root). The quick test says no to tuning that the reader reads (UTF-16, a long comment before the
+    /// root), and a module tuning file that is left out with no error makes a module SimData a SimData with no
+    /// tuning, which the check of the application takes as "agrees" (GitHub issue 355).
+    /// </remarks>
+    private static async ValueTask<(TuningDocument? Instances, string? Error)> ReadTuningAsync(Entry file,
         CancellationToken cancellationToken)
     {
-        const string TooLarge = "it is larger than the limit of a tuning file";
+        bool tuningByType = file.Key.ResourceType == ModuleTuningTypeId;
         if (file.Size > TuningXml.MaxTuningFileSize)
-            return (null, null, TooLarge);
+        {
+            return (null, tuningByType
+                ? string.Create(CultureInfo.InvariantCulture,
+                    $"The tuning file has {file.Size} bytes, more than the limit of {TuningXml.MaxTuningFileSize}.")
+                : null);
+        }
+
         ReadOnlyMemory<byte> data;
         try
         {
@@ -457,20 +466,20 @@ public sealed class SimDataCheckInput
         }
         catch (Exception ex) when (IsReadFailure(ex))
         {
-            return (null, ex.Message, null);
+            return (null, ex.Message);
         }
 
-        if (data.Length > TuningXml.MaxTuningFileSize)
-            return (null, null, TooLarge);
-        if (!TuningXml.LooksLikeTuning(data.Span))
-            return (null, null, data.IsEmpty ? null : "its data is not tuning XML");
+        if (data.IsEmpty)
+            return (null, null);
+        if (!tuningByType && (data.Length > TuningXml.MaxTuningFileSize || !TuningXml.LooksLikeTuning(data.Span)))
+            return (null, null);
         try
         {
-            return (TuningXml.Read(data), null, null);
+            return (TuningXml.Read(data), null);
         }
         catch (ResourceFormatException ex)
         {
-            return (null, ex.Message, null);
+            return (null, ex.Message);
         }
     }
 }

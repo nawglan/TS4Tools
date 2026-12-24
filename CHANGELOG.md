@@ -163,7 +163,7 @@ The close of the main window while an external program is open (#324):
   same instance (#295). It only reads. It does not judge enum values and defaults. Exit code 1 means a difference, or
   a path or resource that cannot be read. A folder of packages (a Mods folder) is such a path: give each package. For
   the root of a Sims 4 Studio export, the error says to give each subfolder. When a module tuning file (type
-  `0x03B33DDF`) of the input cannot be read (an XML error, data that is not tuning XML, or a file over the size limit),
+  `0x03B33DDF`) of the input cannot be read (for example an XML error, a root that is not `<I>` or `<M>`, or a file over the size limit),
   a SimData gets an error that names the file when no instance tuning (a tuning that is not a module) has its instance
   and it has a name of the form `module.Class` that no tuning that was read states: its class can be in that file
   (#355). A folder that is read by its file names and

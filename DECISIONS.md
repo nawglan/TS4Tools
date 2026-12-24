@@ -131,8 +131,10 @@ Options that were not taken:
   for a notice, so that commit removed a true notice of a SimData that differs, and a review took such an instance out
   of the set with no comparison. The library (`SimDataCheckInput.PairAsync`) now gives an error that names the file to
   a SimData when no instance tuning (a tuning that is not a module) has its instance and it has a name of the form
-  `module.Class` that no tuning that was read states. A file of the module tuning type whose data is not tuning XML,
-  or that is over the size limit, counts as a file that cannot be read. `ts4tools simdata check` and `simdata update` give
+  `module.Class` that no tuning that was read states. For a file of the module tuning type the XML reader decides, not the quick test of
+  its first bytes that keeps images out: that test says no to tuning that the reader reads (a long comment before
+  the root, UTF-16). A file with a root that is not `<I>` or `<M>`, or over the size limit, is a file that cannot be
+  read. `ts4tools simdata check` and `simdata update` give
   that error too.
 - Keep only the number of skipped instances, with "Review and Update..." of the notice for the whole package. A second
   command with fewer skipped instances made the number go down. The review of the selected rows, which the status of
