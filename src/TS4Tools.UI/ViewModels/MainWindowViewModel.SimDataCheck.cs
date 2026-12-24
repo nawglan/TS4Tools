@@ -944,15 +944,14 @@ public partial class MainWindowViewModel
     /// <param name="key">The key of the written resource.</param>
     /// <param name="data">The data that was written.</param>
     /// <remarks>
-    /// <para>What is tuning is the rule of the library, and this method has no test of its own: <see
-    /// cref="SimDataCheckInput.CanBeTuning"/> decides, the method that the check uses for each resource that it
-    /// reads as tuning (GitHub issue 364). So a commit starts a check for exactly the data that the check reads as
-    /// tuning or as SimData. The library takes each combined tuning and each module tuning file as tuning by its
-    /// type. The check reads each combined tuning, a module tuning file that has the instance of a SimData, and
-    /// every module tuning file when a SimData needs a module class. It reports a read that fails as an error, and
-    /// the notice of a SimData then stays. It does not read a module tuning file that no SimData needs, so damage
-    /// in such a file gives no error. When the package holds no SimData that the resource can pair with, nothing
-    /// happens, and nothing is created.</para>
+    /// <para>What is tuning is the rule of the library, and this method has no test of its own:
+    /// <see cref="SimDataCheckInput.CanBeTuning"/> decides, the method that the check uses for each resource that
+    /// it reads as tuning (GitHub issue 364). So a commit starts a check for exactly the data that the check reads
+    /// as tuning or as SimData. The library takes each combined tuning and each module tuning file as tuning by its
+    /// type, also when the reader of the tuning cannot read the data. This text does not repeat which of those
+    /// resources a check reads and which SimData gets the error of a read that fails: the remarks of
+    /// <see cref="SimDataCheckInput"/> state it. When the package holds no SimData that the resource can pair with,
+    /// nothing happens, and nothing is created.</para>
     /// <para>A module tuning file (<see cref="SimDataCheckInput.ModuleTuningTypeId"/>) and a combined tuning pair with
     /// SimData of other instances, as for a restore of such a tuning (<see cref="SimDataTuningReachOf"/>, DECISIONS.md
     /// D-0011). Above <see cref="SimDataRestoreCheckLimit"/> instances, only the instances of a SimData with a notice

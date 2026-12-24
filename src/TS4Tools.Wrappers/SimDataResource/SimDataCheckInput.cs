@@ -436,19 +436,18 @@ public sealed class SimDataCheckInput
 
     /// <summary>
     /// True when a resource of type <paramref name="type"/> is tuning by its type alone: a combined tuning
-    /// (<see cref="CombinedTuningTypeId"/>) or a module tuning file (<see cref="ModuleTuningTypeId"/>). The quick test of
-    /// the start of the data does not apply to it. When the check reads such a resource and the read fails, that is
-    /// an error. The check reads each combined tuning. It reads a module tuning file that has the instance of a
-    /// SimData, and every module tuning file when a SimData needs a module class.
+    /// (<see cref="CombinedTuningTypeId"/>) or a module tuning file (<see cref="ModuleTuningTypeId"/>). The quick
+    /// test of the start of the data does not apply to it: the reader of the tuning decides if it can be read. The
+    /// remarks of <see cref="SimDataCheckInput"/> say which result gets the error of a read that fails.
     /// </summary>
     private static bool IsTuningByType(uint type) => type is CombinedTuningTypeId or ModuleTuningTypeId;
 
     /// <summary>
     /// True when the check takes a resource with this key and this data as tuning: when it reads the resource, it
-    /// reads it as tuning, and it reports an error when that read fails. This is the one rule for "is this resource
-    /// tuning". The check uses it for each resource that it reads to find tuning: each combined tuning, each module
-    /// tuning file that it needs, and each other resource that has the instance of a SimData. A caller that must know
-    /// if data that was written is tuning for the check (the application, after a commit) uses it too.
+    /// gives the data to the reader of the tuning. This is the one rule for "is this resource tuning". The check
+    /// uses it for each resource that it reads to find tuning: each combined tuning, each module tuning file that
+    /// it reads, and each other resource that has the instance of a SimData. A caller that must know if data that
+    /// was written is tuning for the check (the application, after a commit) uses it too.
     /// </summary>
     /// <param name="key">The key of the resource.</param>
     /// <param name="data">The decompressed data of the resource.</param>
@@ -462,8 +461,9 @@ public sealed class SimDataCheckInput
     /// </returns>
     /// <remarks>
     /// <para>The quick test of the start keeps images and other data of the same instance out, with no error. It
-    /// does not decide for a module tuning file. The XML reader reads that file, and each failure is an error with
-    /// the reason of the reader (too large, no XML, another root). The quick test says no to tuning that the reader
+    /// does not decide for a module tuning file. The XML reader reads that file, and a failure has the reason
+    /// of the reader (too large, no XML, another root). The remarks of <see cref="SimDataCheckInput"/> say which
+    /// SimData gets that failure as an error. The quick test says no to tuning that the reader
     /// reads (UTF-16, a long comment before the root), and a module tuning file that is left out with no error makes
     /// a module SimData a SimData with no tuning, which the check of the application takes as "agrees" (GitHub issue
     /// 355). The data of a combined tuning can be the binary <c>DATA</c> form or <c>&lt;combined&gt;</c> XML, and it
@@ -489,11 +489,11 @@ public sealed class SimDataCheckInput
     /// resource of the same instance, for example an image), or it has no data (the mark of a deleted resource).
     /// </summary>
     /// <remarks>
-    /// <see cref="CanBeTuning"/> decides if the data is a tuning file. The test of the size before the read uses the
-    /// size that the entry states, so that a file over the limit is not read: for a type that is tuning by its type
-    /// it is an error, and for another type the resource is left out, as <see cref="CanBeTuning"/> leaves out its
-    /// data. A combined tuning does not come here: the pairing reads each one, and it asks <see cref="CanBeTuning"/>
-    /// for the data too.
+    /// <see cref="CanBeTuning"/> decides if the data is a tuning file. The test of the size before the read uses
+    /// the size that the entry states, so that a file over the limit is not read: for a type that is tuning by its
+    /// type this method gives an error, and for another type the resource is left out, as <see cref="CanBeTuning"/>
+    /// leaves out its data. A combined tuning does not come here: the pairing reads each one, and it asks
+    /// <see cref="CanBeTuning"/> for the data too.
     /// </remarks>
     private static async ValueTask<(TuningDocument? Instances, string? Error)> ReadTuningAsync(Entry file,
         CancellationToken cancellationToken)
