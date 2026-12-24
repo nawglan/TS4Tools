@@ -665,8 +665,10 @@ public sealed class HelperInstance
     /// Called when the run returns no data and keeps no file, right before the file of the run is deleted. A caller
     /// that counts the edit as pending from <paramref name="processExited"/> can end the count here: the delete can
     /// wait for a network share, and nothing is left to apply (issue #374). It is not called for a helper that uses
-    /// the clipboard, which has no file. It is called on the synchronization context of the caller, as
-    /// <paramref name="processExited"/> is. No legacy counterpart: legacy blocks its window.
+    /// the clipboard, which has no file. Data that the helper returned as it received it counts as no data here,
+    /// also when the result holds it. It is called on the synchronization context of the caller, as
+    /// <paramref name="processExited"/> is. If it throws, the exception is ignored and the file is still deleted.
+    /// No legacy counterpart: legacy blocks its window.
     /// </param>
     /// <returns>
     /// The result. After a normal exit it holds data when the helper can have changed it: the write time of its file
@@ -778,7 +780,8 @@ public sealed class HelperInstance
         TimeProvider? clock,
         Action? nothingToApply)
     {
-        // True when the result holds the data of the file: the caller still has to apply it.
+        // True when the result holds data of the file that differs from the data of the resource: the caller still has
+        // to apply it. Data that the helper returned as it received it is no edit (the caller compares too).
         var returnsData = false;
 
         // Every run has a file of its own: a file that could not be read is kept, and a later run for the same
@@ -842,7 +845,7 @@ public sealed class HelperInstance
             if (state != HelperFileState.NoChanges)
             {
                 var modifiedData = await FileSystem.ReadAllBytesAsync(tempFile);
-                returnsData = true;
+                returnsData = !modifiedData.AsSpan().SequenceEqual(resourceData.Span);
                 return new HelperExecutionResult
                 {
                     Success = true,
@@ -879,8 +882,17 @@ public sealed class HelperInstance
                 if (keptFile == null && tempFile != null)
                 {
                     // Nothing is left to apply or keep, so the caller need not count the edit as pending during
-                    // the delete, which can wait for a network share.
-                    if (!returnsData) nothingToApply?.Invoke();
+                    // the delete, which can wait for a network share. A callback that throws (a Send of
+                    // OnCallerContext at shutdown, as for processExited) must not stop the delete.
+                    try
+                    {
+                        if (!returnsData) nothingToApply?.Invoke();
+                    }
+                    catch
+                    {
+                        // The file holds nothing to keep: it goes in every case.
+                    }
+
                     await FileSystem.DeleteFileAsync(tempFile);
                 }
             }

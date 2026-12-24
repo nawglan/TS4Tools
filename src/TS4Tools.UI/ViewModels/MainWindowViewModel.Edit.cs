@@ -404,9 +404,16 @@ public partial class MainWindowViewModel
         /// step calls it before it deletes the file of the editor, and a helper calls it before it deletes its file.
         /// That delete can wait for a network share, and a close of the package during it must not be refused with
         /// a message about changes that do not exist (issue #374).
+        /// <para>
+        /// The program is no longer recorded as open either. Both callers come after the program ended or failed to
+        /// start. A program that failed to start was recorded as open right before the start
+        /// (<see cref="BeginRunning"/>), and without this step a close of the window during the delete would ask
+        /// about a program that never opened.
+        /// </para>
         /// </summary>
         internal void EndPending()
         {
+            _running?.Dispose();
             _pending?.Dispose();
             _pending = null;
         }

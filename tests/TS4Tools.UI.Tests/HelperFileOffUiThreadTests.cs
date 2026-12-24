@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using TS4Tools.Package;
 using TS4Tools.UI.Services;
 using TS4Tools.UI.Tests.Mocks;
+using TS4Tools.UI.ViewModels;
 using Xunit;
 
 namespace TS4Tools.UI.Tests;
@@ -84,14 +85,15 @@ public sealed class HelperFileOffUiThreadTests : IDisposable
     /// number <paramref name="occurrence"/> (counted from 1) of <paramref name="call"/> on the file of the run in the
     /// gate.
     /// </summary>
-    private HelperInstance Instance(string arguments, string call, int occurrence, bool ignoreTs = false)
+    private HelperInstance Instance(string arguments, string call, int occurrence, bool ignoreTs = false,
+        string command = "sh", bool anyPath = false)
     {
         var count = 0;
         return new HelperInstance(
             new HelperDefinition
             {
                 Id = "test",
-                Command = "sh",
+                Command = command,
                 Arguments = arguments,
                 IgnoreWriteTimestamp = ignoreTs
             },
@@ -101,7 +103,9 @@ public sealed class HelperFileOffUiThreadTests : IDisposable
         {
             FileSystem = new FileSystemService((name, path) =>
             {
-                if (name == call && path.Contains(_resourceName, StringComparison.Ordinal)
+                // The service belongs to this helper alone. The view model gives the file the name of its own
+                // resource, so its tests take any path.
+                if (name == call && (anyPath || path.Contains(_resourceName, StringComparison.Ordinal))
                     && Interlocked.Increment(ref count) == occurrence)
                 {
                     _gate.Block();
@@ -281,5 +285,117 @@ public sealed class HelperFileOffUiThreadTests : IDisposable
         result.Success.Should().BeTrue(result.ErrorMessage);
         result.ModifiedData.Should().BeNull("the helper changed nothing");
         HelperFiles().Should().BeEmpty("the file holds nothing to keep, so it is deleted");
+    }
+
+    [Fact]
+    public async Task ReadOfAFileWithTheSameData_TheCallerIsToldThatNothingIsLeftToApply()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        // A helper that ignores the write time returns the data of its file in every case. Data that it returned as it
+        // received it is no edit, so the caller does not count the run as pending during the delete.
+        var helper = Instance(DoNothing, nameof(FileSystemService.DeleteFileAsync), occurrence: 1, ignoreTs: true);
+        var calls = 0;
+
+        var result = await RunWithBlockedCallAsync(helper, "the delete of the file", [1], () => calls++,
+            () => calls.Should().Be(1, "the callback ran before the delete"));
+
+        result.ModifiedData.Should().Equal([1], "the result still holds the data that was read");
+        calls.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task ACallbackForNothingToApplyThatThrows_DoesNotStopTheDeleteOfTheFile()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        // The callback goes through a Send to the context of the caller, which can fail when the window is gone.
+        var helper = Instance(DoNothing, nameof(FileSystemService.DeleteFileAsync), occurrence: 1);
+
+        var result = await RunWithBlockedCallAsync(helper, "the delete of the file", [1],
+            () => throw new InvalidOperationException("the window is gone"));
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        HelperFiles().Should().BeEmpty("the file holds nothing to keep, so it is deleted in every case");
+    }
+
+    /// <summary>A view model, made on the "UI thread", with a package of one resource, selected.</summary>
+    private async Task<MainWindowViewModel> CreateViewModelAsync(FakeDialogService dialogs)
+    {
+        var made = _ui.RunAsync(async () =>
+        {
+            var vm = new MainWindowViewModel(new MockFileSystemService(), dialogs, _ => null)
+            {
+                Clipboard = new FakeClipboardService(),
+                ProcessLauncher = new FakeLauncher(),
+                SaveSettingsAsync = MainWindowViewModel.NoSettingsSave,
+                ShellSettings = new AppSettings(),
+            };
+            var package = DbpfPackage.CreateNew();
+            package.AddResource(new ResourceKey(0x03B33DDF, 0, 0x3333), "line one"u8.ToArray());
+            await vm.AttachPackageAsync(package, "");
+            vm.SelectedResource = vm.Resources.Single();
+            await vm.PendingSelectionTask;
+            return vm;
+        });
+        await Within(made, "the package is attached");
+        return await made;
+    }
+
+    /// <summary>
+    /// Runs <paramref name="helper"/> on the selected resource of <paramref name="vm"/> on the "UI thread", waits
+    /// until the gate blocks the delete of its file, runs <paramref name="whileBlocked"/> on the "UI thread", then
+    /// releases the gate and waits for the run.
+    /// </summary>
+    private async Task RunInViewModelWithBlockedDeleteAsync(MainWindowViewModel vm, HelperInstance helper,
+        Func<Task> whileBlocked)
+    {
+        var run = _ui.RunAsync(() => vm.ExecuteHelperAsync(helper));
+        try
+        {
+            await _gate.WaitEnteredAsync("the helper run deletes its file");
+            await Within(_ui.RunAsync(whileBlocked), "the UI thread runs a callback while the delete is blocked");
+        }
+        finally
+        {
+            _gate.Release();
+        }
+
+        await Within(run, "the helper run ends after the gate was released");
+        await Within(_ui.RunAsync(async () => await vm.DisposeAsync()), "the view model is disposed");
+    }
+
+    [Fact]
+    public async Task ViewModel_AHelperThatChangedNothing_IsNotPendingWhileTheDeleteOfItsFileBlocks()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        // The delete can wait for a share. Nothing is left to apply, so a close of the package is not refused with a
+        // message about changes that are not applied yet (issue #374).
+        var vm = await CreateViewModelAsync(new FakeDialogService());
+        var helper = Instance(DoNothing, nameof(FileSystemService.DeleteFileAsync), occurrence: 1, anyPath: true);
+
+        await RunInViewModelWithBlockedDeleteAsync(vm, helper, async () =>
+        {
+            vm.ExternalEditsPendingForTesting.Should().Be(0);
+            (await vm.ConfirmClosePackageAsync()).Should().BeTrue("the edit is not pending during the delete");
+        });
+    }
+
+    [Fact]
+    public async Task ViewModel_AHelperThatDidNotStart_IsNotOpenWhileTheDeleteOfItsFileBlocks()
+    {
+        // The helper is recorded as open right before its start. After a failed start, a close of the window during
+        // the delete must not ask about a program that never opened: the fake dialogs fail the test for a question
+        // that has no answer.
+        var dialogs = new FakeDialogService();
+        var vm = await CreateViewModelAsync(dialogs);
+        var helper = Instance(DoNothing, nameof(FileSystemService.DeleteFileAsync), occurrence: 1,
+            command: Path.Combine(Path.GetTempPath(), "no-such-program-" + Guid.NewGuid().ToString("N")), anyPath: true);
+
+        await RunInViewModelWithBlockedDeleteAsync(vm, helper, async () =>
+        {
+            vm.StatusMessage.Should().NotContain("still open");
+            (await vm.PrepareWindowCloseAsync()).Should().BeTrue("no program is open and no edit is pending");
+        });
+
+        dialogs.CommitPrompts.Should().BeEmpty();
     }
 }

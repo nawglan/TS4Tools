@@ -449,6 +449,27 @@ public sealed class FileSystemOffUiThreadTests : IDisposable
     }
 
     [Fact]
+    public async Task EditInTextEditor_TheEditorDidNotStart_TheWindowCanCloseWhileTheDeleteBlocks_AndNoQuestionIsAsked()
+    {
+        // The editor is recorded as open right before its start. After a failed start, a close of the window during
+        // the delete must not ask about a program that never opened: the fake dialogs fail the test for a question.
+        var vm = await CreateWithTextEditorAsync(_ => throw new InvalidOperationException("no such editor"));
+        using var gate = new CallGate(Timeout);
+        _fileSystem.OnDeleteFile = _ => gate.Block();
+
+        await RunWithBlockedCallAsync(gate, "DeleteFile", () => vm.EditInTextEditorCommand.ExecuteAsync(null),
+            async () =>
+            {
+                vm.StatusMessage.Should().Be("Text editor error: no such editor");
+                (await vm.PrepareWindowCloseAsync()).Should().BeTrue("no program is open and no edit is pending");
+                vm.StatusMessage.Should().Be("Text editor error: no such editor");
+            });
+
+        _ops.Messages.Should().BeEmpty();
+        await DisposeOnUiAsync(vm);
+    }
+
+    [Fact]
     public async Task EditInTextEditor_TheViewModelIsDisposedWhileTheDeleteBlocks_DisposeDeletesTheFile()
     {
         // The editor did not start, so the window can close during the last step. The process can end before a

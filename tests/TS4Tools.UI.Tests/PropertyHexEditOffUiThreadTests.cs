@@ -162,6 +162,31 @@ public sealed class PropertyHexEditOffUiThreadTests : IDisposable
         _notices.Should().ContainSingle().Which.Should().Be(failed);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RunHexEdit_TheRecordOfTheEditorEndsBeforeTheDeleteOfAFileWithNothingToKeep(bool editorSaves)
+    {
+        // The delete can wait for a share. The row has the data, or the file holds no change, so the host must not
+        // count the edit as pending meanwhile (issue #374).
+        var fileSystem = BlockingFileSystem(nameof(IFileSystemService.DeleteFileAsync), InEdits);
+        var records = new List<string>();
+        var row = new PropertyItem(_holder, typeof(Holder).GetProperty(nameof(Holder.Payload))!, _notices.Add,
+            _ => new Record(records));
+
+        await RunWithBlockedCallAsync("DeleteFileAsync", () => BinaryPropertyEditorControl.RunHexEditAsync(
+            row, [0, 0], async file =>
+            {
+                if (editorSaves) await File.WriteAllBytesAsync(file, [7, 8]);
+                return true;
+            }, fileSystem: fileSystem),
+            () => records.Should().Equal("started", "exited", "disposed"));
+
+        _holder.Payload.Should().Equal(editorSaves ? [7, 8] : [0, 0]);
+        records.Should().Equal("started", "exited", "disposed");
+        _notices.Should().BeEmpty();
+    }
+
     [Fact]
     public async Task RunHexEdit_ReadsTheFileAfterTheEditorEndedOffTheUiThread()
     {
