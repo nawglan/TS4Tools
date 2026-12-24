@@ -164,6 +164,45 @@ public sealed class FileSystemService : IFileSystemService
         => Directory.CreateDirectory(path);
 
     /// <inheritdoc />
+    public Task CreateDirectoryAsync(string path)
+        => Task.Run(() =>
+        {
+            Work(nameof(CreateDirectoryAsync), path);
+            Directory.CreateDirectory(path);
+        });
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// The match is simple (<see cref="MatchType.Simple"/>): with the Win32 match of Windows, <c>*.bin</c> also takes
+    /// <c>x.bin2</c>, and <c>?</c> also takes no character at the end of a name. A folder that cannot be read (also a
+    /// folder below it) gives no error.
+    /// </remarks>
+    public Task<IReadOnlyList<string>> GetFileNamesAsync(string folder, string searchPattern)
+        => Task.Run<IReadOnlyList<string>>(() =>
+        {
+            Work(nameof(GetFileNamesAsync), folder);
+            try
+            {
+                var options = new EnumerationOptions
+                {
+                    MatchType = MatchType.Simple,
+                    IgnoreInaccessible = true,
+                    RecurseSubdirectories = false,
+                };
+                return Directory.EnumerateFiles(folder, searchPattern, options)
+                    .Select(Path.GetFileName)
+                    .OfType<string>()
+                    .ToArray();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
+                or NotSupportedException or System.Security.SecurityException)
+            {
+                // DirectoryNotFoundException is an IOException: a missing folder gives an empty list.
+                return [];
+            }
+        });
+
+    /// <inheritdoc />
     public string CombinePath(params string[] paths)
         => Path.Combine(paths);
 
@@ -174,6 +213,10 @@ public sealed class FileSystemService : IFileSystemService
     /// <inheritdoc />
     public string GetApplicationDataPath()
         => UserDataFolder.ApplicationData;
+
+    /// <inheritdoc />
+    public string GetDocumentsPath()
+        => UserDataFolder.Documents;
 
     /// <inheritdoc />
     public string GetFileName(string path)

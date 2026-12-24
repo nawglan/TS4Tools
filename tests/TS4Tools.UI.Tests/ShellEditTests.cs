@@ -186,8 +186,14 @@ public sealed class ShellEditTests
         vm.StatusMessage.Should().Be("Application failed to start: ~/bin/editor (cannot start ~/bin/editor)");
     }
 
+    /// <summary>
+    /// A fake profile folder and a Documents folder outside it: the Documents folder of
+    /// <see cref="MockFileSystemService"/>, where the folder of kept edits is.
+    /// </summary>
+    private static readonly PathRedactor MockDocuments = new("/home/someone", "/mock/documents", PathRules.Current);
+
     [Fact]
-    public async Task EditInTextEditor_TheEditedFileCannotBeRead_KeptPathHidesTheProfile()
+    public async Task EditInTextEditor_TheEditedFileCannotBeRead_KeptPathHidesTheDocumentsFolder()
     {
         var edited = "<I n=\"edited\"/>"u8.ToArray();
         MockFileSystemService? fs = null;
@@ -202,14 +208,17 @@ public sealed class ShellEditTests
         mockFs.BeforeReadBytes = _ => throw new IOException("the file is in use");
         await SelectAsync(vm, TextKey);
 
-        using (ErrorText.UseRedactor(TmpIsTheProfile))
+        using (ErrorText.UseRedactor(MockDocuments))
         {
             await vm.EditInTextEditorCommand.ExecuteAsync(null);
         }
 
-        editorFile.Should().StartWith("/tmp/mock");
+        // Issue #179: the file of the editor is in the folder of kept edits below Documents, and the status that
+        // names the kept file hides the Documents folder.
+        Path.GetDirectoryName(editorFile).Should().Be(
+            Path.GetDirectoryName(Path.Combine("/mock/documents", "TS4Tools", "Edits", "x")));
         vm.StatusMessage.Should().Be(
-            $"Text editor error: the file is in use. The edited data was kept: ~{editorFile!["/tmp".Length..]}");
+            $"Text editor error: the file is in use. The edited data was kept: {{Documents}}{editorFile!["/mock/documents".Length..]}");
         mockFs.BeforeReadBytes = null;
     }
 

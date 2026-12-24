@@ -26,6 +26,24 @@ public sealed class ProcessLauncher : IProcessLauncher
     /// <summary>The shared instance.</summary>
     public static ProcessLauncher Instance { get; } = new();
 
+    /// <summary>
+    /// The path of a file as the command line of an editor: in quotes when the setting of the editor asks for
+    /// them, and also when the path has white space.
+    /// </summary>
+    /// <param name="path">The path of the file.</param>
+    /// <param name="wantsQuotes">The "wants quotes" setting of the editor.</param>
+    /// <remarks>
+    /// Planned difference from legacy: legacy puts the path in quotes only when the setting is on
+    /// (legacy_references/Sims4Tools/s4pi Extras/Helpers/Helpers.cs lines 207-215, HelperManager.Edit: the
+    /// variable <c>quote</c> is a quote only when <c>wantsQuotes</c> is true). Its files are in the temporary folder,
+    /// whose path has no space on most systems. The files of external edits are now below the Documents folder
+    /// (<see cref="ExternalEditFolder"/>), and that path often has a space on Windows (a profile name of two
+    /// words, or a OneDrive folder of an organization). A path with white space and no quotes reaches the editor
+    /// as two or more arguments, and the editor opens no file. So such a path always gets quotes.
+    /// </remarks>
+    internal static string PathArgument(string path, bool wantsQuotes) =>
+        wantsQuotes || path.Any(char.IsWhiteSpace) ? $"\"{path}\"" : path;
+
     public async Task<int> RunAsync(string command, string arguments, CancellationToken cancellationToken = default)
     {
         using var process = new Process();

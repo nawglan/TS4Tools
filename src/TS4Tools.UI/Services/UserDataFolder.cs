@@ -4,8 +4,9 @@
 namespace TS4Tools.UI.Services;
 
 /// <summary>
-/// The one place that says where the files of the user are: settings.json, recent.json and crash.log. The UI tests
-/// replace the folder one time, so that no test reaches the real application-data folder of the user.
+/// The one place that says where the files of the user are: settings.json, recent.json and crash.log in the
+/// application-data folder, and the kept files of external edits below the Documents folder. The UI tests replace
+/// both folders one time, so that no test reaches the real folders of the user.
 /// </summary>
 /// <remarks>
 /// The settings service and the crash log take <see cref="AppFolder"/>. The recent-files list of the main window
@@ -31,4 +32,19 @@ internal static class UserDataFolder
     /// test runs. Every reader takes the folder at the time of use, so the change reaches all of them.
     /// </summary>
     internal static void UseApplicationDataForTesting(string folder) => _applicationDataForTesting = folder;
+
+    private static string? _documentsForTesting;
+
+    /// <summary>
+    /// The Documents folder of the user, or an empty string when the system gives none. The folder of kept edits is
+    /// below it (<see cref="ExternalEditFolder"/>).
+    /// </summary>
+    internal static string Documents =>
+        _documentsForTesting ?? Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+
+    /// <summary>
+    /// Makes <paramref name="folder"/> the Documents folder for this process. The UI tests call it before any test
+    /// runs, so that no test writes a file of an external edit to the real Documents folder of the user.
+    /// </summary>
+    internal static void UseDocumentsForTesting(string folder) => _documentsForTesting = folder;
 }

@@ -232,9 +232,9 @@ public partial class MainWindowViewModel
         var file = _fileSystem.CombinePath(_fileSystem.GetTempPath(), $"ts4tools-{Guid.NewGuid():N}.txt");
         await _fileSystem.WriteAllTextAsync(file, NormaliseLines(text));
 
-        var quote = settings.TextEditorWantsQuotes ? "\"" : "";
         StatusMessage = "Opened preview in the text editor";
-        LastTextEditorSession = RunEditorAndDeleteAsync(command, quote + file + quote, file);
+        LastTextEditorSession = RunEditorAndDeleteAsync(command,
+            Services.ProcessLauncher.PathArgument(file, settings.TextEditorWantsQuotes), file);
     }
 
     private async Task RunEditorAndDeleteAsync(string command, string arguments, string file)
@@ -447,8 +447,9 @@ public partial class MainWindowViewModel
     /// <summary>
     /// Runs an edit in the text or the hex editor: the resource is written to a new file, the editor runs on it,
     /// and the file is read when the editor ends. Data that differs from the resource goes to
-    /// <paramref name="apply"/>. The temporary file is removed in every case (also when the editor did not start,
-    /// issue #163), unless it can hold an edit that was not applied (<see cref="FinishEditorEditAsync"/>).
+    /// <paramref name="apply"/>. The file is in the folder of kept edits (<see cref="ExternalEditFolder"/>). It is
+    /// removed in every case (also when the editor did not start, issue #163), unless it can hold an edit that was
+    /// not applied (<see cref="FinishEditorEditAsync"/>).
     /// </summary>
     /// <param name="editor">The editor and its settings.</param>
     /// <param name="package">The open package.</param>
@@ -482,18 +483,20 @@ public partial class MainWindowViewModel
         // editor opens (issue #358).
         StatusMessage = $"Opening {editor.Name.ToLowerInvariant()}...";
         var data = await package.GetResourceDataAsync(entry);
-        var file = _fileSystem.CombinePath(_fileSystem.GetTempPath(), ExternalEditFileName(key, editor.Extension));
-        edit.File = file;
-        await _fileSystem.WriteAllBytesAsync(file, data.ToArray());
+        // The file goes to the folder of kept edits, or to the temporary folder when that folder takes no file
+        // (ExternalEditFolder). The run records each path before its write, so that the last step deletes a file
+        // that a failed write left.
+        var file = await ExternalEditFolder.WriteNewFileAsync(_fileSystem, ExternalEditFileName(key, editor.Extension),
+            data.ToArray(), path => edit.File = path);
         var writtenTime = _fileSystem.GetLastWriteTimeUtc(file);
 
-        var quote = editor.WantsQuotes() ? "\"" : "";
+        var argument = Services.ProcessLauncher.PathArgument(file, editor.WantsQuotes());
 
         // While the editor is open, the close of the window asks first (issue #324). Until here the close was
         // refused, because the editor was being started (issue #358). A start that throws ends the record with the
         // run (ExternalEditRun.Dispose).
         edit.BeginRunning(editor.Name, GetResourceDisplayName(item), file);
-        await ProcessLauncher.RunAsync(editor.Command(), quote + file + quote);
+        await ProcessLauncher.RunAsync(editor.Command(), argument);
 
         // From the exit of the editor until the change is applied or kept, the package is not closed or replaced
         // (RefuseWhileExternalEditPending): the edit is pending from here, not from the commit prompt. The editor is
@@ -1274,7 +1277,7 @@ public partial class MainWindowViewModel
     private async Task FinishHelperEditAsync(ResourceKey key, string? resourceName, byte[]? unapplied)
     {
         // The copy gets the extension of the type and the resource name, as the file that the helper worked on
-        // (HelperInstance.NewRunFilePath), so that the same program opens it and a person sees which resource it is.
+        // (HelperInstance.NewRunFileName), so that the same program opens it and a person sees which resource it is.
         if (unapplied != null)
         {
             await KeepCopyOfUnappliedEditAsync(key, unapplied, ExtList.GetExtension(key.ResourceType), resourceName);
@@ -1282,8 +1285,9 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>
-    /// Writes the data of an external edit that was not applied to a new file in the temporary folder, and adds
-    /// where it is to the status message.
+    /// Writes the data of an external edit that was not applied to a new file in the folder of kept edits (or in the
+    /// temporary folder when that folder takes no file, see <see cref="ExternalEditFolder"/>), and adds where it is
+    /// to the status message.
     /// </summary>
     /// <param name="key">The key of the edited resource, for the file name.</param>
     /// <param name="data">The edited data.</param>
@@ -1295,10 +1299,11 @@ public partial class MainWindowViewModel
         // The write is an await: another operation can set the status message during it. The path then goes into
         // a message of its own, not onto the end of that other message.
         var status = StatusMessage;
-        string? path = _fileSystem.CombinePath(_fileSystem.GetTempPath(), ExternalEditFileName(key, extension, resourceName));
+        string? path;
         try
         {
-            await _fileSystem.WriteAllBytesAsync(path, data);
+            path = await ExternalEditFolder.WriteNewFileAsync(_fileSystem,
+                ExternalEditFileName(key, extension, resourceName), data);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -1327,7 +1332,7 @@ public partial class MainWindowViewModel
     /// Reads the write time of an editor file. The read can throw (the folder lost its permissions, for example).
     /// This code runs in the last step of an edit and when the view model is disposed, where an exception would
     /// replace the status of the edit or stop the close of the package. A file whose time cannot be read is not
-    /// deleted: it stays in the temporary folder.
+    /// deleted: it stays in its folder.
     /// </summary>
     /// <returns>The write time in UTC, or null if it cannot be read.</returns>
     private DateTime? TryGetWriteTime(string path)
@@ -1351,8 +1356,8 @@ public partial class MainWindowViewModel
     /// <summary>
     /// Deletes the editor files whose delete failed earlier. Called when the view model is disposed. A file whose
     /// write time changed since then is not deleted: the editor wrote to it after the run was found to hold no
-    /// edit, so it can hold one now. Nothing can tell the user at this point, so the file stays in the temporary
-    /// folder, as the file of a run that did not end.
+    /// edit, so it can hold one now. Nothing can tell the user at this point, so the file stays in its folder (the
+    /// folder of kept edits, see <see cref="ExternalEditFolder"/>), as the file of a run that did not end.
     /// </summary>
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1263-1276 (CleanUpTemp, called from
@@ -1394,8 +1399,9 @@ public partial class MainWindowViewModel
 
     /// <summary>
     /// The end of a "changes not committed" status message: where the edited data was kept. The path is redacted
-    /// (<see cref="ErrorText.Redact"/>): it is in the temp folder, which is below the user profile on Windows, and the
-    /// message reports a failure that users paste into issues.
+    /// (<see cref="ErrorText.Redact"/>): it is in the folder of kept edits below the Documents folder, or in the temp
+    /// folder, and both are below the user profile on most systems. The message reports a failure that users paste
+    /// into issues.
     /// </summary>
     /// <param name="path">The file that holds the data, or null if it could not be kept.</param>
     private static string KeptMessage(string? path) => path == null

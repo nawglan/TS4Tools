@@ -398,10 +398,12 @@ public sealed class ShellHelperTests : IDisposable
         Assert.SkipWhen(canRead, "a file with no read permission is still readable (running as root?)");
     }
 
-    // The files that runs of a helper left in the temporary folder for a resource name. Every test uses a name of
+    // The files that runs of a helper left in the folder of kept edits for a resource name. Every test uses a name of
     // its own, so test runs at the same time do not see the files of each other.
     private static string[] HelperFiles(string resourceName) =>
-        Directory.GetFiles(Path.GetTempPath(), $"{ExternalEditFile.Stem(HelperKey)}_*_{resourceName}*");
+        Directory.Exists(TestAssemblySetup.EditsFolder)
+            ? Directory.GetFiles(TestAssemblySetup.EditsFolder, $"{ExternalEditFile.Stem(HelperKey)}_*_{resourceName}*")
+            : [];
 
     // The key of the helpers that Instance makes.
     private static readonly ResourceKey HelperKey = new(0x220557DA, 0, 1);
@@ -517,16 +519,32 @@ public sealed class ShellHelperTests : IDisposable
     }
 
     [Fact]
-    public void NewRunFilePath_IsInTheTemporaryFolder_AndEndsInTheExtensionOfTheType()
+    public void NewRunFileName_EndsInTheExtensionOfTheType()
     {
         // Legacy gives the helper file the extension of the type (TGIN.cs lines 160-181), so that the helper
         // program knows the kind of the file. The extension comes after the part that differs for every run.
-        var path = Instance("tool", "{}").NewRunFilePath("My Strings");
+        var name = Instance("tool", "{}").NewRunFileName("My Strings");
 
-        Path.GetDirectoryName(path).Should().Be(Path.GetDirectoryName(Path.Combine(Path.GetTempPath(), "x")));
-        Path.GetFileName(path).Should().MatchRegex(
+        name.Should().MatchRegex(
             $"^S4_220557DA_00000000_0000000000000001_{ExternalEditFile.RunSuffixPattern}_My Strings\\.stbl$");
-        Instance("tool", "{}").NewRunFilePath("My Strings").Should().NotBe(path, "every run has a file of its own");
+        Instance("tool", "{}").NewRunFileName("My Strings").Should().NotBe(name, "every run has a file of its own");
+    }
+
+    [Fact]
+    public async Task FileHelper_FileIsInTheKeptEditsFolder()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+
+        // Issue #179: the file of a helper run is in Documents/TS4Tools/Edits, not in the temporary folder, so that a
+        // kept file is not lost when the system clears that folder. The helper writes the path it got to a probe.
+        var probe = Path.Combine(_folder, "path.txt");
+        Directory.CreateDirectory(_folder);
+        var helper = Instance("sh", $"-c \"printf '%s' \\\"$0\\\" > '{probe}'\" \"{{}}\"");
+
+        var result = await helper.ExecuteAsync(new byte[] { 1 }, UniqueResourceName("where"));
+
+        result.Success.Should().BeTrue();
+        Path.GetDirectoryName(File.ReadAllText(probe)).Should().Be(TestAssemblySetup.EditsFolder);
     }
 
     [Fact]
@@ -1183,7 +1201,9 @@ public sealed class ShellHelperTests : IDisposable
         return (helper, ExternalEditFile.Stem(key));
     }
 
-    private static string[] FilesWithStem(string stem) => Directory.GetFiles(Path.GetTempPath(), stem + "_*");
+    private static string[] FilesWithStem(string stem) => Directory.Exists(TestAssemblySetup.EditsFolder)
+        ? Directory.GetFiles(TestAssemblySetup.EditsFolder, stem + "_*")
+        : [];
 
     [Fact]
     public async Task ViewModel_HelperFailsToStart_SaysSo_LeavesNoFile_AndNothingIsPending()

@@ -19,7 +19,8 @@ namespace TS4Tools.UI.Tests.Mocks;
 /// <para>
 /// The real service runs every <c>Async</c> method off the calling thread (GitHub issue 204; FileSystemServiceTests
 /// tests that). The mock does the same for <see cref="WriteAllBytesAsync"/>, <see cref="FileExistsAsync"/>,
-/// <see cref="DeleteFileAsync"/> and <see cref="GetPathKindsAsync"/>, which the tests of the UI thread block. Its
+/// <see cref="DeleteFileAsync"/>, <see cref="GetPathKindsAsync"/>, <see cref="CreateDirectoryAsync"/> and
+/// <see cref="GetFileNamesAsync"/>, which the tests of the UI thread block. Its
 /// <see cref="ReadAllBytesAsync"/>, <see cref="ReadAllTextAsync"/> and <see cref="WriteAllTextAsync"/> run on the
 /// calling thread: many tests drive a command with no UI context and expect it to reach a gate in such a read before
 /// the call returns, and with a hop the command would go on on a thread-pool thread at the same time as the test.
@@ -356,11 +357,65 @@ public sealed class MockFileSystemService : IFileSystemService
         lock (_lock) return _lastWriteTimes.TryGetValue(path, out var time) ? time : DateTime.MinValue;
     }
 
+    /// <summary>If set, a create of a folder throws the exception that it returns for the path; null for none.</summary>
+    public Func<string, Exception?>? CreateDirectoryError { get; set; }
+
+    /// <summary>
+    /// Runs at the start of <see cref="CreateDirectory"/> (also of <see cref="CreateDirectoryAsync"/>), on the calling
+    /// thread and before the create: a test can record the thread, or block the call as a dropped network share does.
+    /// </summary>
+    public Action<string>? OnCreateDirectory { get; set; }
+
     public void CreateDirectory(string path)
     {
+        if (OnCreateDirectory is { } onCreate) FakeFailures.Run(nameof(OnCreateDirectory), () => onCreate(path), FakeFailureScope.AssertionsOnly);
         Log($"CreateDirectory: {path}");
+        if (CreateDirectoryError is { } createError
+            && FakeFailures.Run(nameof(CreateDirectoryError), () => createError(path), FakeFailureScope.AssertionsOnly) is { } error)
+        {
+            throw error;
+        }
+
         lock (_lock) _directories.Add(path);
     }
+
+    /// <summary>
+    /// <see cref="CreateDirectory"/> on a thread-pool thread, as the real service does: <see cref="OnCreateDirectory"/>
+    /// and <see cref="CreateDirectoryError"/> run there, and the log names the call "CreateDirectory".
+    /// </summary>
+    public Task CreateDirectoryAsync(string path) => Task.Run(() => CreateDirectory(path));
+
+    /// <summary>
+    /// Runs at the start of <see cref="GetFileNamesAsync"/>, on its thread-pool thread, with the folder: a test can
+    /// record the thread, or block the call.
+    /// </summary>
+    public Action<string>? OnGetFileNames { get; set; }
+
+    /// <summary>
+    /// The names of the files of the mock (bytes and text) whose folder is <paramref name="folder"/> and whose names
+    /// match <paramref name="searchPattern"/> (<c>*</c> and <c>?</c>, case ignored), on a thread-pool thread as the
+    /// real service does, in order of name. The mock holds no folder of a file, so a file counts also when its folder
+    /// was not set up. It logs "GetFileNamesAsync".
+    /// </summary>
+    public Task<IReadOnlyList<string>> GetFileNamesAsync(string folder, string searchPattern) =>
+        Task.Run<IReadOnlyList<string>>(() =>
+        {
+            if (OnGetFileNames is { } onGetFileNames) FakeFailures.Run(nameof(OnGetFileNames), () => onGetFileNames(folder), FakeFailureScope.AssertionsOnly);
+            Log($"GetFileNamesAsync: {folder} {searchPattern}");
+            // Both sides go through Path.GetDirectoryName: on Windows it writes each separator as "\", so a
+            // folder that starts with "/" still equals the folder of a file in it.
+            var trimmed = Path.GetDirectoryName(Path.Combine(Path.TrimEndingDirectorySeparator(folder), "x"));
+            lock (_lock)
+            {
+                return _files.Keys.Concat(_textFiles.Keys)
+                    .Where(f => string.Equals(Path.GetDirectoryName(f), trimmed, StringComparison.OrdinalIgnoreCase))
+                    .Select(f => Path.GetFileName(f))
+                    .Where(n => System.IO.Enumeration.FileSystemName.MatchesSimpleExpression(searchPattern, n))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Order(StringComparer.Ordinal)
+                    .ToArray();
+            }
+        });
 
     public string CombinePath(params string[] paths)
     {
@@ -377,6 +432,11 @@ public sealed class MockFileSystemService : IFileSystemService
     {
         return "/mock/appdata";
     }
+
+    /// <summary>What <see cref="GetDocumentsPath"/> returns; an empty string for a system that gives no folder.</summary>
+    public string DocumentsPath { get; set; } = "/mock/documents";
+
+    public string GetDocumentsPath() => DocumentsPath;
 
     public string GetFileName(string path)
     {

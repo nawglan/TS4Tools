@@ -194,6 +194,69 @@ public sealed class FileSystemOffUiThreadTests : IDisposable
         vm.PackagePath.Should().BeEmpty("the new package has no file");
     }
 
+    // ---- The file of an external edit (issue #179) ---------------------------------------------------------------
+
+    /// <summary>
+    /// A view model, made on the "UI thread", with a package that holds one text resource, selected, and a text
+    /// editor command that ends at once.
+    /// </summary>
+    private async Task<MainWindowViewModel> CreateWithTextResourceAsync()
+    {
+        var key = new ResourceKey(0x03B33DDF, 0, 0x3333);
+        return await Within(_ui.RunAsync(async () =>
+        {
+            var vm = new MainWindowViewModel(_fileSystem, _dialogs, _ => null)
+            {
+                ResourceOpsDialogs = _ops,
+                SaveSettingsAsync = MainWindowViewModel.NoSettingsSave,
+                ShellSettings = new AppSettings { TextEditorCommand = "ed" },
+                ProcessLauncher = new FakeLauncher(),
+            };
+            var package = DbpfPackage.CreateNew();
+            package.AddResource(key, "line one"u8.ToArray());
+            await vm.AttachPackageAsync(package, "");
+            vm.SelectedResource = vm.Resources.Single(r => r.Key == key);
+            await vm.PendingSelectionTask;
+            return vm;
+        }), "the package is attached");
+    }
+
+    [Fact]
+    public async Task EditInTextEditor_TheCreateOfTheEditsFolderBlocks_TheUiThreadIsFree_ThenTheEditorRuns()
+    {
+        // The folder of kept edits is below Documents, which can be a network share (Windows folder redirection).
+        var vm = await CreateWithTextResourceAsync();
+        using var gate = new CallGate(Timeout);
+        _fileSystem.OnCreateDirectory = _ => gate.Block();
+
+        await RunWithBlockedCallAsync(gate, "CreateDirectory", () => vm.EditInTextEditorCommand.ExecuteAsync(null));
+
+        _fileSystem.OnCreateDirectory = null;
+        _fileSystem.CreatedDirectories.Should().ContainSingle(d => d.EndsWith(Path.Combine("TS4Tools", "Edits"), StringComparison.Ordinal));
+        ((FakeLauncher)vm.ProcessLauncher).Runs.Should().ContainSingle("the editor runs after the create");
+        await DisposeOnUiAsync(vm);
+    }
+
+    [Fact]
+    public async Task WriteNewFile_TheDeleteOfAFailedWriteInTheEditsFolderBlocks_TheUiThreadIsFree_ThenTheFileGoesToTemp()
+    {
+        var edits = ExternalEditFolder.Of(_fileSystem)!;
+        _fileSystem.WriteBytesError = file => file.StartsWith(edits, StringComparison.Ordinal)
+            ? new IOException("the drive is full")
+            : null;
+        using var gate = new CallGate(Timeout);
+        _fileSystem.OnDeleteFile = file =>
+        {
+            if (file.StartsWith(edits, StringComparison.Ordinal)) gate.Block();
+        };
+        string? path = null;
+
+        await RunWithBlockedCallAsync(gate, "DeleteFile",
+            async () => path = await ExternalEditFolder.WriteNewFileAsync(_fileSystem, "S4_x.txt", new byte[] { 1 }));
+
+        path.Should().Be(Path.Combine(_fileSystem.GetTempPath(), "S4_x.txt"));
+    }
+
     // ---- Export to Package -------------------------------------------------------------------------------------
 
     [Fact]
@@ -243,8 +306,7 @@ public sealed class FileSystemOffUiThreadTests : IDisposable
         // The decision: Stop abandons the wait at once (the check may never return), and the late answer is ignored.
         var late = await StopWhileBlockedAsync(vm, gate, "FileExists", () => vm.ExportToPackageCommand.ExecuteAsync(null));
 
-        const string stoppedText = "Stopped. 0 of 2 resources exported. Nothing was written to target.package.";
-        vm.StatusMessage.Should().Be(stoppedText);
+        vm.ShouldShowStopReport(_ops, new StopReport(0, 2, StopUnit.ResourcesWrittenToPackage, new StopPackageState.NotChanged()) { Target = "target.package" });
         await CheckAnotherCommandRunsAsync(vm);
         var status = vm.StatusMessage;
         (await ReleaseLateAsync(gate, late)).Should().Be(true, "the late answer: the target is there");
@@ -813,7 +875,7 @@ public sealed class FileSystemOffUiThreadTests : IDisposable
 
         var late = await StopWhileBlockedAsync(vm, gate, "DbpfPackage.OpenAsync", () => vm.ExportToPackageCommand.ExecuteAsync(null));
 
-        vm.StatusMessage.Should().Be("Stopped. 0 of 2 resources exported. Nothing was written to target.package.");
+        vm.ShouldShowStopReport(_ops, new StopReport(0, 2, StopUnit.ResourcesWrittenToPackage, new StopPackageState.NotChanged()) { Target = "target.package" });
         await CheckAnotherCommandRunsAsync(vm);
         var package = (await ReleaseLateAsync(gate, late)).Should().BeOfType<DbpfPackage>().Subject;
         var read = () => package.OpenFileStamp();
@@ -1175,9 +1237,10 @@ public sealed class FileSystemOffUiThreadTests : IDisposable
         // the status names the file that did not answer and the true count.
         var late = await StopWhileBlockedAsync(vm, gate, "ReadAllBytesAsync", () => vm.ImportBatchFilesAsync(files, "Batch Import"));
 
-        var stoppedText = $"Stopped waiting for {files[1]}: it did not answer. 1 of 3 files imported.";
-        vm.StatusMessage.Should().Be(stoppedText);
-        _ops.Messages.Should().ContainSingle().Which.Should().Be($"{stoppedText}\n\n{MainWindowViewModel.UnsavedNothingWritten}");
+        vm.ShouldShowStopReport(_ops,
+            new StopReport(1, 3, StopUnit.FilesImported, new StopPackageState.Unsaved()) { NoAnswerPath = files[1] });
+        var stoppedText = vm.LastStopReport!.Summary;
+        _ops.Messages.Should().ContainSingle();
         vm.IsBusy.Should().BeFalse();
         var rows = vm.Resources.Select(r => r.Key).ToList();
         rows.Should().Contain(KeyOf(5)).And.NotContain(KeyOf(6)).And.NotContain(KeyOf(7));

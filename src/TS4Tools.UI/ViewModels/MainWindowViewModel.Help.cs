@@ -123,6 +123,122 @@ public partial class MainWindowViewModel
         }
     }
 
+    private Func<string, string?> _openFolder = TryOpenWithShell;
+
+    /// <summary>
+    /// Opens a folder in the file manager of the system and returns null, or returns the error text when the start
+    /// failed (replaceable for tests). Unlike <see cref="OpenExternal"/>, the caller sees the failure.
+    /// </summary>
+    internal Func<string, string?> OpenFolder
+    {
+        get => _openFolder;
+        set => _openFolder = value ?? TryOpenWithShell;
+    }
+
+    private static string? TryOpenWithShell(string target)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
+            return null;
+        }
+        catch (Exception ex)
+        {
+            return ErrorText.Of(ex);
+        }
+    }
+
+    /// <summary>
+    /// Tools > Open Kept Edits Folder: opens the folder of kept edits (<see cref="ExternalEditFolder"/>) in the file
+    /// manager of the system. The status bar names a kept file only until the next status message, so this is the way
+    /// back to such a file (issue #179).
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// No legacy counterpart: s4pe keeps no file of an external edit. The command looks at the disk each time, so its
+    /// answer is also right after a restart. It does not create the folder. It counts the files of external edits in
+    /// the temporary folder (<see cref="ExternalEditFile.IsExternalEditFileName"/>): a write falls back to that folder
+    /// when the folder of kept edits takes no file, and 0.6.2 and earlier kept their files there.
+    /// </para>
+    /// <list type="bullet">
+    /// <item>The folder of kept edits exists: the command opens it. The status adds the count of such files in the
+    /// temporary folder when there are some.</item>
+    /// <item>No folder of kept edits (or no Documents folder), and such files in the temporary folder: the command
+    /// opens the temporary folder and says how many such files it holds.</item>
+    /// <item>No folder of kept edits and no such file: the command opens nothing, and the status says where it
+    /// looked.</item>
+    /// </list>
+    /// <para>
+    /// A start of the file manager that fails gives a status that names the folder and the cause
+    /// (<see cref="OpenFolder"/>).
+    /// </para>
+    /// </remarks>
+    [RelayCommand]
+    private async Task OpenKeptEditsFolderAsync()
+    {
+        var temp = _fileSystem.GetTempPath();
+        var inTemp = await CountExternalEditFilesAsync(temp);
+        var folder = ExternalEditFolder.Of(_fileSystem);
+        var exists = folder != null && (await _fileSystem.GetPathKindsAsync([folder]))[0] == PathKind.Directory;
+
+        if (folder != null && exists)
+        {
+            if (OpenFolder(folder) is { } error)
+            {
+                StatusMessage = OpenFolderFailedMessage(folder, error);
+                return;
+            }
+
+            StatusMessage = $"Opened the folder of kept edits: {ErrorText.Redact(folder)}"
+                + (inTemp > 0 ? $". The temporary folder {ErrorText.Redact(temp)} holds {FilesOfEdits(inTemp)} too" : "");
+            return;
+        }
+
+        if (inTemp > 0)
+        {
+            if (OpenFolder(temp) is { } error)
+            {
+                StatusMessage = OpenFolderFailedMessage(temp, error);
+                return;
+            }
+
+            StatusMessage = $"Opened the temporary folder {ErrorText.Redact(temp)}. It holds {FilesOfEdits(inTemp)}. "
+                + (inTemp == 1 ? "Its name starts" : "Their names start") + " with S4_ or ts4tools_";
+            return;
+        }
+
+        StatusMessage = folder == null
+            ? $"No file of an external edit is in the temporary folder {ErrorText.Redact(temp)}. The system gives no "
+                + "Documents folder"
+            : $"No file of an external edit is in {ErrorText.Redact(folder)} (it does not exist) or in the temporary "
+                + $"folder {ErrorText.Redact(temp)}";
+    }
+
+    /// <summary>"1 file of an external edit" or "N files of external edits".</summary>
+    private static string FilesOfEdits(int count) =>
+        count == 1 ? "1 file of an external edit" : $"{count} files of external edits";
+
+    /// <summary>
+    /// The status of a start of the file manager that failed. The error loses a dot at its end, because a sentence
+    /// follows it.
+    /// </summary>
+    private static string OpenFolderFailedMessage(string folder, string error) =>
+        $"Could not open the folder {ErrorText.Redact(folder)}: {ErrorText.Redact(error).TrimEnd().TrimEnd('.')}. "
+        + "Open it in the file manager";
+
+    /// <summary>
+    /// The number of files of external edits directly in <paramref name="folder"/>
+    /// (<see cref="ExternalEditFile.IsExternalEditFileName"/>), listed off the UI thread. A folder that cannot be read
+    /// counts 0.
+    /// </summary>
+    private async Task<int> CountExternalEditFilesAsync(string folder)
+    {
+        var resourceFiles = await _fileSystem.GetFileNamesAsync(folder, "S4_*");
+        var rowFiles = await _fileSystem.GetFileNamesAsync(folder, ExternalEditFile.PropertyHexEditPrefix + "*.bin");
+        return resourceFiles.Concat(rowFiles).Distinct(StringComparer.Ordinal)
+            .Count(ExternalEditFile.IsExternalEditFileName);
+    }
+
     /// <summary>
     /// Shows a text dialog over the main window. Returns whether Yes (or OK) was chosen; false
     /// when there is no window to show it over.

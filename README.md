@@ -66,6 +66,15 @@ The original s4pe (Sims 4 Package Editor), based on the s4pi (Sims 4 Package Int
   and the choice is kept between runs. The resource list and the preview panel cannot both be hidden: hiding the second one
   shows the first again. While the filter strip is hidden and the filter is on, the status bar says so and gives the
   number of resources shown
+- Kept edits (a TS4Tools addition): the text editor, the hex editor and the helpers work on a file in the folder
+  `TS4Tools/Edits` in your Documents folder. When the application cannot apply the changes in such a file, it keeps the
+  file there and the status bar names it. The folder also holds the file of a run that did not end (the window
+  closed while the program was open, or the application or the computer stopped), and the file of the hex editor of a
+  row of the property grid when the hex editor gave the file to a program that the application could not wait for.
+  The application never deletes these files. You can delete them. Tools > Open Kept Edits Folder opens the folder.
+  When the system gives no Documents folder, or the application cannot write there, the files go to the temporary
+  folder of the system. The files that 0.6.2 and earlier kept stay in the temporary folder, and the application does
+  not move them. Tools > Open Kept Edits Folder says when the temporary folder holds such files
 - Copy the status (a TS4Tools addition): Edit > Copy Status Line (Ctrl+Shift+L), or Copy in the context menu of the
   status, puts the full status on the clipboard, also when the status bar cuts it
 - `TS4Tools.Compatibility`: the s4pi public API (`s4pi.Interfaces`, `s4pi.Package`, `s4pi.WrapperDealer`, …) for recompiled plugins.

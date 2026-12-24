@@ -368,7 +368,7 @@ public sealed class HelperDefinition
     public required string Command { get; init; }
 
     /// <summary>
-    /// Arguments to pass to the command. {} is replaced with the temp filename.
+    /// Arguments to pass to the command. {} is replaced with the path of the file of the run.
     /// </summary>
     public string Arguments { get; init; } = "";
 
@@ -490,29 +490,31 @@ public sealed class HelperInstance
     public bool UsesFileExport => _definition.UsesFileExport;
 
     /// <summary>
-    /// Makes the path of the file for one run of this helper, in the temporary folder of the system. Every call
-    /// gives a new path (see <see cref="ExternalEditFile"/>).
+    /// Makes the name of the file for one run of this helper. Every call gives a new name (see
+    /// <see cref="ExternalEditFile"/>). The file goes to the folder of kept edits, or to the temporary folder of the
+    /// system when that folder takes no file (<see cref="ExternalEditFolder"/>).
     /// </summary>
     /// <param name="resourceName">Optional resource name.</param>
     /// <param name="clock">The clock for the time in the name; null for the clock of the system.</param>
-    /// <returns>The full path of the file. The file does not exist yet.</returns>
+    /// <returns>The name of the file, with no folder.</returns>
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pi Extras/Helpers/Helpers.cs lines 126-127 (the file is in the
     /// temporary folder and has the TGIN name) and legacy_references/Sims4Tools/s4pi Extras/Extensions/TGIN.cs
     /// lines 160-181 (the name ends in the extension of the type, so that the helper program knows the kind of the
-    /// file). <see cref="ExternalEditFile"/> states the planned difference from legacy in the name.
+    /// file). <see cref="ExternalEditFile"/> states the planned difference from legacy in the name, and
+    /// <see cref="ExternalEditFolder"/> the one in the folder.
     /// </remarks>
-    internal string NewRunFilePath(string? resourceName = null, TimeProvider? clock = null) =>
-        Path.Combine(Path.GetTempPath(), ExternalEditFile.NewName(
+    internal string NewRunFileName(string? resourceName = null, TimeProvider? clock = null) =>
+        ExternalEditFile.NewName(
             new ResourceKey(_resourceType, _resourceGroup, _instance),
             ExtList.GetExtension(_resourceType),
             resourceName,
-            clock));
+            clock);
 
     /// <summary>
     /// Expands command and arguments with the actual filename and resource properties.
     /// </summary>
-    /// <param name="filename">The temp filename to substitute for {}; null when the helper does not use a file.</param>
+    /// <param name="filename">The path of the file of the run to substitute for {}; null when the helper does not use a file.</param>
     /// <param name="properties">
     /// The resource's field values by lower case name; <c>{name}</c> in the arguments is replaced by the value.
     /// </param>
@@ -632,7 +634,7 @@ public sealed class HelperInstance
     /// Executes the helper with the given resource data.
     /// </summary>
     /// <param name="resourceData">The resource data to edit.</param>
-    /// <param name="resourceName">Optional resource name for the temp filename.</param>
+    /// <param name="resourceName">Optional resource name for the name of the file of the run.</param>
     /// <param name="properties">The resource's field values for <c>{field}</c> arguments.</param>
     /// <param name="clipboard">
     /// Used when the command line has no <c>{}</c>: the resource is placed on the clipboard for the helper and the
@@ -768,7 +770,8 @@ public sealed class HelperInstance
     {
         // Every run has a file of its own: a file that could not be read is kept, and a later run for the same
         // resource must not write over it or delete it (see ExternalEditFile).
-        var tempFile = NewRunFilePath(resourceName, clock);
+        var fileName = NewRunFileName(resourceName, clock);
+        string? tempFile = null;
 
         // What the file can hold. It is NoChanges until the helper ended, so an exception before that keeps no file.
         // After that, the only step that can throw is the read of a file that can hold changes (or the processExited
@@ -784,8 +787,11 @@ public sealed class HelperInstance
 
         try
         {
-            // Write resource data to temp file
-            await File.WriteAllBytesAsync(tempFile, resourceData.ToArray());
+            // Write the resource data to the file of the run, in the folder of kept edits (or in the temporary folder
+            // when that folder takes no file). The path is known before each write, so that the finally block deletes
+            // a file that a failed write left.
+            tempFile = await ExternalEditFolder.WriteNewFileAsync(FileSystemService.Instance, fileName,
+                resourceData.ToArray(), path => tempFile = path);
             lastWriteTime = File.GetLastWriteTimeUtc(tempFile);
 
             // Expand command line
@@ -836,8 +842,13 @@ public sealed class HelperInstance
         {
             // The file was the only copy of the changes of the helper: it is kept, not deleted (as the file of the
             // text and the hex editor, issue #160).
-            if (inExitCallback) state = CheckFile(tempFile, lastWriteTime);
-            keptFile = await KeepFileAsync(tempFile, state, given: null);
+            // With no path, the run stopped before the write of its file: there is no file to keep.
+            if (tempFile != null)
+            {
+                if (inExitCallback) state = CheckFile(tempFile, lastWriteTime);
+                keptFile = await KeepFileAsync(tempFile, state, given: null);
+            }
+
             return new HelperExecutionResult
             {
                 Success = false,
@@ -847,10 +858,10 @@ public sealed class HelperInstance
         }
         finally
         {
-            // Clean up temp file, unless it is kept
+            // Delete the file of the run, unless it is kept
             try
             {
-                if (keptFile == null && File.Exists(tempFile))
+                if (keptFile == null && tempFile != null && File.Exists(tempFile))
                 {
                     File.Delete(tempFile);
                 }
@@ -925,7 +936,7 @@ public sealed class HelperInstance
     /// The data that was written for the helper, to compare a <see cref="HelperFileState.MaybeChanged"/> file with;
     /// null for no comparison. Only the exit with an error code compares (issue #179). That exit reads nothing
     /// else, and a helper that ignores the write time would otherwise leave a full copy of the resource in the
-    /// temporary folder at each error exit, also when it changed nothing. The normal exit reads the file anyway,
+    /// folder of kept edits at each error exit, also when it changed nothing. The normal exit reads the file anyway,
     /// and the view model compares the data (IsUnchanged).
     /// </param>
     /// <returns>

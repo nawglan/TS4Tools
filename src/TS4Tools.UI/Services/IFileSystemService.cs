@@ -10,8 +10,10 @@ namespace TS4Tools.UI.Services;
 /// The rule: every method whose name ends in <c>Async</c> leaves the calling thread before it touches the file system
 /// (before it opens a file or asks about a path). On a dropped network share or a slow drive one call can block for
 /// seconds, and on the UI thread the window would not repaint (GitHub issues 202 and 204). The await comes back to the
-/// caller's context. Each synchronous method blocks the calling thread: use it only for a local file, such as an
-/// editor temporary file, and use the async form for a path that the user chose. Legacy s4pe has no counterpart: it
+/// caller's context. Each synchronous method blocks the calling thread: use it only for a local file, and use the async
+/// form for a path that the user chose. The file of an external edit is no longer surely local: it is below the
+/// Documents folder (<see cref="ExternalEditFolder"/>), which can be a network or cloud folder. Some calls on that file
+/// still use the synchronous methods and block (GitHub issue 374). Legacy s4pe has no counterpart: it
 /// calls System.IO on the UI thread.
 /// </para>
 /// <para>
@@ -51,8 +53,9 @@ public interface IFileSystemService
     Task WriteAllTextAsync(string path, string contents, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Checks if a file exists. It blocks the calling thread: only for a local file such as an editor temporary file;
-    /// for a path that the user chose, use <see cref="FileExistsAsync"/>.
+    /// Checks if a file exists. It blocks the calling thread: only for a local file, such as a file in the temporary
+    /// folder of the system. For a path that the user chose, use <see cref="FileExistsAsync"/>. The file of an
+    /// external edit is not surely local (see the remarks of the interface).
     /// </summary>
     bool FileExists(string path);
 
@@ -76,8 +79,9 @@ public interface IFileSystemService
     /// <summary>
     /// Deletes a file if it exists. When there is no file, it does nothing. It does not throw when the delete fails:
     /// the failure is ignored, so a caller that must know whether the file is gone looks for it afterward. It blocks
-    /// the calling thread: only for a local file such as an editor temporary file; for a path that the user chose, use
-    /// <see cref="DeleteFileAsync"/>.
+    /// the calling thread: only for a local file, such as a file in the temporary folder of the system. For a path
+    /// that the user chose, use <see cref="DeleteFileAsync"/>. The file of an external edit is not surely local (see
+    /// the remarks of the interface).
     /// </summary>
     void DeleteFile(string path);
 
@@ -98,6 +102,22 @@ public interface IFileSystemService
     void CreateDirectory(string path);
 
     /// <summary>
+    /// <see cref="CreateDirectory"/> off the calling thread (see the remarks of the interface), with the same
+    /// contract: it creates the folder and its parents when they are missing, and it throws when the create fails.
+    /// </summary>
+    Task CreateDirectoryAsync(string path);
+
+    /// <summary>
+    /// The names (with no folder) of the files directly in <paramref name="folder"/> whose names match
+    /// <paramref name="searchPattern"/>, off the calling thread (see the remarks of the interface). The pattern takes
+    /// <c>*</c> and <c>?</c> and no other wildcard. The list is empty when the folder is missing or cannot be read: the
+    /// call never throws for a missing folder, an IO error or a missing permission.
+    /// </summary>
+    /// <param name="folder">The folder.</param>
+    /// <param name="searchPattern">The pattern of the names, such as <c>S4_*</c>.</param>
+    Task<IReadOnlyList<string>> GetFileNamesAsync(string folder, string searchPattern);
+
+    /// <summary>
     /// Combines path segments into a single path.
     /// </summary>
     string CombinePath(params string[] paths);
@@ -111,6 +131,12 @@ public interface IFileSystemService
     /// Gets the application data folder path.
     /// </summary>
     string GetApplicationDataPath();
+
+    /// <summary>
+    /// Gets the Documents folder of the user, or an empty string when the system gives none. The kept files of
+    /// external edits are below it (<see cref="ExternalEditFolder"/>).
+    /// </summary>
+    string GetDocumentsPath();
 
     /// <summary>
     /// Gets the file name from a path.

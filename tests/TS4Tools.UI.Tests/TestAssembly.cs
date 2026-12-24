@@ -31,6 +31,7 @@ namespace TS4Tools.UI.Tests
         {
             _ = ErrorText.UseFallback(PathRedactor.None);
             UseTempApplicationDataFolder();
+            UseTempDocumentsFolder();
             UseTempSettingsFile();
             UseTempCacheFolder();
         }
@@ -58,6 +59,38 @@ namespace TS4Tools.UI.Tests
         private static void DeleteApplicationDataFolder(object? sender, EventArgs e)
         {
             try { Directory.Delete(ApplicationDataFolder, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
+        /// <summary>
+        /// The Documents folder of the user in this process (<see cref="UserDataFolder.Documents"/>).
+        /// </summary>
+        internal static readonly string DocumentsFolder =
+            Path.Combine(Path.GetTempPath(), "ts4tools-ui-tests-documents-" + Guid.NewGuid().ToString("N"));
+
+        /// <summary>
+        /// The folder of kept edits in this process (<see cref="ExternalEditFolder"/>), where the real file system
+        /// writes the files of the editors and the helpers.
+        /// </summary>
+        internal static string EditsFolder =>
+            Path.Combine(DocumentsFolder, UserDataFolder.AppFolderName, ExternalEditFolder.FolderName);
+
+        /// <summary>
+        /// Points the Documents folder at a temp folder before any test runs. The files of external edits go to a
+        /// folder below Documents, and no test may write to the real Documents folder of the user.
+        /// </summary>
+        private static void UseTempDocumentsFolder()
+        {
+            UserDataFolder.UseDocumentsForTesting(DocumentsFolder);
+
+            // Process lifetime: the handler is never removed, on purpose.
+            AppDomain.CurrentDomain.ProcessExit += DeleteDocumentsFolder;
+        }
+
+        private static void DeleteDocumentsFolder(object? sender, EventArgs e)
+        {
+            try { Directory.Delete(DocumentsFolder, recursive: true); }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
         }
