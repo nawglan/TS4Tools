@@ -225,6 +225,9 @@ public sealed class SimDataCheckInput
         }
 
         bool moduleFilesRead = false;
+        // The first module tuning file that the read below could not read. A SimData of a module class with no
+        // tuning then gets an error, not "no tuning": its class can be in that file (GitHub issue 355).
+        string? moduleFileError = null;
         var read = new HashSet<Entry>(ReferenceEqualityComparer.Instance);
         foreach (var entry in simData)
         {
@@ -322,7 +325,9 @@ public sealed class SimDataCheckInput
                 moduleFilesRead = true;
                 foreach (var file in _entries.Where(e => e.Key.ResourceType == ModuleTuningTypeId && !read.Contains(e)))
                 {
-                    var (instances, _) = await ReadTuningAsync(file, cancellationToken).ConfigureAwait(false);
+                    var (instances, moduleError) = await ReadTuningAsync(file, cancellationToken).ConfigureAwait(false);
+                    if (moduleError is not null)
+                        moduleFileError ??= $"the module tuning {file.Source} cannot be read: {moduleError}";
                     if (instances?.ModuleName is { } moduleName)
                         AddModuleName(moduleName, file);
                     foreach (var instance in instances?.Instances.Where(i => i.IsModuleClass) ?? [])
@@ -353,6 +358,16 @@ public sealed class SimDataCheckInput
                     tuning.Add(TuningInstance.EmptyModuleClass(name));
                     tuningEntry ??= module;
                 }
+            }
+
+            // No tuning pairs with the SimData, a module tuning file cannot be read, and a name of the SimData has the
+            // form of a module class (module.Class): the class can be in that file, so the pair is an error. A SimData
+            // with no dot in its names cannot pair with a module class, and it stays a SimData with no tuning.
+            if (tuning.Count == 0 && pairingWarning is null && moduleFileError is not null
+                && names.Any(n => n.Contains('.', StringComparison.Ordinal)))
+            {
+                yield return (ErrorResult(entry, moduleFileError), null);
+                continue;
             }
 
             yield return (null, new Pairing(entry.Key, entry.Source, binary, tree, tuning, tuningEntry?.Source, pairingWarning, entry.File,

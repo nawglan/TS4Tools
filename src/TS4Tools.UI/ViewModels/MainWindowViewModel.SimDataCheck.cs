@@ -783,7 +783,8 @@ public partial class MainWindowViewModel
     /// <param name="instances">The instances that the pass looked at, or null for all.</param>
     /// <param name="verdicts">The verdict of each SimData of the pass, by its id at the end of the pass.</param>
     /// <param name="complete">False when a result of the pass had no SimData entry: a notice with no verdict then stays.</param>
-    /// <param name="addNewFor">The instances whose SimData gets a notice when it differs and has none; null for none.</param>
+    /// <param name="addNewFor">The instances whose SimData gets a notice when it differs and has none, in addition to
+    /// the instances of <see cref="_simDataNotChecked"/>, which always get one; null for no other instance.</param>
     /// <remarks>Call it right after <see cref="FollowSimDataNotices"/> with the same lookup, with no await between, so
     /// that the ids of the notices and of the verdicts are the same ids. Each notice that the pass makes or looks at
     /// (a verdict of <see cref="SimDataVerdictKind.Differs"/> or <see cref="SimDataVerdictKind.Unknown"/>) gets the

@@ -1339,6 +1339,26 @@ public class SimDataTuningCheckTests
     }
 
     [Fact]
+    public async Task Input_ModuleFileThatCannotBeRead_GivesAnErrorForTheSimDataOfAModuleClass_AndNoTuningForAnotherSimData()
+    {
+        // The class of the SimData can be in the module tuning file that cannot be read, so "no tuning" would say
+        // more than the check knows (GitHub issue 355). A SimData whose name has no dot is no module class.
+        var broken = "<M n=\"ui.ui_tuning\" s=\"1\"><C n=\"UiTuning\"><T n=\"c\">4</T></C>"u8.ToArray();
+        var input = new SimDataCheckInput();
+        input.Add(new ResourceKey(0x03B33DDF, 0, 1), "broken module", broken.Length, Bytes(broken));
+        input.Add(new ResourceKey(0x545AC67A, SimDataTuningCheck.ModuleGroup, 5), "sd module", -1,
+            Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">5</T>", name: "ui.ui_tuning.UiTuning")));
+        input.Add(new ResourceKey(0x545AC67A, 0x1234, 6), "sd plain", -1,
+            Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">5</T>", name: "buff_plain")));
+
+        var results = await RunAsync(input);
+
+        results[0].Outcome.Should().Be(SimDataPairOutcome.Error);
+        results[0].Error.Should().StartWith("the module tuning broken module cannot be read: ");
+        results[1].Outcome.Should().Be(SimDataPairOutcome.NoTuning);
+    }
+
+    [Fact]
     public async Task Input_SimDataWithTwoInstances_PairsEachByName()
     {
         var module = "<M n=\"cas.cas_tuning\" s=\"1\"><C n=\"A\"><T n=\"c\">1</T></C><C n=\"B\"><T n=\"c\">2</T></C></M>"u8.ToArray();

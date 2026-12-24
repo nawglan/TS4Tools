@@ -92,7 +92,7 @@ check" that is about a module tuning file. The rest of D-0008 and D-0010 stays.
   the package. So the review that the status of a restore names (D-0010) takes its instances out of the sentence. The
   pass makes the notice of each SimData of such an instance that differs, as the skipped check would have made it, so
   that Cancel leaves those notices. An instance stays in the set when a SimData of it was not compared: the SimData or
-  its tuning cannot be read, or a combined tuning that can hold its tuning cannot be read. A review that is stopped
+  its tuning cannot be read, or a combined tuning or a module tuning file that can hold its tuning cannot be read. A review that is stopped
   removes none. An instance with no SimData in the package leaves the set at the next review that looks at it, and it
   counts until then.
 - The sentence goes with the last instance of the set, when the user clicks Dismiss, and when the package closes.
@@ -126,6 +126,16 @@ Options that were not taken:
   reach the limit for no result, and the notice would ask the user to review the whole package.
 - Find the instance of a module SimData from the hash of `module.Class`. Only 254 of the 487 game SimData have that
   instance, so the check would miss the others.
+- Give "no tuning" to a module SimData when a module tuning file cannot be read, as the library did before. A commit
+  of a module tuning file with an XML error now starts the check of the module SimData. "No tuning" counts as "agrees"
+  for a notice, so that commit removed a true notice of a SimData that differs, and a review took such an instance out
+  of the set with no comparison. The library (`SimDataCheckInput.PairAsync`) now gives an error that names the file to
+  a SimData with no tuning whose name has the form `module.Class`. `ts4tools simdata check` and `simdata update` give
+  that error too.
+- Keep only the number of skipped instances, with "Review and Update..." of the notice for the whole package. A second
+  command with fewer skipped instances made the number go down. The review of the selected rows, which the status of
+  a restore names (D-0010), could not take its instances out of the sentence. And the review of the whole package
+  offered to write SimData that the notice does not name.
 - Tell of the skipped instances in the status line after the commit, as a restore does. A commit is often a step of
   another command: a save, Save As, a close or a change of the selection asks, commits and then sets its own status.
   Three ways were tried in the review of this change. A line that replaced the status removed "Save error: ..." and

@@ -2779,7 +2779,7 @@ public sealed class SimDataNoticeTests : IDisposable
     }
 
     [Fact]
-    public async Task NotCheckedNotice_ReviewAndUpdate_ReviewsThePackage_AndCancelLeavesTheNoticeOfTheSimDataThatDiffers()
+    public async Task NotCheckedNotice_ReviewAndUpdate_ReviewsTheInstancesOfTheNotice_AndCancelLeavesTheNoticeOfTheSimDataThatDiffers()
     {
         var (vm, _, _) = await WithNotCheckedNoticeAsync();
         SimDataUpdateReviewViewModel? shown = null;
@@ -2792,9 +2792,9 @@ public sealed class SimDataNoticeTests : IDisposable
         await vm.ReviewSimDataNoticeCommand.ExecuteAsync(null);
         await vm.SimDataChecksForTesting;
 
-        shown.Should().NotBeNull("the review of the whole package finds buff_b, which no check compared");
+        shown.Should().NotBeNull("the review of the instances that got no check finds buff_b");
         vm.SimDataNoticeText.Should().Be("The SimData of buff_b differs from its tuning in 1 value.",
-            "the review compared every SimData: the sentence about the instances goes, and buff_b gets the notice that its check would have made");
+            "the review compared the SimData of every instance of the sentence: the sentence goes, and buff_b gets the notice that its check would have made");
         vm.StatusMessage.Should().Be(MainWindowViewModel.SimDataNotUpdatedStatus);
     }
 
@@ -2855,20 +2855,110 @@ public sealed class SimDataNoticeTests : IDisposable
     [Fact]
     public async Task NotCheckedNotice_ASecondCommandAddsItsInstances_AndTheCountDoesNotGoDown()
     {
-        // The combined tuning skips every instance. A module tuning file then skips only the module group: the
-        // instances of the first command still got no check, so the count stays the union of both.
+        // The module tuning file skips the module group. The combined tuning then skips every instance, so it adds
+        // buff_b. A second commit of the module tuning file skips fewer instances, and the count stays.
         const int modules = MainWindowViewModel.SimDataRestoreCheckLimit + 1;
         var combined = new ResourceKey(SimDataCheckInput.CombinedTuningTypeId, 0, 0x99);
         var package = CreatePackageWithModuleTuning(modules);
         package.AddResource(combined, CombinedTuning(5));
         package.AddResource(SimDataB, SimData("buff_b", 5));
         var vm = await OpenAsync(package);
-        await ReplaceAsync(vm, combined, CombinedTuning(7));
-        vm.SimDataNoticeText.Should().Be(NotCheckedNotice(modules + 1));
-
         await CommitTuningAsync(vm, ModuleTuningKey, ModuleTuningText(5));
+        vm.SimDataNoticeText.Should().Be(NotCheckedNotice(modules));
 
-        vm.SimDataNoticeText.Should().Be(NotCheckedNotice(modules + 1));
+        await ReplaceAsync(vm, combined, CombinedTuning(7));
+        vm.SimDataNoticeText.Should().Be(NotCheckedNotice(modules + 1), "the second command adds the instance of buff_b");
+
+        await CommitTuningAsync(vm, ModuleTuningKey, ModuleTuningText(6));
+        vm.SimDataNoticeText.Should().Be(NotCheckedNotice(modules + 1), "buff_b still got no check");
+    }
+
+    [Fact]
+    public async Task NotCheckedNotice_AReviewWithOneSimDataThatCannotBeRead_KeepsOnlyTheInstanceOfThatSimData()
+    {
+        // The review compares every instance but one, whose SimData is damaged. Only that instance stays in the count.
+        const int extra = MainWindowViewModel.SimDataRestoreCheckLimit;
+        var combined = new ResourceKey(SimDataCheckInput.CombinedTuningTypeId, 0, 0x99);
+        var package = CreatePackageWithCombinedTuning(combined);
+        package.AddResource(SimDataB, SimData("buff_b", 5));
+        package.AddResource(new ResourceKey(SimDataTuningCheck.SimDataTypeId, BuffGroup, 0x500), "DATA is damaged"u8.ToArray());
+        for (ulong i = 0; i < extra; i++)
+            package.AddResource(new ResourceKey(SimDataTuningCheck.SimDataTypeId, BuffGroup, 100 + i), SimData($"buff_x{i}", 9));
+        var vm = await OpenAsync(package);
+        await ReplaceAsync(vm, combined, CombinedTuning(7));
+        vm.SimDataNoticeText.Should().Be(NotCheckedNotice(extra + 2));
+
+        await vm.ReviewSimDataNoticeCommand.ExecuteAsync(null);
+        await vm.SimDataChecksForTesting;
+
+        vm.SimDataNoticeText.Should().Be(
+            "The SimData of buff_b differs from its tuning in 1 value. The SimData of 1 instance was not checked against its tuning.",
+            vm.StatusMessage);
+    }
+
+    [Fact]
+    public async Task NotCheckedNotice_ReviewAndUpdate_DoesNotReviewASimDataThatTheNoticeDoesNotName()
+    {
+        // buff_b differs from its tuning file from the start: it has no notice, and the commit of the module tuning
+        // file skips only the module group. So the review of the notice may not offer to write buff_b.
+        const int modules = MainWindowViewModel.SimDataRestoreCheckLimit + 1;
+        var package = CreatePackageWithModuleTuning(modules);
+        package.AddResource(TuningB, Tuning("buff_b", 2, 5));
+        package.AddResource(SimDataB, SimData("buff_b", 3));
+        var vm = await OpenAsync(package);
+        await CommitTuningAsync(vm, ModuleTuningKey, ModuleTuningText(5));
+        vm.SimDataNoticeText.Should().Be(NotCheckedNotice(modules));
+        SimDataUpdateReviewViewModel? shown = null;
+        _ops.OnSimDataUpdate = review =>
+        {
+            shown = review;
+            return false;
+        };
+
+        await vm.ReviewSimDataNoticeCommand.ExecuteAsync(null);
+        await vm.SimDataChecksForTesting;
+
+        shown.Should().NotBeNull();
+        shown!.Items.Should().HaveCount(modules);
+        shown.Items.Select(i => i.Key).Should().NotContain(SimDataB);
+    }
+
+    [Fact]
+    public async Task Commit_OfAModuleTuningThatCannotBeRead_KeepsTheNoticeOfTheModuleSimData()
+    {
+        // The file has no end tag. The class of the SimData can be in it, so the check compared nothing: "agrees"
+        // would take away a notice that is still true.
+        var vm = await OpenAsync(CreatePackageWithModuleTuning());
+        await CommitTuningAsync(vm, ModuleTuningKey, ModuleTuningText(5));
+        const string notice = "The SimData of ui.ui_tuning.UiTuning differs from its tuning in 1 value.";
+        vm.SimDataNoticeText.Should().Be(notice);
+
+        await CommitTuningAsync(vm, ModuleTuningKey, "<M n=\"ui.ui_tuning\" s=\"16\"><C n=\"UiTuning\"><T n=\"c\">6</T></C>");
+
+        vm.SimDataNoticeText.Should().Be(notice);
+    }
+
+    [Fact]
+    public async Task NotCheckedNotice_AReviewWithAModuleTuningThatCannotBeRead_KeepsTheCount()
+    {
+        const int modules = MainWindowViewModel.SimDataRestoreCheckLimit + 1;
+        var vm = await OpenAsync(CreatePackageWithModuleTuning(modules));
+        await CommitTuningAsync(vm, ModuleTuningKey, "<M n=\"ui.ui_tuning\" s=\"16\"><C n=\"UiTuning\"><T n=\"c\">6</T></C>");
+        vm.SimDataNoticeText.Should().Be(NotCheckedNotice(modules));
+        SimDataUpdateReviewViewModel? shown = null;
+        _ops.OnSimDataUpdate = review =>
+        {
+            shown = review;
+            return false;
+        };
+
+        await vm.ReviewSimDataNoticeCommand.ExecuteAsync(null);
+        await vm.SimDataChecksForTesting;
+
+        vm.SimDataNoticeText.Should().Be(NotCheckedNotice(modules), "no SimData was compared");
+        shown.Should().NotBeNull("the review lists the SimData that it cannot compare, with the reason");
+        shown!.Items.Should().HaveCount(modules).And.OnlyContain(i => i.Result.Outcome == SimDataUpdateOutcome.Error
+            && i.Result.Error!.Contains("the module tuning", StringComparison.Ordinal));
     }
 
     [Fact]

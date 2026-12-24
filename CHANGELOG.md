@@ -162,7 +162,9 @@ The close of the main window while an external program is open (#324):
 - `ts4tools simdata check <path>... [--json] [--all]` lists the SimData values that differ from the tuning of the
   same instance (#295). It only reads. It does not judge enum values and defaults. Exit code 1 means a difference, or
   a path or resource that cannot be read. A folder of packages (a Mods folder) is such a path: give each package. For
-  the root of a Sims 4 Studio export, the error says to give each subfolder. A folder that is read by its file names and
+  the root of a Sims 4 Studio export, the error says to give each subfolder. When a module tuning file (type
+  `0x03B33DDF`) of the input cannot be read, a SimData that has no tuning and whose name has the form `module.Class`
+  gets an error that names the file, not "no tuning": its class can be in that file (#355). A folder that is read by its file names and
   also holds package files gets a `warning:` line with their number (#320). `--json` gives the path of the file in
   `source` and `tuningSource` (for a package, the package path) and the keys in `key` and `tuningKey`. The
   library has the same check: `SimDataCheckInput`, `SimDataTuningCheck`,
@@ -211,7 +213,8 @@ The close of the main window while an external program is open (#324):
   SimData with a notice, because such a tuning pairs with SimData of other instances. A restore of such a tuning runs
   the check for the same SimData as a commit of it, with the same limit of 32 instances. Above the limit, its status
   says to use Tools > Update SimData from Tuning with every row selected (Edit > Select All, with the filter off).
-  The check keeps the notice when a combined tuning of the package cannot be read. A check or a review that cannot
+  The check keeps the notice when a combined tuning of the package cannot be read, and the notice of a module SimData
+  when a module tuning file cannot be read. A check or a review that cannot
   compare a SimData (for example, its tuning cannot be read) keeps its notice. The notice stays with its SimData when
   you save, and it goes to the new SimData when an import, a paste or a change from outside the editor replaces it.
   The check never changes a SimData, and a tuning with no SimData gets none. The setting "Check the SimData after a
