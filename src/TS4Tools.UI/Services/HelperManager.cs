@@ -790,9 +790,9 @@ public sealed class HelperInstance
             // Write the resource data to the file of the run, in the folder of kept edits (or in the temporary folder
             // when that folder takes no file). The path is known before each write, so that the finally block deletes
             // a file that a failed write left.
-            tempFile = await ExternalEditFolder.WriteNewFileAsync(FileSystemService.Instance, fileName,
+            tempFile = await ExternalEditFolder.WriteNewFileAsync(FileSystem, fileName,
                 resourceData.ToArray(), path => tempFile = path);
-            lastWriteTime = File.GetLastWriteTimeUtc(tempFile);
+            lastWriteTime = await FileSystem.GetLastWriteTimeUtcAsync(tempFile);
 
             // Expand command line
             var (cmd, args) = ExpandArgumentList(tempFile, properties);
@@ -807,7 +807,7 @@ public sealed class HelperInstance
             processExited?.Invoke();
             inExitCallback = false;
 
-            state = CheckFile(tempFile, lastWriteTime);
+            state = await CheckFileAsync(tempFile, lastWriteTime);
             if (exitCode != 0)
             {
                 // Planned difference from legacy: legacy reads nothing after an exit code that is not zero and
@@ -828,7 +828,7 @@ public sealed class HelperInstance
             // Check for modifications. A file that is gone is read too, as before: the read fails and says so.
             if (state != HelperFileState.NoChanges)
             {
-                var modifiedData = await File.ReadAllBytesAsync(tempFile);
+                var modifiedData = await FileSystem.ReadAllBytesAsync(tempFile);
                 return new HelperExecutionResult
                 {
                     Success = true,
@@ -845,7 +845,7 @@ public sealed class HelperInstance
             // With no path, the run stopped before the write of its file: there is no file to keep.
             if (tempFile != null)
             {
-                if (inExitCallback) state = CheckFile(tempFile, lastWriteTime);
+                if (inExitCallback) state = await CheckFileAsync(tempFile, lastWriteTime);
                 keptFile = await KeepFileAsync(tempFile, state, given: null);
             }
 
@@ -858,12 +858,13 @@ public sealed class HelperInstance
         }
         finally
         {
-            // Delete the file of the run, unless it is kept
+            // Delete the file of the run, unless it is kept. The delete does nothing for a missing file and ignores a
+            // failure. The try block is for a fault of the service itself: no cleanup error may leave this method.
             try
             {
-                if (keptFile == null && tempFile != null && File.Exists(tempFile))
+                if (keptFile == null && tempFile != null)
                 {
-                    File.Delete(tempFile);
+                    await FileSystem.DeleteFileAsync(tempFile);
                 }
             }
             catch
@@ -873,7 +874,7 @@ public sealed class HelperInstance
         }
     }
 
-    /// <summary>What the file of a helper that ended can hold; see <see cref="CheckFile"/>.</summary>
+    /// <summary>What the file of a helper that ended can hold; see <see cref="CheckFileAsync"/>.</summary>
     internal enum HelperFileState
     {
         /// <summary>The helper is read-only, or the write time did not change and the helper does not ignore it.</summary>
@@ -903,13 +904,13 @@ public sealed class HelperInstance
     /// Planned difference from legacy: a write time that cannot be read counts as one that can hold changes, so the
     /// file is read or kept. Legacy lets the exception end the edit and deletes the file.
     /// </remarks>
-    internal HelperFileState CheckFile(string file, DateTime writtenTime)
+    internal async Task<HelperFileState> CheckFileAsync(string file, DateTime writtenTime)
     {
         if (IsReadOnly) return HelperFileState.NoChanges;
-        if (!File.Exists(file)) return HelperFileState.Gone;
+        if (!await FileSystem.FileExistsAsync(file)) return HelperFileState.Gone;
         try
         {
-            if (WriteTimeReader(file) != writtenTime) return HelperFileState.Changed;
+            if (await WriteTimeReader(file) != writtenTime) return HelperFileState.Changed;
         }
         catch (Exception)
         {
@@ -927,11 +928,11 @@ public sealed class HelperInstance
     /// The file to keep when its changes were not read: after an exit with an error code, after a read that failed,
     /// and after a processExited callback that threw. Each of these places builds the kept file here, so that they
     /// cannot differ. Null if there is nothing to keep: the file is <see cref="HelperFileState.NoChanges"/>, gone
-    /// (also when it went away after <see cref="CheckFile"/> or during the comparison), or known to hold the data
+    /// (also when it went away after <see cref="CheckFileAsync"/> or during the comparison), or known to hold the data
     /// that the helper received.
     /// </summary>
     /// <param name="file">The file of the helper.</param>
-    /// <param name="state">What <see cref="CheckFile"/> said about the file.</param>
+    /// <param name="state">What <see cref="CheckFileAsync"/> said about the file.</param>
     /// <param name="given">
     /// The data that was written for the helper, to compare a <see cref="HelperFileState.MaybeChanged"/> file with;
     /// null for no comparison. Only the exit with an error code compares (issue #179). That exit reads nothing
@@ -947,31 +948,57 @@ public sealed class HelperInstance
     private async Task<HelperUnreadFile?> KeepFileAsync(string file, HelperFileState state,
         ReadOnlyMemory<byte>? given)
     {
-        if (state is not (HelperFileState.Changed or HelperFileState.MaybeChanged) || !File.Exists(file)) return null;
+        if (state is not (HelperFileState.Changed or HelperFileState.MaybeChanged) || !await FileSystem.FileExistsAsync(file)) return null;
         if (state == HelperFileState.Changed || given is not { } data) return new HelperUnreadFile(file, state == HelperFileState.Changed);
 
         try
         {
             // The length first, so that a file of another size is not read.
-            if (new FileInfo(file).Length != data.Length) return new HelperUnreadFile(file, true);
+            if (await FileSystem.GetFileLengthAsync(file) != data.Length) return new HelperUnreadFile(file, true);
             var content = await ContentReader(file);
             return content.AsSpan().SequenceEqual(data.Span) ? null : new HelperUnreadFile(file, true);
         }
         catch (Exception)
         {
-            // The content is not known: the file can hold changes. Every failure counts, as in CheckFile: this method
-            // also runs in the catch block of ExecuteWithFileAsync, where an exception would leave ExecuteAsync with
-            // no result and the file would be deleted. No cancellation token exists here. A file that went away
+            // The content is not known: the file can hold changes. Every failure counts, as in CheckFileAsync: this
+            // method also runs in the catch block of ExecuteWithFileAsync, where an exception would leave ExecuteAsync
+            // with no result and the file would be deleted. No cancellation token exists here. A file that went away
             // during the comparison is not kept: the result would name a file that does not exist.
-            return File.Exists(file) ? new HelperUnreadFile(file, false) : null;
+            return await FileSystem.FileExistsAsync(file) ? new HelperUnreadFile(file, false) : null;
         }
     }
 
-    /// <summary>Reads the content of the helper file for the comparison after an error exit (replaceable for tests).</summary>
-    internal Func<string, Task<byte[]>> ContentReader { get; set; } = path => File.ReadAllBytesAsync(path);
+    /// <summary>
+    /// The file system for every call on the file of the run. The file is in the folder of kept edits below the
+    /// Documents folder, which can be a network share, so each call runs off the calling thread (GitHub issue 374,
+    /// see the remarks of <see cref="IFileSystemService"/>). The real service by default. Tests can replace it. The
+    /// view model does not give its own service here: its tests run helpers on real files with a mock file system.
+    /// </summary>
+    internal IFileSystemService FileSystem { get; set; } = FileSystemService.Instance;
 
-    /// <summary>Reads the write time of the helper file after the helper ended (replaceable for tests).</summary>
-    internal Func<string, DateTime> WriteTimeReader { get; set; } = File.GetLastWriteTimeUtc;
+    private Func<string, Task<byte[]>>? _contentReader;
+    private Func<string, Task<DateTime>>? _writeTimeReader;
+
+    /// <summary>
+    /// Reads the content of the helper file for the comparison after an error exit (replaceable for tests). By
+    /// default <see cref="FileSystem"/> reads it.
+    /// </summary>
+    internal Func<string, Task<byte[]>> ContentReader
+    {
+        get => _contentReader ?? (path => FileSystem.ReadAllBytesAsync(path));
+        set => _contentReader = value;
+    }
+
+    /// <summary>
+    /// Reads the write time of the helper file after the helper ended (replaceable for tests). By default
+    /// <see cref="FileSystem"/> reads it. The read of the write time right after the write of the file does not use
+    /// it.
+    /// </summary>
+    internal Func<string, Task<DateTime>> WriteTimeReader
+    {
+        get => _writeTimeReader ?? FileSystem.GetLastWriteTimeUtcAsync;
+        set => _writeTimeReader = value;
+    }
 
     private async Task<HelperExecutionResult> ExecuteWithClipboardAsync(
         ReadOnlyMemory<byte> resourceData,
