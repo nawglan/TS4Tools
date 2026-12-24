@@ -17,10 +17,11 @@ namespace TS4Tools.Wrappers;
 /// check nor the update (<see cref="UpdateAsync"/>) makes a SimData.</para>
 /// <para>What the check reads. With no SimData in the input, it reads nothing. Else it reads no resource other than
 /// these: each SimData; each combined tuning; each other resource that has the instance of a SimData; and every
-/// module tuning file (type 0x03B33DDF) that was not read yet, the first time that a SimData with no instance tuning
-/// has an instance name that no module class that was read has. So the check does not read a module tuning file that
-/// no SimData needs, and damage in such a file gives no error. <see cref="CanBeTuning"/> decides if the data of a
-/// resource that is not a SimData is tuning.</para>
+/// module tuning file (type 0x03B33DDF) that was not read yet, the first time that a SimData for which no instance
+/// tuning was chosen (none has its instance, or several have it and none gives its group) has an instance name that
+/// no module class that was read has. So the check does not read a module tuning file that no SimData needs, and
+/// damage in such a file gives no error. <see cref="CanBeTuning"/> decides if the data of a resource that is not a
+/// SimData is tuning.</para>
 /// <para>Errors. A SimData that cannot be read gives an error result, and the check goes on with the others. A
 /// combined tuning that cannot be read gives one error result of its own, with the key of the combined tuning, before
 /// the results of the SimData (<see cref="CheckAsync"/>): no SimData gets that error. A resource with the instance of
@@ -29,7 +30,8 @@ namespace TS4Tools.Wrappers;
 /// instance. When a tuning file of type 0x03B33DDF cannot be read (the full XML reader decides, not a test of its
 /// first bytes), a SimData gets an error result that names the file when no instance tuning (a tuning that is not a
 /// module) has its instance and it has a name of the form <c>module.Class</c> that no tuning that was read states:
-/// its class can be in that file. A read that fails gives no error to any other SimData.</para>
+/// its class can be in that file. Apart from the cases of this paragraph, a read that fails gives no error to a
+/// SimData.</para>
 /// </remarks>
 public sealed class SimDataCheckInput
 {
