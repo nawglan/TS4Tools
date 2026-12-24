@@ -160,6 +160,22 @@ public sealed class FileSystemService : IFileSystemService
         => File.GetLastWriteTimeUtc(path);
 
     /// <inheritdoc />
+    public Task<DateTime> GetLastWriteTimeUtcAsync(string path)
+        => Task.Run(() =>
+        {
+            Work(nameof(GetLastWriteTimeUtcAsync), path);
+            return File.GetLastWriteTimeUtc(path);
+        });
+
+    /// <inheritdoc />
+    public Task<long> GetFileLengthAsync(string path)
+        => Task.Run(() =>
+        {
+            Work(nameof(GetFileLengthAsync), path);
+            return new FileInfo(path).Length;
+        });
+
+    /// <inheritdoc />
     public void CreateDirectory(string path)
         => Directory.CreateDirectory(path);
 

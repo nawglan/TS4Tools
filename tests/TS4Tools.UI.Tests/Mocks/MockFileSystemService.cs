@@ -19,8 +19,9 @@ namespace TS4Tools.UI.Tests.Mocks;
 /// <para>
 /// The real service runs every <c>Async</c> method off the calling thread (GitHub issue 204; FileSystemServiceTests
 /// tests that). The mock does the same for <see cref="WriteAllBytesAsync"/>, <see cref="FileExistsAsync"/>,
-/// <see cref="DeleteFileAsync"/>, <see cref="GetPathKindsAsync"/>, <see cref="CreateDirectoryAsync"/> and
-/// <see cref="GetFileNamesAsync"/>, which the tests of the UI thread block. Its
+/// <see cref="DeleteFileAsync"/>, <see cref="GetPathKindsAsync"/>, <see cref="CreateDirectoryAsync"/>,
+/// <see cref="GetFileNamesAsync"/>, <see cref="GetLastWriteTimeUtcAsync"/> and <see cref="GetFileLengthAsync"/>, which
+/// the tests of the UI thread block. Its
 /// <see cref="ReadAllBytesAsync"/>, <see cref="ReadAllTextAsync"/> and <see cref="WriteAllTextAsync"/> run on the
 /// calling thread: many tests drive a command with no UI context and expect it to reach a gate in such a read before
 /// the call returns, and with a hop the command would go on on a thread-pool thread at the same time as the test.
@@ -350,12 +351,42 @@ public sealed class MockFileSystemService : IFileSystemService
     /// <summary>If set, each read of a write time throws it.</summary>
     public Exception? LastWriteTimeFailure { get; set; }
 
+    /// <summary>
+    /// Runs at the start of <see cref="GetLastWriteTimeUtc"/> (also of <see cref="GetLastWriteTimeUtcAsync"/>), on the
+    /// calling thread and before the answer: a test can record the thread, or block the call.
+    /// </summary>
+    public Action<string>? OnGetLastWriteTime { get; set; }
+
     public DateTime GetLastWriteTimeUtc(string path)
     {
+        if (OnGetLastWriteTime is { } onGet) FakeFailures.Run(nameof(OnGetLastWriteTime), () => onGet(path), FakeFailureScope.AssertionsOnly);
         Log($"GetLastWriteTimeUtc: {path}");
         if (LastWriteTimeFailure is { } error) throw error;
         lock (_lock) return _lastWriteTimes.TryGetValue(path, out var time) ? time : DateTime.MinValue;
     }
+
+    /// <summary>
+    /// <see cref="GetLastWriteTimeUtc"/> on a thread-pool thread, as the real service does:
+    /// <see cref="OnGetLastWriteTime"/> and <see cref="LastWriteTimeFailure"/> run there, and the log names the call
+    /// "GetLastWriteTimeUtc".
+    /// </summary>
+    public Task<DateTime> GetLastWriteTimeUtcAsync(string path) => Task.Run(() => GetLastWriteTimeUtc(path));
+
+    /// <summary>
+    /// The length of a file of the mock (bytes; a text file counts its UTF-8 bytes), on a thread-pool thread as the
+    /// real service does. It throws a <see cref="FileNotFoundException"/> for a missing file and logs
+    /// "GetFileLengthAsync".
+    /// </summary>
+    public Task<long> GetFileLengthAsync(string path) => Task.Run(() =>
+    {
+        Log($"GetFileLengthAsync: {path}");
+        lock (_lock)
+        {
+            if (_files.TryGetValue(path, out var bytes)) return (long)bytes.Length;
+            if (_textFiles.TryGetValue(path, out var text)) return System.Text.Encoding.UTF8.GetByteCount(text);
+        }
+        throw new FileNotFoundException($"Mock file not found: {path}", path);
+    });
 
     /// <summary>If set, a create of a folder throws the exception that it returns for the path; null for none.</summary>
     public Func<string, Exception?>? CreateDirectoryError { get; set; }

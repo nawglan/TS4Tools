@@ -92,9 +92,24 @@ public interface IFileSystemService
     Task DeleteFileAsync(string path);
 
     /// <summary>
-    /// Gets the last write time of a file in UTC.
+    /// Gets the last write time of a file in UTC. It blocks the calling thread: only for a local file. For a path
+    /// that the user chose and for the file of an external edit, use <see cref="GetLastWriteTimeUtcAsync"/>.
     /// </summary>
     DateTime GetLastWriteTimeUtc(string path);
+
+    /// <summary>
+    /// <see cref="GetLastWriteTimeUtc"/> off the calling thread (see the remarks of the interface), with the same
+    /// contract: a file that is missing gives the time that <see cref="File.GetLastWriteTimeUtc(string)"/> gives for
+    /// it (the year 1601) and no exception, and a path that cannot be asked throws (<see cref="IOException"/>,
+    /// <see cref="UnauthorizedAccessException"/>).
+    /// </summary>
+    Task<DateTime> GetLastWriteTimeUtcAsync(string path);
+
+    /// <summary>
+    /// Gets the length of a file in bytes, off the calling thread (see the remarks of the interface). It throws when
+    /// the file is missing (<see cref="FileNotFoundException"/>) or cannot be asked.
+    /// </summary>
+    Task<long> GetFileLengthAsync(string path);
 
     /// <summary>
     /// Creates a directory if it doesn't exist.
