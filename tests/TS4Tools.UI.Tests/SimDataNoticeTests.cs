@@ -2370,11 +2370,7 @@ public sealed class SimDataNoticeTests : IDisposable
         // The SimData has no tuning file of its own: its tuning is in the combined tuning, under another key
         // instance. The SimData gets its notice from a replace of the SimData.
         var combined = new ResourceKey(SimDataCheckInput.CombinedTuningTypeId, 0, 0x99);
-        var package = DbpfPackage.CreateNew();
-        package.AddResource(combined, Encoding.UTF8.GetBytes(
-            "<?xml version=\"1.0\" encoding=\"utf-8\"?><combined><R n=\"buff\">"
-            + TuningText("buff_b", 2, 5).Replace("<?xml version=\"1.0\" encoding=\"utf-8\"?>", "")
-            + "</R></combined>"));
+        var package = CreatePackageWithCombinedTuning(combined);
         package.AddResource(SimDataB, SimData("buff_b", 3));
         var vm = await OpenAsync(package);
         _fileSystem.SetupFile("/in/buff_b.bin", SimData("buff_b", 4));
@@ -2393,6 +2389,104 @@ public sealed class SimDataNoticeTests : IDisposable
             "a combined tuning pairs with SimData of other instances, so its delete checks every notice");
         vm.HasSimDataNotice.Should().BeFalse("no tuning pairs with the SimData now");
         vm.SimDataNoticeText.Should().BeEmpty();
+    }
+
+    /// <summary>A package with the combined tuning <paramref name="combined"/>, which holds the tuning of buff_b.</summary>
+    private static DbpfPackage CreatePackageWithCombinedTuning(ResourceKey combined)
+    {
+        var package = DbpfPackage.CreateNew();
+        package.AddResource(combined, Encoding.UTF8.GetBytes(
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?><combined><R n=\"buff\">"
+            + TuningText("buff_b", 2, 5).Replace("<?xml version=\"1.0\" encoding=\"utf-8\"?>", "")
+            + "</R></combined>"));
+        return package;
+    }
+
+    [Fact]
+    public async Task DeleteAndRestore_OfACombinedTuning_BringsTheNoticeBack()
+    {
+        // The delete removes the notice (no tuning pairs with the SimData then). The restore pairs them again, so it
+        // must check the SimData: else the SimData differs from its tuning and has no notice (D-0010).
+        var combined = new ResourceKey(SimDataCheckInput.CombinedTuningTypeId, 0, 0x99);
+        var package = CreatePackageWithCombinedTuning(combined);
+        package.AddResource(SimDataB, SimData("buff_b", 3));
+        var vm = await OpenAsync(package);
+        _fileSystem.SetupFile("/in/buff_b.bin", SimData("buff_b", 4));
+        _ops.ReplaceFiles.Enqueue("/in/buff_b.bin");
+        await SelectAsync(vm, SimDataB);
+        await vm.ReplaceResourceCommand.ExecuteAsync(null);
+        await vm.SimDataChecksForTesting;
+        vm.HasSimDataNotice.Should().BeTrue("the SimData differs from the combined tuning in mood_weight");
+        string before = vm.SimDataNoticeText;
+        await SelectAsync(vm, combined);
+        vm.ToggleDeletedCommand.Execute(null);
+        await vm.SimDataChecksForTesting;
+        vm.HasSimDataNotice.Should().BeFalse("no tuning pairs with the SimData while the combined tuning is deleted");
+
+        vm.ToggleDeletedCommand.Execute(null);
+        await vm.SimDataChecksForTesting;
+
+        vm.HasSimDataNotice.Should().BeTrue("the restore pairs the SimData with the combined tuning again");
+        vm.SimDataNoticeText.Should().Be(before);
+        vm.StatusMessage.Should().Be("Restored 1 resource(s)");
+    }
+
+    [Fact]
+    public async Task DeleteAndRestore_OfAModuleTuning_BringsTheNoticeBack()
+    {
+        var moduleTuning = new ResourceKey(SimDataCheckInput.ModuleTuningTypeId, 0, 0x10);
+        var moduleSimData = new ResourceKey(SimDataTuningCheck.SimDataTypeId, SimDataTuningCheck.ModuleGroup, 0x20);
+        var package = DbpfPackage.CreateNew();
+        package.AddResource(moduleTuning,
+            "<M n=\"ui.ui_tuning\" s=\"16\"><C n=\"UiTuning\"><T n=\"c\">4</T></C></M>"u8.ToArray());
+        package.AddResource(moduleSimData, ModuleSimData("ui.ui_tuning.UiTuning", 4));
+        var vm = await OpenAsync(package);
+        _fileSystem.SetupFile("/in/module.bin", ModuleSimData("ui.ui_tuning.UiTuning", 5));
+        _ops.ReplaceFiles.Enqueue("/in/module.bin");
+        await SelectAsync(vm, moduleSimData);
+        await vm.ReplaceResourceCommand.ExecuteAsync(null);
+        await vm.SimDataChecksForTesting;
+        vm.HasSimDataNotice.Should().BeTrue("the module SimData differs from its module class in c");
+        string before = vm.SimDataNoticeText;
+        await SelectAsync(vm, moduleTuning);
+        vm.ToggleDeletedCommand.Execute(null);
+        await vm.SimDataChecksForTesting;
+        vm.HasSimDataNotice.Should().BeFalse("no tuning pairs with the module SimData while the module tuning is deleted");
+
+        vm.ToggleDeletedCommand.Execute(null);
+        await vm.SimDataChecksForTesting;
+
+        vm.HasSimDataNotice.Should().BeTrue("the restore pairs the module SimData with the module tuning again");
+        vm.SimDataNoticeText.Should().Be(before);
+        vm.StatusMessage.Should().Be("Restored 1 resource(s)");
+    }
+
+    [Fact]
+    public async Task DeleteAndRestore_OfACombinedTuning_WithSimDataOfMoreInstancesThanTheLimit_StartsNoCheck_AndTheStatusSaysToSelectEveryRow()
+    {
+        // No SimData has a notice, so above the limit the restore checks none of them.
+        const int count = MainWindowViewModel.SimDataRestoreCheckLimit + 1;
+        var combined = new ResourceKey(SimDataCheckInput.CombinedTuningTypeId, 0, 0x99);
+        var package = CreatePackageWithCombinedTuning(combined);
+        for (ulong i = 0; i < count; i++)
+        {
+            package.AddResource(new ResourceKey(SimDataTuningCheck.SimDataTypeId, BuffGroup, 100 + i), SimData($"buff_x{i}", 9));
+        }
+
+        var vm = await OpenAsync(package);
+        await SelectAsync(vm, combined);
+        vm.ToggleDeletedCommand.Execute(null);
+        await vm.SimDataChecksForTesting;
+        int started = vm.SimDataChecksStartedForTesting;
+
+        vm.ToggleDeletedCommand.Execute(null);
+        await vm.SimDataChecksForTesting;
+
+        vm.SimDataChecksStartedForTesting.Should().Be(started, "no SimData has a notice, and the restore is a batch");
+        vm.HasSimDataNotice.Should().BeFalse();
+        vm.StatusMessage.Should().Be(
+            $"Restored 1 resource(s). The SimData of {count} instances was not checked against its tuning: with the filter off, use Edit > Select All and then Tools > Update SimData from Tuning.",
+            "the selected row is the combined tuning, so the review needs every row selected");
     }
 
     [Fact]

@@ -1461,17 +1461,23 @@ public partial class MainWindowViewModel
         // starts the check of each SimData that it restored, and of the SimData of each tuning that it restored: the
         // other one of the pair can have changed while this one was marked (issue #347). A delete of a tuning starts
         // the check of a SimData of its instance with a notice: the notice counts the values of that tuning
-        // (issue #351). Above a limit, a restore checks only the SimData with a notice, and the status counts the
-        // instances that it did not check.
-        int notChecked = NoteSimDataDeletedMarksChanged(restored, deleted);
+        // (issue #351). A restore of a combined tuning or a module tuning file starts the check of every live SimData
+        // of the package. Above a limit, a restore checks only the SimData with a notice, and the status counts the
+        // instances that it did not check. Tools > Update SimData from Tuning reviews the instances of the selected
+        // rows: after a restore of a combined or module tuning, the selected row is that tuning, so the status says
+        // to select every row (with no filter, Edit > Select All selects every row, and the review takes the package).
+        var skip = NoteSimDataDeletedMarksChanged(restored, deleted);
 
         SetPackageDirty(true);
         OnSelectionStateChanged();
+        string notCheckedText = $"The SimData of {SimDataUpdateReviewViewModel.Count(skip.NotChecked, "instance")} was not checked against its tuning";
         StatusMessage = target
             ? $"Marked {items.Count} resource(s) deleted"
-            : notChecked == 0
+            : skip.NotChecked == 0
                 ? $"Restored {items.Count} resource(s)"
-                : $"Restored {items.Count} resource(s). The SimData of {SimDataUpdateReviewViewModel.Count(notChecked, "instance")} was not checked against its tuning: use Tools > Update SimData from Tuning.";
+                : skip.WholePackage
+                    ? $"Restored {items.Count} resource(s). {notCheckedText}: with the filter off, use Edit > Select All and then Tools > Update SimData from Tuning."
+                    : $"Restored {items.Count} resource(s). {notCheckedText}: use Tools > Update SimData from Tuning.";
     }
 
     /// <summary>

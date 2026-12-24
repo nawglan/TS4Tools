@@ -190,16 +190,18 @@ The close of the main window while an external program is open (#324):
   shows it again. A restore of a SimData, or of its tuning, runs the check for that SimData, with or without a
   notice, because a commit while one of the two was marked deleted compared nothing; a restore that covers more than
   32 instances at once runs it only for the SimData with a notice, and its status gives the number of instances that
-  it did not check and names Tools > Update SimData from Tuning. A delete of the tuning of a SimData with a notice runs
-  the check at once. The check compares the SimData with another tuning that still pairs with it (for example a
+  it did not check and names Tools > Update SimData from Tuning. A delete of the tuning of a SimData with a notice
+  runs the check at once. The check compares the SimData with another tuning that still pairs with it (for example a
   combined tuning that holds the instance): the notice then gets the new count, or it goes when they agree. With no
   other tuning, the notice goes. A delete of a combined tuning or of a module tuning file runs the check for every
-  SimData with a notice, because such a tuning pairs with SimData of other instances. The check keeps the notice when a combined tuning of the
-  package cannot be read. A check or a review that cannot compare a SimData (for
-  example, its tuning cannot be read) keeps its notice. The notice stays with its SimData when you save, and it goes to the new SimData when an import, a paste
-  or a change from outside the editor replaces it. The check never changes a SimData, and a tuning
-  with no SimData gets none. The setting "Check the SimData after a commit of tuning" (on by default) turns the check
-  off.
+  SimData with a notice, because such a tuning pairs with SimData of other instances. A restore of such a tuning runs
+  the check for every SimData of the package, with the same limit of 32 instances. Above the limit, its status says to
+  select every row with Edit > Select All, with the filter off, and then to use Tools > Update SimData from Tuning.
+  The check keeps the notice when a combined tuning of the package cannot be read. A check or a review that cannot
+  compare a SimData (for example, its tuning cannot be read) keeps its notice. The notice stays with its SimData when
+  you save, and it goes to the new SimData when an import, a paste or a change from outside the editor replaces it.
+  The check never changes a SimData, and a tuning with no SimData gets none. The setting "Check the SimData after a
+  commit of tuning" (on by default) turns the check off.
 - Tools > Update SimData from Tuning reviews the update of the SimData of the instances of the selected rows (#295).
   With no row selected, or with every row selected, it reviews every SimData of the package. When no selected row has
   a SimData of its instance, the status says so. When no SimData differs, the status says if it checked the package or
