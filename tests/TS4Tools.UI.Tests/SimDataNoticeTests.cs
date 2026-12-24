@@ -2142,11 +2142,15 @@ public sealed class SimDataNoticeTests : IDisposable
             secondRound = true;
             return Task.CompletedTask;
         };
+        // With the setting off, the write of buff_a and the commit of the prompt start no check after a commit. Such a
+        // check reads from another task, and its reads would count here. The two notices are there already, and the
+        // review of them does not need the setting.
+        SettingsService.Instance.Settings.CheckSimDataAfterCommit = false;
         int readsInSecondRound = 0;
         vm.SimDataReadForTesting = _ =>
         {
-            // Only the reads of the check before the write hold the busy state (a check after a commit does not).
-            if (secondRound && vm.IsBusy && ++readsInSecondRound == 1) vm.StopBusyCommand.Execute(null);
+            // The first read of the second check before the write: the user presses Stop while it runs.
+            if (secondRound && ++readsInSecondRound == 1) vm.StopBusyCommand.Execute(null);
             return Task.CompletedTask;
         };
         _ops.OnSimDataUpdate = _ => true;
@@ -2719,9 +2723,13 @@ public sealed class SimDataNoticeTests : IDisposable
         };
         vm.SelectedResource = null;
         await vm.PendingSelectionTask;
+        // The rows of buff_a only. The delete hides the notice of buff_a with its SimData, so it starts no check: a
+        // delete of the tuning checks only an instance whose notice is shown. Before issue #357 the tuning of buff_b
+        // was a third row. Its delete starts the check of buff_b (issue #351), which finds no tuning and removes the
+        // notice, so the last assertion passed only while that check had not ended.
         vm.SelectedResources.Add(vm.Resources.Single(r => r.Key == TuningA));
         vm.SelectedResources.Add(vm.Resources.Single(r => r.Key == SimDataA));
-        vm.SelectedResources.Add(vm.Resources.Single(r => r.Key == TuningB));
+        int checksBefore = vm.SimDataChecksStartedForTesting;
         vm.PropertyChanged += handler;
         try
         {
@@ -2733,6 +2741,8 @@ public sealed class SimDataNoticeTests : IDisposable
         }
 
         raised.Should().Be(1, "a delete of several rows raises the change of the notice once");
+        vm.SimDataChecksStartedForTesting.Should().Be(checksBefore, "the notice of buff_a is hidden, so its instance gets no check");
+        await vm.SimDataChecksForTesting;
         vm.SimDataNoticeText.Should().Be("The SimData of buff_b differs from its tuning in 1 value.");
     }
 
