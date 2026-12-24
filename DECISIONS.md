@@ -130,8 +130,9 @@ Options that were not taken:
   of a module tuning file with an XML error now starts the check of the module SimData. "No tuning" counts as "agrees"
   for a notice, so that commit removed a true notice of a SimData that differs, and a review took such an instance out
   of the set with no comparison. The library (`SimDataCheckInput.PairAsync`) now gives an error that names the file to
-  a SimData when no tuning has its instance and it has a name of the form `module.Class` that no tuning that was read
-  states. `ts4tools simdata check` and `simdata update` give
+  a SimData when no instance tuning (a tuning that is not a module) has its instance and it has a name of the form
+  `module.Class` that no tuning that was read states. A file of the module tuning type whose data is not tuning XML,
+  or that is over the size limit, counts as a file that cannot be read. `ts4tools simdata check` and `simdata update` give
   that error too.
 - Keep only the number of skipped instances, with "Review and Update..." of the notice for the whole package. A second
   command with fewer skipped instances made the number go down. The review of the selected rows, which the status of

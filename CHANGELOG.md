@@ -163,9 +163,10 @@ The close of the main window while an external program is open (#324):
   same instance (#295). It only reads. It does not judge enum values and defaults. Exit code 1 means a difference, or
   a path or resource that cannot be read. A folder of packages (a Mods folder) is such a path: give each package. For
   the root of a Sims 4 Studio export, the error says to give each subfolder. When a module tuning file (type
-  `0x03B33DDF`) of the input cannot be read, a SimData gets an error that names the file when no tuning has its
-  instance and it has a name of the form `module.Class` that no tuning that was read states: its class can be in that
-  file (#355). A folder that is read by its file names and
+  `0x03B33DDF`) of the input cannot be read (an XML error, data that is not tuning XML, or a file over the size limit),
+  a SimData gets an error that names the file when no instance tuning (a tuning that is not a module) has its instance
+  and it has a name of the form `module.Class` that no tuning that was read states: its class can be in that file
+  (#355). A folder that is read by its file names and
   also holds package files gets a `warning:` line with their number (#320). `--json` gives the path of the file in
   `source` and `tuningSource` (for a package, the package path) and the keys in `key` and `tuningKey`. The
   library has the same check: `SimDataCheckInput`, `SimDataTuningCheck`,
@@ -214,8 +215,9 @@ The close of the main window while an external program is open (#324):
   SimData with a notice, because such a tuning pairs with SimData of other instances. A restore of such a tuning runs
   the check for the same SimData as a commit of it, with the same limit of 32 instances. Above the limit, its status
   says to use Tools > Update SimData from Tuning with every row selected (Edit > Select All, with the filter off).
-  The check keeps the notice when a combined tuning of the package cannot be read, and the notice of a module SimData
-  when a module tuning file cannot be read. A check or a review that cannot
+  The check keeps the notice when a combined tuning of the package cannot be read. It also keeps the notice of a
+  SimData when a module tuning file cannot be read, no instance tuning has the instance of the SimData, and no tuning
+  that was read states its module class. A check or a review that cannot
   compare a SimData (for example, its tuning cannot be read) keeps its notice. The notice stays with its SimData when
   you save, and it goes to the new SimData when an import, a paste or a change from outside the editor replaces it.
   The check never changes a SimData, and a tuning with no SimData gets none. The setting "Check the SimData after a
