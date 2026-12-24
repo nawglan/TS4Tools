@@ -267,6 +267,50 @@ public sealed class OutsideEditCommitTests : IAsyncDisposable
         await vm.DisposeAsync();
     }
 
+    /// <summary>The folder of kept edits of <see cref="MockFileSystemService"/>.</summary>
+    private static readonly string MockEditsFolder = Path.Combine("/mock/documents", "TS4Tools", "Edits");
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task HelperCommit_DataNotApplied_IsKeptInTheKeptEditsFolder_OrInTempWhenItTakesNoFile(bool folderFails)
+    {
+        // Issue #179: the copy of the data of a helper that was not applied is in Documents/TS4Tools/Edits, which the
+        // view model creates. When that folder takes no file, the copy goes to the temporary folder, as before.
+        var path = await CreatePackageFileAsync(2);
+        var newPath = Path.Combine(_tempDir, "new.package");
+        var vm = await OpenAsync(path);
+        if (folderFails)
+        {
+            _fileSystem.WriteBytesError = file => file.StartsWith(MockEditsFolder, StringComparison.Ordinal)
+                ? new IOException("the drive is full")
+                : null;
+            _fileSystem.FailedWriteLeavesPartialFile = true;
+        }
+
+        var result = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await SelectAsync(vm, 1);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        var helper = await StartHelperAsync(vm, result);
+        _dialogs.SavePaths.Enqueue(newPath);
+        await vm.SaveAsCommand.ExecuteAsync(null);
+        result.SetResult([9, 9]);
+        await helper.WaitAsync(TimeSpan.FromSeconds(30));
+
+        var kept = _fileSystem.SingleFileWith([9, 9]);
+        Path.GetDirectoryName(kept).Should().Be(
+            folderFails ? Path.GetDirectoryName(Path.Combine("/tmp/mock", "x")) : MockEditsFolder);
+        _fileSystem.CreatedDirectories.Should().Contain(MockEditsFolder);
+        if (folderFails)
+        {
+            _fileSystem.WrittenFiles.Keys.Should().NotContain(
+                f => f.StartsWith(MockEditsFolder, StringComparison.Ordinal), "a failed write leaves no part of a file");
+        }
+
+        vm.StatusMessage.Should().EndWith($"The edited data was kept: {kept}");
+        await vm.DisposeAsync();
+    }
+
     [Fact]
     public async Task HexEditor_SaveAsWhileTheEditorRan_TwoResourcesWithTheKey_SaysWhy_AndKeepsTheData()
     {

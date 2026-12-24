@@ -49,6 +49,52 @@ Links:
 - The issue, the pull request, the design document.
 ```
 
+## D-0013: kept edits live in Documents/TS4Tools/Edits
+
+- Date: 2026-12-24
+- Written: 2026-12-24
+- Status: accepted
+
+Context: The text editor, the hex editor and the helpers work on a file of the resource. When the application
+cannot apply the changes in that file, it keeps the file and names it in the status bar. These files were in the
+temporary folder of the system, as in s4pe. The system can clear that folder, and the next status message removes
+the path, so a user could lose a kept edit or not find it again (issue
+[#179](https://github.com/nawglan/TS4Tools/issues/179)).
+
+Decision:
+
+- The files of external edits go to `<Documents>/TS4Tools/Edits`: the file of one run of the text editor, the hex
+  editor or a helper, the file of the hex editor of a row of the property grid, and the copy of data of a helper
+  that was not applied. The names of the files do not change. A file that holds no edit is deleted after the run,
+  so in normal use the folder holds only kept edits.
+- The application creates the folder at the first run that needs it. It decides the folder once for each run. When
+  the system gives no Documents folder, the folder cannot be created, or the write of the file in it fails, the file
+  goes to the temporary folder of the system, so that an edit never fails because of the new folder.
+- Tools > Open Kept Edits Folder opens the folder in the file manager, so the user can find a kept file after the
+  status message is gone. The command does not create the folder.
+- The file of Edit > Open in Text Editor stays in the temporary folder: the application never reads it back, so it
+  never holds a kept edit.
+
+Options that were not taken:
+
+- Stay in the temporary folder. The system can clear it, and the application never deletes a kept file, so the
+  user is the only one who can save the file, and the user does not know that the file is at risk.
+- The application-data folder (the folder of `settings.json`). The owner chose Documents and gave no reason
+  against this folder. One fact speaks against it: the folder is hidden on Windows (`AppData`) and macOS
+  (`Library`), and on Linux it starts with a dot (`.config`).
+- A log of the paths of kept files. The issue gave it as one option. A fixed folder that a menu command opens
+  needs no log.
+
+Consequences: A helper program or a script that looked for these files in the temporary folder must look in the new
+folder. A Documents folder that a security setting protects (Windows "Controlled folder access") or that a cloud
+service syncs gets these files, or the files go to the temporary folder after a failed write. The behavior with a
+real Documents folder on Windows and macOS was not tested.
+
+Links:
+
+- [`ExternalEditFolder.cs`](src/TS4Tools.UI/Services/ExternalEditFolder.cs)
+- Issue [#179](https://github.com/nawglan/TS4Tools/issues/179)
+
 ## D-0012: a write of data that is not tuning checks the notices of its instance, and says why a notice went
 
 - Date: 2026-12-24

@@ -113,6 +113,12 @@ public interface IFileSystemService
     string GetApplicationDataPath();
 
     /// <summary>
+    /// Gets the Documents folder of the user, or an empty string when the system gives none. The kept files of
+    /// external edits are below it (<see cref="ExternalEditFolder"/>).
+    /// </summary>
+    string GetDocumentsPath();
+
+    /// <summary>
     /// Gets the file name from a path.
     /// </summary>
     string GetFileName(string path);

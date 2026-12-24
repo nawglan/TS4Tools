@@ -124,6 +124,37 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>
+    /// Tools > Open Kept Edits Folder: opens the folder of kept edits (<see cref="ExternalEditFolder"/>) in the file
+    /// manager of the system. The status bar names a kept file only until the next status message, so this is the way
+    /// back to such a file (issue #179).
+    /// </summary>
+    /// <remarks>
+    /// No legacy counterpart: s4pe keeps no file of an external edit. The command does not create the folder: a
+    /// missing folder means that no edit was kept there yet, and the status says so. It opens the folder with
+    /// <see cref="OpenExternal"/>, as Help > Contents opens its file.
+    /// </remarks>
+    [RelayCommand]
+    private async Task OpenKeptEditsFolderAsync()
+    {
+        if (ExternalEditFolder.Of(_fileSystem) is not { } folder)
+        {
+            StatusMessage = "The system gives no Documents folder, so kept edits are in the temporary folder: "
+                + ErrorText.Redact(_fileSystem.GetTempPath());
+            return;
+        }
+
+        var kinds = await _fileSystem.GetPathKindsAsync([folder]);
+        if (kinds[0] != PathKind.Directory)
+        {
+            StatusMessage = $"No edit was kept yet: the folder {ErrorText.Redact(folder)} does not exist";
+            return;
+        }
+
+        OpenExternal(folder);
+        StatusMessage = $"Opened the folder of kept edits: {ErrorText.Redact(folder)}";
+    }
+
+    /// <summary>
     /// Shows a text dialog over the main window. Returns whether Yes (or OK) was chosen; false
     /// when there is no window to show it over.
     /// </summary>

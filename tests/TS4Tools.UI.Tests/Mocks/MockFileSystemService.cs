@@ -356,9 +356,18 @@ public sealed class MockFileSystemService : IFileSystemService
         lock (_lock) return _lastWriteTimes.TryGetValue(path, out var time) ? time : DateTime.MinValue;
     }
 
+    /// <summary>If set, a create of a folder throws the exception that it returns for the path; null for none.</summary>
+    public Func<string, Exception?>? CreateDirectoryError { get; set; }
+
     public void CreateDirectory(string path)
     {
         Log($"CreateDirectory: {path}");
+        if (CreateDirectoryError is { } createError
+            && FakeFailures.Run(nameof(CreateDirectoryError), () => createError(path), FakeFailureScope.AssertionsOnly) is { } error)
+        {
+            throw error;
+        }
+
         lock (_lock) _directories.Add(path);
     }
 
@@ -377,6 +386,11 @@ public sealed class MockFileSystemService : IFileSystemService
     {
         return "/mock/appdata";
     }
+
+    /// <summary>What <see cref="GetDocumentsPath"/> returns; an empty string for a system that gives no folder.</summary>
+    public string DocumentsPath { get; set; } = "/mock/documents";
+
+    public string GetDocumentsPath() => DocumentsPath;
 
     public string GetFileName(string path)
     {

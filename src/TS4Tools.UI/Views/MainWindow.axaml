@@ -173,6 +173,11 @@
                      SimData of the package when no row or every row is selected. No legacy counterpart. -->
                 <MenuItem x:Name="UpdateSimDataMenuItem" Header="Update Sim_Data from Tuning..." Command="{Binding UpdateSimDataFromTuningCommand}" IsEnabled="{Binding HasOpenPackage}"
                           ToolTip.Tip="Compares the SimData with its tuning and shows a review before it writes anything. With some rows selected it covers the SimData of the instances of those rows. With no row or every row selected it covers every SimData of the package." />
+                <Separator />
+                <!-- A TS4Tools addition (issue #179): opens Documents/TS4Tools/Edits, where the files of external edits
+                     that could not be applied are kept. No legacy counterpart. -->
+                <MenuItem x:Name="OpenKeptEditsFolderMenuItem" Header="Open _Kept Edits Folder" Command="{Binding OpenKeptEditsFolderCommand}"
+                          ToolTip.Tip="Opens the folder Documents/TS4Tools/Edits. When the changes of the text editor, the hex editor or a helper cannot be applied, the file with the changes is kept there." />
             </MenuItem>
             <MenuItem Header="_View">
                 <MenuItem Header="_Refresh" Command="{Binding RefreshCommand}" InputGesture="F5" IsEnabled="{Binding HasOpenPackage}" />

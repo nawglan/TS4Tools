@@ -176,6 +176,10 @@ public sealed class FileSystemService : IFileSystemService
         => UserDataFolder.ApplicationData;
 
     /// <inheritdoc />
+    public string GetDocumentsPath()
+        => UserDataFolder.Documents;
+
+    /// <inheritdoc />
     public string GetFileName(string path)
         => Path.GetFileName(path);
 

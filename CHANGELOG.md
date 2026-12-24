@@ -30,6 +30,22 @@ The file of a helper program that works on a file (#179):
 - After a normal exit, when the write time of the file cannot be read, the file is read as one that can hold
   changes, and a change goes to the commit prompt. 0.6.2 stopped with an error and deleted the file.
 
+The folder of the files of external edits (#179):
+
+- The text editor, the hex editor and the helpers now work on a file in `<Documents>/TS4Tools/Edits`. 0.6.2 put
+  these files in the temporary folder of the system. The file of the hex editor of a row of the property grid moves
+  too, and so does the copy of data of a helper that was not applied.
+- The application creates the folder when it first needs it. A file that holds no edit is deleted after the run, as
+  before. So in normal use the folder holds only kept files: files with changes that the application could not
+  apply. The application never deletes a kept file.
+- When the system gives no Documents folder, or the folder cannot be created or written, the file goes to the
+  temporary folder of the system, as in 0.6.2.
+- A helper program or a script that looks for these files in the temporary folder must look in the new folder. The
+  `{}` of a helper command now gives a path in the new folder. The names of the files do not change.
+- Tools > Open Kept Edits Folder opens the folder in the file manager. When no edit was kept yet, the folder does not
+  exist and the status says so.
+- The file of Edit > Open in Text Editor (the preview text) stays in the temporary folder. It never holds an edit.
+
 Blend geometry (BGEO, type `0x067CAA11`, issue #104):
 
 - `BlendMapEntry.ToString()` and `BlendVector.ToString()` return the raw values in hex, for example

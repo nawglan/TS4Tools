@@ -445,6 +445,12 @@ public sealed class FakeFailuresTests
         [nameof(MockFileSystemService.WriteBytesError)] = hook =>
             new MockFileSystemService { WriteBytesError = _ => { hook().GetAwaiter().GetResult(); return null; } }
                 .WriteAllBytesAsync("/file", new byte[] { 1 }),
+        [nameof(MockFileSystemService.CreateDirectoryError)] = hook =>
+        {
+            new MockFileSystemService { CreateDirectoryError = _ => { hook().GetAwaiter().GetResult(); return null; } }
+                .CreateDirectory("/folder");
+            return Task.CompletedTask;
+        },
         [nameof(MockFileSystemService.FailDelete)] = hook =>
         {
             new MockFileSystemService { FailDelete = _ => { hook().GetAwaiter().GetResult(); return false; } }.DeleteFile("/file");

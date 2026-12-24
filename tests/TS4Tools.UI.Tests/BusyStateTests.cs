@@ -38,6 +38,7 @@ public sealed class BusyStateTests : IDisposable
         ["AboutCommand"] = "shows a dialog and does not touch the package",
         ["CheckForUpdatesCommand"] = "reads a web page and does not touch the package",
         ["HelpContentsCommand"] = "opens the help and does not touch the package",
+        ["OpenKeptEditsFolderCommand"] = "opens the folder of kept edits in the file manager and does not touch the package",
         ["HelpWarrantyCommand"] = "shows a text and does not touch the package",
         ["HelpLicenceCommand"] = "shows a text and does not touch the package",
         ["HashCalculatorCommand"] = "computes hashes of typed text and does not touch the package",
@@ -2226,7 +2227,7 @@ public sealed class BusyStateTests : IDisposable
     }
 
     /// <summary>
-    /// Deletes the files that runs of <see cref="UnreadableFileHelper"/> left in the temporary folder, also after
+    /// Deletes the files that runs of <see cref="UnreadableFileHelper"/> left in the folder of kept edits, also after
     /// a failed assertion: such a file has no read permission, and nothing else removes it. Only these tests use
     /// the group and the instance of that helper, and the tests of one class do not run at the same time.
     /// </summary>
@@ -2234,7 +2235,8 @@ public sealed class BusyStateTests : IDisposable
     {
         var stem = ExternalEditFile.Stem(
             new ResourceKey(vm.Resources[0].Key.ResourceType, UnreadableHelperGroup, UnreadableHelperInstance));
-        foreach (var file in Directory.GetFiles(Path.GetTempPath(), stem + "_*")) File.Delete(file);
+        if (!Directory.Exists(TestAssemblySetup.EditsFolder)) return;
+        foreach (var file in Directory.GetFiles(TestAssemblySetup.EditsFolder, stem + "_*")) File.Delete(file);
     }
 
     private const uint UnreadableHelperGroup = 0x7E57;

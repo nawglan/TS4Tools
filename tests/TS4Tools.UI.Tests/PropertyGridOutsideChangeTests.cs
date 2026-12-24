@@ -875,6 +875,54 @@ public sealed class PropertyGridOutsideChangeTests : IAsyncDisposable
         File.Exists(seen!).Should().BeFalse();
     }
 
+    /// <summary>
+    /// Issue #179: the file of the hex editor of a row can be kept (it holds an edit that was not applied), so it is
+    /// in the folder of kept edits below Documents, as the files of the editors of a resource.
+    /// </summary>
+    [Fact]
+    public async Task RunHexEdit_TheFileIsInTheKeptEditsFolder()
+    {
+        string? seen = null;
+
+        await BinaryPropertyEditorControl.RunHexEditAsync(StrictRow(new StrictBytesHolder(), []), [0, 0], file =>
+        {
+            seen = file;
+            return Task.FromResult(true);
+        });
+
+        Path.GetDirectoryName(seen).Should().Be(TestAssemblySetup.EditsFolder);
+        File.Exists(seen!).Should().BeFalse("a file that holds no edit is deleted as before");
+    }
+
+    /// <summary>
+    /// When the folder of kept edits takes no file, the hex editor gets a file in the temporary folder, and the host
+    /// records that path.
+    /// </summary>
+    [Fact]
+    public async Task RunHexEdit_TheKeptEditsFolderTakesNoFile_TheFileIsInTemp()
+    {
+        var writes = new List<string>();
+        string? seen = null;
+
+        await BinaryPropertyEditorControl.RunHexEditAsync(StrictRow(new StrictBytesHolder(), []), [0, 0], file =>
+            {
+                seen = file;
+                return Task.FromResult(true);
+            },
+            (path, bytes) =>
+            {
+                writes.Add(path);
+                return path.StartsWith(TestAssemblySetup.EditsFolder, StringComparison.Ordinal)
+                    ? throw new UnauthorizedAccessException("controlled folder access")
+                    : File.WriteAllBytesAsync(path, bytes);
+            });
+
+        writes.Should().HaveCount(2);
+        Path.GetDirectoryName(writes[0]).Should().Be(TestAssemblySetup.EditsFolder);
+        seen.Should().Be(writes[1]);
+        Path.GetDirectoryName(seen).Should().Be(Path.GetDirectoryName(Path.Combine(Path.GetTempPath(), "x")));
+    }
+
     /// <summary>An editor that does not start leaves no file, and the user gets one notice with the cause.</summary>
     [Fact]
     public async Task RunHexEdit_EditorDoesNotStart_RemovesTheFile()
