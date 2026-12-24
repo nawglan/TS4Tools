@@ -349,6 +349,14 @@ public partial class MainWindowViewModel
     };
 
     /// <summary>
+    /// True when a tuning of type <paramref name="type"/> can pair with SimData of other instances: its reach is wider
+    /// than its own instance (<see cref="SimDataTuningReachOf"/>). The review reads each such resource of the package
+    /// for every SimData. It asks the reach, so that <see cref="SimDataTuningReachOf"/> is the one place in the
+    /// application that names those types.
+    /// </summary>
+    private static bool SimDataTuningIsShared(uint type) => SimDataTuningReachOf(type) != SimDataTuningReach.OwnInstance;
+
+    /// <summary>
     /// The instances of the live SimData of <paramref name="package"/> that a commit or a restore gives to the check:
     /// each one of <paramref name="own"/> that has a live SimData, and each live SimData that a tuning with
     /// <paramref name="reach"/> can pair with. One pass over the entries.
@@ -938,8 +946,8 @@ public partial class MainWindowViewModel
     /// <param name="data">The data that was written.</param>
     /// <remarks>
     /// <para>What is tuning is the rule of the library, and this method has no test of its own:
-    /// <see cref="SimDataCheckInput.CanBeTuning"/> decides, the method that the check uses for each resource that it
-    /// reads (GitHub issue 364). So a commit starts a check for exactly the data that the check reads as tuning or as
+    /// <see cref="SimDataCheckInput.CanBeTuning"/> decides, the method that the check uses for each resource that is
+    /// not a SimData (GitHub issue 364). So a commit starts a check for exactly the data that the check reads as tuning or as
     /// SimData. The library reads each combined tuning and each module tuning file of the package by its type, and
     /// the check reports one that it cannot read: the notice of a SimData then stays. When the package holds no
     /// SimData that the resource can pair with, nothing happens, and nothing is created.</para>
@@ -1461,7 +1469,7 @@ public partial class MainWindowViewModel
             {
                 if (entry.IsDeleted) continue;
                 var key = entry.Key;
-                if (key.ResourceType is SimDataCheckInput.CombinedTuningTypeId or SimDataCheckInput.ModuleTuningTypeId)
+                if (SimDataTuningIsShared(key.ResourceType))
                 {
                     snapshot._shared.Add(key);
                 }
@@ -2109,7 +2117,7 @@ public partial class MainWindowViewModel
         {
             var key = read.Key;
             if (key.ResourceType == SimDataTuningCheck.SimDataTypeId) return _bySimData.ContainsKey(read.Entry);
-            if (key.ResourceType is SimDataCheckInput.CombinedTuningTypeId or SimDataCheckInput.ModuleTuningTypeId)
+            if (SimDataTuningIsShared(key.ResourceType))
                 return _all.Count > 0;
             return _byInstance.ContainsKey(key.Instance) || _byTuningEntry.ContainsKey(read.Entry)
                 || _byTuningKey.ContainsKey(key);
@@ -2121,7 +2129,7 @@ public partial class MainWindowViewModel
             var key = read.Key;
             if (key.ResourceType == SimDataTuningCheck.SimDataTypeId)
                 return _bySimData.TryGetValue(read.Entry, out var own) ? own : [];
-            if (key.ResourceType is SimDataCheckInput.CombinedTuningTypeId or SimDataCheckInput.ModuleTuningTypeId)
+            if (SimDataTuningIsShared(key.ResourceType))
                 return _all;
 
             var found = new List<SimDataReviewItem>();

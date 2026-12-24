@@ -201,7 +201,7 @@ public sealed class SimDataCheckInput
             try
             {
                 var data = await entry.Read(cancellationToken).ConfigureAwait(false);
-                if (data.IsEmpty)
+                if (!CanBeTuning(entry.Key, data.Span))
                     continue;
                 combined = TuningXml.ReadCombined(new CombinedTuningResource(entry.Key, data), wanted);
             }
@@ -444,7 +444,7 @@ public sealed class SimDataCheckInput
     /// <summary>
     /// True when the check takes a resource with this key and this data as tuning: it reads the resource, and it
     /// reports an error when the read fails. This is the one rule for "is this resource tuning". The check uses it
-    /// for each resource that it reads, and a caller that must know if a change of a resource can change a result of
+    /// for each resource that is not a SimData (a tuning file, and a combined tuning), and a caller that must know if a change of a resource can change a result of
     /// the check (the application, after a commit) uses it too.
     /// </summary>
     /// <param name="key">The key of the resource.</param>
@@ -486,7 +486,8 @@ public sealed class SimDataCheckInput
     /// <see cref="CanBeTuning"/> decides if the data is a tuning file. The test of the size before the read uses the
     /// size that the entry states, so that a file over the limit is not read: for a type that is tuning by its type
     /// it is an error, and for another type the resource is left out, as <see cref="CanBeTuning"/> leaves out its
-    /// data. A combined tuning does not come here: the pairing reads it by its type.
+    /// data. A combined tuning does not come here: the pairing reads each one, and it asks <see cref="CanBeTuning"/>
+    /// for the data too.
     /// </remarks>
     private static async ValueTask<(TuningDocument? Instances, string? Error)> ReadTuningAsync(Entry file,
         CancellationToken cancellationToken)

@@ -1019,6 +1019,34 @@ public class SimDataTuningCheckTests
             result.Error.Should().BeNull();
     }
 
+    [Theory]
+    [InlineData("garbage", true)]
+    [InlineData("data", true)]
+    [InlineData("empty", false)]
+    public async Task Input_ReadsACombinedTuningExactlyWhenCanBeTuningSaysYes(string data, bool expectedRead)
+    {
+        // The pairing reads a combined tuning in a loop of its own, and that loop must use the one rule too: data that
+        // CanBeTuning refuses gives no error, and data that it accepts is read (here it cannot be read: an error that
+        // has the key of the combined tuning).
+        var combinedKey = new ResourceKey(SimDataCheckInput.CombinedTuningTypeId, 0, 1);
+        var simDataKey = new ResourceKey(0x545AC67A, SimDataTuningCheck.Fnv24Lower("buff"), 5);
+        var bytes = CanBeTuningData(data);
+        SimDataCheckInput.CanBeTuning(combinedKey, bytes).Should().Be(expectedRead);
+        var input = new SimDataCheckInput();
+        input.Add(combinedKey, "combined", bytes.Length, Bytes(bytes));
+        input.Add(simDataKey, "sd", -1, Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">5</T>", name: "buff.dotted")));
+
+        var results = await RunAsync(input);
+
+        results.Count(r => r.Outcome == SimDataPairOutcome.Error && r.SimDataKey == combinedKey).Should().Be(expectedRead ? 1 : 0);
+        var own = results.Should().ContainSingle(r => r.SimDataKey == simDataKey).Which;
+        if (!expectedRead)
+        {
+            own.Outcome.Should().Be(SimDataPairOutcome.NoTuning);
+            own.Error.Should().BeNull();
+        }
+    }
+
     // ---- combined tuning ----
 
     private static CombinedTuningInstances Combined(string body, IReadOnlySet<ulong>? instances = null) =>
