@@ -51,8 +51,8 @@ Links:
 
 ## D-0011: a commit of a combined tuning or a module tuning file checks the SimData that it can pair with
 
-- Date: 2026-12-23
-- Written: 2026-12-23
+- Date: 2026-12-24
+- Written: 2026-12-24
 - Status: accepted
 
 Context: The check after a commit ran only for the instance of the written resource. A module tuning file (type
@@ -72,7 +72,16 @@ check" that is about a module tuning file. The rest of D-0008 and D-0010 stays.
   instance of every live SimData of the module group (`0x006CA304`, `SimDataTuningCheck.ModuleGroup`). Its key type is
   enough, as for a combined tuning and as in the library: the quick test for tuning (`TuningXml.LooksLikeTuning`)
   says no to module tuning that the XML reader reads, for example UTF-16. A file that the reader cannot read gives
-  the error of the check, and the notice of a SimData stays.
+  the error of the check: the notice of a SimData stays, and the status line names the SimData and the file, as for
+  each check that cannot compare (D-0008).
+- The library (`SimDataCheckInput.PairAsync`) gives an error result, not "no tuning", to a SimData whose class can be
+  in a module tuning file (type `0x03B33DDF`) that cannot be read. That is a SimData for which no instance tuning (a
+  tuning that is not a module) has its instance, and that has a name of the form `module.Class` that no tuning that
+  was read states. The error names the file. For a file of that type the XML reader decides if it can be read, not
+  the quick test of its first bytes, which keeps images and other data of other types out. A file with a root that
+  is not `<I>` or `<M>`, or over the size limit, is a file that cannot be read. `ts4tools simdata check` and
+  `simdata update` use the library, so they give the error too: exit code 1, and `simdata update` writes nothing
+  without `--partial`.
 - A commit of a combined tuning gives to the check the instance of every live SimData of the package, as a restore
   of a combined tuning does. Its key type is enough. Its data can be the binary `DATA` form or `<combined>` XML, and
   it can be far larger than the size limit of a tuning file, so the test for tuning does not apply to it.
@@ -94,11 +103,12 @@ check" that is about a module tuning file. The rest of D-0008 and D-0010 stays.
   the package. So the review that the status of a restore names (D-0010) takes its instances out of the sentence. The
   pass makes the notice of each SimData of such an instance that differs, as the skipped check would have made it, so
   that Cancel leaves those notices. An instance stays in the set when a SimData of it was not compared: the SimData or
-  its tuning cannot be read, or a combined tuning or a module tuning file that can hold its tuning cannot be read. A review that is stopped
-  removes none. An instance with no SimData in the package leaves the set at the next review that looks at it, and it
-  counts until then.
+  its tuning cannot be read, or a combined tuning or a module tuning file that can hold its tuning cannot be read. A
+  review that is stopped removes none. An instance with no SimData in the package leaves the set at the next review
+  that looks at it, and it counts until then.
 - The sentence goes with the last instance of the set, when the user clicks Dismiss, and when the package closes.
-- The status of a restore keeps its second sentence, as D-0010 states. A commit adds nothing to the status line.
+- The status of a restore keeps its second sentence, as D-0010 states. A commit adds no sentence about skipped
+  instances to the status line.
 - A commit of a SimData, and of a plain tuning, does not change.
 - With the setting "Check the SimData after a commit of tuning" off, a commit starts no check, and no instance is
   skipped because of the limit.
@@ -131,13 +141,10 @@ Options that were not taken:
 - Give "no tuning" to a module SimData when a module tuning file cannot be read, as the library did before. A commit
   of a module tuning file with an XML error now starts the check of the module SimData. "No tuning" counts as "agrees"
   for a notice, so that commit removed a true notice of a SimData that differs, and a review took such an instance out
-  of the set with no comparison. The library (`SimDataCheckInput.PairAsync`) now gives an error that names the file to
-  a SimData when no instance tuning (a tuning that is not a module) has its instance and it has a name of the form
-  `module.Class` that no tuning that was read states. For a file of the module tuning type the XML reader decides, not the quick test of
-  its first bytes that keeps images out: that test says no to tuning that the reader reads (a long comment before
-  the root, UTF-16). A file with a root that is not `<I>` or `<M>`, or over the size limit, is a file that cannot be
-  read. `ts4tools simdata check` and `simdata update` give
-  that error too.
+  of the set with no comparison.
+- Let the quick test of the first bytes decide if a file of the module tuning type is tuning. That test says no to
+  tuning that the XML reader reads (a long comment before the root, UTF-16), so a valid file got an error with a
+  false reason, or was left out with no error.
 - Keep only the number of skipped instances, with "Review and Update..." of the notice for the whole package. A second
   command with fewer skipped instances made the number go down. The review of the selected rows, which the status of
   a restore names (D-0010), could not take its instances out of the sentence. And the review of the whole package

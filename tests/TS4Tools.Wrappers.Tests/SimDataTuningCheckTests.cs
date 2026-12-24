@@ -1440,12 +1440,13 @@ public class SimDataTuningCheckTests
     [Theory]
     [InlineData(new byte[] { 0x4C, 0x6F, 0xA7, 0x94, 0x93, 0x40 })]
     [InlineData(new byte[] { 0xEF, 0xBB, 0xBF, 0x80, 0x3C, 0x4D })]
-    [InlineData(new byte[] { 0x00, 0x00, 0xFE, 0xFF, 0x01, 0x02 })]
+    [InlineData(new byte[] { 0x00, 0x00, 0xFE, 0xFF, 0x00, 0x11, 0x00, 0x00 })]
     public async Task Input_ModuleFileWhoseFirstBytesStopTheXmlReader_GivesAnErrorForTheModuleSimData_AndTheCheckGoesOn(byte[] data)
     {
         // The XML reader throws for these bytes when it is made, before it reads an element: the mark of an encoding
-        // that the system does not have, and a byte that is not valid after a byte order mark. That must be the error
-        // of the pair, and the check of the other SimData must go on.
+        // that the system does not have, a byte that is not valid after a UTF-8 byte order mark, and a code unit above
+        // U+10FFFF after a UTF-32 byte order mark. That must be the error of the pair, and the check of the other
+        // SimData must go on.
         var tuning = "<I c=\"Buff\" i=\"buff\" m=\"buffs.buff\" n=\"buff_plain\" s=\"6\"><T n=\"c\">7</T></I>"u8.ToArray();
         var input = new SimDataCheckInput();
         input.Add(new ResourceKey(0x03B33DDF, 0, 1), "damaged module", data.Length, Bytes(data));

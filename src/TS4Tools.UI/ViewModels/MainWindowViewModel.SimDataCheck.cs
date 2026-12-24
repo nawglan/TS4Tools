@@ -937,8 +937,10 @@ public partial class MainWindowViewModel
     /// <param name="key">The key of the written resource.</param>
     /// <param name="data">The data that was written.</param>
     /// <remarks>
-    /// <para>What is tuning is the rule of the library, which <see cref="SimDataCheckInput"/> uses: no second rule. A
-    /// resource of a plain type is tuning when it passes the quick test (<see cref="TuningXml.LooksLikeTuning"/> and
+    /// <para>What is tuning is the rule of the library. The test below repeats that rule, and it must follow each
+    /// change of it: the read of a tuning file in <see cref="SimDataCheckInput"/> (its <c>ReadTuningAsync</c>) and its
+    /// read of combined tuning by type. When the two differ, a commit starts no check for data that the check reads,
+    /// or starts a check that reads nothing. A resource of a plain type is tuning when it passes the quick test (<see cref="TuningXml.LooksLikeTuning"/> and
     /// <see cref="TuningXml.MaxTuningFileSize"/>). For a combined tuning
     /// (<see cref="SimDataCheckInput.CombinedTuningTypeId"/>) and a module tuning file
     /// (<see cref="SimDataCheckInput.ModuleTuningTypeId"/>) the key type is enough, as in the library. The data of a

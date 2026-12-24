@@ -159,18 +159,17 @@ The close of the main window while an external program is open (#324):
 - `ts4tools unpack --type 0xT[,0xT]` writes only the files of those types (#154). `ts4tools pack` copies the other
   resources from the package that was unpacked, as they are. `pack --source <package>` gives the new place of that
   package.
-- `ts4tools simdata check <path>... [--json] [--all]` lists the SimData values that differ from the tuning of the
-  same instance (#295). It only reads. It does not judge enum values and defaults. Exit code 1 means a difference, or
-  a path or resource that cannot be read. A folder of packages (a Mods folder) is such a path: give each package. For
+- `ts4tools simdata check <path>... [--json] [--all]` lists the SimData values that differ from the tuning of the same
+  instance (#295). It only reads. It does not judge enum values and defaults. Exit code 1 means a difference, or a
+  path or resource that cannot be read. A folder of packages (a Mods folder) is such a path: give each package. For
   the root of a Sims 4 Studio export, the error says to give each subfolder. When a module tuning file (type
-  `0x03B33DDF`) of the input cannot be read (for example an XML error, a root that is not `<I>` or `<M>`, or a file over the size limit),
-  a SimData gets an error that names the file when no instance tuning (a tuning that is not a module) has its instance
-  and it has a name of the form `module.Class` that no tuning that was read states: its class can be in that file
-  (#355). A folder that is read by its file names and
-  also holds package files gets a `warning:` line with their number (#320). `--json` gives the path of the file in
-  `source` and `tuningSource` (for a package, the package path) and the keys in `key` and `tuningKey`. The
-  library has the same check: `SimDataCheckInput`, `SimDataTuningCheck`,
-  `TuningXml` in `TS4Tools.Wrappers`.
+  `0x03B33DDF`) of the input cannot be read (for example an XML error, a root that is not `<I>` or `<M>`, or a file
+  over the size limit), a SimData gets an error that names the file when no instance tuning (a tuning that is not a
+  module) has its instance and it has a name of the form `module.Class` that no tuning that was read states: its class
+  can be in that file (#355). A folder that is read by its file names and also holds package files gets a `warning:`
+  line with their number (#320). `--json` gives the path of the file in `source` and `tuningSource` (for a package,
+  the package path) and the keys in `key` and `tuningKey`. The library has the same check: `SimDataCheckInput`,
+  `SimDataTuningCheck`, `TuningXml` in `TS4Tools.Wrappers`.
 - `ts4tools simdata update <path>... [--output <new.package>] [--dry-run] [--partial] [--key <key>[,<key>..]]
   [--force] [--json]` writes the tuning values that `simdata check` finds different into the SimData (#295). It writes
   only scalars of existing columns, and only from one plain text form of the tuning value. A reference that the
