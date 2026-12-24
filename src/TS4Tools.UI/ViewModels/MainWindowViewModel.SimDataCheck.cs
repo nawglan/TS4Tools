@@ -949,8 +949,8 @@ public partial class MainWindowViewModel
     /// it reads as tuning (GitHub issue 364). So a commit starts a check for exactly the data that the check reads
     /// as tuning or as SimData. The library takes each combined tuning and each module tuning file as tuning by its
     /// type, also when the reader of the tuning cannot read the data. This text does not repeat which of those
-    /// resources a check reads and which SimData gets the error of a read that fails: the remarks of
-    /// <see cref="SimDataCheckInput"/> state it. When the package holds no SimData that the resource can pair with,
+    /// resources a check reads and which result gets the error of a read that fails: the remarks of
+    /// <see cref="SimDataCheckInput"/> state both. When the package holds no SimData that the resource can pair with,
     /// nothing happens, and nothing is created.</para>
     /// <para>A module tuning file (<see cref="SimDataCheckInput.ModuleTuningTypeId"/>) and a combined tuning pair with
     /// SimData of other instances, as for a restore of such a tuning (<see cref="SimDataTuningReachOf"/>, DECISIONS.md
