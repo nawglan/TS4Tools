@@ -299,7 +299,7 @@ public partial class MainWindowViewModel
     /// 2026-12-23: in the game (3,227 packages) each of the 487 live SimData of the module group has a row name of that
     /// form, and none of the 319,790 live SimData of other groups has a row name with a dot. In 708 packages of mods, 69
     /// SimData outside the module group have a row name with a dot, but none of them has the name of a class of a
-    /// module tuning file of its package. The instance of a module SimData is not the FNV-64 hash of its row name in
+    /// module tuning file of its package. The instance of a module SimData is the FNV-64 hash of its row name in only
     /// 254 of the 487 game SimData, so the instance cannot be found from the tuning: the group is the rule. A SimData
     /// outside the module group whose row name is a module class gets no check from this rule. Tools > Update SimData
     /// from Tuning finds it.
@@ -902,6 +902,19 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>
+    /// <paramref name="status"/> with <paramref name="sentence"/> after it: the status keeps its text, and gets a
+    /// period when it ends with none. An empty status gives the sentence alone, and a status that already ends with
+    /// the sentence comes back as it is.
+    /// </summary>
+    internal static string AppendToStatus(string? status, string sentence)
+    {
+        if (string.IsNullOrWhiteSpace(status)) return sentence;
+        if (status.EndsWith(sentence, StringComparison.Ordinal)) return status;
+        string trimmed = status.TrimEnd();
+        return trimmed[^1] is '.' or '!' or '?' ? $"{trimmed} {sentence}" : $"{trimmed}. {sentence}";
+    }
+
+    /// <summary>
     /// Starts <see cref="ReportSimDataNotCheckedAsync"/> and keeps its task with the checks, so that
     /// <see cref="SimDataChecksForTesting"/> waits for it.
     /// </summary>
@@ -915,12 +928,19 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>
-    /// Sets the status line that counts the instances that a commit gave to check and did not check because of
-    /// <see cref="SimDataRestoreCheckLimit"/> (<see cref="SimDataNotCheckedText"/>). It comes after the status of the
-    /// command, in the same way as a check after a commit (<see cref="RunSimDataCheckAsync"/>): it waits until the
-    /// command has ended and no operation holds the busy state. It sets nothing when the package is gone. A later
-    /// commit that skips instances too sets its own line after this one, so the last one stays. Never throws.
+    /// Adds to the status the sentence that counts the instances that a commit gave to check and did not check because
+    /// of <see cref="SimDataRestoreCheckLimit"/> (<see cref="SimDataNotCheckedText"/>). It comes after the status of
+    /// the command, in the same way as a check after a commit (<see cref="RunSimDataCheckAsync"/>): it waits until the
+    /// command has ended and no operation holds the busy state. It sets nothing when the package is gone. Never
+    /// throws.
     /// </summary>
+    /// <remarks>
+    /// The sentence goes after the status that is shown then (<see cref="AppendToStatus"/>), as the status of a restore
+    /// has it after "Restored 1 resource(s)". It does not replace that status: the status of the command can hold a
+    /// note that the user must see (the resource is marked deleted, the edits in the editor were dropped), and a save
+    /// that ran the commit through its prompt can have set "Save error: ..." as its only report. A status that already
+    /// ends with the sentence stays as it is, so one command that writes many tunings shows the sentence one time.
+    /// </remarks>
     /// <param name="skipped">The number of instances that got no check.</param>
     /// <param name="session">The package session of the commit.</param>
     private async Task ReportSimDataNotCheckedAsync(int skipped, int session)
@@ -935,7 +955,7 @@ public partial class MainWindowViewModel
 
             // The selected row is the written tuning, which is a combined tuning or a module tuning file: a plain
             // tuning has one instance, so it is never above the limit.
-            StatusMessage = SimDataNotCheckedText(skipped, selectEveryRow: true);
+            StatusMessage = AppendToStatus(StatusMessage, SimDataNotCheckedText(skipped, selectEveryRow: true));
         }
         catch (Exception ex)
         {

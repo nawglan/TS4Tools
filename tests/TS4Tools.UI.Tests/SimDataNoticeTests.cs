@@ -2751,8 +2751,42 @@ public sealed class SimDataNoticeTests : IDisposable
 
         vm.SimDataChecksStartedForTesting.Should().Be(started, "no SimData has a notice, and the commit is above the limit");
         vm.HasSimDataNotice.Should().BeFalse();
-        vm.StatusMessage.Should().Be(NotCheckedEveryRow(count),
-            "the line comes after the status of the command, and the selected row is the combined tuning");
+        vm.StatusMessage.Should().StartWith("Replaced with ", "the status of the command stays")
+            .And.EndWith(" bytes. " + NotCheckedEveryRow(count),
+                "the sentence comes after the status of the command, and the selected row is the combined tuning");
+    }
+
+    [Fact]
+    public async Task Commit_OfACombinedTuningThatIsMarkedDeleted_AboveTheLimit_KeepsTheNoteOfTheMarkInTheStatus()
+    {
+        // The status of the command holds a note that the user must see: the sentence of the skipped instances may
+        // not replace it.
+        const int count = MainWindowViewModel.SimDataRestoreCheckLimit + 1;
+        var combined = new ResourceKey(SimDataCheckInput.CombinedTuningTypeId, 0, 0x99);
+        var package = CreatePackageWithCombinedTuning(combined);
+        for (ulong i = 0; i < count; i++)
+            package.AddResource(new ResourceKey(SimDataTuningCheck.SimDataTypeId, BuffGroup, 100 + i), SimData($"buff_x{i}", 9));
+        var vm = await OpenAsync(package);
+        await SelectAsync(vm, combined);
+        vm.ToggleDeletedCommand.Execute(null);
+        await vm.SimDataChecksForTesting;
+
+        await ReplaceAsync(vm, combined, CombinedTuning(7));
+
+        vm.StatusMessage.Should().StartWith("Replaced with ")
+            .And.EndWith(" bytes. The resource is marked deleted: restore it, or the next save drops the change. "
+                + NotCheckedEveryRow(count));
+    }
+
+    [Theory]
+    [InlineData(null, "S.")]
+    [InlineData("", "S.")]
+    [InlineData("Changes committed", "Changes committed. S.")]
+    [InlineData("Save error: no space.", "Save error: no space. S.")]
+    [InlineData("Changes committed. S.", "Changes committed. S.")]
+    public void AppendToStatus_KeepsTheStatus_AndAddsTheSentenceOneTime(string? status, string expected)
+    {
+        MainWindowViewModel.AppendToStatus(status, "S.").Should().Be(expected);
     }
 
     [Fact]
@@ -2790,8 +2824,8 @@ public sealed class SimDataNoticeTests : IDisposable
 
         vm.SimDataChecksStartedForTesting.Should().Be(started + 1, "above the limit only the SimData with a notice is checked");
         vm.HasSimDataNotice.Should().BeFalse("its check found that it agrees with the new class now");
-        vm.StatusMessage.Should().Be(NotCheckedEveryRow(count - 1),
-            "the line replaces the status of the commit, and the selected row is the module tuning file");
+        vm.StatusMessage.Should().Be($"Changes committed. {NotCheckedEveryRow(count - 1)}",
+            "the sentence comes after the status of the commit, and the selected row is the module tuning file");
     }
 
     [Fact]

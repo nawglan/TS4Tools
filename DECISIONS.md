@@ -81,10 +81,13 @@ check" that is about a module tuning file. The rest of D-0008 and D-0010 stays.
   a SimData with a notice get the check. For a module tuning file the own instance of the file follows the same rule.
   The SimData that pairs with a module class is in the module group, and one rule for every instance is the rule of a
   restore.
-- When a commit skips instances because of the limit, a status line comes after the status of the commit: "The
-  SimData of 33 instances was not checked against its tuning: use Tools > Update SimData from Tuning with every row
-  selected (Edit > Select All, with the filter off)." It is the second sentence of the status of a restore of such a
-  tuning, from the same code. A later commit that skips instances sets its own line, and the last line stays.
+- When a commit skips instances because of the limit, a sentence goes after the status of the command, when the
+  command has ended: "Changes committed. The SimData of 33 instances was not checked against its tuning: use Tools >
+  Update SimData from Tuning with every row selected (Edit > Select All, with the filter off)." It is the second
+  sentence of the status of a restore of such a tuning, from the same code. The sentence does not replace the status:
+  that status can hold a note that the user must see (the resource is marked deleted, the edits in the editor were
+  dropped), and a save that ran the commit through its prompt can have set "Save error: ..." as its only report. A
+  status that already ends with the sentence stays as it is.
 - A commit of a SimData, and of a plain tuning, does not change.
 - With the setting "Check the SimData after a commit of tuning" off, a commit starts no check and sets no line.
 
