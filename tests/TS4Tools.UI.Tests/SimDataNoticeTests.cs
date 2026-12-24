@@ -2997,6 +2997,44 @@ public sealed class SimDataNoticeTests : IDisposable
         vm.SimDataNoticeText.Should().Be("The SimData of ui.ui_tuning.UiTuning differs from its tuning in 1 value.");
     }
 
+    public enum CommitKind { Plain, Module, Combined }
+
+    [Theory]
+    [InlineData(CommitKind.Plain, "valid", true)]
+    [InlineData(CommitKind.Plain, "garbage", false)]
+    [InlineData(CommitKind.Plain, "utf16", false)]
+    [InlineData(CommitKind.Module, "garbage", true)]
+    [InlineData(CommitKind.Module, "utf16", true)]
+    [InlineData(CommitKind.Combined, "garbage", true)]
+    public async Task Commit_StartsACheckExactlyWhenTheLibraryTakesTheDataAsTuning(CommitKind kind, string data, bool starts)
+    {
+        // The application has no rule of its own for "is this tuning": it asks SimDataCheckInput.CanBeTuning, the
+        // method that the check uses (GitHub issue 364). The table is pinned here, and the test fails when the two differ.
+        const uint combinedType = SimDataCheckInput.CombinedTuningTypeId;
+        var key = kind switch
+        {
+            CommitKind.Plain => TuningA,
+            CommitKind.Module => ModuleTuningKey,
+            _ => new ResourceKey(combinedType, 0, 3),
+        };
+        byte[] bytes = (kind, data) switch
+        {
+            (CommitKind.Plain, "valid") => Tuning("buff_a", 1, 5),
+            (CommitKind.Plain, "utf16") => [.. Encoding.Unicode.GetPreamble(), .. Encoding.Unicode.GetBytes(TuningText("buff_a", 1, 5))],
+            (CommitKind.Module, "utf16") => [.. Encoding.Unicode.GetPreamble(), .. Encoding.Unicode.GetBytes(ModuleTuningText(5))],
+            _ => [0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07],
+        };
+        SimDataCheckInput.CanBeTuning(key, bytes).Should().Be(starts, "the table of the test is the rule of the library");
+        DbpfPackage package = kind == CommitKind.Module ? CreatePackageWithModuleTuning() : CreatePackage();
+        if (kind == CommitKind.Combined) package.AddResource(key, Encoding.UTF8.GetBytes("<combined></combined>"));
+        var vm = await OpenAsync(package);
+        int started = vm.SimDataChecksStartedForTesting;
+
+        await ReplaceAsync(vm, key, bytes);
+
+        (vm.SimDataChecksStartedForTesting > started).Should().Be(starts);
+    }
+
     [Fact]
     public async Task NotCheckedNotice_AReviewWithAModuleTuningThatCannotBeRead_KeepsTheCount()
     {

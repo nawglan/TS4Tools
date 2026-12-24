@@ -938,6 +938,115 @@ public class SimDataTuningCheckTests
     public void LooksLikeTuning_SeesTheRoot(string text, bool expected) =>
         TuningXml.LooksLikeTuning(Encoding.UTF8.GetBytes(text)).Should().Be(expected);
 
+    // ---- the rule "is this resource tuning" (GitHub issue 364) ----
+
+    private const uint PlainTuningType = 0x6017E896;
+    private const string BuffTuningText =
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?><I c=\"Buff\" i=\"buff\" m=\"buffs.buff\" n=\"buff.dotted\" s=\"5\"><T n=\"c\">7</T></I>";
+
+    private static byte[] CanBeTuningData(string kind) => kind switch
+    {
+        "utf8" => Encoding.UTF8.GetBytes(BuffTuningText),
+        "utf16" => [.. Encoding.Unicode.GetPreamble(), .. Encoding.Unicode.GetBytes(BuffTuningText)],
+        "garbage" => [0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07],
+        "data" => "DATA\0\0\0\0"u8.ToArray(),
+        "empty" => [],
+        _ => throw new ArgumentOutOfRangeException(nameof(kind)),
+    };
+
+    [Theory]
+    [InlineData(PlainTuningType, "utf8", true)]
+    [InlineData(PlainTuningType, "garbage", false)]
+    [InlineData(PlainTuningType, "utf16", false)]
+    [InlineData(PlainTuningType, "data", false)]
+    [InlineData(PlainTuningType, "empty", false)]
+    [InlineData(SimDataCheckInput.ModuleTuningTypeId, "garbage", true)]
+    [InlineData(SimDataCheckInput.ModuleTuningTypeId, "utf16", true)]
+    [InlineData(SimDataCheckInput.ModuleTuningTypeId, "utf8", true)]
+    [InlineData(SimDataCheckInput.ModuleTuningTypeId, "empty", false)]
+    [InlineData(SimDataCheckInput.CombinedTuningTypeId, "garbage", true)]
+    [InlineData(SimDataCheckInput.CombinedTuningTypeId, "data", true)]
+    [InlineData(SimDataCheckInput.CombinedTuningTypeId, "empty", false)]
+    [InlineData(SimDataTuningCheck.SimDataTypeId, "utf8", false)]
+    [InlineData(SimDataTuningCheck.SimDataTypeId, "data", false)]
+    [InlineData(SimDataTuningCheck.SimDataTypeId, "empty", false)]
+    public void CanBeTuning_FollowsTheTypeAndTheStartOfTheData(uint type, string data, bool expected) =>
+        SimDataCheckInput.CanBeTuning(new ResourceKey(type, 0, 5), CanBeTuningData(data)).Should().Be(expected);
+
+    [Fact]
+    public void CanBeTuning_SizeLimit_AppliesToAPlainTypeOnly()
+    {
+        // One buffer for all cases: tuning at the start, then spaces. The start is the same, so only the size differs.
+        var buffer = new byte[TuningXml.MaxTuningFileSize + 1];
+        Array.Fill(buffer, (byte)' ');
+        Encoding.UTF8.GetBytes(BuffTuningText).CopyTo(buffer, 0);
+
+        SimDataCheckInput.CanBeTuning(new ResourceKey(PlainTuningType, 0, 5), buffer.AsSpan(0, TuningXml.MaxTuningFileSize))
+            .Should().BeTrue("a file at the limit is read");
+        SimDataCheckInput.CanBeTuning(new ResourceKey(PlainTuningType, 0, 5), buffer)
+            .Should().BeFalse("a file of another type over the limit is left out");
+        SimDataCheckInput.CanBeTuning(new ResourceKey(SimDataCheckInput.ModuleTuningTypeId, 0, 5), buffer)
+            .Should().BeTrue("a module tuning file over the limit is read, and its error is reported");
+    }
+
+    [Theory]
+    [InlineData(PlainTuningType, "utf8", true, SimDataPairOutcome.Compared)]
+    [InlineData(PlainTuningType, "garbage", false, SimDataPairOutcome.NoTuning)]
+    [InlineData(PlainTuningType, "utf16", false, SimDataPairOutcome.NoTuning)]
+    [InlineData(PlainTuningType, "data", false, SimDataPairOutcome.NoTuning)]
+    [InlineData(SimDataCheckInput.ModuleTuningTypeId, "garbage", true, SimDataPairOutcome.Error)]
+    [InlineData(SimDataCheckInput.ModuleTuningTypeId, "data", true, SimDataPairOutcome.Error)]
+    public async Task Input_ReadsAResourceOfTheInstanceAsTuningExactlyWhenCanBeTuningSaysYes(
+        uint type, string data, bool expectedRead, SimDataPairOutcome expected)
+    {
+        // The check must use the one rule: a resource of the instance that CanBeTuning refuses is no tuning and gives
+        // no error, and one that it accepts is read (a pairing, or an error that names it).
+        var key = new ResourceKey(type, 0, 5);
+        var bytes = CanBeTuningData(data);
+        SimDataCheckInput.CanBeTuning(key, bytes).Should().Be(expectedRead);
+        var input = new SimDataCheckInput();
+        input.Add(key, "resource", bytes.Length, Bytes(bytes));
+        input.Add(new ResourceKey(0x545AC67A, SimDataTuningCheck.Fnv24Lower("buff"), 5), "sd", -1,
+            Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">5</T>", name: "buff.dotted")));
+
+        var results = await RunAsync(input);
+
+        var result = results.Should().ContainSingle().Which;
+        result.Outcome.Should().Be(expected);
+        if (expectedRead && expected == SimDataPairOutcome.Error)
+            result.Error.Should().Contain("resource", "the error names the resource that was read");
+        else
+            result.Error.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("garbage", true)]
+    [InlineData("data", true)]
+    [InlineData("empty", false)]
+    public async Task Input_ReadsACombinedTuningExactlyWhenCanBeTuningSaysYes(string data, bool expectedRead)
+    {
+        // The pairing reads a combined tuning in a loop of its own, and that loop must use the one rule too: data that
+        // CanBeTuning refuses gives no error, and data that it accepts is read (here it cannot be read: an error that
+        // has the key of the combined tuning).
+        var combinedKey = new ResourceKey(SimDataCheckInput.CombinedTuningTypeId, 0, 1);
+        var simDataKey = new ResourceKey(0x545AC67A, SimDataTuningCheck.Fnv24Lower("buff"), 5);
+        var bytes = CanBeTuningData(data);
+        SimDataCheckInput.CanBeTuning(combinedKey, bytes).Should().Be(expectedRead);
+        var input = new SimDataCheckInput();
+        input.Add(combinedKey, "combined", bytes.Length, Bytes(bytes));
+        input.Add(simDataKey, "sd", -1, Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">5</T>", name: "buff.dotted")));
+
+        var results = await RunAsync(input);
+
+        results.Count(r => r.Outcome == SimDataPairOutcome.Error && r.SimDataKey == combinedKey).Should().Be(expectedRead ? 1 : 0);
+        var own = results.Should().ContainSingle(r => r.SimDataKey == simDataKey).Which;
+        if (!expectedRead)
+        {
+            own.Outcome.Should().Be(SimDataPairOutcome.NoTuning);
+            own.Error.Should().BeNull();
+        }
+    }
+
     // ---- combined tuning ----
 
     private static CombinedTuningInstances Combined(string body, IReadOnlySet<ulong>? instances = null) =>
