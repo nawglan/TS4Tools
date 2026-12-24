@@ -185,7 +185,12 @@ The close of the main window while an external program is open (#324):
 - The application checks the SimData of the same instance after a commit of tuning XML, or of a SimData itself (#295).
   The commit of the built-in editor and each change from outside it that writes your data (the external editor, a
   helper, the hex editor, Replace Resource, the save of the state machine editor) start the check. Add Resource, an
-  import, a paste, Duplicate and a commit of combined tuning do not. When a value differs, a notice above the status
+  import, a paste and Duplicate do not. A commit of a module tuning file also runs the check for every SimData of the
+  module group (group `0x006CA304`), and a commit of combined tuning runs it for every SimData of the package (#355).
+  Above 32 instances such a commit runs it only for the SimData with a notice, and then a status line gives the number
+  of instances that it did not check and says to use Tools > Update SimData from Tuning with every row selected (Edit >
+  Select All, with the filter off). A SimData outside the module group gets no check from a commit of a module tuning
+  file. When a value differs, a notice above the status
   bar says so, with "Review and Update..." and "Dismiss". The notice of a SimData goes when you dismiss it, when the
   package closes, when a later check or a review finds no difference (or finds the SimData empty, or finds no tuning
   that pairs with it), when you give the SimData a new key in Resource Details (the check then runs for the new key,
@@ -201,8 +206,8 @@ The close of the main window while an external program is open (#324):
   combined tuning that holds the instance): the notice then gets the new count, or it goes when they agree. With no
   other tuning, the notice goes. A delete of a combined tuning or of a module tuning file runs the check for every
   SimData with a notice, because such a tuning pairs with SimData of other instances. A restore of such a tuning runs
-  the check for every SimData of the package, with the same limit of 32 instances. Above the limit, its status says to
-  use Tools > Update SimData from Tuning with every row selected (Edit > Select All, with the filter off).
+  the check for the same SimData as a commit of it, with the same limit of 32 instances. Above the limit, its status
+  says to use Tools > Update SimData from Tuning with every row selected (Edit > Select All, with the filter off).
   The check keeps the notice when a combined tuning of the package cannot be read. A check or a review that cannot
   compare a SimData (for example, its tuning cannot be read) keeps its notice. The notice stays with its SimData when
   you save, and it goes to the new SimData when an import, a paste or a change from outside the editor replaces it.
