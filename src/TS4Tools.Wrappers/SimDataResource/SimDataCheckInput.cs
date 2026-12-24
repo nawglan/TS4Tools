@@ -435,22 +435,63 @@ public sealed class SimDataCheckInput
         $"the module tuning {file.Source} cannot be read, so its classes are not known: {error}";
 
     /// <summary>
+    /// True when a resource of type <paramref name="type"/> is tuning by its type alone: a combined tuning
+    /// (<see cref="CombinedTuningTypeId"/>) or a module tuning file (<see cref="ModuleTuningTypeId"/>). The check reads
+    /// each such resource of the input, and one that it cannot read is an error.
+    /// </summary>
+    private static bool IsTuningByType(uint type) => type is CombinedTuningTypeId or ModuleTuningTypeId;
+
+    /// <summary>
+    /// True when the check takes a resource with this key and this data as tuning: it reads the resource, and it
+    /// reports an error when the read fails. This is the one rule for "is this resource tuning". The check uses it
+    /// for each resource that it reads, and a caller that must know if a change of a resource can change a result of
+    /// the check (the application, after a commit) uses it too.
+    /// </summary>
+    /// <param name="key">The key of the resource.</param>
+    /// <param name="data">The decompressed data of the resource.</param>
+    /// <returns>
+    /// False for a SimData (type <see cref="SimDataTuningCheck.SimDataTypeId"/>): the check reads it, but not as
+    /// tuning. False for empty data, the mark of a deleted resource. True for a combined tuning
+    /// (<see cref="CombinedTuningTypeId"/>) and a module tuning file (<see cref="ModuleTuningTypeId"/>) with any other
+    /// data: the type decides. For each other type, true when the data is within
+    /// <see cref="TuningXml.MaxTuningFileSize"/> and its start looks like tuning
+    /// (<see cref="TuningXml.LooksLikeTuning"/>).
+    /// </returns>
+    /// <remarks>
+    /// <para>The quick test of the start keeps images and other data of the same instance out, with no error. It
+    /// does not decide for a module tuning file. The XML reader reads that file, and each failure is an error with
+    /// the reason of the reader (too large, no XML, another root). The quick test says no to tuning that the reader
+    /// reads (UTF-16, a long comment before the root), and a module tuning file that is left out with no error makes
+    /// a module SimData a SimData with no tuning, which the check of the application takes as "agrees" (GitHub issue
+    /// 355). The data of a combined tuning can be the binary <c>DATA</c> form or <c>&lt;combined&gt;</c> XML, and it
+    /// can be far larger than the size limit of a tuning file.</para>
+    /// <para>Legacy has no counterpart: s4pi has no check of SimData against tuning. Two copies of this rule, one
+    /// here and one in the application, differed one time, and a commit of a module tuning file in UTF-16 then
+    /// started no check (GitHub issue 364).</para>
+    /// </remarks>
+    public static bool CanBeTuning(ResourceKey key, ReadOnlySpan<byte> data)
+    {
+        if (key.ResourceType == SimDataTuningCheck.SimDataTypeId || data.IsEmpty)
+            return false;
+        if (IsTuningByType(key.ResourceType))
+            return true;
+        return data.Length <= TuningXml.MaxTuningFileSize && TuningXml.LooksLikeTuning(data);
+    }
+
+    /// <summary>
     /// Reads a resource that can be a tuning file. Null instances and a null error: it is not a tuning file (another
     /// resource of the same instance, for example an image), or it has no data (the mark of a deleted resource).
     /// </summary>
     /// <remarks>
-    /// A resource of another type is a tuning file when it is within the size limit and its start looks like tuning
-    /// (<see cref="TuningXml.LooksLikeTuning"/>): that quick test keeps images and other data out, with no error. A
-    /// resource of the type <see cref="ModuleTuningTypeId"/> is tuning by its type. So the quick test does not decide
-    /// for it: the XML reader reads it, and each failure is an error with the reason of the reader (too large, no XML,
-    /// another root). The quick test says no to tuning that the reader reads (UTF-16, a long comment before the
-    /// root), and a module tuning file that is left out with no error makes a module SimData a SimData with no
-    /// tuning, which the check of the application takes as "agrees" (GitHub issue 355).
+    /// <see cref="CanBeTuning"/> decides if the data is a tuning file. The test of the size before the read uses the
+    /// size that the entry states, so that a file over the limit is not read: for a type that is tuning by its type
+    /// it is an error, and for another type the resource is left out, as <see cref="CanBeTuning"/> leaves out its
+    /// data. A combined tuning does not come here: the pairing reads it by its type.
     /// </remarks>
     private static async ValueTask<(TuningDocument? Instances, string? Error)> ReadTuningAsync(Entry file,
         CancellationToken cancellationToken)
     {
-        bool tuningByType = file.Key.ResourceType == ModuleTuningTypeId;
+        bool tuningByType = IsTuningByType(file.Key.ResourceType);
         if (file.Size > TuningXml.MaxTuningFileSize)
         {
             return (null, tuningByType
@@ -469,9 +510,7 @@ public sealed class SimDataCheckInput
             return (null, ex.Message);
         }
 
-        if (data.IsEmpty)
-            return (null, null);
-        if (!tuningByType && (data.Length > TuningXml.MaxTuningFileSize || !TuningXml.LooksLikeTuning(data.Span)))
+        if (!CanBeTuning(file.Key, data.Span))
             return (null, null);
         try
         {
