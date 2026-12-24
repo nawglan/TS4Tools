@@ -16,8 +16,9 @@ namespace TS4Tools.Wrappers;
 /// (tuning files of type 0x03B33DDF, and combined tuning). A tuning with no SimData is not reported, and neither the
 /// check nor the update (<see cref="UpdateAsync"/>) makes a SimData.</para>
 /// <para>A resource that cannot be read gives an error result for its pair, and the check goes on with the others.
-/// When a tuning file of type 0x03B33DDF cannot be read, each SimData with no tuning and a name of the form
-/// <c>module.Class</c> gets an error result that names the file, not "no tuning": its class can be in that file.</para>
+/// When a tuning file of type 0x03B33DDF cannot be read, a SimData gets an error result that names the file when no
+/// tuning has its instance and it has a name of the form <c>module.Class</c> that no tuning that was read states: its
+/// class can be in that file.</para>
 /// </remarks>
 public sealed class SimDataCheckInput
 {
@@ -227,8 +228,9 @@ public sealed class SimDataCheckInput
         }
 
         bool moduleFilesRead = false;
-        // The first module tuning file that the read below could not read. A SimData of a module class with no
-        // tuning then gets an error, not "no tuning": its class can be in that file (GitHub issue 355).
+        // The first module tuning file that could not be read, by the read of the tuning of an instance or by the read
+        // of the module files (both below). A SimData with a module class that no tuning states then gets an error,
+        // not "no tuning" and not a comparison with defaults: its class can be in that file (GitHub issue 355).
         string? moduleFileError = null;
         var read = new HashSet<Entry>(ReferenceEqualityComparer.Instance);
         foreach (var entry in simData)
@@ -348,6 +350,7 @@ public sealed class SimDataCheckInput
             // The module of each name is found one time: the rows of a table can share one long name, and a file
             // decides how many rows there are.
             var moduleOf = new Dictionary<string, Entry?>(StringComparer.Ordinal);
+            bool hasInstanceTuning = tuningEntry is not null;
             foreach (var name in names)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -367,11 +370,14 @@ public sealed class SimDataCheckInput
                 }
             }
 
-            // No tuning pairs with the SimData, a module tuning file cannot be read, and a name of the SimData has the
-            // form of a module class (module.Class): the class can be in that file, so the pair is an error. A SimData
-            // with no dot in its names cannot pair with a module class, and it stays a SimData with no tuning.
-            if (tuning.Count == 0 && pairingWarning is null && moduleFileError is not null
-                && names.Any(n => n.Contains('.', StringComparison.Ordinal)))
+            // A module tuning file cannot be read, no tuning has the instance of the SimData, and a name of the SimData
+            // has the form of a module class (module.Class) that no tuning that was read states: the class can be in
+            // that file, so the pair is an error. That is so also when another source (a combined tuning, another
+            // module file) names the module of the class: the comparison would then take every column as a default,
+            // and the file that cannot be read can state a value. A SimData with no dot in its names cannot pair with
+            // a module class, and it stays a SimData with no tuning.
+            if (!hasInstanceTuning && pairingWarning is null && moduleFileError is not null
+                && names.Any(n => n.Contains('.', StringComparison.Ordinal) && !modules.ContainsKey(n)))
             {
                 yield return (ErrorResult(entry, moduleFileError), null);
                 continue;
@@ -420,16 +426,16 @@ public sealed class SimDataCheckInput
         new(entry.Source, entry.Key) { Outcome = SimDataPairOutcome.Error, Error = error, SimDataFile = entry.File };
 
     /// <summary>
-    /// Reads a resource that can be a tuning file. Null instances and a null error: it is not a tuning file (another
-    /// resource of the same instance, for example an image).
-    /// </summary>
-    /// <summary>
-    /// The error of a SimData with no tuning whose class can be in a module tuning file that cannot be read. The
-    /// classes of that file are not known, so the text does not say that the file holds the class.
+    /// The error of a SimData whose module class can be in a module tuning file that cannot be read. The classes of
+    /// that file are not known, so the text does not say that the file holds the class.
     /// </summary>
     private static string ModuleFileError(Entry file, string error) =>
         $"the module tuning {file.Source} cannot be read, so its classes are not known: {error}";
 
+    /// <summary>
+    /// Reads a resource that can be a tuning file. Null instances and a null error: it is not a tuning file (another
+    /// resource of the same instance, for example an image).
+    /// </summary>
     private static async ValueTask<(TuningDocument? Instances, string? Error)> ReadTuningAsync(Entry file,
         CancellationToken cancellationToken)
     {

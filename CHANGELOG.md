@@ -163,8 +163,9 @@ The close of the main window while an external program is open (#324):
   same instance (#295). It only reads. It does not judge enum values and defaults. Exit code 1 means a difference, or
   a path or resource that cannot be read. A folder of packages (a Mods folder) is such a path: give each package. For
   the root of a Sims 4 Studio export, the error says to give each subfolder. When a module tuning file (type
-  `0x03B33DDF`) of the input cannot be read, a SimData that has no tuning and whose name has the form `module.Class`
-  gets an error that names the file, not "no tuning": its class can be in that file (#355). A folder that is read by its file names and
+  `0x03B33DDF`) of the input cannot be read, a SimData gets an error that names the file when no tuning has its
+  instance and it has a name of the form `module.Class` that no tuning that was read states: its class can be in that
+  file (#355). A folder that is read by its file names and
   also holds package files gets a `warning:` line with their number (#320). `--json` gives the path of the file in
   `source` and `tuningSource` (for a package, the package path) and the keys in `key` and `tuningKey`. The
   library has the same check: `SimDataCheckInput`, `SimDataTuningCheck`,

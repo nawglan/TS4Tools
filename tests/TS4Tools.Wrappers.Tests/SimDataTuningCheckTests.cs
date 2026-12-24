@@ -1358,6 +1358,30 @@ public class SimDataTuningCheckTests
         results[1].Outcome.Should().Be(SimDataPairOutcome.NoTuning);
     }
 
+    [Fact]
+    public async Task Input_ModuleFileThatCannotBeRead_AndACombinedTuningThatNamesTheModule_GivesAnError_AndAClassThatTheCombinedTuningStatesIsCompared()
+    {
+        // The combined tuning names the module and states the class Other, not the class UiTuning. Without the broken
+        // file, UiTuning would be a class with defaults only. The broken file can state a value for it, so a
+        // comparison with defaults would say more than the check knows.
+        var broken = "<M n=\"ui.ui_tuning\" s=\"1\"><C n=\"UiTuning\"><T n=\"c\">4</T></C>"u8.ToArray();
+        var combined = "<combined><R n=\"module\"><M n=\"ui.ui_tuning\" s=\"2\"><C n=\"Other\"><T n=\"c\">5</T></C></M></R></combined>"u8.ToArray();
+        var input = new SimDataCheckInput();
+        input.Add(new ResourceKey(SimDataCheckInput.CombinedTuningTypeId, 0, 9), "combined", combined.Length, Bytes(combined));
+        input.Add(new ResourceKey(0x03B33DDF, 0, 1), "broken module", broken.Length, Bytes(broken));
+        input.Add(new ResourceKey(0x545AC67A, SimDataTuningCheck.ModuleGroup, 5), "sd", -1,
+            Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">5</T>", name: "ui.ui_tuning.UiTuning")));
+        input.Add(new ResourceKey(0x545AC67A, SimDataTuningCheck.ModuleGroup, 6), "sd other", -1,
+            Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">5</T>", name: "ui.ui_tuning.Other")));
+
+        var results = await RunAsync(input);
+
+        results[0].Outcome.Should().Be(SimDataPairOutcome.Error);
+        results[0].Error.Should().StartWith("the module tuning broken module cannot be read, so its classes are not known: ");
+        results[1].Outcome.Should().Be(SimDataPairOutcome.Compared);
+        results[1].Findings.Should().NotContain(f => f.Status == SimDataCellStatus.Differ);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
