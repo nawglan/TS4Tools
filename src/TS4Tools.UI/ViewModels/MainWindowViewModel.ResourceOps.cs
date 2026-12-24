@@ -1465,7 +1465,9 @@ public partial class MainWindowViewModel
         // of the package. Above a limit, a restore checks only the SimData with a notice, and the status counts the
         // instances that it did not check. Tools > Update SimData from Tuning reviews the instances of the selected
         // rows: after a restore of a combined or module tuning, the selected row is that tuning, so the status says
-        // to select every row (with no filter, Edit > Select All selects every row, and the review takes the package).
+        // to use the command with every row selected (with no filter, Edit > Select All selects every row, and the
+        // review takes the package). The command comes first in the sentence, so that a cut of the status bar hides
+        // only the detail.
         var skip = NoteSimDataDeletedMarksChanged(restored, deleted);
 
         SetPackageDirty(true);
@@ -1476,7 +1478,7 @@ public partial class MainWindowViewModel
             : skip.NotChecked == 0
                 ? $"Restored {items.Count} resource(s)"
                 : skip.WholePackage
-                    ? $"Restored {items.Count} resource(s). {notCheckedText}: with the filter off, use Edit > Select All and then Tools > Update SimData from Tuning."
+                    ? $"Restored {items.Count} resource(s). {notCheckedText}: use Tools > Update SimData from Tuning with every row selected (Edit > Select All, with the filter off)."
                     : $"Restored {items.Count} resource(s). {notCheckedText}: use Tools > Update SimData from Tuning.";
     }
 

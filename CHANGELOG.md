@@ -196,7 +196,7 @@ The close of the main window while an external program is open (#324):
   other tuning, the notice goes. A delete of a combined tuning or of a module tuning file runs the check for every
   SimData with a notice, because such a tuning pairs with SimData of other instances. A restore of such a tuning runs
   the check for every SimData of the package, with the same limit of 32 instances. Above the limit, its status says to
-  select every row with Edit > Select All, with the filter off, and then to use Tools > Update SimData from Tuning.
+  use Tools > Update SimData from Tuning with every row selected (Edit > Select All, with the filter off).
   The check keeps the notice when a combined tuning of the package cannot be read. A check or a review that cannot
   compare a SimData (for example, its tuning cannot be read) keeps its notice. The notice stays with its SimData when
   you save, and it goes to the new SimData when an import, a paste or a change from outside the editor replaces it.

@@ -86,7 +86,8 @@ combined tuning now runs the check too (see below). The rest of D-0009 stays.
   rows, and the whole package when every row or no row is selected. After a restore of a combined tuning or of a
   module tuning file, the selected row is that tuning, and the command with that selection finds no SimData. So when
   that restore gave the instances to check, the second sentence is: "The SimData of 33 instances was not checked
-  against its tuning: with the filter off, use Edit > Select All and then Tools > Update SimData from Tuning." Edit >
+  against its tuning: use Tools > Update SimData from Tuning with every row selected (Edit > Select All, with the
+  filter off)." The command comes first, so that a status bar that cuts the sentence hides only the detail. Edit >
   Select All selects only the rows that the filter shows. With the setting off, no instance is skipped because of the
   limit, and the status has no second sentence.
 - A restore of a resource that is no tuning, in an instance with a live SimData, still starts the check. The restore

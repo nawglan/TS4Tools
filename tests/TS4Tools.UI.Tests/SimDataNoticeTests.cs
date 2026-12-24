@@ -2485,7 +2485,7 @@ public sealed class SimDataNoticeTests : IDisposable
         vm.SimDataChecksStartedForTesting.Should().Be(started, "no SimData has a notice, and the restore is a batch");
         vm.HasSimDataNotice.Should().BeFalse();
         vm.StatusMessage.Should().Be(
-            $"Restored 1 resource(s). The SimData of {count} instances was not checked against its tuning: with the filter off, use Edit > Select All and then Tools > Update SimData from Tuning.",
+            $"Restored 1 resource(s). The SimData of {count} instances was not checked against its tuning: use Tools > Update SimData from Tuning with every row selected (Edit > Select All, with the filter off).",
             "the selected row is the combined tuning, so the review needs every row selected");
     }
 

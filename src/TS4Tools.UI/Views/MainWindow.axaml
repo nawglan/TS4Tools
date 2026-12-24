@@ -16,6 +16,19 @@
         <vm:MainWindowViewModel />
     </Design.DataContext>
 
+    <Window.Styles>
+        <!-- TextBlock.TextTrimming and TextBlock.MaxLines are inherited properties in Avalonia. A tooltip is in the
+             logical tree of its control, so the text of the tooltip took the trimming and the one-line limit of a cut
+             text such as the status. The tooltip that gives the full text was then cut to one line too. This style
+             gives each tooltip of the window no trimming and no line limit. The theme of the tooltip keeps its
+             maximum width and its wrapping, so a long text wraps over several lines, and a line break stays a line
+             break. No legacy counterpart: s4pe has no tooltip of a status text. -->
+        <Style Selector="ToolTip">
+            <Setter Property="TextBlock.TextTrimming" Value="None" />
+            <Setter Property="TextBlock.MaxLines" Value="0" />
+        </Style>
+    </Window.Styles>
+
     <DockPanel>
         <!-- Menu Bar. The menu bar, the toolbar and the main content are disabled while a save runs (issue #155):
              legacy s4pe saves on the UI thread with a wait cursor (MainForm.cs lines 853-863), so nothing can be
