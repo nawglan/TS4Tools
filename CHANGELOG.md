@@ -40,7 +40,8 @@ The folder of the files of external edits (#179):
   also holds the file of a run that did not end (the window closed while the program was open, or the application
   or the computer stopped), and the file of the hex editor of a row of the property grid when the hex editor gave
   the file to a program that the application could not wait for. The application never deletes these files. You can
-  delete them.
+  delete them. A file that holds no edit can stay too, when the window closes while the delete of the file waits for
+  a slow or network Documents folder (#374). You can delete it.
 - When the system gives no Documents folder, or the folder cannot be created or written, the file goes to the
   temporary folder of the system, as in 0.6.2.
 - The files that 0.6.2 and earlier kept stay in the temporary folder. The application does not move them.

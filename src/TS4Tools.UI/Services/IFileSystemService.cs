@@ -11,10 +11,11 @@ namespace TS4Tools.UI.Services;
 /// (before it opens a file or asks about a path). On a dropped network share or a slow drive one call can block for
 /// seconds, and on the UI thread the window would not repaint (GitHub issues 202 and 204). The await comes back to the
 /// caller's context. Each synchronous method blocks the calling thread: use it only for a local file, and use the async
-/// form for a path that the user chose. The file of an external edit is no longer surely local: it is below the
-/// Documents folder (<see cref="ExternalEditFolder"/>), which can be a network or cloud folder. Some calls on that file
-/// still use the synchronous methods and block (GitHub issue 374). Legacy s4pe has no counterpart: it
-/// calls System.IO on the UI thread.
+/// form for a path that the user chose. The file of an external edit is not surely local either: it is below the
+/// Documents folder (<see cref="ExternalEditFolder"/>), which can be a network or cloud folder. So the calls on that
+/// file use the async form too (GitHub issue 374). The one exception is the delete of leftover editor files when the
+/// main view model is disposed: the window is closed then, and the process does not wait for work on the thread pool.
+/// Legacy s4pe has no counterpart: it calls System.IO on the UI thread.
 /// </para>
 /// <para>
 /// The interface is not used outside this repository: TS4Tools.UI is an application (no package, and no plugin
@@ -92,9 +93,24 @@ public interface IFileSystemService
     Task DeleteFileAsync(string path);
 
     /// <summary>
-    /// Gets the last write time of a file in UTC.
+    /// Gets the last write time of a file in UTC. It blocks the calling thread: only for a local file. For a path
+    /// that the user chose and for the file of an external edit, use <see cref="GetLastWriteTimeUtcAsync"/>.
     /// </summary>
     DateTime GetLastWriteTimeUtc(string path);
+
+    /// <summary>
+    /// <see cref="GetLastWriteTimeUtc"/> off the calling thread (see the remarks of the interface), with the same
+    /// contract: a file that is missing gives the time that <see cref="File.GetLastWriteTimeUtc(string)"/> gives for
+    /// it (the year 1601) and no exception, and a path that cannot be asked throws (<see cref="IOException"/>,
+    /// <see cref="UnauthorizedAccessException"/>).
+    /// </summary>
+    Task<DateTime> GetLastWriteTimeUtcAsync(string path);
+
+    /// <summary>
+    /// Gets the length of a file in bytes, off the calling thread (see the remarks of the interface). It throws when
+    /// the file is missing (<see cref="FileNotFoundException"/>) or cannot be asked.
+    /// </summary>
+    Task<long> GetFileLengthAsync(string path);
 
     /// <summary>
     /// Creates a directory if it doesn't exist.

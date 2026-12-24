@@ -804,7 +804,7 @@ public sealed class ShellHelperTests : IDisposable
         }
     }
 
-    // Issue #179: one rule for a helper file that can hold changes that nothing read (HelperInstance.CheckFile).
+    // Issue #179: one rule for a helper file that can hold changes that nothing read (HelperInstance.CheckFileAsync).
 
     [Fact]
     public async Task FileHelper_ExitsWithAnErrorCode_AfterItChangedItsFile_KeepsTheFile_AndTheResultNamesIt()
@@ -1037,7 +1037,7 @@ public sealed class ShellHelperTests : IDisposable
         helper.WriteTimeReader = path =>
         {
             File.Delete(path);
-            return DateTime.MinValue; // another time than the written one: the state is Changed
+            return Task.FromResult(DateTime.MinValue); // another time than the written one: the state is Changed
         };
         var name = UniqueResourceName("gone-after-check");
         try
@@ -1137,11 +1137,11 @@ public sealed class ShellHelperTests : IDisposable
     }
 
     [Fact]
-    public void CheckFile_FileIsGone_GivesGone()
+    public async Task CheckFile_FileIsGone_GivesGone()
     {
         var file = Path.Combine(_folder, "gone-" + Guid.NewGuid().ToString("N"));
 
-        Instance("tool", "{}").CheckFile(file, DateTime.UtcNow).Should().Be(HelperInstance.HelperFileState.Gone);
+        (await Instance("tool", "{}").CheckFileAsync(file, DateTime.UtcNow)).Should().Be(HelperInstance.HelperFileState.Gone);
     }
 
     [Fact]

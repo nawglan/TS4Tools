@@ -3044,6 +3044,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                     properties,
                     Clipboard,
                     processExited: edit.ProgramExited,
+                    // A run that returns no data is not pending while the helper deletes its file (issue #374).
+                    nothingToApply: edit.EndPending,
                     clock: Clock,
                     processStarted: helper.IsReadOnly
                         ? null
