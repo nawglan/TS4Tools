@@ -347,7 +347,9 @@ public sealed class KeptEditsFolderTests
         var opened = new List<string>();
         var vm = await CreateForOpenAsync(fs, opened);
 
-        using (ErrorText.UseRedactor(new PathRedactor("/mock", null, PathRules.Current)))
+        // The rules of Unix on every system: the token of the profile is then "~" also on Windows, where the rules of
+        // the system give "%USERPROFILE%".
+        using (ErrorText.UseRedactor(new PathRedactor("/mock", null, PathRules.Unix)))
         {
             await vm.OpenKeptEditsFolderCommand.ExecuteAsync(null);
         }
