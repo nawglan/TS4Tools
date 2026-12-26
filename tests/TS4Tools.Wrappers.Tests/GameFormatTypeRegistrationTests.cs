@@ -156,8 +156,9 @@ public class GameFormatTypeRegistrationTests
 
     // ------------------------------------------------------------------
     // RCOL types with no legacy RCOLResources.txt row
-    // Tags: Extensions.txt (FTPT 0x4F726BBE/0xB734E44F, WMAP 0x1CC04273, RNDP 0x9917EACD, UNKN 0x033B2B66;
-    // 0x9D1AB874 unlisted). Container: GenericRCOLResource.cs lines 71-140. FTPT chunk: s4piRCOLChunks/FTPT.cs.
+    // Tags: Extensions.txt (FTPT 0x4F726BBE/0xB734E44F, WMAP 0x1CC04273, RNDP 0x9917EACD). 0x033B2B66 is UNKN
+    // there and KDTR in TS4ToolsExtensionCorrections.txt. 0x9D1AB874 is not listed there and is SCLP in
+    // TS4ToolsExtensions.txt. Container: GenericRCOLResource.cs lines 71-140. FTPT chunk: s4piRCOLChunks/FTPT.cs.
     // ------------------------------------------------------------------
 
     [Theory]
