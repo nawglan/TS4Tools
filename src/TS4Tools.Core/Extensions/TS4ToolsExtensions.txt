@@ -121,7 +121,8 @@
 ; The data of these types does not start with a magic (a fixed identifier of four ASCII letters or digits, such as
 ; WMRF or H2OM). CutoutPoly data starts with its type ID 0x07576A17. The pickle data starts with the 12-byte text
 ; header "version#" and four digits, which is not a magic. The tags are TS4Tools names, made from the name that
-; Sims 4 Studio, the game Python or TS4 MorphMaker gives the type. They are not names of the game or of another tool.
+; Sims 4 Studio, the game Python or TS4 MorphMaker gives the type, or for SWB2 and SWH2 from the file kind of the
+; game. They are not names of the game or of another tool.
 ; 0x01942E2C LotDescription, 0xA680EA4B WorldDescription.
 0x01942E2C  LDES   .bnry
 0xA680EA4B  WDES   .bnry

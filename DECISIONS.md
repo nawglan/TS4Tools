@@ -80,8 +80,14 @@ Decision:
     digits, for example `WMRF` or `H2OM`. A text header, such as the `version#NNNN` of the pickle data, is not one.
   - The tag of a legacy wrapper list (`ImageResources.txt`, `RCOLResources.txt`), where one exists, with its
     extension.
+  - The legacy tag of the same kind of data in other types of the same wrapper, with its extension: `THUM` and
+    `.png` for the four thumbnail types. The `_XML` entries that the file held before this decision follow the same
+    step.
   - The class name of TS4 MorphMaker (`SPRE`, `CPRE`, `HOTC`).
-  - Else a TS4Tools name, made from the Sims 4 Studio, game Python or TS4 MorphMaker name of the type.
+  - Else a TS4Tools name. Most are made from the Sims 4 Studio, game Python or TS4 MorphMaker name of the type. The
+    catalog tags have the form of the legacy catalog tags (`C` and three letters). `SWB2` and `SWH2` come from the
+    file kinds `.swb2` and `.swh2` of the game. `JSON`, an entry from before this decision, names the format of the
+    data. The comment above each group of `TS4ToolsExtensions.txt` gives the source of its tags.
 
 Options that were not taken:
 
