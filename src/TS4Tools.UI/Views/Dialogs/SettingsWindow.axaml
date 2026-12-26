@@ -196,8 +196,11 @@
 
                         <!-- License -->
                         <TextBlock Text="License" FontWeight="SemiBold" FontSize="14" />
+                        <!-- Planned difference from legacy: the s4pe About text allows version 3 of the licence or a
+                             later one. TS4Tools declares GPL-3.0-only (DECISIONS.md D-0014), so this text names
+                             version 3 alone, as NOTICE does. LicenceStatementTests reads this file. -->
                         <TextBlock TextWrapping="Wrap" Opacity="0.8">
-                            <Run Text="This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version." />
+                            <Run Text="This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License version 3 as published by the Free Software Foundation." />
                         </TextBlock>
                         <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,8,0,0">
                             <TextBlock Text="Full license text:" VerticalAlignment="Center" />

@@ -49,6 +49,39 @@ Links:
 - The issue, the pull request, the design document.
 ```
 
+## D-0014: TS4Tools declares GPL-3.0-only
+
+- Date: 2026-12-26
+- Written: 2026-12-26
+- Status: accepted
+
+Context: The project stated its licence in two ways. `PackageLicenseExpression` said `GPL-3.0-only`, and `README.md`
+and the first paragraph of `NOTICE` said version 3. The License text of the About tab of the Settings window said
+"either version 3 of the License, or (at your option) any later version". `docs/licensing.md` kept the choice open
+as a "Decide" (issue [#328](https://github.com/nawglan/TS4Tools/issues/328)).
+
+Decision: TS4Tools is under version 3 of the GNU General Public License, and under no later version
+(`GPL-3.0-only`). The About tab now names version 3 alone, with the words of `NOTICE`. `README.md` states "no later
+version" in words. `PackageLicenseExpression` and `NOTICE` do not change. `LicenceStatementTests` reads the four
+places and fails when one of them names a later version.
+
+Options that were not taken:
+
+- `GPL-3.0-or-later`, the terms of the legacy s4pi/s4pe code and of TS4 MorphMaker. The legacy code allows both
+  choices. The owner chose `GPL-3.0-only`: three of the four places and every published library package already
+  said it, so only the About tab changes. A release under "or later" cannot be taken back for that release, and a
+  later move from `GPL-3.0-only` to "or later" stays possible.
+
+Consequences: The applications of the releases up to 0.7.0 show the "or later" text in their About tab, and that
+does not change. Their library packages state `GPL-3.0-only`. This entry is a record of the decision, not legal
+advice. A reason for a new look: a dependency or a reference that the project wants to use and that needs a later
+GPL version.
+
+Links:
+
+- Issue [#328](https://github.com/nawglan/TS4Tools/issues/328)
+- `docs/licensing.md`, section 3
+
 ## D-0013: kept edits live in Documents/TS4Tools/Edits
 
 - Date: 2026-12-24

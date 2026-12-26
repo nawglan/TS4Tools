@@ -195,7 +195,8 @@ by ChaosMageX). See `NOTICE`.
 
 [GNU General Public License v3](http://www.gnu.org/licenses/gpl-3.0.html)
 
-This project is licensed under GPLv3, consistent with the original s4pe/s4pi project.
+This project is licensed under version 3 of the GNU General Public License, and under no later version
+(`GPL-3.0-only`). The original s4pe/s4pi project uses the same licence and also allows a later version.
 
 The licence text is in [`LICENSE`](LICENSE). [`NOTICE`](NOTICE) carries the copyright notices and attribution for the
 code this project derives from (s4pi/s4pe and others), and for code it uses as a reference (TS4 MorphMaker and others).
