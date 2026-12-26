@@ -601,7 +601,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             {
                 if (editsAreLoaded)
                 {
-                    // A failed commit set its status and kept the edits in the editor. Stop as after Cancel: the
+                    // A commit that succeeded set its status (issue #366), and the load below sets none unless it
+                    // fails. A failed commit set its status and kept the edits in the editor. Stop as after Cancel: the
                     // row before stays selected and loaded, and the status stays. Legacy does the same: an
                     // exception of controlPanel1_CommitClick leaves SelectedResourceChanging (MainForm.cs lines
                     // 2609-2642), so BrowserWidget.listView1_SelectedIndexChanged (BrowserWidget.cs lines 875-896)
@@ -1616,29 +1617,29 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     private void Commit()
     {
         if (RefuseWhileBusy()) return;
-        switch (CommitCurrentResource())
-        {
-            case CommitResult.Committed:
-                StatusMessage = "Changes committed";
-                break;
-            case CommitResult.Unchanged:
-                StatusMessage = NoChangesToCommitStatus;
-                break;
-        }
+        CommitCurrentResource();
     }
 
-    /// <summary>The status after the Commit command found that the data to commit is the stored data.</summary>
+    /// <summary>The status after a commit that wrote the edits into the package.</summary>
+    private const string ChangesCommittedStatus = "Changes committed";
+
+    /// <summary>The status after a commit that found that the data to commit is the stored data.</summary>
     private const string NoChangesToCommitStatus =
         "No changes to commit: the data is the same as the data in the package";
 
     /// <summary>
-    /// Commits the current resource.
+    /// Commits the current resource and sets the status of the result. The Commit command and every commit prompt
+    /// (a selection change, <see cref="ResolvePendingResourceEditsCoreAsync"/>) commit through this method, so they
+    /// all set the same status.
     /// </summary>
     /// <returns>
-    /// <see cref="CommitResult.Committed"/> if the edits are in the package. <see cref="CommitResult.Unchanged"/> if the
-    /// data to write is the data that the entry holds already: nothing was written, and the change ended.
+    /// <see cref="CommitResult.Committed"/> if the edits are in the package: the status is
+    /// <see cref="ChangesCommittedStatus"/>. <see cref="CommitResult.Unchanged"/> if the
+    /// data to write is the data that the entry holds already: nothing was written, the change ended, and the status
+    /// is <see cref="NoChangesToCommitStatus"/>.
     /// <see cref="CommitResult.NothingToCommit"/>
-    /// if no package is open, no resource is loaded, or the viewer of the resource holds no data that can be written.
+    /// if no package is open, no resource is loaded, or the viewer of the resource holds no data that can be written:
+    /// the status does not change.
     /// <see cref="CommitResult.Failed"/> if the edits could not be written: the status bar says why, and the edits
     /// stay in the editor.
     /// </returns>
@@ -1656,6 +1657,17 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// (<see cref="_entryData"/>), nothing is written and the package is not marked changed. Legacy CommitClick writes
     /// the wrapper and sets IsPackageDirty with no comparison, so a value set and set back makes the package changed
     /// with no change in it. See <see cref="DataToCommitEqualsEntry"/>.
+    /// </para>
+    /// <para>
+    /// The status of a commit that succeeded (issue #366): the method sets it itself, for every caller, so that no
+    /// caller can commit and leave an old status. Before, only the Commit command set it, and a commit of a prompt
+    /// left an old status, for example the "Commit error: ..." of a commit that failed before it. The status is set
+    /// last, after the commit started the check of the SimData (<see cref="NoteResourceDataWritten"/>), whose status
+    /// comes later. A command that asked (a save, a close) sets its own status after the commit, if it has one, and
+    /// that status replaces this one. When it sets none (a selection change, a close that stops at "Save changes?"),
+    /// the status of the commit stays. The status comes from the result of the commit and never from the text of the
+    /// status line (DECISIONS.md D-0011, "Options that were not taken"). Legacy has no counterpart: CommitClick sets
+    /// no status, for its Commit button and for its prompts.
     /// </para>
     /// </remarks>
     private CommitResult CommitCurrentResource()
@@ -1720,6 +1732,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         if (unchanged)
         {
             EndChange();
+            StatusMessage = NoChangesToCommitStatus;
             return CommitResult.Unchanged;
         }
 
@@ -1734,6 +1747,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         // A commit of tuning can leave the SimData of its instance with older values (issue #295, step 4).
         NoteResourceDataWritten(entry.Key, committed);
+        StatusMessage = ChangesCommittedStatus;
         return CommitResult.Committed;
     }
 
@@ -1995,7 +2009,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// <see cref="ReloadFailureTexts.Import"/>), null with <see cref="ActionAfterDiscard.EmptyEditorAndKeepSelection"/>,
     /// which loads nothing.</param>
     /// <returns>
-    /// <see cref="AwaitedStepResult.Done"/> if there were no edits, or they were committed or discarded. After Discard
+    /// <see cref="AwaitedStepResult.Done"/> if there were no edits, or they were committed or discarded. A commit sets
+    /// the status of the Commit command (<see cref="CommitCurrentResource"/>), which a status of the caller
+    /// replaces. After Discard
     /// with <see cref="ActionAfterDiscard.EmptyEditorAndKeepSelection"/>, also the editor area that the Discard
     /// emptied, if a row is selected (<see cref="ResolvedEdits.EditorEmptied"/>).
     /// <see cref="AwaitedStepResult.Stopped"/> after Cancel (<see cref="ResolvedEdits.Cancelled"/>), or if the answer
@@ -2165,7 +2181,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             case CommitPromptResult.Cancel:
                 return ResolvedEdits.Cancelled();
             case CommitPromptResult.Commit:
-                // A failed commit set its status and kept the edits: stop as after Cancel. NothingToCommit: no
+                // A commit that succeeded set its status, and the caller can set its own after it (issue #366). A
+                // failed commit set its status and kept the edits: stop as after Cancel. NothingToCommit: no
                 // command can write these edits, so asking again would not help. They stay in the editor, and their
                 // token goes to the caller (no await since the commit, so it names these edits and no others).
                 return CommitCurrentResource() == CommitResult.Failed
