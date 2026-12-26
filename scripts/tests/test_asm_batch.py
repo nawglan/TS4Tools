@@ -288,12 +288,11 @@ class ToolEnvTests(unittest.TestCase):
             self.assertIs(env, first, "one environment for the whole batch")
         cache = pathlib.Path(first["TS4TOOLS_CACHE_DIR"])
         self.assertEqual(cache.name, "cache")
-        self.assertFalse(cache.is_relative_to(pathlib.Path(folder)), "the cache is not in the checked folder")
+        # Path.is_relative_to needs Python 3.9 (DECISIONS.md D-0017).
+        self.assertNotIn(pathlib.Path(folder), cache.parents, "the cache is not in the checked folder")
 
 
 class StageTests(unittest.TestCase):
-    # The script needs Python 3.9 or later (bytes.removeprefix), as docs/agent-guide.md says.
-    @unittest.skipIf(sys.version_info < (3, 9), "asm_batch.py needs Python 3.9 or later")
     def test_stage_keeps_the_write_time_of_each_staged_file(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             root = pathlib.Path(folder)

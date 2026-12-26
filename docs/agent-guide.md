@@ -1148,7 +1148,7 @@ its result.
 #### Batch edits: `scripts/asm_batch.py`
 
 `python3 scripts/asm_batch.py <folder> <edits.json> [--dry-run] [--diff] [--clips <path>[,..]]` applies a list of edits
-to the state machines of an unpack folder. It needs Python 3.9 or later, `lxml` (`pip install lxml`) and a `ts4tools`
+to the state machines of an unpack folder. It needs Python 3.7 or later, `lxml` (`pip install lxml`) and a `ts4tools`
 executable (`--ts4tools <path>`, the `TS4TOOLS` variable, `PATH`, or a build of the checkout).
 
 ```json

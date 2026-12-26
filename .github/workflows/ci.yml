@@ -11,6 +11,28 @@ permissions:
   contents: read
 
 jobs:
+  # The scripts of the scripts folder must run on the Python version of the game, 3.7 (DECISIONS.md D-0017).
+  # ubuntu-22.04 is the newest runner image that setup-python has Python 3.7 for.
+  scripts-python-37:
+    runs-on: ubuntu-22.04
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Python 3.7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.7'
+
+      # scripts/asm_batch.py needs lxml, and its tests of a whole run skip without it.
+      - name: Install lxml
+        run: python -m pip install lxml==5.4.0
+
+      - name: Test the scripts on Python 3.7
+        run: |
+          python --version
+          python -m unittest discover -s scripts/tests
+
   build:
     strategy:
       matrix:
@@ -33,7 +55,8 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: python3 scripts/third_party_notices.py check
 
-      # The command lines that scripts/asm_batch.py builds for `ts4tools asm`.
+      # The command lines that scripts/asm_batch.py builds for `ts4tools asm`, and the load of each script, on the
+      # Python of the runner. The job scripts-python-37 runs the same tests on Python 3.7.
       - name: Test the scripts
         if: matrix.os == 'ubuntu-latest'
         run: python3 -m unittest discover -s scripts/tests

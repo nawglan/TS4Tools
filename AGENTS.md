@@ -483,6 +483,11 @@ Notes:
 - Never write to the game install or to a user's Mods folder from tests or tools. Use temp directories.
 - Dependencies must be under a GPLv3-compatible licence; see `docs/licensing.md`. CI checks this
   (`python3 scripts/third_party_notices.py check`).
+- A Python script of the `scripts` folder must run on the Python version of the game, now 3.7 (the game install has
+  `Game/Bin/python37_x64.dll`). CI runs `python -m unittest discover -s scripts/tests` on that version. The Blender
+  scripts (`src/TS4Tools.Blender/Scripts`, `tests/TS4Tools.Blender.Tests/Scripts`) are the exception: they run in
+  the Python of Blender and can use what the Blender versions that the tool accepts support. See `DECISIONS.md`
+  D-0017.
 - Commits: conventional (`feat|fix|docs|test|...`) with a body that explains WHY.
 
 The sections below give the full text of these rules.

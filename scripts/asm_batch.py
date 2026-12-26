@@ -149,8 +149,13 @@ def find_ts4tools(explicit: str | None) -> list[str]:
     raise BatchError("ts4tools not found: give --ts4tools <path>, set TS4TOOLS, or build src/TS4Tools.Cli")
 
 
+def without_bom(data: bytes) -> bytes:
+    # bytes.removeprefix needs Python 3.9. The scripts run on the Python version of the game, 3.7 (DECISIONS.md D-0017).
+    return data[len(BOM):] if data.startswith(BOM) else data
+
+
 def is_xml(data: bytes) -> bool:
-    return data.removeprefix(BOM).lstrip()[:1] == b"<"
+    return without_bom(data).lstrip()[:1] == b"<"
 
 
 class XmlFile:
@@ -162,7 +167,7 @@ class XmlFile:
         self.path = path
         raw = path.read_bytes()
         parser = etree.XMLParser(remove_blank_text=False, strip_cdata=False, resolve_entities=False)
-        self.root = etree.fromstring(raw.removeprefix(BOM), parser)
+        self.root = etree.fromstring(without_bom(raw), parser)
         tag = self.root.tag.encode()
         start = re.search(rb"<" + re.escape(tag) + rb"[\s>/]", raw).start()
         end_tag = b"</" + tag + b">"
