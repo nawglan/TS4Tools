@@ -96,15 +96,24 @@ public partial class ControlPanelToolbar : UserControl
     }
 
     /// <summary>
-    /// Gets or sets whether the Commit button is enabled (only while the resource has uncommitted edits).
+    /// Gets or sets whether the Commit button is enabled (only while the resource has uncommitted edits). While it
+    /// is enabled, the button has the accent color of the theme.
     /// </summary>
     /// <remarks>
-    /// Source: legacy_references/Sims4Tools/s4pe/ControlPanel/ControlPanel.cs line 278 (CommitEnabled)
+    /// Source: legacy_references/Sims4Tools/s4pe/ControlPanel/ControlPanel.cs line 278 (CommitEnabled).
+    /// Planned difference from legacy: legacy only enables the button. In this toolbar an enabled button looks
+    /// nearly the same as a disabled one, and no menu has a Commit command, so a user who applied an edit did not
+    /// see that the edit still needs a commit (seen in the test of issue #349). The accent color is the same one
+    /// that the Review and Update... button of the SimData notice has.
     /// </remarks>
     public bool CommitEnabled
     {
         get => CommitButton.IsEnabled;
-        set => CommitButton.IsEnabled = value;
+        set
+        {
+            CommitButton.IsEnabled = value;
+            CommitButton.Classes.Set("accent", value);
+        }
     }
 
     /// <summary>
