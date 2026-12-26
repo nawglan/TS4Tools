@@ -99,6 +99,10 @@ Options that were not taken:
 Consequences: The tags that are TS4Tools names are not names of the game or of another tool, so a person who looks
 for them elsewhere finds nothing. A wrapper for a new type must add a line to one of the two TS4Tools files, and the
 test enforces it. The `unpack` file names of 13 types change, and `pack` still reads a folder with the old names.
+The rule covers the types that a wrapper claims. `docs/unsupported-resources.md` still shows `UNKN` for four types
+in "Fully supported types": `0xB8444447`, `0xD99F5E5C`, `0xE4EF61F1` and `0xE8E9FA42`. Their wrapper column says
+`(default)`, which means that no wrapper claims them. Each of their resources in the game install is empty, so the
+scan has no problem to report for them, and no data shows a tag.
 A reason for a new look: a game or tool name for a type that has a TS4Tools name, or data that shows what
 `0x12952634` holds.
 

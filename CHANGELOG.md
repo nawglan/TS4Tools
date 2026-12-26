@@ -66,7 +66,10 @@ Tags of the types that the wrappers parse (#327):
 - The type list of the Package Statistics window takes its names from the same table as the resource list. A type
   with no friendly name shows its tag, for example `WMRF`. 0.7.0 showed `Unknown` for each type outside a list of 11,
   and four names of that list were wrong: `0x545AC67A` (SimData) was `Audio (SNR)`, `0x02D5DF13` (`JAZZ`) was
-  `SimData`, `0x01D10F34` (`MLOD`) was `Rig (BSRF)` and `0x0418FE2A` (`CFEN`) was `Catalog Object`.
+  `SimData`, `0x01D10F34` (`MLOD`) was `Rig (BSRF)` and `0x0418FE2A` (`CFEN`) was `Catalog Object`. `0x00B2D882`
+  is `Image (DDS/DST)` in the window now, as in the resource list. 0.7.0 showed `Image (DST)`.
+- The resource list and the Package Statistics window name the type `0x73E93EEB` `Manifest (XML)`. 0.7.0 named it
+  `Tuning Instance`. The type holds the manifest of a Sims3Pack (legacy extension `.manifest`), not tuning.
 - The export file name of the application ends in the new tag and extension, for example `%%+WMRF.bnry`,
   `%%+THUM.png` and `%%+MTXC.bnry`. 0.7.0 wrote `%%+WRMF.bnry`, `%%+UNKN.bnry` and `%%+UNKN.xml`. The import reads
   the key from the first part of the name, so it still takes a file that 0.7.0 exported.
