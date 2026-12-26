@@ -118,8 +118,10 @@
 0xFE33068E  CWTR   .bnry
 0xFF56010C  COCS   .bnry
 ;
-; The data of these types has no magic. The tags are TS4Tools names, made from the name that Sims 4 Studio, the
-; game Python or TS4 MorphMaker gives the type. They are not names of the game or of another tool.
+; The data of these types does not start with a magic of four ASCII letters. (CutoutPoly data starts with its type
+; ID 0x07576A17, and the pickle data with the text "version#" and four digits.) The tags are TS4Tools names, made
+; from the name that Sims 4 Studio, the game Python or TS4 MorphMaker gives the type. They are not names of the game
+; or of another tool.
 ; 0x01942E2C LotDescription, 0xA680EA4B WorldDescription.
 0x01942E2C  LDES   .bnry
 0xA680EA4B  WDES   .bnry

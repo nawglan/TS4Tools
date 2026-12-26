@@ -14,7 +14,7 @@ namespace TS4Tools.Wrappers.Tests;
 /// LEGACY ANALYSIS:
 /// - Type tags come from legacy_references/Sims4Tools/s4pi Extras/Extensions/Extensions.txt: _XML for both text
 ///   types, _IMG for the DDS type, THUM for 0xA1FF2FC4. The other four thumbnail types are not listed there and
-///   are claimed on game data alone.
+///   are claimed on game data alone. Their tag THUM comes from TS4ToolsExtensions.txt of TS4Tools.Core.
 /// - Thumbnail format: legacy_references/Sims4Tools/s4pi Wrappers/ImageResource/ThumbnailResource.cs (JFIF + ALFA).
 /// - Text: legacy_references/Sims4Tools/s4pi Wrappers/TextResource/TextResource.cs.
 /// - DDS: legacy_references/Sims4Tools/s4pi Wrappers/ImageResource/DDS.cs.
@@ -388,8 +388,10 @@ public class GameFormatTypeRegistrationTests
     }
 
     // ------------------------------------------------------------------
-    // Pickle container, protobuf (TRAY, HHBN), lot blueprint and combined tuning: no legacy wrapper, tags from Extensions.txt. Each
-    // class has its own layout tests; every one of them must wrap and round-trip empty.
+    // Pickle container, protobuf (TRAY, HHBN), lot blueprint and combined tuning: no legacy wrapper, tags from
+    // Extensions.txt. Three types differ: TS4ToolsExtensionCorrections.txt gives 0xE2249422 the tag ACCH and
+    // 0x6DFF1A66 the tag MTXC with .bnry (both UNKN in Extensions.txt), and TS4ToolsExtensions.txt adds 0x346CB93E
+    // as TDCH. Each class has its own layout tests; every one of them must wrap and round-trip empty.
     // ------------------------------------------------------------------
 
     [Theory]

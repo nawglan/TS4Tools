@@ -75,7 +75,7 @@ Decision:
   exceptions gives a reason for each type: 12 types of wrappers ported from legacy have no resource in the game
   install, no entry in the legacy list and no tag in a legacy wrapper list.
 - The rule for a tag, in this order. 13 legacy entries get a correction and 44 types are added.
-  - The magic of the data, where the data has one.
+  - The magic of the data, where the data starts with a magic of four ASCII letters.
   - The tag of a legacy wrapper list (`ImageResources.txt`, `RCOLResources.txt`), where one exists, with its
     extension.
   - The class name of TS4 MorphMaker (`SPRE`, `CPRE`, `HOTC`).
