@@ -68,8 +68,8 @@ public sealed partial class SimDataUpdateFailuresViewModel : ViewModelBase
     internal const string FailedInReviewMark = "failed in the review";
 
     /// <summary>
-    /// The end of the reason of a SimData that names only a module tuning file that cannot be read: the full reason
-    /// is in the line of the first SimData of that file, which is earlier in the list (GitHub issue 365).
+    /// The end of the reason of a SimData that names only the module tuning that cannot be read: the full error is in
+    /// the line of the first SimData with that error, which is earlier in the list (GitHub issue 365).
     /// </summary>
     internal const string ReasonAboveNote = " (the reason is with the first SimData of that module tuning above)";
 

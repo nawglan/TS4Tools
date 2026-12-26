@@ -1708,20 +1708,64 @@ public class SimDataTuningCheckTests
         await foreach (var update in input.UpdateAsync(cancellationToken: TestContext.Current.CancellationToken))
             updates.Add(update);
 
-        var file = results[0].UnreadModuleTuning;
-        file.Should().NotBeNull();
-        file!.Source.Should().Be("p.package:broken");
+        var files = results[0].UnreadModuleTuning;
+        var file = files.Should().ContainSingle().Subject;
+        file.Source.Should().Be("p.package:broken");
         file.File.Should().Be("p.package");
         file.Key.Should().Be(moduleKey);
         file.Reason.Should().StartWith("The tuning is not valid XML. ");
-        file.Error.Should().Be("the module tuning p.package:broken cannot be read, so its classes are not known: " + file.Reason);
-        file.ShortError.Should().Be("the module tuning p.package:broken cannot be read");
-        results.Take(3).Should().OnlyContain(r => r.Error == file.Error && Equals(r.UnreadModuleTuning, file));
+        string error = "the module tuning p.package:broken cannot be read, so its classes are not known: " + file.Reason;
+        SimDataUnreadModuleTuning.ErrorOf(files).Should().Be(error);
+        SimDataUnreadModuleTuning.ShortErrorOf(files).Should().Be("the module tuning p.package:broken cannot be read");
+        results.Take(3).Should().OnlyContain(r => r.Error == error && r.UnreadModuleTuning.SequenceEqual(files));
         results[3].Outcome.Should().Be(SimDataPairOutcome.Error);
-        results[3].UnreadModuleTuning.Should().BeNull("the SimData itself cannot be read");
-        updates.Take(3).Should().OnlyContain(u => u.Outcome == SimDataUpdateOutcome.Error && u.Error == file.Error
-            && Equals(u.UnreadModuleTuning, file));
-        updates[3].UnreadModuleTuning.Should().BeNull();
+        results[3].UnreadModuleTuning.Should().BeEmpty("the SimData itself cannot be read");
+        results[3].Error.Should().StartWith("the SimData cannot be read");
+        updates.Take(3).Should().OnlyContain(u => u.Outcome == SimDataUpdateOutcome.Error && u.Error == error
+            && u.UnreadModuleTuning.SequenceEqual(files));
+        updates[3].UnreadModuleTuning.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Input_SeveralModuleFilesThatCannotBeRead_GiveEachFileOneTime_ToEachSimDataThatHasTheirError(bool ownFirst)
+    {
+        // The class of a module SimData can be in each module tuning file that cannot be read, so each such result
+        // names them all, also the first one. The file "own" has the instance of a SimData: that SimData reads it as
+        // the tuning of its instance, before or after the read of every module file, and the list has it one time.
+        var broken = "<M n=\"ui.ui_tuning\" s=\"1\"><C n=\"UiTuning\"><T n=\"c\">4</T></C>"u8.ToArray();
+        var notXml = "x<M n=\"a.b\" s=\"2\"></M>"u8.ToArray();
+        var input = new SimDataCheckInput();
+        input.Add(new ResourceKey(0x03B33DDF, 0, 1), "own", broken.Length, Bytes(broken));
+        input.Add(new ResourceKey(0x03B33DDF, 0, 2), "second", notXml.Length, Bytes(notXml));
+        input.Add(new ResourceKey(0x03B33DDF, 0, 3), "large", TuningXml.MaxTuningFileSize + 1L, Bytes(broken));
+        void AddOwn() => input.Add(new ResourceKey(0x545AC67A, SimDataTuningCheck.ModuleGroup, 1), "sd own", -1,
+            Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">5</T>", name: "ui.ui_tuning.Other")));
+        if (ownFirst) AddOwn();
+        for (ulong i = 0; i < 2; i++)
+        {
+            input.Add(new ResourceKey(0x545AC67A, SimDataTuningCheck.ModuleGroup, 5 + i), $"sd {i}", -1,
+                Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">5</T>", name: $"ui.ui_tuning.Class{i}")));
+        }
+
+        if (!ownFirst) AddOwn();
+
+        var results = await RunAsync(input);
+
+        results.Should().HaveCount(3).And.OnlyContain(r => r.Outcome == SimDataPairOutcome.Error);
+        var ofModule = results.Where(r => r.SimDataSource != "sd own").ToList();
+        var files = ofModule[0].UnreadModuleTuning;
+        files.Select(f => f.Source).Should().Equal("own", "second", "large");
+        files[2].Reason.Should().StartWith("The tuning file has ");
+        ofModule.Should().HaveCount(2).And.OnlyContain(r => r.UnreadModuleTuning.SequenceEqual(files), "each such result has every file");
+        ofModule[0].Error.Should().StartWith("3 module tuning files cannot be read, so their classes are not known. The first is own: The tuning is not valid XML. ");
+        // The SimData with the instance of a file has the error of the tuning of its instance, with the reason of
+        // that one file, and no list.
+        var own = results.Single(r => r.SimDataSource == "sd own");
+        own.Error.Should().StartWith("the tuning own cannot be read: The tuning is not valid XML. ");
+        own.UnreadModuleTuning.Should().BeEmpty();
+        SimDataUnreadModuleTuning.ShortErrorOf(files).Should().Be("3 module tuning files cannot be read (the first is own)");
     }
 
     [Fact]

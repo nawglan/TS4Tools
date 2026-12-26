@@ -206,11 +206,12 @@ public sealed class SimDataUpdateResult
     public string? Error { get; internal set; }
 
     /// <summary>
-    /// The module tuning file that cannot be read, when that is the reason of <see cref="Error"/> (then
-    /// <see cref="Error"/> is its <see cref="SimDataUnreadModuleTuning.Error"/>); else null. Every SimData of one
-    /// input that has this reason holds an equal value.
+    /// The module tuning files of the input that cannot be read, when that is the reason of <see cref="Error"/> (then
+    /// <see cref="Error"/> is <see cref="SimDataUnreadModuleTuning.ErrorOf"/> of them): the class of the SimData can
+    /// be in each of them. They are in the order of the reads. Empty for every other result. Every SimData of one
+    /// input that has this reason holds the same files.
     /// </summary>
-    public SimDataUnreadModuleTuning? UnreadModuleTuning { get; internal set; }
+    public IReadOnlyList<SimDataUnreadModuleTuning> UnreadModuleTuning { get; internal set; } = [];
 
     /// <summary>The warnings of the check and of the pairing. They do not stop the update.</summary>
     public IReadOnlyList<string> Warnings => _warnings;

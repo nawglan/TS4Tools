@@ -281,8 +281,8 @@ public sealed partial class SimDataUpdateReviewViewModel : ViewModelBase
         string place = item.PlaceText is { } placeText ? ", " + placeText : string.Empty;
         yield return new SimDataReviewLine($"{item.Name} ({KeyText(item.Key)}{place}): {state}", SimDataReviewLineKind.Header);
 
-        // The reason of a module tuning file that cannot be read is in the line of that file (ModuleTuningErrorLine).
-        if ((result.UnreadModuleTuning?.ShortError ?? result.Error) is { } error)
+        // The reason of each module tuning file that cannot be read is in the line of that file (ModuleTuningErrorLine).
+        if ((result.UnreadModuleTuning.Count > 0 ? SimDataUnreadModuleTuning.ShortErrorOf(result.UnreadModuleTuning) : result.Error) is { } error)
             yield return new SimDataReviewLine("    Error: " + Printable(ErrorText.Redact(error)), SimDataReviewLineKind.Error);
         foreach (var cell in result.Updated)
         {
@@ -318,7 +318,7 @@ public sealed partial class SimDataUpdateReviewViewModel : ViewModelBase
     /// <paramref name="items"/>, each one time, in the order of the first SimData that has it.
     /// </summary>
     internal static IEnumerable<SimDataUnreadModuleTuning> UnreadModuleTuningOf(IEnumerable<SimDataReviewItem> items) =>
-        items.Select(i => i.Result.UnreadModuleTuning).OfType<SimDataUnreadModuleTuning>().Distinct();
+        items.SelectMany(i => i.Result.UnreadModuleTuning).Distinct();
 
     /// <summary>
     /// The line of a module tuning file that cannot be read, with the reason. It is shown one time above the SimData,

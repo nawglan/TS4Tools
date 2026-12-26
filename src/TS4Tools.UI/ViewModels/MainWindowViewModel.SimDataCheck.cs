@@ -2013,16 +2013,21 @@ public partial class MainWindowViewModel
 
         // Each SimData that failed, as "name: reason", in order: those whose dry run gave an error first. The name has
         // the place of the SimData when another one has its key (SimDataReviewItem.ShownName).
-        // A module tuning file that cannot be read gives its error to each SimData whose class can be in it. The
-        // first of them has the full reason, which the status below names too, and each later one names the file
-        // only, as the review does (GitHub issue 365).
+        // Module tuning files that cannot be read give their error to each SimData whose class can be in them. The
+        // first SimData with a file that the list did not name yet has the full error, which the status below names
+        // too, and each later one has the short error, as in the review (GitHub issue 365).
         var failures = new List<string>();
         var unreadModuleTuning = new HashSet<SimDataUnreadModuleTuning>();
         foreach (var item in review.Items
             .Where(i => !i.IsWritten(review.WriteOtherValues) && i.Result.Outcome == SimDataUpdateOutcome.Error))
         {
-            string? reason = item.Result.UnreadModuleTuning is { } file && !unreadModuleTuning.Add(file)
-                ? file.ShortError + SimDataUpdateFailuresViewModel.ReasonAboveNote
+            var files = item.Result.UnreadModuleTuning;
+            // Every file goes into the set, also after the first new one.
+            bool newFile = false;
+            foreach (var file in files)
+                newFile |= unreadModuleTuning.Add(file);
+            string? reason = files.Count > 0 && !newFile
+                ? SimDataUnreadModuleTuning.ShortErrorOf(files) + SimDataUpdateFailuresViewModel.ReasonAboveNote
                 : item.Result.Error;
             failures.Add($"{item.ShownName}: {SimDataUpdateFailuresViewModel.FailedInReviewMark}: {SimDataUpdateReviewViewModel.WithoutFinalPeriod(SimDataUpdateReviewViewModel.Printable(ErrorText.Redact(reason)))}");
         }

@@ -51,9 +51,11 @@ internal static partial class SimDataCommand
         times or a folder whose package files are not read, and a summary.
         A module tuning file (type 0x03B33DDF) that cannot be read gives an error to each SimData
         whose class can be in it. The file gets one error line with the reason, before the first
-        of them, and the line of each SimData names the file only. The summary counts the SimData,
-        not the line of the file. With --json each such finding keeps the full text, and it has
-        the file in tuningSource and tuningKey.
+        of them, and the line of each SimData names the file only. With several such files, each
+        gets its line, and the line of a SimData gives their number and the first. The summary
+        counts the SimData, not the lines of the files. With --json each such finding keeps the
+        full text, and its unreadModuleTuning lists each file with source, key and text (the
+        reason).
 
         What the check does not judge (it counts each cell, and --all lists it as a note: line):
           default        the tuning does not state the tunable (also a column with no tunable)
@@ -600,41 +602,55 @@ internal static partial class SimDataCommand
 
     /// <summary>
     /// The text of the error of a SimData on standard error, redacted and escaped. For a SimData whose class can be in
-    /// a module tuning file that cannot be read, it first writes one error line for that file with the reason, when
-    /// <paramref name="written"/> does not hold the file yet, and it gives the short error that names the file only.
+    /// a module tuning file that cannot be read (<paramref name="files"/> is not empty), it first writes one error
+    /// line with the reason for each of those files that <paramref name="written"/> does not hold yet, and it gives
+    /// the short error that names the file only.
     /// </summary>
     /// <remarks>
     /// One file can give this error to each module SimData of an input (the game holds 487 of them, 141 in one
     /// package). A line with the same long reason for each one hides the error of another SimData (GitHub issue
-    /// 365). The line of the file is no result: the summary counts the SimData, as before. The JSON output keeps the
+    /// 365). The line of a file is no result: the summary counts the SimData, as before. The JSON output keeps the
     /// full text in each finding, because a script reads each finding on its own (<see cref="WriteUnreadModuleTuning"/>).
     /// No legacy counterpart: s4pe has no check of SimData against tuning.
     /// </remarks>
-    private static string ErrorLineText(string? error, SimDataUnreadModuleTuning? file,
+    private static string ErrorLineText(string? error, IReadOnlyList<SimDataUnreadModuleTuning> files,
         HashSet<SimDataUnreadModuleTuning> written, CliContext context)
     {
-        if (file is null)
+        if (files.Count == 0)
             return Printable(context.Redactor.Redact(error));
-        if (written.Add(file))
+        foreach (var file in files)
         {
-            context.Err.WriteLine(
-                $"error: {Quote(context.Redactor.Redact(file.Source))}: the module tuning {SimDataUnreadModuleTuning.Consequence}: {Printable(context.Redactor.Redact(file.Reason))}");
+            if (written.Add(file))
+            {
+                context.Err.WriteLine(
+                    $"error: {Quote(context.Redactor.Redact(file.Source))}: the module tuning cannot be read, so its classes are not known: {Printable(context.Redactor.Redact(file.Reason))}");
+            }
         }
 
-        return Printable(context.Redactor.Redact(file.ShortError));
+        return Printable(context.Redactor.Redact(SimDataUnreadModuleTuning.ShortErrorOf(files)));
     }
 
     /// <summary>
-    /// The fields of an error finding that name the module tuning file that cannot be read, when that is the reason:
-    /// <c>tuningSource</c> (a path that a script opens) and <c>tuningKey</c>, as in a finding of a cell. A script
-    /// groups the findings by them and does not parse <c>text</c>.
+    /// The field <c>unreadModuleTuning</c> of an error finding whose reason is module tuning that cannot be read: one
+    /// object for each file, with <c>source</c> (a path that a script opens), <c>key</c> and <c>text</c> (the reason,
+    /// with the profile folder hidden). A script groups the findings by it and does not parse <c>text</c> of the
+    /// finding. Nothing is written for another error.
     /// </summary>
-    private static void WriteUnreadModuleTuning(Utf8JsonWriter w, SimDataUnreadModuleTuning? file)
+    private static void WriteUnreadModuleTuning(Utf8JsonWriter w, IReadOnlyList<SimDataUnreadModuleTuning> files, CliContext context)
     {
-        if (file is null)
+        if (files.Count == 0)
             return;
-        w.WriteString("tuningSource", file.File);
-        w.WriteString("tuningKey", KeyFormat.Compact(file.Key));
+        w.WriteStartArray("unreadModuleTuning");
+        foreach (var file in files)
+        {
+            w.WriteStartObject();
+            w.WriteString("source", file.File);
+            w.WriteString("key", KeyFormat.Compact(file.Key));
+            w.WriteString("text", context.Redactor.Redact(file.Reason));
+            w.WriteEndObject();
+        }
+
+        w.WriteEndArray();
     }
 
     private static void WriteText(SimDataPairResult result, bool all, HashSet<SimDataUnreadModuleTuning> unreadModuleTuning,
@@ -700,8 +716,8 @@ internal static partial class SimDataCommand
         if (result.Outcome == SimDataPairOutcome.Error)
         {
             Start("error");
-            WriteUnreadModuleTuning(w, result.UnreadModuleTuning);
             w.WriteString("text", context.Redactor.Redact(result.Error ?? string.Empty));
+            WriteUnreadModuleTuning(w, result.UnreadModuleTuning, context);
             w.WriteEndObject();
         }
 

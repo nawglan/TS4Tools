@@ -767,8 +767,8 @@ internal static partial class SimDataCommand
         if (result.Outcome == SimDataUpdateOutcome.Error && result.Error is { } resultError)
         {
             Start("error");
-            WriteUnreadModuleTuning(w, result.UnreadModuleTuning);
             w.WriteString("text", context.Redactor.Redact(resultError));
+            WriteUnreadModuleTuning(w, result.UnreadModuleTuning, context);
             w.WriteEndObject();
         }
 

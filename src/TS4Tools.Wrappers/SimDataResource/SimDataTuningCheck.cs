@@ -186,9 +186,10 @@ public sealed class SimDataCellCounts
 }
 
 /// <summary>
-/// A module tuning file (type 0x03B33DDF) that cannot be read. An error result of a SimData whose class can be in the
-/// file holds it (<see cref="SimDataPairResult.UnreadModuleTuning"/>), so that a caller can give the file and its
-/// reason one time for many SimData and need not read them out of the text of the error (GitHub issue 365).
+/// A module tuning file (type 0x03B33DDF) that cannot be read. An error result of a SimData whose class can be in such
+/// a file holds every such file of the input (<see cref="SimDataPairResult.UnreadModuleTuning"/>), so that a caller
+/// can give each file and its reason one time for many SimData and need not read them out of the text of the error
+/// (GitHub issue 365).
 /// </summary>
 /// <remarks>
 /// No legacy counterpart: s4pi has no check of SimData against tuning. Two values are equal when all four parts are
@@ -201,21 +202,37 @@ public sealed class SimDataCellCounts
 /// <param name="Reason">Why the file cannot be read, as the reader of the tuning or of the data gives it.</param>
 public sealed record SimDataUnreadModuleTuning(string Source, string File, ResourceKey Key, string Reason)
 {
-    /// <summary>What follows from the read that failed, without the name of the file and without the reason.</summary>
-    public const string Consequence = "cannot be read, so its classes are not known";
+    /// <summary>
+    /// The full error of a SimData whose class can be in one of <paramref name="files"/>: the text of
+    /// <see cref="SimDataPairResult.Error"/>. For one file it names the file and gives the reason. For several it
+    /// gives their number, and the name and the reason of the first: the list has the others. The classes of the
+    /// files are not known, so the text does not say that a file holds the class.
+    /// </summary>
+    /// <param name="files">The files, at least one.</param>
+    public static string ErrorOf(IReadOnlyList<SimDataUnreadModuleTuning> files)
+    {
+        ArgumentNullException.ThrowIfNull(files);
+        ArgumentOutOfRangeException.ThrowIfZero(files.Count);
+        return files.Count == 1
+            ? $"the module tuning {files[0].Source} cannot be read, so its classes are not known: {files[0].Reason}"
+            : string.Create(CultureInfo.InvariantCulture,
+                $"{files.Count} module tuning files cannot be read, so their classes are not known. The first is {files[0].Source}: {files[0].Reason}");
+    }
 
     /// <summary>
-    /// The full error of a SimData whose class can be in the file: it names the file and gives the reason. This is the
-    /// text of <see cref="SimDataPairResult.Error"/>. The classes of the file are not known, so the text does not say
-    /// that the file holds the class.
+    /// The short error of a SimData, for a caller that gives the reason of each file one time in a line of that
+    /// file: it names the file only, or for several files their number and the first.
     /// </summary>
-    public string Error => $"the module tuning {Source} {Consequence}: {Reason}";
-
-    /// <summary>
-    /// The short error of a SimData, for a caller that gives the reason one time in a line of the file: it names the
-    /// file only.
-    /// </summary>
-    public string ShortError => $"the module tuning {Source} cannot be read";
+    /// <param name="files">The files, at least one.</param>
+    public static string ShortErrorOf(IReadOnlyList<SimDataUnreadModuleTuning> files)
+    {
+        ArgumentNullException.ThrowIfNull(files);
+        ArgumentOutOfRangeException.ThrowIfZero(files.Count);
+        return files.Count == 1
+            ? $"the module tuning {files[0].Source} cannot be read"
+            : string.Create(CultureInfo.InvariantCulture,
+                $"{files.Count} module tuning files cannot be read (the first is {files[0].Source})");
+    }
 }
 
 /// <summary>The result of the check of one SimData resource.</summary>
@@ -261,11 +278,12 @@ public sealed class SimDataPairResult
     public string? Error { get; internal set; }
 
     /// <summary>
-    /// The module tuning file that cannot be read, when that is the reason of <see cref="Error"/> (then
-    /// <see cref="Error"/> is its <see cref="SimDataUnreadModuleTuning.Error"/>); else null. Every SimData of one
-    /// input that has this reason holds an equal value.
+    /// The module tuning files of the input that cannot be read, when that is the reason of <see cref="Error"/> (then
+    /// <see cref="Error"/> is <see cref="SimDataUnreadModuleTuning.ErrorOf"/> of them): the class of the SimData can
+    /// be in each of them. They are in the order of the reads. Empty for every other result. Every SimData of one
+    /// input that has this reason holds the same files.
     /// </summary>
-    public SimDataUnreadModuleTuning? UnreadModuleTuning { get; internal set; }
+    public IReadOnlyList<SimDataUnreadModuleTuning> UnreadModuleTuning { get; internal set; } = [];
 
     /// <summary>
     /// Warnings about the pairing, for example a group that is not the FNV-24 hash of the instance type of the tuning.
