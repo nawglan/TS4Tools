@@ -63,6 +63,10 @@ Tags of the types that the wrappers parse (#327):
   `UNKN (0x010FAF71)` and `Unknown (0x0119B36D)`. The type lists of the Resource Details dialog and of Manage
   Wrappers show the tag. The extension filter of the Replace Resource file dialog and the file of an external helper
   use the new extension.
+- The type list of the Package Statistics window takes its names from the same table as the resource list. A type
+  with no friendly name shows its tag, for example `WMRF`. 0.7.0 showed `Unknown` for each type outside a list of 11,
+  and four names of that list were wrong: `0x545AC67A` (SimData) was `Audio (SNR)`, `0x02D5DF13` (`JAZZ`) was
+  `SimData`, `0x01D10F34` (`MLOD`) was `Rig (BSRF)` and `0x0418FE2A` (`CFEN`) was `Catalog Object`.
 - The export file name of the application ends in the new tag and extension, for example `%%+WMRF.bnry`,
   `%%+THUM.png` and `%%+MTXC.bnry`. 0.7.0 wrote `%%+WRMF.bnry`, `%%+UNKN.bnry` and `%%+UNKN.xml`. The import reads
   the key from the first part of the name, so it still takes a file that 0.7.0 exported.

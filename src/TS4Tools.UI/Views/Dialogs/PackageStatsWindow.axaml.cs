@@ -1,6 +1,7 @@
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using TS4Tools.Package;
+using TS4Tools.UI.ViewModels;
 
 namespace TS4Tools.UI.Views.Dialogs;
 
@@ -12,21 +13,6 @@ namespace TS4Tools.UI.Views.Dialogs;
 /// </remarks>
 public partial class PackageStatsWindow : Window
 {
-    private static readonly Dictionary<uint, string> KnownTypes = new()
-    {
-        { 0x220557DA, "String Table (STBL)" },
-        { 0x0166038C, "Name Map" },
-        { 0x545AC67A, "Audio (SNR)" },
-        { 0x01D10F34, "Rig (BSRF)" },
-        { 0x015A1849, "Geometry (GEOM)" },
-        { 0x00B2D882, "Image (DST)" },
-        { 0x034AEECB, "CAS Part" },
-        { 0x0418FE2A, "Catalog Object" },
-        { 0x02D5DF13, "SimData" },
-        { 0x6017E896, "Tuning (XML)" },
-        { 0x73E93EEB, "Tuning Instance" }
-    };
-
     public PackageStatsWindow() : this(null!) { }
 
     public PackageStatsWindow(DbpfPackage package)
@@ -38,20 +24,7 @@ public partial class PackageStatsWindow : Window
         FilePathText.Text = package.FilePath ?? "(No file path)";
         TotalResourcesText.Text = package.ResourceCount.ToString("N0", CultureInfo.InvariantCulture);
 
-        // Type breakdown
-        var typeBreakdown = package.Resources
-            .Where(r => !r.IsDeleted)
-            .GroupBy(r => r.Key.ResourceType)
-            .Select(g => new TypeBreakdownItem
-            {
-                TypeName = KnownTypes.TryGetValue(g.Key, out var name) ? name : "Unknown",
-                TypeHex = $"0x{g.Key:X8}",
-                Count = g.Count()
-            })
-            .OrderByDescending(x => x.Count)
-            .ToList();
-
-        this.FindControl<DataGrid>("TypeBreakdownGrid")!.ItemsSource = typeBreakdown;
+        this.FindControl<DataGrid>("TypeBreakdownGrid")!.ItemsSource = BuildTypeBreakdown(package);
 
         // Package Header info
         // Source: legacy_references/Sims4Tools/s4pe/PackageInfo/PackageInfoWidget.cs lines 85-86
@@ -95,7 +68,25 @@ public partial class PackageStatsWindow : Window
         Close();
     }
 
-    private sealed class TypeBreakdownItem
+    /// <summary>
+    /// Counts the resources of each type, the largest count first. The name of a type comes from
+    /// <see cref="ResourceTypeNames"/>, as in the resource list. Legacy has no counterpart: the legacy widget (see the
+    /// class remarks) shows the header fields only.
+    /// </summary>
+    internal static IReadOnlyList<TypeBreakdownItem> BuildTypeBreakdown(DbpfPackage package) =>
+        package.Resources
+            .Where(r => !r.IsDeleted)
+            .GroupBy(r => r.Key.ResourceType)
+            .Select(g => new TypeBreakdownItem
+            {
+                TypeName = ResourceTypeNames.ShortName(g.Key),
+                TypeHex = $"0x{g.Key:X8}",
+                Count = g.Count()
+            })
+            .OrderByDescending(x => x.Count)
+            .ToList();
+
+    internal sealed class TypeBreakdownItem
     {
         public required string TypeName { get; init; }
         public required string TypeHex { get; init; }
