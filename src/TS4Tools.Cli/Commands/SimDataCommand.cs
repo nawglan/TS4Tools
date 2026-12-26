@@ -49,6 +49,11 @@ internal static partial class SimDataCommand
         Standard error gets an error line for each path or resource that cannot be read (the check
         goes on with the others), a warning line for a pairing that looks wrong, a path given two
         times or a folder whose package files are not read, and a summary.
+        A module tuning file (type 0x03B33DDF) that cannot be read gives an error to each SimData
+        whose class can be in it. The file gets one error line with the reason, before the first
+        of them, and the line of each SimData names the file only. The summary counts the SimData,
+        not the line of the file. With --json each such finding keeps the full text, and it has
+        the file in tuningSource and tuningKey.
 
         What the check does not judge (it counts each cell, and --all lists it as a note: line):
           default        the tuning does not state the tunable (also a column with no tunable)
@@ -497,6 +502,7 @@ internal static partial class SimDataCommand
         {
             json?.Writer.WriteStartObject();
             json?.Writer.WriteStartArray("findings");
+            var unreadModuleTuning = new HashSet<SimDataUnreadModuleTuning>();
             foreach (var spec in inputs)
             {
                 if (spec.Input is null)
@@ -529,7 +535,7 @@ internal static partial class SimDataCommand
                     }
                     else
                     {
-                        WriteText(result, all, context);
+                        WriteText(result, all, unreadModuleTuning, context);
                     }
                 }
             }
@@ -592,14 +598,54 @@ internal static partial class SimDataCommand
         }
     }
 
-    private static void WriteText(SimDataPairResult result, bool all, CliContext context)
+    /// <summary>
+    /// The text of the error of a SimData on standard error, redacted and escaped. For a SimData whose class can be in
+    /// a module tuning file that cannot be read, it first writes one error line for that file with the reason, when
+    /// <paramref name="written"/> does not hold the file yet, and it gives the short error that names the file only.
+    /// </summary>
+    /// <remarks>
+    /// One file can give this error to each module SimData of an input (the game holds 487 of them, 141 in one
+    /// package). A line with the same long reason for each one hides the error of another SimData (GitHub issue
+    /// 365). The line of the file is no result: the summary counts the SimData, as before. The JSON output keeps the
+    /// full text in each finding, because a script reads each finding on its own (<see cref="WriteUnreadModuleTuning"/>).
+    /// No legacy counterpart: s4pe has no check of SimData against tuning.
+    /// </remarks>
+    private static string ErrorLineText(string? error, SimDataUnreadModuleTuning? file,
+        HashSet<SimDataUnreadModuleTuning> written, CliContext context)
+    {
+        if (file is null)
+            return Printable(context.Redactor.Redact(error));
+        if (written.Add(file))
+        {
+            context.Err.WriteLine(
+                $"error: {Quote(context.Redactor.Redact(file.Source))}: the module tuning {SimDataUnreadModuleTuning.Consequence}: {Printable(context.Redactor.Redact(file.Reason))}");
+        }
+
+        return Printable(context.Redactor.Redact(file.ShortError));
+    }
+
+    /// <summary>
+    /// The fields of an error finding that name the module tuning file that cannot be read, when that is the reason:
+    /// <c>tuningSource</c> (a path that a script opens) and <c>tuningKey</c>, as in a finding of a cell. A script
+    /// groups the findings by them and does not parse <c>text</c>.
+    /// </summary>
+    private static void WriteUnreadModuleTuning(Utf8JsonWriter w, SimDataUnreadModuleTuning? file)
+    {
+        if (file is null)
+            return;
+        w.WriteString("tuningSource", file.File);
+        w.WriteString("tuningKey", KeyFormat.Compact(file.Key));
+    }
+
+    private static void WriteText(SimDataPairResult result, bool all, HashSet<SimDataUnreadModuleTuning> unreadModuleTuning,
+        CliContext context)
     {
         // Standard output keeps the path as it is. Standard error hides the profile folder: the raw text is redacted
         // first, because the escape doubles each backslash of a Windows path, and then escaped.
         string source = Quote(result.SimDataSource);
         string errSource = Quote(context.Redactor.Redact(result.SimDataSource));
         if (result.Outcome == SimDataPairOutcome.Error)
-            context.Err.WriteLine($"error: {errSource}: {Printable(context.Redactor.Redact(result.Error))}");
+            context.Err.WriteLine($"error: {errSource}: {ErrorLineText(result.Error, result.UnreadModuleTuning, unreadModuleTuning, context)}");
         foreach (var warning in result.Warnings)
             context.Warn($"{errSource}: {Printable(context.Redactor.Redact(warning))}");
         if (all && result.Outcome == SimDataPairOutcome.NoTuning)
@@ -654,6 +700,7 @@ internal static partial class SimDataCommand
         if (result.Outcome == SimDataPairOutcome.Error)
         {
             Start("error");
+            WriteUnreadModuleTuning(w, result.UnreadModuleTuning);
             w.WriteString("text", context.Redactor.Redact(result.Error ?? string.Empty));
             w.WriteEndObject();
         }

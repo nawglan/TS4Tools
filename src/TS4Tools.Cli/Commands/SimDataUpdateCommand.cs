@@ -375,8 +375,9 @@ internal static partial class SimDataCommand
                 context.Err.WriteLine($"error: {Quote(context.Redactor.Redact(spec.Path))}: {Printable(context.Redactor.Redact(spec.Error))}");
             if (run.KeyWarning is not null)
                 context.Warn("simdata: " + run.KeyWarning);
+            var unreadModuleTuning = new HashSet<SimDataUnreadModuleTuning>();
             foreach (var item in items)
-                WriteUpdateText(item, context);
+                WriteUpdateText(item, unreadModuleTuning, context);
             foreach (var note in run.Notes)
                 context.Err.WriteLine("note: " + note);
             WriteUpdateSummary(run, written, context);
@@ -680,13 +681,13 @@ internal static partial class SimDataCommand
             : string.Create(CultureInfo.InvariantCulture, $"Wrote {toWrite.Count} SimData file(s) in place");
     }
 
-    private static void WriteUpdateText(UpdateItem item, CliContext context)
+    private static void WriteUpdateText(UpdateItem item, HashSet<SimDataUnreadModuleTuning> unreadModuleTuning, CliContext context)
     {
         var result = item.Result;
         string source = Quote(result.SimDataSource);
         string errSource = Quote(context.Redactor.Redact(result.SimDataSource));
         if (result.Outcome == SimDataUpdateOutcome.Error)
-            context.Err.WriteLine($"error: {errSource}: {Printable(context.Redactor.Redact(result.Error))}");
+            context.Err.WriteLine($"error: {errSource}: {ErrorLineText(result.Error, result.UnreadModuleTuning, unreadModuleTuning, context)}");
         if (item.Error is not null)
             context.Err.WriteLine($"error: {errSource}: {Printable(context.Redactor.Redact(item.Error))}");
         foreach (var warning in result.Warnings)
@@ -763,12 +764,18 @@ internal static partial class SimDataCommand
             w.WriteString("type", f.Type);
         }
 
-        foreach (var error in new[] { result.Outcome == SimDataUpdateOutcome.Error ? result.Error : null, item.Error })
+        if (result.Outcome == SimDataUpdateOutcome.Error && result.Error is { } resultError)
         {
-            if (error is null)
-                continue;
             Start("error");
-            w.WriteString("text", context.Redactor.Redact(error));
+            WriteUnreadModuleTuning(w, result.UnreadModuleTuning);
+            w.WriteString("text", context.Redactor.Redact(resultError));
+            w.WriteEndObject();
+        }
+
+        if (item.Error is { } itemError)
+        {
+            Start("error");
+            w.WriteString("text", context.Redactor.Redact(itemError));
             w.WriteEndObject();
         }
 

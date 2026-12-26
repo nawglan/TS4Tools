@@ -127,7 +127,9 @@ public sealed partial class SimDataUpdateReviewViewModel : ViewModelBase
     /// <param name="items">The SimData with a difference or an error, in the order of the package.</param>
     /// <param name="readOnly">Whether the package is open read-only: then Update is disabled.</param>
     /// <param name="tuningErrors">The lines of the combined tuning that cannot be read
-    /// (<see cref="CombinedTuningErrorLine"/>), shown above the SimData; null for none.</param>
+    /// (<see cref="CombinedTuningErrorLine"/>), shown above the SimData; null for none. The lines of the module
+    /// tuning files that cannot be read come from <paramref name="items"/> (<see cref="ModuleTuningErrorLine"/>),
+    /// after these.</param>
     public SimDataUpdateReviewViewModel(IReadOnlyList<SimDataReviewItem> items, bool readOnly,
         IReadOnlyList<SimDataReviewLine>? tuningErrors = null)
     {
@@ -237,6 +239,8 @@ public sealed partial class SimDataUpdateReviewViewModel : ViewModelBase
         Lines.Clear();
         foreach (var line in _tuningErrors)
             Lines.Add(line);
+        foreach (var file in UnreadModuleTuningOf(Items))
+            Lines.Add(ModuleTuningErrorLine(file));
         foreach (var item in Items)
         {
             foreach (var line in LinesOf(item, WriteOtherValues, _readOnly))
@@ -277,7 +281,8 @@ public sealed partial class SimDataUpdateReviewViewModel : ViewModelBase
         string place = item.PlaceText is { } placeText ? ", " + placeText : string.Empty;
         yield return new SimDataReviewLine($"{item.Name} ({KeyText(item.Key)}{place}): {state}", SimDataReviewLineKind.Header);
 
-        if (result.Error is { } error)
+        // The reason of a module tuning file that cannot be read is in the line of that file (ModuleTuningErrorLine).
+        if ((result.UnreadModuleTuning?.ShortError ?? result.Error) is { } error)
             yield return new SimDataReviewLine("    Error: " + Printable(ErrorText.Redact(error)), SimDataReviewLineKind.Error);
         foreach (var cell in result.Updated)
         {
@@ -307,6 +312,27 @@ public sealed partial class SimDataUpdateReviewViewModel : ViewModelBase
     internal static SimDataReviewLine CombinedTuningErrorLine(ResourceKey key, string? error) =>
         new($"Combined tuning {KeyText(key)} was not used: {WithoutFinalPeriod(Printable(ErrorText.Redact(error ?? "it cannot be read")))}",
             SimDataReviewLineKind.TuningError);
+
+    /// <summary>
+    /// The module tuning files that cannot be read and that give their error to a SimData of
+    /// <paramref name="items"/>, each one time, in the order of the first SimData that has it.
+    /// </summary>
+    internal static IEnumerable<SimDataUnreadModuleTuning> UnreadModuleTuningOf(IEnumerable<SimDataReviewItem> items) =>
+        items.Select(i => i.Result.UnreadModuleTuning).OfType<SimDataUnreadModuleTuning>().Distinct();
+
+    /// <summary>
+    /// The line of a module tuning file that cannot be read, with the reason. It is shown one time above the SimData,
+    /// and each SimData whose class can be in the file names the file only (<see cref="LinesOf"/>): one file can give
+    /// its error to every module SimData of a package, and the same long reason under each one hides the other lines
+    /// (GitHub issue 365). The command line does the same. No legacy counterpart.
+    /// </summary>
+    internal static SimDataReviewLine ModuleTuningErrorLine(SimDataUnreadModuleTuning file)
+    {
+        ArgumentNullException.ThrowIfNull(file);
+        return new(
+            $"Module tuning {Printable(ErrorText.Redact(file.Source))} was not read, so its classes are not known: {WithoutFinalPeriod(Printable(ErrorText.Redact(file.Reason)))}",
+            SimDataReviewLineKind.TuningError);
+    }
 
     /// <summary>
     /// <paramref name="text"/> without white space and one period at its end, so that an error text of the library

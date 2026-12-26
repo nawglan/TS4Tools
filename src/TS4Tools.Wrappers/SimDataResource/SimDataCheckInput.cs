@@ -31,7 +31,9 @@ namespace TS4Tools.Wrappers;
 /// not a module, in a tuning file or in a combined tuning) has its instance. When a tuning file of type 0x03B33DDF
 /// cannot be read (the full XML reader decides, not a test of its first bytes), a SimData gets an error result that
 /// names the file when no instance tuning has its instance and it has a name of the form <c>module.Class</c> that no
-/// tuning that was read states: its class can be in that file. Apart from the cases of this paragraph, a read that
+/// tuning that was read states: its class can be in that file. Each such result holds the file and the reason as data
+/// too (<see cref="SimDataPairResult.UnreadModuleTuning"/>), and when several files cannot be read, it is the first
+/// one that the check read. Apart from the cases of this paragraph, a read that
 /// fails gives no error to a SimData.</para>
 /// </remarks>
 public sealed class SimDataCheckInput
@@ -245,7 +247,7 @@ public sealed class SimDataCheckInput
         // The first module tuning file that could not be read, by the read of the tuning of an instance or by the read
         // of the module files (both below). A SimData with a module class that no tuning states then gets an error,
         // not "no tuning" and not a comparison with defaults: its class can be in that file (GitHub issue 355).
-        string? moduleFileError = null;
+        SimDataUnreadModuleTuning? moduleFileError = null;
         var read = new HashSet<Entry>(ReferenceEqualityComparer.Instance);
         foreach (var entry in simData)
         {
@@ -394,7 +396,9 @@ public sealed class SimDataCheckInput
             if (!hasInstanceTuning && pairingWarning is null && moduleFileError is not null
                 && names.Any(n => n.Contains('.', StringComparison.Ordinal) && !modules.ContainsKey(n)))
             {
-                yield return (ErrorResult(entry, moduleFileError), null);
+                var failed = ErrorResult(entry, moduleFileError.Error);
+                failed.UnreadModuleTuning = moduleFileError;
+                yield return (failed, null);
                 continue;
             }
 
@@ -441,11 +445,11 @@ public sealed class SimDataCheckInput
         new(entry.Source, entry.Key) { Outcome = SimDataPairOutcome.Error, Error = error, SimDataFile = entry.File };
 
     /// <summary>
-    /// The error of a SimData whose module class can be in a module tuning file that cannot be read. The classes of
-    /// that file are not known, so the text does not say that the file holds the class.
+    /// A module tuning file that cannot be read, for the error of each SimData whose module class can be in it
+    /// (<see cref="SimDataUnreadModuleTuning.Error"/>).
     /// </summary>
-    private static string ModuleFileError(Entry file, string error) =>
-        $"the module tuning {file.Source} cannot be read, so its classes are not known: {error}";
+    private static SimDataUnreadModuleTuning ModuleFileError(Entry file, string error) =>
+        new(file.Source, file.File, file.Key, error);
 
     /// <summary>
     /// True when a resource of type <paramref name="type"/> is tuning by its type alone: a combined tuning

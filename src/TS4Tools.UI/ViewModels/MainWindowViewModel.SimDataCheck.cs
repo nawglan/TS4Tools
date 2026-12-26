@@ -2013,10 +2013,19 @@ public partial class MainWindowViewModel
 
         // Each SimData that failed, as "name: reason", in order: those whose dry run gave an error first. The name has
         // the place of the SimData when another one has its key (SimDataReviewItem.ShownName).
-        var failures = review.Items
-            .Where(i => !i.IsWritten(review.WriteOtherValues) && i.Result.Outcome == SimDataUpdateOutcome.Error)
-            .Select(i => $"{i.ShownName}: {SimDataUpdateFailuresViewModel.FailedInReviewMark}: {SimDataUpdateReviewViewModel.WithoutFinalPeriod(SimDataUpdateReviewViewModel.Printable(ErrorText.Redact(i.Result.Error)))}")
-            .ToList();
+        // A module tuning file that cannot be read gives its error to each SimData whose class can be in it. The
+        // first of them has the full reason, which the status below names too, and each later one names the file
+        // only, as the review does (GitHub issue 365).
+        var failures = new List<string>();
+        var unreadModuleTuning = new HashSet<SimDataUnreadModuleTuning>();
+        foreach (var item in review.Items
+            .Where(i => !i.IsWritten(review.WriteOtherValues) && i.Result.Outcome == SimDataUpdateOutcome.Error))
+        {
+            string? reason = item.Result.UnreadModuleTuning is { } file && !unreadModuleTuning.Add(file)
+                ? file.ShortError + SimDataUpdateFailuresViewModel.ReasonAboveNote
+                : item.Result.Error;
+            failures.Add($"{item.ShownName}: {SimDataUpdateFailuresViewModel.FailedInReviewMark}: {SimDataUpdateReviewViewModel.WithoutFinalPeriod(SimDataUpdateReviewViewModel.Printable(ErrorText.Redact(reason)))}");
+        }
 
         // These failed in the review already: a new run does not help them (SimDataUpdateFailuresViewModel).
         int failedInReview = failures.Count;

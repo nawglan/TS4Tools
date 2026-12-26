@@ -3362,6 +3362,43 @@ public sealed class SimDataNoticeTests : IDisposable
     }
 
     [Fact]
+    public async Task Review_WithAModuleTuningThatCannotBeRead_GivesItsReasonOneTime_AlsoInTheListOfFailures()
+    {
+        // GitHub issue 365: the review gave the same long reason under each module SimData. Now the file has one
+        // line with the reason, and each SimData names the file only. buff_b differs, so Update writes it, and the
+        // list of failures then has the three module SimData: the first with the reason, the others with the file.
+        var package = CreatePackage(moodB: 20);
+        package.AddResource(ModuleTuningKey, Encoding.UTF8.GetBytes("<M n=\"ui.ui_tuning\" s=\"16\"><C n=\"UiTuning\"><T n=\"c\">6</T></C>"));
+        for (ulong i = 0; i < 3; i++)
+            package.AddResource(ModuleSimDataKey(0x20 + i), ModuleSimData("ui.ui_tuning.UiTuning", 4));
+        var vm = await OpenAsync(package);
+        _ops.OnSimDataUpdate = _ => true;
+
+        await vm.UpdateSimDataFromTuningCommand.ExecuteAsync(null);
+
+        var review = _ops.SimDataReviewsShown.Should().ContainSingle().Subject;
+        const string module = "03B33DDF:00000000:0000000000000010";
+        const string shortError = "the module tuning " + module + " cannot be read";
+        var lines = review.Lines.Select(l => l.Text).ToList();
+        var fileLine = review.Lines.Should().ContainSingle(l => l.Kind == SimDataReviewLineKind.TuningError).Subject;
+        fileLine.Text.Should().StartWith($"Module tuning {module} was not read, so its classes are not known: The tuning is not valid XML. ");
+        lines.IndexOf(fileLine.Text).Should().Be(0, "the line of the file is above the SimData");
+        lines.Count(l => l.Contains("The tuning is not valid XML.", StringComparison.Ordinal)).Should().Be(1, "the reason is shown one time");
+        lines.Count(l => l == "    Error: " + shortError).Should().Be(3);
+        review.CopyText.Split("The tuning is not valid XML.").Should().HaveCount(2, "the copy has the reason one time too");
+        review.Items.Where(i => i.Result.UnreadModuleTuning is not null).Should().HaveCount(3)
+            .And.OnlyContain(i => i.Result.Error!.Contains("so its classes are not known: The tuning is not valid XML.", StringComparison.Ordinal),
+                "the result of the library keeps the full text");
+
+        var failures = _ops.SimDataFailuresShown.Should().ContainSingle().Subject;
+        failures.Lines.Should().HaveCount(3);
+        failures.Lines[0].Should().StartWith($"545AC67A:006CA304:0000000000000020: failed in the review: {shortError}, so its classes are not known: The tuning is not valid XML. ");
+        failures.Lines.Skip(1).Should().OnlyContain(l => l.EndsWith(
+            $": failed in the review: {shortError} (the reason is with the first SimData of that module tuning above)", StringComparison.Ordinal));
+        vm.StatusMessage.Should().StartWith("SimData update: 1 written, 0 not written because a value is refused, 3 failed. " + failures.Lines[0]);
+    }
+
+    [Fact]
     public async Task Restore_AboveTheLimit_ThenToolsUpdateWithTheRestoredRowsSelected_TakesTheSentenceAway()
     {
         // The status of the restore names Tools > Update SimData from Tuning for the selected rows. That review

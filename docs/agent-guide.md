@@ -1273,7 +1273,8 @@ the combined tuning of a game package). For a file of an unpack folder or a loos
 names give. For the error of a combined tuning that cannot be read, `key` is the key of that combined tuning. The text lines show the package and the key in one part, `<package>:<key>`, and the JSON has them in two
 fields. `text` hides the profile folder, as the lines on stderr do. A field
 with no value is left out: an error of a path has only `status`, `source` and `text`, and only a `not-judged` finding
-has `reason`. The summary has `complete`: false when the run stopped (cancelled or failed), and the document is still
+has `reason`. An error finding of a SimData has `tuningSource` and `tuningKey` only when its reason is a module tuning
+file that cannot be read: they name that file. The summary has `complete`: false when the run stopped (cancelled or failed), and the document is still
 valid JSON. Exit code 1 means a difference, or a path or resource that cannot be read.
 
 Limits:
@@ -1289,7 +1290,11 @@ Limits:
   not `<I>` or `<M>`, or a file over the size limit), a SimData gets an `error:` line that names the file when no instance tuning (a
   tuning that is not a module) has its instance and it has a name of the form `module.Class` that no tuning that was
   read states, because its class can be in that file. Each such
-  SimData gets the line, so `simdata update` writes nothing then, or the other SimData with `--partial`.
+  SimData gets the line, so `simdata update` writes nothing then, or the other SimData with `--partial`. The reason
+  is written one time, in an `error:` line of the file before the first of those SimData:
+  `error: <file>: the module tuning cannot be read, so its classes are not known: <reason>`. The summary counts the
+  SimData, not the line of the file. With `--json` there is no line of the file: each such error finding keeps the
+  full text in `text`, and it has the file in `tuningSource` and `tuningKey`.
 - On the game data of December 2026 (413 `Simulation*.package` files, each one input) it found no difference and no
   error in 208,579 pairs. It compared 1,624,127 cells and did not judge 1,148,090. The real-data test
   `SimDataTuningCheckRealDataTests` runs this check. Nothing that the command reports was checked in the game.
@@ -1299,6 +1304,9 @@ In the library, `SimDataCheckInput` (in `TS4Tools.Wrappers`) takes the resources
 that `TuningXml.Read` or `TuningXml.ReadCombined` gives. The JSON `source` and `tuningSource` are `SimDataFile` and
 `TuningFile` of the result, and the JSON `key` and `tuningKey` are `SimDataKey` and `TuningKey`. `SimDataSource` and
 `TuningSource` are the names in the text lines.
+An error result whose reason is a module tuning file that cannot be read has that file and the reason in
+`UnreadModuleTuning`, so a caller that shows many results can give the reason one time. `Error` still holds the full
+text.
 
 `SimDataCheckInput.CanBeTuning(key, data)` says if the check takes a resource as tuning. It is the one rule for that
 question. The check uses it for each resource that it reads to find tuning: each combined tuning, each module tuning

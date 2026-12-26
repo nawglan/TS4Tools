@@ -1687,6 +1687,44 @@ public class SimDataTuningCheckTests
     }
 
     [Fact]
+    public async Task Input_ModuleFileThatCannotBeRead_GivesTheFileAndTheReasonAsData_ToEachSimDataThatHasItsError()
+    {
+        // GitHub issue 365: a caller gives the reason one time for many SimData, so each such result holds the file
+        // and the reason as data, and every result of the input holds an equal value. Another error has none.
+        var broken = "<M n=\"ui.ui_tuning\" s=\"1\"><C n=\"UiTuning\"><T n=\"c\">4</T></C>"u8.ToArray();
+        var moduleKey = new ResourceKey(0x03B33DDF, 0, 1);
+        var input = new SimDataCheckInput();
+        input.Add(moduleKey, "p.package:broken", "p.package", broken.Length, Bytes(broken));
+        for (ulong i = 0; i < 3; i++)
+        {
+            input.Add(new ResourceKey(0x545AC67A, SimDataTuningCheck.ModuleGroup, 5 + i), $"sd {i}", -1,
+                Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">5</T>", name: $"ui.ui_tuning.Class{i}")));
+        }
+
+        input.Add(new ResourceKey(0x545AC67A, 0x1234, 9), "sd damaged", -1, Bytes("DATA\x01\x01"u8.ToArray()));
+
+        var results = await RunAsync(input);
+        var updates = new List<SimDataUpdateResult>();
+        await foreach (var update in input.UpdateAsync(cancellationToken: TestContext.Current.CancellationToken))
+            updates.Add(update);
+
+        var file = results[0].UnreadModuleTuning;
+        file.Should().NotBeNull();
+        file!.Source.Should().Be("p.package:broken");
+        file.File.Should().Be("p.package");
+        file.Key.Should().Be(moduleKey);
+        file.Reason.Should().StartWith("The tuning is not valid XML. ");
+        file.Error.Should().Be("the module tuning p.package:broken cannot be read, so its classes are not known: " + file.Reason);
+        file.ShortError.Should().Be("the module tuning p.package:broken cannot be read");
+        results.Take(3).Should().OnlyContain(r => r.Error == file.Error && Equals(r.UnreadModuleTuning, file));
+        results[3].Outcome.Should().Be(SimDataPairOutcome.Error);
+        results[3].UnreadModuleTuning.Should().BeNull("the SimData itself cannot be read");
+        updates.Take(3).Should().OnlyContain(u => u.Outcome == SimDataUpdateOutcome.Error && u.Error == file.Error
+            && Equals(u.UnreadModuleTuning, file));
+        updates[3].UnreadModuleTuning.Should().BeNull();
+    }
+
+    [Fact]
     public async Task Input_SimDataWithTwoInstances_PairsEachByName()
     {
         var module = "<M n=\"cas.cas_tuning\" s=\"1\"><C n=\"A\"><T n=\"c\">1</T></C><C n=\"B\"><T n=\"c\">2</T></C></M>"u8.ToArray();

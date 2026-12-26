@@ -185,6 +185,39 @@ public sealed class SimDataCellCounts
     }
 }
 
+/// <summary>
+/// A module tuning file (type 0x03B33DDF) that cannot be read. An error result of a SimData whose class can be in the
+/// file holds it (<see cref="SimDataPairResult.UnreadModuleTuning"/>), so that a caller can give the file and its
+/// reason one time for many SimData and need not read them out of the text of the error (GitHub issue 365).
+/// </summary>
+/// <remarks>
+/// No legacy counterpart: s4pi has no check of SimData against tuning. Two values are equal when all four parts are
+/// equal, so a set of them holds each file of a run one time.
+/// </remarks>
+/// <param name="Source">The name of the file in messages (a file path, or a package path and a key).</param>
+/// <param name="File">The path of the file that holds the tuning, as a script opens it: the package path for a
+/// resource of a package, else <paramref name="Source"/>.</param>
+/// <param name="Key">The key of the module tuning file.</param>
+/// <param name="Reason">Why the file cannot be read, as the reader of the tuning or of the data gives it.</param>
+public sealed record SimDataUnreadModuleTuning(string Source, string File, ResourceKey Key, string Reason)
+{
+    /// <summary>What follows from the read that failed, without the name of the file and without the reason.</summary>
+    public const string Consequence = "cannot be read, so its classes are not known";
+
+    /// <summary>
+    /// The full error of a SimData whose class can be in the file: it names the file and gives the reason. This is the
+    /// text of <see cref="SimDataPairResult.Error"/>. The classes of the file are not known, so the text does not say
+    /// that the file holds the class.
+    /// </summary>
+    public string Error => $"the module tuning {Source} {Consequence}: {Reason}";
+
+    /// <summary>
+    /// The short error of a SimData, for a caller that gives the reason one time in a line of the file: it names the
+    /// file only.
+    /// </summary>
+    public string ShortError => $"the module tuning {Source} cannot be read";
+}
+
 /// <summary>The result of the check of one SimData resource.</summary>
 public sealed class SimDataPairResult
 {
@@ -226,6 +259,13 @@ public sealed class SimDataPairResult
 
     /// <summary>For <see cref="SimDataPairOutcome.Error"/>, the reason; else null.</summary>
     public string? Error { get; internal set; }
+
+    /// <summary>
+    /// The module tuning file that cannot be read, when that is the reason of <see cref="Error"/> (then
+    /// <see cref="Error"/> is its <see cref="SimDataUnreadModuleTuning.Error"/>); else null. Every SimData of one
+    /// input that has this reason holds an equal value.
+    /// </summary>
+    public SimDataUnreadModuleTuning? UnreadModuleTuning { get; internal set; }
 
     /// <summary>
     /// Warnings about the pairing, for example a group that is not the FNV-24 hash of the instance type of the tuning.

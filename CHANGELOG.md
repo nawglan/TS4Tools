@@ -3,6 +3,28 @@
 This file lists the changes that can break code or scripts that use TS4Tools. The GitHub Releases page lists every
 pull request of a release.
 
+## Unreleased
+
+### Changes in behavior
+
+- `ts4tools simdata check` and `simdata update` write the reason of a module tuning file (type `0x03B33DDF`) that
+  cannot be read one time (#365). 0.7.0 wrote the same long `error:` line for each SimData whose class can be in the
+  file. Now the file gets one line, before the first of those SimData:
+  `error: <file>: the module tuning cannot be read, so its classes are not known: <reason>`. The line of each SimData
+  names the file only: `error: <SimData>: the module tuning <file> cannot be read`. The exit code and the count of
+  errors in the summary do not change: the summary counts the SimData, not the line of the file. A script that looks
+  for the old text in the line of a SimData must look for the new one.
+- The review dialog of the application (Tools > Update SimData from Tuning, and "Review and Update..." of the notice)
+  does the same: one line "Module tuning ... was not read: <reason>" above the SimData, and a short error under each
+  SimData. The list of the SimData whose update failed gives the reason with the first SimData of the file.
+
+### Additions
+
+- With `--json`, an error finding of `simdata check` and `simdata update` whose reason is a module tuning file that
+  cannot be read has the file in `tuningSource` and `tuningKey` (#365). Its `text` is the full text, as in 0.7.0. In
+  the library, `SimDataPairResult.UnreadModuleTuning` and `SimDataUpdateResult.UnreadModuleTuning` hold the file and
+  the reason (`SimDataUnreadModuleTuning`).
+
 ## 0.7.0
 
 ### Changes in behavior
