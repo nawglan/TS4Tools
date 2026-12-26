@@ -77,9 +77,13 @@ published by their projects as permissively licensed, and both are reproduced in
 | Third-party binaries in the legacy tree (`System.Custom.dll`, `squishinterface_*.dll`) | `System.Custom.dll` is built from the GPLv3 "CS System Classes" folder; libsquish is MIT | Legacy tree | OK. `legacy_references/` is git-ignored: none of it is tracked, built or shipped. The native libsquish DLLs are not called or bundled; see the DXT compressor row for the managed translation. |
 | TS4 MorphMaker (the reference for the morph work of epic #137, in `legacy_references/TS4MorphMaker/`) | GPL "version 3 of the License, or (at your option) any later version", Copyright (C) 2014 C. Marinetti (cmar, CmarNYC) | `LICENSE` and the file headers at the pinned commit | OK. Porting into GPLv3 code is permitted. See "TS4 MorphMaker" below for the details, the dependencies and the files that are never copied. |
 
-GPL-3.0-only versus GPL-3.0-or-later: the legacy code allows either. The project declares `GPL-3.0-only`
-(`PackageLicenseExpression`, README and `NOTICE` all say version 3). **Decide**: switching to "or later" is permitted
-and would mean changing those three places.
+GPL-3.0-only versus GPL-3.0-or-later: the legacy code allows either. The owner decided on 2026-12-26 that the
+project declares `GPL-3.0-only` (`DECISIONS.md` D-0014, issue #328). Four places state it, and they say the same:
+`PackageLicenseExpression` in `Directory.Build.props`, the "License" section of `README.md`, the first paragraph of
+`NOTICE`, and the License text of the About tab of the Settings window (`SettingsWindow.axaml`). The About tab said
+"or (at your option) any later version" in the releases up to 0.7.0. `LicenceStatementTests` in
+`tests/TS4Tools.UI.Tests` fails when one of the four places names a later version. The "or later" texts further down
+in `NOTICE` are the notices of the legacy code, and they stay as they are.
 
 ### Survey of the legacy source headers
 
