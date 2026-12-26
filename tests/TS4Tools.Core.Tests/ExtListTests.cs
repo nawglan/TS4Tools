@@ -46,9 +46,28 @@ public class ExtListTests
     [Fact]
     public void Parse_DuplicateKey_Throws()
     {
-        var act = () => ExtList.Parse(new StringReader("0x00000001 A .a\n0x00000001 B .b\n"));
+        var act = () => ExtList.Parse(new StringReader("; c\n0x00000001 A .a\n0x00000001 B .b\n"), "Sample.txt");
 
-        act.Should().Throw<InvalidOperationException>().WithMessage("*0x00000001*");
+        act.Should().Throw<InvalidOperationException>()
+            .WithMessage("Line 3 of Sample.txt is a second entry for the key '0x00000001'.");
+    }
+
+    [Fact]
+    public void Parse_TabInAnEntryLine_Throws()
+    {
+        // Legacy skips such a line without a message, because it splits at spaces only: the type would show as UNKN.
+        var act = () => ExtList.Parse(new StringReader("0x00000001 A .a\n0x00000002\tB\t.b\n"), "Sample.txt");
+
+        act.Should().Throw<InvalidOperationException>()
+            .WithMessage("Line 2 of Sample.txt has a tab. Separate the fields with spaces.");
+    }
+
+    [Fact]
+    public void Parse_TabInACommentLine_IsAccepted()
+    {
+        var result = ExtList.Parse(new StringReader(";\ta comment\n0x00000001 A .a\n"));
+
+        result.Should().ContainSingle();
     }
 
     [Fact]

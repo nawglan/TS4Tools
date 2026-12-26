@@ -5,7 +5,7 @@ namespace TS4Tools.Wrappers;
 
 /// <summary>
 /// Text/XML resource for tuning files and other plain text content.
-/// Resource Types: 0x03B33DDF (Tuning), 0x6017E896 (Tuning XML), and others.
+/// Resource Types: 0x03B33DDF (Tuning), 0x6017E896 (Buff tuning), and others.
 /// </summary>
 /// <remarks>
 /// Source: legacy_references/Sims4Tools/s4pi Wrappers/TextResource/TextResource.cs

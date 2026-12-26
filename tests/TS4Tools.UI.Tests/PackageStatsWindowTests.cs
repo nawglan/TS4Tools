@@ -41,6 +41,24 @@ public class PackageStatsWindowTests
         breakdown.Take(2).Select(item => item.Count).Should().Equal(3, 2);
     }
 
+    [Fact]
+    public void FormatTotalResources_CountsTheResourcesOfTheBreakdown_AndNamesTheDeletedOnesApart()
+    {
+        using var package = DbpfPackage.CreateNew();
+        package.AddResource(new ResourceKey(0x78C8BCE4, 0, 1), new byte[] { 1 });
+        package.AddResource(new ResourceKey(0x78C8BCE4, 0, 2), new byte[] { 1 });
+        var deleted = package.AddResource(new ResourceKey(0x0119B36D, 0, 1), new byte[] { 1 })!;
+
+        PackageStatsWindow.FormatTotalResources(package).Should().Be("3");
+
+        // A deleted resource stays in the package until the save, so ResourceCount still gives 3.
+        package.DeleteResource(deleted);
+
+        package.ResourceCount.Should().Be(3);
+        PackageStatsWindow.FormatTotalResources(package).Should().Be("2 (and 1 marked deleted)");
+        PackageStatsWindow.BuildTypeBreakdown(package).Select(item => item.Count).Should().Equal(2);
+    }
+
     [Theory]
     [InlineData(0x220557DAu, "String Table (STBL)", "String Table (STBL)")]
     [InlineData(0x6017E896u, "Buff Tuning (XML)", "Buff Tuning (XML)")]

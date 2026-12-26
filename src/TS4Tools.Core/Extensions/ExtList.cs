@@ -84,21 +84,43 @@ public static class ExtList
     /// <summary>
     /// Parses the legacy Extensions.txt format.
     /// </summary>
-    // Source: ExtList.cs lines 46-69
-    internal static Dictionary<string, IReadOnlyList<string>> Parse(TextReader reader)
+    /// <param name="reader">The text of the list.</param>
+    /// <param name="source">The name of the list, for the message of an error.</param>
+    /// <exception cref="InvalidOperationException">
+    /// The list has two lines for one key, or a line that is not a comment has a tab.
+    /// </exception>
+    // Source: ExtList.cs lines 55-82
+    // Planned differences from legacy, both for a list that is not valid:
+    // - Legacy splits a line at spaces only, so a line whose fields are separated by tabs has one field and legacy
+    //   skips it without a message (lines 66-70). The type of that line then shows as UNKN, and nothing says why.
+    //   This code refuses a tab in a line that is not a comment. No list of legacy or of TS4Tools has one.
+    // - The message for a second line with the same key gives the line number and the name of the list. Legacy
+    //   reads one list, and its message gives the key only (lines 73-77). Three lists are read here.
+    internal static Dictionary<string, IReadOnlyList<string>> Parse(TextReader reader, string source = "the list")
     {
         var result = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+        var lineNumber = 0;
         while (reader.ReadLine() is { } line)
         {
+            lineNumber++;
             if (line.StartsWith(';'))
                 continue;
+
+            if (line.Contains('\t'))
+            {
+                throw new InvalidOperationException(
+                    $"Line {lineNumber} of {source} has a tab. Separate the fields with spaces.");
+            }
 
             var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
             if (parts.Length < 2)
                 continue;
 
             if (!result.TryAdd(parts[0], parts[1..]))
-                throw new InvalidOperationException($"ExtList already contains entry for key '{parts[0]}'");
+            {
+                throw new InvalidOperationException(
+                    $"Line {lineNumber} of {source} is a second entry for the key '{parts[0]}'.");
+            }
         }
 
         return result;
@@ -155,7 +177,7 @@ public static class ExtList
         using var stream = typeof(ExtList).Assembly.GetManifestResourceStream(resourceName)
             ?? throw new InvalidOperationException($"Embedded resource '{resourceName}' not found");
         using var reader = new StreamReader(stream);
-        return Parse(reader);
+        return Parse(reader, resourceName);
     }
 
     private static Dictionary<string, IReadOnlyList<string>> Load()

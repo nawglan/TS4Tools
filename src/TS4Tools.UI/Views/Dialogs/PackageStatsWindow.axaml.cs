@@ -22,7 +22,7 @@ public partial class PackageStatsWindow : Window
 
         // Basic info
         FilePathText.Text = package.FilePath ?? "(No file path)";
-        TotalResourcesText.Text = package.ResourceCount.ToString("N0", CultureInfo.InvariantCulture);
+        TotalResourcesText.Text = FormatTotalResources(package);
 
         this.FindControl<DataGrid>("TypeBreakdownGrid")!.ItemsSource = BuildTypeBreakdown(package);
 
@@ -66,6 +66,21 @@ public partial class PackageStatsWindow : Window
     private void CloseButton_Click(object? sender, RoutedEventArgs e)
     {
         Close();
+    }
+
+    /// <summary>
+    /// The text of "Total Resources": the count of the resources that are not marked deleted, which is the sum of
+    /// the counts of <see cref="BuildTypeBreakdown"/>. A resource that is marked deleted stays in the package until
+    /// the save (<see cref="DbpfPackage.DeleteResource"/>), so <see cref="DbpfPackage.ResourceCount"/> includes it.
+    /// The text names those resources apart, so that the total and the list by type agree.
+    /// </summary>
+    internal static string FormatTotalResources(DbpfPackage package)
+    {
+        var deleted = package.Resources.Count(r => r.IsDeleted);
+        var live = (package.ResourceCount - deleted).ToString("N0", CultureInfo.InvariantCulture);
+        return deleted == 0
+            ? live
+            : $"{live} (and {deleted.ToString("N0", CultureInfo.InvariantCulture)} marked deleted)";
     }
 
     /// <summary>

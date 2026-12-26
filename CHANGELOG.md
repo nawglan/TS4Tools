@@ -68,6 +68,9 @@ Tags of the types that the wrappers parse (#327):
   and four names of that list were wrong: `0x545AC67A` (SimData) was `Audio (SNR)`, `0x02D5DF13` (`JAZZ`) was
   `SimData`, `0x01D10F34` (`MLOD`) was `Rig (BSRF)` and `0x0418FE2A` (`CFEN`) was `Catalog Object`. `0x00B2D882`
   is `Image (DDS/DST)` in the window now, as in the resource list. 0.7.0 showed `Image (DST)`.
+- "Total Resources" of the Package Statistics window counts the resources that are not marked deleted, as the list
+  by type does. When some are marked deleted, the line names them apart, for example `2 (and 1 marked deleted)`.
+  0.7.0 counted them in the total and not in the list.
 - The resource list and the Package Statistics window name the type `0x73E93EEB` `Manifest (XML)`. 0.7.0 named it
   `Tuning Instance`. The type holds the manifest of a Sims3Pack (legacy extension `.manifest`), not tuning.
 - The resource list and the Package Statistics window name the type `0x6017E896` `Buff Tuning (XML)`. 0.7.0 named
