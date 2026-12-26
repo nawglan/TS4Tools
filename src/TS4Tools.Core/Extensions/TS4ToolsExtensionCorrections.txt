@@ -1,0 +1,43 @@
+; TS4Tools corrections of the legacy resource type list (same format as Extensions.txt: "0xTTTTTTTT TAG .ext").
+;
+; Extensions.txt is a byte-identical copy of legacy s4pi Extras/Extensions/Extensions.txt and stays that way. Each
+; line of this file replaces the tag and the extension of the legacy entry with the same key, in its place in the
+; list order. ExtList (TS4Tools.Core) applies this file after it reads the legacy list. A line for a key that the
+; legacy list does not name is an error: such a type belongs in TS4ToolsExtensions.txt. The s4pi compatibility layer
+; (s4pi.Extensions.ExtList) reads the legacy list only, so recompiled plugins see the legacy entries.
+;
+; Planned difference from legacy: legacy gives the tag UNKN, or a wrong tag, to these types. The current game data
+; and the TS4Tools wrappers identify them, so the tools show a tag and not "unknown" (GitHub issue 327).
+;
+; Each entry line has exactly three fields: the key, the tag and the extension. Put a comment on a line of its own,
+; because the application joins every field after the key into a file name.
+;
+; AgeGenderMapResource. Sims 4 Studio calls the type AgeGenderMapResource. Legacy: UNKN.
+0x010FAF71  AGMP   .bnry
+; RCOL with one chunk that has no tag. Sims 4 Studio labels the type a terrain KD-tree. Legacy: UNKN.
+0x033B2B66  KDTR   .bnry
+; SimPresetResource. SPRE is the class name in TS4 MorphMaker (src/SPRE.cs). Legacy: UNKN.
+0x105205BA  SPRE   .bnry
+; MtxCatalogResource. The data is protobuf or opaque bytes and never XML. Legacy: UNKN with the extension .xml.
+0x6DFF1A66  MTXC   .bnry
+; HouseholdDescriptionResource. The game Python calls the type HOUSEHOLD_DESCRIPTION. Legacy: UNKN.
+0x729F6C4F  HDES   .bnry
+; WorldManifestResource. The magic of the data is WMRF. Legacy has the letters in another order: WRMF.
+0x78C8BCE4  WMRF   .bnry
+; SimHotspotControlResource. HOTC is the class name in TS4 MorphMaker (src/HOTC.cs). Its enum ResourceTypes in
+; src/Enums.cs line 243 calls the type HotSpotControl. Legacy: UNKN.
+0x8B18FF6E  HOTC   .bnry
+; MagalogResource. Legacy: UNKN.
+0xB91E18DB  MAGA   .bnry
+; ThumbnailIndexResource. Sims 4 Studio calls the type ThumbnailCacheResource. Legacy: UNKN.
+0xB93A9915  THIX   .bnry
+; TexturePreviewTableResource. Legacy: UNKN.
+0xC71CA490  TXPT   .bnry
+; RegionDescriptionResource. The game Python calls the type REGION_DESCRIPTION. Legacy: UNKN.
+0xD65DAFF9  RDES   .bnry
+; PythonPickleResource. The game Python calls the type AC_CACHE. Its sibling BC_CACHE (0x1C99B344) is legacy ANCH.
+; Legacy: UNKN.
+0xE2249422  ACCH   .bnry
+; CasPresetResource. CPRE is the class name in TS4 MorphMaker (src/CPRE.cs). Its enum ResourceTypes in
+; src/Enums.cs line 246 calls the type CASPreset. Legacy: UNKN.
+0xEAA32ADD  CPRE   .bnry

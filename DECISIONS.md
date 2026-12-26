@@ -49,6 +49,65 @@ Links:
 - The issue, the pull request, the design document.
 ```
 
+## D-0016: a corrections file replaces legacy type tags, and each wrapped type has a tag
+
+- Date: 2026-12-26
+- Written: 2026-12-26
+- Status: accepted
+
+Context: `ExtList` (`TS4Tools.Core`) reads the legacy list `Extensions.txt` and adds the types of
+`TS4ToolsExtensions.txt`. An addition for a type that the legacy list names was ignored. 45 types that a TS4Tools
+wrapper parses showed the tag `UNKN` in `ts4tools list`, `scan` and the application. 12 of them are in the legacy
+list with the tag `UNKN`, so an addition could not give them a tag. The legacy tag of `0x78C8BCE4` is `WRMF`, and
+the magic of its data is `WMRF` (issue [#327](https://github.com/nawglan/TS4Tools/issues/327)). The new test below
+found 11 more wrapped types with `UNKN`: types of earlier games that a legacy wrapper list names with a tag.
+
+Decision:
+
+- A new embedded file, `TS4ToolsExtensionCorrections.txt`, replaces the tag and the extension of a legacy entry,
+  in its place in the list order. `ExtList` reads the legacy list, then applies the corrections, then adds the
+  additions. A correction for a type that the legacy list does not name, or for the `*` entry, stops the load with
+  an error. An addition for a type that the legacy list names stays ignored, and a test still forbids one.
+- `Extensions.txt` stays a byte-identical copy of the legacy file.
+- The s4pi compatibility layer (`s4pi.Extensions.ExtList`) reads the legacy list only, so recompiled plugins see the
+  legacy values.
+- A test requires a tag that is not `UNKN` for each type that a wrapper of `TS4Tools.Wrappers` claims. Its list of
+  exceptions gives a reason for each type: 12 types of wrappers ported from legacy have no resource in the game
+  install, no entry in the legacy list and no tag in a legacy wrapper list.
+- The rule for a tag, in this order. 13 legacy entries get a correction and 44 types are added.
+  - The magic of the data, where the data has one.
+  - The tag of a legacy wrapper list (`ImageResources.txt`, `RCOLResources.txt`), where one exists, with its
+    extension.
+  - The class name of TS4 MorphMaker (`SPRE`, `CPRE`, `HOTC`).
+  - Else a TS4Tools name, made from the Sims 4 Studio, game Python or TS4 MorphMaker name of the type.
+
+Options that were not taken:
+
+- Edit `Extensions.txt`. It would stop being a copy of legacy, and the plugins of the compatibility layer, which
+  read the same file, would see other values.
+- Let any addition replace a legacy entry. An addition for a legacy type by mistake would then change a legacy tag
+  with no notice. The corrections file makes each replacement explicit, and tests keep the two files apart.
+- Keep `UNKN` for the 12 types that the legacy list names. The tools would then say "unknown" for types that they
+  parse.
+- Give `0x12952634` another tag, because `0x3EAAA87C` now has its tag `LDNB` too. No resource of `0x12952634` is
+  in the game install, so no data shows what it is. A tag need not be unique (`_XML`, `THUM`).
+- Keep `.xml` for `0x6DFF1A66`. Its data is never XML, so the name misleads. The cost is a change of the file names
+  of `unpack` for the type.
+- Give `.bnry` to the four thumbnail types that the legacy list does not name. Legacy gives `.png` to the same data
+  in the other types of the same wrapper.
+
+Consequences: The tags that are TS4Tools names are not names of the game or of another tool, so a person who looks
+for them elsewhere finds nothing. A wrapper for a new type must add a line to one of the two TS4Tools files, and the
+test enforces it. The `unpack` file names of 13 types change, and `pack` still reads a folder with the old names.
+A reason for a new look: a game or tool name for a type that has a TS4Tools name, or data that shows what
+`0x12952634` holds.
+
+Links:
+
+- Issue [#327](https://github.com/nawglan/TS4Tools/issues/327)
+- `src/TS4Tools.Core/Extensions/TS4ToolsExtensionCorrections.txt`, `TS4ToolsExtensions.txt`
+- `docs/agent-guide.md`, "Type tags and extensions"
+
 ## D-0015: a module tuning file that cannot be read is reported one time, and it is no result
 
 - Date: 2026-12-26

@@ -77,6 +77,19 @@ public class SettingsAndExtensionsTests
     }
 
     [Fact]
+    public void ExtList_IsTheLegacyListWithoutTS4ToolsCorrections()
+    {
+        // TS4Tools replaces some legacy entries through TS4ToolsExtensionCorrections.txt (issue #327). This layer
+        // keeps the legacy entries, so that recompiled s4pi plugins see the values that legacy gives them.
+        TS4Tools.Extensions.ExtList.GetTag(0x78C8BCE4).Should().Be("WMRF");
+        ExtList.Ext[0x78C8BCE4].Should().Equal("WRMF", ".bnry");
+
+        TS4Tools.Extensions.ExtList.GetTag(0x6DFF1A66).Should().Be("MTXC");
+        TS4Tools.Extensions.ExtList.GetExtension(0x6DFF1A66).Should().Be(".bnry");
+        ExtList.Ext[0x6DFF1A66].Should().Equal("UNKN", ".xml");
+    }
+
+    [Fact]
     public void TGIN_RoundTripsExportFileName()
     {
         var tgin = new TGIN { ResType = 0x220557DA, ResGroup = 0x80000000, ResInstance = 0x0123456789ABCDEF, ResName = "My-Name" };

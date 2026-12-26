@@ -51,7 +51,8 @@ public sealed class LdnbGroup
 /// <remarks>
 /// <para>Source: legacy s4pi has no wrapper for this type and
 /// legacy_references/Sims4Tools/s4pi Extras/Extensions/Extensions.txt does not list it (it gives the tag LDNB to a
-/// different type, 0x12952634, without a wrapper). Table counts are checked the way <see cref="CountGuard"/>
+/// different type, 0x12952634, without a wrapper). TS4ToolsExtensions.txt (TS4Tools.Core) gives this type the tag
+/// LDNB of its magic. Table counts are checked the way <see cref="CountGuard"/>
 /// describes.</para>
 /// <para>Layout, worked out from game data (all offsets are from the start of the resource):</para>
 /// <code>
@@ -77,10 +78,11 @@ public sealed class LdnbGroup
 /// by resource type and the ids by instance. The payloads themselves are kept as opaque bytes. Unknown1 equals the
 /// only group's type in the three single-group resources and is 0 otherwise; Unknown2 is always 0. Their meaning is
 /// not established.</para>
-/// <para>Naming: the class is named after the resource's <c>LDNB</c> magic. Extensions.txt (in
+/// <para>Naming: the class and the tag are named after the resource's <c>LDNB</c> magic. Extensions.txt (in
 /// legacy_references/Sims4Tools/s4pi Extras/Extensions/ and src/TS4Tools.Core/Extensions/) gives the tag LDNB to the
-/// unrelated type 0x12952634, so the tag column shows this type as UNKN, and a future wrapper for 0x12952634 needs
-/// another class name.</para>
+/// unrelated type 0x12952634 too. That type keeps it, because no resource of it is in the game install to show
+/// another tag. So the tag column shows both types as LDNB, and a future wrapper for 0x12952634 needs another class
+/// name.</para>
 /// <para>No Sims4Studio type name is known for this resource. The user reports that Sims4Studio shows it as a collection
 /// of records that include ClipHeaderResource records (CLHD, 0xBC4A5044), which is consistent with the grouping by
 /// resource type described above.</para>

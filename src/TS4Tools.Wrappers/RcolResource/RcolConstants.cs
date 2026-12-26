@@ -213,14 +213,16 @@ public static class RcolConstants
     /// <summary>
     /// Untagged binary (Extensions.txt line 17: "0x033B2B66 UNKN .bnry"). Every non-empty game resource holds one
     /// untagged chunk with no external references; many resources are empty. The chunk is an
-    /// <see cref="UnknownRcolBlock"/>.
+    /// <see cref="UnknownRcolBlock"/>. TS4ToolsExtensionCorrections.txt (TS4Tools.Core) gives the type the tag KDTR,
+    /// because Sims 4 Studio labels it a terrain KD-tree.
     /// </summary>
     public const uint Untagged033B2B66 = 0x033B2B66;
 
     /// <summary>
     /// Untagged RCOL that legacy does not know at all (not in Extensions.txt). Every game resource holds one untagged
     /// chunk; most carry one external reference to a 0x067CAA11 (BGEO) key, the rest none. The chunk is an
-    /// <see cref="UnknownRcolBlock"/>.
+    /// <see cref="UnknownRcolBlock"/>. TS4ToolsExtensions.txt (TS4Tools.Core) gives the type the tag SCLP, because
+    /// TS4 MorphMaker names the type Sculpt (legacy_references/TS4MorphMaker/src/Enums.cs line 247).
     /// </summary>
     public const uint Untagged9D1AB874 = 0x9D1AB874;
 
@@ -285,7 +287,8 @@ public static class RcolConstants
         FtptB734E44F => "FTPT",
         Wmap => "WMAP",
         Rndp => "RNDP",
-        // Untagged033B2B66 / Untagged9D1AB874 have no tag: the hex fallback below identifies them.
+        // The chunks of Untagged033B2B66 / Untagged9D1AB874 have no tag: the hex fallback below identifies them.
+        // (ExtList gives the two types the TS4Tools tags KDTR and SCLP, which no chunk carries.)
         Vbsi => "VBSI",
         // Jazz State Machine types
         JazzStateMachine => "S_SM (Jazz State Machine)",

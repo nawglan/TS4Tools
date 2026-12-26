@@ -145,14 +145,14 @@ public sealed partial class ResourceItemViewModel : ViewModelBase
     public bool HasInstanceName => InstanceName != null;
 
     /// <summary>
-    /// Short legacy tag for the resource type (e.g. "STBL"), or "UNKN".
+    /// Short tag for the resource type from <see cref="ExtList"/> (e.g. "STBL"), or "UNKN".
     /// </summary>
     // Source: legacy_references/Sims4Tools/s4pi Extras/Extensions/ExtList.cs (s4pe Tag column)
     public string Tag => ExtList.GetTag(Key.ResourceType);
 
     /// <summary>
-    /// Human-readable type name: a friendly name when available, otherwise the legacy
-    /// Extensions.txt tag, otherwise "Unknown".
+    /// Human-readable type name: a friendly name when available, otherwise the tag of <see cref="ExtList"/> (the
+    /// legacy Extensions.txt with the TS4Tools corrections and additions), otherwise "Unknown".
     /// </summary>
     public string TypeName => KnownTypes.TryGetValue(Key.ResourceType, out var name)
         ? name

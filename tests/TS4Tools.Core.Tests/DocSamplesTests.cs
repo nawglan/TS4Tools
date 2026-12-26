@@ -313,6 +313,7 @@ public class DocSamplesTests
         string unknown = ExtList.GetExtension(0xDEADBEEF);// ".bnry"
         bool known = ExtList.IsKnown(0xDEADBEEF);        // false
         string lrle = ExtList.GetTag(0x2BC04EDF);         // "LRLE" (a TS4Tools addition; legacy has no entry)
+        string wmrf = ExtList.GetTag(0x78C8BCE4);         // "WMRF" (a TS4Tools correction; legacy has "WRMF")
         // end sample
 
         tag.Should().Be("STBL");
@@ -320,6 +321,7 @@ public class DocSamplesTests
         unknown.Should().Be(".bnry");
         known.Should().BeFalse();
         lrle.Should().Be("LRLE");
+        wmrf.Should().Be("WMRF");
     }
 
     [Fact]

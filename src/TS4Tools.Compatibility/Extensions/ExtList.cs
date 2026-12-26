@@ -7,11 +7,13 @@ namespace s4pi.Extensions;
 /// The collection is read-only.
 /// </summary>
 /// <remarks>
-/// The data is TS4Tools.Core's embedded copy of legacy Extensions.txt (the same data behind
-/// <see cref="global::TS4Tools.Extensions.ExtList"/>), parsed with the legacy rules: ';' comment lines and
+/// The data is TS4Tools.Core's embedded copy of legacy Extensions.txt (the list that
+/// <see cref="global::TS4Tools.Extensions.ExtList"/> starts from), parsed with the legacy rules: ';' comment lines and
 /// lines with fewer than two fields are skipped, duplicate keys are an error, and "*" is the fallback.
-/// Unlike <see cref="global::TS4Tools.Extensions.ExtList"/>, it does not merge the TS4Tools additions
-/// (TS4ToolsExtensions.txt, e.g. 0x2BC04EDF LRLE): recompiled s4pi plugins see exactly the legacy list.
+/// Unlike <see cref="global::TS4Tools.Extensions.ExtList"/>, it does not apply the TS4Tools corrections
+/// (TS4ToolsExtensionCorrections.txt, for example 0x78C8BCE4 WMRF in place of the legacy WRMF) and does not merge the
+/// TS4Tools additions (TS4ToolsExtensions.txt, for example 0x2BC04EDF LRLE): recompiled s4pi plugins see exactly the
+/// legacy list.
 /// </remarks>
 /// <seealso cref="TGIN"/>
 public class ExtList : Dictionary<string, List<string>>

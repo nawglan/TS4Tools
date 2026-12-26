@@ -4,18 +4,30 @@ namespace TS4Tools.Extensions;
 /// Maps resource type IDs to their short tag (e.g. "STBL") and file extension (e.g. ".stbl").
 /// </summary>
 /// <remarks>
-/// Source: legacy_references/Sims4Tools/s4pi Extras/Extensions/ExtList.cs lines 32-82
-/// Data:   legacy_references/Sims4Tools/s4pi Extras/Extensions/Extensions.txt (embedded verbatim), followed by
-///         TS4ToolsExtensions.txt (types legacy does not name: 0x2BC04EDF LRLE, the XML types that TextResource
-///         wraps and its JSON type 0x6BF15BBE); a type both files name keeps its legacy entry.
+/// <para>Source: legacy_references/Sims4Tools/s4pi Extras/Extensions/ExtList.cs lines 32-82</para>
+/// <para>Data: three embedded files, read in this order.</para>
+/// <list type="number">
+/// <item>Extensions.txt: a byte-identical copy of legacy_references/Sims4Tools/s4pi Extras/Extensions/Extensions.txt.</item>
+/// <item>TS4ToolsExtensionCorrections.txt: each line replaces the tag and extension of the legacy entry of the same
+/// key, in its place in the list order. A correction for a key that the legacy list does not name, or for the "*"
+/// key, is an error.</item>
+/// <item>TS4ToolsExtensions.txt: types that legacy does not name (for example 0x2BC04EDF LRLE, the XML types that
+/// TextResource wraps and its JSON type 0x6BF15BBE). They come after the legacy entries. An addition for a key that
+/// the legacy list names is ignored.</item>
+/// </list>
+/// <para>Planned difference from legacy: legacy ExtList reads Extensions.txt only. Legacy gives the tag UNKN, or a
+/// wrong tag, to some types that the current game data and the TS4Tools wrappers identify (issue #327). With the
+/// corrections and additions, the tools show a tag for these types and not "unknown". The s4pi compatibility layer
+/// (s4pi.Extensions.ExtList) reads the legacy list only, so recompiled plugins see the legacy values.</para>
 ///
-/// Legacy format: one entry per line, "0xTTTTTTTT TAG .ext", whitespace separated;
+/// <para>Legacy format: one entry per line, "0xTTTTTTTT TAG .ext", whitespace separated;
 /// lines starting with ';' are comments; lines with fewer than two fields are skipped;
-/// the "*" entry is the fallback for unknown types; duplicate keys are an error.
+/// the "*" entry is the fallback for unknown types; duplicate keys are an error.</para>
 /// </remarks>
 public static class ExtList
 {
     private const string ResourceName = "TS4Tools.Extensions.Extensions.txt";
+    private const string CorrectionsResourceName = "TS4Tools.Extensions.TS4ToolsExtensionCorrections.txt";
     private const string AdditionsResourceName = "TS4Tools.Extensions.TS4ToolsExtensions.txt";
     private const string FallbackKey = "*";
 
@@ -104,6 +116,34 @@ public static class ExtList
         return legacy;
     }
 
+    /// <summary>
+    /// Replaces the legacy entries that the TS4Tools corrections name. Each corrected entry keeps its place in the
+    /// list order, because a dictionary keeps the place of a key when its value changes.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">
+    /// A correction names the "*" key, or a key that the legacy list does not have (such a line belongs in the
+    /// additions file).
+    /// </exception>
+    internal static Dictionary<string, IReadOnlyList<string>> ApplyCorrections(
+        Dictionary<string, IReadOnlyList<string>> legacy, Dictionary<string, IReadOnlyList<string>> corrections)
+    {
+        foreach (var (key, parts) in corrections)
+        {
+            if (key == FallbackKey)
+                throw new InvalidOperationException($"ExtList correction for key '{key}': the fallback entry cannot be corrected");
+            if (!legacy.ContainsKey(key))
+            {
+                throw new InvalidOperationException(
+                    $"ExtList correction for key '{key}': the legacy list has no such entry (add it to TS4ToolsExtensions.txt)");
+            }
+            legacy[key] = parts;
+        }
+        return legacy;
+    }
+
+    /// <summary>The parsed TS4Tools corrections file, before it is applied.</summary>
+    internal static Dictionary<string, IReadOnlyList<string>> LoadCorrections() => ParseEmbedded(CorrectionsResourceName);
+
     /// <summary>The parsed TS4Tools additions file, before merging.</summary>
     internal static Dictionary<string, IReadOnlyList<string>> LoadAdditions() => ParseEmbedded(AdditionsResourceName);
 
@@ -120,7 +160,7 @@ public static class ExtList
 
     private static Dictionary<string, IReadOnlyList<string>> Load()
     {
-        var result = Merge(LoadLegacy(), LoadAdditions());
+        var result = Merge(ApplyCorrections(LoadLegacy(), LoadCorrections()), LoadAdditions());
         if (!result.ContainsKey(FallbackKey))
             throw new InvalidOperationException("Extensions list is missing the '*' fallback entry");
         return result;

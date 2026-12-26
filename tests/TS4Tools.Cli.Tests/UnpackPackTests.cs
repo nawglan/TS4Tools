@@ -155,20 +155,28 @@ public class UnpackPackTests
         p.Resources[5].CompressionType.Should().Be(0x5A42, "new files are compressed by default");
     }
 
-    [Fact]
-    public async Task Pack_UnpackFromBeforeAnExtensionChange_StillPacks()
+    [Theory]
+    // LRLE (0x2BC04EDF) used to fall back to ".bnry" and is now ".lrle" (TS4Tools additions to the legacy ExtList).
+    [InlineData(0x2BC04EDFu, ".bnry", ".lrle")]
+    // Issue #327: a thumbnail type with no legacy entry used to fall back to ".bnry" and now has the ".png" of the
+    // legacy THUM types (TS4ToolsExtensions.txt).
+    [InlineData(0x8E71065Du, ".bnry", ".png")]
+    // Issue #327: the legacy ".xml" of 0x6DFF1A66 is now ".bnry", because the data is never XML
+    // (TS4ToolsExtensionCorrections.txt).
+    [InlineData(0x6DFF1A66u, ".xml", ".bnry")]
+    public async Task Pack_UnpackFromBeforeAnExtensionChange_StillPacks(uint type, string oldExtension, string newExtension)
     {
-        // LRLE (0x2BC04EDF) used to fall back to ".bnry" and is now ".lrle" (TS4Tools additions to the legacy
-        // ExtList). A directory unpacked before that names the file ".bnry" in its manifest; pack follows the manifest.
+        // A directory unpacked before the change names the file with the old extension in its manifest; pack follows
+        // the manifest.
         using var scratch = new Scratch();
-        var lrleKey = new ResourceKey(0x2BC04EDF, 0, 0xCC4F406CB33CB2C9);
+        var changedKey = new ResourceKey(type, 0, 0xCC4F406CB33CB2C9);
         string original = await TestPackages.CreateAsync(scratch.PathOf("original.package"),
-            [new(lrleKey, TestPackages.Compressible(1000)), new(StblKey, TestPackages.Compressible(500))]);
+            [new(changedKey, TestPackages.Compressible(1000)), new(StblKey, TestPackages.Compressible(500))]);
         string dir = scratch.PathOf("unpacked");
         (await CliRunner.RunAsync("unpack", original, dir)).ExitCode.Should().Be(0);
         string res = Path.Combine(dir, "resources");
-        string current = "2BC04EDF_00000000_CC4F406CB33CB2C9.lrle";
-        string old = "2BC04EDF_00000000_CC4F406CB33CB2C9.bnry";
+        string current = $"{type:X8}_00000000_CC4F406CB33CB2C9{newExtension}";
+        string old = $"{type:X8}_00000000_CC4F406CB33CB2C9{oldExtension}";
         File.Exists(Path.Combine(res, current)).Should().BeTrue();
 
         File.Move(Path.Combine(res, current), Path.Combine(res, old));
