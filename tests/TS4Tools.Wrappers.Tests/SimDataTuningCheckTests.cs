@@ -1780,8 +1780,13 @@ public class SimDataTuningCheckTests
         set.AddNew([]).Should().BeEmpty();
         set.AddNew(first).Should().Equal(a, b);
         set.AddNew(first).Should().BeEmpty("the set saw this list");
-        // An equal file in another list (another call for the same input) is not new. A file that is new is.
-        set.AddNew([b with { }, c]).Should().Equal(c);
+        // Another list with a file that the set holds gives only the new one. The set knows a file by its object: an
+        // object with the same parts is another resource with the same key and the same reason, and it is new.
+        var twin = b with { };
+        var added = set.AddNew([b, c, twin]);
+        added.Should().HaveCount(2);
+        ReferenceEquals(added[0], c).Should().BeTrue();
+        ReferenceEquals(added[1], twin).Should().BeTrue();
         // The set knows a list by its object, so that many results with one list cost one loop over it.
         first.Add(c with { Source = "d" });
         set.AddNew(first).Should().BeEmpty();

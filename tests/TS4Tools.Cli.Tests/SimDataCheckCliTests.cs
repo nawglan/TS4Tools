@@ -331,6 +331,37 @@ public class SimDataCheckCliTests
     }
 
     [Fact]
+    public async Task TwoModuleTuningResourcesWithOneKey_ThatCannotBeRead_GetALineEach_AsTheCountSays()
+    {
+        // A package can hold two resources with one key. Both have the same name and the same reason here, and they
+        // are still two files: the count of each SimData and the number of lines (or findings) must agree.
+        using var scratch = new Scratch();
+        var moduleKey = new ResourceKey(SimDataCheckInput.ModuleTuningTypeId, 0, 1);
+        var package = await TestPackages.CreateAsync(scratch.PathOf("twins.package"),
+        [
+            new(moduleKey, Encoding.UTF8.GetBytes(BrokenModule)),
+            new(moduleKey, Encoding.UTF8.GetBytes(BrokenModule)),
+            new(new ResourceKey(SimDataTuningCheck.SimDataTypeId, SimDataTuningCheck.ModuleGroup, 5), SimData("ui.ui_tuning.A", 3)),
+            new(new ResourceKey(SimDataTuningCheck.SimDataTypeId, SimDataTuningCheck.ModuleGroup, 6), SimData("ui.ui_tuning.B", 3)),
+        ]);
+        string module = package + ":03B33DDF:00000000:0000000000000001";
+
+        var run = await CliRunner.RunAsync("simdata", "check", package);
+        var json = await CliRunner.RunAsync("simdata", "check", package, "--json");
+
+        run.ExitCode.Should().Be(1);
+        CountOf(run.Err, $"error: {Q(module)}: the module tuning cannot be read, so its classes are not known: ").Should().Be(2);
+        CountOf(run.Err, $": {P($"2 module tuning files cannot be read (the first is {module})")}{Environment.NewLine}").Should().Be(2);
+        run.Err.Should().Contain("errors: 2, warnings: 0");
+
+        using var doc = JsonDocument.Parse(json.Out);
+        var findings = doc.RootElement.GetProperty("findings").EnumerateArray().ToList();
+        findings.Count(f => f.GetProperty("status").GetString() == "unread-module-tuning").Should().Be(2);
+        findings.Where(f => f.GetProperty("status").GetString() == "error").Should().HaveCount(2)
+            .And.OnlyContain(f => f.GetProperty("unreadModuleTuning").GetInt32() == 2);
+    }
+
+    [Fact]
     public async Task Json_ModuleTuningThatCannotBeRead_NamesTheFileInEachFinding_AndKeepsTheFullText()
     {
         using var scratch = new Scratch();

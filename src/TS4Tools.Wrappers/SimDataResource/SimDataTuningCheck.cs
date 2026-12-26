@@ -192,8 +192,10 @@ public sealed class SimDataCellCounts
 /// (GitHub issue 365).
 /// </summary>
 /// <remarks>
-/// No legacy counterpart: s4pi has no check of SimData against tuning. Two values are equal when all four parts are
-/// equal, so a set of them holds each file of a run one time.
+/// No legacy counterpart: s4pi has no check of SimData against tuning. Each value of a list is one resource of the
+/// input. Two values with the same four parts can be two resources: a package can hold two resources with one key,
+/// and both then have the same name and can have the same reason. So a caller that gives each file one time knows a
+/// file by its object, not by its parts (<see cref="SimDataUnreadModuleTuningSet"/>).
 /// </remarks>
 /// <param name="Source">The name of the file in messages (a file path, or a package path and a key).</param>
 /// <param name="File">The path of the file that holds the tuning, as a script opens it: the package path for a
@@ -242,17 +244,20 @@ public sealed record SimDataUnreadModuleTuning(string Source, string File, Resou
 /// <remarks>
 /// The results of one input share one list, and a file decides the number of unreadable module tuning files and the
 /// number of SimData with their error. A loop over the list for each result would cost the product of the two
-/// numbers. So the set also keeps each list that it saw, by reference, and does not look into it a second time. No
-/// legacy counterpart: s4pi has no check of SimData against tuning.
+/// numbers. So the set also keeps each list that it saw, by reference, and does not look into it a second time.
+/// It knows a file by its object too: the results of one input hold the same objects, and two objects with the same
+/// parts are two resources with one key, which the count of a result both has (GitHub issue 365). No legacy
+/// counterpart: s4pi has no check of SimData against tuning.
 /// </remarks>
 public sealed class SimDataUnreadModuleTuningSet
 {
     private readonly HashSet<IReadOnlyList<SimDataUnreadModuleTuning>> _lists = new(ReferenceEqualityComparer.Instance);
-    private readonly HashSet<SimDataUnreadModuleTuning> _files = [];
+    private readonly HashSet<SimDataUnreadModuleTuning> _files = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>
     /// Adds the files of <paramref name="files"/> and gives those that the set did not hold yet, in their order. The
-    /// result is empty for an empty list, for a list object that was added before, and when the set holds every file.
+    /// result is empty for an empty list, for a list object that was added before, and when the set holds every
+    /// object of the list.
     /// </summary>
     /// <param name="files">The list of a result.</param>
     public IReadOnlyList<SimDataUnreadModuleTuning> AddNew(IReadOnlyList<SimDataUnreadModuleTuning> files)
