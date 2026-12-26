@@ -5,7 +5,8 @@ using Xunit;
 namespace TS4Tools.Wrappers.Tests.ProtobufResource;
 
 /// <summary>
-/// Tests for <see cref="MtxCatalogResource"/> (<c>UNKN</c> 0x6DFF1A66, Sims4Studio <c>MTXCatalogResource</c>).
+/// Tests for <see cref="MtxCatalogResource"/> (<c>MTXC</c> 0x6DFF1A66, legacy <c>UNKN</c> <c>.xml</c>,
+/// Sims4Studio <c>MTXCatalogResource</c>).
 ///
 /// LEGACY ANALYSIS:
 /// - Legacy s4pi has no wrapper; the type is only named in
