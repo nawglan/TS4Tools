@@ -1887,14 +1887,14 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
 
     /// <summary>
     /// Sets the version of the platform trim back to the one that the wrapper writes, after
-    /// <see cref="MakeUncommittableEditAsync"/>. With <paramref name="change"/> it also changes the material variant,
-    /// so that the data to commit differs from the stored data. Without it, the data is the stored data again.
+    /// <see cref="MakeUncommittableEditAsync"/>, and changes the material variant, so that the data to commit
+    /// differs from the stored data and the commit prompt asks.
     /// </summary>
-    private static void CorrectTheUncommittableEdit(MainWindowViewModel vm, bool change)
+    private static void CorrectTheUncommittableEdit(MainWindowViewModel vm)
     {
         var properties = vm.CurrentPropertyGrid!.Properties;
         properties.Single(p => p.Name == nameof(PlatformTrimResource.Version)).Value = "0x00000007";
-        if (change) properties.Single(p => p.Name == nameof(PlatformTrimResource.MaterialVariant)).Value = "0x00000005";
+        properties.Single(p => p.Name == nameof(PlatformTrimResource.MaterialVariant)).Value = "0x00000005";
     }
 
     /// <summary>The steps of the issue up to the failed commit: an edit that cannot be committed, and a commit prompt
@@ -1913,7 +1913,7 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
     public async Task SelectionChange_CommitSucceedsAfterAFailedCommit_TheStatusSaysChangesCommitted()
     {
         var vm = await FailACommitAtTheSelectionPromptAsync();
-        CorrectTheUncommittableEdit(vm, change: true);
+        CorrectTheUncommittableEdit(vm);
         _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
 
         await SelectAsync(vm, StblKey);
@@ -1930,7 +1930,7 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
         // The test of the data before the prompt finds a change, so the prompt asks. The edit is undone while it is
         // open (only code can do that: the prompt is modal), so the commit finds the stored data.
         var vm = await FailACommitAtTheSelectionPromptAsync();
-        CorrectTheUncommittableEdit(vm, change: true);
+        CorrectTheUncommittableEdit(vm);
         _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
         _dialogs.WhileCommitPromptIsShown = () =>
         {
@@ -1952,7 +1952,7 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
     {
         // The close stops at the save prompt and sets no status of its own, so the status of the commit stays.
         var vm = await FailACommitAtTheSelectionPromptAsync();
-        CorrectTheUncommittableEdit(vm, change: true);
+        CorrectTheUncommittableEdit(vm);
         _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
         _dialogs.SaveAnswers.Enqueue(SavePromptResult.Cancel);
 
@@ -1970,19 +1970,37 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
     public async Task Save_CommitSucceedsAfterAFailedCommit_TheStatusOfTheSaveReplacesIt()
     {
         var vm = await FailACommitAtTheSelectionPromptAsync();
-        CorrectTheUncommittableEdit(vm, change: true);
+        CorrectTheUncommittableEdit(vm);
         _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
-        string? atTheStartOfTheSave = null;
-        vm.SaveStartingForTesting = _ =>
-        {
-            atTheStartOfTheSave = vm.StatusMessage;
-            return Task.CompletedTask;
-        };
 
         await vm.SaveCommand.ExecuteAsync(null);
 
-        atTheStartOfTheSave.Should().NotStartWith("Commit error: ", "the commit of the prompt succeeded");
         vm.StatusMessage.Should().Be("Package saved");
         vm.IsPackageDirty.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task SaveAs_CommitSucceedsAfterAFailedCommit_ThenThePickerIsCancelled_TheStatusSaysChangesCommitted()
+    {
+        // The commit of the prompt of a save goes through ResolvePendingResourceEditsCoreAsync. No path is queued,
+        // so the picker gives none: the save stops with no status of its own, and the status of the commit stays.
+        // The status is also read while the picker is open, after the commit and before any status of the save.
+        var vm = await FailACommitAtTheSelectionPromptAsync();
+        CorrectTheUncommittableEdit(vm);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        string? whileThePickerIsOpen = null;
+        _dialogs.WhileSavePathPickerIsShown = () =>
+        {
+            whileThePickerIsOpen = vm.StatusMessage;
+            return Task.CompletedTask;
+        };
+
+        await vm.SaveAsCommand.ExecuteAsync(null);
+
+        _dialogs.CommitPrompts.Should().HaveCount(2);
+        whileThePickerIsOpen.Should().Be(ChangesCommitted);
+        vm.StatusMessage.Should().Be(ChangesCommitted);
+        vm.IsResourceDirty.Should().BeFalse();
+        vm.IsPackageDirty.Should().BeTrue("the edits are in the package, and nothing was saved");
     }
 }

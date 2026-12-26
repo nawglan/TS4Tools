@@ -610,7 +610,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                     // The edits are loaded, so the package of the prompt is still open. The row before is still listed
                     // and loaded too: every path that removes a row from the list (a save, Save As, a close, an open)
                     // also empties the editor area if that row is loaded, and that changes _editState.
-                    if (CommitCurrentResourceAndReport() == CommitResult.Failed)
+                    if (CommitCurrentResource() == CommitResult.Failed)
                     {
                         SetSelectedResourceSilently(previous);
                         return;
@@ -1617,7 +1617,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     private void Commit()
     {
         if (RefuseWhileBusy()) return;
-        CommitCurrentResourceAndReport();
+        CommitCurrentResource();
     }
 
     /// <summary>The status after a commit that wrote the edits into the package.</summary>
@@ -1628,50 +1628,18 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         "No changes to commit: the data is the same as the data in the package";
 
     /// <summary>
-    /// Commits the current resource (<see cref="CommitCurrentResource"/>) and sets the status of the result. The
-    /// Commit command and every commit prompt (a selection change, <see cref="ResolvePendingResourceEditsCoreAsync"/>)
-    /// commit through this method, so that they all set the same status.
-    /// </summary>
-    /// <returns>The result of <see cref="CommitCurrentResource"/>.</returns>
-    /// <remarks>
-    /// <see cref="CommitResult.Committed"/> sets <see cref="ChangesCommittedStatus"/>, and
-    /// <see cref="CommitResult.Unchanged"/> sets <see cref="NoChangesToCommitStatus"/>. <see cref="CommitResult.Failed"/>
-    /// set its own status already, and <see cref="CommitResult.NothingToCommit"/> changes nothing. The status is set
-    /// after the commit started the check of the SimData (<see cref="NoteResourceDataWritten"/>), whose status comes
-    /// later. A command that asked (a save, a close) sets its own status after the commit, if it has one, and that
-    /// status replaces this one. When it sets none (a selection change, a close that stops at "Save changes?"), the
-    /// status of the commit stays. Before issue #366 a commit of a prompt set no status, so an old status stayed, for
-    /// example the "Commit error: ..." of a commit that failed before it. The status is chosen from the result of the
-    /// commit and never from the text of the status line (DECISIONS.md D-0011, "Options that were not taken").
-    /// <para>
-    /// No legacy counterpart worth porting: legacy controlPanel1_CommitClick (legacy_references/Sims4Tools/s4pe/
-    /// MainForm.cs lines 3060-3073) sets no status, and its commit prompts (lines 2609-2642, 628-683) call the same
-    /// method as its Commit button. The port keeps that one path, with the status of its Commit command.
-    /// </para>
-    /// </remarks>
-    private CommitResult CommitCurrentResourceAndReport()
-    {
-        var result = CommitCurrentResource();
-        switch (result)
-        {
-            case CommitResult.Committed:
-                StatusMessage = ChangesCommittedStatus;
-                break;
-            case CommitResult.Unchanged:
-                StatusMessage = NoChangesToCommitStatus;
-                break;
-        }
-        return result;
-    }
-
-    /// <summary>
-    /// Commits the current resource.
+    /// Commits the current resource and sets the status of the result. The Commit command and every commit prompt
+    /// (a selection change, <see cref="ResolvePendingResourceEditsCoreAsync"/>) commit through this method, so they
+    /// all set the same status.
     /// </summary>
     /// <returns>
-    /// <see cref="CommitResult.Committed"/> if the edits are in the package. <see cref="CommitResult.Unchanged"/> if the
-    /// data to write is the data that the entry holds already: nothing was written, and the change ended.
+    /// <see cref="CommitResult.Committed"/> if the edits are in the package: the status is
+    /// <see cref="ChangesCommittedStatus"/>. <see cref="CommitResult.Unchanged"/> if the
+    /// data to write is the data that the entry holds already: nothing was written, the change ended, and the status
+    /// is <see cref="NoChangesToCommitStatus"/>.
     /// <see cref="CommitResult.NothingToCommit"/>
-    /// if no package is open, no resource is loaded, or the viewer of the resource holds no data that can be written.
+    /// if no package is open, no resource is loaded, or the viewer of the resource holds no data that can be written:
+    /// the status does not change.
     /// <see cref="CommitResult.Failed"/> if the edits could not be written: the status bar says why, and the edits
     /// stay in the editor.
     /// </returns>
@@ -1689,6 +1657,17 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// (<see cref="_entryData"/>), nothing is written and the package is not marked changed. Legacy CommitClick writes
     /// the wrapper and sets IsPackageDirty with no comparison, so a value set and set back makes the package changed
     /// with no change in it. See <see cref="DataToCommitEqualsEntry"/>.
+    /// </para>
+    /// <para>
+    /// The status of a commit that succeeded (issue #366): the method sets it itself, for every caller, so that no
+    /// caller can commit and leave an old status. Before, only the Commit command set it, and a commit of a prompt
+    /// left an old status, for example the "Commit error: ..." of a commit that failed before it. The status is set
+    /// last, after the commit started the check of the SimData (<see cref="NoteResourceDataWritten"/>), whose status
+    /// comes later. A command that asked (a save, a close) sets its own status after the commit, if it has one, and
+    /// that status replaces this one. When it sets none (a selection change, a close that stops at "Save changes?"),
+    /// the status of the commit stays. The status comes from the result of the commit and never from the text of the
+    /// status line (DECISIONS.md D-0011, "Options that were not taken"). Legacy has no counterpart: CommitClick sets
+    /// no status, for its Commit button and for its prompts.
     /// </para>
     /// </remarks>
     private CommitResult CommitCurrentResource()
@@ -1753,6 +1732,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         if (unchanged)
         {
             EndChange();
+            StatusMessage = NoChangesToCommitStatus;
             return CommitResult.Unchanged;
         }
 
@@ -1767,6 +1747,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         // A commit of tuning can leave the SimData of its instance with older values (issue #295, step 4).
         NoteResourceDataWritten(entry.Key, committed);
+        StatusMessage = ChangesCommittedStatus;
         return CommitResult.Committed;
     }
 
@@ -2029,7 +2010,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// which loads nothing.</param>
     /// <returns>
     /// <see cref="AwaitedStepResult.Done"/> if there were no edits, or they were committed or discarded. A commit sets
-    /// the status of the Commit command (<see cref="CommitCurrentResourceAndReport"/>), which a status of the caller
+    /// the status of the Commit command (<see cref="CommitCurrentResource"/>), which a status of the caller
     /// replaces. After Discard
     /// with <see cref="ActionAfterDiscard.EmptyEditorAndKeepSelection"/>, also the editor area that the Discard
     /// emptied, if a row is selected (<see cref="ResolvedEdits.EditorEmptied"/>).
@@ -2204,7 +2185,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                 // failed commit set its status and kept the edits: stop as after Cancel. NothingToCommit: no
                 // command can write these edits, so asking again would not help. They stay in the editor, and their
                 // token goes to the caller (no await since the commit, so it names these edits and no others).
-                return CommitCurrentResourceAndReport() == CommitResult.Failed
+                return CommitCurrentResource() == CommitResult.Failed
                     ? ResolvedEdits.Stopped(StatusMessage)
                     : ResolvedEdits.Done(editsLeft: CurrentEditToken());
             default:
