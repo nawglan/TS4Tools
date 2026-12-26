@@ -1315,7 +1315,10 @@ that `TuningXml.Read` or `TuningXml.ReadCombined` gives. The JSON `source` and `
 An error result whose reason is module tuning that cannot be read has each such file of the input, with its reason,
 in `UnreadModuleTuning` (the JSON findings with the status `unread-module-tuning`), so a caller that shows many
 results can give each reason one time: `SimDataUnreadModuleTuningSet.AddNew` gives the files of a result that the
-caller did not show yet. The list is empty for every other result. `TuningFile` and `TuningKey` are null for such a result, because
+caller did not show yet. A `SimDataUnreadModuleTuning` object is one resource, and it is equal only to itself: a
+package can hold two resources with one key, which are two files with the same name. The results of one call of
+`CheckAsync` or `UpdateAsync` share the objects, and another call makes new ones, so use one set for the results of
+one call for each input. The list is empty for every other result. `TuningFile` and `TuningKey` are null for such a result, because
 no tuning paired. `Error` still holds the full text (`SimDataUnreadModuleTuning.ErrorOf`), and
 `SimDataUnreadModuleTuning.ShortErrorOf` gives the short text of the command.
 

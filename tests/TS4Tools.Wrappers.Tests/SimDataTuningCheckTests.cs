@@ -1721,8 +1721,13 @@ public class SimDataTuningCheckTests
         results[3].Outcome.Should().Be(SimDataPairOutcome.Error);
         results[3].UnreadModuleTuning.Should().BeEmpty("the SimData itself cannot be read");
         results[3].Error.Should().StartWith("the SimData cannot be read");
+        // Another call reads the files again and makes new objects: each one is equal only to itself.
+        var updateFiles = updates[0].UnreadModuleTuning;
+        updateFiles.Should().ContainSingle().Which.Should().NotBeSameAs(file);
+        (updateFiles[0].Source, updateFiles[0].File, updateFiles[0].Key, updateFiles[0].Reason).Should()
+            .Be((file.Source, file.File, file.Key, file.Reason));
         updates.Take(3).Should().OnlyContain(u => u.Outcome == SimDataUpdateOutcome.Error && u.Error == error
-            && u.UnreadModuleTuning.SequenceEqual(files));
+            && ReferenceEquals(u.UnreadModuleTuning, updateFiles));
         updates[3].UnreadModuleTuning.Should().BeEmpty();
     }
 
@@ -1782,13 +1787,13 @@ public class SimDataTuningCheckTests
         set.AddNew(first).Should().BeEmpty("the set saw this list");
         // Another list with a file that the set holds gives only the new one. The set knows a file by its object: an
         // object with the same parts is another resource with the same key and the same reason, and it is new.
-        var twin = b with { };
+        var twin = new SimDataUnreadModuleTuning(b.Source, b.File, b.Key, b.Reason);
         var added = set.AddNew([b, c, twin]);
         added.Should().HaveCount(2);
         ReferenceEquals(added[0], c).Should().BeTrue();
         ReferenceEquals(added[1], twin).Should().BeTrue();
         // The set knows a list by its object, so that many results with one list cost one loop over it.
-        first.Add(c with { Source = "d" });
+        first.Add(new SimDataUnreadModuleTuning("d", "p", c.Key, "rd"));
         set.AddNew(first).Should().BeEmpty();
     }
 
