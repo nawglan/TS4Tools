@@ -7,7 +7,8 @@
 ; extension of a legacy entry, add a line to TS4ToolsExtensionCorrections.txt. The s4pi compatibility layer
 ; (s4pi.Extensions.ExtList) reads the legacy list only.
 ;
-; Each entry line has exactly three fields: the key, the tag and the extension. Put a comment on a line of its own,
+; Each entry line has exactly three fields: the key, the tag and the extension, with spaces between them (a tab is
+; an error). Put a comment on a line of its own,
 ; because the application joins every field after the key into a file name. A test requires a tag for each type that
 ; a wrapper of TS4Tools.Wrappers claims. A tag need not be unique (_XML, THUM).
 ;

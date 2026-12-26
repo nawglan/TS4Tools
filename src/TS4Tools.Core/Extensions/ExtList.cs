@@ -4,7 +4,7 @@ namespace TS4Tools.Extensions;
 /// Maps resource type IDs to their short tag (e.g. "STBL") and file extension (e.g. ".stbl").
 /// </summary>
 /// <remarks>
-/// <para>Source: legacy_references/Sims4Tools/s4pi Extras/Extensions/ExtList.cs lines 32-82</para>
+/// <para>Source: legacy_references/Sims4Tools/s4pi Extras/Extensions/ExtList.cs lines 32-108</para>
 /// <para>Data: three embedded files, read in this order.</para>
 /// <list type="number">
 /// <item>Extensions.txt: a byte-identical copy of legacy_references/Sims4Tools/s4pi Extras/Extensions/Extensions.txt.</item>
@@ -20,9 +20,10 @@ namespace TS4Tools.Extensions;
 /// corrections and additions, the tools show a tag for these types and not "unknown". The s4pi compatibility layer
 /// (s4pi.Extensions.ExtList) reads the legacy list only, so recompiled plugins see the legacy values.</para>
 ///
-/// <para>Legacy format: one entry per line, "0xTTTTTTTT TAG .ext", whitespace separated;
+/// <para>Legacy format: one entry per line, "0xTTTTTTTT TAG .ext", with spaces between the fields;
 /// lines starting with ';' are comments; lines with fewer than two fields are skipped;
-/// the "*" entry is the fallback for unknown types; duplicate keys are an error.</para>
+/// the "*" entry is the fallback for unknown types; duplicate keys are an error. A tab in a line that is not a
+/// comment is an error too (a planned difference from legacy, see <see cref="Parse"/>).</para>
 /// </remarks>
 public static class ExtList
 {
@@ -37,7 +38,8 @@ public static class ExtList
     /// Gets the tag and extension fields for <paramref name="resourceType"/>,
     /// or the "*" fallback entry ("UNKN", ".bnry") when the type is not listed.
     /// </summary>
-    // Source: ExtList.cs lines 71-80 (uint indexer delegates to "0x" + X8 string key, falls back to "*")
+    // Source: ExtList.cs lines 91-108 (the uint indexer at lines 91-94 delegates to the "0x" + X8 string key, and the
+    // string indexer at lines 104-108 falls back to "*")
     public static IReadOnlyList<string> Get(uint resourceType) =>
         Entries.Value.TryGetValue($"0x{resourceType:X8}", out var parts) ? parts : Entries.Value[FallbackKey];
 
