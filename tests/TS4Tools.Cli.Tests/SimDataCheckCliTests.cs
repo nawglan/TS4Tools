@@ -225,9 +225,9 @@ public class SimDataCheckCliTests
     /// An unpack folder with one module tuning file that cannot be read (the root is not closed), <paramref name="count"/>
     /// module SimData whose class can be in it, and one SimData that cannot be read.
     /// </summary>
-    private static string BrokenModuleFolder(Scratch scratch, int count, out string moduleFile)
+    private static string BrokenModuleFolder(Scratch scratch, int count, out string moduleFile, string? below = null)
     {
-        string folder = scratch.PathOf("work");
+        string folder = below is null ? scratch.PathOf("work") : Path.Combine(below, "work");
         string resources = Path.Combine(folder, "resources");
         Directory.CreateDirectory(resources);
         moduleFile = Path.Combine(resources, "03B33DDF_00000000_0000000000000001.xml");
@@ -652,6 +652,48 @@ public class SimDataCheckCliTests
         string text = finding.GetProperty("text").GetString()!;
         text.Should().Contain("locked.package", "the message of the failure names the file");
         text.Should().NotContain(marker).And.Contain(TS4Tools.Privacy.PathRules.Current.ProfileToken);
+    }
+
+    [Theory]
+    [InlineData("check")]
+    [InlineData("update")]
+    public async Task ModuleTuningThatCannotBeRead_BelowTheProfileFolder_HidesItInTheLineOfTheFileAndOfEachSimData(string command)
+    {
+        // The line of the file, the short line of a SimData and the text of the JSON finding of the file each have
+        // their own call that hides the profile folder (GitHub issue 365). The marker folder has a backslash on
+        // Linux and macOS, so a line that escapes before it hides would keep the name (see MarkerFolder).
+        const string marker = "MARKER";
+        using var scratch = new Scratch();
+        string profile = scratch.PathOf(MarkerFolder);
+        Directory.CreateDirectory(profile);
+        var redactor = new TS4Tools.Privacy.PathRedactor(profile, null, TS4Tools.Privacy.PathRules.Current);
+        string token = TS4Tools.Privacy.PathRules.Current.ProfileToken;
+        string folder = BrokenModuleFolder(scratch, 2, out string moduleFile, below: profile);
+        string[] args = command == "update" ? ["simdata", "update", folder, "--dry-run"] : ["simdata", "check", folder];
+
+        var text = await CliRunner.RunAsync(redactor, args);
+        var json = await CliRunner.RunAsync(redactor, [.. args, "--json"]);
+
+        text.ExitCode.Should().Be(1);
+        text.Err.Should().NotContain(marker);
+        var lines = text.Err.Split(Environment.NewLine);
+        lines.Should().ContainSingle(l => l.StartsWith($"error: {token}", StringComparison.Ordinal)
+            && l.Contains("03B33DDF_00000000_0000000000000001.xml: the module tuning cannot be read, so its classes are not known: ", StringComparison.Ordinal));
+        lines.Count(l => l.StartsWith($"error: {token}", StringComparison.Ordinal)
+            && l.Contains($": the module tuning {token}", StringComparison.Ordinal)
+            && l.EndsWith("03B33DDF_00000000_0000000000000001.xml cannot be read", StringComparison.Ordinal)).Should().Be(2);
+
+        json.ExitCode.Should().Be(1);
+        json.Err.Should().NotContain(marker);
+        using var doc = JsonDocument.Parse(json.Out);
+        var findings = doc.RootElement.GetProperty("findings").EnumerateArray().ToList();
+        var file = findings.Should().ContainSingle(f => f.GetProperty("status").GetString() == "unread-module-tuning").Subject;
+        file.GetProperty("source").GetString().Should().Be(moduleFile, "a script opens this path");
+        file.GetProperty("text").GetString().Should().StartWith("The tuning is not valid XML.").And.NotContain(marker);
+        var errors = findings.Where(f => f.TryGetProperty("unreadModuleTuning", out _)).ToList();
+        errors.Should().HaveCount(2);
+        errors.Should().OnlyContain(f => !f.GetProperty("text").GetString()!.Contains(marker)
+            && f.GetProperty("text").GetString()!.Contains($"the module tuning {token}"));
     }
 
     [Fact]
