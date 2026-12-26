@@ -1266,11 +1266,14 @@ n of a list in the tuning, and `/option` for the value of a variant. The summary
 the differences, the lists in another order and the cells that were not judged, by reason. `--json` writes
 `{"findings": [...], "summary": {...}}` on stdout. A finding has `status` (`differ`, `error`, `warning`,
 `unread-module-tuning`, and with `--all` also `order-only`, `not-judged`, `no-tuning`), `source`, `key`, `tuningSource`, `tuningKey`, `instance`,
-`tuning`, `path`, `type`, `reason`, `tuningValue`, `simDataValue`, and `text` for an error or a warning. `source` and
+`tuning`, `path`, `type`, `reason`, `tuningValue`, `simDataValue`, and `text` for an error, a warning or an
+`unread-module-tuning` finding. `source` and
 `tuningSource` hold the path of a file as it is, because a script opens it: for a resource of a package, the package
 path. `key` and `tuningKey` hold the keys of the SimData and of the resource that holds the tuning (a tuning file, or
 the combined tuning of a game package). For a file of an unpack folder or a loose file, they are the keys that the file
-names give. For the error of a combined tuning that cannot be read, `key` is the key of that combined tuning. The text lines show the package and the key in one part, `<package>:<key>`, and the JSON has them in two
+names give. For the error of a combined tuning that cannot be read, `key` is the key of that combined tuning. For an
+`unread-module-tuning` finding, `source` and `key` are the path and the key of the module tuning file, not of a
+SimData, and `text` is the reason. The text lines show the package and the key in one part, `<package>:<key>`, and the JSON has them in two
 fields. `text` hides the profile folder, as the lines on stderr do. A field
 with no value is left out: an error of a path has only `status`, `source` and `text`, and only a `not-judged` finding
 has `reason`. An error finding of a SimData has `unreadModuleTuning` only when its reason is module tuning that cannot
@@ -1499,10 +1502,14 @@ A cell that the run does not write has `would-update` in place of `updated`: wit
 error stops the writes. The summary on stderr gives the SimData read, the SimData to update and their cells, the
 refused cells (with a line `Refused: <n> cell(s) (<code> <n>, ...)`), the errors, the warnings, the cells that were not
 compared, and what the run wrote. `--json` writes `{"findings": [...], "summary": {...}}` on stdout, as `simdata
-check` does. A finding has `status` (`updated`, `would-update`, `refused`, `error`, `warning`), and the fields of a
+check` does. A finding has `status` (`updated`, `would-update`, `refused`, `error`, `warning`,
+`unread-module-tuning`), and the fields of a
 finding of the check, with `tuningValue`, `oldValue` and `newValue` for an update. A refusal has `tuningValue`, `simDataValue`,
 `reason` (the code) and `reasonText` (the sentence). As in `simdata check`, the `key` of the error of a combined
-tuning that cannot be read is the key of that combined tuning. The summary has `complete`, the counts, `refusedByReason` (each
+tuning that cannot be read is the key of that combined tuning. Also as in `simdata check`, each module tuning file
+that cannot be read and that gives its error to a SimData is one finding with the status `unread-module-tuning`,
+before the first of those SimData: its `key` is the key of that file, its `text` is the reason, and `errors` of the
+summary does not count it. The summary has `complete`, the counts, `refusedByReason` (each
 code with its count), `notJudgedByReason`, `dryRun`, `partial` and `written`. Each run with exit code 1 still writes a
 valid document: when the run stops (an error, an existing output without `--force`, a cancel), it holds the findings
 so far and `"complete": false`. A usage error (exit code 2) writes no JSON, as in `simdata check`. When the run
