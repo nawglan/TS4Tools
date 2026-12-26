@@ -74,8 +74,10 @@ Decision:
 - A test requires a tag that is not `UNKN` for each type that a wrapper of `TS4Tools.Wrappers` claims. Its list of
   exceptions gives a reason for each type: 12 types of wrappers ported from legacy have no resource in the game
   install, no entry in the legacy list and no tag in a legacy wrapper list.
-- The rule for a tag, in this order. 13 legacy entries get a correction and 44 types are added.
-  - The magic of the data, where the data starts with a magic of four ASCII letters.
+- The rule for a tag of the two TS4Tools files, in this order. 13 legacy entries get a correction and 44 types are
+  added. The other legacy entries keep their legacy tags.
+  - The magic of the data, where the data starts with one. A magic is a fixed identifier of four ASCII letters or
+    digits, for example `WMRF` or `H2OM`. A text header, such as the `version#NNNN` of the pickle data, is not one.
   - The tag of a legacy wrapper list (`ImageResources.txt`, `RCOLResources.txt`), where one exists, with its
     extension.
   - The class name of TS4 MorphMaker (`SPRE`, `CPRE`, `HOTC`).
