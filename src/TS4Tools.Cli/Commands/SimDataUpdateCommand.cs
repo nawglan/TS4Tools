@@ -375,8 +375,9 @@ internal static partial class SimDataCommand
                 context.Err.WriteLine($"error: {Quote(context.Redactor.Redact(spec.Path))}: {Printable(context.Redactor.Redact(spec.Error))}");
             if (run.KeyWarning is not null)
                 context.Warn("simdata: " + run.KeyWarning);
+            var unreadModuleTuning = new SimDataUnreadModuleTuningSet();
             foreach (var item in items)
-                WriteUpdateText(item, context);
+                WriteUpdateText(item, unreadModuleTuning, context);
             foreach (var note in run.Notes)
                 context.Err.WriteLine("note: " + note);
             WriteUpdateSummary(run, written, context);
@@ -429,9 +430,10 @@ internal static partial class SimDataCommand
             json.Drain();
         }
 
+        var unreadModuleTuning = new SimDataUnreadModuleTuningSet();
         foreach (var item in run.Items)
         {
-            WriteUpdateJson(json.Writer, item, context);
+            WriteUpdateJson(json.Writer, item, unreadModuleTuning, context);
             json.Drain();
         }
     }
@@ -680,13 +682,13 @@ internal static partial class SimDataCommand
             : string.Create(CultureInfo.InvariantCulture, $"Wrote {toWrite.Count} SimData file(s) in place");
     }
 
-    private static void WriteUpdateText(UpdateItem item, CliContext context)
+    private static void WriteUpdateText(UpdateItem item, SimDataUnreadModuleTuningSet unreadModuleTuning, CliContext context)
     {
         var result = item.Result;
         string source = Quote(result.SimDataSource);
         string errSource = Quote(context.Redactor.Redact(result.SimDataSource));
         if (result.Outcome == SimDataUpdateOutcome.Error)
-            context.Err.WriteLine($"error: {errSource}: {Printable(context.Redactor.Redact(result.Error))}");
+            context.Err.WriteLine($"error: {errSource}: {ErrorLineText(result.Error, result.UnreadModuleTuning, unreadModuleTuning, context)}");
         if (item.Error is not null)
             context.Err.WriteLine($"error: {errSource}: {Printable(context.Redactor.Redact(item.Error))}");
         foreach (var warning in result.Warnings)
@@ -737,7 +739,7 @@ internal static partial class SimDataCommand
         context.Err.WriteLine(Printable(context.Redactor.Redact(written)));
     }
 
-    private static void WriteUpdateJson(Utf8JsonWriter w, UpdateItem item, CliContext context)
+    private static void WriteUpdateJson(Utf8JsonWriter w, UpdateItem item, SimDataUnreadModuleTuningSet unreadModuleTuning, CliContext context)
     {
         var result = item.Result;
         void Start(string status)
@@ -763,12 +765,19 @@ internal static partial class SimDataCommand
             w.WriteString("type", f.Type);
         }
 
-        foreach (var error in new[] { result.Outcome == SimDataUpdateOutcome.Error ? result.Error : null, item.Error })
+        if (result.Outcome == SimDataUpdateOutcome.Error && result.Error is { } resultError)
         {
-            if (error is null)
-                continue;
+            WriteUnreadModuleTuning(w, result.UnreadModuleTuning, unreadModuleTuning, context);
             Start("error");
-            w.WriteString("text", context.Redactor.Redact(error));
+            w.WriteString("text", context.Redactor.Redact(resultError));
+            WriteUnreadModuleTuningCount(w, result.UnreadModuleTuning);
+            w.WriteEndObject();
+        }
+
+        if (item.Error is { } itemError)
+        {
+            Start("error");
+            w.WriteString("text", context.Redactor.Redact(itemError));
             w.WriteEndObject();
         }
 

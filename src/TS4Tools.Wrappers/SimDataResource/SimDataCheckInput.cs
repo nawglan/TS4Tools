@@ -31,7 +31,9 @@ namespace TS4Tools.Wrappers;
 /// not a module, in a tuning file or in a combined tuning) has its instance. When a tuning file of type 0x03B33DDF
 /// cannot be read (the full XML reader decides, not a test of its first bytes), a SimData gets an error result that
 /// names the file when no instance tuning has its instance and it has a name of the form <c>module.Class</c> that no
-/// tuning that was read states: its class can be in that file. Apart from the cases of this paragraph, a read that
+/// tuning that was read states: its class can be in that file. Each such result holds every module tuning file of the
+/// input that cannot be read, with its reason, as data too (<see cref="SimDataPairResult.UnreadModuleTuning"/>).
+/// Apart from the cases of this paragraph, a read that
 /// fails gives no error to a SimData.</para>
 /// </remarks>
 public sealed class SimDataCheckInput
@@ -242,10 +244,23 @@ public sealed class SimDataCheckInput
         }
 
         bool moduleFilesRead = false;
-        // The first module tuning file that could not be read, by the read of the tuning of an instance or by the read
-        // of the module files (both below). A SimData with a module class that no tuning states then gets an error,
-        // not "no tuning" and not a comparison with defaults: its class can be in that file (GitHub issue 355).
-        string? moduleFileError = null;
+        // The module tuning files that could not be read, by the read of the tuning of an instance or by the read
+        // of the module files (both below), each one time, in the order of the reads. A SimData with a module class
+        // that no tuning states then gets an error, not "no tuning" and not a comparison with defaults: its class can
+        // be in one of those files (GitHub issue 355). Such an error comes only after the read of every module file
+        // (the condition of that read holds whenever the condition of the error does), so each of those results has
+        // every file. A file with the instance of a SimData is read again as the tuning of that instance: the set
+        // keeps it out of the list then. Only a file that could be read the first time and cannot be read that
+        // second time (it changed during the run) makes the list longer after a result took it.
+        var unreadModules = new List<SimDataUnreadModuleTuning>();
+        var unreadModuleEntries = new HashSet<Entry>(ReferenceEqualityComparer.Instance);
+        // The list as the results hold it. It is made again only when the list grew, so the results share one array.
+        SimDataUnreadModuleTuning[] unreadModuleFiles = [];
+        void AddUnreadModule(Entry file, string error)
+        {
+            if (unreadModuleEntries.Add(file))
+                unreadModules.Add(new SimDataUnreadModuleTuning(file.Source, file.File, file.Key, error));
+        }
         var read = new HashSet<Entry>(ReferenceEqualityComparer.Instance);
         foreach (var entry in simData)
         {
@@ -290,7 +305,7 @@ public sealed class SimDataCheckInput
                         // The read of the module files below leaves out a file that was read here. So its error is
                         // kept here too, for a module SimData of another instance whose class can be in this file.
                         if (file.Key.ResourceType == ModuleTuningTypeId)
-                            moduleFileError ??= ModuleFileError(file, error);
+                            AddUnreadModule(file, error);
                         continue;
                     }
 
@@ -350,7 +365,7 @@ public sealed class SimDataCheckInput
                 {
                     var (instances, moduleError) = await ReadTuningAsync(file, cancellationToken).ConfigureAwait(false);
                     if (moduleError is not null)
-                        moduleFileError ??= ModuleFileError(file, moduleError);
+                        AddUnreadModule(file, moduleError);
                     if (instances?.ModuleName is { } moduleName)
                         AddModuleName(moduleName, file);
                     foreach (var instance in instances?.Instances.Where(i => i.IsModuleClass) ?? [])
@@ -391,10 +406,14 @@ public sealed class SimDataCheckInput
             // module file) names the module of the class: the comparison would then take every column as a default,
             // and the file that cannot be read can state a value. A SimData with no dot in its names cannot pair with
             // a module class, and it stays a SimData with no tuning.
-            if (!hasInstanceTuning && pairingWarning is null && moduleFileError is not null
+            if (!hasInstanceTuning && pairingWarning is null && unreadModules.Count > 0
                 && names.Any(n => n.Contains('.', StringComparison.Ordinal) && !modules.ContainsKey(n)))
             {
-                yield return (ErrorResult(entry, moduleFileError), null);
+                if (unreadModuleFiles.Length != unreadModules.Count)
+                    unreadModuleFiles = [.. unreadModules];
+                var failed = ErrorResult(entry, SimDataUnreadModuleTuning.ErrorOf(unreadModuleFiles));
+                failed.UnreadModuleTuning = unreadModuleFiles;
+                yield return (failed, null);
                 continue;
             }
 
@@ -439,13 +458,6 @@ public sealed class SimDataCheckInput
 
     private static SimDataPairResult ErrorResult(Entry entry, string error) =>
         new(entry.Source, entry.Key) { Outcome = SimDataPairOutcome.Error, Error = error, SimDataFile = entry.File };
-
-    /// <summary>
-    /// The error of a SimData whose module class can be in a module tuning file that cannot be read. The classes of
-    /// that file are not known, so the text does not say that the file holds the class.
-    /// </summary>
-    private static string ModuleFileError(Entry file, string error) =>
-        $"the module tuning {file.Source} cannot be read, so its classes are not known: {error}";
 
     /// <summary>
     /// True when a resource of type <paramref name="type"/> is tuning by its type alone: a combined tuning

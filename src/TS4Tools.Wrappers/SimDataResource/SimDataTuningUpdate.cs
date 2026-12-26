@@ -205,6 +205,16 @@ public sealed class SimDataUpdateResult
     /// <summary>For <see cref="SimDataUpdateOutcome.Error"/>, the reason; else null.</summary>
     public string? Error { get; internal set; }
 
+    /// <summary>
+    /// The module tuning files of the input that cannot be read, when that is the reason of <see cref="Error"/> (then
+    /// <see cref="Error"/> is <see cref="SimDataUnreadModuleTuning.ErrorOf"/> of them): the class of the SimData can
+    /// be in each of them. They are in the order of the reads. Empty for every other result. The results of one
+    /// call that have this reason hold the same list object, with the same files, unless a file of the input changes
+    /// during the call. Another call for the same input makes a new list with new objects. A caller that shows many results gives each file one time with
+    /// <see cref="SimDataUnreadModuleTuningSet"/>.
+    /// </summary>
+    public IReadOnlyList<SimDataUnreadModuleTuning> UnreadModuleTuning { get; internal set; } = [];
+
     /// <summary>The warnings of the check and of the pairing. They do not stop the update.</summary>
     public IReadOnlyList<string> Warnings => _warnings;
 
@@ -258,6 +268,7 @@ public sealed class SimDataUpdateResult
                 _ => SimDataUpdateOutcome.Error,
             },
             Error = done.Error,
+            UnreadModuleTuning = done.UnreadModuleTuning,
             TuningName = done.TuningName,
             TuningSource = done.TuningSource,
             TuningFile = done.TuningFile,

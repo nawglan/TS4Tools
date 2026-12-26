@@ -219,6 +219,213 @@ public class SimDataCheckCliTests
         run.Err.Should().Contain("errors: 2");
     }
 
+    private const string BrokenModule = "<M n=\"ui.ui_tuning\" s=\"1\"><C n=\"UiTuning\"><T n=\"c\">4</T></C>";
+
+    /// <summary>
+    /// An unpack folder with one module tuning file that cannot be read (the root is not closed), <paramref name="count"/>
+    /// module SimData whose class can be in it, and one SimData that cannot be read.
+    /// </summary>
+    private static string BrokenModuleFolder(Scratch scratch, int count, out string moduleFile, string? below = null)
+    {
+        string folder = below is null ? scratch.PathOf("work") : Path.Combine(below, "work");
+        string resources = Path.Combine(folder, "resources");
+        Directory.CreateDirectory(resources);
+        moduleFile = Path.Combine(resources, "03B33DDF_00000000_0000000000000001.xml");
+        File.WriteAllText(moduleFile, BrokenModule);
+        for (int i = 0; i < count; i++)
+            File.WriteAllBytes(ModuleSimDataFile(folder, i), SimData($"ui.ui_tuning.Class{i}", 3));
+        File.WriteAllBytes(Path.Combine(resources, "545AC67A_0017E8F6_0000000000000003.data"), "DATA\x01\x01"u8.ToArray());
+        return folder;
+    }
+
+    private static string ModuleSimDataFile(string folder, int i) =>
+        Path.Combine(folder, "resources", string.Create(CultureInfo.InvariantCulture, $"545AC67A_{SimDataTuningCheck.ModuleGroup:X8}_{0x100 + i:X16}.data"));
+
+    private static int CountOf(string text, string part) => text.Split(part).Length - 1;
+
+    [Fact]
+    public async Task ModuleTuningThatCannotBeRead_GivesItsReasonOneTime_AndAShortLineForEachSimData()
+    {
+        // GitHub issue 365: one broken module tuning file gave the same long error line to each module SimData.
+        using var scratch = new Scratch();
+        const int count = 12;
+        string folder = BrokenModuleFolder(scratch, count, out string moduleFile);
+
+        var run = await CliRunner.RunAsync("simdata", "check", folder);
+
+        run.ExitCode.Should().Be(1);
+        var lines = run.Err.Split(Environment.NewLine);
+        string fileLine = $"error: {Q(moduleFile)}: the module tuning cannot be read, so its classes are not known: The tuning is not valid XML. ";
+        lines.Should().ContainSingle(l => l.StartsWith(fileLine, StringComparison.Ordinal));
+        CountOf(run.Err, "The tuning is not valid XML.").Should().Be(1, "the reason is written one time");
+        for (int i = 0; i < count; i++)
+            lines.Should().Contain($"error: {Q(ModuleSimDataFile(folder, i))}: {P($"the module tuning {moduleFile} cannot be read")}");
+        Array.FindIndex(lines, l => l.StartsWith(fileLine, StringComparison.Ordinal)).Should()
+            .BeLessThan(Array.IndexOf(lines, $"error: {Q(ModuleSimDataFile(folder, 0))}: {P($"the module tuning {moduleFile} cannot be read")}"),
+                "the line of the file comes before the first SimData that has its error");
+        run.Err.Should().Contain($"error: {Q(Path.Combine(folder, "resources", "545AC67A_0017E8F6_0000000000000003.data"))}: the SimData cannot be read",
+            "another error keeps its own line");
+        run.Err.Should().Contain($"errors: {count + 1}, warnings: 0", "the summary counts the SimData, not the line of the file");
+    }
+
+    [Fact]
+    public async Task ModuleTuningThatCannotBeRead_InTwoInputs_GivesTheReasonOfEachFile()
+    {
+        using var scratch = new Scratch();
+        var packages = new List<string>();
+        foreach (string name in new[] { "a.package", "b.package" })
+        {
+            packages.Add(await TestPackages.CreateAsync(scratch.PathOf(name),
+            [
+                new(new ResourceKey(SimDataCheckInput.ModuleTuningTypeId, 0, 1), Encoding.UTF8.GetBytes(BrokenModule)),
+                new(new ResourceKey(SimDataTuningCheck.SimDataTypeId, SimDataTuningCheck.ModuleGroup, 5), SimData("ui.ui_tuning.A", 3)),
+                new(new ResourceKey(SimDataTuningCheck.SimDataTypeId, SimDataTuningCheck.ModuleGroup, 6), SimData("ui.ui_tuning.B", 3)),
+            ]));
+        }
+
+        var run = await CliRunner.RunAsync("simdata", "check", packages[0], packages[1]);
+
+        run.ExitCode.Should().Be(1);
+        CountOf(run.Err, "The tuning is not valid XML.").Should().Be(2, "each file has its own line");
+        foreach (string package in packages)
+        {
+            string module = package + ":03B33DDF:00000000:0000000000000001";
+            run.Err.Should().Contain($"error: {Q(module)}: the module tuning cannot be read, so its classes are not known: The tuning is not valid XML. ");
+            CountOf(run.Err, $": {P($"the module tuning {module} cannot be read")}{Environment.NewLine}").Should().Be(2);
+        }
+
+        run.Err.Should().Contain("errors: 4");
+    }
+
+    [Fact]
+    public async Task TwoModuleTuningFilesThatCannotBeRead_GetALineEach_AndEachSimDataGivesTheirNumber()
+    {
+        // The class of a SimData can be in each of the two files, so the user must learn about both in one run.
+        using var scratch = new Scratch();
+        string folder = BrokenModuleFolder(scratch, 3, out string first);
+        string second = Path.Combine(folder, "resources", "03B33DDF_00000000_0000000000000002.xml");
+        File.WriteAllText(second, "<I c=\"X\" i=\"x\" n=\"x\" s=\"2\">");
+
+        var run = await CliRunner.RunAsync("simdata", "check", folder);
+        var json = await CliRunner.RunAsync("simdata", "check", folder, "--json");
+
+        run.ExitCode.Should().Be(1);
+        var lines = run.Err.Split(Environment.NewLine);
+        foreach (string file in new[] { first, second })
+            lines.Should().ContainSingle(l => l.StartsWith($"error: {Q(file)}: the module tuning cannot be read, so its classes are not known: The tuning is not valid XML. ", StringComparison.Ordinal));
+        CountOf(run.Err, "The tuning is not valid XML.").Should().Be(2, "the reason of each file is written one time");
+        for (int i = 0; i < 3; i++)
+            lines.Should().Contain($"error: {Q(ModuleSimDataFile(folder, i))}: {P($"2 module tuning files cannot be read (the first is {first})")}");
+        run.Err.Should().Contain("errors: 4, warnings: 0");
+
+        using var doc = JsonDocument.Parse(json.Out);
+        var findings = doc.RootElement.GetProperty("findings").EnumerateArray().ToList();
+        var files = findings.Where(f => f.GetProperty("status").GetString() == "unread-module-tuning").ToList();
+        files.Select(f => f.GetProperty("source").GetString()).Should().Equal([first, second], "each file is one finding, one time");
+        var ofModule = findings.Where(f => f.TryGetProperty("unreadModuleTuning", out _)).ToList();
+        findings.IndexOf(files[1]).Should().BeLessThan(findings.IndexOf(ofModule[0]), "the files come before the first SimData that has their error");
+        ofModule.Should().HaveCount(3).And.OnlyContain(f => f.GetProperty("status").GetString() == "error"
+            && f.GetProperty("unreadModuleTuning").GetInt32() == 2
+            && f.GetProperty("text").GetString()!.StartsWith($"2 module tuning files cannot be read, so their classes are not known. The first is {first}: ", StringComparison.Ordinal));
+        doc.RootElement.GetProperty("summary").GetProperty("errors").GetInt32().Should().Be(4, "the findings of the files are not counted");
+    }
+
+    [Fact]
+    public async Task TwoModuleTuningResourcesWithOneKey_ThatCannotBeRead_GetALineEach_AsTheCountSays()
+    {
+        // A package can hold two resources with one key. Both have the same name and the same reason here, and they
+        // are still two files: the count of each SimData and the number of lines (or findings) must agree.
+        using var scratch = new Scratch();
+        var moduleKey = new ResourceKey(SimDataCheckInput.ModuleTuningTypeId, 0, 1);
+        var package = await TestPackages.CreateAsync(scratch.PathOf("twins.package"),
+        [
+            new(moduleKey, Encoding.UTF8.GetBytes(BrokenModule)),
+            new(moduleKey, Encoding.UTF8.GetBytes(BrokenModule)),
+            new(new ResourceKey(SimDataTuningCheck.SimDataTypeId, SimDataTuningCheck.ModuleGroup, 5), SimData("ui.ui_tuning.A", 3)),
+            new(new ResourceKey(SimDataTuningCheck.SimDataTypeId, SimDataTuningCheck.ModuleGroup, 6), SimData("ui.ui_tuning.B", 3)),
+        ]);
+        string module = package + ":03B33DDF:00000000:0000000000000001";
+
+        var run = await CliRunner.RunAsync("simdata", "check", package);
+        var json = await CliRunner.RunAsync("simdata", "check", package, "--json");
+
+        run.ExitCode.Should().Be(1);
+        CountOf(run.Err, $"error: {Q(module)}: the module tuning cannot be read, so its classes are not known: ").Should().Be(2);
+        CountOf(run.Err, $": {P($"2 module tuning files cannot be read (the first is {module})")}{Environment.NewLine}").Should().Be(2);
+        run.Err.Should().Contain("errors: 2, warnings: 0");
+
+        using var doc = JsonDocument.Parse(json.Out);
+        var findings = doc.RootElement.GetProperty("findings").EnumerateArray().ToList();
+        findings.Count(f => f.GetProperty("status").GetString() == "unread-module-tuning").Should().Be(2);
+        findings.Where(f => f.GetProperty("status").GetString() == "error").Should().HaveCount(2)
+            .And.OnlyContain(f => f.GetProperty("unreadModuleTuning").GetInt32() == 2);
+    }
+
+    [Fact]
+    public async Task Json_ModuleTuningThatCannotBeRead_NamesTheFileInEachFinding_AndKeepsTheFullText()
+    {
+        using var scratch = new Scratch();
+        string folder = BrokenModuleFolder(scratch, 3, out string moduleFile);
+
+        var run = await CliRunner.RunAsync("simdata", "check", folder, "--json");
+
+        run.ExitCode.Should().Be(1);
+        using var doc = JsonDocument.Parse(run.Out);
+        var findings = doc.RootElement.GetProperty("findings").EnumerateArray().ToList();
+        findings.Should().HaveCount(5);
+        var file = findings.Should().ContainSingle(f => f.GetProperty("status").GetString() == "unread-module-tuning").Subject;
+        file.GetProperty("source").GetString().Should().Be(moduleFile);
+        file.GetProperty("key").GetString().Should().Be("03B33DDF:00000000:0000000000000001");
+        file.GetProperty("text").GetString().Should().StartWith("The tuning is not valid XML. ");
+        findings.Where(f => !f.Equals(file)).Should().OnlyContain(f => f.GetProperty("status").GetString() == "error");
+        var ofModule = findings.Where(f => f.TryGetProperty("unreadModuleTuning", out _)).ToList();
+        ofModule.Should().HaveCount(3);
+        findings.IndexOf(file).Should().BeLessThan(findings.IndexOf(ofModule[0]), "the file comes before the first SimData that has its error");
+        foreach (var finding in ofModule)
+        {
+            finding.GetProperty("unreadModuleTuning").GetInt32().Should().Be(1);
+            finding.GetProperty("text").GetString().Should()
+                .StartWith($"the module tuning {moduleFile} cannot be read, so its classes are not known: The tuning is not valid XML. ");
+            finding.TryGetProperty("tuningSource", out _).Should().BeFalse("no tuning paired with the SimData");
+        }
+
+        var other = findings.Single(f => f.GetProperty("status").GetString() == "error" && !f.TryGetProperty("unreadModuleTuning", out _));
+        other.GetProperty("text").GetString().Should().StartWith("the SimData cannot be read", "the SimData itself cannot be read");
+        doc.RootElement.GetProperty("summary").GetProperty("errors").GetInt32().Should().Be(4);
+        run.Err.Should().NotContain("the module tuning cannot be read", "with --json there is no line of the file");
+    }
+
+    [Fact]
+    public async Task Update_ModuleTuningThatCannotBeRead_GivesItsReasonOneTime_AndTheJsonNamesTheFile()
+    {
+        using var scratch = new Scratch();
+        const int count = 5;
+        string folder = BrokenModuleFolder(scratch, count, out string moduleFile);
+
+        var text = await CliRunner.RunAsync("simdata", "update", folder, "--dry-run");
+        var json = await CliRunner.RunAsync("simdata", "update", folder, "--dry-run", "--json");
+
+        text.ExitCode.Should().Be(1);
+        CountOf(text.Err, "The tuning is not valid XML.").Should().Be(1, "the reason is written one time");
+        text.Err.Should().Contain($"error: {Q(moduleFile)}: the module tuning cannot be read, so its classes are not known: The tuning is not valid XML. ");
+        CountOf(text.Err, $": {P($"the module tuning {moduleFile} cannot be read")}{Environment.NewLine}").Should().Be(count);
+        text.Err.Should().Contain($"errors: {count + 1}");
+
+        json.ExitCode.Should().Be(1);
+        using var doc = JsonDocument.Parse(json.Out);
+        var findings = doc.RootElement.GetProperty("findings").EnumerateArray().ToList();
+        var file = findings.Should().ContainSingle(f => f.GetProperty("status").GetString() == "unread-module-tuning").Subject;
+        file.GetProperty("source").GetString().Should().Be(moduleFile);
+        file.GetProperty("key").GetString().Should().Be("03B33DDF:00000000:0000000000000001");
+        file.GetProperty("text").GetString().Should().StartWith("The tuning is not valid XML. ");
+        var ofModule = findings.Where(f => f.TryGetProperty("unreadModuleTuning", out _)).ToList();
+        findings.IndexOf(file).Should().BeLessThan(findings.IndexOf(ofModule[0]));
+        ofModule.Should().HaveCount(count).And.OnlyContain(f => f.GetProperty("status").GetString() == "error"
+            && f.GetProperty("unreadModuleTuning").GetInt32() == 1
+            && f.GetProperty("text").GetString()!.Contains("so its classes are not known: The tuning is not valid XML.", StringComparison.Ordinal));
+        doc.RootElement.GetProperty("summary").GetProperty("errors").GetInt32().Should().Be(count + 1);
+    }
+
     [Fact]
     public async Task GroupThatIsNotTheInstanceType_IsAWarning()
     {
@@ -445,6 +652,69 @@ public class SimDataCheckCliTests
         string text = finding.GetProperty("text").GetString()!;
         text.Should().Contain("locked.package", "the message of the failure names the file");
         text.Should().NotContain(marker).And.Contain(TS4Tools.Privacy.PathRules.Current.ProfileToken);
+    }
+
+    [Theory]
+    [InlineData("check", false)]
+    [InlineData("update", false)]
+    [InlineData("check", true)]
+    [InlineData("update", true)]
+    public async Task ModuleTuningThatCannotBeRead_BelowTheProfileFolder_HidesItInTheLineOfTheFileAndOfEachSimData(string command, bool locked)
+    {
+        // The name of the file in its line, its reason in that line, the short line of a SimData and the text of
+        // the JSON finding of the file each have their own call that hides the profile folder (GitHub issue 365).
+        // The marker folder has a backslash on Linux and macOS, so a line that escapes before it hides would keep
+        // the name (see MarkerFolder). The reason of a file that is not valid XML holds no path, so the locked case
+        // holds the file open with FileShare.None: the open of the command then fails with a message that holds
+        // the full path (on Linux and macOS too, in one process).
+        const string marker = "MARKER";
+        using var scratch = new Scratch();
+        string profile = scratch.PathOf(MarkerFolder);
+        Directory.CreateDirectory(profile);
+        var redactor = new TS4Tools.Privacy.PathRedactor(profile, null, TS4Tools.Privacy.PathRules.Current);
+        string token = TS4Tools.Privacy.PathRules.Current.ProfileToken;
+        string folder = BrokenModuleFolder(scratch, 2, out string moduleFile, below: profile);
+        string[] args = command == "update" ? ["simdata", "update", folder, "--dry-run"] : ["simdata", "check", folder];
+
+        CliRun text, json;
+        await using (locked ? new FileStream(moduleFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None) : null)
+        {
+            text = await CliRunner.RunAsync(redactor, args);
+            json = await CliRunner.RunAsync(redactor, [.. args, "--json"]);
+        }
+
+        const string fileName = "03B33DDF_00000000_0000000000000001.xml";
+        text.ExitCode.Should().Be(1);
+        text.Err.Should().NotContain(marker);
+        var lines = text.Err.Split(Environment.NewLine);
+        const string fileLineText = fileName + ": the module tuning cannot be read, so its classes are not known: ";
+        string fileLine = lines.Should().ContainSingle(l => l.StartsWith($"error: {token}", StringComparison.Ordinal)
+            && l.Contains(fileLineText, StringComparison.Ordinal)).Subject;
+        string reasonOfLine = fileLine[(fileLine.IndexOf(fileLineText, StringComparison.Ordinal) + fileLineText.Length)..];
+        if (locked)
+            reasonOfLine.Should().Contain(token, "the reason holds the path of the file").And.Contain(fileName);
+        else
+            reasonOfLine.Should().StartWith("The tuning is not valid XML.");
+        lines.Count(l => l.StartsWith($"error: {token}", StringComparison.Ordinal)
+            && l.Contains($": the module tuning {token}", StringComparison.Ordinal)
+            && l.EndsWith("03B33DDF_00000000_0000000000000001.xml cannot be read", StringComparison.Ordinal)).Should().Be(2);
+
+        json.ExitCode.Should().Be(1);
+        json.Err.Should().NotContain(marker);
+        using var doc = JsonDocument.Parse(json.Out);
+        var findings = doc.RootElement.GetProperty("findings").EnumerateArray().ToList();
+        var file = findings.Should().ContainSingle(f => f.GetProperty("status").GetString() == "unread-module-tuning").Subject;
+        file.GetProperty("source").GetString().Should().Be(moduleFile, "a script opens this path");
+        string reason = file.GetProperty("text").GetString()!;
+        reason.Should().NotContain(marker);
+        if (locked)
+            reason.Should().Contain(token, "the reason holds the path of the file").And.Contain(fileName);
+        else
+            reason.Should().StartWith("The tuning is not valid XML.");
+        var errors = findings.Where(f => f.TryGetProperty("unreadModuleTuning", out _)).ToList();
+        errors.Should().HaveCount(2);
+        errors.Should().OnlyContain(f => !f.GetProperty("text").GetString()!.Contains(marker)
+            && f.GetProperty("text").GetString()!.Contains($"the module tuning {token}"));
     }
 
     [Fact]

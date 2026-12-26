@@ -49,6 +49,69 @@ Links:
 - The issue, the pull request, the design document.
 ```
 
+## D-0015: a module tuning file that cannot be read is reported one time, and it is no result
+
+- Date: 2026-12-26
+- Written: 2026-12-26
+- Status: accepted
+
+Context: A module tuning file (type `0x03B33DDF`) that cannot be read gives an error to each SimData whose class can
+be in it (D-0011). `ts4tools simdata check` and `simdata update` wrote the same long line for each of them, and the
+review dialog of the application showed the same reason under each one. The game holds 487 module SimData, 141 in
+one package, so an error of another SimData was hard to find. The error named only the first file that cannot be
+read. Issue [#365](https://github.com/nawglan/TS4Tools/issues/365) asks to give the reason one time, and to decide
+what `--json` and the dialog do.
+
+Decision: This entry replaces one statement of D-0011, "The error names the file", for an input with several module
+tuning files that cannot be read. The rest of D-0011 stays.
+
+- The library gives each such error result every module tuning file of the input that cannot be read, with its
+  reason, as data (`UnreadModuleTuning`, a list of `SimDataUnreadModuleTuning`). The class of the SimData can be in
+  each of them. With one file, the text of the error is the text of 0.7.0. With several, it gives their number, and
+  the name and the reason of the first: "2 module tuning files cannot be read, so their classes are not known. The
+  first is <file>: <reason>".
+- A `SimDataUnreadModuleTuning` object is one resource, and it is equal only to itself. A package can hold two
+  resources with one key, and two such module tuning files have the same name and can have the same reason. They
+  are two files in the count and in the output.
+- The command line writes one `error:` line with the reason for each file, before the first SimData that has its
+  error. The line of each SimData names the file only, or the number of files and the first.
+- The line of a file is no result. The summary counts the SimData, as in 0.7.0, and the exit code does not change.
+- With `--json`, each file is one finding with the status `unread-module-tuning` (`source`, `key`, and the reason
+  in `text`), before the first SimData finding that has its error. The error finding of a SimData keeps the full
+  text and has the number of the files in `unreadModuleTuning`. `errors` of the summary counts the findings with
+  the status `error`.
+- The review dialog shows one line for each file above the SimData, and the short error under each SimData. The
+  list of the SimData whose update failed gives the reason of each file with the first SimData, because the review
+  is closed when that list opens. The status line names the first failure with the text of the library.
+- The status line after a commit (D-0011, D-0008) does not change: it names one SimData and has the full text.
+
+Options that were not taken:
+
+- Keep one file in the result (the first that cannot be read). The first version of the change did that. With two
+  damaged files, the user repairs one and learns about the other only in the next run, and a public property with
+  one file cannot name more later without a break of the API.
+- Put the file in `tuningSource` and `tuningKey` of the error finding. Those fields mean the tuning that paired
+  with the SimData, and they hold one file.
+- Put the list of the files in each JSON finding. A file decides the number of unreadable module tuning files and
+  the number of SimData with their error, so the output grows with the product of the two numbers.
+- Count the line or the finding of a file as an error. The count of errors in the summary then changes for the
+  same input, and issue #365 asks to keep it. An old script that counts the findings with the status `error` gets
+  the number of 0.7.0.
+- Give each SimData the full text only for the first SimData, with no line of the file. The first SimData line
+  then stays as long as before, and a script cannot tell which line holds the reason.
+- Compare two `SimDataUnreadModuleTuning` by their parts (a record). Two resources with one key then count as one
+  file in the lines and as two in the number of a SimData.
+
+Consequences: A script that reads the `--json` findings meets a finding that is not about a SimData. Its `key` is
+the key of the module tuning file. A script that looks for the reason in the line of a SimData must read the line
+of the file. A reason for a new look: a user or a script that needs the reason in each line.
+
+Links:
+
+- Issue [#365](https://github.com/nawglan/TS4Tools/issues/365)
+- D-0011, which this entry replaces in part
+- `docs/agent-guide.md`, "simdata check", "Limits"
+
 ## D-0014: TS4Tools declares GPL-3.0-only
 
 - Date: 2026-12-26
@@ -219,7 +282,8 @@ Links:
 
 - Date: 2026-12-24
 - Written: 2026-12-24
-- Status: accepted
+- Status: accepted, in part replaced by D-0015 (the file that the error names, when several module tuning files
+  cannot be read)
 
 Context: The check after a commit ran only for the instance of the written resource. A module tuning file (type
 `0x03B33DDF`) pairs with SimData of other instances: the library pairs a module SimData with a class of the file by

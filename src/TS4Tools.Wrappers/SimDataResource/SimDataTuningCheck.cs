@@ -185,6 +185,118 @@ public sealed class SimDataCellCounts
     }
 }
 
+/// <summary>
+/// A module tuning file (type 0x03B33DDF) that cannot be read. An error result of a SimData whose class can be in such
+/// a file holds every such file of the input (<see cref="SimDataPairResult.UnreadModuleTuning"/>), so that a caller
+/// can give each file and its reason one time for many SimData and need not read them out of the text of the error
+/// (GitHub issue 365).
+/// </summary>
+/// <remarks>
+/// <para>No legacy counterpart: s4pi has no check of SimData against tuning.</para>
+/// <para>Each object is one resource of the input, and it is equal only to itself. The type is a class and not a
+/// record for that reason: two objects with the same four parts can be two resources. A package can hold two
+/// resources with one key, and both then have the same name and can have the same reason. So <c>Distinct</c>, a set
+/// and <see cref="SimDataUnreadModuleTuningSet"/> keep both, as the number of files of a result counts both. The
+/// results of one call of <see cref="SimDataCheckInput.CheckAsync"/> or <see cref="SimDataCheckInput.UpdateAsync"/>
+/// hold the same object for one resource. Another call makes new objects.</para>
+/// </remarks>
+/// <param name="source">The name of the file in messages (a file path, or a package path and a key).</param>
+/// <param name="file">The path of the file that holds the tuning, as a script opens it: the package path for a
+/// resource of a package, else <paramref name="source"/>.</param>
+/// <param name="key">The key of the module tuning file.</param>
+/// <param name="reason">Why the file cannot be read, as the reader of the tuning or of the data gives it.</param>
+public sealed class SimDataUnreadModuleTuning(string source, string file, ResourceKey key, string reason)
+{
+    /// <summary>The name of the file in messages (a file path, or a package path and a key).</summary>
+    public string Source { get; } = source ?? throw new ArgumentNullException(nameof(source));
+
+    /// <summary>
+    /// The path of the file that holds the tuning, as a script opens it: the package path for a resource of a
+    /// package, else <see cref="Source"/>.
+    /// </summary>
+    public string File { get; } = file ?? throw new ArgumentNullException(nameof(file));
+
+    /// <summary>The key of the module tuning file.</summary>
+    public ResourceKey Key { get; } = key;
+
+    /// <summary>Why the file cannot be read, as the reader of the tuning or of the data gives it.</summary>
+    public string Reason { get; } = reason ?? throw new ArgumentNullException(nameof(reason));
+
+    /// <summary>
+    /// The full error of a SimData whose class can be in one of <paramref name="files"/>: the text of
+    /// <see cref="SimDataPairResult.Error"/>. For one file it names the file and gives the reason. For several it
+    /// gives their number, and the name and the reason of the first: the list has the others. The classes of the
+    /// files are not known, so the text does not say that a file holds the class.
+    /// </summary>
+    /// <param name="files">The files, at least one.</param>
+    public static string ErrorOf(IReadOnlyList<SimDataUnreadModuleTuning> files)
+    {
+        ArgumentNullException.ThrowIfNull(files);
+        ArgumentOutOfRangeException.ThrowIfZero(files.Count);
+        return files.Count == 1
+            ? $"the module tuning {files[0].Source} cannot be read, so its classes are not known: {files[0].Reason}"
+            : string.Create(CultureInfo.InvariantCulture,
+                $"{files.Count} module tuning files cannot be read, so their classes are not known. The first is {files[0].Source}: {files[0].Reason}");
+    }
+
+    /// <summary>
+    /// The short error of a SimData, for a caller that gives the reason of each file one time in a line of that
+    /// file: it names the file only, or for several files their number and the first.
+    /// </summary>
+    /// <param name="files">The files, at least one.</param>
+    public static string ShortErrorOf(IReadOnlyList<SimDataUnreadModuleTuning> files)
+    {
+        ArgumentNullException.ThrowIfNull(files);
+        ArgumentOutOfRangeException.ThrowIfZero(files.Count);
+        return files.Count == 1
+            ? $"the module tuning {files[0].Source} cannot be read"
+            : string.Create(CultureInfo.InvariantCulture,
+                $"{files.Count} module tuning files cannot be read (the first is {files[0].Source})");
+    }
+}
+
+/// <summary>
+/// The module tuning files that cannot be read and that a caller gave already, for a caller that shows many results
+/// and gives each file one time (<see cref="SimDataPairResult.UnreadModuleTuning"/>).
+/// </summary>
+/// <remarks>
+/// <para>A set is for the results of one call of <see cref="SimDataCheckInput.CheckAsync"/> or
+/// <see cref="SimDataCheckInput.UpdateAsync"/> for each input: those results share one list with the same objects.
+/// Another call for the same input makes new objects, so its files are new to the set.</para>
+/// <para>A file decides the number of unreadable module tuning files and the number of SimData with their error. A
+/// loop over the list for each result would cost the product of the two numbers. So the set also keeps each list
+/// that it saw, by reference, and does not look into it a second time. It knows a file by its object
+/// (<see cref="SimDataUnreadModuleTuning"/> is equal only to itself): two objects with the same parts are two
+/// resources with one key, and the count of a result has both (GitHub issue 365). No legacy counterpart: s4pi has
+/// no check of SimData against tuning.</para>
+/// </remarks>
+public sealed class SimDataUnreadModuleTuningSet
+{
+    private readonly HashSet<IReadOnlyList<SimDataUnreadModuleTuning>> _lists = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<SimDataUnreadModuleTuning> _files = [];
+
+    /// <summary>
+    /// Adds the files of <paramref name="files"/> and gives those that the set did not hold yet, in their order. The
+    /// result is empty for an empty list, for a list object that was added before, and when the set holds every
+    /// object of the list.
+    /// </summary>
+    /// <param name="files">The list of a result.</param>
+    public IReadOnlyList<SimDataUnreadModuleTuning> AddNew(IReadOnlyList<SimDataUnreadModuleTuning> files)
+    {
+        ArgumentNullException.ThrowIfNull(files);
+        if (files.Count == 0 || !_lists.Add(files))
+            return [];
+        var added = new List<SimDataUnreadModuleTuning>();
+        foreach (var file in files)
+        {
+            if (_files.Add(file))
+                added.Add(file);
+        }
+
+        return added;
+    }
+}
+
 /// <summary>The result of the check of one SimData resource.</summary>
 public sealed class SimDataPairResult
 {
@@ -226,6 +338,16 @@ public sealed class SimDataPairResult
 
     /// <summary>For <see cref="SimDataPairOutcome.Error"/>, the reason; else null.</summary>
     public string? Error { get; internal set; }
+
+    /// <summary>
+    /// The module tuning files of the input that cannot be read, when that is the reason of <see cref="Error"/> (then
+    /// <see cref="Error"/> is <see cref="SimDataUnreadModuleTuning.ErrorOf"/> of them): the class of the SimData can
+    /// be in each of them. They are in the order of the reads. Empty for every other result. The results of one
+    /// call that have this reason hold the same list object, with the same files, unless a file of the input changes
+    /// during the call. Another call for the same input makes a new list with new objects. A caller that shows many results gives each file one time with
+    /// <see cref="SimDataUnreadModuleTuningSet"/>.
+    /// </summary>
+    public IReadOnlyList<SimDataUnreadModuleTuning> UnreadModuleTuning { get; internal set; } = [];
 
     /// <summary>
     /// Warnings about the pairing, for example a group that is not the FNV-24 hash of the instance type of the tuning.

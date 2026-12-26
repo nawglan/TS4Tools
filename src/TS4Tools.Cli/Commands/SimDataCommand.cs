@@ -49,6 +49,15 @@ internal static partial class SimDataCommand
         Standard error gets an error line for each path or resource that cannot be read (the check
         goes on with the others), a warning line for a pairing that looks wrong, a path given two
         times or a folder whose package files are not read, and a summary.
+        A module tuning file (type 0x03B33DDF) that cannot be read gives an error to each SimData
+        whose class can be in it. The file gets one error line with the reason, before the first
+        of them, and the line of each SimData names the file only. With several such files, each
+        gets its line, and the line of a SimData gives their number and the first. The summary
+        counts the SimData, not the lines of the files. With --json each file is one finding with
+        the status unread-module-tuning (source, key, and the reason in text), before the first
+        of those SimData. The error finding of each SimData keeps the full text and has the
+        number of the files in unreadModuleTuning. errors of the summary counts the findings
+        with the status error.
 
         What the check does not judge (it counts each cell, and --all lists it as a note: line):
           default        the tuning does not state the tunable (also a column with no tunable)
@@ -167,12 +176,13 @@ internal static partial class SimDataCommand
                                   run, and such a key gets a warning: the key can be in the
                                   input that was not read.
           --json                  Write the result as JSON on standard output (findings with the
-                                  status updated, would-update, refused, error or warning, then a
-                                  summary). A refused finding has the code in reason and the
-                                  sentence in reasonText. Each run with exit code 1 still writes a
-                                  valid document, with "complete": false when the run stopped. A
-                                  usage error (exit code 2) writes no JSON, as in check. When the
-                                  run writes a file, the Wrote line is also on standard error.
+                                  status updated, would-update, refused, error, warning or
+                                  unread-module-tuning, then a summary). A refused finding has
+                                  the code in reason and the sentence in reasonText. Each run
+                                  with exit code 1 still writes a valid document, with
+                                  "complete": false when the run stopped. A usage error (exit
+                                  code 2) writes no JSON, as in check. When the run writes a
+                                  file, the Wrote line is also on standard error.
 
         Exit codes of update: 0 each difference of the selected SimData is written (with --dry-run:
         can be written) and nothing failed, 1 a difference is refused, a SimData or path gives an
@@ -497,6 +507,7 @@ internal static partial class SimDataCommand
         {
             json?.Writer.WriteStartObject();
             json?.Writer.WriteStartArray("findings");
+            var unreadModuleTuning = new SimDataUnreadModuleTuningSet();
             foreach (var spec in inputs)
             {
                 if (spec.Input is null)
@@ -524,12 +535,12 @@ internal static partial class SimDataCommand
                     Count(result, totals);
                     if (json is not null)
                     {
-                        WriteJson(json.Writer, result, all, context);
+                        WriteJson(json.Writer, result, all, unreadModuleTuning, context);
                         json.Drain();
                     }
                     else
                     {
-                        WriteText(result, all, context);
+                        WriteText(result, all, unreadModuleTuning, context);
                     }
                 }
             }
@@ -592,14 +603,83 @@ internal static partial class SimDataCommand
         }
     }
 
-    private static void WriteText(SimDataPairResult result, bool all, CliContext context)
+    /// <summary>
+    /// The text of the error of a SimData on standard error, redacted and escaped. For a SimData whose class can be in
+    /// a module tuning file that cannot be read (<paramref name="files"/> is not empty), it first writes one error
+    /// line with the reason for each of those files that <paramref name="written"/> does not hold yet, and it gives
+    /// the short error that names the file only.
+    /// </summary>
+    /// <remarks>
+    /// One file can give this error to each module SimData of an input (the game holds 487 of them, 141 in one
+    /// package). A line with the same long reason for each one hides the error of another SimData (GitHub issue
+    /// 365). The line of a file is no result: the summary counts the SimData, as before. The JSON output follows the
+    /// same rule (<see cref="WriteUnreadModuleTuning"/>). No legacy counterpart: s4pe has no check of SimData
+    /// against tuning.
+    /// </remarks>
+    private static string ErrorLineText(string? error, IReadOnlyList<SimDataUnreadModuleTuning> files,
+        SimDataUnreadModuleTuningSet written, CliContext context)
+    {
+        if (files.Count == 0)
+            return Printable(context.Redactor.Redact(error));
+        foreach (var file in written.AddNew(files))
+        {
+            context.Err.WriteLine(
+                $"error: {Quote(context.Redactor.Redact(file.Source))}: the module tuning cannot be read, so its classes are not known: {Printable(context.Redactor.Redact(file.Reason))}");
+        }
+
+        return Printable(context.Redactor.Redact(SimDataUnreadModuleTuning.ShortErrorOf(files)));
+    }
+
+    /// <summary>The status of the JSON finding of a module tuning file that cannot be read.</summary>
+    internal const string UnreadModuleTuningStatus = "unread-module-tuning";
+
+    /// <summary>
+    /// Writes one JSON finding with the status <see cref="UnreadModuleTuningStatus"/> for each file of
+    /// <paramref name="files"/> that <paramref name="written"/> does not hold yet: <c>source</c> (a path that a script
+    /// opens), <c>key</c> and <c>text</c> (the reason, with the profile folder hidden). The caller writes it before the
+    /// error finding of the SimData, which holds the number of the files in <c>unreadModuleTuning</c>
+    /// (<see cref="WriteUnreadModuleTuningCount"/>).
+    /// </summary>
+    /// <remarks>
+    /// Each file is written one time, not in each finding: the input decides the number of such files and the number
+    /// of SimData with their error, and a list in each finding would make the output grow with the product of the
+    /// two. The finding of a file is no result, as its line in the text output: <c>errors</c> of the summary counts
+    /// the findings with the status <c>error</c>.
+    /// </remarks>
+    private static void WriteUnreadModuleTuning(Utf8JsonWriter w, IReadOnlyList<SimDataUnreadModuleTuning> files,
+        SimDataUnreadModuleTuningSet written, CliContext context)
+    {
+        foreach (var file in written.AddNew(files))
+        {
+            w.WriteStartObject();
+            w.WriteString("status", UnreadModuleTuningStatus);
+            w.WriteString("source", file.File);
+            w.WriteString("key", KeyFormat.Compact(file.Key));
+            w.WriteString("text", context.Redactor.Redact(file.Reason));
+            w.WriteEndObject();
+        }
+    }
+
+    /// <summary>
+    /// The field <c>unreadModuleTuning</c> of an error finding whose reason is module tuning that cannot be read: the
+    /// number of those files. A script finds such findings by it and does not parse <c>text</c>. Nothing is written
+    /// for another error.
+    /// </summary>
+    private static void WriteUnreadModuleTuningCount(Utf8JsonWriter w, IReadOnlyList<SimDataUnreadModuleTuning> files)
+    {
+        if (files.Count > 0)
+            w.WriteNumber("unreadModuleTuning", files.Count);
+    }
+
+    private static void WriteText(SimDataPairResult result, bool all, SimDataUnreadModuleTuningSet unreadModuleTuning,
+        CliContext context)
     {
         // Standard output keeps the path as it is. Standard error hides the profile folder: the raw text is redacted
         // first, because the escape doubles each backslash of a Windows path, and then escaped.
         string source = Quote(result.SimDataSource);
         string errSource = Quote(context.Redactor.Redact(result.SimDataSource));
         if (result.Outcome == SimDataPairOutcome.Error)
-            context.Err.WriteLine($"error: {errSource}: {Printable(context.Redactor.Redact(result.Error))}");
+            context.Err.WriteLine($"error: {errSource}: {ErrorLineText(result.Error, result.UnreadModuleTuning, unreadModuleTuning, context)}");
         foreach (var warning in result.Warnings)
             context.Warn($"{errSource}: {Printable(context.Redactor.Redact(warning))}");
         if (all && result.Outcome == SimDataPairOutcome.NoTuning)
@@ -639,7 +719,8 @@ internal static partial class SimDataCommand
             $"SimData without tuning in the input: {totals.NoTuning}, empty SimData skipped: {totals.Empty}, errors: {totals.Errors}, warnings: {totals.Warnings}"));
     }
 
-    private static void WriteJson(Utf8JsonWriter w, SimDataPairResult result, bool all, CliContext context)
+    private static void WriteJson(Utf8JsonWriter w, SimDataPairResult result, bool all,
+        SimDataUnreadModuleTuningSet unreadModuleTuning, CliContext context)
     {
         void Start(string status)
         {
@@ -653,8 +734,10 @@ internal static partial class SimDataCommand
 
         if (result.Outcome == SimDataPairOutcome.Error)
         {
+            WriteUnreadModuleTuning(w, result.UnreadModuleTuning, unreadModuleTuning, context);
             Start("error");
             w.WriteString("text", context.Redactor.Redact(result.Error ?? string.Empty));
+            WriteUnreadModuleTuningCount(w, result.UnreadModuleTuning);
             w.WriteEndObject();
         }
 

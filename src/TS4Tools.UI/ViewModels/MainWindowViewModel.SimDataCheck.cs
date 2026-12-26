@@ -2013,10 +2013,32 @@ public partial class MainWindowViewModel
 
         // Each SimData that failed, as "name: reason", in order: those whose dry run gave an error first. The name has
         // the place of the SimData when another one has its key (SimDataReviewItem.ShownName).
-        var failures = review.Items
-            .Where(i => !i.IsWritten(review.WriteOtherValues) && i.Result.Outcome == SimDataUpdateOutcome.Error)
-            .Select(i => $"{i.ShownName}: {SimDataUpdateFailuresViewModel.FailedInReviewMark}: {SimDataUpdateReviewViewModel.WithoutFinalPeriod(SimDataUpdateReviewViewModel.Printable(ErrorText.Redact(i.Result.Error)))}")
-            .ToList();
+        // Module tuning files that cannot be read give their error to each SimData whose class can be in them. The
+        // first SimData with a file that the list did not name yet has the reason of each such file, because the
+        // review is closed when the list opens. Each later one has the short error, as in the review (GitHub issue
+        // 365). The status names the first failure with the error of the library, which gives the number of the
+        // files and the reason of the first: a status line has no room for each reason.
+        var failures = new List<string>();
+        string? firstFailureInStatus = null;
+        var unreadModuleTuning = new SimDataUnreadModuleTuningSet();
+        foreach (var item in review.Items
+            .Where(i => !i.IsWritten(review.WriteOtherValues) && i.Result.Outcome == SimDataUpdateOutcome.Error))
+        {
+            string Line(string? reason) =>
+                $"{item.ShownName}: {SimDataUpdateFailuresViewModel.FailedInReviewMark}: {SimDataUpdateReviewViewModel.WithoutFinalPeriod(SimDataUpdateReviewViewModel.Printable(ErrorText.Redact(reason)))}";
+
+            var files = item.Result.UnreadModuleTuning;
+            var newFiles = unreadModuleTuning.AddNew(files);
+            if (failures.Count == 0) firstFailureInStatus = Line(item.Result.Error);
+            failures.Add(Line(files.Count switch
+            {
+                0 => item.Result.Error,
+                _ when newFiles.Count == 0 => SimDataUnreadModuleTuning.ShortErrorOf(files) + SimDataUpdateFailuresViewModel.ReasonAboveNote,
+                1 => item.Result.Error,
+                _ => SimDataUnreadModuleTuning.ShortErrorOf(files) + ". "
+                    + string.Join(". ", newFiles.Select(SimDataUpdateReviewViewModel.ModuleTuningErrorText)),
+            }));
+        }
 
         // These failed in the review already: a new run does not help them (SimDataUpdateFailuresViewModel).
         int failedInReview = failures.Count;
@@ -2173,7 +2195,7 @@ public partial class MainWindowViewModel
         var status = $"SimData update{(stopped ? " stopped" : string.Empty)}: {written:N0} written, {refused:N0} not written because a value is refused, {failures.Count:N0} failed";
         if (refusedValuesLeft > 0)
             status += $". {SimDataUpdateReviewViewModel.Count(refusedValuesLeft, "refused value")} of the written SimData {(refusedValuesLeft == 1 ? "stays as it is" : "stay as they are")}";
-        if (failures.Count > 0) status += $". {failures[0]}";
+        if (failures.Count > 0) status += $". {firstFailureInStatus ?? failures[0]}";
         if (failures.Count > 1) status += string.Create(CultureInfo.InvariantCulture, $". {failures.Count - 1:N0} more failed");
         StatusMessage = status;
         if (failures.Count == 0) return;

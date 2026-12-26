@@ -3,6 +3,41 @@
 This file lists the changes that can break code or scripts that use TS4Tools. The GitHub Releases page lists every
 pull request of a release.
 
+## Unreleased
+
+### Changes in behavior
+
+- `ts4tools simdata check` and `simdata update` write the reason of a module tuning file (type `0x03B33DDF`) that
+  cannot be read one time (#365). 0.7.0 wrote the same long `error:` line for each SimData whose class can be in the
+  file. Now the file gets one line, before the first of those SimData:
+  `error: <file>: the module tuning cannot be read, so its classes are not known: <reason>`. The line of each SimData
+  names the file only: `error: <SimData>: the module tuning <file> cannot be read`. The exit code and the count of
+  errors in the summary do not change: the summary counts the SimData, not the line of the file. A script that looks
+  for the old text in the line of a SimData must look for the new one.
+- When several module tuning files of one input cannot be read, the error of a SimData is about them all: its class
+  can be in each of them. 0.7.0 named only the first file, so the next run showed the second one. The text of the
+  error gives their number and the first file, and the list of the result has each file. Each file gets its
+  `error:` line, and the line of a SimData is
+  `error: <SimData>: 2 module tuning files cannot be read (the first is <file>)`. The `text` of a `--json` finding
+  and `Error` of the library are then
+  `2 module tuning files cannot be read, so their classes are not known. The first is <file>: <reason>`. With one
+  file, both keep the text of 0.7.0.
+- The review dialog of the application (Tools > Update SimData from Tuning, and "Review and Update..." of the notice)
+  does the same: one line "Module tuning <file> was not read, so its classes are not known: <reason>" for each file
+  above the SimData, and a short error under each SimData. The list of the SimData whose update failed gives the
+  reason of each file with the first SimData, and the short error with the others.
+
+### Additions
+
+- With `--json`, `simdata check` and `simdata update` write one finding with the new status `unread-module-tuning`
+  for each module tuning file that cannot be read and that gives its error to a SimData (#365). It has `source` (the
+  path of the file, for a package the package path), `key` and `text` (the reason), and it comes before the first of
+  those SimData. The error finding of each such SimData has the number of the files in `unreadModuleTuning`.
+  `errors` of the summary counts the findings with the status `error`, as before. In the library,
+  `SimDataPairResult.UnreadModuleTuning` and `SimDataUpdateResult.UnreadModuleTuning` hold the files
+  (`SimDataUnreadModuleTuning`), `SimDataUnreadModuleTuning.ErrorOf` and `ShortErrorOf` give the full and the short
+  text, and `SimDataUnreadModuleTuningSet` gives each file one time to a caller that shows many results.
+
 ## 0.7.0
 
 ### Changes in behavior

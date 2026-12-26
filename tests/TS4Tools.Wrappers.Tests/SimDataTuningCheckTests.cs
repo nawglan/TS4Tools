@@ -1687,6 +1687,142 @@ public class SimDataTuningCheckTests
     }
 
     [Fact]
+    public async Task Input_ModuleFileThatCannotBeRead_GivesTheFileAndTheReasonAsData_ToEachSimDataThatHasItsError()
+    {
+        // GitHub issue 365: a caller gives the reason one time for many SimData, so each such result holds the file
+        // and the reason as data. The results of one call hold the same list with the same objects. Another call
+        // (UpdateAsync here) makes new objects with the same parts. Another error has no file.
+        var broken = "<M n=\"ui.ui_tuning\" s=\"1\"><C n=\"UiTuning\"><T n=\"c\">4</T></C>"u8.ToArray();
+        var moduleKey = new ResourceKey(0x03B33DDF, 0, 1);
+        var input = new SimDataCheckInput();
+        input.Add(moduleKey, "p.package:broken", "p.package", broken.Length, Bytes(broken));
+        for (ulong i = 0; i < 3; i++)
+        {
+            input.Add(new ResourceKey(0x545AC67A, SimDataTuningCheck.ModuleGroup, 5 + i), $"sd {i}", -1,
+                Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">5</T>", name: $"ui.ui_tuning.Class{i}")));
+        }
+
+        input.Add(new ResourceKey(0x545AC67A, 0x1234, 9), "sd damaged", -1, Bytes("DATA\x01\x01"u8.ToArray()));
+
+        var results = await RunAsync(input);
+        var updates = new List<SimDataUpdateResult>();
+        await foreach (var update in input.UpdateAsync(cancellationToken: TestContext.Current.CancellationToken))
+            updates.Add(update);
+
+        var files = results[0].UnreadModuleTuning;
+        var file = files.Should().ContainSingle().Subject;
+        file.Source.Should().Be("p.package:broken");
+        file.File.Should().Be("p.package");
+        file.Key.Should().Be(moduleKey);
+        file.Reason.Should().StartWith("The tuning is not valid XML. ");
+        string error = "the module tuning p.package:broken cannot be read, so its classes are not known: " + file.Reason;
+        SimDataUnreadModuleTuning.ErrorOf(files).Should().Be(error);
+        SimDataUnreadModuleTuning.ShortErrorOf(files).Should().Be("the module tuning p.package:broken cannot be read");
+        results.Take(3).Should().OnlyContain(r => r.Error == error && r.UnreadModuleTuning.SequenceEqual(files));
+        results[3].Outcome.Should().Be(SimDataPairOutcome.Error);
+        results[3].UnreadModuleTuning.Should().BeEmpty("the SimData itself cannot be read");
+        results[3].Error.Should().StartWith("the SimData cannot be read");
+        // Another call reads the files again and makes new objects: each one is equal only to itself.
+        var updateFiles = updates[0].UnreadModuleTuning;
+        updateFiles.Should().ContainSingle().Which.Should().NotBeSameAs(file);
+        (updateFiles[0].Source, updateFiles[0].File, updateFiles[0].Key, updateFiles[0].Reason).Should()
+            .Be((file.Source, file.File, file.Key, file.Reason));
+        updates.Take(3).Should().OnlyContain(u => u.Outcome == SimDataUpdateOutcome.Error && u.Error == error
+            && ReferenceEquals(u.UnreadModuleTuning, updateFiles));
+        updates[3].UnreadModuleTuning.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Input_SeveralModuleFilesThatCannotBeRead_GiveEachFileOneTime_ToEachSimDataThatHasTheirError(bool ownFirst)
+    {
+        // The class of a module SimData can be in each module tuning file that cannot be read, so each such result
+        // names them all, also the first one. The file "own" has the instance of a SimData: that SimData reads it as
+        // the tuning of its instance, before or after the read of every module file, and the list has it one time.
+        var broken = "<M n=\"ui.ui_tuning\" s=\"1\"><C n=\"UiTuning\"><T n=\"c\">4</T></C>"u8.ToArray();
+        var notXml = "x<M n=\"a.b\" s=\"2\"></M>"u8.ToArray();
+        var input = new SimDataCheckInput();
+        input.Add(new ResourceKey(0x03B33DDF, 0, 1), "own", broken.Length, Bytes(broken));
+        input.Add(new ResourceKey(0x03B33DDF, 0, 2), "second", notXml.Length, Bytes(notXml));
+        input.Add(new ResourceKey(0x03B33DDF, 0, 3), "large", TuningXml.MaxTuningFileSize + 1L, Bytes(broken));
+        void AddOwn() => input.Add(new ResourceKey(0x545AC67A, SimDataTuningCheck.ModuleGroup, 1), "sd own", -1,
+            Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">5</T>", name: "ui.ui_tuning.Other")));
+        if (ownFirst) AddOwn();
+        for (ulong i = 0; i < 2; i++)
+        {
+            input.Add(new ResourceKey(0x545AC67A, SimDataTuningCheck.ModuleGroup, 5 + i), $"sd {i}", -1,
+                Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">5</T>", name: $"ui.ui_tuning.Class{i}")));
+        }
+
+        if (!ownFirst) AddOwn();
+
+        var results = await RunAsync(input);
+
+        results.Should().HaveCount(3).And.OnlyContain(r => r.Outcome == SimDataPairOutcome.Error);
+        var ofModule = results.Where(r => r.SimDataSource != "sd own").ToList();
+        var files = ofModule[0].UnreadModuleTuning;
+        files.Select(f => f.Source).Should().Equal("own", "second", "large");
+        files[2].Reason.Should().StartWith("The tuning file has ");
+        ofModule.Should().HaveCount(2).And.OnlyContain(r => r.UnreadModuleTuning.SequenceEqual(files), "each such result has every file");
+        ofModule[0].Error.Should().StartWith("3 module tuning files cannot be read, so their classes are not known. The first is own: The tuning is not valid XML. ");
+        // The SimData with the instance of a file has the error of the tuning of its instance, with the reason of
+        // that one file, and no list.
+        var own = results.Single(r => r.SimDataSource == "sd own");
+        own.Error.Should().StartWith("the tuning own cannot be read: The tuning is not valid XML. ");
+        own.UnreadModuleTuning.Should().BeEmpty();
+        SimDataUnreadModuleTuning.ShortErrorOf(files).Should().Be("3 module tuning files cannot be read (the first is own)");
+    }
+
+    [Fact]
+    public void UnreadModuleTuningSet_GivesEachFileOneTime_AndDoesNotLookIntoAListASecondTime()
+    {
+        var a = new SimDataUnreadModuleTuning("a", "p", new ResourceKey(0x03B33DDF, 0, 1), "ra");
+        var b = new SimDataUnreadModuleTuning("b", "p", new ResourceKey(0x03B33DDF, 0, 2), "rb");
+        var c = new SimDataUnreadModuleTuning("c", "p", new ResourceKey(0x03B33DDF, 0, 3), "rc");
+        var first = new List<SimDataUnreadModuleTuning> { a, b };
+        var set = new SimDataUnreadModuleTuningSet();
+
+        set.AddNew([]).Should().BeEmpty();
+        set.AddNew(first).Should().Equal(a, b);
+        set.AddNew(first).Should().BeEmpty("the set saw this list");
+        // Another list with a file that the set holds gives only the new one. The set knows a file by its object: an
+        // object with the same parts is another resource with the same key and the same reason, and it is new.
+        var twin = new SimDataUnreadModuleTuning(b.Source, b.File, b.Key, b.Reason);
+        var added = set.AddNew([b, c, twin]);
+        added.Should().HaveCount(2);
+        ReferenceEquals(added[0], c).Should().BeTrue();
+        ReferenceEquals(added[1], twin).Should().BeTrue();
+        // The set knows a list by its object, so that many results with one list cost one loop over it.
+        first.Add(new SimDataUnreadModuleTuning("d", "p", c.Key, "rd"));
+        set.AddNew(first).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Input_ManyModuleFilesThatCannotBeRead_GiveOneListObjectToEachResult()
+    {
+        // The results share one list, so the size of the results does not grow with the number of files times the
+        // number of SimData, and a caller knows a list that it saw by its object (SimDataUnreadModuleTuningSet).
+        var broken = "<M n=\"ui.ui_tuning\" s=\"1\">"u8.ToArray();
+        var input = new SimDataCheckInput();
+        for (ulong i = 0; i < 50; i++)
+            input.Add(new ResourceKey(0x03B33DDF, 0, 1000 + i), $"module {i}", broken.Length, Bytes(broken));
+        for (ulong i = 0; i < 40; i++)
+        {
+            input.Add(new ResourceKey(0x545AC67A, SimDataTuningCheck.ModuleGroup, 5 + i), $"sd {i}", -1,
+                Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">5</T>", name: $"ui.ui_tuning.Class{i}")));
+        }
+
+        var results = await RunAsync(input);
+
+        results.Should().HaveCount(40);
+        results[0].UnreadModuleTuning.Should().HaveCount(50);
+        results.Should().OnlyContain(r => ReferenceEquals(r.UnreadModuleTuning, results[0].UnreadModuleTuning));
+        var set = new SimDataUnreadModuleTuningSet();
+        results.Sum(r => set.AddNew(r.UnreadModuleTuning).Count).Should().Be(50);
+    }
+
+    [Fact]
     public async Task Input_SimDataWithTwoInstances_PairsEachByName()
     {
         var module = "<M n=\"cas.cas_tuning\" s=\"1\"><C n=\"A\"><T n=\"c\">1</T></C><C n=\"B\"><T n=\"c\">2</T></C></M>"u8.ToArray();
