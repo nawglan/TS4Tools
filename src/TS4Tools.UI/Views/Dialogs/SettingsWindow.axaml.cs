@@ -209,14 +209,31 @@ public partial class SettingsWindow : Window
         {
             Title = title,
             AllowMultiple = false,
-            FileTypeFilter =
-            [
-                new FilePickerFileType("Executable") { Patterns = ["*.exe", "*"] },
-                new FilePickerFileType("All Files") { Patterns = ["*"] }
-            ]
+            FileTypeFilter = ExecutableFileTypes(OperatingSystem.IsWindows())
         });
 
         return files.Count == 1 ? files[0].TryGetLocalPath() : null;
+    }
+
+    /// <summary>
+    /// The file type filters of the picker for the hex editor and the text editor: "Executable" (<c>*.exe</c>) and
+    /// "All Files" on Windows, and only "All Files" on the other systems.
+    /// </summary>
+    /// <param name="isWindows">True for the filters of Windows.</param>
+    /// <remarks>
+    /// Source: legacy_references/Sims4Tools/s4pe/Settings/ExternalProgramsDialog.Designer.cs lines 183-184 (the one
+    /// filter "Program files|*.exe"). Planned difference from legacy: a program on macOS and Linux has no
+    /// <c>.exe</c> extension, so those systems get no "Executable" filter. A filter with the patterns <c>*.exe</c>
+    /// and <c>*</c> shows every file on Linux, but the file dialog of macOS filters by extension and lets the user
+    /// select no program at all (seen on macOS 27.2 in the test of issue #376). Windows also gets "All Files", for
+    /// a <c>.cmd</c> or <c>.bat</c> file.
+    /// </remarks>
+    internal static IReadOnlyList<FilePickerFileType> ExecutableFileTypes(bool isWindows)
+    {
+        var allFiles = new FilePickerFileType("All Files") { Patterns = ["*"] };
+        return isWindows
+            ? [new FilePickerFileType("Executable") { Patterns = ["*.exe"] }, allFiles]
+            : [allFiles];
     }
 
     private async void AddBookmarkButton_Click(object? sender, RoutedEventArgs e)

@@ -83,6 +83,24 @@ Decision:
 - The file of Edit > Open in Text Editor stays in the temporary folder: the application never reads it back, so it
   never holds a kept edit.
 
+Later facts: On 2026-12-24 and 2026-12-25 the owner tested a build of commit `3a3a9c0f` on macOS 27.2 (Apple
+Silicon) for issue [#376](https://github.com/nawglan/TS4Tools/issues/376). The build was the plain executable of a
+release, not an application bundle. The editor was TextEdit, started through `/usr/bin/open -W -n -e`, because macOS
+ends a system application that another program starts directly.
+
+- With a real Documents folder: the status names a kept edit of the text editor as
+  `~/Documents/TS4Tools/Edits/<file>`, and the file holds the change. Tools > Open Kept Edits Folder opens the folder
+  in Finder. The file of a helper and the file of the hex editor of a row are in the folder while the program is
+  open, and they are gone after the program ends with no change.
+- With a plain file in the place of the `Edits` folder: the file of the text editor goes to the temporary folder of
+  the user (below `/var/folders`), the commit prompt comes, the status names the kept file there, and
+  Tools > Open Kept Edits Folder opens the temporary folder.
+- macOS did not refuse the Documents folder. The terminal that started the application had no permission for the
+  Documents folder, and the application had no entry of its own under Files and Folders or Full Disk Access. The
+  application still wrote to `Documents/TS4Tools/Edits`. The cause is not known. So the behavior after a refusal by
+  macOS was not tested.
+- The Windows cases (a Documents folder in OneDrive, "Controlled folder access") were not tested.
+
 Options that were not taken:
 
 - Stay in the temporary folder. The system can clear it, and the application never deletes a kept file, so the
