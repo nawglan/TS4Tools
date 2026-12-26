@@ -12,17 +12,15 @@ permissions:
 
 jobs:
   # The scripts of the scripts folder must run on the Python version of the game, 3.7 (DECISIONS.md D-0017).
-  # ubuntu-22.04 is the newest runner image that setup-python has Python 3.7 for.
+  # The job runs in the official Python 3.7 container image, so it does not depend on what a runner image has.
+  # actions/setup-python has Python 3.7 only for ubuntu-22.04, an image that GitHub retires on 2027-04-17
+  # (actions/runner-images#14254). The digest pins the image. Python 3.7 gets no new release.
   scripts-python-37:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-latest
+    container: python:3.7.17-bookworm@sha256:eedf63967cdb57d8214db38ce21f105003ed4e4d0358f02bedc057341bcf92a0
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Setup Python 3.7
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.7'
 
       # scripts/asm_batch.py needs lxml, and its tests of a whole run skip without it.
       - name: Install lxml

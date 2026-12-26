@@ -65,13 +65,16 @@ Decision:
 - Each Python script of the `scripts` folder, and each test in `scripts/tests`, runs on the Python version of
   The Sims 4. That version is 3.7 now: the game install has `Game/Bin/python37_x64.dll`. A person who writes
   scripts for the game has that version, and one version for all scripts is one thing to test.
-- When the game moves to a newer Python, the scripts can use that version. The change is an edit of the version in
-  `AGENTS.md` and in the CI job, with a note in the paragraph `Later facts` of this entry.
+- When the game moves to a newer Python, the scripts can use that version. That change gets a new entry that
+  replaces this one, because an accepted entry does not change. The places that name the version then change too:
+  the rule in `AGENTS.md`, the job `scripts-python-37` in `.github/workflows/ci.yml`, the sentence on
+  `asm_batch.py` in `docs/agent-guide.md`, and the comments in the scripts and their tests that name this entry.
 - A script can still run on a newer Python. The scripts must not need one.
 - The exception is the Blender scripts: `src/TS4Tools.Blender/Scripts/ts4tools_blender.py` and
   `tests/TS4Tools.Blender.Tests/Scripts/make_test_blend.py`. Blender runs them in its own Python, so they can use
   what the Blender versions that the tool accepts (4.5 or later) support.
-- CI has the job `scripts-python-37`, which runs the tests of `scripts/tests` on Python 3.7.
+- CI has the job `scripts-python-37`, which runs the tests of `scripts/tests` on Python 3.7.17, in the official
+  Python container image (`python:3.7.17-bookworm`, pinned by its digest).
   `test_python_version.py` loads each script, so newer syntax, or an annotation that Python 3.7 cannot evaluate,
   fails there. A call of a newer library function fails only in a test that runs that line.
 
@@ -82,14 +85,18 @@ Options that were not taken:
 - Require a current Python (3.10 or later) for the scripts. A machine that is set up for work on game scripts has
   3.7 as its `python3`, and each of the scripts was made to run there with a few lines.
 - Hold the Blender scripts to 3.7 too. They never run outside Blender, so the limit has no use there.
+- Get Python 3.7 with `actions/setup-python`. It has Python 3.7 only for the runner image `ubuntu-22.04`, and
+  GitHub retires that image on 2027-04-17
+  ([actions/runner-images#14254](https://github.com/actions/runner-images/issues/14254)), with days before that
+  date on which each job on the image fails.
 - Check the version with a static tool. No such tool is in the build now, and a new one is a dependency to review.
   The tests on the real version find what a load and the tested lines show.
 
 Consequences: The scripts cannot use syntax or library functions newer than Python 3.7, for example `match`,
 `str.removeprefix` or `Path.is_relative_to`. Annotations such as `str | None` need
-`from __future__ import annotations`. The CI job runs on `ubuntu-22.04`, the newest runner image that
-`actions/setup-python` has Python 3.7 for. When that image is retired, the job needs another source of Python 3.7.
-A reason for a new look: the game ships a newer Python, or no runner can get Python 3.7.
+`from __future__ import annotations`. The CI job depends on the container image on Docker Hub and on the `lxml`
+5.4.0 package on PyPI. If one of them is not there, the job fails for a reason that is not in the pull request. A
+reason for a new look: the game ships a newer Python, or the job can no longer get Python 3.7.
 
 Links:
 
