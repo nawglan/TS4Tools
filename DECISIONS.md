@@ -66,9 +66,14 @@ Decision:
   The Sims 4. That version is 3.7 now: the game install has `Game/Bin/python37_x64.dll`. A person who writes
   scripts for the game has that version, and one version for all scripts is one thing to test.
 - When the game moves to a newer Python, the scripts can use that version. That change gets a new entry that
-  replaces this one, because an accepted entry does not change. The places that name the version then change too:
-  the rule in `AGENTS.md`, the job `scripts-python-37` in `.github/workflows/ci.yml`, the sentence on
-  `asm_batch.py` in `docs/agent-guide.md`, and the comments in the scripts and their tests that name this entry.
+  replaces this one, because an accepted entry does not change. The places that name the version then change too.
+  `git grep -nE '3\.7|python37|python-37|D-0017'` finds them. On the day of this entry they are: the rule in
+  `AGENTS.md`, the job `scripts-python-37` with its container image and the comment in the job `build` in
+  `.github/workflows/ci.yml`, the rows for `lxml` and for the container image in `docs/licensing.md` (`lxml` 5.4.0
+  is the version that the job installs on Python 3.7), the sentence on `asm_batch.py` in `docs/agent-guide.md`,
+  and the comments in the scripts and their tests. The search also finds texts on the Python of the game that are
+  not about the scripts (`docs/agent-guide.md` on the digits that the game reads, `SimDataTuningUpdate.cs` and its
+  tests). They need a look too.
 - A script can still run on a newer Python. The scripts must not need one.
 - The exception is the Blender scripts: `src/TS4Tools.Blender/Scripts/ts4tools_blender.py` and
   `tests/TS4Tools.Blender.Tests/Scripts/make_test_blend.py`. Blender runs them in its own Python, so they can use
@@ -85,10 +90,16 @@ Options that were not taken:
 - Require a current Python (3.10 or later) for the scripts. A machine that is set up for work on game scripts has
   3.7 as its `python3`, and each of the scripts was made to run there with a few lines.
 - Hold the Blender scripts to 3.7 too. They never run outside Blender, so the limit has no use there.
-- Get Python 3.7 with `actions/setup-python`. It has Python 3.7 only for the runner image `ubuntu-22.04`, and
-  GitHub retires that image on 2027-04-17
+- Get Python 3.7 with `actions/setup-python` on a Linux runner. Its list of versions
+  (`versions-manifest.json` of `actions/python-versions`, read on 2026-12-26) has Python 3.7 on Linux only for
+  `ubuntu-22.04` and older images. GitHub retires `ubuntu-22.04` on 2027-04-17
   ([actions/runner-images#14254](https://github.com/actions/runner-images/issues/14254)), with days before that
   date on which each job on the image fails.
+- Get Python 3.7 with `actions/setup-python` on a Windows or macOS runner. The same list has 3.7.9 for Windows and
+  3.7.17 for macOS on Intel processors, with no limit on the runner image. The container was taken for three
+  reasons: the job stays on Linux beside the other script check of the `build` job, Windows gets 3.7.9 and not the
+  last release 3.7.17, and the macOS files need a runner with an Intel processor. A Windows job is the option to
+  look at first if the container image goes away: the game runs its Python on Windows.
 - Check the version with a static tool. No such tool is in the build now, and a new one is a dependency to review.
   The tests on the real version find what a load and the tested lines show.
 
