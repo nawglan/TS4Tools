@@ -1532,10 +1532,17 @@ Limits:
   writes only the plain hash.
 - A test in the game (issue [#341](https://github.com/nawglan/TS4Tools/issues/341)) loaded mods whose SimData the
   command wrote. The game showed the written number (`mood_weight` of a buff), the written localization key
-  (`buff_name`) and a SimData with a written instance name. A written reference was not seen in the game, because
-  no column of the game that holds a name has an effect that a player can see. Its value comes from the game data:
-  the plain hash of a name is the instance of the resource that the name means. The other kinds of value (a
-  Boolean, a float, a string) were not checked in the game.
+  (`buff_name`) and a SimData with a written instance name.
+- A second test in the game (issue [#349](https://github.com/nawglan/TS4Tools/issues/349)) loaded a package whose
+  SimData the application wrote (Tools > Update SimData from Tuning, which uses the same library code). The tooltip
+  of the moodlet showed the written number (`mood_weight`, 1 to 7) and the written reference (`mood_type`, a
+  `TableSetReference` column that the tuning gives as a number, from the mood Happy to the mood Flirty). A second
+  buff in the same run had the same kind of change in its tuning only, and its tooltip did not change. So the game
+  takes both values of the tooltip from the SimData.
+- A written reference that the tuning gives as a name was not seen in the game, because no column of the game that
+  holds a name has an effect that a player can see. Its value comes from the game data: the plain hash of a name is
+  the instance of the resource that the name means. The other kinds of value (a Boolean, a float, a string) were
+  not checked in the game.
 
 In the library, `SimDataCheckInput.UpdateAsync` (in `TS4Tools.Wrappers`) gives one `SimDataUpdateResult` for each
 SimData of one input, with the new data, the updated cells and the refused cells. `SimDataTuningUpdate.Update` updates
