@@ -9,6 +9,10 @@ keep the two in step.
 Usage: installs_table.py --doc <new report.md> --json <scan report.json> --game-dir <dir> [--previous <old report.md>]
 """
 
+# The annotations below use `str | None` and `list[...]`. This import keeps them as text, so that the script also runs
+# on Python 3.7 to 3.9, which cannot evaluate them.
+from __future__ import annotations
+
 import argparse
 import json
 import platform
@@ -93,7 +97,9 @@ def main() -> None:
     ]
     previous = args.previous.read_text(encoding="utf-8") if args.previous and args.previous.is_file() else None
     report = args.doc.read_text(encoding="utf-8")
-    args.doc.write_text(merge(previous, report, row), encoding="utf-8", newline="")
+    # Path.write_text has no newline argument before Python 3.10. newline="" writes the line ends as they are.
+    with args.doc.open("w", encoding="utf-8", newline="") as output:
+        output.write(merge(previous, report, row))
 
 
 if __name__ == "__main__":
