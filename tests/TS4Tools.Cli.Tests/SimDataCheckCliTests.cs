@@ -655,13 +655,18 @@ public class SimDataCheckCliTests
     }
 
     [Theory]
-    [InlineData("check")]
-    [InlineData("update")]
-    public async Task ModuleTuningThatCannotBeRead_BelowTheProfileFolder_HidesItInTheLineOfTheFileAndOfEachSimData(string command)
+    [InlineData("check", false)]
+    [InlineData("update", false)]
+    [InlineData("check", true)]
+    [InlineData("update", true)]
+    public async Task ModuleTuningThatCannotBeRead_BelowTheProfileFolder_HidesItInTheLineOfTheFileAndOfEachSimData(string command, bool locked)
     {
-        // The line of the file, the short line of a SimData and the text of the JSON finding of the file each have
-        // their own call that hides the profile folder (GitHub issue 365). The marker folder has a backslash on
-        // Linux and macOS, so a line that escapes before it hides would keep the name (see MarkerFolder).
+        // The name of the file in its line, its reason in that line, the short line of a SimData and the text of
+        // the JSON finding of the file each have their own call that hides the profile folder (GitHub issue 365).
+        // The marker folder has a backslash on Linux and macOS, so a line that escapes before it hides would keep
+        // the name (see MarkerFolder). The reason of a file that is not valid XML holds no path, so the locked case
+        // holds the file open with FileShare.None: the open of the command then fails with a message that holds
+        // the full path (on Linux and macOS too, in one process).
         const string marker = "MARKER";
         using var scratch = new Scratch();
         string profile = scratch.PathOf(MarkerFolder);
@@ -671,14 +676,25 @@ public class SimDataCheckCliTests
         string folder = BrokenModuleFolder(scratch, 2, out string moduleFile, below: profile);
         string[] args = command == "update" ? ["simdata", "update", folder, "--dry-run"] : ["simdata", "check", folder];
 
-        var text = await CliRunner.RunAsync(redactor, args);
-        var json = await CliRunner.RunAsync(redactor, [.. args, "--json"]);
+        CliRun text, json;
+        await using (locked ? new FileStream(moduleFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None) : null)
+        {
+            text = await CliRunner.RunAsync(redactor, args);
+            json = await CliRunner.RunAsync(redactor, [.. args, "--json"]);
+        }
 
+        const string fileName = "03B33DDF_00000000_0000000000000001.xml";
         text.ExitCode.Should().Be(1);
         text.Err.Should().NotContain(marker);
         var lines = text.Err.Split(Environment.NewLine);
-        lines.Should().ContainSingle(l => l.StartsWith($"error: {token}", StringComparison.Ordinal)
-            && l.Contains("03B33DDF_00000000_0000000000000001.xml: the module tuning cannot be read, so its classes are not known: ", StringComparison.Ordinal));
+        const string fileLineText = fileName + ": the module tuning cannot be read, so its classes are not known: ";
+        string fileLine = lines.Should().ContainSingle(l => l.StartsWith($"error: {token}", StringComparison.Ordinal)
+            && l.Contains(fileLineText, StringComparison.Ordinal)).Subject;
+        string reasonOfLine = fileLine[(fileLine.IndexOf(fileLineText, StringComparison.Ordinal) + fileLineText.Length)..];
+        if (locked)
+            reasonOfLine.Should().Contain(token, "the reason holds the path of the file").And.Contain(fileName);
+        else
+            reasonOfLine.Should().StartWith("The tuning is not valid XML.");
         lines.Count(l => l.StartsWith($"error: {token}", StringComparison.Ordinal)
             && l.Contains($": the module tuning {token}", StringComparison.Ordinal)
             && l.EndsWith("03B33DDF_00000000_0000000000000001.xml cannot be read", StringComparison.Ordinal)).Should().Be(2);
@@ -689,7 +705,12 @@ public class SimDataCheckCliTests
         var findings = doc.RootElement.GetProperty("findings").EnumerateArray().ToList();
         var file = findings.Should().ContainSingle(f => f.GetProperty("status").GetString() == "unread-module-tuning").Subject;
         file.GetProperty("source").GetString().Should().Be(moduleFile, "a script opens this path");
-        file.GetProperty("text").GetString().Should().StartWith("The tuning is not valid XML.").And.NotContain(marker);
+        string reason = file.GetProperty("text").GetString()!;
+        reason.Should().NotContain(marker);
+        if (locked)
+            reason.Should().Contain(token, "the reason holds the path of the file").And.Contain(fileName);
+        else
+            reason.Should().StartWith("The tuning is not valid XML.");
         var errors = findings.Where(f => f.TryGetProperty("unreadModuleTuning", out _)).ToList();
         errors.Should().HaveCount(2);
         errors.Should().OnlyContain(f => !f.GetProperty("text").GetString()!.Contains(marker)
