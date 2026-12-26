@@ -177,11 +177,12 @@ internal static partial class SimDataCommand
                                   input that was not read.
           --json                  Write the result as JSON on standard output (findings with the
                                   status updated, would-update, refused, error, warning or
-                                  unread-module-tuning, then a summary). A refused finding has the code in reason and the
-                                  sentence in reasonText. Each run with exit code 1 still writes a
-                                  valid document, with "complete": false when the run stopped. A
-                                  usage error (exit code 2) writes no JSON, as in check. When the
-                                  run writes a file, the Wrote line is also on standard error.
+                                  unread-module-tuning, then a summary). A refused finding has
+                                  the code in reason and the sentence in reasonText. Each run
+                                  with exit code 1 still writes a valid document, with
+                                  "complete": false when the run stopped. A usage error (exit
+                                  code 2) writes no JSON, as in check. When the run writes a
+                                  file, the Wrote line is also on standard error.
 
         Exit codes of update: 0 each difference of the selected SimData is written (with --dry-run:
         can be written) and nothing failed, 1 a difference is refused, a SimData or path gives an

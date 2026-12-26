@@ -1690,7 +1690,8 @@ public class SimDataTuningCheckTests
     public async Task Input_ModuleFileThatCannotBeRead_GivesTheFileAndTheReasonAsData_ToEachSimDataThatHasItsError()
     {
         // GitHub issue 365: a caller gives the reason one time for many SimData, so each such result holds the file
-        // and the reason as data, and every result of the input holds an equal value. Another error has none.
+        // and the reason as data. The results of one call hold the same list with the same objects. Another call
+        // (UpdateAsync here) makes new objects with the same parts. Another error has no file.
         var broken = "<M n=\"ui.ui_tuning\" s=\"1\"><C n=\"UiTuning\"><T n=\"c\">4</T></C>"u8.ToArray();
         var moduleKey = new ResourceKey(0x03B33DDF, 0, 1);
         var input = new SimDataCheckInput();
