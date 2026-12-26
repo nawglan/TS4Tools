@@ -3422,10 +3422,16 @@ public sealed class SimDataNoticeTests : IDisposable
         fileLines[1].Should().StartWith("Module tuning 03B33DDF:00000000:0000000000000011 was not read, so its classes are not known: ");
         review.Lines.Count(l => l.Text == "    Error: " + shortError).Should().Be(2);
 
+        // The review is closed when the list of failures opens, so the first line has the reason of each file.
         var failures = _ops.SimDataFailuresShown.Should().ContainSingle().Subject;
         failures.Lines.Should().HaveCount(2);
         failures.Lines[0].Should().StartWith(
-            $"545AC67A:006CA304:0000000000000020: failed in the review: 2 module tuning files cannot be read, so their classes are not known. The first is {first}: The tuning is not valid XML. ");
+            $"545AC67A:006CA304:0000000000000020: failed in the review: {shortError}. {fileLines[0]}. Module tuning 03B33DDF:00000000:0000000000000011 was not read, so its classes are not known: ");
+        failures.Lines[0].Should().EndWith(fileLines[1]);
+        // The status has no room for each reason: it gives the number of the files and the reason of the first.
+        vm.StatusMessage.Should().StartWith("SimData update: 1 written, 0 not written because a value is refused, 2 failed. "
+            + $"545AC67A:006CA304:0000000000000020: failed in the review: 2 module tuning files cannot be read, so their classes are not known. The first is {first}: The tuning is not valid XML. ")
+            .And.EndWith(". 1 more failed").And.NotContain("0000000000000011");
         failures.Lines[1].Should().Be(
             $"545AC67A:006CA304:0000000000000021: failed in the review: {shortError} (the reason is with the first SimData of that module tuning above)");
     }

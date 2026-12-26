@@ -319,11 +319,15 @@ public class SimDataCheckCliTests
         run.Err.Should().Contain("errors: 4, warnings: 0");
 
         using var doc = JsonDocument.Parse(json.Out);
-        var ofModule = doc.RootElement.GetProperty("findings").EnumerateArray()
-            .Where(f => f.TryGetProperty("unreadModuleTuning", out _)).ToList();
-        ofModule.Should().HaveCount(3).And.OnlyContain(f =>
-            f.GetProperty("unreadModuleTuning").EnumerateArray().Select(m => m.GetProperty("source").GetString()).SequenceEqual(new[] { first, second })
+        var findings = doc.RootElement.GetProperty("findings").EnumerateArray().ToList();
+        var files = findings.Where(f => f.GetProperty("status").GetString() == "unread-module-tuning").ToList();
+        files.Select(f => f.GetProperty("source").GetString()).Should().Equal([first, second], "each file is one finding, one time");
+        var ofModule = findings.Where(f => f.TryGetProperty("unreadModuleTuning", out _)).ToList();
+        findings.IndexOf(files[1]).Should().BeLessThan(findings.IndexOf(ofModule[0]), "the files come before the first SimData that has their error");
+        ofModule.Should().HaveCount(3).And.OnlyContain(f => f.GetProperty("status").GetString() == "error"
+            && f.GetProperty("unreadModuleTuning").GetInt32() == 2
             && f.GetProperty("text").GetString()!.StartsWith($"2 module tuning files cannot be read, so their classes are not known. The first is {first}: ", StringComparison.Ordinal));
+        doc.RootElement.GetProperty("summary").GetProperty("errors").GetInt32().Should().Be(4, "the findings of the files are not counted");
     }
 
     [Fact]
@@ -337,21 +341,24 @@ public class SimDataCheckCliTests
         run.ExitCode.Should().Be(1);
         using var doc = JsonDocument.Parse(run.Out);
         var findings = doc.RootElement.GetProperty("findings").EnumerateArray().ToList();
-        findings.Should().HaveCount(4).And.OnlyContain(f => f.GetProperty("status").GetString() == "error");
+        findings.Should().HaveCount(5);
+        var file = findings.Should().ContainSingle(f => f.GetProperty("status").GetString() == "unread-module-tuning").Subject;
+        file.GetProperty("source").GetString().Should().Be(moduleFile);
+        file.GetProperty("key").GetString().Should().Be("03B33DDF:00000000:0000000000000001");
+        file.GetProperty("text").GetString().Should().StartWith("The tuning is not valid XML. ");
+        findings.Where(f => !f.Equals(file)).Should().OnlyContain(f => f.GetProperty("status").GetString() == "error");
         var ofModule = findings.Where(f => f.TryGetProperty("unreadModuleTuning", out _)).ToList();
         ofModule.Should().HaveCount(3);
+        findings.IndexOf(file).Should().BeLessThan(findings.IndexOf(ofModule[0]), "the file comes before the first SimData that has its error");
         foreach (var finding in ofModule)
         {
-            var file = finding.GetProperty("unreadModuleTuning").EnumerateArray().Single();
-            file.GetProperty("source").GetString().Should().Be(moduleFile);
-            file.GetProperty("key").GetString().Should().Be("03B33DDF:00000000:0000000000000001");
-            file.GetProperty("text").GetString().Should().StartWith("The tuning is not valid XML. ");
+            finding.GetProperty("unreadModuleTuning").GetInt32().Should().Be(1);
             finding.GetProperty("text").GetString().Should()
                 .StartWith($"the module tuning {moduleFile} cannot be read, so its classes are not known: The tuning is not valid XML. ");
             finding.TryGetProperty("tuningSource", out _).Should().BeFalse("no tuning paired with the SimData");
         }
 
-        var other = findings.Single(f => !f.TryGetProperty("unreadModuleTuning", out _));
+        var other = findings.Single(f => f.GetProperty("status").GetString() == "error" && !f.TryGetProperty("unreadModuleTuning", out _));
         other.GetProperty("text").GetString().Should().StartWith("the SimData cannot be read", "the SimData itself cannot be read");
         doc.RootElement.GetProperty("summary").GetProperty("errors").GetInt32().Should().Be(4);
         run.Err.Should().NotContain("the module tuning cannot be read", "with --json there is no line of the file");
@@ -375,12 +382,15 @@ public class SimDataCheckCliTests
 
         json.ExitCode.Should().Be(1);
         using var doc = JsonDocument.Parse(json.Out);
-        var ofModule = doc.RootElement.GetProperty("findings").EnumerateArray()
-            .Where(f => f.TryGetProperty("unreadModuleTuning", out _)).ToList();
+        var findings = doc.RootElement.GetProperty("findings").EnumerateArray().ToList();
+        var file = findings.Should().ContainSingle(f => f.GetProperty("status").GetString() == "unread-module-tuning").Subject;
+        file.GetProperty("source").GetString().Should().Be(moduleFile);
+        file.GetProperty("key").GetString().Should().Be("03B33DDF:00000000:0000000000000001");
+        file.GetProperty("text").GetString().Should().StartWith("The tuning is not valid XML. ");
+        var ofModule = findings.Where(f => f.TryGetProperty("unreadModuleTuning", out _)).ToList();
+        findings.IndexOf(file).Should().BeLessThan(findings.IndexOf(ofModule[0]));
         ofModule.Should().HaveCount(count).And.OnlyContain(f => f.GetProperty("status").GetString() == "error"
-            && f.GetProperty("unreadModuleTuning").GetArrayLength() == 1
-            && f.GetProperty("unreadModuleTuning")[0].GetProperty("source").GetString() == moduleFile
-            && f.GetProperty("unreadModuleTuning")[0].GetProperty("key").GetString() == "03B33DDF:00000000:0000000000000001"
+            && f.GetProperty("unreadModuleTuning").GetInt32() == 1
             && f.GetProperty("text").GetString()!.Contains("so its classes are not known: The tuning is not valid XML.", StringComparison.Ordinal));
         doc.RootElement.GetProperty("summary").GetProperty("errors").GetInt32().Should().Be(count + 1);
     }

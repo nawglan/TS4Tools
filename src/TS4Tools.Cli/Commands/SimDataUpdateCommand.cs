@@ -375,7 +375,7 @@ internal static partial class SimDataCommand
                 context.Err.WriteLine($"error: {Quote(context.Redactor.Redact(spec.Path))}: {Printable(context.Redactor.Redact(spec.Error))}");
             if (run.KeyWarning is not null)
                 context.Warn("simdata: " + run.KeyWarning);
-            var unreadModuleTuning = new HashSet<SimDataUnreadModuleTuning>();
+            var unreadModuleTuning = new SimDataUnreadModuleTuningSet();
             foreach (var item in items)
                 WriteUpdateText(item, unreadModuleTuning, context);
             foreach (var note in run.Notes)
@@ -430,9 +430,10 @@ internal static partial class SimDataCommand
             json.Drain();
         }
 
+        var unreadModuleTuning = new SimDataUnreadModuleTuningSet();
         foreach (var item in run.Items)
         {
-            WriteUpdateJson(json.Writer, item, context);
+            WriteUpdateJson(json.Writer, item, unreadModuleTuning, context);
             json.Drain();
         }
     }
@@ -681,7 +682,7 @@ internal static partial class SimDataCommand
             : string.Create(CultureInfo.InvariantCulture, $"Wrote {toWrite.Count} SimData file(s) in place");
     }
 
-    private static void WriteUpdateText(UpdateItem item, HashSet<SimDataUnreadModuleTuning> unreadModuleTuning, CliContext context)
+    private static void WriteUpdateText(UpdateItem item, SimDataUnreadModuleTuningSet unreadModuleTuning, CliContext context)
     {
         var result = item.Result;
         string source = Quote(result.SimDataSource);
@@ -738,7 +739,7 @@ internal static partial class SimDataCommand
         context.Err.WriteLine(Printable(context.Redactor.Redact(written)));
     }
 
-    private static void WriteUpdateJson(Utf8JsonWriter w, UpdateItem item, CliContext context)
+    private static void WriteUpdateJson(Utf8JsonWriter w, UpdateItem item, SimDataUnreadModuleTuningSet unreadModuleTuning, CliContext context)
     {
         var result = item.Result;
         void Start(string status)
@@ -766,9 +767,10 @@ internal static partial class SimDataCommand
 
         if (result.Outcome == SimDataUpdateOutcome.Error && result.Error is { } resultError)
         {
+            WriteUnreadModuleTuning(w, result.UnreadModuleTuning, unreadModuleTuning, context);
             Start("error");
             w.WriteString("text", context.Redactor.Redact(resultError));
-            WriteUnreadModuleTuning(w, result.UnreadModuleTuning, context);
+            WriteUnreadModuleTuningCount(w, result.UnreadModuleTuning);
             w.WriteEndObject();
         }
 

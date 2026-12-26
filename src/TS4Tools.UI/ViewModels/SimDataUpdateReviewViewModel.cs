@@ -88,7 +88,10 @@ public enum SimDataReviewLineKind
     /// <summary>An error: the SimData or its tuning cannot be read, or the update failed.</summary>
     Error,
 
-    /// <summary>A combined tuning that cannot be read: an error of that resource, shown above the SimData.</summary>
+    /// <summary>
+    /// A combined tuning or a module tuning file that cannot be read: an error of that resource, shown above the
+    /// SimData.
+    /// </summary>
     TuningError,
 }
 
@@ -97,7 +100,10 @@ public enum SimDataReviewLineKind
 /// <param name="Kind">The kind of the line.</param>
 public sealed record SimDataReviewLine(string Text, SimDataReviewLineKind Kind)
 {
-    /// <summary>Whether the line is the first line of a SimData, or the line of a combined tuning: it is bold.</summary>
+    /// <summary>
+    /// Whether the line is the first line of a SimData, or the line of a combined tuning or a module tuning file that
+    /// cannot be read: it is bold.
+    /// </summary>
     public bool IsHeader => Kind is SimDataReviewLineKind.Header or SimDataReviewLineKind.TuningError;
 }
 
@@ -317,8 +323,11 @@ public sealed partial class SimDataUpdateReviewViewModel : ViewModelBase
     /// The module tuning files that cannot be read and that give their error to a SimData of
     /// <paramref name="items"/>, each one time, in the order of the first SimData that has it.
     /// </summary>
-    internal static IEnumerable<SimDataUnreadModuleTuning> UnreadModuleTuningOf(IEnumerable<SimDataReviewItem> items) =>
-        items.SelectMany(i => i.Result.UnreadModuleTuning).Distinct();
+    internal static IEnumerable<SimDataUnreadModuleTuning> UnreadModuleTuningOf(IEnumerable<SimDataReviewItem> items)
+    {
+        var seen = new SimDataUnreadModuleTuningSet();
+        return items.SelectMany(i => seen.AddNew(i.Result.UnreadModuleTuning));
+    }
 
     /// <summary>
     /// The line of a module tuning file that cannot be read, with the reason. It is shown one time above the SimData,
@@ -329,10 +338,15 @@ public sealed partial class SimDataUpdateReviewViewModel : ViewModelBase
     internal static SimDataReviewLine ModuleTuningErrorLine(SimDataUnreadModuleTuning file)
     {
         ArgumentNullException.ThrowIfNull(file);
-        return new(
-            $"Module tuning {Printable(ErrorText.Redact(file.Source))} was not read, so its classes are not known: {WithoutFinalPeriod(Printable(ErrorText.Redact(file.Reason)))}",
-            SimDataReviewLineKind.TuningError);
+        return new(Printable(ErrorText.Redact(ModuleTuningErrorText(file))), SimDataReviewLineKind.TuningError);
     }
+
+    /// <summary>
+    /// The text of <see cref="ModuleTuningErrorLine"/> as it is, with no final period: the caller hides the profile
+    /// folder and makes it printable.
+    /// </summary>
+    internal static string ModuleTuningErrorText(SimDataUnreadModuleTuning file) =>
+        $"Module tuning {file.Source} was not read, so its classes are not known: {WithoutFinalPeriod(file.Reason)}";
 
     /// <summary>
     /// <paramref name="text"/> without white space and one period at its end, so that an error text of the library

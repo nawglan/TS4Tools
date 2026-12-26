@@ -1264,8 +1264,8 @@ space, a `"` or a `=` is in double quotes, and each `"` in it is written as `\"`
 lines follow the same rule, after the profile folder is hidden. A path has column names joined by `.`, `[n]` for item
 n of a list in the tuning, and `/option` for the value of a variant. The summary on stderr counts the compared cells,
 the differences, the lists in another order and the cells that were not judged, by reason. `--json` writes
-`{"findings": [...], "summary": {...}}` on stdout. A finding has `status` (`differ`, `error`, `warning`, and with
-`--all` also `order-only`, `not-judged`, `no-tuning`), `source`, `key`, `tuningSource`, `tuningKey`, `instance`,
+`{"findings": [...], "summary": {...}}` on stdout. A finding has `status` (`differ`, `error`, `warning`,
+`unread-module-tuning`, and with `--all` also `order-only`, `not-judged`, `no-tuning`), `source`, `key`, `tuningSource`, `tuningKey`, `instance`,
 `tuning`, `path`, `type`, `reason`, `tuningValue`, `simDataValue`, and `text` for an error or a warning. `source` and
 `tuningSource` hold the path of a file as it is, because a script opens it: for a resource of a package, the package
 path. `key` and `tuningKey` hold the keys of the SimData and of the resource that holds the tuning (a tuning file, or
@@ -1296,9 +1296,10 @@ Limits:
   names the file only: `error: <SimData>: the module tuning <file> cannot be read`. When several module tuning files
   cannot be read, each one gets its line, and the line of a SimData is
   `error: <SimData>: 2 module tuning files cannot be read (the first is <file>)`. The summary counts the
-  SimData, not the lines of the files. With `--json` there is no line of a file: each such error finding keeps the
-  full text in `text`, and its list `unreadModuleTuning` has one item for each file, with `source` (a path that a
-  script opens), `key` and `text` (the reason).
+  SimData, not the lines of the files. With `--json` each file is one finding with the status
+  `unread-module-tuning`, before the first of those SimData: it has `source` (a path that a script opens), `key` and
+  `text` (the reason). The error finding of each such SimData keeps the full text in `text`, and it has the number of
+  the files in `unreadModuleTuning`. `errors` of the summary counts the findings with the status `error`.
 - On the game data of December 2026 (413 `Simulation*.package` files, each one input) it found no difference and no
   error in 208,579 pairs. It compared 1,624,127 cells and did not judge 1,148,090. The real-data test
   `SimDataTuningCheckRealDataTests` runs this check. Nothing that the command reports was checked in the game.
@@ -1309,8 +1310,9 @@ that `TuningXml.Read` or `TuningXml.ReadCombined` gives. The JSON `source` and `
 `TuningFile` of the result, and the JSON `key` and `tuningKey` are `SimDataKey` and `TuningKey`. `SimDataSource` and
 `TuningSource` are the names in the text lines.
 An error result whose reason is module tuning that cannot be read has each such file of the input, with its reason,
-in `UnreadModuleTuning` (the JSON `unreadModuleTuning`), so a caller that shows many results can give each reason
-one time. The list is empty for every other result. `TuningFile` and `TuningKey` are null for such a result, because
+in `UnreadModuleTuning` (the JSON findings with the status `unread-module-tuning`), so a caller that shows many
+results can give each reason one time: `SimDataUnreadModuleTuningSet.AddNew` gives the files of a result that the
+caller did not show yet. The list is empty for every other result. `TuningFile` and `TuningKey` are null for such a result, because
 no tuning paired. `Error` still holds the full text (`SimDataUnreadModuleTuning.ErrorOf`), and
 `SimDataUnreadModuleTuning.ShortErrorOf` gives the short text of the command.
 
@@ -1563,8 +1565,8 @@ SimData of one input, with the new data, the updated cells and the refused cells
 one SimData from the tuning instances that `TuningXml.Read` or `TuningXml.ReadCombined` gives.
 `SimDataUpdateOptions.AllowPartial` is the `--partial` of the command. As for the check, the JSON `source` and
 `tuningSource` are `SimDataFile` and `TuningFile` of the result, the JSON `key` and `tuningKey` are `SimDataKey` and
-`TuningKey`, and `SimDataSource` and `TuningSource` are the names in the text lines. The JSON `unreadModuleTuning` of
-an error finding is `UnreadModuleTuning` of the result, as for the check.
+`TuningKey`, and `SimDataSource` and `TuningSource` are the names in the text lines. The JSON findings with the
+status `unread-module-tuning` come from `UnreadModuleTuning` of the result, as for the check.
 
 ### Animations in Blender
 

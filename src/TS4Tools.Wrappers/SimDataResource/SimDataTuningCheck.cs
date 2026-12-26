@@ -235,6 +235,42 @@ public sealed record SimDataUnreadModuleTuning(string Source, string File, Resou
     }
 }
 
+/// <summary>
+/// The module tuning files that cannot be read and that a caller gave already, for a caller that shows many results
+/// and gives each file one time (<see cref="SimDataPairResult.UnreadModuleTuning"/>).
+/// </summary>
+/// <remarks>
+/// The results of one input share one list, and a file decides the number of unreadable module tuning files and the
+/// number of SimData with their error. A loop over the list for each result would cost the product of the two
+/// numbers. So the set also keeps each list that it saw, by reference, and does not look into it a second time. No
+/// legacy counterpart: s4pi has no check of SimData against tuning.
+/// </remarks>
+public sealed class SimDataUnreadModuleTuningSet
+{
+    private readonly HashSet<IReadOnlyList<SimDataUnreadModuleTuning>> _lists = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<SimDataUnreadModuleTuning> _files = [];
+
+    /// <summary>
+    /// Adds the files of <paramref name="files"/> and gives those that the set did not hold yet, in their order. The
+    /// result is empty for an empty list, for a list object that was added before, and when the set holds every file.
+    /// </summary>
+    /// <param name="files">The list of a result.</param>
+    public IReadOnlyList<SimDataUnreadModuleTuning> AddNew(IReadOnlyList<SimDataUnreadModuleTuning> files)
+    {
+        ArgumentNullException.ThrowIfNull(files);
+        if (files.Count == 0 || !_lists.Add(files))
+            return [];
+        var added = new List<SimDataUnreadModuleTuning>();
+        foreach (var file in files)
+        {
+            if (_files.Add(file))
+                added.Add(file);
+        }
+
+        return added;
+    }
+}
+
 /// <summary>The result of the check of one SimData resource.</summary>
 public sealed class SimDataPairResult
 {
@@ -280,8 +316,10 @@ public sealed class SimDataPairResult
     /// <summary>
     /// The module tuning files of the input that cannot be read, when that is the reason of <see cref="Error"/> (then
     /// <see cref="Error"/> is <see cref="SimDataUnreadModuleTuning.ErrorOf"/> of them): the class of the SimData can
-    /// be in each of them. They are in the order of the reads. Empty for every other result. Every SimData of one
-    /// input that has this reason holds the same files.
+    /// be in each of them. They are in the order of the reads. Empty for every other result. The results of one
+    /// input that have this reason hold the same list object, with the same files, unless a file of the input changes
+    /// during the run. A caller that shows many results gives each file one time with
+    /// <see cref="SimDataUnreadModuleTuningSet"/>.
     /// </summary>
     public IReadOnlyList<SimDataUnreadModuleTuning> UnreadModuleTuning { get; internal set; } = [];
 

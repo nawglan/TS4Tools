@@ -1769,6 +1769,49 @@ public class SimDataTuningCheckTests
     }
 
     [Fact]
+    public void UnreadModuleTuningSet_GivesEachFileOneTime_AndDoesNotLookIntoAListASecondTime()
+    {
+        var a = new SimDataUnreadModuleTuning("a", "p", new ResourceKey(0x03B33DDF, 0, 1), "ra");
+        var b = new SimDataUnreadModuleTuning("b", "p", new ResourceKey(0x03B33DDF, 0, 2), "rb");
+        var c = new SimDataUnreadModuleTuning("c", "p", new ResourceKey(0x03B33DDF, 0, 3), "rc");
+        var first = new List<SimDataUnreadModuleTuning> { a, b };
+        var set = new SimDataUnreadModuleTuningSet();
+
+        set.AddNew([]).Should().BeEmpty();
+        set.AddNew(first).Should().Equal(a, b);
+        set.AddNew(first).Should().BeEmpty("the set saw this list");
+        // An equal file in another list (another call for the same input) is not new. A file that is new is.
+        set.AddNew([b with { }, c]).Should().Equal(c);
+        // The set knows a list by its object, so that many results with one list cost one loop over it.
+        first.Add(c with { Source = "d" });
+        set.AddNew(first).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Input_ManyModuleFilesThatCannotBeRead_GiveOneListObjectToEachResult()
+    {
+        // The results share one list, so the size of the results does not grow with the number of files times the
+        // number of SimData, and a caller knows a list that it saw by its object (SimDataUnreadModuleTuningSet).
+        var broken = "<M n=\"ui.ui_tuning\" s=\"1\">"u8.ToArray();
+        var input = new SimDataCheckInput();
+        for (ulong i = 0; i < 50; i++)
+            input.Add(new ResourceKey(0x03B33DDF, 0, 1000 + i), $"module {i}", broken.Length, Bytes(broken));
+        for (ulong i = 0; i < 40; i++)
+        {
+            input.Add(new ResourceKey(0x545AC67A, SimDataTuningCheck.ModuleGroup, 5 + i), $"sd {i}", -1,
+                Bytes(SimData(Column("c", "Int32"), "<T name=\"c\">5</T>", name: $"ui.ui_tuning.Class{i}")));
+        }
+
+        var results = await RunAsync(input);
+
+        results.Should().HaveCount(40);
+        results[0].UnreadModuleTuning.Should().HaveCount(50);
+        results.Should().OnlyContain(r => ReferenceEquals(r.UnreadModuleTuning, results[0].UnreadModuleTuning));
+        var set = new SimDataUnreadModuleTuningSet();
+        results.Sum(r => set.AddNew(r.UnreadModuleTuning).Count).Should().Be(50);
+    }
+
+    [Fact]
     public async Task Input_SimDataWithTwoInstances_PairsEachByName()
     {
         var module = "<M n=\"cas.cas_tuning\" s=\"1\"><C n=\"A\"><T n=\"c\">1</T></C><C n=\"B\"><T n=\"c\">2</T></C></M>"u8.ToArray();

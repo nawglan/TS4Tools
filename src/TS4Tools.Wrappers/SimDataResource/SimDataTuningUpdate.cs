@@ -208,8 +208,10 @@ public sealed class SimDataUpdateResult
     /// <summary>
     /// The module tuning files of the input that cannot be read, when that is the reason of <see cref="Error"/> (then
     /// <see cref="Error"/> is <see cref="SimDataUnreadModuleTuning.ErrorOf"/> of them): the class of the SimData can
-    /// be in each of them. They are in the order of the reads. Empty for every other result. Every SimData of one
-    /// input that has this reason holds the same files.
+    /// be in each of them. They are in the order of the reads. Empty for every other result. The results of one
+    /// input that have this reason hold the same list object, with the same files, unless a file of the input changes
+    /// during the run. A caller that shows many results gives each file one time with
+    /// <see cref="SimDataUnreadModuleTuningSet"/>.
     /// </summary>
     public IReadOnlyList<SimDataUnreadModuleTuning> UnreadModuleTuning { get; internal set; } = [];
 

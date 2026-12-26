@@ -250,7 +250,8 @@ public sealed class SimDataCheckInput
         // be in one of those files (GitHub issue 355). Such an error comes only after the read of every module file
         // (the condition of that read holds whenever the condition of the error does), so each of those results has
         // every file. A file with the instance of a SimData is read again as the tuning of that instance: the set
-        // keeps it out of the list then.
+        // keeps it out of the list then. Only a file that could be read the first time and cannot be read that
+        // second time (it changed during the run) makes the list longer after a result took it.
         var unreadModules = new List<SimDataUnreadModuleTuning>();
         var unreadModuleEntries = new HashSet<Entry>(ReferenceEqualityComparer.Instance);
         // The list as the results hold it. It is made again only when the list grew, so the results share one array.
