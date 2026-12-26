@@ -43,6 +43,7 @@ public class PackageStatsWindowTests
 
     [Theory]
     [InlineData(0x220557DAu, "String Table (STBL)", "String Table (STBL)")]
+    [InlineData(0x6017E896u, "Buff Tuning (XML)", "Buff Tuning (XML)")]
     [InlineData(0x73E93EEBu, "Manifest (XML)", "Manifest (XML)")]
     [InlineData(0x010FAF71u, "AGMP", "AGMP (0x010FAF71)")]
     [InlineData(0x8E71065Du, "THUM", "THUM (0x8E71065D)")]

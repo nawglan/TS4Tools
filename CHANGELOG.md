@@ -70,6 +70,9 @@ Tags of the types that the wrappers parse (#327):
   is `Image (DDS/DST)` in the window now, as in the resource list. 0.7.0 showed `Image (DST)`.
 - The resource list and the Package Statistics window name the type `0x73E93EEB` `Manifest (XML)`. 0.7.0 named it
   `Tuning Instance`. The type holds the manifest of a Sims3Pack (legacy extension `.manifest`), not tuning.
+- The resource list and the Package Statistics window name the type `0x6017E896` `Buff Tuning (XML)`. 0.7.0 named
+  it `Tuning Instance (XML)` in the resource list and `Tuning (XML)` in the window. The type holds the tuning of
+  buffs, one of many types of instance tuning.
 - The export file name of the application ends in the new tag and extension, for example `%%+WMRF.bnry`,
   `%%+THUM.png` and `%%+MTXC.bnry`. 0.7.0 wrote `%%+WRMF.bnry`, `%%+UNKN.bnry` and `%%+UNKN.xml`. The import reads
   the key from the first part of the name, so it still takes a file that 0.7.0 exported.

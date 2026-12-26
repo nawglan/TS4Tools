@@ -27,7 +27,10 @@ internal static class ResourceTypeNames
         { 0x319E4F1D, "Catalog Object (COBJ)" },
         { 0x0418FE2A, "Fence (CFEN)" },
         { 0x03B33DDF, "Tuning (XML)" },
-        { 0x6017E896, "Tuning Instance (XML)" },
+        // The buff tuning: BUFF in the game Python (sims4/resources.py), and "TS4 XML -- buff" in the legacy
+        // TextResources.txt (legacy_references/Sims4Tools/s4pi Wrappers/TextResource/TextResources.txt line 46). It is
+        // one of many instance tuning types, so the name says which one.
+        { 0x6017E896, "Buff Tuning (XML)" },
         // Legacy Extensions.txt line 151 gives this type "_XML .manifest", and legacy s4pe calls it the Sims3Pack
         // manifest (legacy_references/Sims4Tools/s4pe/Import/Import.cs line 79).
         { 0x73E93EEB, "Manifest (XML)" }
