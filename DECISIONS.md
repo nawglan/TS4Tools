@@ -106,8 +106,9 @@ Options that were not taken:
 Consequences: The scripts cannot use syntax or library functions newer than Python 3.7, for example `match`,
 `str.removeprefix` or `Path.is_relative_to`. Annotations such as `str | None` need
 `from __future__ import annotations`. The CI job depends on the container image on Docker Hub and on the `lxml`
-5.4.0 package on PyPI. If one of them is not there, the job fails for a reason that is not in the pull request. A
-reason for a new look: the game ships a newer Python, or the job can no longer get Python 3.7.
+5.4.0 package on PyPI. If one of them is not there, the job fails for a reason that is not in the pull request. The
+job is a required check of the ruleset `protect-main` (added on 2026-12-26), so no pull request can merge while it
+fails. A reason for a new look: the game ships a newer Python, or the job can no longer get Python 3.7.
 
 Links:
 
