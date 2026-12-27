@@ -55,28 +55,30 @@ Links:
 - Written: 2026-12-26
 - Status: accepted
 
-Context: `SimDataXml.TryToExactXml` gives the XML form of a SimData only when that XML gives back the same bytes.
-`unpack --use-s4s-filenames` and `simdata update` depend on it. On the game data of December 2026, 3 game SimData
-of the `Simulation*.package` files failed this guard, and issue [#343](https://github.com/nawglan/TS4Tools/issues/343) asked for the cause and for a
-decision: make the XML form exact, or state why it cannot be.
+Context: `SimDataXml.TryToExactXml` gives the XML form of a SimData only when that XML gives back the same bytes,
+and `unpack --use-s4s-filenames` and `simdata update` depend on it. On the game data of December 2026, 3 game
+SimData of the `Simulation*.package` files failed this guard. Issue
+[#343](https://github.com/nawglan/TS4Tools/issues/343) asked for the cause and for a decision: make the XML form
+exact, or state why it cannot be.
 
-The cause is in the data of the game. The 3 resources are 2 SimData: `rankedStatistic_Fame`
-(`545AC67A:009BC58E:000000000002DF45`, EP06) and `lifeMilestone_Life_AdoptedHorse`
-(`545AC67A:00224F51:00000000000528AD`, in `SimulationFullBuild0` and `SimulationPreload` of EP14). The
-`ClientFullBuild0` package of each of the two packs holds one more copy, so 5 resources of the game fail the guard. Both have a
-column `tests`, a list of lists of test variants, and each test of the kind `sim_info` holds a list of ages. The
-offset of `tests` points one row too early in the table of lists, at the list of ages of the first test. A reader
-that follows the offsets, as the decoder does, gets the ages in the place of the tests. The rows that the game meant
-for `tests` are reached by no value. In `lifeMilestone_Life_AdoptedHorse` the list of ages is reached two times.
-All other game SimData that were checked give back the same bytes.
+Decision: The XML form stays as it is, and these SimData stay inexact, because the cause is in the data of the game.
+The 3 resources are 2 SimData: `rankedStatistic_Fame` (`545AC67A:009BC58E:000000000002DF45`, EP06) and
+`lifeMilestone_Life_AdoptedHorse` (`545AC67A:00224F51:00000000000528AD`, in `SimulationFullBuild0` and
+`SimulationPreload` of EP14). The `ClientFullBuild0` package of each of the two packs holds one more copy, so 5
+resources of the game fail the guard. Both have a column `tests`, a list of lists of test variants, and each test of
+the kind `sim_info` holds a list of ages. The offset of `tests` points one row too early in the table of lists, at
+the list of ages of the first test. A reader that follows the offsets, as the decoder does, gets the ages in the
+place of the tests. The rows that the game meant for `tests` are reached by no value. In
+`lifeMilestone_Life_AdoptedHorse` the list of ages is reached two times. All other game SimData that were checked
+give back the same bytes.
 
-Decision: The XML form stays as it is, and these SimData stay inexact. The exact decoder now makes sure that each
-row of each table is reached, and names the count and the first position of the rows that are not. Characters that
-no value points at (a text, or Char8 values of a list) get a message of their own (`of characters` in the place of
-`of rows`), because the characters are rows of a table too. The real-data test `SimDataTuningUpdateRealDataTests`
-accepts only the 2 SimData that are known, by their keys, so each other game SimData with no exact XML form fails
-the test. `SimDataXmlRealDataTests` makes sure that each of the 2 gives its known reason. The guide names the 2
-SimData and the cause.
+The exact decoder now makes sure that each row of each table is reached, and names the count and the first position
+of the rows that are not. The check covers characters too, because they are the rows of the tables of type Char8.
+Characters that no value points at (a text, or Char8 values of a list) get a message of their own (`of characters`
+in the place of `of rows`), so that the reason names what the bytes are. The real-data test
+`SimDataTuningUpdateRealDataTests` accepts only the 2 SimData that are known, by their keys, so each other game
+SimData with no exact XML form fails the test. `SimDataXmlRealDataTests` makes sure that each of the 2 gives its
+known reason. The guide names the 2 SimData and the cause.
 
 Options that were not taken:
 

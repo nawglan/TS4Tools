@@ -39,6 +39,8 @@ public class SimDataTuningUpdateRealDataTests(ITestOutputHelper output)
     /// <c>rankedStatistic_Fame</c> and <c>lifeMilestone_Life_AdoptedHorse</c>. An offset of the game data is wrong in
     /// both. The test knows them by key and not by the text of the reason, so that each other SimData that is not
     /// exact fails the test, whatever its reason. <c>SimDataXmlRealDataTests</c> makes sure of the reason of each.
+    /// Add a key only when the bytes show that the data of the game is at fault, and then add it to D-0018, to the
+    /// guide and to the test of the reasons too. In each other case the decoder or the encoder has a defect.
     /// </summary>
     private static readonly HashSet<ResourceKey> KnownNotExact =
     [
@@ -96,7 +98,9 @@ public class SimDataTuningUpdateRealDataTests(ITestOutputHelper output)
                     // Only the two SimData of issue #343 are known in the game data of December 2026. Any other one
                     // is new and must be looked at, so it fails the test.
                     if (!KnownNotExact.Contains(pair.Key))
-                        problems.Add($"game data: {pair.Source}: a SimData with no exact XML form that is not known: {exactReason}");
+                        problems.Add($"game data: {pair.Source}: a SimData with no exact XML form that is not known: {exactReason} "
+                            + "Find the cause in its bytes. If the data of the game is at fault, as in DECISIONS.md D-0018, add its key to "
+                            + "KnownNotExact. If not, the decoder or the encoder has a defect.");
                     output.WriteLine($"not exact: {pair.Source}: {exactReason}");
                     string reason = exactReason.Length > 60 ? exactReason[..60] : exactReason;
                     notExactReasons[reason] = notExactReasons.GetValueOrDefault(reason) + 1;
