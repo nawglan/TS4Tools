@@ -219,6 +219,124 @@ public sealed class FileSystemService : IFileSystemService
         });
 
     /// <inheritdoc />
+    /// <remarks>
+    /// Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 652-665 (GetFiles: for each folder, the files
+    /// of its folders first, then its own files). Planned difference from legacy: the folders of a folder and the files
+    /// of a folder are each taken in ordinal order of their names, so that the list is the same on every system. Legacy
+    /// takes them in the order of the system, and Linux gives the entries of a folder in no fixed order. Planned
+    /// difference from legacy: a link to a folder is read one time (legacy follows a link back to a parent folder
+    /// until the path is too long, or with no end), and a link that leads nowhere is left out (legacy lists it as a
+    /// file on Linux and macOS and fails on it on Windows). See <see cref="FolderLinks"/>.
+    /// <para>
+    /// The walk is by hand, one folder at a time, so that it can follow a link and still read each folder one time, and
+    /// so that it can check the cancel and report the count between two folders. A link that leads nowhere shows in
+    /// another way on each system: Linux and macOS list it as a file, and Windows lists a link to a folder as a folder
+    /// whose listing fails. The walk leaves it out in both cases, so the result is the same on each system. The folder
+    /// that the caller gives is not left out: when it cannot be listed, the walk fails.
+    /// </para>
+    /// </remarks>
+    public Task<IReadOnlyList<string>> GetFilesRecursiveAsync(string folder, IProgress<int>? progress = null,
+        CancellationToken cancellationToken = default)
+        => Task.Run<IReadOnlyList<string>>(() =>
+        {
+            Work(nameof(GetFilesRecursiveAsync), folder);
+            return FilesBelow(folder, progress, cancellationToken);
+        }, cancellationToken);
+
+    /// <summary>The number of folders listed between two reports of <see cref="GetFilesRecursiveAsync"/>.</summary>
+    internal const int FilesRecursiveProgressStep = 64;
+
+    // One folder at a time, with no error left out (all or nothing). Hidden and system files are listed, as
+    // Directory.GetFiles(string) of legacy lists them.
+    private static readonly EnumerationOptions OneFolder = new()
+    {
+        AttributesToSkip = FileAttributes.None,
+        IgnoreInaccessible = false,
+        MatchType = MatchType.Simple,
+        RecurseSubdirectories = false,
+        ReturnSpecialDirectories = false,
+    };
+
+    /// <summary>A folder of <see cref="FilesBelow"/> that is listed: its files wait until each of its folders is done.</summary>
+    private sealed class ListedFolder(string real, string[] files, DirectoryInfo[] folders)
+    {
+        public string Real { get; } = real;
+        public string[] Files { get; } = files;
+        public DirectoryInfo[] Folders { get; } = folders;
+        public int Next { get; set; }
+    }
+
+    private static List<string> FilesBelow(string root, IProgress<int>? progress, CancellationToken cancellationToken)
+    {
+        var seen = new HashSet<string>(FolderLinks.PathNames);
+        var result = new List<string>();
+        var open = new Stack<ListedFolder>();
+        var found = 0;
+        var listed = 0;
+
+        // Lists one folder and puts it on the stack, unless a folder at the same real place was listed before.
+        void Enter(string walked, string real, bool isRoot)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!seen.Add(real)) return;
+            FileSystemInfo[] entries;
+            try
+            {
+                entries = new DirectoryInfo(walked).GetFileSystemInfos("*", OneFolder);
+            }
+            catch (Exception ex) when (!isRoot && (ex is IOException or UnauthorizedAccessException)
+                                       && FolderLinks.IsLinkToNowhere(walked))
+            {
+                // Windows lists a link to a folder that leads nowhere as a folder, and its listing fails.
+                return;
+            }
+
+            var files = new List<string>();
+            var folders = new List<DirectoryInfo>();
+            foreach (var entry in entries)
+            {
+                if (entry is DirectoryInfo sub)
+                {
+                    folders.Add(sub);
+                }
+                else if (!entry.Attributes.HasFlag(FileAttributes.ReparsePoint) || FolderLinks.EndOfLink(entry) != LinkEnd.Nowhere)
+                {
+                    // Linux and macOS list a link that leads nowhere as a file. The attributes come with the listing,
+                    // so only a link costs one more question.
+                    files.Add(entry.FullName);
+                }
+            }
+
+            string[] fileArray = [.. files];
+            Array.Sort(fileArray, StringComparer.Ordinal);
+            DirectoryInfo[] folderArray = [.. folders];
+            Array.Sort(folderArray, (a, b) => StringComparer.Ordinal.Compare(a.Name, b.Name));
+            open.Push(new ListedFolder(real, fileArray, folderArray));
+            found += fileArray.Length;
+            listed++;
+            if (progress != null && listed % FilesRecursiveProgressStep == 0) progress.Report(found);
+        }
+
+        Enter(root, FolderLinks.RealPlace(null, Path.GetFullPath(root)), isRoot: true);
+        while (open.TryPeek(out var folder))
+        {
+            if (folder.Next < folder.Folders.Length)
+            {
+                var sub = folder.Folders[folder.Next++];
+                Enter(sub.FullName, FolderLinks.RealPlace(folder.Real, sub.Name), isRoot: false);
+                continue;
+            }
+
+            // Each folder of this folder is done: its own files come after theirs.
+            open.Pop();
+            result.AddRange(folder.Files);
+        }
+
+        progress?.Report(found);
+        return result;
+    }
+
+    /// <inheritdoc />
     public string CombinePath(params string[] paths)
         => Path.Combine(paths);
 

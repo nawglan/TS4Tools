@@ -535,7 +535,7 @@ public partial class MainWindowViewModel
     /// of the list control, and the rebuild then selected each row again, one at a time. With 20,000 rows selected
     /// (Select All, Copy, Paste, or a sort) the window froze for minutes: the control announces each change of its
     /// selection with a pass over its whole selection. The list control keeps its selection at the one reset of
-    /// <see cref="BrowserRowCollection.ReplaceAll"/>, so the view model is in most cases equal already here. The test
+    /// <see cref="BulkObservableCollection{T}.ReplaceAll"/>, so the view model is in most cases equal already here. The test
     /// is by membership, not by count: a control that selected its current row alone at the reset can hold as many
     /// listed rows as <paramref name="selected"/>, but other ones.
     /// </remarks>

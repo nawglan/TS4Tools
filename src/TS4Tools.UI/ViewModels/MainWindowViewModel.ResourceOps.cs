@@ -1774,7 +1774,7 @@ public partial class MainWindowViewModel
         var stopped = false;
         try
         {
-            var batch = new ImportBatchViewModel(ldata.Select(d => d.Tgin.ToFileName()), ImportBatchMode.Paste, title);
+            var batch = new ImportBatchViewModel(_fileSystem, ldata.Select(d => d.Tgin.ToFileName()), ImportBatchMode.Paste, title);
             if (!await ResourceOpsDialogs.ShowImportBatchAsync(batch)) return;
 
             var output = MatchByName(batch.Items, ldata, d => d.Tgin.ToFileName());
@@ -2234,7 +2234,7 @@ public partial class MainWindowViewModel
         PackageImportResult result;
         try
         {
-            var batch = new ImportBatchViewModel(files, ImportBatchMode.Package, title);
+            var batch = new ImportBatchViewModel(_fileSystem, files, ImportBatchMode.Package, title);
             if (!await ResourceOpsDialogs.ShowImportBatchAsync(batch)) return;
 
             var s = batch.Settings;
@@ -2710,7 +2710,7 @@ public partial class MainWindowViewModel
         var stopped = false;
         try
         {
-            var batch = new ImportBatchViewModel(converted.Select(c => c.FileName), ImportBatchMode.File, title);
+            var batch = new ImportBatchViewModel(_fileSystem, converted.Select(c => c.FileName), ImportBatchMode.File, title);
             if (!await ResourceOpsDialogs.ShowImportBatchAsync(batch)) return;
 
             var s = batch.Settings;
@@ -2774,7 +2774,7 @@ public partial class MainWindowViewModel
         PackageImportResult result;
         try
         {
-            var batch = new ImportBatchViewModel(files, ImportBatchMode.ReplaceFrom, title);
+            var batch = new ImportBatchViewModel(_fileSystem, files, ImportBatchMode.ReplaceFrom, title);
             if (!await ResourceOpsDialogs.ShowImportBatchAsync(batch)) return;
 
             // As legacy (Import.cs lines 164-195), this import asks about the auto-save too.
@@ -2875,7 +2875,7 @@ public partial class MainWindowViewModel
             PackageImportResult result;
             try
             {
-                var batch = new ImportBatchViewModel([filename], ImportBatchMode.Package, title);
+                var batch = new ImportBatchViewModel(_fileSystem, [filename], ImportBatchMode.Package, title);
                 if (!await ResourceOpsDialogs.ShowImportBatchAsync(batch)) return;
 
                 var bs = batch.Settings;
@@ -2920,11 +2920,11 @@ public partial class MainWindowViewModel
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 654-709 (ImportBatch(string[], string)).
     /// The files imported are those left in the dialog's list (which can be edited). It holds the busy state from
-    /// before the folder walk, with one holder to the end (the questions at the start of the import of packages
-    /// suspend it, and a Stop pressed before them stays): first the packages of the list are imported (see
-    /// <see cref="ImportPackagesCommonAsync"/>), then the other files, and Stop takes effect between two of them. Stop
-    /// also ends the read of a file at once, also when the read does not return (GitHub issue 317): the files before
-    /// it stay imported, and the status names the file that did not answer.
+    /// before the check of the paths and the walk of the folders, with one holder to the end (the questions at the start
+    /// of the import of packages suspend it, and a Stop pressed before them stays): first the packages of the list are
+    /// imported (see <see cref="ImportPackagesCommonAsync"/>), then the other files, and Stop takes effect between two
+    /// of them. Stop also ends the read of a file at once, also when the read does not return (GitHub issue 317): the
+    /// files before it stay imported, and the status names the file that did not answer.
     /// </remarks>
     /// <param name="batchPaths">The files and folders.</param>
     /// <param name="title">The dialog title (the command name).</param>
@@ -2951,17 +2951,17 @@ public partial class MainWindowViewModel
         var filesChanged = false;
         var stopped = false;
         string? noAnswerFile = null;
-        Exception? checkFailure = null;
+        string? failureText = null;
         try
         {
             // What each path is, off the UI thread and in one hop for the whole list: the paths are dropped or given by
             // the user, and on a dropped share each check can block for seconds (GitHub issue 204). What the user can
             // do while it waits: the busy state is held from before it (taken for the session of the package), so
             // nothing can save, close or replace the package, and no other command (this one included) can start.
-            // The status bar keeps its text, as during the folder walk below, which already lets the window run; a
-            // long list shows the count of paths checked. Stop ends the check at once, also when a query of the share
-            // does not return (CheckPathKindsAsync): nothing is imported and the status says so. A failed check ends
-            // the command, and a message shows the error after the state is released. Legacy has no counterpart:
+            // The status bar keeps its text, as during the folder walk below; a long list shows the count of paths
+            // checked. Stop ends the check at once, also when a query of the share does not return
+            // (CheckPathKindsAsync): nothing is imported and the status says so. A failed check ends the command, and
+            // a message shows the error after the state is released. Legacy has no counterpart:
             // ImportBatch (legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 654-709) calls Directory.Exists
             // and File.Exists on the UI thread.
             IReadOnlyList<PathKind> kinds;
@@ -2978,7 +2978,7 @@ public partial class MainWindowViewModel
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
-                    checkFailure = ex;
+                    failureText = $"Could not check the files to import. Nothing was imported.\n\n{ErrorText.Of(ex)}";
                     return;
                 }
                 if (check.Stopped)
@@ -2993,9 +2993,33 @@ public partial class MainWindowViewModel
             {
                 if (kinds[i] == PathKind.Directory)
                 {
-                    // Walk the tree off the UI thread so dropping a large folder does not freeze the window.
+                    // The files below the folder, off the UI thread (IFileSystemService.GetFilesRecursiveAsync, the
+                    // walk that the Add Folder of the dialog uses too). The user can do what the check above allows.
+                    // The status bar keeps its text: the count of the busy state is "n of total", and a walk does not
+                    // know its total. Stop ends the walk at once, also when a listing of a share does not return
+                    // (WaitUnlessStoppedAsync): nothing is imported and the status says so. A folder that cannot be
+                    // listed ends the command with nothing imported (the walk is all or nothing), and a message shows
+                    // the error after the state is released. Planned difference from legacy: legacy ImportBatch
+                    // (legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 652-709) walks on the UI thread, cannot
+                    // stop, and the exception of a folder that cannot be read ends the command with no message of its
+                    // own.
                     var folder = batchPaths[i];
-                    allFiles.AddRange(await Task.Run(() => GetFilesRecursive(folder)));
+                    WaitOutcome<IReadOnlyList<string>> walk;
+                    try
+                    {
+                        walk = await WaitUnlessStoppedAsync(_fileSystem.GetFilesRecursiveAsync(folder, null, busy.Token), busy);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        failureText = $"Could not read the folder {folder}. Nothing was imported.\n\n{ErrorText.Of(ex)}";
+                        return;
+                    }
+                    if (walk.Stopped)
+                    {
+                        StatusMessage = ImportWalkStoppedStatus;
+                        return;
+                    }
+                    allFiles.AddRange(walk.Value);
                 }
                 else if (kinds[i] == PathKind.File)
                 {
@@ -3003,7 +3027,7 @@ public partial class MainWindowViewModel
                 }
             }
 
-            var batch = new ImportBatchViewModel(allFiles, ImportBatchMode.File, title);
+            var batch = new ImportBatchViewModel(_fileSystem, allFiles, ImportBatchMode.File, title);
             if (!await ResourceOpsDialogs.ShowImportBatchAsync(batch)) return;
 
             var items = batch.Items.ToList();
@@ -3079,10 +3103,9 @@ public partial class MainWindowViewModel
         finally
         {
             busy.Dispose();
-            if (checkFailure != null)
+            if (failureText != null)
             {
-                await ResourceOpsDialogs.ShowMessageAsync(ErrorText.Redact(
-                    $"Could not check the files to import. Nothing was imported.\n\n{ErrorText.Of(checkFailure)}"), title);
+                await ResourceOpsDialogs.ShowMessageAsync(ErrorText.Redact(failureText), title);
             }
         }
 
@@ -3137,18 +3160,6 @@ public partial class MainWindowViewModel
         }
         return ReportBatchStoppedAsync(title,
             new StopReport(imported, resourceCount, StopUnit.FilesImported, state) { NoAnswerPath = noAnswerFile });
-    }
-
-    // Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 639-652 (GetFiles: subfolders first)
-    private static List<string> GetFilesRecursive(string folder)
-    {
-        var files = new List<string>();
-        foreach (var dir in Directory.EnumerateDirectories(folder))
-        {
-            files.AddRange(GetFilesRecursive(dir));
-        }
-        files.AddRange(Directory.EnumerateFiles(folder));
-        return files;
     }
 
     /// <summary>

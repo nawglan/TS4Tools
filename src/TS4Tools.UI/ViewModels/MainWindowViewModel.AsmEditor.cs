@@ -625,7 +625,7 @@ public partial class MainWindowViewModel
 
         // For each override package (by full path) that this window wrote, the keys that it wrote there. A later save
         // into that file does not ask about them: the file holds them because this window wrote them.
-        private readonly Dictionary<string, HashSet<ResourceKey>> _writtenOverrides = new(AsmGameClipScan.PathNames);
+        private readonly Dictionary<string, HashSet<ResourceKey>> _writtenOverrides = new(FolderLinks.PathNames);
 
         /// <param name="vm">The main window.</param>
         /// <param name="kind">The kind of the package, decided at open.</param>
@@ -884,7 +884,7 @@ public partial class MainWindowViewModel
 
         /// <summary>
         /// True when the path is the file of the package that is open in the main window. True when in doubt. The
-        /// comparison runs off the UI thread (GitHub issue 316): <see cref="AsmGameClipScan.RealPlace"/> reads the link
+        /// comparison runs off the UI thread (GitHub issue 316): <see cref="FolderLinks.RealPlace"/> reads the link
         /// target of each part of both paths, and on a share that does not answer that can block for minutes. The
         /// window stays live meanwhile, so the check runs again when the main window opened another file during it.
         /// </summary>
@@ -913,8 +913,8 @@ public partial class MainWindowViewModel
             {
                 string chosen = Path.GetFullPath(path);
                 string open = Path.GetFullPath(openPath);
-                return AsmGameClipScan.PathNames.Equals(chosen, open)
-                    || AsmGameClipScan.PathNames.Equals(AsmGameClipScan.RealPlace(null, chosen), AsmGameClipScan.RealPlace(null, open));
+                return FolderLinks.PathNames.Equals(chosen, open)
+                    || FolderLinks.PathNames.Equals(FolderLinks.RealPlace(null, chosen), FolderLinks.RealPlace(null, open));
             }
             catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException or NotSupportedException)
             {

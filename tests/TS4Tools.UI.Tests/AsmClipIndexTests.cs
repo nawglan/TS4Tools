@@ -389,11 +389,11 @@ public sealed class AsmClipIndexTests : IDisposable
 
         // The scan leaves a link to nowhere out and does not count it: Windows lists it as a folder, and the read of
         // it fails; Linux and macOS do not list it.
-        AsmGameClipScan.IsLinkToNowhere(folder).Should().BeFalse("it is not a link");
-        AsmGameClipScan.IsLinkToNowhere(Path.Combine(_temp, "to-folder")).Should().BeFalse("its folder exists");
-        AsmGameClipScan.IsLinkToNowhere(Path.Combine(_temp, "to-gone")).Should().BeTrue();
-        AsmGameClipScan.IsLinkToNowhere(Path.Combine(_temp, "a")).Should().BeTrue("a and b lead to each other");
-        AsmGameClipScan.IsLinkToNowhere(gone).Should().BeFalse("a folder that is gone is not a link: the scan counts it");
+        FolderLinks.IsLinkToNowhere(folder).Should().BeFalse("it is not a link");
+        FolderLinks.IsLinkToNowhere(Path.Combine(_temp, "to-folder")).Should().BeFalse("its folder exists");
+        FolderLinks.IsLinkToNowhere(Path.Combine(_temp, "to-gone")).Should().BeTrue();
+        FolderLinks.IsLinkToNowhere(Path.Combine(_temp, "a")).Should().BeTrue("a and b lead to each other");
+        FolderLinks.IsLinkToNowhere(gone).Should().BeFalse("a folder that is gone is not a link: the scan counts it");
     }
 
     [Fact]

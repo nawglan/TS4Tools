@@ -124,6 +124,28 @@ Tags of the types that the wrappers parse (#327):
 - The s4pi layer (`s4pi.Extensions.ExtList`) reads the legacy list only and does not change. A recompiled plugin
   still sees `WRMF` for `0x78C8BCE4` and `UNKN` `.xml` for `0x6DFF1A66`.
 
+The folders of a Batch Import in the application (#335):
+
+- Add Folder of the Import Batch dialog shows the walk of the folder: a line with the folder and the count of files
+  found so far, and a Stop button. Stop ends the walk at once, also when a network share does not answer, and adds no
+  file. While the walk runs, OK, Add Files, Add Folder, Remove Selected, Clear All and a drop on the dialog are
+  refused. Cancel and each other close of the dialog stop the walk. 0.7.0 showed nothing during the walk, and the
+  dialog took OK and other changes meanwhile.
+- After the walk, a line in the dialog says how many files were added, and how many were not because they were in
+  the list already. A folder that cannot be read (no permission, a share that went away) adds no file, and the line
+  gives the reason. 0.7.0 added nothing in that case and said nothing.
+- A dropped folder and a folder of `-import` on the command line use the same walk. Stop of the status bar ends it at
+  once, and nothing is imported (status `Stopped while the folders were read. Nothing was imported.`). A folder that
+  cannot be read stops the import with nothing imported, and a message gives the reason. In 0.7.0 the walk had no
+  Stop, and the status bar showed only `Import error: <reason>` for a dropped folder and `Start up error: <reason>`
+  for a folder of the command line (the check for updates at the start then did not run).
+- The files of a folder come in a fixed order on each system: for each folder, first the files of its folders, then
+  its own files, as before, and now each in the ordinal order of their names. 0.7.0 took the order of the system,
+  which on Linux is no fixed order.
+- A link to a folder is followed, and each real folder is read one time. A link back to a parent folder no longer
+  lists the files again and again (0.7.0 went on until the path was too long, or did not end). A link that leads
+  nowhere is left out, on each system. Hidden files are listed, as before.
+
 ### Additions
 
 - With `--json`, `simdata check` and `simdata update` write one finding with the new status `unread-module-tuning`

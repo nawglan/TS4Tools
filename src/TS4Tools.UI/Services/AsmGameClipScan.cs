@@ -151,11 +151,6 @@ public static class AsmGameClipScan
     /// </summary>
     internal static readonly string BasePackage = Path.Combine("Data", "Client", "ClientFullBuild0.package");
 
-    /// <summary>
-    /// Compares the names in a path: without letter case, except on Linux, whose file systems tell the case.
-    /// </summary>
-    internal static readonly StringComparer PathNames = OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
-
     private static readonly Lock SharedLock = new();
     private static Task<AsmGameScan>? s_shared;
 
@@ -364,9 +359,6 @@ public static class AsmGameClipScan
         return Directory.Exists(packs) ? packs : null;
     }
 
-    /// <summary>The most links that the scan follows to find the real place of one folder.</summary>
-    private const int MaxLinkHops = 40;
-
     /// <summary>
     /// The package files below a folder. <paramref name="gone"/> counts the folders (the root too) that went away
     /// during the walk or cannot be read, and <paramref name="firstError"/> gets the reason of the first one.
@@ -376,9 +368,9 @@ public static class AsmGameClipScan
         // The walk is by hand, so that it can follow a link to a folder and still read each folder one time. Each
         // folder goes with its real place: the place that it is in when every link on the way to it is followed.
         var here = new EnumerationOptions { IgnoreInaccessible = true, MatchCasing = MatchCasing.CaseInsensitive };
-        var seen = new HashSet<string>(PathNames);
+        var seen = new HashSet<string>(FolderLinks.PathNames);
         var pending = new Stack<(string Walked, string Real)>();
-        pending.Push((root, RealPlace(null, Path.GetFullPath(root))));
+        pending.Push((root, FolderLinks.RealPlace(null, Path.GetFullPath(root))));
         var files = new List<string>();
         while (pending.TryPop(out var folder))
         {
@@ -399,7 +391,7 @@ public static class AsmGameClipScan
                 // with no permission does not come here: the walk leaves it out with no error.
                 // A link that leads nowhere is left out and not counted. Linux and macOS do not list such a link as
                 // a folder at all; Windows lists it, and the read of it fails. The result is the same on each.
-                if (IsLinkToNowhere(folder.Walked))
+                if (FolderLinks.IsLinkToNowhere(folder.Walked))
                     continue;
                 firstError ??= ErrorText.Of(ex);
                 gone++;
@@ -409,104 +401,10 @@ public static class AsmGameClipScan
             // of two ways to one folder, the way that comes first in that order is the one that is read.
             Array.Sort(below, StringComparer.Ordinal);
             for (int i = below.Length - 1; i >= 0; i--)
-                pending.Push((below[i], RealPlace(folder.Real, Path.GetFileName(Path.TrimEndingDirectorySeparator(below[i])))));
+                pending.Push((below[i], FolderLinks.RealPlace(folder.Real, Path.GetFileName(Path.TrimEndingDirectorySeparator(below[i])))));
         }
         files.Sort(StringComparer.Ordinal);
         return [.. files.Select(file => (file, PackLabel(root, file)))];
-    }
-
-    /// <summary>
-    /// True for a link that leads to no folder: to itself (two links that lead to each other), or to a folder that
-    /// is gone. False for a folder that is not a link, and for a link to a folder that exists.
-    /// </summary>
-    internal static bool IsLinkToNowhere(string folder)
-    {
-        DirectoryInfo info;
-        try
-        {
-            info = new DirectoryInfo(folder);
-            if (info.LinkTarget is null)
-                return false;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // Not known to be a link: the caller counts the folder as not readable.
-            return false;
-        }
-
-        try
-        {
-            return info.ResolveLinkTarget(returnFinalTarget: true) is not { Exists: true };
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // The system cannot follow the link to an end: too many links, which is a link that leads to itself.
-            return true;
-        }
-    }
-
-    /// <summary>
-    /// The real place of a path: the path that is left when each link in it is replaced by its target, part by
-    /// part from the start, as the system does when it opens a path. So two ways to one folder have one real
-    /// place, also when a link target passes through another link or holds <c>..</c>.
-    /// </summary>
-    /// <param name="realStart">A real place to start from, or null to start at the root of the path.</param>
-    /// <param name="path">The rest of the path: a full path when <paramref name="realStart"/> is null.</param>
-    /// <remarks>
-    /// The scan follows at most <see cref="MaxLinkHops"/> links for one path. Past that, and for a link that cannot
-    /// be read, the rest of the path counts as it is written. The walk still ends then: the system refuses a
-    /// path with too many links, so such a folder is not listed.
-    /// </remarks>
-    internal static string RealPlace(string? realStart, string path)
-    {
-        char[] separators = [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar];
-        string real = realStart ?? Path.GetPathRoot(path) ?? string.Empty;
-        string rest = realStart is null ? path[real.Length..] : path;
-        // The parts that are still to come, the next one on top.
-        var parts = new Stack<string>(rest.Split(separators, StringSplitOptions.RemoveEmptyEntries).Reverse());
-        int hops = 0;
-        while (parts.TryPop(out string? part))
-        {
-            if (part == ".")
-                continue;
-            if (part == "..")
-            {
-                // "real" has no link in it, so its parent is the folder above it.
-                real = Path.GetDirectoryName(real) ?? real;
-                continue;
-            }
-
-            string next = Path.Combine(real, part);
-            string? target = null;
-            if (hops < MaxLinkHops)
-            {
-                try
-                {
-                    target = new DirectoryInfo(next).LinkTarget;
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    // A link that cannot be read: the part counts as it is written.
-                }
-            }
-            if (target is null)
-            {
-                real = next;
-                continue;
-            }
-
-            // The target takes the place of the link. A full path starts again at its root. Another target counts
-            // from the real folder that holds the link. Its parts can be links too, so they go through this loop.
-            hops++;
-            if (Path.IsPathFullyQualified(target))
-            {
-                real = Path.GetPathRoot(target) ?? string.Empty;
-                target = target[real.Length..];
-            }
-            foreach (string targetPart in target.Split(separators, StringSplitOptions.RemoveEmptyEntries).Reverse())
-                parts.Push(targetPart);
-        }
-        return Path.TrimEndingDirectorySeparator(real);
     }
 
     /// <summary>

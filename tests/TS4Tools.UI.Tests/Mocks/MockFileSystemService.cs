@@ -20,8 +20,8 @@ namespace TS4Tools.UI.Tests.Mocks;
 /// The real service runs every <c>Async</c> method off the calling thread (GitHub issue 204; FileSystemServiceTests
 /// tests that). The mock does the same for <see cref="WriteAllBytesAsync"/>, <see cref="FileExistsAsync"/>,
 /// <see cref="DeleteFileAsync"/>, <see cref="GetPathKindsAsync"/>, <see cref="CreateDirectoryAsync"/>,
-/// <see cref="GetFileNamesAsync"/>, <see cref="GetLastWriteTimeUtcAsync"/> and <see cref="GetFileLengthAsync"/>, which
-/// the tests of the UI thread block. Its
+/// <see cref="GetFileNamesAsync"/>, <see cref="GetFilesRecursiveAsync"/>, <see cref="GetLastWriteTimeUtcAsync"/> and
+/// <see cref="GetFileLengthAsync"/>, which the tests of the UI thread block. Its
 /// <see cref="ReadAllBytesAsync"/>, <see cref="ReadAllTextAsync"/> and <see cref="WriteAllTextAsync"/> run on the
 /// calling thread: many tests drive a command with no UI context and expect it to reach a gate in such a read before
 /// the call returns, and with a hop the command would go on on a thread-pool thread at the same time as the test.
@@ -271,8 +271,9 @@ public sealed class MockFileSystemService : IFileSystemService
     public Task<bool> FileExistsAsync(string path) => Task.Run(() => FileExists(path));
 
     /// <summary>
-    /// Configures a folder to exist, for <see cref="GetPathKindsAsync"/> (a folder that <see cref="CreateDirectory"/>
-    /// made exists too). The mock holds no files of a folder.
+    /// Configures a folder to exist, for <see cref="GetPathKindsAsync"/> and <see cref="GetFilesRecursiveAsync"/> (a
+    /// folder that <see cref="CreateDirectory"/> made exists too). The files of a folder are the files of the mock whose
+    /// paths are below it (<see cref="SetupFile"/>); a folder that holds such a file needs no setup for the walk.
     /// </summary>
     public void SetupDirectory(string path)
     {
@@ -447,6 +448,125 @@ public sealed class MockFileSystemService : IFileSystemService
                     .ToArray();
             }
         });
+
+    /// <summary>
+    /// Runs once at the start of <see cref="GetFilesRecursiveAsync"/>, on its thread-pool thread and before the answer,
+    /// with the folder: a test can record the thread, block the walk as a dropped network share does, or throw an
+    /// <see cref="IOException"/> or <see cref="UnauthorizedAccessException"/> as a folder that cannot be listed does.
+    /// </summary>
+    public Action<string>? OnGetFilesRecursive { get; set; }
+
+    /// <summary>
+    /// Runs before each folder of <see cref="GetFilesRecursiveAsync"/> is listed (after the check of the cancel), on its
+    /// thread-pool thread, with the folder: a test can block the walk after a report of the count.
+    /// </summary>
+    public Action<string>? OnGetFilesRecursiveFolder { get; set; }
+
+    /// <summary>
+    /// The files of the mock (bytes and text) below <paramref name="folder"/> at any depth, on a thread-pool thread in
+    /// one hop as the real service does, in the order of the real service: for each folder, first the files of its
+    /// folders, then its own files, the folders and the files each in ordinal order of their names. The folders are
+    /// those of the paths of the files (case ignored, as in the rest of the mock). It throws a
+    /// <see cref="DirectoryNotFoundException"/> when no file is below the folder and the folder was not set up
+    /// (<see cref="SetupDirectory"/>, <see cref="CreateDirectory"/>). It logs "GetFilesRecursiveAsync" once.
+    /// </summary>
+    /// <remarks>As the real service: <paramref name="cancellationToken"/> is checked before each folder (after
+    /// <see cref="OnGetFilesRecursive"/>), <see cref="OnGetFilesRecursiveFolder"/> runs before each folder, and
+    /// <paramref name="progress"/> gets the count of files found every
+    /// <see cref="FileSystemService.FilesRecursiveProgressStep"/> folders and at the end.</remarks>
+    public Task<IReadOnlyList<string>> GetFilesRecursiveAsync(string folder, IProgress<int>? progress = null,
+        CancellationToken cancellationToken = default) =>
+        Task.Run<IReadOnlyList<string>>(() =>
+        {
+            if (OnGetFilesRecursive is { } onGetFilesRecursive) FakeFailures.Run(nameof(OnGetFilesRecursive), () => onGetFilesRecursive(folder), FakeFailureScope.AssertionsOnly);
+            Log($"GetFilesRecursiveAsync: {folder}");
+            var tree = FolderTree(folder, out var root);
+            if (!tree.ContainsKey(root))
+            {
+                lock (_lock)
+                {
+                    if (!_directories.Contains(folder)) throw new DirectoryNotFoundException($"Mock folder not found: {folder}");
+                }
+            }
+
+            var result = new List<string>();
+            var open = new Stack<(string[] Files, string[] Folders, int Next)>();
+            var found = 0;
+            var listed = 0;
+            void Enter(string dir)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (OnGetFilesRecursiveFolder is { } onFolder) FakeFailures.Run(nameof(OnGetFilesRecursiveFolder), () => onFolder(dir), FakeFailureScope.AssertionsOnly);
+                if (!tree.TryGetValue(dir, out var entries)) entries = ([], []);
+                string[] fileArray = [.. entries.Files.Order(ComparerOfNames)];
+                string[] folderArray = [.. entries.Folders.Order(ComparerOfNames)];
+                open.Push((fileArray, folderArray, 0));
+                found += fileArray.Length;
+                listed++;
+                if (progress != null && listed % FileSystemService.FilesRecursiveProgressStep == 0) progress.Report(found);
+            }
+
+            Enter(root);
+            while (open.TryPop(out var top))
+            {
+                if (top.Next < top.Folders.Length)
+                {
+                    open.Push(top with { Next = top.Next + 1 });
+                    Enter(top.Folders[top.Next]);
+                    continue;
+                }
+                result.AddRange(top.Files);
+            }
+            progress?.Report(found);
+            return result;
+        }, cancellationToken);
+
+    /// <summary>Orders full paths by their last name, ordinal.</summary>
+    private static readonly IComparer<string> ComparerOfNames =
+        Comparer<string>.Create((a, b) => string.CompareOrdinal(Path.GetFileName(a), Path.GetFileName(b)));
+
+    /// <summary>
+    /// For each folder below <paramref name="folder"/> (and the folder itself, as <paramref name="root"/>) that holds a
+    /// file of the mock at some depth: the full paths of its files and of its folders.
+    /// </summary>
+    private Dictionary<string, (List<string> Files, HashSet<string> Folders)> FolderTree(string folder, out string root)
+    {
+        // Path.GetDirectoryName as in GetFileNamesAsync: on Windows it writes each separator as "\".
+        root = Path.GetDirectoryName(Path.Combine(Path.TrimEndingDirectorySeparator(folder), "x"))!;
+        var tree = new Dictionary<string, (List<string> Files, HashSet<string> Folders)>(StringComparer.OrdinalIgnoreCase);
+        string[] paths;
+        lock (_lock) paths = [.. _files.Keys.Concat(_textFiles.Keys).Distinct(StringComparer.OrdinalIgnoreCase)];
+        var chain = new List<(string Dir, string Child, bool IsFile)>();
+        foreach (var path in paths)
+        {
+            chain.Clear();
+            var child = path;
+            var isFile = true;
+            var below = false;
+            for (var dir = Path.GetDirectoryName(path); dir != null; dir = Path.GetDirectoryName(dir))
+            {
+                chain.Add((dir, child, isFile));
+                if (string.Equals(dir, root, StringComparison.OrdinalIgnoreCase))
+                {
+                    below = true;
+                    break;
+                }
+                (child, isFile) = (dir, false);
+            }
+            if (!below) continue;
+            foreach (var (dir, entry, entryIsFile) in chain)
+            {
+                if (!tree.TryGetValue(dir, out var entries))
+                {
+                    entries = ([], new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+                    tree[dir] = entries;
+                }
+                if (entryIsFile) entries.Files.Add(entry);
+                else entries.Folders.Add(entry);
+            }
+        }
+        return tree;
+    }
 
     public string CombinePath(params string[] paths)
     {

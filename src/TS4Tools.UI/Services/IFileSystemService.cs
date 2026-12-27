@@ -134,6 +134,31 @@ public interface IFileSystemService
     Task<IReadOnlyList<string>> GetFileNamesAsync(string folder, string searchPattern);
 
     /// <summary>
+    /// The full paths of every file below <paramref name="folder"/>, also in its folders at any depth, off the calling
+    /// thread (see the remarks of the interface). For each folder the list holds first the files of each of its
+    /// folders, then its own files. The folders of a folder and the files of a folder each come in the ordinal order
+    /// of their names. Hidden and system files are in the list.
+    /// </summary>
+    /// <remarks>
+    /// A link to a folder is followed, and each real folder is read one time, also when a link leads back to a parent
+    /// folder: the walk ends, and a folder that two ways lead to gives its files one time, by the way that comes first
+    /// in the order of the walk. A link below <paramref name="folder"/> that leads nowhere (to a place that is gone, or
+    /// to itself) is not walked, is not in the list and is no failure, on each system.
+    /// <para>
+    /// All or nothing: when a folder cannot be listed (<see cref="IOException"/>, <see cref="UnauthorizedAccessException"/>,
+    /// also for <paramref name="folder"/> itself), the task fails with that exception and gives no list.
+    /// </para>
+    /// </remarks>
+    /// <param name="folder">The folder.</param>
+    /// <param name="progress">Gets the count of files found so far, from time to time and once at the end; null for
+    /// none. It is called on the thread of the work: a <see cref="Progress{T}"/> made on the UI thread posts it
+    /// there.</param>
+    /// <param name="cancellationToken">Checked before each folder is listed: a cancel ends the walk with an
+    /// <see cref="OperationCanceledException"/> before the next folder. It cannot end a listing that waits.</param>
+    Task<IReadOnlyList<string>> GetFilesRecursiveAsync(string folder, IProgress<int>? progress = null,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Combines path segments into a single path.
     /// </summary>
     string CombinePath(params string[] paths);

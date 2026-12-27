@@ -13,6 +13,12 @@ namespace TS4Tools.UI.Views.Dialogs;
 /// <remarks>
 /// Source: legacy_references/Sims4Tools/s4pe/Import/ImportBatch.cs. Files can be dropped on the dialog
 /// in file mode (ImportBatch.cs lines 48, 83-94).
+/// <para>
+/// While the walk of an added folder runs (<see cref="ImportBatchViewModel.IsWalking"/>), the dialog shows what the
+/// walk found and Stop, and OK, Add Files, Add Folder, Remove Selected, Clear All and a drop are refused, so that the
+/// list does not change under the walk. Cancel stays: it closes the dialog, and each close of the dialog stops the
+/// walk. Legacy has no counterpart: legacy walks the folder on its UI thread.
+/// </para>
 /// </remarks>
 public partial class BatchImportWindow : Window
 {
@@ -26,7 +32,7 @@ public partial class BatchImportWindow : Window
         AddFolderButton.Click += AddFolderButton_Click;
         RemoveButton.Click += RemoveButton_Click;
         ClearButton.Click += ClearButton_Click;
-        FilesListBox.SelectionChanged += FilesListBox_SelectionChanged;
+        StopWalkButton.Click += StopWalkButton_Click;
         DragDrop.SetAllowDrop(this, true);
         AddHandler(DragDrop.DragOverEvent, Window_DragOver);
         AddHandler(DragDrop.DropEvent, Window_Drop);
@@ -37,26 +43,39 @@ public partial class BatchImportWindow : Window
 
     private void OnClosed(object? sender, EventArgs e)
     {
+        // Each close (OK, Cancel, the close button of the window, a close by the owner) ends the walk of a folder.
+        ViewModel?.StopWalk();
+
         ImportButton.Click -= ImportButton_Click;
         CancelButton.Click -= CancelButton_Click;
         AddFilesButton.Click -= AddFilesButton_Click;
         AddFolderButton.Click -= AddFolderButton_Click;
         RemoveButton.Click -= RemoveButton_Click;
         ClearButton.Click -= ClearButton_Click;
-        FilesListBox.SelectionChanged -= FilesListBox_SelectionChanged;
+        StopWalkButton.Click -= StopWalkButton_Click;
         RemoveHandler(DragDrop.DragOverEvent, Window_DragOver);
         RemoveHandler(DragDrop.DropEvent, Window_Drop);
         Closed -= OnClosed;
     }
 
-    private void ImportButton_Click(object? sender, RoutedEventArgs e) => Close(ViewModel?.Items.Count > 0);
+    // OK is disabled during a walk. The test here also covers the key of the default button.
+    private void ImportButton_Click(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel is { IsWalking: true }) return;
+        Close(ViewModel?.Items.Count > 0);
+    }
 
     private void CancelButton_Click(object? sender, RoutedEventArgs e) => Close(false);
+
+    private void StopWalkButton_Click(object? sender, RoutedEventArgs e) => ViewModel?.StopWalk();
+
+    /// <summary>Whether files can be dropped now: in file mode, and while no walk of a folder runs.</summary>
+    private bool CanDrop => ViewModel is { AllowAddFiles: true, IsWalking: false };
 
     // Source: ImportBatch.cs lines 83-87 (DragOver: copy when files are dragged, file mode only)
     private void Window_DragOver(object? sender, DragEventArgs e)
     {
-        e.DragEffects = ViewModel?.AllowAddFiles == true && e.DataTransfer.Contains(DataFormat.File)
+        e.DragEffects = CanDrop && e.DataTransfer.Contains(DataFormat.File)
             ? DragDropEffects.Copy
             : DragDropEffects.None;
         e.Handled = true;
@@ -66,7 +85,7 @@ public partial class BatchImportWindow : Window
     private void Window_Drop(object? sender, DragEventArgs e)
     {
         e.Handled = true;
-        if (ViewModel is not { AllowAddFiles: true } vm) return;
+        if (!CanDrop || ViewModel is not { } vm) return;
         var files = e.DataTransfer.TryGetFiles();
         if (files == null) return;
         var paths = StorageItemPaths.LocalPaths(files);
@@ -78,75 +97,66 @@ public partial class BatchImportWindow : Window
 
     private async void AddFilesButton_Click(object? sender, RoutedEventArgs e)
     {
-        if (ViewModel is not { } vm) return;
+        if (ViewModel is not { CanAdd: true } vm) return;
 
-        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        IReadOnlyList<IStorageFile> files;
+        vm.IsPickerOpen = true;
+        try
         {
-            Title = "Select Files to Import",
-            AllowMultiple = true,
-            FileTypeFilter =
-            [
-                new FilePickerFileType("Exported files (S4_*.*)") { Patterns = ["S4_*.*"] },
-                new FilePickerFileType("All files (*.*)") { Patterns = ["*"] },
-            ]
-        });
-
-        foreach (var path in StorageItemPaths.LocalPaths(files))
-        {
-            if (!vm.Items.Contains(path))
+            files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
             {
-                vm.Items.Add(path);
-            }
+                Title = "Select Files to Import",
+                AllowMultiple = true,
+                FileTypeFilter =
+                [
+                    new FilePickerFileType("Exported files (S4_*.*)") { Patterns = ["S4_*.*"] },
+                    new FilePickerFileType("All files (*.*)") { Patterns = ["*"] },
+                ]
+            });
         }
+        finally
+        {
+            vm.IsPickerOpen = false;
+        }
+
+        vm.AddItems(StorageItemPaths.LocalPaths(files));
     }
 
     private async void AddFolderButton_Click(object? sender, RoutedEventArgs e)
     {
-        if (ViewModel is not { } vm) return;
+        if (ViewModel is not { CanAdd: true } vm) return;
 
-        var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+        IReadOnlyList<IStorageFolder> folders;
+        vm.IsPickerOpen = true;
+        try
         {
-            Title = "Select Folder to Import",
-            AllowMultiple = false
-        });
+            folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+            {
+                Title = "Select Folder to Import",
+                AllowMultiple = false
+            });
+        }
+        finally
+        {
+            vm.IsPickerOpen = false;
+        }
 
         if (folders.Count != 1 || folders[0].TryGetLocalPath() is not { } folder) return;
 
-        // Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 639-652 (folders are imported recursively).
-        // The tree is walked off the UI thread so a large folder does not freeze the dialog.
-        List<string> found;
-        try
-        {
-            found = await Task.Run(() => Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories).ToList());
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return;
-        }
-
-        foreach (var file in found)
-        {
-            if (!vm.Items.Contains(file))
-            {
-                vm.Items.Add(file);
-            }
-        }
+        // Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 652-665 (folders are imported
+        // recursively). The walk runs off the UI thread, shows its count and can be stopped (see the view model).
+        await vm.AddFolderAsync(folder);
     }
 
     private void RemoveButton_Click(object? sender, RoutedEventArgs e)
     {
-        if (ViewModel is not { } vm || FilesListBox.SelectedItems == null) return;
+        if (ViewModel is not { IsWalking: false } vm || FilesListBox.SelectedItems == null) return;
 
-        foreach (var item in FilesListBox.SelectedItems.OfType<string>().ToList())
-        {
-            vm.Items.Remove(item);
-        }
+        vm.RemoveItems([.. FilesListBox.SelectedItems.OfType<string>()]);
     }
 
-    private void ClearButton_Click(object? sender, RoutedEventArgs e) => ViewModel?.Items.Clear();
-
-    private void FilesListBox_SelectionChanged(object? sender, SelectionChangedEventArgs e)
+    private void ClearButton_Click(object? sender, RoutedEventArgs e)
     {
-        RemoveButton.IsEnabled = FilesListBox.SelectedItems?.Count > 0;
+        if (ViewModel is { IsWalking: false } vm) vm.Items.Clear();
     }
 }

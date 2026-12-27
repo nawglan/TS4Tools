@@ -623,10 +623,9 @@ public sealed class FileSystemOffUiThreadTests : IDisposable
     public async Task ImportBatchFiles_TheChecksOfThePathsBlock_TheUiThreadIsFree_InOneCallForTheWholeList()
     {
         var vm = await OpenAsync(await CreatePackageFileAsync("open.package", 1));
-        // A real folder with one file (the walk of a folder reads the disk), and a loose file.
-        var folder = Directory.CreateDirectory(Path.Combine(_tempDir, "drop")).FullName;
+        // A folder of the mock with one file (the mock answers the walk of the folder), and a loose file.
+        var folder = "/drop";
         var inFolder = ImportFile(folder, 5);
-        await File.WriteAllBytesAsync(inFolder, [0xEE], TestContext.Current.CancellationToken);
         _fileSystem.SetupDirectory(folder);
         var loose = ImportFile("/loose", 6);
         var missing = "/loose/missing.bin";
@@ -703,9 +702,8 @@ public sealed class FileSystemOffUiThreadTests : IDisposable
     public async Task ImportDroppedFiles_WhileTheCheckOfADroppedFolderBlocks_NothingElseRuns_AndTheImportChecksItOnce()
     {
         var vm = await OpenAsync(await CreatePackageFileAsync("open.package", 1));
-        var folder = Directory.CreateDirectory(Path.Combine(_tempDir, "drop")).FullName;
+        var folder = "/drop";
         var inFolder = ImportFile(folder, 5);
-        await File.WriteAllBytesAsync(inFolder, [0xEE], TestContext.Current.CancellationToken);
         _fileSystem.SetupDirectory(folder);
         var other = ImportFile("/loose", 6);
         var calls = new ConcurrentQueue<IReadOnlyList<string>>();
@@ -741,6 +739,99 @@ public sealed class FileSystemOffUiThreadTests : IDisposable
         _ops.BatchesShown.Should().ContainSingle().Which.Items.Should().Equal(inFolder);
         _ops.DetailsShown.Should().BeEmpty("the refused drop of the other file did not start");
         vm.StatusMessage.Should().Be("Imported 1 of 1 file(s)");
+        await DisposeOnUiAsync(vm);
+    }
+
+    // ---- The walk of a dropped or listed folder (GitHub issue 335) ----------------------------------------------
+
+    [Fact]
+    public async Task ImportDroppedFiles_TheWalkOfAFolderBlocks_TheUiThreadIsFree_AndTheDialogListsTheFilesInTheOrderOfTheWalk()
+    {
+        // The decision: the walk goes through the file system service (the walk that the dialog uses too), off the UI
+        // thread, and the files of each folder come after the files of its folders.
+        var vm = await OpenAsync(await CreatePackageFileAsync("open.package", 1));
+        var folder = "/drop";
+        var own = ImportFile(folder, 5);
+        var inSub = ImportFile(Path.Combine(folder, "sub"), 6);
+        _fileSystem.SetupDirectory(folder);
+        using var gate = new CallGate(Timeout);
+        _fileSystem.OnGetFilesRecursive = _ => gate.Block();
+
+        await RunWithBlockedCallAsync(gate, "GetFilesRecursiveAsync", () => vm.ImportDroppedFilesAsync([folder]),
+            whileBlocked: async () =>
+            {
+                vm.IsBusy.Should().BeTrue();
+                vm.CanStopBusy.Should().BeTrue("Stop abandons a walk that waits");
+                await vm.ClosePackageCommand.ExecuteAsync(null);
+                vm.HasOpenPackage.Should().BeTrue("a close is refused while the walk waits");
+                _ops.BatchesShown.Should().BeEmpty("the dialog opens after the walk");
+            });
+
+        _fileSystem.OperationLog.Should().ContainSingle(o => o.StartsWith("GetFilesRecursiveAsync:", StringComparison.Ordinal))
+            .Which.Should().Be($"GetFilesRecursiveAsync: {folder}");
+        _ops.BatchesShown.Should().ContainSingle().Which.Items.Should().Equal(inSub, own);
+        vm.StatusMessage.Should().Be("Imported 2 of 2 file(s)");
+        await DisposeOnUiAsync(vm);
+    }
+
+    [Fact]
+    public async Task ImportBatchFiles_StopWhileTheWalkOfAFolderBlocks_ImportsNoFile_AndTheStatusSaysSo()
+    {
+        // The decision: Stop ends the walk at once, also while a listing waits; nothing is imported, no dialog opens,
+        // and the late answer is ignored.
+        var vm = await OpenAsync(await CreatePackageFileAsync("open.package", 1));
+        var folder = "/drop";
+        ImportFile(folder, 5);
+        var loose = ImportFile("/loose", 6);
+        _fileSystem.SetupDirectory(folder);
+        using var gate = new CallGate(Timeout);
+        // The listing of the folder blocks after the check of the token, so that the walk gives its list later.
+        _fileSystem.OnGetFilesRecursiveFolder = _ => gate.Block();
+
+        var late = await StopWhileBlockedAsync(vm, gate, "GetFilesRecursiveAsync",
+            () => vm.ImportBatchFilesAsync([loose, folder], "Batch Import"));
+
+        vm.StatusMessage.Should().Be(MainWindowViewModel.ImportWalkStoppedStatus);
+        var rows = vm.Resources.Select(r => r.Key).ToList();
+        (await ReleaseLateAsync(gate, late)).Should().BeAssignableTo<IReadOnlyList<string>>("the walk answers later");
+        _ops.BatchesShown.Should().BeEmpty("the dialog does not open after the stop, also when the walk answers later");
+        _ops.Messages.Should().BeEmpty();
+        vm.Resources.Select(r => r.Key).Should().Equal(rows);
+        vm.StatusMessage.Should().Be(MainWindowViewModel.ImportWalkStoppedStatus);
+        _fileSystem.OperationLog.Should().NotContain(o => o.StartsWith("ReadAllBytesAsync:", StringComparison.Ordinal));
+        await CheckAnotherCommandRunsAsync(vm);
+        await DisposeOnUiAsync(vm);
+    }
+
+    [Fact]
+    public async Task ImportBatchFiles_TheWalkOfAFolderFails_ImportsNoFile_AndAMessageShowsTheErrorAfterTheStateIsFree()
+    {
+        // The decision: a folder that cannot be listed ends the command with nothing imported (the walk is all or
+        // nothing, so a loose file of the same list is not imported either), and a message gives the reason.
+        var vm = await OpenAsync(await CreatePackageFileAsync("open.package", 1));
+        var folder = "/drop";
+        ImportFile(folder, 5);
+        var loose = ImportFile("/loose", 6);
+        _fileSystem.SetupDirectory(folder);
+        var before = vm.StatusMessage;
+        _fileSystem.OnGetFilesRecursive = _ => throw new UnauthorizedAccessException("access to /drop/private is denied");
+        var busyAtMessage = true;
+        _ops.WhileMessageIsShown = () =>
+        {
+            busyAtMessage = vm.IsBusy;
+            return Task.CompletedTask;
+        };
+
+        await Within(_ui.RunAsync(() => vm.ImportBatchFilesAsync([loose, folder], "Batch Import")), "the command ends");
+
+        vm.StatusMessage.Should().Be(before);
+        _ops.Messages.Should().ContainSingle().Which.Should()
+            .Be($"Could not read the folder {folder}. Nothing was imported.\n\naccess to /drop/private is denied");
+        _ops.MessageTitles.Should().Equal("Batch Import");
+        busyAtMessage.Should().BeFalse("the message shows after the state is released");
+        _ops.BatchesShown.Should().BeEmpty();
+        _fileSystem.OperationLog.Should().NotContain(o => o.StartsWith("ReadAllBytesAsync:", StringComparison.Ordinal));
+        await CheckAnotherCommandRunsAsync(vm);
         await DisposeOnUiAsync(vm);
     }
 
