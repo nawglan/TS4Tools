@@ -1059,6 +1059,8 @@ public class SimDataTuningCheckTests
     [InlineData("utf-16le", true, "ucs-2")]
     [InlineData("utf-16be", false, "ISO-10646-UCS-2")]
     [InlineData("utf-16le", true, "unicode")]
+    [InlineData("utf-16be", true, "ucs-4")]
+    [InlineData("utf-16be", true, "unicodeFFFE")]
     public void Read_Utf16WithADeclarationThatNamesAnotherEncoding_IsRefusedWithTheCause(string encoding, bool mark, string declared)
     {
         // An editor that saves a tuning as UTF-16 keeps encoding="utf-8". The parser of the game (expat 2.2.4)
@@ -1071,17 +1073,22 @@ public class SimDataTuningCheckTests
     }
 
     [Theory]
-    [InlineData("utf-16le", "<?xml version=\"1.0\" encoding=\"utf-16\"?>")]
-    [InlineData("utf-16be", "<?xml version=\"1.0\" encoding=\"UTF-16\"?>")]
-    [InlineData("utf-16le", "<?xml version='1.0' encoding = 'utf-16' standalone='yes'?>")]
-    [InlineData("utf-16le", "<?xml version=\"1.0\"?>")]
-    [InlineData("utf-16le", "")]
-    [InlineData("utf-16le", "<?xml version=\"1.0\" encoding=\"utf-16\"?><!-- encoding=\"utf-8\" -->")]
-    public void Read_Utf16WithADeclarationThatAgrees_OrWithNone_IsRead(string encoding, string declaration)
+    [InlineData("utf-16le", true, "<?xml version=\"1.0\" encoding=\"utf-16\"?>", "utf-16")]
+    [InlineData("utf-16be", true, "<?xml version=\"1.0\" encoding=\"UTF-16\"?>", "UTF-16")]
+    [InlineData("utf-16le", true, "<?xml version='1.0' encoding = 'utf-16' standalone='yes'?>", "utf-16")]
+    [InlineData("utf-16le", true, "<?xml version=\"1.0\"?>", null)]
+    [InlineData("utf-16le", true, "", null)]
+    [InlineData("utf-16le", true, "<?xml version=\"1.0\" encoding=\"utf-16\"?><!-- encoding=\"utf-8\" -->", "utf-16")]
+    // The name of the byte order of the data, as the parser of the game takes it.
+    [InlineData("utf-16le", true, "<?xml version=\"1.0\" encoding=\"utf-16le\"?>", "utf-16le")]
+    [InlineData("utf-16be", true, "<?xml version=\"1.0\" encoding=\"UTF-16BE\"?>", "UTF-16BE")]
+    [InlineData("utf-16le", false, "<?xml version=\"1.0\" encoding=\"UTF-16LE\"?>", "UTF-16LE")]
+    [InlineData("utf-16be", false, "<?xml version=\"1.0\" encoding=\"utf-16be\"?>", "utf-16be")]
+    public void Read_Utf16WithADeclarationThatAgrees_OrWithNone_IsRead(string encoding, bool mark, string declaration, string? declared)
     {
-        byte[] data = Encoded(declaration + "<I c=\"Buff\" i=\"buff\" m=\"buffs.buff\" n=\"x\" s=\"5\" />", encoding);
+        byte[] data = Encoded(declaration + "<I c=\"Buff\" i=\"buff\" m=\"buffs.buff\" n=\"x\" s=\"5\" />", encoding, mark);
 
-        TuningXml.Utf16DeclaredEncoding(data, out _)?.ToLowerInvariant().Should().Be("utf-16");
+        TuningXml.Utf16DeclaredEncoding(data, out _).Should().Be(declared);
         TuningXml.Read(data).Instances.Should().ContainSingle().Which.Name.Should().Be("x");
     }
 

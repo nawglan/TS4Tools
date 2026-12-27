@@ -81,7 +81,8 @@ Facts that the decision uses:
   in UTF-16 (little-endian and big-endian, each with and without a mark), in ISO-8859-1 by its declaration, and with
   a comment of 100,000 characters before the first element. It refused UTF-32, and UTF-16 with a declaration that
   names UTF-8. `ElementTree.parse` of Python 3.7.17 (with expat 2.5.0) gave the same result for each file.
-- A test in the game on 2026-12-27 (by the maintainer, on a Mac install) used three packages. Each holds one override of the interaction `mirror_PracticeSpeech`
+- A test in the game on 2026-12-27 (by the maintainer) used three packages. Each holds one override of the
+  interaction `mirror_PracticeSpeech`
   (`E882D22F:00000000:0000000000003543`) with the name "Sleep" in the place of "Practice Speech", and the three
   hold the same text. With no package the mirror showed "Practice Speech". With the tuning in UTF-8 it showed
   "Sleep". With the tuning in UTF-16 (little-endian, a byte order mark, `encoding="utf-16"`) it showed "Sleep" too:
@@ -102,8 +103,9 @@ Decision:
   it, with an error that names the cause and says what to do. An editor that saves a tuning as UTF-16 keeps
   `encoding="utf-8"` in the declaration, so this is the usual form of a UTF-16 tuning. The game does not load it
   (the test in the game above). The declaration can name `utf-16`, or `utf-16le` or `utf-16be` for that byte order,
-  as the parser of the game takes them. For the names `ucs-2`, `ISO-10646-UCS-2` and `unicode` the XML reader of
-  .NET read such data before, so a module tuning file of that form was compared in 0.7.0 and is an error now. The quick test takes it as tuning, so the SimData gets that error and
+  as the parser of the game takes them. For a few names (`ucs-2`, `ISO-10646-UCS-2`, `ucs-4`, `unicode` for
+  little-endian data, `unicodeFFFE` for big-endian data) the XML reader of .NET read such data before, so a module
+  tuning file of that form was compared in 0.7.0 and is an error now. The quick test takes it as tuning, so the SimData gets that error and
   not a silent "no tuning".
 - The rule changes for every caller at one time, because `CanBeTuning` is the one rule: the check, both commands and
   the application. A plain tuning of those two forms is now compared, and one that cannot be read gives an error to
@@ -136,12 +138,20 @@ Options that were not taken:
 
 Consequences: `simdata check` can give exit code 1, and `simdata update` can write, for a package for which 0.7.0
 found nothing (`CHANGELOG.md`). The tests of D-0012 that used a UTF-16 tuning as data that the check does not read
-use other data now. Three differences between the quick test, `TuningXml.Read` and the parser of the game stay.
+use other data now. These known differences between the quick test, `TuningXml.Read` and the parser of the game stay.
 Data with a document type declaration that holds a `>` (an internal subset) gets false from the quick test, and
 `TuningXml.Read` refuses every document type declaration on purpose, while the parser of the game reads one. A
 tuning in UTF-32 gets false, `TuningXml.Read` reads it, and the parser of the game does not. UTF-16 with no byte
 order mark that starts with white space gets false and `TuningXml.Read` refuses it, while the parser of the game
 reads it (it finds UTF-16 by a zero byte in the first two bytes). The first two are older than this decision.
+The quick test does not read the XML declaration, so data in UTF-8 whose declaration names another encoding gets
+true. The XML reader and the parser of the game then each decide by that name: both refuse `utf-16`, and for
+`windows-1252` the XML reader refuses the data and `ElementTree.parse` of Python 3.7.17 reads it. That is older
+than this decision too.
+
+Worth a new look: a game update with another Python or another expat, or a test in the game that shows that the
+game does not load one of the forms that the test above did not cover (UTF-16 with no byte order mark, big-endian
+UTF-16, a long comment before the first element).
 
 Links:
 

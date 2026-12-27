@@ -320,8 +320,10 @@ public static class TuningXml
     /// reads and the parser of the game does not. It gives false for UTF-16 with no mark that starts with white
     /// space, which the parser of the game reads and <see cref="Read"/> does not. Data with a document type
     /// declaration that holds a <c>&gt;</c> gives false: <see cref="Read"/> refuses every document type
-    /// declaration, and the parser of the game reads one. So false is no proof that <see cref="Read"/> refuses the
-    /// data, and true is no proof that it reads it.</para>
+    /// declaration, and the parser of the game reads one. It gives true for data in UTF-8 whose declaration names
+    /// another encoding: the XML reader and the parser of the game each decide by that name, and not always in the
+    /// same way. So false is no proof that <see cref="Read"/> refuses the data, and true is no proof that it reads
+    /// it. This list holds the known cases.</para>
     /// </remarks>
     public static bool LooksLikeTuning(ReadOnlySpan<byte> data)
     {
@@ -528,7 +530,7 @@ public static class TuningXml
             throw new ResourceFormatException($"The tuning file has {xml.Length} bytes, more than the limit of {MaxTuningFileSize}.");
         // UTF-16 data with a declaration that names another encoding. The parser of the game refuses it. The XML
         // reader refuses it for most names (utf-8, for example) with a message that does not name the cause, and it
-        // reads it for the names ucs-2, ISO-10646-UCS-2 and unicode. The test is made before the read, so that the
+        // reads it for a few names (ucs-2 and ucs-4, for example). The test is made before the read, so that the
         // result does not depend on what the XML reader does with such data.
         // The parser of the game takes the names UTF-16 and, for the byte order of the data, UTF-16LE or UTF-16BE.
         if (Utf16DeclaredEncoding(xml.Span, out bool bigEndian) is { } declared
