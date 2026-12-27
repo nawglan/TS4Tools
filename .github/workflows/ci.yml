@@ -15,6 +15,8 @@ jobs:
   # The job runs in the official Python 3.7 container image, so it does not depend on what a runner image has.
   # On Linux, actions/setup-python has Python 3.7 only for ubuntu-22.04 and older, and GitHub retires ubuntu-22.04
   # on 2027-04-17 (actions/runner-images#14254). The digest pins the image. Python 3.7 gets no new release.
+  # The ruleset protect-main of the repository requires this job by its name. A change that renames or removes the
+  # job must change the ruleset in the same step, or each pull request waits for a check that never reports.
   scripts-python-37:
     runs-on: ubuntu-latest
     container: python:3.7.17-bookworm@sha256:eedf63967cdb57d8214db38ce21f105003ed4e4d0358f02bedc057341bcf92a0
@@ -31,6 +33,8 @@ jobs:
           python --version
           python -m unittest discover -s scripts/tests
 
+  # The ruleset protect-main of the repository requires the three jobs of this matrix by their names, for example
+  # "build (ubuntu-latest)". A change of the job name or of the os list must change the ruleset in the same step.
   build:
     strategy:
       matrix:

@@ -41,8 +41,8 @@ jobs:
           PR_URL: ${{ github.event.pull_request.html_url }}
         run: gh pr comment "$PR_URL" --body "Major or unclassified update - not auto-approved, needs human review."
 
-      # The main ruleset requires the build jobs and scripts-python-37 of ci.yml. This step
-      # waits for every check of the pull request, also those that the ruleset does not require.
+      # The ruleset of main requires some jobs of ci.yml (the comments in ci.yml say which). This
+      # step waits for every check of the pull request, also those that the ruleset does not require.
       - name: Wait for CI
         if: steps.decide.outputs.merge == 'true'
         env:
