@@ -11,9 +11,10 @@ pull request of a release.
   such data before too, so no result changes: `unpack --use-s4s-filenames` keeps it binary and `simdata update`
   refuses it with `not-exact`. The reason was `the XML does not give back the same bytes`. Now it is, for example,
   `The SimData holds 264 bytes of rows that no value points at, the first at 0x360. The XML would not hold them and
-  would not give back the same data.` A text that no value points at gets the same sentence with `bytes of text`.
-  The text is in `binary-simdata.txt`, in the `note:` line of `extract` and in
-  the `refused` line of `simdata update`. A script that looks for the old text must look for the new one too.
+  would not give back the same data.` Characters that no value points at (a text, or Char8 values of a list) get the
+  same sentence with `of characters (texts or Char8 values)` in the place of `of rows`. The text is in
+  `binary-simdata.txt`, in the `note:` line of `extract` and in the `refused` line of `simdata update`. A script
+  that looks for the old text must look for the new one too.
 - `ts4tools simdata check` and `simdata update` write the reason of a module tuning file (type `0x03B33DDF`) that
   cannot be read one time (#365). 0.7.0 wrote the same long `error:` line for each SimData whose class can be in the
   file. Now the file gets one line, before the first of those SimData:

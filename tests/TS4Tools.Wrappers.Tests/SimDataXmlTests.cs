@@ -1000,7 +1000,7 @@ public class SimDataXmlTests
     }
 
     [Fact]
-    public void TryToExactXml_TextThatNoValuePointsAt_IsFalseWithAMessageOfItsOwn()
+    public void TryToExactXml_TextThatNoValuePointsAt_IsFalseWithTheMessageOfCharacters()
     {
         var data = ToBinary(Document(
             [("root", new Obj("Root", [("label", new Number("String", "abc"))]))],
@@ -1015,9 +1015,24 @@ public class SimDataXmlTests
 
         SimDataXml.TryToExactXmlWithReason(data, out _, out var reason).Should().BeFalse();
 
-        reason.Should().Be($"The SimData holds 1 bytes of text that no value points at, the first at 0x{text:X}. "
+        reason.Should().Be($"The SimData holds 1 byte of characters (texts or Char8 values) that no value points at, the first at 0x{text:X}. "
             + "The XML would not hold them and would not give back the same data.");
         Encoding.UTF8.GetString(SimDataXml.ToXml(data)).Should().Contain(">bc<");
+    }
+
+    [Fact]
+    public void TryToExactXml_Char8ItemsThatNoValuePointsAt_IsFalseWithTheMessageOfCharacters()
+    {
+        // The Char8 items of a list are in the table of characters, as the texts are. The cut leaves 2 of the 3.
+        var data = ToBinary(Document(
+            [("root", new Obj("Root", [("kids", new Vec([new Number("Char8", "65"), new Number("Char8", "66"), new Number("Char8", "67")]))]))],
+            [new SchemaDef("Root", 1, [("kids", "Vector")])]));
+        var firstRow = CutVectorOfTheInstance(data, 1);
+
+        SimDataXml.TryToExactXmlWithReason(data, out _, out var reason).Should().BeFalse();
+
+        reason.Should().Be($"The SimData holds 2 bytes of characters (texts or Char8 values) that no value points at, the first at 0x{firstRow + 1:X}. "
+            + "The XML would not hold them and would not give back the same data.");
     }
 
     [Fact]

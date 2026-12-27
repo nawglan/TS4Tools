@@ -36,13 +36,14 @@ public class SimDataTuningUpdateRealDataTests(ITestOutputHelper output)
 
     /// <summary>
     /// The causes that make game SimData not exact (issue #343): rows that no value points at, and a row that two
-    /// values point at. Both come from the writer of the game, not from this code. A text that two values point at,
-    /// or that no value points at, has the same message with the word "text". It is not known in the game data, so
-    /// it fails the test.
+    /// values point at. Both come from the writer of the game, not from this code. A text that two values point at
+    /// has the message of a shared row with the word "text". Characters (texts or Char8 values) that no value points
+    /// at have the message of the rows with the word "characters". Neither is known in the game data, so both fail
+    /// the test.
     /// </summary>
     private static bool IsKnownNotExactCause(string reason) =>
         (reason.StartsWith("The SimData holds ", StringComparison.Ordinal)
-            && reason.Contains(" bytes of rows that no value points at", StringComparison.Ordinal))
+            && reason.Contains(" of rows that no value points at", StringComparison.Ordinal))
         || (reason.Contains("holds bytes that another value of the SimData holds too", StringComparison.Ordinal)
             && SharedRowKinds.Any(kind => reason.StartsWith($"The {kind} at 0x", StringComparison.Ordinal)));
 
