@@ -67,13 +67,17 @@ public class SimDataXmlRealDataTests(ITestOutputHelper output)
     }
 
     /// <summary>
-    /// The two SimData of the game whose XML gives another byte layout. The XML keeps their values: a second
-    /// conversion gives the same XML.
+    /// The two SimData of the game that have no exact XML form (issue #343, <c>DECISIONS.md</c> D-0018). The offset of
+    /// their list <c>tests</c> points one row too early, so the XML holds the values that the offsets give, and not
+    /// the values that the game meant. Each gives its known reason, and the XML is stable: a second conversion gives
+    /// the same XML.
     /// </summary>
     [Theory]
-    [InlineData("EP06/SimulationFullBuild0.package", 0x009BC58Eu, 0x000000000002DF45ul)]
-    [InlineData("EP14/SimulationFullBuild0.package", 0x00224F51u, 0x00000000000528ADul)]
-    public async Task TwoKnownFiles_KeepTheirValues(string relativePath, uint group, ulong instance)
+    [InlineData("EP06/SimulationFullBuild0.package", 0x009BC58Eu, 0x000000000002DF45ul,
+        "The SimData holds 264 bytes of rows that no value points at, the first at 0x360. ")]
+    [InlineData("EP14/SimulationFullBuild0.package", 0x00224F51u, 0x00000000000528ADul,
+        "The variant value at 0x4B0 holds bytes that another value of the SimData holds too. ")]
+    public async Task KnownFiles_GiveTheKnownReason_AndStableXml(string relativePath, uint group, ulong instance, string reasonStart)
     {
         var path = RealDataCorpus.GamePath(relativePath);
         Assert.SkipUnless(File.Exists(path), $"{relativePath} not found");
@@ -83,7 +87,8 @@ public class SimDataXmlRealDataTests(ITestOutputHelper output)
         entry.Should().NotBeNull();
         var data = (await package.GetResourceDataAsync(entry!)).ToArray();
 
-        SimDataXml.TryToExactXml(data, out _).Should().BeFalse();
+        SimDataXml.TryToExactXmlWithReason(data, out _, out var reason).Should().BeFalse();
+        reason.Should().StartWith(reasonStart);
         var xml = SimDataXml.ToXml(data);
         SimDataXml.ToXml(SimDataXml.FromXml(xml)).Should().Equal(xml);
     }

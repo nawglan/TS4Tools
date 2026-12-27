@@ -880,6 +880,204 @@ public class SimDataXmlTests
         throw new InvalidOperationException("The table of Node rows was not found.");
     }
 
+    /// <summary>
+    /// A SimData of one instance with a vector of <paramref name="items"/> Node rows. When <paramref name="listed"/> is
+    /// less than <paramref name="items"/>, the count of the vector is cut to that number: the last rows stay in their
+    /// table and no value points at them, as in two SimData of the game (issue #343).
+    /// </summary>
+    private static byte[] RowsNoValuePointsAt(int items, int listed) => RowsNoValuePointsAt(items, listed, out _);
+
+    /// <summary>
+    /// <see cref="RowsNoValuePointsAt(int, int)"/>, with the position of the first row of the vector in
+    /// <paramref name="firstRow"/>.
+    /// </summary>
+    private static byte[] RowsNoValuePointsAt(int items, int listed, out int firstRow)
+    {
+        var data = ToBinary(Document(
+            [("root", new Obj("Root", [("kids", new Vec([.. Enumerable.Range(0, items).Select(i => (Value)new Obj("Node", [("x", new Number("Int32", i.ToString(CultureInfo.InvariantCulture)))]))]))]))],
+            [
+                new SchemaDef("Root", 1, [("kids", "Vector")]),
+                new SchemaDef("Node", 2, [("x", "Int32")]),
+            ]));
+
+        firstRow = CutVectorOfTheInstance(data, listed);
+        return data;
+    }
+
+    /// <summary>
+    /// Sets the count of the vector in the first column of the instance to <paramref name="listed"/>, and returns the
+    /// position of the first row of that vector. The offset of the vector stays as it is.
+    /// </summary>
+    private static int CutVectorOfTheInstance(byte[] data, int listed)
+    {
+        // The only column of the instance is the vector: offset, then count.
+        var row = InstanceRow(data);
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(row + 4), listed);
+        return row + BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(row));
+    }
+
+    /// <summary>The position of the first row of the table of the instances: the only table with a name.</summary>
+    private static int InstanceRow(byte[] data)
+    {
+        var tableCount = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(12));
+        for (var i = 0; i < tableCount; i++)
+        {
+            var entry = 32 + (28 * i);
+            if (BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(entry)) != 0x80000000)
+                return entry + 20 + BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(entry + 20));
+        }
+
+        throw new InvalidOperationException("The table of the instances was not found.");
+    }
+
+    /// <summary>
+    /// Exchanges the entries <paramref name="a"/> and <paramref name="b"/> of the list of tables. The rows stay where
+    /// they are, so the order of the list then differs from the order of the rows in the data.
+    /// </summary>
+    private static void SwapTableEntries(byte[] data, int a, int b)
+    {
+        var first = data.AsSpan(32 + (28 * a), 28).ToArray();
+        var second = data.AsSpan(32 + (28 * b), 28).ToArray();
+        Move(first, 28 * (b - a)).CopyTo(data.AsSpan(32 + (28 * b)));
+        Move(second, 28 * (a - b)).CopyTo(data.AsSpan(32 + (28 * a)));
+
+        // The offsets of an entry (name, schema, rows) are relative to their own position, so they change with it.
+        static byte[] Move(byte[] entry, int distance)
+        {
+            foreach (var field in (int[])[0, 8, 20])
+            {
+                var offset = BinaryPrimitives.ReadUInt32LittleEndian(entry.AsSpan(field));
+                if (offset != 0x80000000)
+                    BinaryPrimitives.WriteInt32LittleEndian(entry.AsSpan(field), (int)offset - distance);
+            }
+
+            return entry;
+        }
+    }
+
+    [Fact]
+    public void TryToExactXml_RowThatNoValuePointsAt_IsFalseWithTheCauseAndThePosition()
+    {
+        var data = RowsNoValuePointsAt(2, 1, out var firstRow);
+
+        SimDataXml.TryToExactXmlWithReason(data, out var xml, out var reason).Should().BeFalse();
+
+        xml.Should().BeNull();
+        // The row of the Node table that is left has 4 bytes (one Int32), and it is the second row of the vector.
+        reason.Should().Be($"The SimData holds 4 bytes of rows that no value points at, the first at 0x{firstRow + 4:X}. "
+            + "The XML would not hold them and would not give back the same data.");
+        var act = () => SimDataDecoder.DecodeExact(data);
+        act.Should().Throw<ResourceFormatException>().WithMessage("*rows that no value points at*");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TryToExactXml_RowsOfTwoTablesThatNoValuePointsAt_GivesTheirSumAndTheLowestPosition(bool swapTables)
+    {
+        // Each Node has a number and a vector of 2 numbers: a row of 12 bytes in the table of Node, and 2 rows of 4
+        // bytes in the table of Int32. The cut leaves the second Node and its 2 numbers with no value that points at
+        // them: 12 + 8 bytes in two tables.
+        var data = ToBinary(Document(
+            [("root", new Obj("Root", [("kids", new Vec([.. Enumerable.Range(0, 2).Select(i => (Value)new Obj("Node",
+                [("x", new Number("Int32", "7")), ("xs", new Vec([new Number("Int32", "1"), new Number("Int32", "2")]))]))]))]))],
+            [
+                new SchemaDef("Root", 1, [("kids", "Vector")]),
+                new SchemaDef("Node", 2, [("x", "Int32"), ("xs", "Vector")]),
+            ]));
+        BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(12)).Should().Be(3, "the tables are Root, Node and Int32");
+        var firstRow = CutVectorOfTheInstance(data, 1);
+
+        // With the entries of Node and Int32 exchanged, the list of tables names the table at the higher position
+        // first. The message still gives the lowest position.
+        if (swapTables)
+            SwapTableEntries(data, 1, 2);
+
+        SimDataXml.TryToExactXmlWithReason(data, out _, out var reason).Should().BeFalse();
+
+        reason.Should().Be($"The SimData holds 20 bytes of rows that no value points at, the first at 0x{firstRow + 12:X}. "
+            + "The XML would not hold them and would not give back the same data.");
+    }
+
+    [Fact]
+    public void TryToExactXml_RowWithATextThatNoValuePointsAt_GivesTheMessageOfTheRows()
+    {
+        // The cut leaves the second Node with no value that points at it, and so its text. The row is the cause, so
+        // the message is the one of the rows: 8 bytes, a number and the offset of the text.
+        var data = ToBinary(Document(
+            [("root", new Obj("Root", [("kids", new Vec([.. Enumerable.Range(0, 2).Select(i => (Value)new Obj("Node",
+                [("s", new Number("String", "abc")), ("x", new Number("Int32", "7"))]))]))]))],
+            [
+                new SchemaDef("Root", 1, [("kids", "Vector")]),
+                new SchemaDef("Node", 2, [("s", "String"), ("x", "Int32")]),
+            ]));
+        var firstRow = CutVectorOfTheInstance(data, 1);
+
+        SimDataXml.TryToExactXmlWithReason(data, out _, out var reason).Should().BeFalse();
+
+        reason.Should().Be($"The SimData holds 8 bytes of rows that no value points at, the first at 0x{firstRow + 8:X}. "
+            + "The XML would not hold them and would not give back the same data.");
+    }
+
+    [Fact]
+    public void TryToExactXml_TextThatNoValuePointsAt_IsFalseWithTheMessageOfCharacters()
+    {
+        var data = ToBinary(Document(
+            [("root", new Obj("Root", [("label", new Number("String", "abc"))]))],
+            [new SchemaDef("Root", 1, [("label", "String")])]));
+
+        // The only column of the instance is the offset of the text. One more makes the text "bc": no value points
+        // at the byte of "a", and each row of the other tables is still reached.
+        var row = InstanceRow(data);
+        var text = row + BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(row));
+        data[text].Should().Be((byte)'a');
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(row), text + 1 - row);
+
+        SimDataXml.TryToExactXmlWithReason(data, out _, out var reason).Should().BeFalse();
+
+        reason.Should().Be($"The SimData holds 1 byte of characters (texts or Char8 values) that no value points at, the first at 0x{text:X}. "
+            + "The XML would not hold them and would not give back the same data.");
+        Encoding.UTF8.GetString(SimDataXml.ToXml(data)).Should().Contain(">bc<");
+    }
+
+    [Fact]
+    public void TryToExactXml_Char8ItemsThatNoValuePointsAt_IsFalseWithTheMessageOfCharacters()
+    {
+        // The Char8 items of a list are in the table of characters, as the texts are. The cut leaves 2 of the 3.
+        var data = ToBinary(Document(
+            [("root", new Obj("Root", [("kids", new Vec([new Number("Char8", "65"), new Number("Char8", "66"), new Number("Char8", "67")]))]))],
+            [new SchemaDef("Root", 1, [("kids", "Vector")])]));
+        var firstRow = CutVectorOfTheInstance(data, 1);
+
+        SimDataXml.TryToExactXmlWithReason(data, out _, out var reason).Should().BeFalse();
+
+        reason.Should().Be($"The SimData holds 2 bytes of characters (texts or Char8 values) that no value points at, the first at 0x{firstRow + 1:X}. "
+            + "The XML would not hold them and would not give back the same data.");
+    }
+
+    [Fact]
+    public void ToXml_RowThatNoValuePointsAt_StillConverts()
+    {
+        var data = RowsNoValuePointsAt(2, 1);
+
+        var act = () => SimDataXml.ToXml(data);
+
+        act.Should().NotThrow();
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(3)]
+    public void TryToExactXml_EveryRowIsReached_IsExact(int items)
+    {
+        var data = RowsNoValuePointsAt(items, items);
+
+        SimDataXml.TryToExactXml(data, out var xml).Should().BeTrue();
+
+        SimDataXml.FromXml(xml!).Should().Equal(data);
+    }
+
     [Fact]
     public void TryToExactXml_SharedRows_IsFalseFast()
     {

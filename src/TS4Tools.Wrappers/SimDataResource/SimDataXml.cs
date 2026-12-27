@@ -328,8 +328,8 @@ public static class SimDataXml
     /// <param name="xml">The XML text when the result is true, else null.</param>
     /// <returns>
     /// True when the XML gives back the same bytes. False when the data is not valid SimData, when it has no XML
-    /// form, when the XML would give other bytes (for example another layout of the same values, or a row that many
-    /// values share), or when the XML would have more than 32 bytes for each byte of the data plus 64 KiB, or more than 8 MiB.
+    /// form, when the XML would give other bytes (for example another layout of the same values, a row that many
+    /// values share, or a row of a table, also a text, that no value points at), or when the XML would have more than 32 bytes for each byte of the data plus 64 KiB, or more than 8 MiB.
     /// </returns>
     /// <remarks>It is safe to call from many threads at once.</remarks>
     public static bool TryToExactXml(ReadOnlyMemory<byte> data, [NotNullWhen(true)] out byte[]? xml) =>
@@ -337,7 +337,8 @@ public static class SimDataXml
 
     /// <summary>
     /// <see cref="TryToExactXml"/> with the reason when the result is false: the
-    /// message of the decoder (bad data, no exact XML form, or the size limit), the message of the encoder for the
+    /// message of the decoder (bad data, no exact XML form such as a row that two values share or that no value points
+    /// at, or the size limit), the message of the encoder for the
     /// XML, or that the XML does not give back the same bytes. The messages cut the names from the data.
     /// </summary>
     internal static bool TryToExactXmlWithReason(ReadOnlyMemory<byte> data, [NotNullWhen(true)] out byte[]? xml,
@@ -347,7 +348,8 @@ public static class SimDataXml
         byte[] result;
         try
         {
-            // The exact mode stops at the first row that the XML would hold two times, and at MaxExactXmlBytes.
+            // The exact mode stops at the first row that the XML would hold two times, at rows that no value points at,
+            // and at MaxExactXmlBytes.
             result = SimDataDecoder.DecodeExact(data);
         }
         catch (ResourceFormatException ex)

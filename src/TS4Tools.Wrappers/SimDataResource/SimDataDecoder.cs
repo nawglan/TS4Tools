@@ -53,13 +53,17 @@ internal static class SimDataDecoder
     /// Converts binary SimData to XML text, as <see cref="Decode"/> does, for data that the XML can give back
     /// exactly. It stops with <see cref="ResourceFormatException"/> as soon as the XML cannot give back the data:
     /// when a row or a text is reached a second time, because the encoder writes each value of the XML in a row of its
-    /// own, or when the XML text passes <see cref="SimDataXml.MaxExactXmlBytes"/>.
+    /// own, when a row of a table is reached by no value, because the XML holds no such row (the rows of a table of type
+    /// Char8 are characters: the texts and the Char8 values), or when the XML text
+    /// passes <see cref="SimDataXml.MaxExactXmlBytes"/>.
     /// </summary>
     /// <remarks>
     /// Many references to the same rows are valid SimData, and <see cref="Decode"/> writes each of them. A small file
     /// can so give XML text up to <see cref="MaxXmlBytes"/> (a file of 21 KB took 1.7 GB of memory and 6 seconds). For
-    /// <see cref="SimDataXml.TryToExactXml"/> such text is of no use, because its answer would be false. No SimData of
-    /// the game of December 2026 or of the mods that were checked shares a row or a text.
+    /// <see cref="SimDataXml.TryToExactXml"/> such text is of no use, because its answer would be false. One SimData of
+    /// the game of December 2026 shares a row: <c>lifeMilestone_Life_AdoptedHorse</c> of EP14 (issue #343), where the
+    /// offset of a list is wrong. No other SimData of that game or of the mods that were checked shares a row, and
+    /// none shares a text.
     /// </remarks>
     public static byte[] DecodeExact(ReadOnlyMemory<byte> data) => new Reader(data, exact: true).Read();
 
@@ -162,6 +166,7 @@ internal static class SimDataDecoder
             _output.Hex32(u);
             _output.Raw("\">\n"u8);
             WriteInstances();
+            CheckAllRowsReached();
             WriteSchemas(schemaOrder);
             _output.Raw("</SimData>\n"u8);
             return _output.ToArray();
@@ -507,6 +512,63 @@ internal static class SimDataDecoder
                 }
 
                 _reached[i] = true;
+            }
+        }
+
+        /// <summary>
+        /// In the exact mode, stops when a row of a table is reached by no value. The rows of a table of type
+        /// <see cref="SimDataType.Char8"/> are characters: the texts, and the Char8 values of a list or a variant.
+        /// Characters that no value points at stop here too, with a message of their own. The names of tables,
+        /// schemas and columns are in no table and do not count.
+        /// </summary>
+        /// <remarks>
+        /// Found in game data of December 2026 (issue #343): 2 SimData of the game (<c>rankedStatistic_Fame</c> of EP06
+        /// and <c>lifeMilestone_Life_AdoptedHorse</c> of EP14) hold a list of lists whose offset is one row too early,
+        /// so some rows are reached by no value. The XML is a tree of values and cannot hold such a row, and the
+        /// encoder writes only rows that the XML holds. This check gives the cause at once, in place of an encode that
+        /// ends with a general message. Legacy s4pi has no counterpart: its writer does not run (see the file header).
+        /// No SimData of that game has characters that no value points at. The message for them differs, so that
+        /// the reason names what the bytes are.
+        /// </remarks>
+        private void CheckAllRowsReached()
+        {
+            if (_reached is null)
+            {
+                return;
+            }
+
+            var rows = default((long Missing, long First));
+            var characters = default((long Missing, long First));
+            foreach (var table in _tables)
+            {
+                ref var found = ref table.Type == SimDataType.Char8 ? ref characters : ref rows;
+
+                // Long arithmetic, as in ReadTables, which made sure that the rows are inside the data.
+                var end = table.Start + ((long)table.RowCount * table.RowSize);
+                for (long i = table.Start; i < end; i++)
+                {
+                    if (_reached[(int)i])
+                    {
+                        continue;
+                    }
+
+                    // The list of tables can have another order than the rows in the data.
+                    if (found.Missing++ == 0 || i < found.First)
+                    {
+                        found.First = i;
+                    }
+                }
+            }
+
+            // Rows first: a row that no value points at leaves its texts with no value too.
+            var (missing, first, what) = rows.Missing > 0
+                ? (rows.Missing, rows.First, "rows")
+                : (characters.Missing, characters.First, "characters (texts or Char8 values)");
+            if (missing > 0)
+            {
+                throw Error($"The SimData holds {missing.ToString(CultureInfo.InvariantCulture)} {(missing == 1 ? "byte" : "bytes")} of {what} that no "
+                    + $"value points at, the first at 0x{Hex(first)}. The XML would not hold them and would not give "
+                    + "back the same data.");
             }
         }
 

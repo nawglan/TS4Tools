@@ -49,6 +49,64 @@ Links:
 - The issue, the pull request, the design document.
 ```
 
+## D-0018: the XML form of SimData stays inexact for data with rows that no value points at
+
+- Date: 2026-12-26
+- Written: 2026-12-26
+- Status: accepted
+
+Context: `SimDataXml.TryToExactXml` gives the XML form of a SimData only when that XML gives back the same bytes,
+and `unpack --use-s4s-filenames` and `simdata update` depend on it. On the game data of December 2026, 3 game
+SimData of the `Simulation*.package` files failed this guard. Issue
+[#343](https://github.com/nawglan/TS4Tools/issues/343) asked for the cause and for a decision: make the XML form
+exact, or state why it cannot be.
+
+Decision: The XML form stays as it is, and these SimData stay inexact, because the cause is in the data of the game.
+The 3 resources are 2 SimData: `rankedStatistic_Fame` (`545AC67A:009BC58E:000000000002DF45`, EP06) and
+`lifeMilestone_Life_AdoptedHorse` (`545AC67A:00224F51:00000000000528AD`, in `SimulationFullBuild0` and
+`SimulationPreload` of EP14). The `ClientFullBuild0` package of each of the two packs holds one more copy, so 5
+resources of the game fail the guard. Both have a column `tests`, a list of lists of test variants, and each test of
+the kind `sim_info` holds a list of ages. The offset of `tests` points one row too early in the table of lists, at
+the list of ages of the first test. A reader that follows the offsets, as the decoder does, gets the ages in the
+place of the tests. The rows that the game meant for `tests` are reached by no value. In
+`lifeMilestone_Life_AdoptedHorse` the list of ages is reached two times. All other game SimData that were checked
+give back the same bytes.
+
+The exact decoder now makes sure that each row of each table is reached, and names the count and the first position
+of the rows that are not. The check covers characters too, because they are the rows of the tables of type Char8.
+Characters that no value points at (a text, or Char8 values of a list) get a message of their own (`of characters`
+in the place of `of rows`), so that the reason names what the bytes are. The real-data test
+`SimDataTuningUpdateRealDataTests` accepts only the 2 SimData that are known, by their keys. It reads the SimData of
+the `Simulation*.package` files that have a tuning, and each other one of them with no exact XML form fails the
+test. No test reads the SimData of the other packages of the packs for this. `SimDataXmlRealDataTests` makes sure
+that each of the 2 gives its known reason. The guide names the 2 SimData and the cause.
+
+Options that were not taken:
+
+- An XML form with more elements, which hold the rows that no value points at and the identity of a shared row. Sims
+  4 Studio does not write and does not read such elements, so the file would no longer be the XML form of Sims 4
+  Studio, which is the purpose of the form. The gain is 2 of the SimData of the game.
+- A decoder that corrects the offset of such a list. The XML would then hold the tests that the game meant, and not
+  what the bytes say. `FromXml` would write a correct SimData, which is not the same bytes, so the guard would still
+  give false. No test in the game shows how the game reads these rows.
+- A fixed count of 3 in the real-data test. The count belongs to one version of the game: a later version can
+  correct one of the SimData. The list of keys accepts that, and still fails for a new SimData.
+- A list of the reasons that the test accepts, by the text of the message. The first form of this change had it. A
+  message does not tell a known SimData from a new one with the same kind of defect, and each new wording of a
+  message changed what the test accepted.
+
+Consequences: `simdata update` refuses these SimData with `not-exact`, and `unpack --use-s4s-filenames` keeps them
+binary. A mod that changes one of them edits it in the application, which writes a cell into the bytes. If a later
+game version has many SimData of this kind, or if a test in the game shows that the game reads the rows that no
+value points at, the first option is worth a new look.
+
+Links:
+
+- Issue [#343](https://github.com/nawglan/TS4Tools/issues/343)
+- [`docs/superpowers/specs/2026-12-17-simdata-xml-design.md`](docs/superpowers/specs/2026-12-17-simdata-xml-design.md),
+  the design of the XML form, with a later fact for this decision
+- `docs/agent-guide.md`, "simdata update"
+
 ## D-0017: the scripts run on the Python version of the game, and the Blender scripts on the Python of Blender
 
 - Date: 2026-12-26
