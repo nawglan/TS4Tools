@@ -417,6 +417,9 @@ public sealed class MockFileSystemService : IFileSystemService
     /// </summary>
     public Task CreateDirectoryAsync(string path) => Task.Run(() => CreateDirectory(path));
 
+    /// <summary>Whether a search pattern ignores letter case on this system (see <see cref="GetFileNamesAsync"/>).</summary>
+    internal static bool PatternIgnoresCase => OperatingSystem.IsWindows() || OperatingSystem.IsMacOS();
+
     /// <summary>
     /// Runs at the start of <see cref="GetFileNamesAsync"/>, on its thread-pool thread, with the folder: a test can
     /// record the thread, or block the call.
@@ -425,10 +428,18 @@ public sealed class MockFileSystemService : IFileSystemService
 
     /// <summary>
     /// The names of the files of the mock (bytes and text) whose folder is <paramref name="folder"/> and whose names
-    /// match <paramref name="searchPattern"/> (<c>*</c> and <c>?</c>, case ignored), on a thread-pool thread as the
-    /// real service does, in order of name. The mock holds no folder of a file, so a file counts also when its folder
+    /// match <paramref name="searchPattern"/> (<c>*</c> and <c>?</c>; the letter case counts as in the real service, see below), on a
+    /// thread-pool thread as the real service does, in order of name. The mock holds no folder of a file, so a file counts also when its folder
     /// was not set up. It logs "GetFileNamesAsync".
     /// </summary>
+    /// <remarks>
+    /// The pattern follows the system, as in <c>FileSystemService.GetFileNamesAsync</c>, which uses
+    /// <see cref="MatchCasing.PlatformDefault"/>. Its documentation says "matches using the default casing for the
+    /// current platform", and the .NET source (<c>PathInternal.IsCaseSensitive</c>) makes that case sensitive on Linux
+    /// and case insensitive on Windows and on Apple systems (macOS). The folder of a file, and the dictionaries of the
+    /// mock, ignore the case on purpose, so the final <c>Distinct</c> with the same rule stays right: the dictionaries
+    /// cannot hold two names that differ only in case.
+    /// </remarks>
     public Task<IReadOnlyList<string>> GetFileNamesAsync(string folder, string searchPattern) =>
         Task.Run<IReadOnlyList<string>>(() =>
         {
@@ -442,7 +453,7 @@ public sealed class MockFileSystemService : IFileSystemService
                 return _files.Keys.Concat(_textFiles.Keys)
                     .Where(f => string.Equals(Path.GetDirectoryName(f), trimmed, StringComparison.OrdinalIgnoreCase))
                     .Select(f => Path.GetFileName(f))
-                    .Where(n => System.IO.Enumeration.FileSystemName.MatchesSimpleExpression(searchPattern, n))
+                    .Where(n => System.IO.Enumeration.FileSystemName.MatchesSimpleExpression(searchPattern, n, ignoreCase: PatternIgnoresCase))
                     .Distinct(StringComparer.OrdinalIgnoreCase)
                     .Order(StringComparer.Ordinal)
                     .ToArray();

@@ -1119,6 +1119,41 @@ public class FileSystemServiceTests
         }
     }
 
+    /// <summary>
+    /// The real service matches the pattern with MatchCasing.PlatformDefault: letter case counts on Linux and does not
+    /// on Windows and macOS. One file and no second file that differs only in case: on a file system that ignores case
+    /// that name cannot exist.
+    /// </summary>
+    [Fact]
+    public async Task FileSystemService_GetFileNamesAsync_PatternCaseFollowsTheSystem()
+    {
+        var folder = NewTempFolder();
+        try
+        {
+            await File.WriteAllBytesAsync(Path.Combine(folder, "Edit.bin"), [1], TestContext.Current.CancellationToken);
+
+            (await FileSystemService.Instance.GetFileNamesAsync(folder, "Edit.*")).Should().Equal("Edit.bin");
+            (await FileSystemService.Instance.GetFileNamesAsync(folder, "EDIT.*")).Should().Equal(
+                MockFileSystemService.PatternIgnoresCase ? ["Edit.bin"] : []);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    /// <summary>The mock gives the same answer as <see cref="FileSystemService_GetFileNamesAsync_PatternCaseFollowsTheSystem"/>.</summary>
+    [Fact]
+    public async Task MockFileSystemService_GetFileNamesAsync_PatternCaseFollowsTheSystem()
+    {
+        var mock = new MockFileSystemService();
+        mock.SetupFile("/mock/folder/Edit.bin", [1]);
+
+        (await mock.GetFileNamesAsync("/mock/folder", "Edit.*")).Should().Equal("Edit.bin");
+        (await mock.GetFileNamesAsync("/mock/folder", "EDIT.*")).Should().Equal(
+            MockFileSystemService.PatternIgnoresCase ? ["Edit.bin"] : []);
+    }
+
     /// <summary>A progress that reports on the thread of the work (<see cref="Progress{T}"/> would post).</summary>
     private sealed class SyncProgress(Action<int> report) : IProgress<int>
     {
