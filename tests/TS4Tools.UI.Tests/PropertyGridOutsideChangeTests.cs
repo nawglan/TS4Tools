@@ -741,7 +741,7 @@ public sealed class PropertyGridOutsideChangeTests : IAsyncDisposable
         holder.Payload.Should().Equal(1, 2);
         notices.Should().HaveCount(2);
         notices[1].Text.Should().StartWith("Hex edit of Payload not applied: its property grid row is gone")
-            .And.EndWith($"The edited data was kept: {ErrorText.Redact(kept)}. Tools > Open Kept Edits Folder opens its folder.");
+            .And.EndWith($"The edited data was kept: {ErrorText.Redact(kept)}. Find it later with Tools > Open Kept Edits Folder");
         notices[1].KeptFile.Should().Be(kept, "the receiver gets the full path, to keep the notice in view");
     }
 

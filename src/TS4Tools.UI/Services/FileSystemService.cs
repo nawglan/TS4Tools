@@ -211,14 +211,29 @@ public sealed class FileSystemService : IFileSystemService
             Directory.CreateDirectory(path);
         });
 
+    /// <summary>Directory.Exists, which answers false for every path that the system refuses.</summary>
+    private static bool FolderExists(string folder)
+    {
+        try
+        {
+            return Directory.Exists(folder);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
+            or NotSupportedException or System.Security.SecurityException)
+        {
+            return false;
+        }
+    }
+
     /// <inheritdoc />
     /// <remarks>
     /// The match is simple (<see cref="MatchType.Simple"/>): with the Win32 match of Windows, <c>*.bin</c> also takes
-    /// <c>x.bin2</c>, and <c>?</c> also takes no character at the end of a name. A folder that cannot be read (also a
-    /// folder below it) gives no error.
+    /// <c>x.bin2</c>, and <c>?</c> also takes no character at the end of a name. The listing does not skip what the
+    /// system refuses (<see cref="EnumerationOptions.IgnoreInaccessible"/> is off): with it on, a folder that cannot be
+    /// read gives an empty list with no error, and the caller would take the folder for an empty one (issue #377).
     /// </remarks>
-    public Task<IReadOnlyList<string>> GetFileNamesAsync(string folder, string searchPattern)
-        => Task.Run<IReadOnlyList<string>>(() =>
+    public Task<IReadOnlyList<string>?> GetFileNamesAsync(string folder, string searchPattern)
+        => Task.Run<IReadOnlyList<string>?>(() =>
         {
             Work(nameof(GetFileNamesAsync), folder);
             try
@@ -226,7 +241,7 @@ public sealed class FileSystemService : IFileSystemService
                 var options = new EnumerationOptions
                 {
                     MatchType = MatchType.Simple,
-                    IgnoreInaccessible = true,
+                    IgnoreInaccessible = false,
                     RecurseSubdirectories = false,
                 };
                 return Directory.EnumerateFiles(folder, searchPattern, options)
@@ -237,8 +252,10 @@ public sealed class FileSystemService : IFileSystemService
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
                 or NotSupportedException or System.Security.SecurityException)
             {
-                // DirectoryNotFoundException is an IOException: a missing folder gives an empty list.
-                return [];
+                // No folder with that path (it is missing, a file has the path, or the system refuses the path): an
+                // empty list. The systems do not agree on the exception for a path that is a file, so the folder is
+                // looked for here. A folder that is there and gave an error could not be listed: null.
+                return FolderExists(folder) ? null : [];
             }
         });
 

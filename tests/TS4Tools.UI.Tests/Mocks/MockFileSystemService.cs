@@ -430,6 +430,17 @@ public sealed class MockFileSystemService : IFileSystemService
     /// </summary>
     public Task CreateDirectoryAsync(string path) => Task.Run(() => CreateDirectory(path));
 
+    private readonly HashSet<string> _unlistable = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Configures a folder whose files cannot be listed: <see cref="GetFileNamesAsync"/> answers null for it, as the
+    /// real service does for a folder that exists and gives an error (no permission, an IO error).
+    /// </summary>
+    public void SetupUnlistable(string folder)
+    {
+        lock (_lock) _unlistable.Add(Path.TrimEndingDirectorySeparator(folder));
+    }
+
     /// <summary>Whether a search pattern ignores letter case on this system (see <see cref="GetFileNamesAsync"/>).</summary>
     internal static bool PatternIgnoresCase => OperatingSystem.IsWindows() || OperatingSystem.IsMacOS();
 
@@ -443,7 +454,8 @@ public sealed class MockFileSystemService : IFileSystemService
     /// The names of the files of the mock (bytes and text) whose folder is <paramref name="folder"/> and whose names
     /// match <paramref name="searchPattern"/> (<c>*</c> and <c>?</c>; the letter case counts as in the real service, see below), on a
     /// thread-pool thread as the real service does, in order of name. The mock holds no folder of a file, so a file counts also when its folder
-    /// was not set up. It logs "GetFileNamesAsync".
+    /// was not set up. A folder of <see cref="SetupUnlistable"/> gives null, as the real service does for a folder that
+    /// exists and cannot be listed. It logs "GetFileNamesAsync".
     /// </summary>
     /// <remarks>
     /// The pattern follows the system, as in <c>FileSystemService.GetFileNamesAsync</c>, which uses
@@ -453,8 +465,8 @@ public sealed class MockFileSystemService : IFileSystemService
     /// mock, ignore the case on purpose, so the final <c>Distinct</c> with the same rule stays right: the dictionaries
     /// cannot hold two names that differ only in case.
     /// </remarks>
-    public Task<IReadOnlyList<string>> GetFileNamesAsync(string folder, string searchPattern) =>
-        Task.Run<IReadOnlyList<string>>(() =>
+    public Task<IReadOnlyList<string>?> GetFileNamesAsync(string folder, string searchPattern) =>
+        Task.Run<IReadOnlyList<string>?>(() =>
         {
             if (OnGetFileNames is { } onGetFileNames) FakeFailures.Run(nameof(OnGetFileNames), () => onGetFileNames(folder), FakeFailureScope.AssertionsOnly);
             Log($"GetFileNamesAsync: {folder} {searchPattern}");
@@ -463,6 +475,7 @@ public sealed class MockFileSystemService : IFileSystemService
             var trimmed = Path.GetDirectoryName(Path.Combine(Path.TrimEndingDirectorySeparator(folder), "x"));
             lock (_lock)
             {
+                if (_unlistable.Contains(Path.TrimEndingDirectorySeparator(folder))) return null;
                 return _files.Keys.Concat(_textFiles.Keys)
                     .Where(f => string.Equals(Path.GetDirectoryName(f), trimmed, StringComparison.OrdinalIgnoreCase))
                     .Select(f => Path.GetFileName(f))

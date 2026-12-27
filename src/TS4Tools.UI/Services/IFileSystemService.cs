@@ -127,12 +127,14 @@ public interface IFileSystemService
     /// <summary>
     /// The names (with no folder) of the files directly in <paramref name="folder"/> whose names match
     /// <paramref name="searchPattern"/>, off the calling thread (see the remarks of the interface). The pattern takes
-    /// <c>*</c> and <c>?</c> and no other wildcard. The list is empty when the folder is missing or cannot be read: the
+    /// <c>*</c> and <c>?</c> and no other wildcard. The list is empty when no folder has that path (it is missing, or
+    /// a file has the path). The answer is null when the folder exists and its files cannot be listed (no permission,
+    /// an IO error): the caller then does not know what the folder holds, and must not say that it holds nothing. The
     /// call never throws for a missing folder, an IO error or a missing permission.
     /// </summary>
     /// <param name="folder">The folder.</param>
     /// <param name="searchPattern">The pattern of the names, such as <c>S4_*</c>.</param>
-    Task<IReadOnlyList<string>> GetFileNamesAsync(string folder, string searchPattern);
+    Task<IReadOnlyList<string>?> GetFileNamesAsync(string folder, string searchPattern);
 
     /// <summary>
     /// The full paths of every file below <paramref name="folder"/>, also in its folders at any depth, off the calling

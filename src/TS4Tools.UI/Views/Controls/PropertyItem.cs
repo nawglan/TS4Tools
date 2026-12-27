@@ -408,7 +408,7 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
     /// </remarks>
     /// <param name="keptFile">
     /// The file that keeps data that was not applied, or null. The text of the notice gets a sentence that names
-    /// it and the command that opens its folder, so the text and <see cref="PropertyNotice.KeptFile"/> cannot differ.
+    /// it and the command that leads back to it, so the text and <see cref="PropertyNotice.KeptFile"/> cannot differ.
     /// </param>
     internal void Notify(string text, string? keptFile = null)
     {

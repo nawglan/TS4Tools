@@ -156,7 +156,7 @@ public partial class MainWindowViewModel
     /// <summary>
     /// Puts the full text of the status bar on the clipboard (issue #253). The status bar cuts a long status, and its
     /// tooltip needs the mouse and cannot be copied, but the status can hold a path that the user needs, for example
-    /// "The edited data was kept: &lt;file&gt;. Tools &gt; Open Kept Edits Folder opens its folder.".
+    /// "The edited data was kept: &lt;file&gt;. Find it later with Tools &gt; Open Kept Edits Folder".
     /// </summary>
     /// <remarks>
     /// No legacy counterpart: s4pe has no status bar for these texts (its only status text is the progress label
@@ -1415,8 +1415,8 @@ public partial class MainWindowViewModel
         ExternalEditFile.NewName(key, extension, resourceName, Clock);
 
     /// <summary>
-    /// The end of a "changes not committed" status message: where the edited data was kept, and the command that opens
-    /// its folder (<see cref="ExternalEditFolder.KeptFileHint"/>, a sentence of its own after the path). The path is redacted
+    /// The end of a "changes not committed" status message: where the edited data was kept, and the command that leads
+    /// back to it (<see cref="ExternalEditFolder.KeptFileHint"/>, a sentence of its own after the path). The path is redacted
     /// (<see cref="ErrorText.Redact"/>): it is in the folder of kept edits below the Documents folder, or in the temp
     /// folder, and both are below the user profile on most systems. The message reports a failure that users paste
     /// into issues.

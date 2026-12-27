@@ -964,6 +964,38 @@ public class FileSystemServiceTests
         }
     }
 
+    /// <summary>
+    /// A folder that exists and cannot be listed gives null, and not an empty list (issue #377): the caller must not
+    /// take it for an empty folder. A path with no folder (missing, or a file) gives an empty list.
+    /// </summary>
+    [Fact]
+    public async Task FileSystemService_GetFileNamesAsync_AFolderThatCannotBeListed_GivesNull()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Skip("the test takes the permission away with a Unix file mode");
+            return;
+        }
+        Assert.SkipWhen(Environment.IsPrivilegedProcess, "a privileged process can list any folder");
+        var root = NewTempFolder();
+        var locked = Path.Combine(root, "locked");
+        try
+        {
+            WriteFile(root, "a.txt");
+            WriteFile(root, "locked", "S4_b.txt");
+            File.SetUnixFileMode(locked, UnixFileMode.None);
+
+            (await FileSystemService.Instance.GetFileNamesAsync(locked, "S4_*")).Should().BeNull();
+            (await FileSystemService.Instance.GetFileNamesAsync(Path.Combine(root, "none"), "*")).Should().BeEmpty();
+            (await FileSystemService.Instance.GetFileNamesAsync(Path.Combine(root, "a.txt"), "*")).Should().BeEmpty();
+        }
+        finally
+        {
+            File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     [Fact]
     public async Task FileSystemService_GetFilesRecursiveAsync_AFolderThatCannotBeListed_FailsTheWalk()
     {
@@ -1188,8 +1220,10 @@ public class FileSystemServiceTests
             await File.WriteAllBytesAsync(Path.Combine(folder, "Edit.bin"), [1], TestContext.Current.CancellationToken);
 
             (await FileSystemService.Instance.GetFileNamesAsync(folder, "Edit.*")).Should().Equal("Edit.bin");
+            // The rule is stated here from the system, and not taken from the mock: the test of the mock below
+            // compares the mock with it.
             (await FileSystemService.Instance.GetFileNamesAsync(folder, "EDIT.*")).Should().Equal(
-                MockFileSystemService.PatternIgnoresCase ? ["Edit.bin"] : []);
+                OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? ["Edit.bin"] : []);
         }
         finally
         {
@@ -1206,7 +1240,7 @@ public class FileSystemServiceTests
 
         (await mock.GetFileNamesAsync("/mock/folder", "Edit.*")).Should().Equal("Edit.bin");
         (await mock.GetFileNamesAsync("/mock/folder", "EDIT.*")).Should().Equal(
-            MockFileSystemService.PatternIgnoresCase ? ["Edit.bin"] : []);
+            OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? ["Edit.bin"] : []);
     }
 
     /// <summary>A progress that reports on the thread of the work (<see cref="Progress{T}"/> would post).</summary>

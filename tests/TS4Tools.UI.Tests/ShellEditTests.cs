@@ -758,7 +758,7 @@ public sealed class ShellEditTests
 
         mockFs.WrittenFiles.Should().ContainKey(editorFile!);
         vm.StatusMessage.Should().Be(
-            $"Hex editor error: the file is in use. The file of the editor was kept, because it can hold changes: {editorFile}. Tools > Open Kept Edits Folder opens its folder.");
+            $"Hex editor error: the file is in use. The file of the editor was kept, because it can hold changes: {editorFile}. Find it later with Tools > Open Kept Edits Folder");
     }
 
     [Fact]

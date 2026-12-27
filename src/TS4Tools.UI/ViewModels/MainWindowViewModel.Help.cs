@@ -180,8 +180,9 @@ public partial class MainWindowViewModel
     /// <item>The folder of kept edits exists: the command opens it. The status says how many files of external edits
     /// it holds, also when it holds none, and adds the count of such files in the temporary folder when there are
     /// some. The application never deletes a file of the folder (DECISIONS.md, D-0013, and issue #377: it offers no
-    /// cleanup), so the count shows the user the files that a crash or a run that did not end left there. A folder
-    /// that exists but cannot be listed counts 0 (<see cref="CountExternalEditFilesAsync"/>).</item>
+    /// cleanup), so the count shows the user the files that a crash or a run that did not end left there. For a
+    /// folder that exists and cannot be listed, the status says that the application could not list its files, and
+    /// the same for the temporary folder (<see cref="CountExternalEditFilesAsync"/>).</item>
     /// <item>No folder of kept edits (or no Documents folder), and such files in the temporary folder: the command
     /// opens the temporary folder and says how many such files it holds.</item>
     /// <item>No folder of kept edits and no such file: the command opens nothing, and the status says where it
@@ -202,30 +203,44 @@ public partial class MainWindowViewModel
         var folder = ExternalEditFolder.Of(_fileSystem);
         var kind = folder == null ? PathKind.None : (await _fileSystem.GetPathKindsAsync([folder]))[0];
 
+        // What the status says about a temporary folder that could not be listed: its files are not known, so the
+        // status must not say that it holds none.
+        var tempNotListed = $"The application could not list the temporary folder {ErrorText.Redact(temp)}";
+
         if (folder != null && kind == PathKind.Directory)
         {
             var inFolder = await CountExternalEditFilesAsync(folder);
-            var opened = $"Opened the folder of kept edits: {ErrorText.Redact(folder)}. It holds {FilesOfEdits(inFolder)}"
-                + (inTemp > 0 ? $". The temporary folder {ErrorText.Redact(temp)} holds {FilesOfEdits(inTemp)} too" : "");
+            var opened = $"Opened the folder of kept edits: {ErrorText.Redact(folder)}. "
+                + (inFolder is { } count ? $"It holds {FilesOfEdits(count)}" : "The application could not list its files")
+                + inTemp switch
+                {
+                    null => $". {tempNotListed}",
+                    > 0 => $". The temporary folder {ErrorText.Redact(temp)} holds {FilesOfEdits(inTemp.Value)} too",
+                    _ => "",
+                };
             await OpenAndReportAsync(folder, opened, error => OpenFolderFailedMessage(folder, error));
             return;
         }
 
         if (inTemp > 0)
         {
-            var opened = $"Opened the temporary folder {ErrorText.Redact(temp)}. It holds {FilesOfEdits(inTemp)}. "
+            var opened = $"Opened the temporary folder {ErrorText.Redact(temp)}. It holds {FilesOfEdits(inTemp.Value)}. "
                 + (inTemp == 1 ? "Its name starts" : "Their names start") + " with S4_ or ts4tools_";
             await OpenAndReportAsync(temp, opened, error => OpenFolderFailedMessage(temp, error));
             return;
         }
 
-        var inTempText = $"No file of an external edit is in the temporary folder {ErrorText.Redact(temp)}";
+        var inTempText = inTemp == null
+            ? tempNotListed
+            : $"No file of an external edit is in the temporary folder {ErrorText.Redact(temp)}";
         StatusMessage = folder == null
             ? $"{inTempText}. The system gives no Documents folder"
             : kind switch
             {
                 PathKind.File => $"{inTempText}. {ErrorText.Redact(folder)} is a file, not a folder",
                 PathKind.Inaccessible => $"{inTempText}. The application could not look at {ErrorText.Redact(folder)}",
+                _ when inTemp == null => $"No file of an external edit is in {ErrorText.Redact(folder)} (it does not "
+                    + $"exist). {tempNotListed}",
                 _ => $"No file of an external edit is in {ErrorText.Redact(folder)} (it does not exist) or in the "
                     + $"temporary folder {ErrorText.Redact(temp)}",
             };
@@ -245,13 +260,19 @@ public partial class MainWindowViewModel
 
     /// <summary>
     /// The number of files of external edits directly in <paramref name="folder"/>
-    /// (<see cref="ExternalEditFile.IsExternalEditFileName"/>), listed off the UI thread. A folder that cannot be read
-    /// counts 0.
+    /// (<see cref="ExternalEditFile.IsExternalEditFileName"/>), listed off the UI thread. A folder that is missing
+    /// counts 0. A folder that exists and cannot be listed gives null: the count is not known
+    /// (<see cref="IFileSystemService.GetFileNamesAsync"/>).
     /// </summary>
-    private async Task<int> CountExternalEditFilesAsync(string folder)
+    private async Task<int?> CountExternalEditFilesAsync(string folder)
     {
-        var resourceFiles = await _fileSystem.GetFileNamesAsync(folder, "S4_*");
-        var rowFiles = await _fileSystem.GetFileNamesAsync(folder, ExternalEditFile.PropertyHexEditPrefix + "*.bin");
+        if (await _fileSystem.GetFileNamesAsync(folder, "S4_*") is not { } resourceFiles) return null;
+        if (await _fileSystem.GetFileNamesAsync(folder, ExternalEditFile.PropertyHexEditPrefix + "*.bin")
+            is not { } rowFiles)
+        {
+            return null;
+        }
+
         return resourceFiles.Concat(rowFiles).Distinct(StringComparer.Ordinal)
             .Count(ExternalEditFile.IsExternalEditFileName);
     }

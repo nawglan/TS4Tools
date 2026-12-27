@@ -274,7 +274,7 @@ public sealed class KeptEditsFolderTests
 
         Path.GetDirectoryName(editorFile).Should().Be(MockTempFolder);
         fs.WrittenFiles.Keys.Should().NotContain(f => f.StartsWith(MockEditsFolder, StringComparison.Ordinal));
-        vm.StatusMessage.Should().Be($"Text editor error: the file is in use. The edited data was kept: {editorFile}. Tools > Open Kept Edits Folder opens its folder.");
+        vm.StatusMessage.Should().Be($"Text editor error: the file is in use. The edited data was kept: {editorFile}. Find it later with Tools > Open Kept Edits Folder");
         fs.BeforeReadBytes = null;
         await vm.DisposeAsync();
     }
@@ -531,6 +531,62 @@ public sealed class KeptEditsFolderTests
         opened.Should().BeEmpty();
         vm.StatusMessage.Should().Be(
             $"No file of an external edit is in the temporary folder /tmp/mock. {MockEditsFolder} is a file, not a folder");
+        await vm.DisposeAsync();
+    }
+
+    /// <summary>
+    /// A folder that exists and cannot be listed has no known count (issue #377): the status must not say that it
+    /// holds no file.
+    /// </summary>
+    [Theory]
+    [InlineData(true, false, "The application could not list its files")]
+    [InlineData(false, true, "It holds no file of an external edit. The application could not list the temporary folder /tmp/mock")]
+    [InlineData(true, true, "The application could not list its files. The application could not list the temporary folder /tmp/mock")]
+    public async Task OpenKeptEditsFolder_AFolderCannotBeListed_SaysSo_AndGivesNoCount(bool edits, bool temp, string end)
+    {
+        var fs = new MockFileSystemService();
+        fs.SetupDirectory(MockEditsFolder);
+        // A folder that cannot be listed holds a file of an edit: the status must not count it, and must not say "no file".
+        if (edits)
+        {
+            fs.SetupFile(Path.Combine(MockEditsFolder, RunFile), [1]);
+            fs.SetupUnlistable(MockEditsFolder);
+        }
+
+        if (temp)
+        {
+            fs.SetupFile(Path.Combine("/tmp/mock", RunFile), [2]);
+            fs.SetupUnlistable("/tmp/mock");
+        }
+
+        var opened = new List<string>();
+        var vm = await CreateForOpenAsync(fs, opened);
+
+        await vm.OpenKeptEditsFolderCommand.ExecuteAsync(null);
+
+        opened.Should().Equal(MockEditsFolder);
+        vm.StatusMessage.Should().Be($"Opened the folder of kept edits: {MockEditsFolder}. {end}");
+        await vm.DisposeAsync();
+    }
+
+    [Theory]
+    [InlineData("none", "No file of an external edit is in {0} (it does not exist). The application could not list the temporary folder /tmp/mock")]
+    [InlineData("file", "The application could not list the temporary folder /tmp/mock. {0} is a file, not a folder")]
+    [InlineData("inaccessible", "The application could not list the temporary folder /tmp/mock. The application could not look at {0}")]
+    public async Task OpenKeptEditsFolder_NoFolder_AndTempCannotBeListed_SaysSo_AndOpensNothing(string kind, string status)
+    {
+        var fs = new MockFileSystemService();
+        if (kind == "file") fs.SetupFile(MockEditsFolder, [1]);
+        if (kind == "inaccessible") fs.SetupInaccessible(MockEditsFolder);
+        fs.SetupFile(Path.Combine("/tmp/mock", RunFile), [2]);
+        fs.SetupUnlistable("/tmp/mock");
+        var opened = new List<string>();
+        var vm = await CreateForOpenAsync(fs, opened);
+
+        await vm.OpenKeptEditsFolderCommand.ExecuteAsync(null);
+
+        opened.Should().BeEmpty();
+        vm.StatusMessage.Should().Be(string.Format(CultureInfo.InvariantCulture, status, MockEditsFolder));
         await vm.DisposeAsync();
     }
 
