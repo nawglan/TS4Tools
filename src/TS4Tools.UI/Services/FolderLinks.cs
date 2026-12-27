@@ -31,9 +31,30 @@ internal enum LinkEnd
 internal static class FolderLinks
 {
     /// <summary>
-    /// Compares the names in a path: without letter case, except on Linux, whose file systems tell the case.
+    /// Compares the names in a path as most file systems of the system do: without letter case, except on Linux. It
+    /// is a guess from the system, not a fact about one folder: macOS can have a volume that tells the case, and so can
+    /// one folder of Windows. Use it for paths that a user gives, and for a walk of a folder that is known to hold no
+    /// two names that differ only in letter case (the game folder, <see cref="AsmGameClipScan"/>). For the set of
+    /// folders that a walk of any other folder read already, use <see cref="RealPlaces"/>.
     /// </summary>
     internal static readonly StringComparer PathNames = OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
+
+    /// <summary>
+    /// Compares the real places (<see cref="RealPlace"/>) of the folders that a walk of a folder of the user read
+    /// already: ordinal, with letter case, on every system.
+    /// </summary>
+    /// <remarks>
+    /// With <see cref="PathNames"/> such a walk leaves out a real folder with no message, on a file system that tells
+    /// the case: <c>Mods/CC</c> and <c>Mods/cc</c> are two folders there, and a set that ignores case takes the second
+    /// for the first. The cost of this comparer is on a file system that ignores case. A link whose target is written
+    /// in another letter case than the names of the folders gives another real place for the same folder. That folder
+    /// and the folders below it are then read one more time, and their files are in the result one more time, under
+    /// the path of the link. The walk still ends: a real place has no link in it, so it is no deeper than the real
+    /// folder, and each of its names is a name of a listing or a part of a link target. So a folder has a bounded
+    /// number of spellings, and each spelling is read one time. A file in the result two times is better than a real
+    /// folder that is left out.
+    /// </remarks>
+    internal static readonly StringComparer RealPlaces = StringComparer.Ordinal;
 
     /// <summary>The most links that <see cref="RealPlace"/> follows to find the real place of one path.</summary>
     internal const int MaxLinkHops = 40;

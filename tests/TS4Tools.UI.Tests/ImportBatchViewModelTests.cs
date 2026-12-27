@@ -306,6 +306,31 @@ public sealed class ImportBatchViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task Stop_AfterTheWalkEndedButBeforeItsResultIsTaken_AddsNothing()
+    {
+        // The same moment as in the test above, with Stop in the place of the close. The dialog still shows Stop
+        // then, because the end of the add did not run yet. A Stop that the user pressed must add no file, also when
+        // the walk already ended on its thread. After a Stop the list still takes files (it is no close).
+        FilesInFolders(3);
+        var batch = NewBatch("/loose/x.bin");
+
+        Task walk = null!;
+        await Within(_ui.InvokeAsync(() =>
+        {
+            var before = _ui.PostCount;
+            walk = batch.AddFolderAsync(Folder);
+            SpinWait.SpinUntil(() => _ui.PostCount >= before + 2, Timeout).Should().BeTrue("the walk ends and posts its end");
+            batch.IsWalking.Should().BeTrue("the end of the add did not run yet, so the dialog still offers Stop");
+            batch.StopWalk();
+        }), "the walk ends and the user stops it");
+        await Within(walk, "the add ends");
+
+        batch.Items.Should().Equal("/loose/x.bin");
+        batch.Message.Should().Be($"Stopped. No file of {Folder} was added.");
+        batch.AddItems(["/loose/y.bin"]).Should().Be(1, "Stop is no close of the dialog");
+    }
+
+    [Fact]
     public async Task TheTextsOfTheWalk_HideTheProfileFolder()
     {
         // A user can copy the message and the status into an issue. The folder is below the (fake) profile folder. The

@@ -368,6 +368,9 @@ public static class AsmGameClipScan
         // The walk is by hand, so that it can follow a link to a folder and still read each folder one time. Each
         // folder goes with its real place: the place that it is in when every link on the way to it is followed.
         var here = new EnumerationOptions { IgnoreInaccessible = true, MatchCasing = MatchCasing.CaseInsensitive };
+        // PathNames and not FolderLinks.RealPlaces: the game folder holds no two folders whose names differ only in
+        // letter case, so no folder is left out, and a link whose target is written in another letter case does not
+        // make the scan read a package a second time.
         var seen = new HashSet<string>(FolderLinks.PathNames);
         var pending = new Stack<(string Walked, string Real)>();
         pending.Push((root, FolderLinks.RealPlace(null, Path.GetFullPath(root))));

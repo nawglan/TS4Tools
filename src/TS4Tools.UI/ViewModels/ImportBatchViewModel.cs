@@ -270,8 +270,9 @@ public sealed partial class ImportBatchViewModel : ViewModelBase
         }
 
         // A close of the dialog stops the walk. A walk that ended just before the close, whose end runs after it, adds
-        // nothing either: the caller may read the list already.
-        if (walk.Stopped || _closed)
+        // nothing either: the caller may read the list already. The same holds for a Stop at that moment: the walk
+        // ended on its thread, the dialog still showed Stop, and the user pressed it, so no file is added.
+        if (walk.Stopped || _closed || stop.IsCancellationRequested)
         {
             Message = $"Stopped. No file of {shown} was added.";
             return;
@@ -293,7 +294,8 @@ public sealed partial class ImportBatchViewModel : ViewModelBase
     }
 
     /// <summary>
-    /// Ends the wait for the walk that runs, at once, and adds none of its files. No walk: no effect. The dialog calls
+    /// Ends the wait for the walk that runs, at once, and adds none of its files, also when the walk already ended on
+    /// its thread and only the end of the add did not run yet. No walk: no effect. The dialog calls
     /// it for Stop, and <see cref="Close"/> calls it when the dialog closes (also by Cancel).
     /// </summary>
     public void StopWalk() => _walkStop?.Cancel();

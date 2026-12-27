@@ -327,17 +327,9 @@ public sealed class FileSystemService : IFileSystemService
 
     private static List<string> FilesBelow(string root, FilesRecursiveProgress progress, CancellationToken cancellationToken)
     {
-        // The real places are compared ordinal, with letter case, on every system, and not with FolderLinks.PathNames
-        // (which ignores case except on Linux). A file system can tell the case also on macOS (a case-sensitive APFS
-        // volume) and on Windows (a folder with case sensitivity on): there Mods/CC and Mods/cc are two real folders, and
-        // a set that ignores case would leave the second out with no message. The cost is on a file system that ignores
-        // case: a link whose target is written in another letter case than the names of the folders gives another real
-        // place for the same folder, so that folder and the folders below it are read one more time, and their files
-        // are in the list one more time, under the path of the link. The walk still ends: a real place has no link in
-        // it, so it is no deeper than the real folder, and each of its names is a name of a listing or a part of a link
-        // target. So a folder has a bounded number of spellings, and each spelling is read one time. A file in the list two
-        // times is better than a real folder that is left out.
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        // The folder is any folder of the user, so the real places are compared with letter case on every system
+        // (FolderLinks.RealPlaces gives the reason and the cost).
+        var seen = new HashSet<string>(FolderLinks.RealPlaces);
         var result = new List<string>();
         var open = new Stack<ListedFolder>();
         var found = 0;
@@ -369,8 +361,10 @@ public sealed class FileSystemService : IFileSystemService
                 }
                 else if (!entry.Attributes.HasFlag(FileAttributes.ReparsePoint) || FolderLinks.EndOfLink(entry) != LinkEnd.Nowhere)
                 {
-                    // Linux and macOS list a link that leads nowhere as a file. The attributes come with the listing,
-                    // so only a link costs one more question.
+                    // Linux and macOS list a link that leads nowhere as a file, so each file entry is asked whether
+                    // it is a link. On Windows the answer comes with the listing. On Linux and macOS it costs one
+                    // question to the system (lstat) for each file, and one more for a link. That cost is accepted:
+                    // without it a link that leads nowhere would be in the list as a file that the import cannot read.
                     files.Add(entry.FullName);
                 }
             }
