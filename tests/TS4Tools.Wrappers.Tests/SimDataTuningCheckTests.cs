@@ -1157,6 +1157,7 @@ public class SimDataTuningCheckTests
     [Theory]
     [InlineData("<!--><I n=\"x\" />", false)] // "<!-->" does not end the comment that it starts
     [InlineData("<!----><I n=\"x\" />", true)]
+    [InlineData("<!--> --><I n=\"x\" />", true)] // the comment goes on to its real end
     [InlineData("<?><I n=\"x\" />", false)]
     [InlineData("<??><I n=\"x\" />", true)]
     public void LooksLikeTuning_TheStartOfACommentOrADeclaration_IsNotItsEnd(string text, bool expected)

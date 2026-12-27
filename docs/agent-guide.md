@@ -1230,8 +1230,9 @@ What it reads:
   counts as one with no tuning, and `--all` gives its `note:` line. Up to 0.7.0 a tuning of such a type in UTF-16,
   and one whose first element starts after the first 4 KiB, were left out with no message too. The game data and
   708 mod packages of December 2026 hold no tuning of those two forms, so the results for them did not change. A
-  resource of type `0x03B33DDF` or `0x62E94D38` is tuning by its type: the check reads it, and data in it that
-  cannot be read is an error.
+  resource of type `0x03B33DDF` or `0x62E94D38` is tuning by its type, in any encoding: this rule is not asked
+  for it. A combined tuning that cannot be read is an error. A module tuning file that cannot be read is an error
+  only for a SimData that can need it (the `unread-module-tuning` findings below).
 - A tuning in UTF-16 whose XML declaration names another encoding is an error for its SimData: `The tuning is in
   UTF-16, and its XML declaration names the encoding utf-8. The game does not read such a file. Change the
   declaration to encoding="utf-16", or save the file as UTF-8.` An editor that saves a tuning as UTF-16 ("Unicode")
@@ -1358,8 +1359,8 @@ names another encoding, which the parser of the game refuses: `TuningXml.Read` t
 says so. It is false for a document type declaration that holds a `>` (an internal subset with a declaration in
 it), which the parser of the game reads and `TuningXml.Read` refuses. It does not read the XML declaration, so it is
 also true for data in UTF-8 whose declaration names another encoding (`utf-16`, for example, which the parser of
-the game and `TuningXml.Read` both refuse). A tuning of such a type in UTF-32 is left out with no error: the parser
-of the game has no UTF-32. A SimData and
+the game and `TuningXml.Read` both refuse). A tuning in UTF-32 of a type other than those two is left out with no error:
+the parser of the game has no UTF-32. A SimData and
 empty data are not tuning. Call it when your code must know if data that was written is tuning for the check. Do not
 repeat the rule in your code. The method judges one key with one data, so it does not find every change that can
 change a result of the check. Your code must handle three cases itself: a change of a SimData, a delete, and new data
