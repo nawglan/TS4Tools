@@ -112,8 +112,9 @@ Decision:
 - The rule changes for every caller at one time, because `CanBeTuning` is the one rule: the check, both commands and
   the application. A plain tuning of those two forms is now compared, and one that cannot be read gives an error to
   its SimData.
-- A tuning in UTF-32 is still left out with no message. `TuningXml.Read` reads most forms of it, and the parser of the game does
-  not, so the game does not use it as tuning.
+- A plain tuning in UTF-32 is still left out with no message. `TuningXml.Read` reads most forms of it, and the
+  parser of the game does not, so the game does not use it as tuning. A module tuning file in UTF-32 is tuning by
+  its type, as before: the check reads it, although the game does not.
 - In the application, a write of a UTF-16 tuning is a write of tuning: it starts the check of its instance, with or
   without a notice. The rule of D-0012 stays for data that the check does not read (empty data, an image, XML with
   another first element, UTF-32). The second sentence of its status line gives the new rule: "It reads tuning only as
