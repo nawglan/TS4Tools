@@ -110,9 +110,10 @@ Consequences: The scripts cannot use syntax or library functions newer than Pyth
 5.4.0 package on PyPI. If one of them is not there, the job fails for a reason that is not in the pull request. The
 job is a required check of the ruleset `protect-main` (added on 2026-12-26). While it fails, a pull request can
 merge only by a person with the administrator role, who can bypass the ruleset. The ruleset is a setting of the
-repository on GitHub and names the job by its name `scripts-python-37`. A change that renames or removes the job
-must change the ruleset in the same step, or each pull request waits for a check that never reports. A reason for a
-new look: the game ships a newer Python, or the job can no longer get Python 3.7.
+repository on GitHub and names the job by its check name `scripts-python-37`. A change that gives the job another
+check name, or removes the job, must change the ruleset in the same step, or each pull request waits for a check
+that never reports. The comment above the job in `.github/workflows/ci.yml` names the changes that do that. A
+reason for a new look: the game ships a newer Python, or the job can no longer get Python 3.7.
 
 Links:
 
