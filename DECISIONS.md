@@ -95,11 +95,12 @@ uses these facts:
 Decision:
 
 - `TuningXml.LooksLikeTuning` reads UTF-8 and UTF-16. It finds UTF-16 by its byte order mark, or with no mark by a
-  zero byte in the first two bytes, as expat does (`xmltok.c`, `initScan`). `TuningXml.Read` reads such data also
-  when it starts with white space: the XML reader of .NET finds UTF-16 with no mark only by a first character `<`,
-  so `Read` gives it the data after a byte order mark. It has no limit of its own for the text before the first element.
-  `CanBeTuning` still gives it at most 32 MiB for a plain type. The test stays a test on bytes that throws nothing,
-  and its cost grows with the length of the data and no faster.
+  zero byte in the first two bytes, as expat does (`xmltok.c`, `initScan`). It has no limit of its own for the text
+  before the first element. `CanBeTuning` still gives it at most 32 MiB for a plain type. The test stays a test on
+  bytes that throws nothing, and its cost grows with the length of the data and no faster.
+- `TuningXml.Read` reads UTF-16 with no byte order mark also when it starts with white space. The XML reader of
+  .NET finds UTF-16 with no mark only by a first character `<`, so `Read` gives it such data after a byte order
+  mark.
 - `TuningXml.Read` refuses UTF-16 data whose XML declaration names another encoding, before the XML reader gets
   it, with an error that names the cause and says what to do. An editor that saves a tuning as UTF-16 keeps
   `encoding="utf-8"` in the declaration, so this is the usual form of a UTF-16 tuning. The game does not load it
@@ -111,7 +112,7 @@ Decision:
 - The rule changes for every caller at one time, because `CanBeTuning` is the one rule: the check, both commands and
   the application. A plain tuning of those two forms is now compared, and one that cannot be read gives an error to
   its SimData.
-- A tuning in UTF-32 is still left out with no message. `TuningXml.Read` reads it, and the parser of the game does
+- A tuning in UTF-32 is still left out with no message. `TuningXml.Read` reads most forms of it, and the parser of the game does
   not, so the game does not use it as tuning.
 - In the application, a write of a UTF-16 tuning is a write of tuning: it starts the check of its instance, with or
   without a notice. The rule of D-0012 stays for data that the check does not read (empty data, an image, XML with
@@ -142,7 +143,7 @@ found nothing (`CHANGELOG.md`). The tests of D-0012 that used a UTF-16 tuning as
 use other data now. These known differences between the quick test, `TuningXml.Read` and the parser of the game stay.
 Data with a document type declaration that holds a `>` (an internal subset) gets false from the quick test, and
 `TuningXml.Read` refuses every document type declaration on purpose, while the parser of the game reads one. A
-tuning in UTF-32 gets false, `TuningXml.Read` reads it, and the parser of the game does not. Both are older than
+tuning in UTF-32 gets false, `TuningXml.Read` reads most forms of it, and the parser of the game does not. Both are older than
 this decision.
 The quick test does not read the XML declaration, so data in UTF-8 whose declaration names another encoding gets
 true. The XML reader and the parser of the game then each decide by that name: both refuse `utf-16`, and for

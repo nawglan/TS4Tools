@@ -318,7 +318,7 @@ public static class TuningXml
     /// XML declaration. So it gives true for UTF-16 data whose declaration names another encoding (an editor that
     /// saves a tuning as UTF-16 keeps <c>encoding="utf-8"</c>): the parser of the game refuses such data, and
     /// <see cref="Read"/> refuses it with an error that says so. It gives false for UTF-32, which <see cref="Read"/>
-    /// reads and the parser of the game does not. Data with a document type
+    /// reads in most of its forms and the parser of the game does not. Data with a document type
     /// declaration that holds a <c>&gt;</c> gives false: <see cref="Read"/> refuses every document type
     /// declaration, and the parser of the game reads one. It gives true for data in UTF-8 whose declaration names
     /// another encoding: the XML reader and the parser of the game each decide by that name, and not always in the
