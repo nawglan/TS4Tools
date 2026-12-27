@@ -28,8 +28,10 @@ internal sealed class BrowserRowCollection : BulkObservableCollection<ResourceIt
     /// <summary>
     /// Raised by <see cref="BulkObservableCollection{T}.ReplaceAll"/> and
     /// <see cref="BulkObservableCollection{T}.AddRange"/> before the collection changes, with all rows that it will
-    /// hold, so that the list control can prepare for the reset (see <c>BrowserSelectionSync</c>). No reset comes
-    /// without it.
+    /// hold, so that the list control can prepare for the reset (see <c>BrowserSelectionSync</c>). Those two methods
+    /// never reset without it. <see cref="Collection{T}.Clear"/> announces a reset too and does not raise it. The
+    /// main view model clears the rows when the package closes and when it fills the list of a package from the
+    /// start (<c>PopulateResourceList</c>).
     /// </summary>
     public event EventHandler<IReadOnlyList<ResourceItemViewModel>>? Resetting;
 

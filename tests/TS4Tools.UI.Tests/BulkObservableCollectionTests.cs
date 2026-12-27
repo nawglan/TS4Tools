@@ -80,5 +80,10 @@ public sealed class BulkObservableCollectionTests
         rows.ReplaceAll([]);
 
         log.Should().Equal("Resetting:0", "Reset");
+
+        // Clear is the reset of the base class: it comes without the event, as the doc of the event says.
+        log.Clear();
+        rows.Clear();
+        log.Should().Equal("Reset");
     }
 }

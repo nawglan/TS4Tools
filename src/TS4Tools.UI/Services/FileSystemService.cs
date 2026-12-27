@@ -378,9 +378,8 @@ public sealed class FileSystemService : IFileSystemService
                             // Linux and macOS also list a link as a file when its target is a folder that the system
                             // cannot ask about (a folder on the way gives no access). The files below it would be
                             // missing with no message, so the walk fails, as for a folder that cannot be listed.
-                            throw unreachable is UnauthorizedAccessException
-                                ? new UnauthorizedAccessException($"The target of the link '{entry.FullName}' cannot be read. {unreachable.Message}", unreachable)
-                                : new IOException($"The target of the link '{entry.FullName}' cannot be read. {unreachable?.Message}", unreachable);
+                            throw new UnauthorizedAccessException(
+                                $"The target of the link '{entry.FullName}' cannot be read. {unreachable!.Message}", unreachable);
                         default:
                             files.Add(entry.FullName);
                             break;

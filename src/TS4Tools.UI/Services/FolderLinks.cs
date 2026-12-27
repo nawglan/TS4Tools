@@ -80,7 +80,7 @@ internal static class FolderLinks
     /// <see cref="EndOfLink(FileSystemInfo)"/>, and for <see cref="LinkEnd.Unreachable"/> the error of the system in
     /// <paramref name="unreachable"/> (null for each other answer).
     /// </summary>
-    internal static LinkEnd EndOfLink(FileSystemInfo info, out Exception? unreachable)
+    internal static LinkEnd EndOfLink(FileSystemInfo info, out UnauthorizedAccessException? unreachable)
     {
         ArgumentNullException.ThrowIfNull(info);
         unreachable = null;
@@ -110,8 +110,10 @@ internal static class FolderLinks
             var attributes = File.GetAttributes(real);
 
             // A real place holds no link, except when RealPlace stopped: the links lead to each other, and after
-            // MaxLinkHops the rest of the path counts as it is written. The path then still ends in a link.
-            if (attributes.HasFlag(FileAttributes.ReparsePoint)) return LinkEnd.Nowhere;
+            // MaxLinkHops the rest of the path counts as it is written. The path then still ends in a link. The
+            // question is the one that RealPlace asks (a link has a target), and not the reparse point attribute:
+            // on Windows a compressed file and a file of a cloud folder have that attribute and are no links.
+            if (HasLinkTarget(real)) return LinkEnd.Nowhere;
             return attributes.HasFlag(FileAttributes.Directory) ? LinkEnd.Folder : LinkEnd.File;
         }
         catch (UnauthorizedAccessException ex)
@@ -125,6 +127,19 @@ internal static class FolderLinks
             // cannot follow the path to an end: links in the middle of it lead to each other (too many links), or a
             // name is too long. Each one is a link that leads to no place.
             return LinkEnd.Nowhere;
+        }
+    }
+
+    /// <summary>Whether <paramref name="path"/> is a link, as <see cref="RealPlace"/> asks it. False when the link cannot be read.</summary>
+    private static bool HasLinkTarget(string path)
+    {
+        try
+        {
+            return new DirectoryInfo(path).LinkTarget is not null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
         }
     }
 
