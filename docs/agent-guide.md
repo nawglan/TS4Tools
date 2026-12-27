@@ -1230,9 +1230,8 @@ What it reads:
   counts as one with no tuning, and `--all` gives its `note:` line. Up to 0.7.0 a tuning of such a type in UTF-16,
   and one whose first element starts after the first 4 KiB, were left out with no message too. The game data and
   708 mod packages of December 2026 hold no tuning of those two forms, so the results for them did not change. A
-  resource of type `0x03B33DDF` or `0x62E94D38` is tuning by its type, in any encoding: this rule is not asked
-  for it. A combined tuning that cannot be read is an error. A module tuning file that cannot be read is an error
-  only for a SimData that can need it (the `unread-module-tuning` findings below).
+  resource of type `0x03B33DDF` or `0x62E94D38` is tuning by its type: the test of the encoding and of the first
+  element is not made for it.
 - A tuning in UTF-16 whose XML declaration names another encoding is an error for its SimData: `The tuning is in
   UTF-16, and its XML declaration names the encoding utf-8. The game does not read such a file. Change the
   declaration to encoding="utf-16", or save the file as UTF-8.` An editor that saves a tuning as UTF-16 ("Unicode")
