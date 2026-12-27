@@ -53,8 +53,8 @@ internal static class SimDataDecoder
     /// Converts binary SimData to XML text, as <see cref="Decode"/> does, for data that the XML can give back
     /// exactly. It stops with <see cref="ResourceFormatException"/> as soon as the XML cannot give back the data:
     /// when a row or a text is reached a second time, because the encoder writes each value of the XML in a row of its
-    /// own, when a row of a table (a text is a row of characters) is reached by no value, because the XML holds no such
-    /// row, or when the XML text
+    /// own, when a row of a table is reached by no value, because the XML holds no such row (the rows of a table of type
+    /// Char8 are characters: the texts and the Char8 values), or when the XML text
     /// passes <see cref="SimDataXml.MaxExactXmlBytes"/>.
     /// </summary>
     /// <remarks>
@@ -528,7 +528,7 @@ internal static class SimDataDecoder
         /// encoder writes only rows that the XML holds. This check gives the cause at once, in place of an encode that
         /// ends with a general message. Legacy s4pi has no counterpart: its writer does not run (see the file header).
         /// No SimData of that game has characters that no value points at. The message for them differs, so that
-        /// the real-data test can tell them from the known cause.
+        /// the reason names what the bytes are.
         /// </remarks>
         private void CheckAllRowsReached()
         {

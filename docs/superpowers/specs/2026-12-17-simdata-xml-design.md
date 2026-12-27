@@ -24,8 +24,9 @@ Throwaway scripts checked the rules below on 2026-12-17.
 
 Later fact (2026-12-26, issue #343, `DECISIONS.md` D-0018): the 2 SimData of the third row do not keep their values.
 In both, an offset of the game data points one row too early. The XML holds the values that the offsets give, and
-it does not hold the rows that no value points at. The `ClientFullBuild0` package of EP06 and of EP14 holds a copy
-of each, and `SimulationPreload` of EP14 holds one more, so 5 resources of the game have no exact XML form.
+it does not hold the rows that no value points at. The `ClientFullBuild0` package of each of the two packs holds one
+more copy of the SimData of its pack, and `SimulationPreload` of EP14 holds one more. So 5 resources of the game
+have no exact XML form.
 
 ## Behavior
 

@@ -35,20 +35,16 @@ public class SimDataTuningUpdateRealDataTests(ITestOutputHelper output)
     }
 
     /// <summary>
-    /// The causes that make game SimData not exact (issue #343): rows that no value points at, and a row that two
-    /// values point at. Both come from the writer of the game, not from this code. A text that two values point at
-    /// has the message of a shared row with the word "text". Characters (texts or Char8 values) that no value points
-    /// at have the message of the rows with the word "characters". Neither is known in the game data, so both fail
-    /// the test.
+    /// The SimData of the game that have no exact XML form (issue #343, <c>DECISIONS.md</c> D-0018):
+    /// <c>rankedStatistic_Fame</c> and <c>lifeMilestone_Life_AdoptedHorse</c>. An offset of the game data is wrong in
+    /// both. The test knows them by key and not by the text of the reason, so that each other SimData that is not
+    /// exact fails the test, whatever its reason. <c>SimDataXmlRealDataTests</c> makes sure of the reason of each.
     /// </summary>
-    private static bool IsKnownNotExactCause(string reason) =>
-        (reason.StartsWith("The SimData holds ", StringComparison.Ordinal)
-            && reason.Contains(" of rows that no value points at", StringComparison.Ordinal))
-        || (reason.Contains("holds bytes that another value of the SimData holds too", StringComparison.Ordinal)
-            && SharedRowKinds.Any(kind => reason.StartsWith($"The {kind} at 0x", StringComparison.Ordinal)));
-
-    /// <summary>The names that the decoder gives the rows of a table in the message of a shared row.</summary>
-    private static readonly string[] SharedRowKinds = ["instance", "object", "vector", "variant value"];
+    private static readonly HashSet<ResourceKey> KnownNotExact =
+    [
+        new ResourceKey(0x545AC67A, 0x009BC58E, 0x000000000002DF45),
+        new ResourceKey(0x545AC67A, 0x00224F51, 0x00000000000528AD),
+    ];
 
     [Fact]
     public async Task PlantedDifference_IsWrittenBack_ToTheBytesOfTheGame()
@@ -97,10 +93,10 @@ public class SimDataTuningUpdateRealDataTests(ITestOutputHelper output)
                 {
                     notExact++;
 
-                    // Only the two causes of issue #343 are known in the game data of December 2026. Any other reason
+                    // Only the two SimData of issue #343 are known in the game data of December 2026. Any other one
                     // is new and must be looked at, so it fails the test.
-                    if (!IsKnownNotExactCause(exactReason))
-                        problems.Add($"game data: {pair.Source}: not exact for an unknown reason: {exactReason}");
+                    if (!KnownNotExact.Contains(pair.Key))
+                        problems.Add($"game data: {pair.Source}: a SimData with no exact XML form that is not known: {exactReason}");
                     output.WriteLine($"not exact: {pair.Source}: {exactReason}");
                     string reason = exactReason.Length > 60 ? exactReason[..60] : exactReason;
                     notExactReasons[reason] = notExactReasons.GetValueOrDefault(reason) + 1;

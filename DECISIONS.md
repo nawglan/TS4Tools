@@ -74,9 +74,9 @@ Decision: The XML form stays as it is, and these SimData stay inexact. The exact
 row of each table is reached, and names the count and the first position of the rows that are not. Characters that
 no value points at (a text, or Char8 values of a list) get a message of their own (`of characters` in the place of
 `of rows`), because the characters are rows of a table too. The real-data test `SimDataTuningUpdateRealDataTests`
-accepts a game SimData that is not exact only for the two reasons that are known (rows that no value points at, a
-row that two values point at), so a new cause fails the test. A text that two values point at is such a new cause,
-and so are characters that no value points at. The guide names the 2 SimData and the cause.
+accepts only the 2 SimData that are known, by their keys, so each other game SimData with no exact XML form fails
+the test. `SimDataXmlRealDataTests` makes sure that each of the 2 gives its known reason. The guide names the 2
+SimData and the cause.
 
 Options that were not taken:
 
@@ -86,8 +86,11 @@ Options that were not taken:
 - A decoder that corrects the offset of such a list. The XML would then hold the tests that the game meant, and not
   what the bytes say. `FromXml` would write a correct SimData, which is not the same bytes, so the guard would still
   give false. No test in the game shows how the game reads these rows.
-- A fixed count of 3 in the real-data test. The count belongs to one version of the game. The test of the reasons
-  holds for each version.
+- A fixed count of 3 in the real-data test. The count belongs to one version of the game: a later version can
+  correct one of the SimData. The list of keys accepts that, and still fails for a new SimData.
+- A list of the reasons that the test accepts, by the text of the message. The first form of this change had it. A
+  message does not tell a known SimData from a new one with the same kind of defect, and each new wording of a
+  message changed what the test accepted.
 
 Consequences: `simdata update` refuses these SimData with `not-exact`, and `unpack --use-s4s-filenames` keeps them
 binary. A mod that changes one of them edits it in the application, which writes a cell into the bytes. If a later

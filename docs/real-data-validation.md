@@ -30,9 +30,9 @@ the last one):
   the test accepts 8. The test reads the exported `*.SimData.xml` files from the folder that `TS4TOOLS_S4S_TUNING` names, with its subfolders. It skips when
   the variable does not name a folder.
 - Of the SimData of the `Simulation*.package` files that have a tuning, 3 do not give back the same bytes from their
-  XML form. The test accepts such a SimData only when the reason is one of the two that are known: rows that no
-  value points at, or a row that two values point at. Each other reason fails the test. The data of the game is at
-  fault in these 3 (`docs/agent-guide.md`, "simdata update", and `DECISIONS.md` D-0018).
+  XML form. They are copies of the 2 SimData that are known, and the test accepts only these 2, by their keys. Each
+  other SimData with no exact XML form fails the test. The data of the game is at fault in these 2
+  (`docs/agent-guide.md`, "simdata update", and `DECISIONS.md` D-0018).
 
 Regenerate with
 

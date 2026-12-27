@@ -1000,6 +1000,26 @@ public class SimDataXmlTests
     }
 
     [Fact]
+    public void TryToExactXml_RowWithATextThatNoValuePointsAt_GivesTheMessageOfTheRows()
+    {
+        // The cut leaves the second Node with no value that points at it, and so its text. The row is the cause, so
+        // the message is the one of the rows: 8 bytes, a number and the offset of the text.
+        var data = ToBinary(Document(
+            [("root", new Obj("Root", [("kids", new Vec([.. Enumerable.Range(0, 2).Select(i => (Value)new Obj("Node",
+                [("s", new Number("String", "abc")), ("x", new Number("Int32", "7"))]))]))]))],
+            [
+                new SchemaDef("Root", 1, [("kids", "Vector")]),
+                new SchemaDef("Node", 2, [("s", "String"), ("x", "Int32")]),
+            ]));
+        var firstRow = CutVectorOfTheInstance(data, 1);
+
+        SimDataXml.TryToExactXmlWithReason(data, out _, out var reason).Should().BeFalse();
+
+        reason.Should().Be($"The SimData holds 8 bytes of rows that no value points at, the first at 0x{firstRow + 8:X}. "
+            + "The XML would not hold them and would not give back the same data.");
+    }
+
+    [Fact]
     public void TryToExactXml_TextThatNoValuePointsAt_IsFalseWithTheMessageOfCharacters()
     {
         var data = ToBinary(Document(
