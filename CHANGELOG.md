@@ -70,9 +70,10 @@ pull request of a release.
   reason of each file with the first SimData, and the short error with the others.
 - In the application, a review ("Review and Update..." of the notice, or Tools > Update SimData from Tuning) that
   starts before the check of a write of data that the check does not read as tuning ends now says why the notice of a
-  SimData went, as that check does (#373). 0.7.0 removed the notice with no word. When nothing differs, the sentence
-  comes after the status of the review, for example `No SimData was compared: no tuning of the package pairs with it
-  (1 SimData resource checked). The SimData of buff_b is no longer compared with a tuning: 6017E896:00000000:0000000000000002 is empty.`
+  SimData went, as that check does (#373). 0.7.0 removed the notice with no word. When the review has nothing to
+  show (no SimData differs or failed), the sentence comes after the status of the review, for example `No SimData
+  was compared: no tuning of the package pairs with it (1 SimData resource checked). The SimData of buff_b is no
+  longer compared with a tuning: 6017E896:00000000:0000000000000002 is empty.`
   When the dialog opens, the sentence is a line of the dialog above the SimData, and Copy takes it.
 
 Tags of the types that the wrappers parse (#327):
