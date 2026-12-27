@@ -938,6 +938,262 @@ public class SimDataTuningCheckTests
     public void LooksLikeTuning_SeesTheRoot(string text, bool expected) =>
         TuningXml.LooksLikeTuning(Encoding.UTF8.GetBytes(text)).Should().Be(expected);
 
+    /// <summary>The bytes of <paramref name="text"/> in an encoding by name, with or without its byte order mark.</summary>
+    private static byte[] Encoded(string text, string encoding, bool mark = true)
+    {
+        Encoding e = encoding switch
+        {
+            "utf-8" => new UTF8Encoding(false),
+            "utf-16le" => new UnicodeEncoding(bigEndian: false, byteOrderMark: true),
+            "utf-16be" => new UnicodeEncoding(bigEndian: true, byteOrderMark: true),
+            "utf-32le" => new UTF32Encoding(bigEndian: false, byteOrderMark: true),
+            "utf-32be" => new UTF32Encoding(bigEndian: true, byteOrderMark: true),
+            _ => throw new ArgumentOutOfRangeException(nameof(encoding)),
+        };
+        return mark ? [.. e.GetPreamble(), .. e.GetBytes(text)] : e.GetBytes(text);
+    }
+
+    // The same texts as LooksLikeTuning_SeesTheRoot, in UTF-16: the answer does not depend on the encoding (GitHub
+    // issue 372). The scripts of the game read a tuning with ElementTree.parse, which takes UTF-16 with or without
+    // a byte order mark.
+    [Theory]
+    [InlineData("<I n=\"x\" />", true)]
+    [InlineData("<?xml version=\"1.0\"?>\n<!-- c --><M n=\"m\" s=\"1\">", true)]
+    [InlineData("  \r\n\t<I>", true)]
+    [InlineData("<!-- c: 4 -> 5 --><M n=\"m\" s=\"1\">", true)]
+    [InlineData("<?xml version=\"1.0\" note=\"a>b\"?><I n=\"x\" />", true)]
+    [InlineData("<!-- <M n=\"m\"> --><Instances>", false)]
+    [InlineData("<!-- no end <M n=\"m\">", false)]
+    [InlineData("<Instances>", false)]
+    [InlineData("<I", false)]
+    [InlineData("<Ix>", false)]
+    [InlineData("<\u0149 n=\"x\" />", false)] // U+0149: its low byte is 'I'
+    [InlineData("DATA", false)]
+    [InlineData("", false)]
+    public void LooksLikeTuning_Utf16_SeesTheRoot(string text, bool expected)
+    {
+        foreach (string encoding in (string[])["utf-16le", "utf-16be"])
+        {
+            TuningXml.LooksLikeTuning(Encoded(text, encoding)).Should().Be(expected, "{0} with a mark", encoding);
+            // With no mark, UTF-16 is found by a zero byte in the first two bytes.
+            TuningXml.LooksLikeTuning(Encoded(text, encoding, mark: false)).Should().Be(expected, "{0} with no mark", encoding);
+        }
+    }
+
+    [Theory]
+    [InlineData("utf-8")]
+    [InlineData("utf-16le")]
+    [InlineData("utf-16be")]
+    public void LooksLikeTuning_TextOfAnyLengthBeforeTheFirstElement_IsRead(string encoding)
+    {
+        // Before GitHub issue 372 the test read the first 4 KiB only.
+        string before = "<?xml version=\"1.0\"?>\n<!-- " + new string('c', 100_000) + " -->\n" + new string(' ', 100_000);
+
+        TuningXml.LooksLikeTuning(Encoded(before + "<I n=\"x\" />", encoding)).Should().BeTrue();
+        TuningXml.LooksLikeTuning(Encoded(before + "<Instances />", encoding)).Should().BeFalse();
+        TuningXml.LooksLikeTuning(Encoded(before, encoding)).Should().BeFalse("the data ends before an element");
+    }
+
+    [Theory]
+    // Little-endian: 2D 01 | 00 2D | 00 2D | 00 3E | 00 01 holds 2D 00 2D 00 3E 00, the bytes of "-->", one byte off.
+    [InlineData("utf-16le", "\u012D\u2D00\u2D00\u3E00\u0100", new byte[] { 0x2D, 0x00, 0x2D, 0x00, 0x3E, 0x00 })]
+    // Big-endian: 01 00 | 2D 00 | 2D 00 | 3E 00 holds 00 2D 00 2D 00 3E one byte off.
+    [InlineData("utf-16be", "\u0100\u2D00\u2D00\u3E00", new byte[] { 0x00, 0x2D, 0x00, 0x2D, 0x00, 0x3E })]
+    public void LooksLikeTuning_Utf16_AnEndOfACommentOneByteOff_IsNotItsEnd(string encoding, string trap, byte[] end)
+    {
+        // The bytes of other characters can hold the bytes of "-->" between the starts of characters. The comment
+        // goes on to the real "-->", so the <I> inside it is not the first element.
+        string comment = "<!-- " + trap + " <I> -->";
+        byte[] data = Encoded(comment + "<Instances />", encoding, mark: false);
+        int first = data.AsSpan().IndexOf(end);
+        (first % 2).Should().Be(1, "the test needs the bytes of \"-->\" one byte off, before the real end");
+        data.AsSpan(first + 1).IndexOf(end).Should().BeGreaterThan(0, "the real end comes after");
+
+        TuningXml.LooksLikeTuning(Encoded(comment + "<Instances />", encoding)).Should().BeFalse();
+        TuningXml.LooksLikeTuning(Encoded(comment + "<M n=\"m\">", encoding)).Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("utf-16le")]
+    [InlineData("utf-16be")]
+    public void Utf16_WithNoMark_ThatStartsWithWhiteSpace_IsRead(string encoding)
+    {
+        // The parser of the game finds UTF-16 with no mark by a zero byte in the first two bytes, so it reads data
+        // that starts with white space. The XML reader of .NET finds it only by a first character '<', so the
+        // reader of the library gives it the data after a mark.
+        foreach (string start in new[] { "\r\n", " ", "\t\n  " })
+        {
+            byte[] data = Encoded(start + "<I c=\"Buff\" i=\"buff\" m=\"buffs.buff\" n=\"x\" s=\"5\" />", encoding, mark: false);
+
+            TuningXml.LooksLikeTuning(data).Should().BeTrue();
+            SimDataCheckInput.CanBeTuning(new ResourceKey(PlainTuningType, 0, 5), data).Should().BeTrue();
+            TuningXml.Read(data).Instances.Should().ContainSingle().Which.Name.Should().Be("x");
+            TuningXml.Utf16DeclaredEncoding(data, out bool bigEndian).Should().BeNull();
+            bigEndian.Should().Be(encoding == "utf-16be");
+        }
+    }
+
+    [Theory]
+    [InlineData("utf-16le")]
+    [InlineData("utf-16be")]
+    public void Read_Utf16_WithNoMark_KeepsTheLineOfAnError(string encoding)
+    {
+        // The mark that the reader gets is no character of the text: an error names the same line.
+        byte[] data = Encoded("\n\n<I c=\"Buff\" n=\"x\">\n<Z />\n</I>", encoding, mark: false);
+
+        ((Action)(() => TuningXml.Read(data))).Should().Throw<ResourceFormatException>().WithMessage("*line 4*");
+    }
+
+    [Theory]
+    [InlineData(new byte[] { 0x00, 0x00, 0x00, 0x3C, 0x00, 0x00, 0x00, 0x49 })] // UTF-32, big-endian, no mark
+    [InlineData(new byte[] { 0x00, 0x00 })]
+    [InlineData(new byte[] { 0x00 })]
+    [InlineData(new byte[] { 0x20, 0x00 })]
+    [InlineData(new byte[] { 0x00, 0x20 })]
+    [InlineData(new byte[] { 0x20, 0x00, 0x3C })]
+    [InlineData(new byte[] { 0x42, 0x00, 0x3C, 0x00, 0x49, 0x00, 0x20, 0x00 })] // a character that is no white space
+    public void LooksLikeTuning_AZeroByteAtTheStart_ThatIsNoTuning_IsRefused(byte[] data)
+    {
+        TuningXml.LooksLikeTuning(data).Should().BeFalse();
+        TuningXml.Utf16DeclaredEncoding(data, out _).Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("utf-16le")]
+    [InlineData("utf-16be")]
+    public void LooksLikeTuning_Utf16_ManyStartsOfAnEndOfAComment_AreNotItsEnd(string encoding)
+    {
+        // 4 MiB of "-" after the start of a comment, with no end: each place is the start of "-->" and none is its
+        // end. The test checks the answers only, not the time: a time limit would fail on a busy machine.
+        byte[] data = Encoded("<!--" + new string('-', 2 * 1024 * 1024) + "<I>", encoding);
+
+        TuningXml.LooksLikeTuning(data).Should().BeFalse();
+        TuningXml.LooksLikeTuning([.. data, .. Encoded("--><I>", encoding, mark: false)]).Should().BeTrue();
+    }
+
+    // ---- UTF-16 data whose XML declaration names another encoding (GitHub issue 372) ----
+
+    private static string DeclaredEncodingError(string declared) =>
+        $"The tuning is in UTF-16, and its XML declaration names the encoding {declared}. The game does not read such a file. Change the declaration to encoding=\"utf-16\", or save the file as UTF-8.";
+
+    [Theory]
+    [InlineData("utf-16le", true, "utf-8")]
+    [InlineData("utf-16le", false, "utf-8")]
+    [InlineData("utf-16be", true, "utf-8")]
+    [InlineData("utf-16be", false, "utf-8")]
+    [InlineData("utf-16le", true, "UTF-8")]
+    [InlineData("utf-16le", true, "iso-8859-1")]
+    [InlineData("utf-16le", true, "utf-16be")] // the other byte order: the parser of the game refuses it
+    [InlineData("utf-16be", true, "UTF-16LE")]
+    // The XML reader of .NET reads UTF-16 data with these names, and the parser of the game does not know them.
+    [InlineData("utf-16le", true, "ucs-2")]
+    [InlineData("utf-16be", false, "ISO-10646-UCS-2")]
+    [InlineData("utf-16le", true, "unicode")]
+    [InlineData("utf-16be", true, "ucs-4")]
+    [InlineData("utf-16be", true, "unicodeFFFE")]
+    public void Read_Utf16WithADeclarationThatNamesAnotherEncoding_IsRefusedWithTheCause(string encoding, bool mark, string declared)
+    {
+        // An editor that saves a tuning as UTF-16 keeps encoding="utf-8". The parser of the game (expat 2.2.4)
+        // refuses such data: "encoding specified in XML declaration is incorrect".
+        byte[] data = Encoded($"<?xml version=\"1.0\" encoding=\"{declared}\"?><I c=\"Buff\" i=\"buff\" m=\"buffs.buff\" n=\"x\" s=\"5\" />", encoding, mark);
+
+        TuningXml.LooksLikeTuning(data).Should().BeTrue("the quick test does not read the declaration");
+        ((Action)(() => TuningXml.Read(data))).Should().Throw<ResourceFormatException>()
+            .WithMessage(DeclaredEncodingError(declared));
+    }
+
+    [Theory]
+    [InlineData("utf-16le", true, "<?xml version=\"1.0\" encoding=\"utf-16\"?>", "utf-16")]
+    [InlineData("utf-16be", true, "<?xml version=\"1.0\" encoding=\"UTF-16\"?>", "UTF-16")]
+    [InlineData("utf-16le", true, "<?xml version='1.0' encoding = 'utf-16' standalone='yes'?>", "utf-16")]
+    [InlineData("utf-16le", true, "<?xml version=\"1.0\"?>", null)]
+    [InlineData("utf-16le", true, "", null)]
+    [InlineData("utf-16le", true, "<?xml version=\"1.0\" encoding=\"utf-16\"?><!-- encoding=\"utf-8\" -->", "utf-16")]
+    // The name of the byte order of the data, as the parser of the game takes it.
+    [InlineData("utf-16le", true, "<?xml version=\"1.0\" encoding=\"utf-16le\"?>", "utf-16le")]
+    [InlineData("utf-16be", true, "<?xml version=\"1.0\" encoding=\"UTF-16BE\"?>", "UTF-16BE")]
+    [InlineData("utf-16le", false, "<?xml version=\"1.0\" encoding=\"UTF-16LE\"?>", "UTF-16LE")]
+    [InlineData("utf-16be", false, "<?xml version=\"1.0\" encoding=\"utf-16be\"?>", "utf-16be")]
+    public void Read_Utf16WithADeclarationThatAgrees_OrWithNone_IsRead(string encoding, bool mark, string declaration, string? declared)
+    {
+        byte[] data = Encoded(declaration + "<I c=\"Buff\" i=\"buff\" m=\"buffs.buff\" n=\"x\" s=\"5\" />", encoding, mark);
+
+        TuningXml.Utf16DeclaredEncoding(data, out _).Should().Be(declared);
+        TuningXml.Read(data).Instances.Should().ContainSingle().Which.Name.Should().Be("x");
+    }
+
+    [Theory]
+    [InlineData("<?xml version=\"1.0\" encoding=\"utf-8\"?><I />", "utf-8")]
+    [InlineData("<?xml version='1.0' encoding = 'Shift_JIS' ?><I />", "Shift_JIS")]
+    [InlineData("<?xml version=\"1.0\" myencoding=\"a\" encoding=\"b\"?><I />", "b")]
+    [InlineData("<?xml version=\"1.0\" myencoding=\"a\"?><I />", null)]
+    [InlineData("<?xml version=\"1.0\"?><I encoding=\"utf-8\" />", null)]
+    [InlineData("<?xml version=\"1.0\" encoding=\"utf-8\"", null)] // no end
+    [InlineData("<?xml version=\"1.0\" encoding=\"a b\"?><I />", null)] // no name of an encoding
+    [InlineData("<?xml version=\"1.0\" encoding=\"\"?><I />", null)]
+    [InlineData("<?xml version=\"1.0\" encoding=utf-8?><I />", null)]
+    [InlineData("<?xmlx encoding=\"utf-8\"?><I />", null)]
+    [InlineData("<I />", null)]
+    [InlineData("<?xml", null)]
+    [InlineData("", null)]
+    public void Utf16DeclaredEncoding_ReadsTheNameOfTheDeclaration(string text, string? expected)
+    {
+        TuningXml.Utf16DeclaredEncoding(Encoded(text, "utf-16le"), out bool bigEndian).Should().Be(expected);
+        bigEndian.Should().BeFalse();
+        TuningXml.Utf16DeclaredEncoding(Encoded(text, "utf-16be"), out bigEndian).Should().Be(expected);
+        if (expected is not null)
+            bigEndian.Should().BeTrue();
+        TuningXml.Utf16DeclaredEncoding(Encoded(text, "utf-8"), out _).Should().BeNull("the data is not UTF-16");
+    }
+
+    [Fact]
+    public void Utf16DeclaredEncoding_ADeclarationLongerThanTheLimit_GivesNoName()
+    {
+        string text = "<?xml version=\"1.0\"" + new string(' ', 300) + "encoding=\"utf-8\"?><I />";
+
+        TuningXml.Utf16DeclaredEncoding(Encoded(text, "utf-16le"), out _).Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("<!--><I n=\"x\" />", false)] // "<!-->" does not end the comment that it starts
+    [InlineData("<!----><I n=\"x\" />", true)]
+    [InlineData("<!--> --><I n=\"x\" />", true)] // the comment goes on to its real end
+    [InlineData("<?><I n=\"x\" />", false)]
+    [InlineData("<??><I n=\"x\" />", true)]
+    public void LooksLikeTuning_TheStartOfACommentOrADeclaration_IsNotItsEnd(string text, bool expected)
+    {
+        foreach (string encoding in (string[])["utf-8", "utf-16le", "utf-16be"])
+            TuningXml.LooksLikeTuning(Encoded(text, encoding)).Should().Be(expected, encoding);
+    }
+
+    [Theory]
+    [InlineData("utf-32le", true)]
+    [InlineData("utf-32be", true)]
+    [InlineData("utf-32le", false)]
+    [InlineData("utf-32be", false)]
+    public void LooksLikeTuning_Utf32_IsRefused(string encoding, bool mark)
+    {
+        // The parser of the game (expat) has no UTF-32, so the quick test leaves it out. The reader of the library
+        // reads it: this is the difference between the two that stays (DECISIONS.md D-0019).
+        byte[] data = Encoded("<I c=\"Buff\" i=\"buff\" m=\"buffs.buff\" n=\"x\" s=\"5\" />", encoding, mark);
+
+        TuningXml.LooksLikeTuning(data).Should().BeFalse();
+        TuningXml.Read(data).Instances.Should().ContainSingle().Which.Name.Should().Be("x");
+    }
+
+    [Fact]
+    public void LooksLikeTuning_Utf16_HalfACharacterAtTheEnd_IsNoCharacter()
+    {
+        byte[] whole = Encoded("<I>", "utf-16le");
+
+        TuningXml.LooksLikeTuning(whole).Should().BeTrue();
+        TuningXml.LooksLikeTuning(whole.AsSpan(0, whole.Length - 1)).Should().BeFalse("the '>' is cut in half");
+        TuningXml.LooksLikeTuning([.. whole, 0x20]).Should().BeTrue("a byte after the element is not read");
+        TuningXml.LooksLikeTuning([0xFF, 0xFE]).Should().BeFalse();
+        TuningXml.LooksLikeTuning([0xFF]).Should().BeFalse();
+        TuningXml.LooksLikeTuning([(byte)'<', 0]).Should().BeFalse();
+    }
+
     // ---- the rule "is this resource tuning" (GitHub issue 364) ----
 
     private const uint PlainTuningType = 0x6017E896;
@@ -947,7 +1203,14 @@ public class SimDataTuningCheckTests
     private static byte[] CanBeTuningData(string kind) => kind switch
     {
         "utf8" => Encoding.UTF8.GetBytes(BuffTuningText),
-        "utf16" => [.. Encoding.Unicode.GetPreamble(), .. Encoding.Unicode.GetBytes(BuffTuningText)],
+        "utf16" => Encoded(BuffTuningText.Replace("utf-8", "utf-16", StringComparison.Ordinal), "utf-16le"),
+        "utf16be" => Encoded(BuffTuningText.Replace("utf-8", "utf-16", StringComparison.Ordinal), "utf-16be"),
+        "utf16 no mark" => Encoded(BuffTuningText.Replace("utf-8", "utf-16", StringComparison.Ordinal), "utf-16le", mark: false),
+        "utf32" => Encoded(BuffTuningText.Replace("utf-8", "utf-32", StringComparison.Ordinal), "utf-32le"),
+        // As an editor saves it: UTF-16 with the declaration of the UTF-8 file.
+        "utf16 declared utf8" => Encoded(BuffTuningText, "utf-16le"),
+        "long comment" => Encoding.UTF8.GetBytes("<!-- " + new string('c', 5000) + " -->" + BuffTuningText["<?xml version=\"1.0\" encoding=\"utf-8\"?>".Length..]),
+        "other root" => "<?xml version=\"1.0\"?><Instances />"u8.ToArray(),
         "garbage" => [0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07],
         "data" => "DATA\0\0\0\0"u8.ToArray(),
         "empty" => [],
@@ -957,7 +1220,13 @@ public class SimDataTuningCheckTests
     [Theory]
     [InlineData(PlainTuningType, "utf8", true)]
     [InlineData(PlainTuningType, "garbage", false)]
-    [InlineData(PlainTuningType, "utf16", false)]
+    [InlineData(PlainTuningType, "utf16", true)]
+    [InlineData(PlainTuningType, "utf16be", true)]
+    [InlineData(PlainTuningType, "utf16 no mark", true)]
+    [InlineData(PlainTuningType, "long comment", true)]
+    [InlineData(PlainTuningType, "utf16 declared utf8", true)]
+    [InlineData(PlainTuningType, "utf32", false)]
+    [InlineData(PlainTuningType, "other root", false)]
     [InlineData(PlainTuningType, "data", false)]
     [InlineData(PlainTuningType, "empty", false)]
     [InlineData(SimDataCheckInput.ModuleTuningTypeId, "garbage", true)]
@@ -992,7 +1261,15 @@ public class SimDataTuningCheckTests
     [Theory]
     [InlineData(PlainTuningType, "utf8", true, SimDataPairOutcome.Compared)]
     [InlineData(PlainTuningType, "garbage", false, SimDataPairOutcome.NoTuning)]
-    [InlineData(PlainTuningType, "utf16", false, SimDataPairOutcome.NoTuning)]
+    [InlineData(PlainTuningType, "utf16", true, SimDataPairOutcome.Compared)]
+    [InlineData(PlainTuningType, "utf16be", true, SimDataPairOutcome.Compared)]
+    [InlineData(PlainTuningType, "utf16 no mark", true, SimDataPairOutcome.Compared)]
+    [InlineData(PlainTuningType, "long comment", true, SimDataPairOutcome.Compared)]
+    [InlineData(PlainTuningType, "utf16 declared utf8", true, SimDataPairOutcome.Error)]
+    [InlineData(SimDataCheckInput.ModuleTuningTypeId, "utf16 declared utf8", true, SimDataPairOutcome.Error)]
+    [InlineData(SimDataCheckInput.ModuleTuningTypeId, "utf32", true, SimDataPairOutcome.Compared)]
+    [InlineData(PlainTuningType, "utf32", false, SimDataPairOutcome.NoTuning)]
+    [InlineData(PlainTuningType, "other root", false, SimDataPairOutcome.NoTuning)]
     [InlineData(PlainTuningType, "data", false, SimDataPairOutcome.NoTuning)]
     [InlineData(SimDataCheckInput.ModuleTuningTypeId, "garbage", true, SimDataPairOutcome.Error)]
     [InlineData(SimDataCheckInput.ModuleTuningTypeId, "data", true, SimDataPairOutcome.Error)]
@@ -1017,6 +1294,11 @@ public class SimDataTuningCheckTests
             result.Error.Should().Contain("resource", "the error names the resource that was read");
         else
             result.Error.Should().BeNull();
+        if (data == "utf16 declared utf8")
+            result.Error.Should().Be("the tuning resource cannot be read: " + DeclaredEncodingError("utf-8"));
+        // The tuning states 7 and the SimData holds 5: a tuning that is read gives that difference, in each encoding.
+        if (expected == SimDataPairOutcome.Compared)
+            result.Counts.Differ.Should().Be(1);
     }
 
     [Theory]
@@ -1527,14 +1809,14 @@ public class SimDataTuningCheckTests
     [InlineData("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!-- LONG -->\n", false)]
     [InlineData("<!-- LONG -->", false)]
     [InlineData("", true)]
-    public async Task Input_ModuleFileThatTheQuickTestRefuses_AndTheReaderReads_IsRead(string before, bool utf16)
+    public async Task Input_ModuleFileInUtf16OrWithALongComment_IsRead(string before, bool utf16)
     {
         // A comment of more than 4 KiB before the root, and UTF-16: valid tuning for the XML reader. The module
-        // SimData is compared, and gets no error.
+        // SimData is compared, and gets no error. The type makes a module tuning file tuning, so this was so also
+        // when the quick test refused such data (before GitHub issue 372).
         string text = before.Replace("LONG", new string('c', 5000), StringComparison.Ordinal)
             + "<M n=\"ui.ui_tuning\" s=\"1\"><C n=\"UiTuning\"><T n=\"c\">4</T></C></M>";
         byte[] module = utf16 ? [.. Encoding.Unicode.GetPreamble(), .. Encoding.Unicode.GetBytes(text)] : Encoding.UTF8.GetBytes(text);
-        TuningXml.LooksLikeTuning(module).Should().BeFalse("the test is about data that the quick test refuses");
         var input = new SimDataCheckInput();
         input.Add(new ResourceKey(0x03B33DDF, 0, 1), "module", module.Length, Bytes(module));
         input.Add(new ResourceKey(0x545AC67A, SimDataTuningCheck.ModuleGroup, 5), "sd", -1,

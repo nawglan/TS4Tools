@@ -29,7 +29,7 @@ namespace TS4Tools.UI.ViewModels;
 /// module tuning file also starts it for every live SimData of the module group, and a write of a combined tuning for
 /// every live SimData of the package, with a limit (<see cref="NoteResourceDataWritten"/>, DECISIONS.md D-0011). A
 /// write of data that the check does not read as tuning or as SimData (empty data, or data that
-/// <see cref="SimDataCheckInput.CanBeTuning"/> says no to, for example a plain tuning in UTF-16) starts it only for the
+/// <see cref="SimDataCheckInput.CanBeTuning"/> says no to, for example an image in a plain tuning type) starts it only for the
 /// instance of a notice that is shown, by the rule of a delete: the old data could have been the tuning of that
 /// SimData (GitHub issue 369, DECISIONS.md D-0012). Two commands that write no data
 /// start it too: Delete (<see cref="NoteSimDataDeletedMarksChanged"/>), for a restore of a SimData or of another
@@ -1024,7 +1024,8 @@ public partial class MainWindowViewModel
     /// and one rule for every instance is the same rule as for a restore. When instances were skipped, the notice
     /// counts them (<see cref="_simDataNotChecked"/>).</para>
     /// <para>Data that the check does not read as tuning or as SimData: empty data, or data of a resource that is no
-    /// SimData and that <see cref="SimDataCheckInput.CanBeTuning"/> says no to (a plain tuning in UTF-16, an image).
+    /// SimData and that <see cref="SimDataCheckInput.CanBeTuning"/> says no to (an image, XML with another root, a
+    /// plain tuning in UTF-32).
     /// The method does not read the old data, so it does not know if the old data was tuning. It applies the rule of a
     /// delete of tuning (<see cref="StartSimDataChecksOfNotices"/>, GitHub issue 369): the instance of each notice that
     /// is shown gets the check when it is the instance of the written key, and every notice that is shown gets it for a
@@ -1240,9 +1241,9 @@ public partial class MainWindowViewModel
     /// and no operation holds the busy state, so each entry of a result is a live entry of <paramref name="package"/>.
     /// A combined tuning that cannot be read can hold the tuning of a SimData that the check then finds with no
     /// tuning: such a SimData keeps its notice too, because nothing was compared.</para>
-    /// <para>The line of a write that is not read as tuning (GitHub issue 369): a plain tuning in UTF-16 is XML that the
-    /// reader of the library reads (<see cref="TuningXml.Read"/>), but the check leaves it out with no error, and the
-    /// notice then goes with no word. The line comes only when the result of a SimData whose shown notice went is "no tuning". When the SimData now pairs with another
+    /// <para>The line of a write that is not read as tuning (GitHub issue 369): the check leaves such data out with no
+    /// error, and the notice would then go with no word. A plain tuning in UTF-16 was such data until GitHub issue 372
+    /// (DECISIONS.md D-0019): the check reads it now, so its write is a write of tuning. The line comes only when the result of a SimData whose shown notice went is "no tuning". When the SimData now pairs with another
     /// tuning (for example a combined tuning that holds the instance), the notice gets the new count or goes because
     /// they agree, and no line comes: the written resource was not the only tuning of the SimData, and the result is
     /// correct. No line comes either when the package holds no live entry with that key now (it was marked deleted
@@ -1346,10 +1347,12 @@ public partial class MainWindowViewModel
     /// <param name="empty">True when the resource is empty now.</param>
     /// <remarks>
     /// The check reads a resource of a plain tuning type as tuning only when it has at most
-    /// <see cref="TuningXml.MaxTuningFileSize"/> bytes (32 MiB) and its start looks like tuning: UTF-8 XML whose first
-    /// element is <c>&lt;I</c> or <c>&lt;M</c> in the first 4 KiB (<see cref="TuningXml.LooksLikeTuning"/>,
-    /// <see cref="SimDataCheckInput.CanBeTuning"/>). The second sentence gives the whole rule, so that a user who saved
-    /// a tuning as UTF-16, or with a long comment before the first element, learns what to do. The text says "a
+    /// <see cref="TuningXml.MaxTuningFileSize"/> bytes (32 MiB) and its start looks like tuning: XML in UTF-8 or
+    /// UTF-16 whose first element is <c>&lt;I</c> or <c>&lt;M</c> (<see cref="TuningXml.LooksLikeTuning"/>,
+    /// <see cref="SimDataCheckInput.CanBeTuning"/>). The second sentence gives the rule, so that a user who
+    /// wrote a tuning that the rule leaves out (one in UTF-32, or one over the size) learns why. Until GitHub issue
+    /// 372 the rule was narrower (UTF-8 only, and the first element in the first 4 KiB), and the sentence said so
+    /// (DECISIONS.md D-0019). The text says "a
     /// tuning", not "the tuning": the resource can hold other data (an image) on purpose. The line for more than one
     /// notice names no instance: a write of empty data over a combined tuning or a module tuning file removes notices
     /// of several instances.
@@ -1362,7 +1365,7 @@ public partial class MainWindowViewModel
         string keyText = SimDataUpdateReviewViewModel.KeyText(key);
         return empty
             ? $"{subject} no longer compared with a tuning: {keyText} is empty."
-            : $"{subject} no longer compared with a tuning: the check does not read {keyText} as tuning. It reads tuning only as UTF-8 XML of at most 32 MiB whose first element (<I> or <M>) starts in the first 4 KiB: save a tuning in UTF-16 or another encoding as UTF-8, and keep the text before the first element short.";
+            : $"{subject} no longer compared with a tuning: the check does not read {keyText} as tuning. It reads tuning only as XML of at most 32 MiB, in UTF-8 or UTF-16, whose first element is <I> or <M>.";
     }
 
     /// <summary>The name of a SimData in the notice and the review: its tuning, else its row, else its key.</summary>

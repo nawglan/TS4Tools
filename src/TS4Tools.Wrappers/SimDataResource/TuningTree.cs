@@ -291,56 +291,271 @@ public static class TuningXml
     };
 
     /// <summary>
-    /// True when the data starts like a tuning file: XML whose first element is <c>&lt;I</c> or <c>&lt;M</c>. It reads at
-    /// most the first 4 KiB and does not check the rest. A comment ends at <c>--&gt;</c> and a declaration at
-    /// <c>?&gt;</c>, so a <c>&gt;</c> inside one of them does not end it. It reads UTF-8 only: <see cref="Read"/> reads
-    /// more (another encoding, a longer text before the root), so false is no proof that the data is not tuning.
+    /// True when the data starts like a tuning file: XML in UTF-8 or UTF-16 whose first element is <c>&lt;I</c> or
+    /// <c>&lt;M</c>. It reads the text before that element and one character after its name, and it does not check
+    /// the rest. A comment ends at <c>--&gt;</c> and a declaration at <c>?&gt;</c>, so a <c>&gt;</c> inside one of
+    /// them does not end it.
     /// </summary>
+    /// <remarks>
+    /// <para>The encoding. UTF-16 is found by its byte order mark (<c>FF FE</c> or <c>FE FF</c>), or with no mark by
+    /// a zero byte in the first two bytes (<c>3C 00</c> or <c>00 3C</c> for a first character <c>&lt;</c>), as the
+    /// parser of the game finds it. Every other data is read as UTF-8. The text
+    /// before the first element of XML is ASCII, so an encoding that keeps ASCII (one that the XML declaration
+    /// names, for example ISO-8859-1) is read in the same way. The test is on bytes: it makes no text.</para>
+    /// <para>The length. The test has no limit of its own: a comment before the first element can have any length.
+    /// Its cost grows with the length of the data and no faster: each search goes on where the search before it
+    /// ended. <see cref="SimDataCheckInput.CanBeTuning"/> gives it at most <see cref="MaxTuningFileSize"/>
+    /// bytes.</para>
+    /// <para>Why these rules. The scripts of the game read a tuning file with <c>ElementTree.parse</c> on the bytes
+    /// of the resource (<c>sims4/tuning/serialization.py</c>, <c>ETreeTuningLoader.feed</c>, with the bytes from
+    /// <c>sims4.resources.ResourceLoader.cook</c>). Its parser is expat 2.2.4 (<c>pyexpat_x64.pyd</c> of the game
+    /// install), which reads UTF-8 and UTF-16, with or without a mark, and has no limit for the text before the
+    /// first element. Until GitHub issue 372 this test read UTF-8 only and the first 4 KiB only, so the SimData
+    /// check left out a tuning that this parser reads. A test in the game showed that the game loads a tuning in
+    /// UTF-16 whose declaration names UTF-16, and does not load one whose declaration names UTF-8 (DECISIONS.md
+    /// D-0019).</para>
+    /// <para>Where it differs from <see cref="Read"/> and from the parser of the game. The test does not read the
+    /// XML declaration. So it gives true for UTF-16 data whose declaration names another encoding (an editor that
+    /// saves a tuning as UTF-16 keeps <c>encoding="utf-8"</c>): the parser of the game refuses such data, and
+    /// <see cref="Read"/> refuses it with an error that says so. It gives false for UTF-32, which <see cref="Read"/>
+    /// reads in most of its forms and the parser of the game does not. Data with a document type
+    /// declaration that holds a <c>&gt;</c> gives false: <see cref="Read"/> refuses every document type
+    /// declaration, and the parser of the game reads one. It gives true for data in UTF-8 whose declaration names
+    /// another encoding: the XML reader and the parser of the game each decide by that name, and not always in the
+    /// same way. So false is no proof that <see cref="Read"/> refuses the data, and true is no proof that it reads
+    /// it. This list holds the known cases.</para>
+    /// </remarks>
     public static bool LooksLikeTuning(ReadOnlySpan<byte> data)
     {
-        if (data.StartsWith("\uFEFF"u8))
-            data = data[3..];
+        data = SkipMark(data, out int width, out int low);
+
+        // A byte at the end that is half a UTF-16 character is no character.
+        int end = data.Length - (data.Length % width);
         int i = 0;
-        int end = Math.Min(data.Length, 4096);
         while (i < end)
         {
-            while (i < end && data[i] is (byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n')
-                i++;
-            if (i + 1 >= end || data[i] != (byte)'<')
+            while (i < end && IsXmlSpace(CharAt(data, i, width, low)))
+                i += width;
+            if (i + width >= end || CharAt(data, i, width, low) != '<')
                 return false;
-            byte next = data[i + 1];
-            if (next is (byte)'?' or (byte)'!')
+            int next = CharAt(data, i + width, width, low);
+            if (next is '?' or '!')
             {
                 // A declaration or a comment: skip to its end. The end of a comment is "-->" and that of a declaration
                 // or a processing instruction is "?>": a '>' inside one of them (<!-- 4 -> 5 -->) is not its end.
-                ReadOnlySpan<byte> terminator = data[i..end].StartsWith("<!--"u8) ? "-->"u8 : next == (byte)'?' ? "?>"u8 : ">"u8;
-                int close = data[i..end].IndexOf(terminator);
+                bool comment = next == '!' && i + (4 * width) <= end && CharAt(data, i + (2 * width), width, low) == '-'
+                    && CharAt(data, i + (3 * width), width, low) == '-';
+                ReadOnlySpan<byte> terminator = comment ? "-->"u8 : next == '?' ? "?>"u8 : ">"u8;
+                // The search starts after the two characters that were read ("<?", "<!"), and for a comment after
+                // all four ("<!--"): the end of "<!-->" or "<?>" is not in its own start.
+                int close = IndexOfText(data[..end], i + ((comment ? 4 : 2) * width), terminator, width, low);
                 if (close < 0)
                     return false;
-                i += close + terminator.Length;
+                i = close + (terminator.Length * width);
                 continue;
             }
 
-            return next is (byte)'I' or (byte)'M' && i + 2 < end && data[i + 2] is (byte)' ' or (byte)'>' or (byte)'/'
-                or (byte)'\t' or (byte)'\r' or (byte)'\n';
+            return next is 'I' or 'M' && i + (2 * width) < end
+                && CharAt(data, i + (2 * width), width, low) is ' ' or '>' or '/' or '\t' or '\r' or '\n';
         }
 
         return false;
+    }
+
+    private static bool IsXmlSpace(int c) => c is ' ' or '\t' or '\r' or '\n';
+
+    /// <summary>
+    /// Finds the encoding of XML data as <see cref="LooksLikeTuning"/> does, and gives the data after its byte order
+    /// mark. <paramref name="width"/> is the number of bytes of a character (1: UTF-8 or another encoding that keeps
+    /// ASCII, 2: UTF-16), and <paramref name="low"/> is the place of the low byte in a UTF-16 character. UTF-16
+    /// holds an ASCII character as that byte and a zero byte.
+    /// </summary>
+    private static ReadOnlySpan<byte> SkipMark(ReadOnlySpan<byte> data, out int width, out int low)
+    {
+        width = 1;
+        low = 0;
+        if (data.StartsWith("\uFEFF"u8))
+            return data[3..];
+        if (data.Length < 2)
+            return data;
+        if (data[0] == 0xFF && data[1] == 0xFE)
+        {
+            width = 2;
+            return data[2..];
+        }
+
+        if (data[0] == 0xFE && data[1] == 0xFF)
+        {
+            (width, low) = (2, 1);
+            return data[2..];
+        }
+
+        // No mark: a zero byte in the first two bytes is half of a UTF-16 character, as in the parser of the game
+        // (expat 2.2.4, xmltok.c, initScan: a first byte of zero is big-endian, else a second byte of zero is
+        // little-endian). UTF-8 text holds no zero byte.
+        if (data[0] == 0)
+            (width, low) = (2, 1);
+        else if (data[1] == 0)
+            width = 2;
+        return data;
+    }
+
+    /// <summary>The most characters of an XML declaration that <see cref="Utf16DeclaredEncoding"/> reads.</summary>
+    private const int MaxDeclarationCharacters = 256;
+
+    /// <summary>
+    /// The encoding that the XML declaration of UTF-16 data names (<c>&lt;?xml version="1.0" encoding="utf-8"?&gt;</c>
+    /// gives <c>utf-8</c>), or null: the data is not UTF-16 by <see cref="SkipMark"/>, it does not start with an XML
+    /// declaration, the declaration is longer than <see cref="MaxDeclarationCharacters"/> or names no encoding, or
+    /// the name is not a name of an encoding (ASCII letters, digits, <c>.</c>, <c>_</c> and <c>-</c>, at most 40).
+    /// </summary>
+    /// <remarks>
+    /// An editor that saves a tuning as UTF-16 ("Unicode") keeps the declaration of the file, which names UTF-8 in
+    /// each tuning that Sims 4 Studio or the game tools wrote. The parser of the game (expat 2.2.4) refuses such data
+    /// with "encoding specified in XML declaration is incorrect". The XML reader of .NET refuses it too, with a
+    /// message about a character 0x00 that does not name the cause. <see cref="Read"/> uses this method to give the
+    /// cause (GitHub issue 372).
+    /// </remarks>
+    /// <param name="data">The data of the resource.</param>
+    /// <param name="bigEndian">True when the data is big-endian UTF-16. It has a meaning only with a result.</param>
+    internal static string? Utf16DeclaredEncoding(ReadOnlySpan<byte> data, out bool bigEndian)
+    {
+        data = SkipMark(data, out int width, out int low);
+        bigEndian = low == 1;
+        if (width != 2)
+            return null;
+        Span<char> text = stackalloc char[MaxDeclarationCharacters];
+        int count = Math.Min(MaxDeclarationCharacters, data.Length / 2);
+        for (int i = 0; i < count; i++)
+        {
+            int c = CharAt(data, i * 2, 2, low);
+            text[i] = c is >= 0 and < 0x80 ? (char)c : '\uFFFD';
+        }
+
+        ReadOnlySpan<char> declaration = text[..count];
+        if (!declaration.StartsWith("<?xml") || declaration.Length < 6 || !IsXmlSpace(declaration[5]))
+            return null;
+        int close = declaration.IndexOf("?>");
+        if (close < 0)
+            return null;
+        declaration = declaration[..close];
+        // The name of the pseudo-attribute must start after white space: "myencoding" is not "encoding".
+        int at = 0;
+        while (true)
+        {
+            int found = declaration[at..].IndexOf("encoding");
+            if (found < 0)
+                return null;
+            at += found;
+            if (IsXmlSpace(declaration[at - 1]))
+                break;
+            at += "encoding".Length;
+        }
+
+        var rest = declaration[(at + "encoding".Length)..].TrimStart(" \t\r\n");
+        if (rest.IsEmpty || rest[0] != '=')
+            return null;
+        rest = rest[1..].TrimStart(" \t\r\n");
+        if (rest.IsEmpty || rest[0] is not ('"' or '\''))
+            return null;
+        int end = rest[1..].IndexOf(rest[0]);
+        if (end is < 1 or > 40)
+            return null;
+        var name = rest.Slice(1, end);
+        foreach (char c in name)
+        {
+            if (!char.IsAsciiLetterOrDigit(c) && c is not ('.' or '_' or '-'))
+                return null;
+        }
+
+        return name.ToString();
+    }
+
+    /// <summary>
+    /// The character at byte <paramref name="i"/> of text with <paramref name="width"/> bytes for each character
+    /// (1: UTF-8, 2: UTF-16 with its low byte at <paramref name="low"/>), when it is ASCII. -1 for a UTF-16
+    /// character that is not ASCII. A byte of UTF-8 above 0x7F is given as it is: the caller compares with ASCII only.
+    /// </summary>
+    private static int CharAt(ReadOnlySpan<byte> data, int i, int width, int low) =>
+        width == 1 ? data[i] : data[i + 1 - low] == 0 ? data[i + low] : -1;
+
+    /// <summary>
+    /// The byte index of the first place at or after <paramref name="from"/> where the ASCII text
+    /// <paramref name="text"/> stands in <paramref name="data"/>, or -1. For UTF-16 a place counts only at the start
+    /// of a character: the bytes of two other characters can hold the same bytes one byte off.
+    /// </summary>
+    private static int IndexOfText(ReadOnlySpan<byte> data, int from, ReadOnlySpan<byte> text, int width, int low)
+    {
+        if (width == 1)
+        {
+            int found = from <= data.Length ? data[from..].IndexOf(text) : -1;
+            return found < 0 ? -1 : from + found;
+        }
+
+        // One search for the bytes of the whole text. A place between the starts of two characters is skipped by
+        // one byte: the search goes on at the next start of a character.
+        Span<byte> encoded = stackalloc byte[text.Length * 2];
+        encoded.Clear();
+        for (int k = 0; k < text.Length; k++)
+            encoded[(k * 2) + low] = text[k];
+        while (from <= data.Length)
+        {
+            int found = data[from..].IndexOf(encoded);
+            if (found < 0)
+                return -1;
+            from += found;
+            if ((from & 1) == 0)
+                return from;
+            from++;
+        }
+
+        return -1;
     }
 
     /// <summary>
     /// Reads a tuning file: one instance for a root <c>&lt;I&gt;</c>, one for each class (also nested ones) for a root
     /// <c>&lt;M&gt;</c>.
     /// </summary>
-    /// <param name="xml">The XML text, in the encoding that its byte order mark or declaration names.</param>
+    /// <param name="xml">
+    /// The XML text, in the encoding that its byte order mark or declaration names. For UTF-16 the byte order mark,
+    /// or with no mark a zero byte in the first two bytes, gives the encoding, and a declaration must agree: it names
+    /// <c>utf-16</c>, or <c>utf-16le</c> or <c>utf-16be</c> for that byte order, or no encoding.
+    /// </param>
     /// <exception cref="ResourceFormatException">
     /// The data is not well-formed XML, its root is not <c>&lt;I&gt;</c> or <c>&lt;M&gt;</c>, it holds an element that
-    /// tuning does not have, or it passes a limit. The message names the line.
+    /// tuning does not have, or it passes a limit: the message names the line when the XML reader gives one. Or
+    /// the data is UTF-16 and its XML declaration names another encoding: the parser of the
+    /// game refuses such data, and the message says what to change.
     /// </exception>
     public static TuningDocument Read(ReadOnlyMemory<byte> xml)
     {
         if (xml.Length > MaxTuningFileSize)
             throw new ResourceFormatException($"The tuning file has {xml.Length} bytes, more than the limit of {MaxTuningFileSize}.");
+        // UTF-16 data with a declaration that names another encoding. The parser of the game refuses it. The XML
+        // reader refuses it for most names (utf-8, for example) with a message that does not name the cause, and it
+        // reads it for a few names (ucs-2 and ucs-4, for example). The test is made before the read, so that the
+        // result does not depend on what the XML reader does with such data.
+        // The parser of the game takes the names UTF-16 and, for the byte order of the data, UTF-16LE or UTF-16BE.
+        if (Utf16DeclaredEncoding(xml.Span, out bool bigEndian) is { } declared
+            && !declared.Equals("utf-16", StringComparison.OrdinalIgnoreCase)
+            && !declared.Equals(bigEndian ? "utf-16be" : "utf-16le", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ResourceFormatException(
+                $"The tuning is in UTF-16, and its XML declaration names the encoding {declared}. The game does not read such a file. Change the declaration to encoding=\"utf-16\", or save the file as UTF-8.");
+        }
+
+        // UTF-16 with no byte order mark that starts with white space. The parser of the game reads it, and the XML
+        // reader finds UTF-16 with no mark only by a first character '<'. So the reader gets the data after the
+        // mark of its byte order. Planned difference from the XML reader of .NET, to read what the game reads.
+        var unmarked = SkipMark(xml.Span, out int width, out int low);
+        if (width == 2 && unmarked.Length == xml.Length && IsXmlSpace(CharAt(unmarked, 0, 2, low)))
+        {
+            byte[] marked = new byte[xml.Length + 2];
+            (marked[0], marked[1]) = low == 1 ? ((byte)0xFE, (byte)0xFF) : ((byte)0xFF, (byte)0xFE);
+            xml.CopyTo(marked.AsMemory(2));
+            xml = marked;
+        }
+
         var bytes = MemoryMarshal.TryGetArray(xml, out var segment) ? segment : new ArraySegment<byte>(xml.ToArray());
         using var stream = new MemoryStream(bytes.Array!, bytes.Offset, bytes.Count, writable: false);
         var result = new List<TuningInstance>();

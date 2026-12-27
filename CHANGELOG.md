@@ -7,6 +7,40 @@ pull request of a release.
 
 ### Changes in behavior
 
+- `ts4tools simdata check`, `simdata update` and the SimData check of the application read a plain tuning in UTF-16,
+  and one whose first element (`<I>` or `<M>`) starts after the first 4 KiB, for example after a long comment (#372).
+  0.7.0 left such a tuning out with no message, and its SimData counted as a SimData with no tuning. The scripts of
+  the game read a tuning with `ElementTree.parse`, which takes UTF-16 and has no such limit, and a test in the game
+  showed that the game loads a tuning in UTF-16. The game data and 708 mod packages of December 2026 hold no tuning
+  of those two forms, so no result for them changes. What changes for other data:
+  - The SimData is compared with such a tuning. `simdata check` can write `differ` lines and give exit code 1 where
+    0.7.0 gave exit code 0, and `simdata update` can write values that 0.7.0 did not write.
+    `TuningXml.LooksLikeTuning` and `SimDataCheckInput.CanBeTuning` give true for such data.
+  - A tuning in UTF-16 whose XML declaration names another encoding gives an error to its SimData, and exit code 1.
+    An editor that saves a tuning as UTF-16 ("Unicode") makes such a file, because it keeps `encoding="utf-8"` in
+    the declaration. The game does not read such a file: in a test, the object of such a tuning lost all its
+    interactions, not only the one of that tuning, and the game wrote no exception file. The error is `The tuning is in UTF-16, and its XML declaration names the encoding utf-8. The game does
+    not read such a file. Change the declaration to encoding="utf-16", or save the file as UTF-8.` The declaration
+    can name `utf-16`, or `utf-16le` or `utf-16be` when that is the byte order of the data.
+  - `TuningXml.Read` gives that error for every caller, so a module tuning file (type `0x03B33DDF`) gets it too.
+    For most names 0.7.0 gave another error for such a file, for example `The tuning is not valid XML. Name cannot
+    begin with the '.' character, hexadecimal value 0x00.` For a few names that the XML reader of .NET takes for
+    UTF-16 data (`ucs-2`, `ISO-10646-UCS-2` and `ucs-4` for either byte order, `unicode` for little-endian data,
+    `unicodeFFFE` for big-endian data) 0.7.0 read the file and compared the SimData of a module tuning file. Now that is an error, because the game
+    does not read such a file.
+  - A plain tuning in UTF-32 is still left out: the parser of the game does not read UTF-32. A module tuning file
+    is tuning by its type in any encoding, as before.
+  - UTF-16 with no byte order mark is found by a zero byte in the first two bytes, as the parser of the game finds
+    it. `TuningXml.Read` reads such data also when it starts with white space, for every caller (0.7.0: an error
+    of the XML reader).
+  - In `LooksLikeTuning`, a comment or a declaration no longer ends inside its own start: `<!--><I n="x" />` and
+    `<?><I n="x" />` give false now (0.7.0: true), and `<!--> --><I n="x" />` gives true (0.7.0: false).
+  - In the application, a commit that saves a tuning as UTF-16 no longer removes the notice of its SimData as that
+    of a SimData with no tuning. When the declaration names UTF-16 or the file has none, the check compares the
+    SimData with the new tuning: the notice gets the new count, or goes when the two agree. When the declaration
+    names another encoding, nothing is compared: the notice keeps its count, and the status line gives the error
+    above. The status line for data that the check does not read as tuning has a new second sentence:
+    `It reads tuning only as XML of at most 32 MiB, in UTF-8 or UTF-16, whose first element is <I> or <M>.`
 - A SimData with rows that no value points at gets its own reason (#343). `SimDataXml.TryToExactXml` gave false for
   such data before too, so no result changes: `unpack --use-s4s-filenames` keeps it binary and `simdata update`
   refuses it with `not-exact`. The reason was `the XML does not give back the same bytes`. Now it is, for example,

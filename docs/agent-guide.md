@@ -1223,6 +1223,20 @@ What it reads:
   than one tuning has the instance, the group chooses. A group that is not that hash gives a `warning:` line.
 - The SimData of module tuning (group `0x006CA304`) pairs with the class of the name of its table, for example
   `ui.ui_tuning.UiTuning` in the module `ui.ui_tuning`.
+- A resource of a type other than `0x03B33DDF` (a module tuning file) and `0x62E94D38` (combined tuning) is a tuning
+  file when it is XML in UTF-8 or UTF-16, of at most 32 MiB, whose first element is `<I>` or `<M>`. The text before
+  that element (a declaration, comments) can have any length. Other data of such a type with the instance of a
+  SimData is left out with no message: an image, XML with another first element, a tuning in UTF-32. The SimData then
+  counts as one with no tuning, and `--all` gives its `note:` line. Up to 0.7.0 a tuning of such a type in UTF-16,
+  and one whose first element starts after the first 4 KiB, were left out with no message too. The game data and
+  708 mod packages of December 2026 hold no tuning of those two forms, so the results for them did not change. A
+  resource of type `0x03B33DDF` or `0x62E94D38` is tuning by its type: the test of the encoding and of the first
+  element is not made for it.
+- A tuning in UTF-16 whose XML declaration names another encoding is an error for its SimData: `The tuning is in
+  UTF-16, and its XML declaration names the encoding utf-8. The game does not read such a file. Change the
+  declaration to encoding="utf-16", or save the file as UTF-8.` An editor that saves a tuning as UTF-16 ("Unicode")
+  makes such a file, because it keeps the declaration. A test in the game showed that the game does not load such
+  a tuning.
 - A package does not see the tuning of another package. The check does not read the game when you check a mod.
 
 What it compares:
@@ -1335,7 +1349,17 @@ no tuning paired. `Error` still holds the full text (`SimDataUnreadModuleTuning.
 question. The check uses it for each resource that it reads to find tuning: each combined tuning, each module tuning
 file that it reads, and each other resource that has the instance of a SimData. A combined tuning (type `0x62E94D38`)
 and a module tuning file (type `0x03B33DDF`) are tuning by their type. A resource of another type is tuning when it
-has at most `TuningXml.MaxTuningFileSize` bytes and starts like tuning (`TuningXml.LooksLikeTuning`). A SimData and
+has at most `TuningXml.MaxTuningFileSize` bytes (32 MiB) and starts like tuning (`TuningXml.LooksLikeTuning`): XML
+in UTF-8 or UTF-16 whose first element is `<I>` or `<M>`. UTF-16 is found by its byte order mark, or with no mark by
+a zero byte in its first two bytes. A comment before the first element can have any length. The rule follows the parser of the
+game: the scripts of the game read a tuning with `ElementTree.parse` (expat 2.2.4), which reads UTF-8 and UTF-16 and
+has no such limit. The two differ in these known cases. `CanBeTuning` is true for UTF-16 data whose XML declaration
+names another encoding, which the parser of the game refuses: `TuningXml.Read` then refuses it with an error that
+says so. It is false for a document type declaration that holds a `>` (an internal subset with a declaration in
+it), which the parser of the game reads and `TuningXml.Read` refuses. It does not read the XML declaration, so it is
+also true for data in UTF-8 whose declaration names another encoding (`utf-16`, for example, which the parser of
+the game and `TuningXml.Read` both refuse). A tuning in UTF-32 of a type other than those two is left out with no error:
+the parser of the game has no UTF-32. A SimData and
 empty data are not tuning. Call it when your code must know if data that was written is tuning for the check. Do not
 repeat the rule in your code. The method judges one key with one data, so it does not find every change that can
 change a result of the check. Your code must handle three cases itself: a change of a SimData, a delete, and new data
@@ -1350,11 +1374,11 @@ rules and wins over this section if they disagree. The application has the same 
 Update SimData from Tuning, with a review of each value before it writes. It writes each SimData on its own, so one
 that cannot be written does not stop the others. It checks the SimData after a commit of tuning or of a SimData.
 A commit can also put data that the check does not read as tuning in the place of a tuning: empty data, data that is
-no XML, or a plain tuning in UTF-16. The application then checks each SimData of that instance that has a notice. For
+no XML, or XML with another first element. The application then checks each SimData of that instance that has a notice. For
 empty data in the place of a combined tuning or a module tuning file, it checks each SimData that has a notice. When
 a notice goes because the SimData has no tuning now, the status line names the resource. For empty data, the line says
-that the resource is empty. For other data, it says that the check reads tuning only as UTF-8 XML of at most 32 MiB
-whose first element (`<I>` or `<M>`) starts in the first 4 KiB.
+that the resource is empty. For other data, it says that the check reads tuning only as XML of at most 32 MiB, in
+UTF-8 or UTF-16, whose first element is `<I>` or `<M>`.
 
 What it reads: the same paths as `simdata check`, by the same code. It pairs each SimData with its tuning by the same
 rules, gives the same errors and warnings, and hides the profile folder on stderr in the same way.

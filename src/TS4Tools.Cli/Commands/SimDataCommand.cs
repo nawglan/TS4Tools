@@ -29,6 +29,11 @@ internal static partial class SimDataCommand
         the combined tuning (0x62E94D38) of a game package. The group of the SimData is the FNV-24
         hash of the instance type of the tuning: it chooses between tunings of one instance. The
         SimData of module tuning pairs with the class of the name of its table (module.Class).
+        A resource of another type than 0x03B33DDF and 0x62E94D38 is a tuning file when it is XML in
+        UTF-8 or UTF-16 of at most 32 MiB whose first element is <I> or <M>. Other data of such a type
+        with the instance of a SimData (an image, a tuning in UTF-32) is left out with no message. A
+        tuning in UTF-16 whose XML declaration names another encoding (an editor that saves as UTF-16
+        keeps encoding="utf-8") is an error: the game does not read it.
 
         The check compares only the tunables that the tuning states. It finds each column by its
         name in the schema of the SimData. A list is compared as a multiset: the same items in
