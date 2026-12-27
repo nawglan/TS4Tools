@@ -562,7 +562,7 @@ table keeps the `_` form above.
 
 SimData files take `<name>` from the first table name that is not empty, and `<factory>` is `SimData`. `unpack` writes
 the file as S4S XML (`.SimData.xml`) when that XML gives back exactly the same bytes and is not too large: at most 32 bytes for each byte of binary data plus 64 KiB, and never more than 8 MiB (the largest XML of a game SimData has 3.2 MB). `unpack` converts a SimData
-larger than 16 KiB only one at a time, to limit its memory. Otherwise the file keeps the binary data and the name `.SimData.data`. `unpack` writes `<dir>/binary-simdata.txt` with one line for each such file, `resources/<file name>: <reason>`. The reason is the message of the converter (for example a version that it does not know, or the size limit), or `the XML does not give back the same bytes`. A `note:` line on stderr gives the count and names the list, and `pack` does not read the list. `extract --use-s4s-filenames` gives the reason in its `note:` line. Empty SimData (entries that mark a
+larger than 16 KiB only one at a time, to limit its memory. Otherwise the file keeps the binary data and the name `.SimData.data`. `unpack` writes `<dir>/binary-simdata.txt` with one line for each such file, `resources/<file name>: <reason>`. The reason is the message of the converter (for example a version that it does not know, the size limit, or rows that no value points at), or `the XML does not give back the same bytes`. A `note:` line on stderr gives the count and names the list, and `pack` does not read the list. `extract --use-s4s-filenames` gives the reason in its `note:` line. Empty SimData (entries that mark a
 deleted resource) also stays as it is and is not in that count.
 
 The manifest holds the names that `unpack` wrote (`file`), so `pack` gives back the original package.
@@ -1552,9 +1552,21 @@ Limits:
 
 - It writes only what the check judges, so an enum or a default that differs stays as it is.
 - On the game data of December 2026, a test changed 4,771 cells of game SimData and ran the update on each. It gave
-  back the bytes of all 4,771 exactly, also of the 329 cells whose tuning gives the reference as a name. 3 game SimData
-  do not pass the check that their XML form gives back the same bytes, so the update refuses them. The real-data test
+  back the bytes of all 4,771 exactly, also of the 329 cells whose tuning gives the reference as a name. The real-data test
   `SimDataTuningUpdateRealDataTests` runs this.
+- 3 game SimData do not pass the check that their XML form gives back the same bytes, so the update refuses them
+  with `not-exact`, and `unpack --use-s4s-filenames` keeps them binary. They are `rankedStatistic_Fame`
+  (`545AC67A:009BC58E:000000000002DF45`, EP06) and `lifeMilestone_Life_AdoptedHorse`
+  (`545AC67A:00224F51:00000000000528AD`, in two packages of EP14). The data of the game is at fault, not the
+  conversion. In both, the offset of the list `tests` (a list of lists) points one row too early, at the list of
+  ages of its first test. The values that the game meant for `tests` are in rows that no value points at, and in
+  the second SimData two values point at one row. The XML form is a tree of values: it holds no row that no value
+  points at, and it holds a shared row two times. So no XML form of Sims 4 Studio can give back these bytes. The
+  reason in the refusal is `The SimData holds 264 bytes of rows that no value points at, the first at 0x360.` for
+  the first, and `The variant value at 0x4B0 holds bytes that another value of the SimData holds too.` for the
+  second, each with a second sentence that says that the XML would not give back the same data. Edit such a SimData
+  in the application, which writes a cell into the bytes. The same test accepts a game SimData that is not exact
+  only for one of these two reasons (issue #343, `DECISIONS.md` D-0018).
 - The run keeps the new data of each SimData that it writes in memory until it writes: at most the decompressed size of
   the SimData that differ, a few times. A dry run, and a run that a refusal or an error stops, drop the data as soon
   as they know that they do not write.

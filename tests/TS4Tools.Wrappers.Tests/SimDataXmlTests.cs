@@ -880,6 +880,77 @@ public class SimDataXmlTests
         throw new InvalidOperationException("The table of Node rows was not found.");
     }
 
+    /// <summary>
+    /// A SimData of one instance with a vector of <paramref name="items"/> Node rows. When <paramref name="listed"/> is
+    /// less than <paramref name="items"/>, the count of the vector is cut to that number: the last rows stay in their
+    /// table and no value points at them, as in two SimData of the game (issue #343).
+    /// </summary>
+    private static byte[] RowsNoValuePointsAt(int items, int listed)
+    {
+        var data = ToBinary(Document(
+            [("root", new Obj("Root", [("kids", new Vec([.. Enumerable.Range(0, items).Select(i => (Value)new Obj("Node", [("x", new Number("Int32", i.ToString(CultureInfo.InvariantCulture)))]))]))]))],
+            [
+                new SchemaDef("Root", 1, [("kids", "Vector")]),
+                new SchemaDef("Node", 2, [("x", "Int32")]),
+            ]));
+
+        if (listed == items)
+            return data;
+
+        // The table with a name is the table of the instances. Its only column is the vector: offset, then count.
+        var tableCount = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(12));
+        for (var i = 0; i < tableCount; i++)
+        {
+            var entry = 32 + (28 * i);
+            if (BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(entry)) == 0x80000000)
+                continue;
+
+            var row = entry + 20 + BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(entry + 20));
+            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(row + 4), listed);
+            return data;
+        }
+
+        throw new InvalidOperationException("The table of the instances was not found.");
+    }
+
+    [Fact]
+    public void TryToExactXml_RowThatNoValuePointsAt_IsFalseWithTheCauseAndThePosition()
+    {
+        var data = RowsNoValuePointsAt(2, 1);
+
+        SimDataXml.TryToExactXmlWithReason(data, out var xml, out var reason).Should().BeFalse();
+
+        xml.Should().BeNull();
+        // The row of the Node table that is left has 4 bytes (one Int32).
+        reason.Should().MatchRegex(@"^The SimData holds 4 bytes of rows that no value points at, the first at 0x[0-9A-F]+\. ");
+        reason.Should().NotContain("does not give back the same bytes (");
+        var act = () => SimDataDecoder.DecodeExact(data);
+        act.Should().Throw<ResourceFormatException>().WithMessage("*rows that no value points at*");
+    }
+
+    [Fact]
+    public void ToXml_RowThatNoValuePointsAt_StillConverts()
+    {
+        var data = RowsNoValuePointsAt(2, 1);
+
+        var act = () => SimDataXml.ToXml(data);
+
+        act.Should().NotThrow();
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(3)]
+    public void TryToExactXml_EveryRowIsReached_IsExact(int items)
+    {
+        var data = RowsNoValuePointsAt(items, items);
+
+        SimDataXml.TryToExactXml(data, out var xml).Should().BeTrue();
+
+        SimDataXml.FromXml(xml!).Should().Equal(data);
+    }
+
     [Fact]
     public void TryToExactXml_SharedRows_IsFalseFast()
     {

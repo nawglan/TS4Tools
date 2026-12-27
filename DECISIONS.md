@@ -49,6 +49,53 @@ Links:
 - The issue, the pull request, the design document.
 ```
 
+## D-0018: the XML form of SimData stays inexact for data with rows that no value points at
+
+- Date: 2026-12-26
+- Written: 2026-12-26
+- Status: accepted
+
+Context: `SimDataXml.TryToExactXml` gives the XML form of a SimData only when that XML gives back the same bytes.
+`unpack --use-s4s-filenames` and `simdata update` depend on it. On the game data of December 2026, 3 game SimData
+failed this guard, and issue [#343](https://github.com/nawglan/TS4Tools/issues/343) asked for the cause and for a
+decision: make the XML form exact, or state why it cannot be.
+
+The cause is in the data of the game. The 3 resources are 2 SimData: `rankedStatistic_Fame`
+(`545AC67A:009BC58E:000000000002DF45`, EP06) and `lifeMilestone_Life_AdoptedHorse`
+(`545AC67A:00224F51:00000000000528AD`, in `SimulationFullBuild0` and `SimulationPreload` of EP14). Both have a
+column `tests`, a list of lists of test variants, and each test of the kind `sim_info` holds a list of ages. The
+offset of `tests` points one row too early in the table of lists, at the list of ages of the first test. A reader
+that follows the offsets, as the decoder does, gets the ages in the place of the tests. The rows that the game meant
+for `tests` are reached by no value. In `lifeMilestone_Life_AdoptedHorse` the list of ages is reached two times.
+All other game SimData that were checked give back the same bytes.
+
+Decision: The XML form stays as it is, and these SimData stay inexact. The exact decoder now makes sure that each
+row of each table is reached, and names the count and the first position of the rows that are not. The real-data
+test `SimDataTuningUpdateRealDataTests` accepts a game SimData that is not exact only for the two reasons that are
+known (rows that no value points at, a row that two values point at), so a new cause fails the test. The guide
+names the 2 SimData and the cause.
+
+Options that were not taken:
+
+- An XML form with more elements, which hold the rows that no value points at and the identity of a shared row. Sims
+  4 Studio does not write and does not read such elements, so the file would no longer be the XML form of Sims 4
+  Studio, which is the purpose of the form. The gain is 2 of the SimData of the game.
+- A decoder that corrects the offset of such a list. The XML would then hold the tests that the game meant, and not
+  what the bytes say. `FromXml` would write a correct SimData, which is not the same bytes, so the guard would still
+  give false. No test in the game shows how the game reads these rows.
+- A fixed count of 3 in the real-data test. The count belongs to one version of the game. The test of the reasons
+  holds for each version.
+
+Consequences: `simdata update` refuses these SimData with `not-exact`, and `unpack --use-s4s-filenames` keeps them
+binary. A mod that changes one of them edits it in the application, which writes a cell into the bytes. If a later
+game version has many SimData of this kind, or if a test in the game shows that the game reads the rows that no
+value points at, the first option is worth a new look.
+
+Links:
+
+- Issue [#343](https://github.com/nawglan/TS4Tools/issues/343)
+- `docs/agent-guide.md`, "simdata update"
+
 ## D-0017: the scripts run on the Python version of the game, and the Blender scripts on the Python of Blender
 
 - Date: 2026-12-26

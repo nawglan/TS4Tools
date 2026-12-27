@@ -53,7 +53,8 @@ internal static class SimDataDecoder
     /// Converts binary SimData to XML text, as <see cref="Decode"/> does, for data that the XML can give back
     /// exactly. It stops with <see cref="ResourceFormatException"/> as soon as the XML cannot give back the data:
     /// when a row or a text is reached a second time, because the encoder writes each value of the XML in a row of its
-    /// own, or when the XML text passes <see cref="SimDataXml.MaxExactXmlBytes"/>.
+    /// own, when a row of a table is reached by no value, because the XML holds no such row, or when the XML text
+    /// passes <see cref="SimDataXml.MaxExactXmlBytes"/>.
     /// </summary>
     /// <remarks>
     /// Many references to the same rows are valid SimData, and <see cref="Decode"/> writes each of them. A small file
@@ -162,6 +163,7 @@ internal static class SimDataDecoder
             _output.Hex32(u);
             _output.Raw("\">\n"u8);
             WriteInstances();
+            CheckAllRowsReached();
             WriteSchemas(schemaOrder);
             _output.Raw("</SimData>\n"u8);
             return _output.ToArray();
@@ -507,6 +509,54 @@ internal static class SimDataDecoder
                 }
 
                 _reached[i] = true;
+            }
+        }
+
+        /// <summary>
+        /// In the exact mode, stops when a row of a table is reached by no value. Only rows count: texts and names are
+        /// not rows of a table.
+        /// </summary>
+        /// <remarks>
+        /// Found in game data of December 2026 (issue #343): 2 SimData of the game (<c>rankedStatistic_Fame</c> of EP06
+        /// and <c>lifeMilestone_Life_AdoptedHorse</c> of EP14) hold a list of lists whose offset is one row too early,
+        /// so some rows are reached by no value. The XML is a tree of values and cannot hold such a row, and the
+        /// encoder writes only rows that the XML holds. This check gives the cause at once, in place of an encode that
+        /// ends with a general message. Legacy s4pi has no counterpart: its writer does not run (see the file header).
+        /// A table with no rows or a table that no row is missing from does not stop here.
+        /// </remarks>
+        private void CheckAllRowsReached()
+        {
+            if (_reached is null)
+            {
+                return;
+            }
+
+            long missing = 0;
+            long first = -1;
+            foreach (var table in _tables)
+            {
+                // Long arithmetic: ReadTables checked that the rows fit in the data, but this check does not rely on it.
+                var end = table.Start + ((long)table.RowCount * table.RowSize);
+                for (long i = table.Start; i < end; i++)
+                {
+                    if (_reached[(int)i])
+                    {
+                        continue;
+                    }
+
+                    missing++;
+                    if (first < 0 || i < first)
+                    {
+                        first = i;
+                    }
+                }
+            }
+
+            if (missing > 0)
+            {
+                throw Error($"The SimData holds {missing.ToString(CultureInfo.InvariantCulture)} bytes of rows that no value "
+                    + $"points at, the first at 0x{Hex(first)}. The XML would not hold them and would not give back "
+                    + "the same data.");
             }
         }
 

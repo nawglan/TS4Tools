@@ -34,6 +34,15 @@ public class SimDataTuningUpdateRealDataTests(ITestOutputHelper output)
         public readonly Dictionary<string, int> Refused = new(StringComparer.Ordinal);
     }
 
+    /// <summary>
+    /// The causes that make game SimData not exact (issue #343): rows that no value points at, and bytes that two
+    /// values hold. Both come from the writer of the game, not from this code.
+    /// </summary>
+    private static bool IsKnownNotExactCause(string reason) =>
+        (reason.StartsWith("The SimData holds ", StringComparison.Ordinal)
+            && reason.Contains("rows that no value points at", StringComparison.Ordinal))
+        || reason.Contains("holds bytes that another value of the SimData holds too", StringComparison.Ordinal);
+
     [Fact]
     public async Task PlantedDifference_IsWrittenBack_ToTheBytesOfTheGame()
     {
@@ -80,6 +89,12 @@ public class SimDataTuningUpdateRealDataTests(ITestOutputHelper output)
                 if (!SimDataTuningUpdate.TryExact(pair.Tree.Document!, original, out var exactReason))
                 {
                     notExact++;
+
+                    // Only the two causes of issue #343 are known in the game data of December 2026. Any other reason
+                    // is new and must be looked at, so it fails the test.
+                    if (!IsKnownNotExactCause(exactReason))
+                        problems.Add($"game data: {pair.Source}: not exact for an unknown reason: {exactReason}");
+                    output.WriteLine($"not exact: {pair.Source}: {exactReason}");
                     string reason = exactReason.Length > 60 ? exactReason[..60] : exactReason;
                     notExactReasons[reason] = notExactReasons.GetValueOrDefault(reason) + 1;
                     continue;
