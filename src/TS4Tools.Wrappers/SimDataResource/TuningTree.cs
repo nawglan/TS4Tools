@@ -520,8 +520,8 @@ public static class TuningXml
     /// </param>
     /// <exception cref="ResourceFormatException">
     /// The data is not well-formed XML, its root is not <c>&lt;I&gt;</c> or <c>&lt;M&gt;</c>, it holds an element that
-    /// tuning does not have, or it passes a limit: the message of each of these names the line, except for the
-    /// limit of the size. Or the data is UTF-16 and its XML declaration names another encoding: the parser of the
+    /// tuning does not have, or it passes a limit: the message names the line when the XML reader gives one. Or
+    /// the data is UTF-16 and its XML declaration names another encoding: the parser of the
     /// game refuses such data, and the message says what to change.
     /// </exception>
     public static TuningDocument Read(ReadOnlyMemory<byte> xml)

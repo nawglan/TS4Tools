@@ -28,8 +28,10 @@ pull request of a release.
     UTF-16 data (`ucs-2`, `ISO-10646-UCS-2` and `ucs-4` for either byte order, `unicode` for little-endian data,
     `unicodeFFFE` for big-endian data) 0.7.0 read the file and compared the SimData of a module tuning file. Now that is an error, because the game
     does not read such a file.
-  - A plain tuning in UTF-32 is still left out: the parser of the game does not read UTF-32. A module tuning file
-    is tuning by its type in any encoding, as before.
+  - A plain tuning in UTF-32 is still left out: the parser of the game does not read UTF-32. A plain tuning in
+    UTF-16 with no byte order mark that starts with white space is still left out too, also by a commit in the
+    application, although the parser of the game reads it. A module tuning file is tuning by its type in any
+    encoding, as before.
   - In `LooksLikeTuning`, a comment or a declaration no longer ends inside its own start: `<!--><I n="x" />` and
     `<?><I n="x" />` give false now (0.7.0: true), and `<!--> --><I n="x" />` gives true (0.7.0: false).
   - In the application, a commit that saves a tuning as UTF-16 no longer removes the notice of its SimData as that
