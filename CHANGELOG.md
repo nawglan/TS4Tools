@@ -215,14 +215,6 @@ The folder of the files of external edits (#179):
 - The text editor and the hex editor get the path of the file in quotes when the path has white space, also with
   the "wants quotes" setting off. The path of a Documents folder often has a space on Windows, and without quotes
   the editor opens no file. A path with no white space follows the setting, as before.
-- Tools > Open Kept Edits Folder opens the folder in the file manager. It also counts the files of external edits in
-  the temporary folder: files of 0.6.2 and earlier, and files that went there because the folder took no file. When
-  the temporary folder holds such files, the status says how many. When the folder does not exist and the temporary
-  folder holds such files, the command opens the temporary folder. When the folder does not exist and the temporary
-  folder holds no such file, the command opens nothing and the status says where it looked. A folder that exists is
-  opened also when it is empty. When the start of the file manager fails, the status names the folder
-  and the cause. The count leaves out a helper file that 0.6.1 kept for a resource with a name, because the name of
-  such a file can be the name of an export.
 - The file of Edit > Open in Text Editor (the preview text) stays in the temporary folder. It never holds an edit.
 
 Blend geometry (BGEO, type `0x067CAA11`, issue #104):
@@ -442,6 +434,14 @@ The close of the main window while an external program is open (#324):
   SimData have one key, these texts give the place of each ("2nd of 2 with this key"). A save after the review does
   not stop the write. A SimData that is not written keeps a notice that a check made after the review. The menu item
   has a tooltip with the rule for what the command covers.
+- Tools > Open Kept Edits Folder opens the folder of kept files of external edits in the file manager (#179). It
+  also counts the files of external edits in the temporary folder: files of 0.6.2 and earlier, and files that went there because the folder took no file. When
+  the temporary folder holds such files, the status says how many. When the folder does not exist and the temporary
+  folder holds such files, the command opens the temporary folder. When the folder does not exist and the temporary
+  folder holds no such file, the command opens nothing and the status says where it looked. A folder that exists is
+  opened also when it is empty. When the start of the file manager fails, the status names the folder
+  and the cause. The count leaves out a helper file that 0.6.1 kept for a resource with a name, because the name of
+  such a file can be the name of an export.
 
 ## 0.6.2
 
