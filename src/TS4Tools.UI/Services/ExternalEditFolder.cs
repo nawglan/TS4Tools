@@ -40,9 +40,11 @@ internal static class ExternalEditFolder
     internal const string FolderName = "Edits";
 
     /// <summary>
-    /// The sentence that every text about a kept file ends with, after the path: it names the command that leads
-    /// back to the file (issue #377). One constant, so that the texts cannot differ. A text has the form
-    /// <c>... kept: &lt;path&gt;. </c> and then this sentence. It has no dot at its end, as a status line has none.
+    /// The sentence that each text about a file that stays in its folder has after the path: it names the command
+    /// that leads back to the file (issue #377). One constant, so that the texts cannot differ. The texts are the
+    /// status and the notice of a kept edit (<c>... kept: &lt;path&gt;. </c> and then this sentence), the notice of
+    /// the hex editor of a row that started no program to wait for, and the question of a close of the window while
+    /// a program is open. It has no dot at its end, as a status line has none.
     /// </summary>
     /// <remarks>
     /// The sentence does not say that the command opens the folder of the file. A kept file is in the temporary folder
@@ -50,6 +52,9 @@ internal static class ExternalEditFolder
     /// exists, and its status names the temporary folder and the count of such files there.
     /// </remarks>
     internal const string KeptFileHint = "Find it later with Tools > Open Kept Edits Folder";
+
+    /// <summary><see cref="KeptFileHint"/> for a text about two or more files.</summary>
+    internal const string KeptFilesHint = "Find them later with Tools > Open Kept Edits Folder";
 
     /// <summary>
     /// The folder of kept edits, <c>&lt;Documents&gt;/TS4Tools/Edits</c>, or null when the system gives no Documents

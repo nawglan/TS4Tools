@@ -164,7 +164,11 @@ The files of external edits and the commands that open a folder or a page (#377)
   Tools > Open Kept Edits Folder`. The texts with `The file of the editor was kept, because it can hold changes:
   <file>` and `The file of the helper was kept, ...` get the same sentence, and so does the notice of a row of the
   property grid with its dialog. 0.7.0 ended these texts with the path. A script or a user that reads the path from
-  the end of the text must take the new sentence off.
+  the end of the text must take the new sentence off. Two more texts about a file that stays in the folder get the
+  sentence: the notice `Hex edit of <row>: the hex editor started no program to wait for, ...` ends with `The file
+  stays where it is. Find it later with Tools > Open Kept Edits Folder`, and the question of a close of the window
+  while a program is open says it after `you can import it later.` (for two or more files: `Find them later with
+  ...`).
 - Tools > Open Kept Edits Folder says how many files of external edits the folder holds, also when it holds none:
   `Opened the folder of kept edits: <folder>. It holds 2 files of external edits`. The application offers no cleanup
   of the folder (DECISIONS.md, D-0021), so the count shows the files that a crash or a run that did not end left
@@ -188,7 +192,8 @@ The files of external edits and the commands that open a folder or a page (#377)
   bar. An open that works gives the status of 0.7.0.
 - Some files that hold no edit no longer stay in `<Documents>/TS4Tools/Edits`. The application deletes them again
   when the window closes, as 0.7.0 did only for the files of the text editor and the hex editor of a resource:
-  - the file of a helper whose delete after the run failed, for example because a sync client held the file;
+  - the file of a helper, or of the hex editor of a row of the property grid, whose delete after the run failed,
+    for example because a sync client held the file;
   - the file of a helper, or of the hex editor of a row of the property grid, whose delete still waited for a slow
     or network Documents folder when the window closed (0.7.0 could leave it, #374);
   - the part of a file that a failed write left in the folder.

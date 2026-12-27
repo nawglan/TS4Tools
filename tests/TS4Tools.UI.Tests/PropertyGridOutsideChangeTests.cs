@@ -1019,8 +1019,9 @@ public sealed class PropertyGridOutsideChangeTests : IAsyncDisposable
             File.Exists(seen!).Should().BeTrue();
             holder.Payload.Should().Equal(0, 0);
             notices.Should().ContainSingle().Which.Text.Should()
-                .StartWith("Hex edit of Payload: the hex editor started no program to wait for")
-                .And.Contain(ErrorText.Redact(seen!));
+                .Be("Hex edit of Payload: the hex editor started no program to wait for, so a change of "
+                    + $"{ErrorText.Redact(seen!)} is not read. Set a hex editor command that runs until the file is closed. "
+                    + "The file stays where it is. Find it later with Tools > Open Kept Edits Folder");
         }
         finally
         {

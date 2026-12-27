@@ -97,11 +97,18 @@ public partial class MainWindowViewModel
     /// its end, because a sentence follows it. <paramref name="shownTarget"/> is redacted by the caller when it is a
     /// local path, and shown as it is when it is a URL.
     /// </summary>
-    private static string OpenFailedMessage(string what, string shownTarget, string error, string advice) =>
+    internal static string OpenFailedMessage(string what, string shownTarget, string error, string advice) =>
         $"Could not open {what} {shownTarget}: {ErrorText.Redact(error).TrimEnd().TrimEnd('.')}. {advice}";
 
     /// <summary>What the user can do when a page or a file did not open in a browser.</summary>
-    private const string OpenInBrowserAdvice = "Open it in a web browser";
+    internal const string OpenInBrowserAdvice = "Open it in a web browser";
+
+    /// <summary>
+    /// The text for a licence page that did not open, with the URL and the cause. Help > Licence shows it as a status,
+    /// and the licence button of the settings window as a message, so the two cannot differ.
+    /// </summary>
+    internal static string LicenceNotOpenedMessage(string error) =>
+        OpenFailedMessage("the licence", LicenceUrl, error, OpenInBrowserAdvice);
 
     /// <summary>
     /// Finds what Help > Contents should open: the bundled HelpFiles/Contents.htm (preferring a
@@ -161,8 +168,7 @@ public partial class MainWindowViewModel
     /// Opens the full text of the licence. An open that fails gives a status with the URL and the cause
     /// (<see cref="OpenAndReportAsync"/>); one that works writes no status.
     /// </summary>
-    internal Task OpenLicenceAsync() => OpenAndReportAsync(LicenceUrl, null,
-        error => OpenFailedMessage("the licence", LicenceUrl, error, OpenInBrowserAdvice));
+    internal Task OpenLicenceAsync() => OpenAndReportAsync(LicenceUrl, null, LicenceNotOpenedMessage);
 
     /// <summary>
     /// Tools > Open Kept Edits Folder: opens the folder of kept edits (<see cref="ExternalEditFolder"/>) in the file

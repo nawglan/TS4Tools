@@ -295,25 +295,20 @@ public partial class SettingsWindow : Window
         }
     }
 
-    /// <summary>Opens the licence page, and shows <see cref="LicenceNotOpenedMessage"/> when that failed.</summary>
+    /// <summary>
+    /// Opens the licence page, and shows <see cref="MainWindowViewModel.LicenceNotOpenedMessage"/> when that failed:
+    /// the text of the status of Help > Licence, with a dot at its end because it is a message.
+    /// </summary>
     internal async Task OpenLicenceAsync()
     {
         if (await OpenLicence(MainWindowViewModel.LicenceUrl) is { } error)
         {
-            await ButtonsDialog.ShowMessageAsync(this, LicenceNotOpenedMessage(error), "Licence");
+            await ButtonsDialog.ShowMessageAsync(this, MainWindowViewModel.LicenceNotOpenedMessage(error) + ".", "Licence");
         }
     }
 
     /// <summary>Opens the licence page; null for success, else the cause (replaceable for tests).</summary>
     internal Func<string, Task<string?>> OpenLicence { get; set; } = SystemOpener.Instance.OpenAsync;
-
-    /// <summary>
-    /// The message for a licence page that did not open: the URL, the cause and what the user can do. The cause loses
-    /// a dot at its end, because a sentence follows it.
-    /// </summary>
-    internal static string LicenceNotOpenedMessage(string error) =>
-        $"Could not open the licence {MainWindowViewModel.LicenceUrl}: "
-        + $"{ErrorText.Redact(error).TrimEnd().TrimEnd('.')}. Open it in a web browser.";
 
     /// <summary>
     /// Loads helper definitions and creates UI items.

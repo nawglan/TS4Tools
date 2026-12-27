@@ -1190,8 +1190,19 @@ public partial class MainWindowViewModel
             ? "If you close the window now, TS4Tools does not apply the changes that the program saves later."
             : "If you close the window now, TS4Tools does not apply the changes that these programs save later.");
         var files = programs.Count(program => program.File != null);
-        if (files == 1) text.Append(" The file stays where it is, and you can import it later.");
-        else if (files > 1) text.Append(" The files stay where they are, and you can import them later.");
+        // The file of a run that does not end is the main kind of file that stays in the folder of kept edits
+        // (DECISIONS.md, D-0021), so the question names the way back to it, as each text about a kept file does.
+        if (files == 1)
+        {
+            text.Append(CultureInfo.InvariantCulture,
+                $" The file stays where it is, and you can import it later. {ExternalEditFolder.KeptFileHint}.");
+        }
+        else if (files > 1)
+        {
+            text.Append(CultureInfo.InvariantCulture,
+                $" The files stay where they are, and you can import them later. {ExternalEditFolder.KeptFilesHint}.");
+        }
+
         if (files < programs.Count) text.Append(" A program that uses the clipboard leaves its result on the clipboard.");
         text.Append("\n\nTo apply the changes, choose Keep open. Then save in the program and close it.");
         return text.ToString();

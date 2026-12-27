@@ -337,7 +337,8 @@ public partial class BinaryPropertyEditorControl : UserControl
                 // A program that runs already got the file. It cannot be waited for, so the file stays for it, and
                 // what the user saves there is not read. So nothing is open or pending for the close of the window.
                 item.Notify($"Hex edit of {item.Name}: the hex editor started no program to wait for, so a change of "
-                    + $"{ErrorText.Redact(tempPath)} is not read. Set a hex editor command that runs until the file is closed.");
+                    + $"{ErrorText.Redact(tempPath)} is not read. Set a hex editor command that runs until the file is closed. "
+                    + $"The file stays where it is. {ExternalEditFolder.KeptFileHint}");
                 return;
             }
 

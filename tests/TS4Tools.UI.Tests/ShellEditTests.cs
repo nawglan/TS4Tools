@@ -1353,7 +1353,9 @@ public sealed class ShellEditTests
         question.Title.Should().Be(MainWindowViewModel.CloseWhileProgramRunsTitle);
         question.Options.Should().Equal("_Close anyway", "_Keep open");
         question.Message.Should().Contain($"{program} for {DisplayName(vm, TextKey)}: {TS4Tools.UI.ErrorText.Redact(file)}")
-            .And.Contain("does not apply the changes");
+            .And.Contain("does not apply the changes")
+            .And.Contain(" The file stays where it is, and you can import it later. Find it later with Tools > Open Kept "
+                + "Edits Folder.\n\nTo apply the changes", "the question names the way back to the file (issue #377)");
         vm.StatusMessage.Should().Be($"The window stays open. Still open: {program} for {DisplayName(vm, TextKey)}");
 
         editor.Exit.SetResult(null);
@@ -1599,7 +1601,9 @@ public sealed class ShellEditTests
         vm.SaveSettingsAsync = MainWindowViewModel.NoSettingsSave;
         (await vm.PrepareWindowCloseAsync()).Should().BeFalse("the next close asks again, and gets Keep open");
         ops.Choices.Should().HaveCount(2);
-        ops.Choices[1].Message.Should().Contain("Text editor for").And.Contain("Hex editor for");
+        ops.Choices[1].Message.Should().Contain("Text editor for").And.Contain("Hex editor for")
+            .And.Contain(" The files stay where they are, and you can import them later. Find them later with Tools > "
+                + "Open Kept Edits Folder.\n\nTo apply the changes");
 
         // One editor at a time, as HeldEditor says.
         first.Exit.SetResult(null);
