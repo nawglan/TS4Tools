@@ -26,8 +26,10 @@ namespace TS4Tools.UI.ViewModels;
 internal sealed class BrowserRowCollection : BulkObservableCollection<ResourceItemViewModel>
 {
     /// <summary>
-    /// Raised by <see cref="BulkObservableCollection{T}.ReplaceAll"/> with the new rows before the collection changes,
-    /// so that the list control can prepare for the reset (see <c>BrowserSelectionSync</c>).
+    /// Raised by <see cref="BulkObservableCollection{T}.ReplaceAll"/> and
+    /// <see cref="BulkObservableCollection{T}.AddRange"/> before the collection changes, with all rows that it will
+    /// hold, so that the list control can prepare for the reset (see <c>BrowserSelectionSync</c>). No reset comes
+    /// without it.
     /// </summary>
     public event EventHandler<IReadOnlyList<ResourceItemViewModel>>? Resetting;
 

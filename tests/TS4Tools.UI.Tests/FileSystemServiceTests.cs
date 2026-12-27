@@ -861,6 +861,11 @@ public class FileSystemServiceTests
                 Directory.CreateSymbolicLink(Path.Combine(root, "loop-a"), Path.Combine(root, "loop-b"));
                 Directory.CreateSymbolicLink(Path.Combine(root, "loop-b"), Path.Combine(root, "loop-a"));
                 File.CreateSymbolicLink(Path.Combine(root, "to-file"), file);
+
+                // Two links that lead to each other through a name below them: the system cannot follow either to
+                // an end ("too many links"), which is no error of access. They lead nowhere too.
+                Directory.CreateSymbolicLink(Path.Combine(root, "mid-a"), Path.Combine(root, "mid-b", "x"));
+                Directory.CreateSymbolicLink(Path.Combine(root, "mid-b"), Path.Combine(root, "mid-a", "y"));
             });
 
             var files = await FileSystemService.Instance.GetFilesRecursiveAsync(root);
@@ -870,6 +875,37 @@ public class FileSystemServiceTests
         finally
         {
             Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task FileSystemService_GetFilesRecursiveAsync_ALinkWithDotDotBelowAFolderReachedThroughALink_IsListed()
+    {
+        // The Mods folder moved to another drive, and a link stands in its old place. A file in it is a link with a
+        // target that starts with "..". The system counts ".." from the real folder (drive/Mods), not from the folder
+        // as the walk names it (home/Mods). The walk must list the file, as the walk of the real folder does.
+        var top = NewTempFolder();
+        try
+        {
+            WriteFile(top, "drive", "shared", "cc.package");
+            WriteFile(top, "drive", "Mods", "own.package");
+            Directory.CreateDirectory(Path.Combine(top, "home"));
+            var mods = Path.Combine(top, "home", "Mods");
+            MakeLinks(() =>
+            {
+                Directory.CreateSymbolicLink(mods, Path.Combine(top, "drive", "Mods"));
+                File.CreateSymbolicLink(Path.Combine(top, "drive", "Mods", "cc.package"), Path.Combine("..", "shared", "cc.package"));
+            });
+
+            var files = await FileSystemService.Instance.GetFilesRecursiveAsync(mods);
+
+            files.Should().Equal(Path.Combine(mods, "cc.package"), Path.Combine(mods, "own.package"));
+            (await FileSystemService.Instance.GetFilesRecursiveAsync(Path.Combine(top, "drive", "Mods")))
+                .Should().HaveCount(2, "the walk of the real folder gives the same two files");
+        }
+        finally
+        {
+            Directory.Delete(top, recursive: true);
         }
     }
 

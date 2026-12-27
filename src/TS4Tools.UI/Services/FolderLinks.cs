@@ -26,9 +26,8 @@ internal enum LinkEnd
     Nowhere,
 
     /// <summary>
-    /// The system cannot say where the link leads: a folder on the way to its target gives no access, or the drive
-    /// gives an error. The target can exist. A walk that must be complete must not take such a link for
-    /// <see cref="Nowhere"/>.
+    /// The system does not say where the link leads, because a folder on the way to its target gives no access. The
+    /// target can exist. A walk that must be complete must not take such a link for <see cref="Nowhere"/>.
     /// </summary>
     Unreachable,
 }
@@ -96,42 +95,36 @@ internal static class FolderLinks
             return LinkEnd.NotALink;
         }
 
-        string? target;
+        // The real place of the path, found part by part as the system finds it. ResolveLinkTarget is not used: it
+        // joins a target that is not a full path to the folder of the link as that folder is written, so for a link
+        // below a folder that is itself reached through a link, a target with ".." gives another place than the
+        // system opens, and a link that the system reads would count as a link that leads nowhere.
+        string real = RealPlace(null, info.FullName);
+
+        // The attributes of the real place say what it is, and the error of their read tells a place that is gone
+        // from a place that the system does not let the application ask about. Directory.Exists and File.Exists
+        // cannot do that: both give false for each of the two, and on Linux and macOS File.Exists gives true for a
+        // link whose target is gone.
         try
         {
-            target = info.ResolveLinkTarget(returnFinalTarget: true)?.FullName;
+            var attributes = File.GetAttributes(real);
+
+            // A real place holds no link, except when RealPlace stopped: the links lead to each other, and after
+            // MaxLinkHops the rest of the path counts as it is written. The path then still ends in a link.
+            if (attributes.HasFlag(FileAttributes.ReparsePoint)) return LinkEnd.Nowhere;
+            return attributes.HasFlag(FileAttributes.Directory) ? LinkEnd.Folder : LinkEnd.File;
         }
         catch (UnauthorizedAccessException ex)
         {
-            // A link on the way is in a folder that gives no access.
             unreachable = ex;
             return LinkEnd.Unreachable;
         }
         catch (IOException)
         {
-            // The system cannot follow the link to an end: too many links, which is a link that leads to itself.
+            // The place is gone (FileNotFoundException and DirectoryNotFoundException are IOException), or the system
+            // cannot follow the path to an end: links in the middle of it lead to each other (too many links), or a
+            // name is too long. Each one is a link that leads to no place.
             return LinkEnd.Nowhere;
-        }
-
-        // The final target is no link, so these questions are about the target itself.
-        if (target is null) return LinkEnd.Nowhere;
-        if (Directory.Exists(target)) return LinkEnd.Folder;
-        if (File.Exists(target)) return LinkEnd.File;
-
-        // Both questions give false for a target that is gone and also for a target that the system cannot ask about
-        // (a folder on the way gives no access). The read of the attributes tells the two apart by its error.
-        try
-        {
-            return File.GetAttributes(target).HasFlag(FileAttributes.Directory) ? LinkEnd.Folder : LinkEnd.File;
-        }
-        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
-        {
-            return LinkEnd.Nowhere;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            unreachable = ex;
-            return LinkEnd.Unreachable;
         }
     }
 

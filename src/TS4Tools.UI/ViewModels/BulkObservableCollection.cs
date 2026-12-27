@@ -16,18 +16,29 @@ internal class BulkObservableCollection<T> : ObservableCollection<T>
     {
     }
 
-    /// <summary>Adds <paramref name="items"/> at the end, in order, and announces it as one reset. No item: no change.</summary>
+    /// <summary>
+    /// Adds <paramref name="items"/> at the end, in order, and announces it as one reset. No item: no change, and
+    /// <see cref="OnResetting"/> does not run.
+    /// </summary>
     public void AddRange(IEnumerable<T> items)
     {
         ArgumentNullException.ThrowIfNull(items);
         CheckReentrancy();
-        int before = Items.Count;
-        foreach (var item in items)
+        List<T> added = [.. items];
+        if (added.Count == 0) return;
+
+        // Each reset is announced first, with the items that the collection will hold: a class that prepares its list
+        // control for a reset (BrowserRowCollection) must not get a reset that it did not see coming.
+        List<T> all = new(Items.Count + added.Count);
+        all.AddRange(Items);
+        all.AddRange(added);
+        OnResetting(all);
+        foreach (var item in added)
         {
             Items.Add(item);
         }
 
-        if (Items.Count != before) NotifyReset();
+        NotifyReset();
     }
 
     /// <summary>Replaces all items with <paramref name="items"/> and announces it as one reset.</summary>
@@ -45,7 +56,10 @@ internal class BulkObservableCollection<T> : ObservableCollection<T>
         NotifyReset();
     }
 
-    /// <summary>Runs in <see cref="ReplaceAll"/> with the new items, before the collection changes.</summary>
+    /// <summary>
+    /// Runs in <see cref="ReplaceAll"/> and in <see cref="AddRange"/> before the collection changes, with all items
+    /// that the collection will hold after the change. It runs before each reset that this class announces.
+    /// </summary>
     protected virtual void OnResetting(IReadOnlyList<T> items)
     {
     }
