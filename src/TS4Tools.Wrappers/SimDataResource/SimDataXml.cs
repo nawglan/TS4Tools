@@ -329,7 +329,7 @@ public static class SimDataXml
     /// <returns>
     /// True when the XML gives back the same bytes. False when the data is not valid SimData, when it has no XML
     /// form, when the XML would give other bytes (for example another layout of the same values, a row that many
-    /// values share, or a row of a table that no value points at), or when the XML would have more than 32 bytes for each byte of the data plus 64 KiB, or more than 8 MiB.
+    /// values share, or a row of a table or a text that no value points at), or when the XML would have more than 32 bytes for each byte of the data plus 64 KiB, or more than 8 MiB.
     /// </returns>
     /// <remarks>It is safe to call from many threads at once.</remarks>
     public static bool TryToExactXml(ReadOnlyMemory<byte> data, [NotNullWhen(true)] out byte[]? xml) =>

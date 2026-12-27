@@ -71,10 +71,11 @@ for `tests` are reached by no value. In `lifeMilestone_Life_AdoptedHorse` the li
 All other game SimData that were checked give back the same bytes.
 
 Decision: The XML form stays as it is, and these SimData stay inexact. The exact decoder now makes sure that each
-row of each table is reached, and names the count and the first position of the rows that are not. The real-data
+row of each table is reached, and names the count and the first position of the rows that are not. A text that no
+value points at gets a message of its own (`bytes of text`), because the texts are rows of a table too. The real-data
 test `SimDataTuningUpdateRealDataTests` accepts a game SimData that is not exact only for the two reasons that are
 known (rows that no value points at, a row that two values point at), so a new cause fails the test. A text that
-two values point at is such a new cause. The guide
+two values point at, or that no value points at, is such a new cause. The guide
 names the 2 SimData and the cause.
 
 Options that were not taken:

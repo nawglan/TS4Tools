@@ -53,7 +53,7 @@ internal static class SimDataDecoder
     /// Converts binary SimData to XML text, as <see cref="Decode"/> does, for data that the XML can give back
     /// exactly. It stops with <see cref="ResourceFormatException"/> as soon as the XML cannot give back the data:
     /// when a row or a text is reached a second time, because the encoder writes each value of the XML in a row of its
-    /// own, when a row of a table is reached by no value, because the XML holds no such row, or when the XML text
+    /// own, when a row of a table or a text is reached by no value, because the XML holds no such row, or when the XML text
     /// passes <see cref="SimDataXml.MaxExactXmlBytes"/>.
     /// </summary>
     /// <remarks>
@@ -515,8 +515,9 @@ internal static class SimDataDecoder
         }
 
         /// <summary>
-        /// In the exact mode, stops when a row of a table is reached by no value. Only rows count: texts and names are
-        /// not rows of a table.
+        /// In the exact mode, stops when a row of a table is reached by no value. The texts are the rows of the tables
+        /// of type <see cref="SimDataType.Char8"/>, so a text that no value points at stops here too, with a message
+        /// of its own. The names of tables, schemas and columns are in no table and do not count.
         /// </summary>
         /// <remarks>
         /// Found in game data of December 2026 (issue #343): 2 SimData of the game (<c>rankedStatistic_Fame</c> of EP06
@@ -524,7 +525,8 @@ internal static class SimDataDecoder
         /// so some rows are reached by no value. The XML is a tree of values and cannot hold such a row, and the
         /// encoder writes only rows that the XML holds. This check gives the cause at once, in place of an encode that
         /// ends with a general message. Legacy s4pi has no counterpart: its writer does not run (see the file header).
-        /// A table with no rows or a table that no row is missing from does not stop here.
+        /// No SimData of that game has a text that no value points at. The message for it differs, so that the
+        /// real-data test can tell it from the known cause.
         /// </remarks>
         private void CheckAllRowsReached()
         {
@@ -533,11 +535,13 @@ internal static class SimDataDecoder
                 return;
             }
 
-            long missing = 0;
-            long first = -1;
+            var rows = default((long Missing, long First));
+            var text = default((long Missing, long First));
             foreach (var table in _tables)
             {
-                // Long arithmetic: ReadTables checked that the rows fit in the data, but this check does not rely on it.
+                ref var found = ref table.Type == SimDataType.Char8 ? ref text : ref rows;
+
+                // Long arithmetic, as in ReadTables, which made sure that the rows are inside the data.
                 var end = table.Start + ((long)table.RowCount * table.RowSize);
                 for (long i = table.Start; i < end; i++)
                 {
@@ -546,19 +550,21 @@ internal static class SimDataDecoder
                         continue;
                     }
 
-                    missing++;
-                    if (first < 0 || i < first)
+                    // The list of tables can have another order than the rows in the data.
+                    if (found.Missing++ == 0 || i < found.First)
                     {
-                        first = i;
+                        found.First = i;
                     }
                 }
             }
 
+            // Rows first: a row that no value points at leaves its texts with no value too.
+            var (missing, first, what) = rows.Missing > 0 ? (rows.Missing, rows.First, "rows") : (text.Missing, text.First, "text");
             if (missing > 0)
             {
-                throw Error($"The SimData holds {missing.ToString(CultureInfo.InvariantCulture)} bytes of rows that no value "
-                    + $"points at, the first at 0x{Hex(first)}. The XML would not hold them and would not give back "
-                    + "the same data.");
+                throw Error($"The SimData holds {missing.ToString(CultureInfo.InvariantCulture)} bytes of {what} that no "
+                    + $"value points at, the first at 0x{Hex(first)}. The XML would not hold them and would not give "
+                    + "back the same data.");
             }
         }
 

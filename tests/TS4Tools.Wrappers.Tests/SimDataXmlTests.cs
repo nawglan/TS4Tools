@@ -910,17 +910,21 @@ public class SimDataXmlTests
     /// </summary>
     private static int CutVectorOfTheInstance(byte[] data, int listed)
     {
-        // The table with a name is the table of the instances. Its only column is the vector: offset, then count.
+        // The only column of the instance is the vector: offset, then count.
+        var row = InstanceRow(data);
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(row + 4), listed);
+        return row + BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(row));
+    }
+
+    /// <summary>The position of the first row of the table of the instances: the only table with a name.</summary>
+    private static int InstanceRow(byte[] data)
+    {
         var tableCount = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(12));
         for (var i = 0; i < tableCount; i++)
         {
             var entry = 32 + (28 * i);
-            if (BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(entry)) == 0x80000000)
-                continue;
-
-            var row = entry + 20 + BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(entry + 20));
-            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(row + 4), listed);
-            return row + BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(row));
+            if (BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(entry)) != 0x80000000)
+                return entry + 20 + BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(entry + 20));
         }
 
         throw new InvalidOperationException("The table of the instances was not found.");
@@ -993,6 +997,27 @@ public class SimDataXmlTests
 
         reason.Should().Be($"The SimData holds 20 bytes of rows that no value points at, the first at 0x{firstRow + 12:X}. "
             + "The XML would not hold them and would not give back the same data.");
+    }
+
+    [Fact]
+    public void TryToExactXml_TextThatNoValuePointsAt_IsFalseWithAMessageOfItsOwn()
+    {
+        var data = ToBinary(Document(
+            [("root", new Obj("Root", [("label", new Number("String", "abc"))]))],
+            [new SchemaDef("Root", 1, [("label", "String")])]));
+
+        // The only column of the instance is the offset of the text. One more makes the text "bc": no value points
+        // at the byte of "a", and each row of the other tables is still reached.
+        var row = InstanceRow(data);
+        var text = row + BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(row));
+        data[text].Should().Be((byte)'a');
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(row), text + 1 - row);
+
+        SimDataXml.TryToExactXmlWithReason(data, out _, out var reason).Should().BeFalse();
+
+        reason.Should().Be($"The SimData holds 1 bytes of text that no value points at, the first at 0x{text:X}. "
+            + "The XML would not hold them and would not give back the same data.");
+        Encoding.UTF8.GetString(SimDataXml.ToXml(data)).Should().Contain(">bc<");
     }
 
     [Fact]
