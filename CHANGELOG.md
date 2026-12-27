@@ -27,6 +27,61 @@ pull request of a release.
   above the SimData, and a short error under each SimData. The list of the SimData whose update failed gives the
   reason of each file with the first SimData, and the short error with the others.
 
+Tags of the types that the wrappers parse (#327):
+
+- `ExtList` (`TS4Tools.Core`) gives a tag to 56 types that a TS4Tools wrapper parses and that 0.7.0 showed as
+  `UNKN`, and it corrects the tag of `0x78C8BCE4` from `WRMF` to `WMRF`, the magic of its data. The legacy list
+  `Extensions.txt` does not change. A new file, `TS4ToolsExtensionCorrections.txt`, replaces 13 of its entries, and
+  `TS4ToolsExtensions.txt` adds 44 types.
+- The 13 corrected legacy entries (0.7.0 gave `UNKN`, except for `0x78C8BCE4`): `0x010FAF71` `AGMP`, `0x033B2B66`
+  `KDTR`, `0x105205BA` `SPRE`, `0x6DFF1A66` `MTXC`, `0x729F6C4F` `HDES`, `0x78C8BCE4` `WMRF` (was `WRMF`),
+  `0x8B18FF6E` `HOTC`, `0xB91E18DB` `MAGA`, `0xB93A9915` `THIX`, `0xC71CA490` `TXPT`, `0xD65DAFF9` `RDES`,
+  `0xE2249422` `ACCH`, `0xEAA32ADD` `CPRE`.
+- The 44 added types (0.7.0 gave `UNKN` and `.bnry`, and `ExtList.IsKnown` was false): `0x0119B36D` `QWMK`,
+  `0x1709627D` `H2OM`, `0x3EAAA87C` `LDNB`, `0x47FDDFBC` `WMSK`, `0x4E71B4E6` `QWMM`, `0x656322B7` `CMRF`,
+  `0xAEE860E4` `CBTR`, `0x8E71065D` `THUM`, `0xAB19BCBA` `THUM`, `0xB67673A2` `THUM`, `0xBD491726` `THUM`,
+  `0x13CF0ED2` `CDTR`, `0x1427C109` `CTTL`, `0x5003333C` `CPND`, `0x99C07284` `CPTR`, `0xCC09004D` `CLDR`,
+  `0xFE33068E` `CWTR`, `0xFF56010C` `COCS`, `0x01942E2C` `LDES`, `0xA680EA4B` `WDES`, `0x06AC244F` `TLEV`,
+  `0x07576A17` `CUTP`, `0x26AF8338` `PLTL`, `0x9D7E7558` `PLTB`, `0xC4DFAE6D` `PLTP`, `0x2D277213` `SPSC`,
+  `0x346CB93E` `TDCH`, `0x3A1E944E` `PATH`, `0x9D1AB874` `SCLP`, `0xA7815676` `CPAL`, `0xFD57A8D7` `CTLD`,
+  `0x1B192049` `SWB2`, `0x1B19204A` `SWH2`, and with the tag of a legacy wrapper list `0x0580A2CD`, `0x0580A2CE`,
+  `0x0580A2CF`, `0x6B6D837D`, `0x6B6D837E` and `0x6B6D837F` `SNAP`, `0x0668F635` `TWNI`, `0x2F7D0002` `IMAG`,
+  `0x021D7E8C` `TREE`, `0x63A33EA7` `ANIM` and `0x736884F1` `VPXY`. No resource of these last 11 types is in the
+  game install. `ExtList.IsKnown` is true for all 44 types, and `ExtList.KnownTypes` lists them.
+- Some extensions change. The four added thumbnail types get `.png`, as the legacy `THUM` types of the same wrapper.
+  The `SNAP` and `TWNI` types get `.png` and `0x2F7D0002` gets `.jpg`, the extensions of the legacy
+  `ImageResources.txt`. 0.7.0 gave `.bnry` to all of them. `0x6DFF1A66` gets `.bnry`, because its data is never XML.
+  0.7.0 gave the legacy `.xml`. The other types keep `.bnry`.
+- `ts4tools unpack` writes `.png` files for the four thumbnail types and the seven `SNAP` and `TWNI` types, a `.jpg`
+  file for `0x2F7D0002`, and `.bnry` files for `0x6DFF1A66`, in place of `.bnry` and `.xml`. `ts4tools pack` still packs a directory that an older build unpacked with the old names,
+  because it takes the file names from `manifest.json`. A script that looks for the old extension or for `UNKN` to
+  find one of these types must look for the new one.
+- `ts4tools list` shows the new tag, also in the `tag` field of `list --json`. The reports of `ts4tools scan` show
+  the new tag. The counts do not change. `SpecificResource.LongName` starts with the new tag, for example `WMRF-`.
+- The application shows the new tag and extension in each place that shows the tag or the extension of a type. The
+  type name in the resource list is for example `AGMP (0x010FAF71)` and `QWMK (0x0119B36D)`. 0.7.0 showed
+  `UNKN (0x010FAF71)` and `Unknown (0x0119B36D)`. The type lists of the Resource Details dialog and of Manage
+  Wrappers show the tag. The extension filter of the Replace Resource file dialog and the file of an external helper
+  use the new extension.
+- The type list of the Package Statistics window takes its names from the same table as the resource list. A type
+  with no friendly name shows its tag, for example `WMRF`. 0.7.0 showed `Unknown` for each type outside a list of 11,
+  and four names of that list were wrong: `0x545AC67A` (SimData) was `Audio (SNR)`, `0x02D5DF13` (`JAZZ`) was
+  `SimData`, `0x01D10F34` (`MLOD`) was `Rig (BSRF)` and `0x0418FE2A` (`CFEN`) was `Catalog Object`. `0x00B2D882`
+  is `Image (DDS/DST)` in the window now, as in the resource list. 0.7.0 showed `Image (DST)`.
+- "Total Resources" of the Package Statistics window counts the resources that are not marked deleted, as the list
+  by type does. When some are marked deleted, the line names them apart, for example `2 (and 1 marked deleted)`.
+  0.7.0 counted them in the total and not in the list.
+- The resource list and the Package Statistics window name the type `0x73E93EEB` `Manifest (XML)`. 0.7.0 named it
+  `Tuning Instance`. The type holds the manifest of a Sims3Pack (legacy extension `.manifest`), not tuning.
+- The resource list and the Package Statistics window name the type `0x6017E896` `Buff Tuning (XML)`. 0.7.0 named
+  it `Tuning Instance (XML)` in the resource list and `Tuning (XML)` in the window. The type holds the tuning of
+  buffs, one of many types of instance tuning.
+- The export file name of the application ends in the new tag and extension, for example `%%+WMRF.bnry`,
+  `%%+THUM.png` and `%%+MTXC.bnry`. 0.7.0 wrote `%%+WRMF.bnry`, `%%+UNKN.bnry` and `%%+UNKN.xml`. The import reads
+  the key from the first part of the name, so it still takes a file that 0.7.0 exported.
+- The s4pi layer (`s4pi.Extensions.ExtList`) reads the legacy list only and does not change. A recompiled plugin
+  still sees `WRMF` for `0x78C8BCE4` and `UNKN` `.xml` for `0x6DFF1A66`.
+
 ### Additions
 
 - With `--json`, `simdata check` and `simdata update` write one finding with the new status `unread-module-tuning`

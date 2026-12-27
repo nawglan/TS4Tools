@@ -14,7 +14,7 @@ namespace TS4Tools.Wrappers.Tests;
 /// LEGACY ANALYSIS:
 /// - Type tags come from legacy_references/Sims4Tools/s4pi Extras/Extensions/Extensions.txt: _XML for both text
 ///   types, _IMG for the DDS type, THUM for 0xA1FF2FC4. The other four thumbnail types are not listed there and
-///   are claimed on game data alone.
+///   are claimed on game data alone. Their tag THUM comes from TS4ToolsExtensions.txt of TS4Tools.Core.
 /// - Thumbnail format: legacy_references/Sims4Tools/s4pi Wrappers/ImageResource/ThumbnailResource.cs (JFIF + ALFA).
 /// - Text: legacy_references/Sims4Tools/s4pi Wrappers/TextResource/TextResource.cs.
 /// - DDS: legacy_references/Sims4Tools/s4pi Wrappers/ImageResource/DDS.cs.
@@ -156,8 +156,9 @@ public class GameFormatTypeRegistrationTests
 
     // ------------------------------------------------------------------
     // RCOL types with no legacy RCOLResources.txt row
-    // Tags: Extensions.txt (FTPT 0x4F726BBE/0xB734E44F, WMAP 0x1CC04273, RNDP 0x9917EACD, UNKN 0x033B2B66;
-    // 0x9D1AB874 unlisted). Container: GenericRCOLResource.cs lines 71-140. FTPT chunk: s4piRCOLChunks/FTPT.cs.
+    // Tags: Extensions.txt (FTPT 0x4F726BBE/0xB734E44F, WMAP 0x1CC04273, RNDP 0x9917EACD). 0x033B2B66 is UNKN
+    // there and KDTR in TS4ToolsExtensionCorrections.txt. 0x9D1AB874 is not listed there and is SCLP in
+    // TS4ToolsExtensions.txt. Container: GenericRCOLResource.cs lines 71-140. FTPT chunk: s4piRCOLChunks/FTPT.cs.
     // ------------------------------------------------------------------
 
     [Theory]
@@ -387,8 +388,10 @@ public class GameFormatTypeRegistrationTests
     }
 
     // ------------------------------------------------------------------
-    // Pickle container, protobuf (TRAY, HHBN), lot blueprint and combined tuning: no legacy wrapper, tags from Extensions.txt. Each
-    // class has its own layout tests; every one of them must wrap and round-trip empty.
+    // Pickle container, protobuf (TRAY, HHBN), lot blueprint and combined tuning: no legacy wrapper, tags from
+    // Extensions.txt. Three types differ: TS4ToolsExtensionCorrections.txt gives 0xE2249422 the tag ACCH and
+    // 0x6DFF1A66 the tag MTXC with .bnry (both UNKN in Extensions.txt), and TS4ToolsExtensions.txt adds 0x346CB93E
+    // as TDCH. Each class has its own layout tests; every one of them must wrap and round-trip empty.
     // ------------------------------------------------------------------
 
     [Theory]

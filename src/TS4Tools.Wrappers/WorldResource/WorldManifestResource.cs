@@ -4,14 +4,15 @@ using TS4Tools.Wrappers.MeshChunks;
 namespace TS4Tools.Wrappers.WorldResource;
 
 /// <summary>
-/// World manifest resource (Sims4Studio "WorldManifestResource", magic <c>WMRF</c>; Extensions.txt tag <c>WRMF</c>): lists
+/// World manifest resource (Sims4Studio "WorldManifestResource", magic and tag <c>WMRF</c>, legacy tag <c>WRMF</c>): lists
 /// of model, world road polygon and terrain KD-tree resource keys, three unknown values and a list of points.
 /// Type ID: 0x78C8BCE4
 /// </summary>
 /// <remarks>
 /// <para>Source: legacy s4pi has no wrapper for this type;
 /// legacy_references/Sims4Tools/s4pi Extras/Extensions/Extensions.txt line 155 only lists it as <c>WRMF .bnry</c>
-/// (the data's magic is <c>WMRF</c>). Keys are stored in the "ITG" order legacy uses (e.g.
+/// (the data's magic is <c>WMRF</c>). TS4ToolsExtensionCorrections.txt (TS4Tools.Core) gives the type the tag
+/// <c>WMRF</c> of its magic. Keys are stored in the "ITG" order legacy uses (e.g.
 /// legacy_references/Sims4Tools/s4pi Wrappers/MiscellaneousResource/SimModifierResource.cs lines 106-124). The layout
 /// was derived from game data alone.</para>
 /// <para>Names follow Sims4Studio, whose dump lists <c>Models</c>, <c>WorldRoadPolygons</c>, <c>TerrainKDTrees</c> (a

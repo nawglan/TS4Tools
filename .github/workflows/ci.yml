@@ -11,6 +11,33 @@ permissions:
   contents: read
 
 jobs:
+  # The scripts of the scripts folder must run on the Python version of the game, 3.7 (DECISIONS.md D-0017).
+  # The job runs in the official Python 3.7 container image, so it does not depend on what a runner image has.
+  # On Linux, actions/setup-python has Python 3.7 only for ubuntu-22.04 and older, and GitHub retires ubuntu-22.04
+  # on 2027-04-17 (actions/runner-images#14254). The digest pins the image. Python 3.7 gets no new release.
+  # The ruleset protect-main of the repository requires this job by its check name, which is the job id. A change
+  # that renames or removes the job, or gives it a `name:` key or a matrix, must change the ruleset in the same
+  # step, or each pull request waits for a check that never reports.
+  scripts-python-37:
+    runs-on: ubuntu-latest
+    container: python:3.7.17-bookworm@sha256:eedf63967cdb57d8214db38ce21f105003ed4e4d0358f02bedc057341bcf92a0
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # scripts/asm_batch.py needs lxml, and its tests of a whole run skip without it.
+      - name: Install lxml
+        run: python -m pip install lxml==5.4.0
+
+      - name: Test the scripts on Python 3.7
+        run: |
+          python --version
+          python -m unittest discover -s scripts/tests
+
+  # The ruleset protect-main of the repository requires the three jobs of this matrix by their check names, for
+  # example "build (ubuntu-latest)". GitHub makes a check name from the job id and each matrix value. A change that
+  # changes a check name must change the ruleset in the same step: another job id, a `name:` key, another os list,
+  # or a new matrix key (its value goes into each name).
   build:
     strategy:
       matrix:
@@ -33,7 +60,8 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: python3 scripts/third_party_notices.py check
 
-      # The command lines that scripts/asm_batch.py builds for `ts4tools asm`.
+      # The command lines that scripts/asm_batch.py builds for `ts4tools asm`, and the load of each script, on the
+      # Python of the runner. The job scripts-python-37 runs the same tests on Python 3.7.
       - name: Test the scripts
         if: matrix.os == 'ubuntu-latest'
         run: python3 -m unittest discover -s scripts/tests

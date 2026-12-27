@@ -9,6 +9,10 @@ keep the two in step.
 Usage: installs_table.py --doc <new report.md> --json <scan report.json> --game-dir <dir> [--previous <old report.md>]
 """
 
+# The annotations below use `str | None` and `list[...]`. This import keeps them as text, so that the script also runs
+# on Python 3.7 to 3.9, which cannot evaluate them.
+from __future__ import annotations
+
 import argparse
 import json
 import platform
@@ -73,6 +77,14 @@ def merge(previous: str | None, report: str, row: list[str]) -> str:
     return report[:match.start()] + nl.join(table) + report[match.start():]
 
 
+def read_as_is(path: Path) -> str:
+    # newline="" keeps the line ends of the file. Path.read_text turns "\r\n" into "\n", so that merge sees no
+    # Windows line end and the report comes back with other line ends than it had. Path.read_text has a newline
+    # argument only from Python 3.13.
+    with path.open(encoding="utf-8", newline="") as source:
+        return source.read()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description='Insert the "Installs checked" table into a scan report.')
     parser.add_argument("--doc", type=Path, required=True)
@@ -91,9 +103,11 @@ def main() -> None:
         f"{scan['resources']:,}",
         f"{scan['problemResources']:,}",
     ]
-    previous = args.previous.read_text(encoding="utf-8") if args.previous and args.previous.is_file() else None
-    report = args.doc.read_text(encoding="utf-8")
-    args.doc.write_text(merge(previous, report, row), encoding="utf-8", newline="")
+    previous = read_as_is(args.previous) if args.previous and args.previous.is_file() else None
+    report = read_as_is(args.doc)
+    # Path.write_text has no newline argument before Python 3.10. newline="" writes the line ends as they are.
+    with args.doc.open("w", encoding="utf-8", newline="") as output:
+        output.write(merge(previous, report, row))
 
 
 if __name__ == "__main__":

@@ -12,14 +12,15 @@ using TS4Tools.Resources;
 namespace TS4Tools.Wrappers;
 
 /// <summary>
-/// MTX catalog (<c>UNKN</c>, <c>.xml</c>): either a protobuf catalog of store products with their prices, or a payload
+/// MTX catalog (<c>MTXC</c>, <c>.bnry</c>): either a protobuf catalog of store products with their prices, or a payload
 /// that looks encrypted and is kept as bytes. Sims4Studio calls the type <c>MTXCatalogResource</c>.
 /// Type ID: 0x6DFF1A66
 /// </summary>
 /// <remarks>
 /// <para>Source: legacy s4pi has no wrapper for this type. It only names it in
 /// legacy_references/Sims4Tools/s4pi Extras/Extensions/Extensions.txt line 141 ("0x6DFF1A66  UNKN   .xml"). Despite the
-/// extension, no resource of the type is XML. The layouts come from a survey of every resource of the type in the game
+/// extension, no resource of the type is XML, so TS4ToolsExtensionCorrections.txt (TS4Tools.Core) gives it the tag
+/// <c>MTXC</c> and the extension <c>.bnry</c>. The layouts come from a survey of every resource of the type in the game
 /// install: 883 resources in Data/Client, FP01, GP01, Delta/FP01 and Delta/GP01 (ClientFullBuild0 and
 /// ClientDeltaBuild0); 441 are empty (deleted-record entries of the delta packages), 3 have the catalog layout and
 /// 439 have the opaque layout.</para>

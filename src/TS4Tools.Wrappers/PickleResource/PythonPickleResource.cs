@@ -4,12 +4,14 @@ namespace TS4Tools.Wrappers;
 
 /// <summary>
 /// Versioned Python pickle stored in a package: the 12 ASCII bytes <c>version#NNNN</c>, then a pickle stream.
-/// Type IDs: 0x1C99B344 (ANCH), 0xE2249422, 0x346CB93E
+/// Type IDs: 0x1C99B344 (ANCH), 0xE2249422 (ACCH), 0x346CB93E (TDCH)
 /// </summary>
 /// <remarks>
 /// <para>Source: legacy s4pi has no wrapper for these types. 0x1C99B344 and 0xE2249422 are only named in
 /// legacy_references/Sims4Tools/s4pi Extras/Extensions/Extensions.txt lines 64 (0x1C99B344 ANCH .bnry) and 245
-/// (0xE2249422 UNKN .bnry); 0x346CB93E is not named anywhere in legacy.</para>
+/// (0xE2249422 UNKN .bnry); 0x346CB93E is not named anywhere in legacy. The tags ACCH and TDCH are TS4Tools names
+/// from the game Python names AC_CACHE and TD_CACHE (TS4ToolsExtensionCorrections.txt and TS4ToolsExtensions.txt in
+/// TS4Tools.Core).</para>
 /// <para>The layout was verified against game data (all 3171 packages of a full install, 1448 resources):
 /// 0x1C99B344 has 442 (2 empty; header versions 0001 in 36, 0002 in 404), 0xE2249422 has 754 (2 empty; 0003 in 2,
 /// 0004 in 750) and 0x346CB93E has 252 (none empty; all 0001). Every non-empty resource is protocol 3 (<c>80 03</c>)
@@ -40,12 +42,12 @@ public sealed class PythonPickleResource : TypedResource
     /// <summary>Type ID 0x1C99B344 (tag ANCH).</summary>
     public const uint AnchTypeId = 0x1C99B344;
 
-    /// <summary>Type ID 0xE2249422 (tag UNKN in legacy Extensions.txt).</summary>
+    /// <summary>Type ID 0xE2249422 (tag ACCH, which legacy Extensions.txt gives as UNKN).</summary>
     public const uint E2249422TypeId = 0xE2249422;
 
     /// <summary>
-    /// Type ID 0x346CB93E (not named in legacy). The three constants are named <c>&lt;tag or hex&gt;TypeId</c>; the
-    /// leading X only makes this one a valid identifier.
+    /// Type ID 0x346CB93E (tag TDCH, not named in legacy). The three constants are named <c>&lt;legacy tag or
+    /// hex&gt;TypeId</c>; the leading X only makes this one a valid identifier.
     /// </summary>
     public const uint X346CB93ETypeId = 0x346CB93E;
 

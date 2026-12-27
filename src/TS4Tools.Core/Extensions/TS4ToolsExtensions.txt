@@ -1,9 +1,16 @@
 ; TS4Tools additions to the legacy resource type list (same format as Extensions.txt: "0xTTTTTTTT TAG .ext").
 ;
 ; Extensions.txt is a byte-identical copy of legacy s4pi Extras/Extensions/Extensions.txt and stays that way, so
-; types that legacy does not name are listed here instead. ExtList (TS4Tools.Core) merges this file after the legacy
-; list; an entry for a type the legacy list already names is ignored (legacy wins). The s4pi compatibility layer
+; types that legacy does not name are listed here instead. ExtList (TS4Tools.Core) reads the legacy list, then
+; applies TS4ToolsExtensionCorrections.txt, then adds the entries of this file after the legacy entries. An entry
+; here for a type that the legacy list already names is ignored, and a test forbids one. To change the tag or the
+; extension of a legacy entry, add a line to TS4ToolsExtensionCorrections.txt. The s4pi compatibility layer
 ; (s4pi.Extensions.ExtList) reads the legacy list only.
+;
+; Each entry line has exactly three fields: the key, the tag and the extension, with spaces between them (a tab is
+; an error). Put a comment on a line of its own,
+; because the application joins every field after the key into a file name. A test requires a tag for each type that
+; a wrapper of TS4Tools.Wrappers claims. A tag need not be unique (_XML, THUM).
 ;
 ; 0x2BC04EDF: LRLE run-length image (magic "LRLE"), wrapped by LrleResource; no legacy wrapper or entry.
 0x2BC04EDF  LRLE   .lrle
@@ -79,3 +86,87 @@
 ; no legacy wrapper or entry. TextResource claims it through a [ResourceHandler] attribute on TextResourceFactory
 ; (GitHub issue 185). It is not XML, so it has its own tag and is in no tuning list.
 0x6BF15BBE  JSON   .json
+;
+; Binary types that legacy does not name (GitHub issue 327). Without a line here, the tools show these types as
+; UNKN, although a TS4Tools wrapper parses them.
+;
+; The tag is the 4-byte ASCII magic at the start of the data.
+0x0119B36D  QWMK   .bnry
+0x1709627D  H2OM   .bnry
+0x47FDDFBC  WMSK   .bnry
+0x4E71B4E6  QWMM   .bnry
+0x656322B7  CMRF   .bnry
+0xAEE860E4  CBTR   .bnry
+; 0x3EAAA87C: the magic of the data is LDNB. The legacy list gives LDNB to the unrelated type 0x12952634, which keeps
+; it: no resource of that type is in the game install, so no data shows another tag. Both types show as LDNB.
+0x3EAAA87C  LDNB   .bnry
+;
+; Thumbnails. ThumbnailResource wraps them, and the data is JFIF with an ALFA block, the same as the legacy THUM
+; types of that wrapper. So they get the legacy THUM tag and the extension .png.
+0x8E71065D  THUM   .png
+0xAB19BCBA  THUM   .png
+0xB67673A2  THUM   .png
+0xBD491726  THUM   .png
+;
+; Catalog resources. The tags are TS4Tools names in the form of the legacy catalog tags: C and three letters, as
+; CFTR (floor trim) and CRTR (roof trim). 0x13CF0ED2 deco trim, 0x1427C109 terrain tool, 0x5003333C pond,
+; 0x99C07284 platform trim, 0xCC09004D ladder, 0xFE33068E wall trim, 0xFF56010C object catalog set.
+0x13CF0ED2  CDTR   .bnry
+0x1427C109  CTTL   .bnry
+0x5003333C  CPND   .bnry
+0x99C07284  CPTR   .bnry
+0xCC09004D  CLDR   .bnry
+0xFE33068E  CWTR   .bnry
+0xFF56010C  COCS   .bnry
+;
+; The data of these types does not start with a magic (a fixed identifier of four ASCII letters or digits, such as
+; WMRF or H2OM). CutoutPoly data starts with its type ID 0x07576A17. The pickle data starts with the 12-byte text
+; header "version#" and four digits, which is not a magic. The tags are TS4Tools names, made from the name that
+; Sims 4 Studio, the game Python or TS4 MorphMaker gives the type, or for SWB2 and SWH2 from the file extension
+; that the wrapper names. They are not names of the game or of another tool.
+; 0x01942E2C LotDescription, 0xA680EA4B WorldDescription.
+0x01942E2C  LDES   .bnry
+0xA680EA4B  WDES   .bnry
+; 0x06AC244F TimelineEvents, 0x07576A17 CutoutPoly.
+0x06AC244F  TLEV   .bnry
+0x07576A17  CUTP   .bnry
+; 0x26AF8338 PeltLayer, 0x9D7E7558 PeltBrush, 0xC4DFAE6D PeltPreset.
+0x26AF8338  PLTL   .bnry
+0x9D7E7558  PLTB   .bnry
+0xC4DFAE6D  PLTP   .bnry
+; 0x2D277213 SyncPointSchema.
+0x2D277213  SPSC   .bnry
+; 0x346CB93E PythonPickle, game Python TD_CACHE.
+0x346CB93E  TDCH   .bnry
+; 0x3A1E944E Path.
+0x3A1E944E  PATH   .bnry
+; 0x9D1AB874: RCOL with one chunk that has no tag. TS4 MorphMaker names the type Sculpt (enum ResourceTypes in
+; src/Enums.cs line 247, class src/Sculpt.cs).
+0x9D1AB874  SCLP   .bnry
+; 0xA7815676 CasColorPalette, 0xFD57A8D7 ColorTimelineData.
+0xA7815676  CPAL   .bnry
+0xFD57A8D7  CTLD   .bnry
+; 0x1B192049 EffectsResource, the split effects file (.swb2). 0x1B19204A EffectsIndexResource, its index (.swh2).
+; The merged effects library 0xEA5118B0 is legacy _SWB.
+0x1B192049  SWB2   .bnry
+0x1B19204A  SWH2   .bnry
+;
+; Types that a legacy wrapper list names with a tag, and that the legacy Extensions.txt does not name. The TS4Tools
+; ports of those wrappers (ImageResource and RcolResource) claim them. No resource of these types is in the game
+; install. The tags and extensions are the ones of the legacy wrapper lists.
+; legacy_references/Sims4Tools/s4pi Wrappers/ImageResource/ImageResources.txt lines 4-6 and 38-40 (SNAP), line 17
+; (TWNI) and line 28 (IMAG). TS4Tools.Wrappers embeds a copy of that file as the type list of ImageResource, and a
+; test keeps these lines in step with it.
+0x0580A2CD  SNAP   .png
+0x0580A2CE  SNAP   .png
+0x0580A2CF  SNAP   .png
+0x6B6D837D  SNAP   .png
+0x6B6D837E  SNAP   .png
+0x6B6D837F  SNAP   .png
+0x0668F635  TWNI   .png
+0x2F7D0002  IMAG   .jpg
+; legacy_references/Sims4Tools/s4pi Wrappers/GenericRCOLResource/RCOLResources.txt lines 15 (TREE), 22 (ANIM) and
+; 23 (VPXY). That list has no extension field, so these types get .bnry.
+0x021D7E8C  TREE   .bnry
+0x63A33EA7  ANIM   .bnry
+0x736884F1  VPXY   .bnry

@@ -49,6 +49,153 @@ Links:
 - The issue, the pull request, the design document.
 ```
 
+## D-0017: the scripts run on the Python version of the game, and the Blender scripts on the Python of Blender
+
+- Date: 2026-12-26
+- Written: 2026-12-26
+- Status: accepted
+
+Context: The scripts of the `scripts` folder had no stated Python version. `installs_table.py` needed Python 3.10
+and `asm_batch.py` needed 3.9. On a machine whose `python3` is 3.7, `scripts/scan-unsupported.sh` wrote a report
+with no "Installs checked" table, and the tests of `asm_batch.py` failed (pull request
+[#388](https://github.com/nawglan/TS4Tools/pull/388)).
+
+Decision:
+
+- Each Python script of the `scripts` folder, and each test in `scripts/tests`, runs on the Python version of
+  The Sims 4. That version is 3.7 now: the game install has `Game/Bin/python37_x64.dll`. A person who writes
+  scripts for the game has that version, and one version for all scripts is one thing to test.
+- When the game moves to a newer Python, the scripts can use that version. That change gets a new entry that
+  replaces this one, because an accepted entry does not change. The places that name the version then change too.
+  `git grep -nE '3\.7|python37|python-37|D-0017'` finds them. On the day of this entry they are: the rule in
+  `AGENTS.md`, the job `scripts-python-37` with its container image and the comment in the job `build` in
+  `.github/workflows/ci.yml`, the rows for `lxml` and for the container image in `docs/licensing.md` (`lxml` 5.4.0
+  is the version that the job installs on Python 3.7), the sentence on `asm_batch.py` in `docs/agent-guide.md`,
+  and the comments in the scripts and their tests. The search also finds texts on the Python of the game that are
+  not about the scripts (`docs/agent-guide.md` on the digits that the game reads, `SimDataTuningUpdate.cs` and its
+  tests). They need a look too. The search does not find the ruleset `protect-main`, which names the job (see
+  Consequences).
+- A script can still run on a newer Python. The scripts must not need one.
+- The exception is the Blender scripts: `src/TS4Tools.Blender/Scripts/ts4tools_blender.py` and
+  `tests/TS4Tools.Blender.Tests/Scripts/make_test_blend.py`. Blender runs them in its own Python, so they can use
+  what the Blender versions that the tool accepts (4.5 or later) support.
+- CI has the job `scripts-python-37`, which runs the tests of `scripts/tests` on Python 3.7.17, in the official
+  Python container image (`python:3.7.17-bookworm`, pinned by its digest).
+  `test_python_version.py` loads each script, so newer syntax, or an annotation that Python 3.7 cannot evaluate,
+  fails there. A call of a newer library function fails only in a test that runs that line.
+
+Options that were not taken:
+
+- State no version and use the `python3` of each machine. That is what was there, and it gave the two failures
+  above.
+- Require a current Python (3.10 or later) for the scripts. A machine that is set up for work on game scripts has
+  3.7 as its `python3`, and each of the scripts was made to run there with a few lines.
+- Hold the Blender scripts to 3.7 too. They never run outside Blender, so the limit has no use there.
+- Get Python 3.7 with `actions/setup-python` on a Linux runner. Its list of versions
+  (`versions-manifest.json` of `actions/python-versions`, read on 2026-12-26) has Python 3.7 on Linux only for
+  `ubuntu-22.04` and older images. GitHub retires `ubuntu-22.04` on 2027-04-17
+  ([actions/runner-images#14254](https://github.com/actions/runner-images/issues/14254)), with days before that
+  date on which each job on the image fails.
+- Get Python 3.7 with `actions/setup-python` on a Windows or macOS runner. The same list has 3.7.9 for Windows and
+  3.7.17 for macOS on Intel processors, with no limit on the runner image. The container was taken for three
+  reasons: the job stays on Linux beside the other script check of the `build` job, Windows gets 3.7.9 and not the
+  last release 3.7.17, and the macOS files need a runner with an Intel processor. A Windows job is the option to
+  look at first if the container image goes away: the game runs its Python on Windows.
+- Check the version with a static tool. No such tool is in the build now, and a new one is a dependency to review.
+  The tests on the real version find what a load and the tested lines show.
+
+Consequences: The scripts cannot use syntax or library functions newer than Python 3.7, for example `match`,
+`str.removeprefix` or `Path.is_relative_to`. Annotations such as `str | None` need
+`from __future__ import annotations`. The CI job depends on the container image on Docker Hub and on the `lxml`
+5.4.0 package on PyPI. If one of them is not there, the job fails for a reason that is not in the pull request. The
+job is a required check of the ruleset `protect-main` (added on 2026-12-26). While it fails, a pull request can
+merge only by a person with the administrator role, who can bypass the ruleset. The ruleset is a setting of the
+repository on GitHub and names the job by its check name `scripts-python-37`. A change that gives the job another
+check name, or removes the job, must change the ruleset in the same step, or each pull request waits for a check
+that never reports. The comment above the job in `.github/workflows/ci.yml` names the changes that do that. A
+reason for a new look: the game ships a newer Python, or the job can no longer get Python 3.7.
+
+Links:
+
+- Pull request [#388](https://github.com/nawglan/TS4Tools/pull/388)
+- `.github/workflows/ci.yml`, job `scripts-python-37`
+- `scripts/tests/test_python_version.py`
+- `AGENTS.md`, "Rules in brief"
+
+## D-0016: a corrections file replaces legacy type tags, and each wrapped type has a tag
+
+- Date: 2026-12-26
+- Written: 2026-12-26
+- Status: accepted
+
+Context: `ExtList` (`TS4Tools.Core`) reads the legacy list `Extensions.txt` and adds the types of
+`TS4ToolsExtensions.txt`. An addition for a type that the legacy list names was ignored. 45 types that a TS4Tools
+wrapper parses showed the tag `UNKN` in `ts4tools list`, `scan` and the application. 12 of them are in the legacy
+list with the tag `UNKN`, so an addition could not give them a tag. The legacy tag of `0x78C8BCE4` is `WRMF`, and
+the magic of its data is `WMRF` (issue [#327](https://github.com/nawglan/TS4Tools/issues/327)). The new test below
+found 11 more wrapped types with `UNKN`: types of earlier games that a legacy wrapper list names with a tag.
+
+Decision:
+
+- A new embedded file, `TS4ToolsExtensionCorrections.txt`, replaces the tag and the extension of a legacy entry,
+  in its place in the list order. `ExtList` reads the legacy list, then applies the corrections, then adds the
+  additions. A correction for a type that the legacy list does not name, or for the `*` entry, stops the load with
+  an error. An addition for a type that the legacy list names stays ignored, and a test still forbids one.
+- `Extensions.txt` stays a byte-identical copy of the legacy file.
+- The s4pi compatibility layer (`s4pi.Extensions.ExtList`) reads the legacy list only, so recompiled plugins see the
+  legacy values.
+- A test requires a tag that is not `UNKN` for each type that a wrapper of `TS4Tools.Wrappers` claims. Its list of
+  exceptions gives a reason for each type: 12 types of wrappers ported from legacy have no resource in the game
+  install, no entry in the legacy list and no tag in a legacy wrapper list.
+- The rule for a tag of the two TS4Tools files, in this order. A tag has four characters. 13 legacy entries get a
+  correction and 44 types are added. The other legacy entries keep their legacy tags.
+  - The magic of the data, where the data starts with one. A magic is a fixed identifier of four ASCII letters or
+    digits, for example `WMRF` or `H2OM`. A text header, such as the `version#NNNN` of the pickle data, is not one.
+  - The tag of a legacy wrapper list (`ImageResources.txt`, `RCOLResources.txt`), where one exists, with its
+    extension.
+  - The legacy tag that names the format of the data in other types of the same wrapper, with its extension:
+    `THUM` and `.png` for the four thumbnail types. The `_XML` entries that the file held before this decision
+    follow the same step. A legacy tag that names one type is not copied: the pickle type `0x1C99B344` keeps the
+    legacy `ANCH`, and the two other pickle types get the TS4Tools names `ACCH` and `TDCH`, so that the tag tells
+    the three caches apart.
+  - The class name of TS4 MorphMaker, where that name has four characters (`SPRE`, `CPRE`, `HOTC`).
+  - Else a TS4Tools name. Most are made from the Sims 4 Studio, game Python or TS4 MorphMaker name of the type
+    (`SCLP` from the MorphMaker class `Sculpt`). The catalog tags have the form of the legacy catalog tags (`C` and
+    three letters). `SWB2` and `SWH2` come from the file extensions `.swb2` and `.swh2` that the wrappers of the two
+    types name. `JSON`, an entry from before this decision, names the format of the data. The comment above each
+    group of `TS4ToolsExtensions.txt` gives the source of its tags.
+
+Options that were not taken:
+
+- Edit `Extensions.txt`. It would stop being a copy of legacy, and the plugins of the compatibility layer, which
+  read the same file, would see other values.
+- Let any addition replace a legacy entry. An addition for a legacy type by mistake would then change a legacy tag
+  with no notice. The corrections file makes each replacement explicit, and tests keep the two files apart.
+- Keep `UNKN` for the 12 types that the legacy list names. The tools would then say "unknown" for types that they
+  parse.
+- Give `0x12952634` another tag, because `0x3EAAA87C` now has its tag `LDNB` too. No resource of `0x12952634` is
+  in the game install, so no data shows what it is. A tag need not be unique (`_XML`, `THUM`).
+- Keep `.xml` for `0x6DFF1A66`. Its data is never XML, so the name misleads. The cost is a change of the file names
+  of `unpack` for the type.
+- Give `.bnry` to the four thumbnail types that the legacy list does not name. Legacy gives `.png` to the same data
+  in the other types of the same wrapper.
+
+Consequences: The tags that are TS4Tools names are not names of the game or of another tool, so a person who looks
+for them elsewhere finds nothing. A wrapper for a new type must add a line to one of the two TS4Tools files, and the
+test enforces it. The `unpack` file names of 13 types change, and `pack` still reads a folder with the old names.
+The rule covers the types that a wrapper claims. `docs/unsupported-resources.md` still shows `UNKN` for four types
+in "Fully supported types": `0xB8444447`, `0xD99F5E5C`, `0xE4EF61F1` and `0xE8E9FA42`. Their wrapper column says
+`(default)`, which means that no wrapper claims them. Each of their resources in the game install is empty, so the
+scan has no problem to report for them, and no data shows a tag.
+A reason for a new look: a game or tool name for a type that has a TS4Tools name, or data that shows what
+`0x12952634` holds.
+
+Links:
+
+- Issue [#327](https://github.com/nawglan/TS4Tools/issues/327)
+- `src/TS4Tools.Core/Extensions/TS4ToolsExtensionCorrections.txt`, `TS4ToolsExtensions.txt`
+- `docs/agent-guide.md`, "Type tags and extensions"
+
 ## D-0015: a module tuning file that cannot be read is reported one time, and it is no result
 
 - Date: 2026-12-26
