@@ -73,7 +73,8 @@ Decision:
   is the version that the job installs on Python 3.7), the sentence on `asm_batch.py` in `docs/agent-guide.md`,
   and the comments in the scripts and their tests. The search also finds texts on the Python of the game that are
   not about the scripts (`docs/agent-guide.md` on the digits that the game reads, `SimDataTuningUpdate.cs` and its
-  tests). They need a look too.
+  tests). They need a look too. The search does not find the ruleset `protect-main`, which names the job (see
+  Consequences).
 - A script can still run on a newer Python. The scripts must not need one.
 - The exception is the Blender scripts: `src/TS4Tools.Blender/Scripts/ts4tools_blender.py` and
   `tests/TS4Tools.Blender.Tests/Scripts/make_test_blend.py`. Blender runs them in its own Python, so they can use
@@ -107,8 +108,11 @@ Consequences: The scripts cannot use syntax or library functions newer than Pyth
 `str.removeprefix` or `Path.is_relative_to`. Annotations such as `str | None` need
 `from __future__ import annotations`. The CI job depends on the container image on Docker Hub and on the `lxml`
 5.4.0 package on PyPI. If one of them is not there, the job fails for a reason that is not in the pull request. The
-job is a required check of the ruleset `protect-main` (added on 2026-12-26), so no pull request can merge while it
-fails. A reason for a new look: the game ships a newer Python, or the job can no longer get Python 3.7.
+job is a required check of the ruleset `protect-main` (added on 2026-12-26). While it fails, a pull request can
+merge only by a person with the administrator role, who can bypass the ruleset. The ruleset is a setting of the
+repository on GitHub and names the job by its name `scripts-python-37`. A change that renames or removes the job
+must change the ruleset in the same step, or each pull request waits for a check that never reports. A reason for a
+new look: the game ships a newer Python, or the job can no longer get Python 3.7.
 
 Links:
 

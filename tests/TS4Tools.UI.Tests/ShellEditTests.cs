@@ -1270,6 +1270,13 @@ public sealed class ShellEditTests
     /// One run of an editor that stays open until the test ends it. <see cref="Started"/> gets the path of the file
     /// of the editor; <see cref="Exit"/> takes the data that the editor saves, or null for no change.
     /// </summary>
+    /// <remarks>
+    /// A test with more than one held editor ends one editor and awaits its run before it ends the next one. The view
+    /// model belongs to the UI thread, which runs the last steps of the edits one after the other. These tests have
+    /// no UI thread, and <see cref="Exit"/> runs its continuations on the thread pool: editors that exit together run
+    /// those steps on several threads at the same moment, and they change collections of the view model that have no
+    /// lock.
+    /// </remarks>
     private sealed class HeldEditor
     {
         public TaskCompletionSource<string> Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1594,9 +1601,10 @@ public sealed class ShellEditTests
         ops.Choices.Should().HaveCount(2);
         ops.Choices[1].Message.Should().Contain("Text editor for").And.Contain("Hex editor for");
 
+        // One editor at a time, as HeldEditor says.
         first.Exit.SetResult(null);
-        second.Exit.SetResult(null);
         await firstRun;
+        second.Exit.SetResult(null);
         await secondRun!;
     }
 
@@ -1674,10 +1682,8 @@ public sealed class ShellEditTests
         message.Should().Contain("and 2 more");
         vm.StatusMessage.Should().EndWith(", and 6 more");
 
-        // One editor at a time. The view model belongs to the UI thread, which runs the last steps of the edits one
-        // after the other. This test has no UI thread: editors that exit together run those steps on several threads
-        // at the same moment, and the test then failed now and then with an exception from a collection of the view
-        // model.
+        // One editor at a time, as HeldEditor says. Seven editors that exited together made this test fail now and
+        // then with an IndexOutOfRangeException from a set of the view model.
         foreach (var (editor, run) in editors.Zip(runs))
         {
             editor.Exit.SetResult(null);
