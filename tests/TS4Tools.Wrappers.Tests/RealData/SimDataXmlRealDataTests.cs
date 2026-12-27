@@ -77,7 +77,7 @@ public class SimDataXmlRealDataTests(ITestOutputHelper output)
         "The SimData holds 264 bytes of rows that no value points at, the first at 0x360. ")]
     [InlineData("EP14/SimulationFullBuild0.package", 0x00224F51u, 0x00000000000528ADul,
         "The variant value at 0x4B0 holds bytes that another value of the SimData holds too. ")]
-    public async Task TwoKnownFiles_GiveTheKnownReason_AndStableXml(string relativePath, uint group, ulong instance, string reasonStart)
+    public async Task KnownFiles_GiveTheKnownReason_AndStableXml(string relativePath, uint group, ulong instance, string reasonStart)
     {
         var path = RealDataCorpus.GamePath(relativePath);
         Assert.SkipUnless(File.Exists(path), $"{relativePath} not found");

@@ -44,11 +44,11 @@ public class SimDataTuningUpdateRealDataTests(ITestOutputHelper output)
     /// the encoder has a defect, or the SimData passes a limit of the XML form.
     /// </summary>
     /// <remarks>
-    /// A new key also goes into <c>SimDataXmlRealDataTests.TwoKnownFiles_GiveTheKnownReason_AndStableXml</c>, with
-    /// its reason. The texts that give the known SimData and their number then change too: <c>AGENTS.md</c> and
-    /// <c>docs/agent-guide.md</c> ("simdata update"), <c>RealDataHarness.Report</c> (which writes
-    /// <c>docs/real-data-validation.md</c>) and the remark of <c>SimDataDecoder.DecodeExact</c>. An accepted entry of
-    /// <c>DECISIONS.md</c> does not change, so the new SimData gets a new entry that names D-0018.
+    /// A new key also goes into <c>SimDataXmlRealDataTests.KnownFiles_GiveTheKnownReason_AndStableXml</c>, with its
+    /// reason. The texts that name the known SimData or give their number then change too, in the code and in the
+    /// documents. Each of them names issue #343 or D-0018: search the repository for <c>#343</c> and <c>D-0018</c>.
+    /// An accepted entry of <c>DECISIONS.md</c> does not change, so the new SimData gets a new entry that names
+    /// D-0018.
     /// </remarks>
     private static readonly HashSet<ResourceKey> KnownNotExact =
     [
@@ -103,8 +103,8 @@ public class SimDataTuningUpdateRealDataTests(ITestOutputHelper output)
                 {
                     notExact++;
 
-                    // Only the two SimData of issue #343 are known in the game data of December 2026. Any other one
-                    // is new and must be looked at, so it fails the test.
+                    // Only the SimData of KnownNotExact are known (issue #343). Any other one is new and must be
+                    // looked at, so it fails the test.
                     if (!KnownNotExact.Contains(pair.Key))
                         problems.Add($"game data: {pair.Source}: a SimData with no exact XML form that is not known. Find the cause in "
                             + "its bytes. If the data of the game is at fault, as in DECISIONS.md D-0018, add its key to KnownNotExact. "
