@@ -24,9 +24,9 @@ pull request of a release.
     can name `utf-16`, or `utf-16le` or `utf-16be` when that is the byte order of the data.
   - `TuningXml.Read` gives that error for every caller, so a module tuning file (type `0x03B33DDF`) gets it too.
     For most names 0.7.0 gave another error for such a file, for example `The tuning is not valid XML. Name cannot
-    begin with the '.' character, hexadecimal value 0x00.` For a few names that the XML reader of .NET takes for UTF-16 data
-    (`ucs-2`, `ISO-10646-UCS-2`, `ucs-4`, `unicode` for little-endian data, `unicodeFFFE` for big-endian data)
-    0.7.0 read the file and compared the SimData of a module tuning file. Now that is an error, because the game
+    begin with the '.' character, hexadecimal value 0x00.` For a few names that the XML reader of .NET takes for
+    UTF-16 data (`ucs-2`, `ISO-10646-UCS-2` and `ucs-4` for either byte order, `unicode` for little-endian data,
+    `unicodeFFFE` for big-endian data) 0.7.0 read the file and compared the SimData of a module tuning file. Now that is an error, because the game
     does not read such a file.
   - A plain tuning in UTF-32 is still left out: the parser of the game does not read UTF-32. A module tuning file
     is tuning by its type in any encoding, as before.
