@@ -3045,8 +3045,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         // the last step gives it to the cleanup when the data is safe (issue #377). A helper file that can hold
         // changes that nothing read gives no data: the helper keeps that file (HelperExecutionResult.UnreadFile), and
         // the status says where it is.
-        string? runFile = null;
-        DateTime? runFileWriteTime = null;
+        HelperRunFile? runFile = null;
         await RunExternalEditAsync("Helper error",
             // A read-only helper cannot return an edit, so the close of the window does not ask about it, and its
             // start does not stop the close either.
@@ -3075,7 +3074,6 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                         ? null
                         : file => edit.BeginRunning(helper.Label, resourceDisplayName, file));
                 runFile = result.RunFile;
-                runFileWriteTime = result.RunFileWriteTimeUtc;
 
                 if (!result.Success)
                 {
@@ -3109,8 +3107,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                     StatusMessage = $"{helper.Label} completed (no changes)";
                 }
             },
-            edit => FinishHelperEditAsync(key, resourceName, edit.Unapplied, runFile, runFileWriteTime,
-                helper.FileSystem, edit.EndPending));
+            edit => FinishHelperEditAsync(key, resourceName, edit.Unapplied, runFile, helper.FileSystem,
+                edit.EndPending));
     }
 
     private static HexViewerViewModel CreateHexViewer(ReadOnlyMemory<byte> data)

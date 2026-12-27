@@ -531,7 +531,8 @@ public sealed class HelperFileOffUiThreadTests : IDisposable
         result.Success.Should().BeTrue(result.ErrorMessage);
         result.ModifiedData.Should().Equal(edited);
         var file = helperFiles.SingleFileWith(edited);
-        result.RunFile.Should().Be(file, "the caller can delete the file again when the data is safe");
+        result.RunFile.Should().Be(new HelperRunFile(file, helperFiles.GetLastWriteTimeUtc(file)),
+            "the caller can delete the file again when the data is safe and the file has this write time");
         helperFiles.FailDelete = null;
         cleanup.DeleteLeftovers();
         helperFiles.SingleFileWith(edited).Should().Be(file, "the file can be the only copy of data that was not applied");
@@ -658,6 +659,41 @@ public sealed class HelperFileOffUiThreadTests : IDisposable
         helperFiles.FailDelete = null;
         await Within(_ui.RunAsync(async () => await vm.DisposeAsync()), "the view model is disposed");
         helperFiles.SingleFileWith(EditedData).Should().Be(file, "the file can be the only copy of the data");
+    }
+
+    [Fact]
+    public async Task ViewModel_AProgramWritesToTheFileOfAHelperWhileTheCommitPromptIsShown_TheFileStaysAtDispose()
+    {
+        // The data of the file was read, and the prompt can stay open for a long time. A program that the helper
+        // started saves into the file meanwhile: the file holds data that nothing read, so the last step does not
+        // delete it and does not give it to the cleanup, also after the data of the read was committed.
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var helperFiles = new MockFileSystemService { FailDelete = _ => true };
+        byte[] later = [7, 7];
+        string? file = null;
+        var dialogs = new FakeDialogService();
+        dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        dialogs.WhileCommitPromptIsShown = () =>
+        {
+            file = helperFiles.SingleFileWith(EditedData);
+            var time = helperFiles.GetLastWriteTimeUtc(file);
+            helperFiles.SetupFile(file, later);
+            helperFiles.SetupLastWriteTime(file, time.AddSeconds(10));
+            return Task.CompletedTask;
+        };
+        var vm = await CreateViewModelAsync(dialogs);
+        var deletes = 0;
+        helperFiles.OnDeleteFile = _ => Interlocked.Increment(ref deletes);
+
+        await Within(_ui.RunAsync(() => vm.ExecuteHelperAsync(ChangingMockHelper(helperFiles))), "the helper run ends");
+
+        vm.StatusMessage.Should().StartWith("Resource updated by test");
+        deletes.Should().Be(1, "only the helper deleted the file, before the prompt");
+        helperFiles.FailDelete = null;
+        await Within(_ui.RunAsync(async () => await vm.DisposeAsync()), "the view model is disposed");
+        file.Should().NotBeNull("the commit prompt was shown");
+        helperFiles.SingleFileWith(later).Should().Be(file, "the save of the program is still there");
+        deletes.Should().Be(1);
     }
 
     [Fact]

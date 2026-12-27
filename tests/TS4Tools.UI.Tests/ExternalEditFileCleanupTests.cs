@@ -93,15 +93,70 @@ public sealed class ExternalEditFileCleanupTests : IDisposable
     }
 
     [Fact]
-    public async Task DeleteIfNotWrittenSince_TheTimeOfTheReadIsNotKnown_TheFileStays_AlsoAtTheClose()
+    public async Task DeleteIfNotWrittenSince_TheCloseComesWhileTheLookForTheFileWaits_TheCloseDeletesTheFile()
+    {
+        // The look for the file can wait for a share. The time of the read is known, so the close can delete the
+        // file by the same rule, and the file does not stay for good.
+        _fileSystem.SetupFile(EditFile, [1]);
+        var readTime = _fileSystem.GetLastWriteTimeUtc(EditFile);
+        _fileSystem.OnFileExists = _ => _gate.Block();
+
+        var delete = _cleanup.DeleteIfNotWrittenSinceAsync(_fileSystem, EditFile, readTime);
+        try
+        {
+            await _gate.WaitEnteredAsync("the look for the file waits");
+
+            _cleanup.DeleteLeftovers();
+
+            _fileSystem.WrittenFiles.Should().BeEmpty();
+        }
+        finally
+        {
+            _gate.Release();
+        }
+
+        await Within(delete, "the delete returns");
+    }
+
+    [Fact]
+    public async Task DeleteIfNotWrittenSince_TheCloseComesWhileTheLookWaits_AndAProgramWroteToTheFile_TheFileStays()
     {
         _fileSystem.SetupFile(EditFile, [1]);
+        var readTime = _fileSystem.GetLastWriteTimeUtc(EditFile);
+        _fileSystem.OnFileExists = _ => _gate.Block();
 
-        await _cleanup.DeleteIfNotWrittenSinceAsync(_fileSystem, EditFile, null);
+        var delete = _cleanup.DeleteIfNotWrittenSinceAsync(_fileSystem, EditFile, readTime);
+        try
+        {
+            await _gate.WaitEnteredAsync("the look for the file waits");
+            _fileSystem.SetupFile(EditFile, [4, 2]);
+            _fileSystem.SetupLastWriteTime(EditFile, readTime.AddSeconds(5));
+
+            _cleanup.DeleteLeftovers();
+        }
+        finally
+        {
+            _gate.Release();
+        }
+
+        await Within(delete, "the delete returns");
+        _fileSystem.SingleFileWith([4, 2]).Should().Be(EditFile);
+        Deletes().Should().Be(0);
+    }
+
+    [Fact]
+    public async Task DeleteIfNotWrittenSince_TheFileIsDeleted_NoRecordOfItIsLeftForTheClose()
+    {
+        // A new file with the same path and the same write time is not a leftover of the delete that worked.
+        _fileSystem.SetupFile(EditFile, [1]);
+        var readTime = _fileSystem.GetLastWriteTimeUtc(EditFile);
+
+        await _cleanup.DeleteIfNotWrittenSinceAsync(_fileSystem, EditFile, readTime);
+        _fileSystem.SetupFile(EditFile, [9]);
+        _fileSystem.SetupLastWriteTime(EditFile, readTime);
         _cleanup.DeleteLeftovers();
 
-        _fileSystem.WrittenFiles.Should().ContainKey(EditFile);
-        Deletes().Should().Be(0);
+        _fileSystem.SingleFileWith([9]).Should().Be(EditFile);
     }
 
     [Fact]

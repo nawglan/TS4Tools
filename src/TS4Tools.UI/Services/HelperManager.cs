@@ -442,24 +442,27 @@ public sealed class HelperExecutionResult
 
     /// <summary>
     /// The file of a run that returned changed data (<see cref="ModifiedData"/> differs from the data that the helper
-    /// received); else null. The helper deleted the file one time before it returned, and that delete can have failed
-    /// (a sync client held the file). A failed delete leaves the file: it can be the only copy of the data, and the
-    /// caller has not applied that data yet. A caller that applied, declined or stored the data can delete the file
-    /// again, for example through an <see cref="ExternalEditFileCleanup"/> (issue #377). A file that is gone makes that
-    /// delete a no-op. No legacy counterpart: legacy deletes the file once and reports nothing about it
+    /// received), with its write time at the read of that data; else null. It is null too when that write time
+    /// could not be read: nothing can then tell if a program wrote to the file later, so no caller may delete it.
+    /// The helper deleted the file one time before it returned, and that delete can have failed (a sync client held
+    /// the file). A failed delete leaves the file: it can be the only copy of the data, and the caller has not
+    /// applied that data yet. A caller that applied, declined or stored the data can delete the file again with
+    /// <see cref="ExternalEditFileCleanup.DeleteIfNotWrittenSinceAsync"/> (issue #377). A file that is gone makes
+    /// that delete a no-op. No legacy counterpart: legacy deletes the file once and reports nothing about it
     /// (legacy_references/Sims4Tools/s4pi Extras/Helpers/Helpers.cs lines 201-204).
     /// </summary>
-    public string? RunFile { get; init; }
-
-    /// <summary>
-    /// The write time of <see cref="RunFile"/> in UTC, read right before its data was read; null when there is no such
-    /// file or the time could not be read. A caller that deletes the file again deletes it only when it still has
-    /// this write time (<see cref="ExternalEditFileCleanup.DeleteIfNotWrittenSinceAsync"/>): a program can save into
-    /// the file after the helper ended (a helper that only starts another program, for example), and that file then
-    /// holds data that nothing read.
-    /// </summary>
-    public DateTime? RunFileWriteTimeUtc { get; init; }
+    public HelperRunFile? RunFile { get; init; }
 }
+
+/// <summary>
+/// The file of a helper run that returned changed data, and the write time that the file had when the data was read.
+/// The two go together: a second delete of the file is right only while the file still has this write time. A
+/// program can save into the file after the helper ended (a helper that only starts another program, for example),
+/// and the file then holds data that nothing read.
+/// </summary>
+/// <param name="Path">The path of the file.</param>
+/// <param name="WriteTimeUtc">The write time of the file in UTC, read right before its data was read.</param>
+public sealed record HelperRunFile(string Path, DateTime WriteTimeUtc);
 
 /// <summary>
 /// A helper file that was kept because it can hold changes that nothing read: the read of the file after the helper
@@ -879,7 +882,7 @@ public sealed class HelperInstance
             if (state != HelperFileState.NoChanges)
             {
                 // The write time comes before the data: a save during or after the read then shows as a newer time,
-                // and the caller does not delete the file again (HelperExecutionResult.RunFileWriteTimeUtc).
+                // and the caller does not delete the file again (HelperRunFile.WriteTimeUtc).
                 var readTime = await TryReadWriteTimeAsync(tempFile);
                 var modifiedData = await FileSystem.ReadAllBytesAsync(tempFile);
                 returnsData = !modifiedData.AsSpan().SequenceEqual(resourceData.Span);
@@ -887,8 +890,7 @@ public sealed class HelperInstance
                 {
                     Success = true,
                     ModifiedData = modifiedData,
-                    RunFile = returnsData ? tempFile : null,
-                    RunFileWriteTimeUtc = returnsData ? readTime : null
+                    RunFile = returnsData && readTime is { } time ? new HelperRunFile(tempFile, time) : null
                 };
             }
 
@@ -953,7 +955,7 @@ public sealed class HelperInstance
 
     /// <summary>
     /// The write time of the file of the run, or null when it cannot be read. Every failure gives null, as in
-    /// <see cref="CheckFileAsync"/>: the time is then not known, and the caller does not delete the file again.
+    /// <see cref="CheckFileAsync"/>: the time is then not known, and the result names no file to delete again.
     /// </summary>
     private async Task<DateTime?> TryReadWriteTimeAsync(string file)
     {

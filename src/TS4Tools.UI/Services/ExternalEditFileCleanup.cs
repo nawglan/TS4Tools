@@ -74,9 +74,13 @@ public sealed class ExternalEditFileCleanup
             lock (_lock) _deletes.Remove(entry);
         }
 
-        if (await fileSystem.FileExistsAsync(path) && await TryGetWriteTimeAsync(fileSystem, path) is { } writeTime)
+        // A file that is gone, or whose time cannot be read, has no record after this: an earlier record of the path
+        // (DeleteIfNotWrittenSinceAsync) is removed too.
+        var writeTime = await fileSystem.FileExistsAsync(path) ? await TryGetWriteTimeAsync(fileSystem, path) : null;
+        lock (_lock)
         {
-            lock (_lock) _leftovers[path] = (fileSystem, writeTime);
+            if (writeTime is { } time) _leftovers[path] = (fileSystem, time);
+            else _leftovers.Remove(path);
         }
     }
 
@@ -84,22 +88,34 @@ public sealed class ExternalEditFileCleanup
     /// <see cref="DeleteAsync"/> for a file whose data was read some time ago and is safe now (applied, declined or
     /// stored): the file is deleted only when it still has the write time of that read. A file with another write
     /// time, or whose time cannot be read, is not deleted and not recorded: a program wrote to it after the read, so
-    /// it can hold data that nothing read. With no time of the read (null), nothing can tell, and the file stays too.
-    /// A file that is gone needs no call.
+    /// it can hold data that nothing read. A file that is gone needs no delete.
     /// </summary>
     /// <param name="fileSystem">The file system that does every call on the file, off the calling thread.</param>
     /// <param name="path">The file.</param>
-    /// <param name="writeTimeUtc">The write time of the file when its data was read; null if it is not known.</param>
+    /// <param name="writeTimeUtc">The write time of the file when its data was read.</param>
     /// <remarks>
+    /// <para>
+    /// The file is recorded with the time of the read before the first call. A <see cref="DeleteLeftovers"/> during
+    /// the two looks at the file (they can wait for a share) then deletes the file itself, by the same rule: only
+    /// when it still has the time of the read. The record is removed when a look finds that the file is gone or was
+    /// written to.
+    /// </para>
+    /// <para>
     /// A program that writes between the look at the time and the delete still loses that write. The time between
     /// the two is one call, and no file system call does both in one step. No legacy counterpart: legacy deletes the
     /// file once, right after it read it (legacy_references/Sims4Tools/s4pi Extras/Helpers/Helpers.cs lines 201-204).
+    /// </para>
     /// </remarks>
-    public async Task DeleteIfNotWrittenSinceAsync(IFileSystemService fileSystem, string path, DateTime? writeTimeUtc)
+    public async Task DeleteIfNotWrittenSinceAsync(IFileSystemService fileSystem, string path, DateTime writeTimeUtc)
     {
-        if (writeTimeUtc is not { } readTime) return;
-        if (!await fileSystem.FileExistsAsync(path)) return;
-        if (await TryGetWriteTimeAsync(fileSystem, path) != readTime) return;
+        lock (_lock) _leftovers[path] = (fileSystem, writeTimeUtc);
+        if (!await fileSystem.FileExistsAsync(path)
+            || await TryGetWriteTimeAsync(fileSystem, path) != writeTimeUtc)
+        {
+            lock (_lock) _leftovers.Remove(path);
+            return;
+        }
+
         await DeleteAsync(fileSystem, path);
     }
 

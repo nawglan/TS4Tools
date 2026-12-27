@@ -1340,13 +1340,11 @@ public partial class MainWindowViewModel
     /// <param name="resourceName">The name of the resource for the file name of the copy; null for none.</param>
     /// <param name="unapplied">The data that was neither applied nor declined; null if there is none.</param>
     /// <param name="runFile">
-    /// The file of a run that returned changed data (<see cref="HelperExecutionResult.RunFile"/>); null if there is
-    /// none (no changed data, a helper that uses the clipboard, or steps that ended before the result).
-    /// </param>
-    /// <param name="runFileWriteTime">
-    /// The write time of <paramref name="runFile"/> when its data was read
-    /// (<see cref="HelperExecutionResult.RunFileWriteTimeUtc"/>). A file with another write time now is not deleted:
-    /// a program wrote to it after the read (the commit prompt can stay open for a long time).
+    /// The file of a run that returned changed data, with its write time at the read of the data
+    /// (<see cref="HelperExecutionResult.RunFile"/>); null if there is none (no changed data, a write time that could
+    /// not be read, a helper that uses the clipboard, or steps that ended before the result). A file with another
+    /// write time now is not deleted: a program wrote to it after the read (the commit prompt can stay open for a
+    /// long time).
     /// </param>
     /// <param name="runFileSystem">The file system of the helper, which wrote and deleted <paramref name="runFile"/>.</param>
     /// <param name="endPending">
@@ -1354,7 +1352,7 @@ public partial class MainWindowViewModel
     /// </param>
     /// <remarks>No legacy counterpart: legacy commits right after the program exits, so nothing is left over.</remarks>
     private async Task FinishHelperEditAsync(ResourceKey key, string? resourceName, byte[]? unapplied,
-        string? runFile, DateTime? runFileWriteTime, IFileSystemService runFileSystem, Action endPending)
+        HelperRunFile? runFile, IFileSystemService runFileSystem, Action endPending)
     {
         // The copy gets the extension of the type and the resource name, as the file that the helper worked on
         // (HelperInstance.NewRunFileName), so that the same program opens it and a person sees which resource it is.
@@ -1369,7 +1367,7 @@ public partial class MainWindowViewModel
         // The data is safe, so the edit is not pending during the delete, as in FinishEditorEditAsync: the delete can
         // wait for a share, and the package can be closed meanwhile. A file that the helper deleted makes it a no-op.
         endPending();
-        await _editFileCleanup.DeleteIfNotWrittenSinceAsync(runFileSystem, runFile, runFileWriteTime);
+        await _editFileCleanup.DeleteIfNotWrittenSinceAsync(runFileSystem, runFile.Path, runFile.WriteTimeUtc);
     }
 
     /// <summary>
