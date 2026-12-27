@@ -22,12 +22,28 @@ public sealed class FileSystemService : IFileSystemService
     /// </summary>
     private readonly Action<string, string>? _onWork;
 
+    /// <summary>
+    /// Test seam: the clock of the reports of <see cref="GetFilesRecursiveAsync"/> (<see cref="FilesRecursiveProgress"/>).
+    /// <see cref="TimeProvider.System"/> in the application.
+    /// </summary>
+    private readonly TimeProvider _clock = TimeProvider.System;
+
     private FileSystemService()
     {
     }
 
     /// <summary>A service for a test, with <paramref name="onWork"/> as its seam (see <see cref="_onWork"/>).</summary>
     internal FileSystemService(Action<string, string> onWork) => _onWork = onWork;
+
+    /// <summary>
+    /// A service for a test, with <paramref name="clock"/> as the clock of the reports of
+    /// <see cref="GetFilesRecursiveAsync"/> (see <see cref="_clock"/>).
+    /// </summary>
+    internal FileSystemService(TimeProvider clock)
+    {
+        ArgumentNullException.ThrowIfNull(clock);
+        _clock = clock;
+    }
 
     /// <summary>Runs the seam of a test for the call <paramref name="call"/> on <paramref name="path"/>.</summary>
     private void Work(string call, string path) => _onWork?.Invoke(call, path);
@@ -217,6 +233,190 @@ public sealed class FileSystemService : IFileSystemService
                 return [];
             }
         });
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 652-665 (GetFiles: for each folder, the files
+    /// of its folders first, then its own files). Planned difference from legacy: the folders of a folder and the files
+    /// of a folder are each taken in ordinal order of their names, so that the list is the same on every system. Legacy
+    /// takes them in the order of the system, and Linux gives the entries of a folder in no fixed order. Planned
+    /// difference from legacy: a link to a folder is read one time (legacy follows a link back to a parent folder
+    /// until the path is too long, or with no end), and a link that leads nowhere is left out (legacy lists it as a
+    /// file on Linux and macOS and fails on it on Windows). See <see cref="FolderLinks"/>.
+    /// <para>
+    /// The walk is by hand, one folder at a time, so that it can follow a link and still read each real place one
+    /// time, and so that it can check the cancel and report the count between two folders. A link that leads nowhere shows in
+    /// another way on each system: Linux and macOS list it as a file, and Windows lists a link to a folder as a folder
+    /// whose listing fails. The walk leaves it out in both cases, so the result is the same on each system. The folder
+    /// that the caller gives is not left out: when it cannot be listed, the walk fails.
+    /// </para>
+    /// </remarks>
+    public Task<IReadOnlyList<string>> GetFilesRecursiveAsync(string folder, IProgress<int>? progress = null,
+        CancellationToken cancellationToken = default)
+        => Task.Run<IReadOnlyList<string>>(() =>
+        {
+            Work(nameof(GetFilesRecursiveAsync), folder);
+            return FilesBelow(folder, new FilesRecursiveProgress(progress, _clock), cancellationToken);
+        }, cancellationToken);
+
+    /// <summary>
+    /// The shortest time between two reports of the count of <see cref="GetFilesRecursiveAsync"/>: often enough that
+    /// the count moves on a slow share, and seldom enough that a fast disk does not flood the UI thread with reports.
+    /// </summary>
+    internal static readonly TimeSpan FilesRecursiveProgressInterval = TimeSpan.FromMilliseconds(200);
+
+    /// <summary>
+    /// The rule of the reports of <see cref="GetFilesRecursiveAsync"/>: after a folder is listed, the count goes to the
+    /// progress when at least <see cref="FilesRecursiveProgressInterval"/> passed since the last report (for the first
+    /// report, since the start of the walk), and it always goes to the progress once at the end.
+    /// </summary>
+    /// <remarks>
+    /// A rule by time and not by the number of folders: a slow tree with few folders (40 folders of 1,000 files on a
+    /// slow share) must show its count during the walk, and a fast tree with very many folders must not report after
+    /// each one. The mock of the tests uses this class too, so that the two rules cannot differ.
+    /// </remarks>
+    internal sealed class FilesRecursiveProgress
+    {
+        private readonly IProgress<int>? _progress;
+        private readonly TimeProvider _clock;
+        private long _last;
+
+        /// <param name="progress">Gets the count; null for none (the clock is then not read).</param>
+        /// <param name="clock">The clock; the start of the walk is read from it now.</param>
+        public FilesRecursiveProgress(IProgress<int>? progress, TimeProvider clock)
+        {
+            ArgumentNullException.ThrowIfNull(clock);
+            _progress = progress;
+            _clock = clock;
+            if (progress != null) _last = clock.GetTimestamp();
+        }
+
+        /// <summary>A folder was listed, and <paramref name="found"/> files were found so far.</summary>
+        public void Listed(int found)
+        {
+            if (_progress == null) return;
+            var now = _clock.GetTimestamp();
+            if (_clock.GetElapsedTime(_last, now) < FilesRecursiveProgressInterval) return;
+            _last = now;
+            _progress.Report(found);
+        }
+
+        /// <summary>The walk ended with <paramref name="found"/> files.</summary>
+        public void End(int found) => _progress?.Report(found);
+    }
+
+    // One folder at a time, with no error left out (all or nothing). Hidden and system files are listed, as
+    // Directory.GetFiles(string) of legacy lists them.
+    private static readonly EnumerationOptions OneFolder = new()
+    {
+        AttributesToSkip = FileAttributes.None,
+        IgnoreInaccessible = false,
+        MatchType = MatchType.Simple,
+        RecurseSubdirectories = false,
+        ReturnSpecialDirectories = false,
+    };
+
+    /// <summary>A folder of <see cref="FilesBelow"/> that is listed: its files wait until each of its folders is done.</summary>
+    private sealed class ListedFolder(string real, string[] files, DirectoryInfo[] folders)
+    {
+        public string Real { get; } = real;
+        public string[] Files { get; } = files;
+        public DirectoryInfo[] Folders { get; } = folders;
+        public int Next { get; set; }
+    }
+
+    private static List<string> FilesBelow(string root, FilesRecursiveProgress progress, CancellationToken cancellationToken)
+    {
+        // The folder is any folder of the user, so the real places are compared with letter case on every system
+        // (FolderLinks.RealPlaces gives the reason and the cost).
+        var seen = new HashSet<string>(FolderLinks.RealPlaces);
+        var result = new List<string>();
+        var open = new Stack<ListedFolder>();
+        var found = 0;
+
+        // Lists one folder and puts it on the stack, unless a folder at the same real place was listed before.
+        void Enter(string walked, string real, bool isRoot)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!seen.Add(real)) return;
+            FileSystemInfo[] entries;
+            try
+            {
+                entries = new DirectoryInfo(walked).GetFileSystemInfos("*", OneFolder);
+            }
+            catch (Exception ex) when (!isRoot && (ex is IOException or UnauthorizedAccessException)
+                                       && FolderLinks.EndOfLink(new DirectoryInfo(walked)) is LinkEnd.Nowhere or LinkEnd.File)
+            {
+                // Windows lists a link to a folder that leads nowhere as a folder, and its listing fails. A link whose
+                // target the system cannot ask about (LinkEnd.Unreachable) is not left out: the error fails the walk.
+                return;
+            }
+
+            var files = new List<string>();
+            var folders = new List<DirectoryInfo>();
+            foreach (var entry in entries)
+            {
+                if (entry is DirectoryInfo sub)
+                {
+                    folders.Add(sub);
+                }
+                else if (!entry.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                {
+                    // Linux and macOS list a link that leads nowhere as a file, so each file entry is asked whether
+                    // it is a link. On Windows the answer comes with the listing. On Linux and macOS it costs one
+                    // question to the system (lstat) for each file, and more for a link. That cost is accepted:
+                    // without it a link that leads nowhere would be in the list as a file that the import cannot read.
+                    files.Add(entry.FullName);
+                }
+                else
+                {
+                    switch (FolderLinks.EndOfLink(entry, out var unreachable))
+                    {
+                        case LinkEnd.Nowhere:
+                            break;
+                        case LinkEnd.Unreachable:
+                            // Linux and macOS also list a link as a file when its target is a folder that the system
+                            // cannot ask about (a folder on the way gives no access). The files below it would be
+                            // missing with no message, so the walk fails, as for a folder that cannot be listed.
+                            // The text of the cause goes through the redactor here, as each exception text of
+                            // the application does. The callers redact the whole message again when they show it,
+                            // which hides the path of the link too.
+                            throw new UnauthorizedAccessException(
+                                $"The target of the link '{entry.FullName}' cannot be read. {ErrorText.Of(unreachable!)}", unreachable);
+                        default:
+                            files.Add(entry.FullName);
+                            break;
+                    }
+                }
+            }
+
+            string[] fileArray = [.. files];
+            Array.Sort(fileArray, StringComparer.Ordinal);
+            DirectoryInfo[] folderArray = [.. folders];
+            Array.Sort(folderArray, (a, b) => StringComparer.Ordinal.Compare(a.Name, b.Name));
+            open.Push(new ListedFolder(real, fileArray, folderArray));
+            found += fileArray.Length;
+            progress.Listed(found);
+        }
+
+        Enter(root, FolderLinks.RealPlace(null, Path.GetFullPath(root)), isRoot: true);
+        while (open.TryPeek(out var folder))
+        {
+            if (folder.Next < folder.Folders.Length)
+            {
+                var sub = folder.Folders[folder.Next++];
+                Enter(sub.FullName, FolderLinks.RealPlace(folder.Real, sub.Name), isRoot: false);
+                continue;
+            }
+
+            // Each folder of this folder is done: its own files come after theirs.
+            open.Pop();
+            result.AddRange(folder.Files);
+        }
+
+        progress.End(found);
+        return result;
+    }
 
     /// <inheritdoc />
     public string CombinePath(params string[] paths)

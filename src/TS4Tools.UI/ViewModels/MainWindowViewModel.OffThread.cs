@@ -14,25 +14,16 @@ namespace TS4Tools.UI.ViewModels;
 /// </remarks>
 public partial class MainWindowViewModel
 {
-    /// <summary>The outcome of <see cref="WaitUnlessStoppedAsync{T}"/>.</summary>
-    /// <param name="Stopped">Whether the user pressed Stop before the work ended: <paramref name="Value"/> is then
-    /// the default, and the work goes on with no one to wait for it.</param>
-    /// <param name="Value">The result of the work.</param>
-    private readonly record struct WaitOutcome<T>(bool Stopped, T Value);
-
     /// <summary>
     /// Awaits <paramref name="work"/>, which runs off the UI thread, until it ends or the user presses Stop of
     /// <paramref name="busy"/>. A Stop ends the wait at once, also when the work is blocked in a call that never
     /// returns (a hard-mounted share that is gone): the command can then release the busy state and tell the user.
     /// </summary>
     /// <remarks>
-    /// The abandoned work is not ended: a blocked file-system call cannot be cut off. It is left to end by itself on
-    /// its thread-pool thread. Each attempt of a command starts one such work item and abandons at most that one, so at
-    /// most one thread per attempt is left behind, and a thread that never returns stays in the pool, which adds
-    /// threads as it needs them. When the result arrives later, it is ignored: no command waits for it any more, so no
-    /// package is opened late and no import starts. <paramref name="discardLate"/> frees what such a result holds (the
-    /// file handle of a package), and an exception of the abandoned work is caught and only written to the debug
-    /// output, because the user already stopped the command.
+    /// The rules of the wait and of the abandoned work are those of <see cref="AbandonableWait"/>. Each attempt of a
+    /// command starts one such work item and abandons at most that one. When the result arrives later, it is ignored:
+    /// no command waits for it any more, so no package is opened late and no import starts.
+    /// <paramref name="discardLate"/> frees what such a result holds (the file handle of a package).
     /// </remarks>
     /// <param name="work">The work, started off the UI thread.</param>
     /// <param name="busy">The holder whose Stop ends the wait; its <see cref="BusyOperation.CanStop"/> must be true.</param>
@@ -44,37 +35,16 @@ public partial class MainWindowViewModel
     /// <see cref="WaitUnlessStoppedAsync{T}"/> with the token that ends the wait: the token of a holder, or of a scope
     /// of <see cref="BusyOperation.OfferStopAgain"/>.
     /// </summary>
-    private async Task<WaitOutcome<T>> WaitUnlessCancelledAsync<T>(Task<T> work, CancellationToken stop,
-        Func<T, ValueTask>? discardLate = null)
-    {
-        try
-        {
-            return new WaitOutcome<T>(false, await work.WaitAsync(stop));
-        }
-        catch (OperationCanceledException) when (stop.IsCancellationRequested)
-        {
-            _ = DiscardLateAsync(work, discardLate);
-            return new WaitOutcome<T>(true, default!);
-        }
-    }
+    private Task<WaitOutcome<T>> WaitUnlessCancelledAsync<T>(Task<T> work, CancellationToken stop,
+        Func<T, ValueTask>? discardLate = null) =>
+        AbandonableWait.WaitAsync(work, abandoned => DiscardLateAsync(abandoned, discardLate), stop);
 
     /// <summary>Waits for abandoned work off the UI thread, and frees its result (<see cref="WaitUnlessStoppedAsync{T}"/>).</summary>
     private async Task DiscardLateAsync<T>(Task<T> work, Func<T, ValueTask>? discardLate)
     {
         // Nobody waits for this task: it is no step of a holder of the busy state (MainWindowViewModel.AnswerWait.cs).
         LeaveHolderFlow();
-        object? outcome;
-        try
-        {
-            var late = await work.ConfigureAwait(false);
-            outcome = late;
-            if (discardLate != null) await discardLate(late).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            outcome = ex;
-            Debug.WriteLine($"[TS4Tools] Work that the user stopped waiting for failed later: {ErrorText.Full(ex)}");
-        }
+        var outcome = await AbandonableWait.ObserveLateAsync(work, discardLate).ConfigureAwait(false);
         AbandonedWorkEndedForTesting?.Invoke(outcome);
     }
 
@@ -550,6 +520,9 @@ public partial class MainWindowViewModel
 
     /// <summary>The status after a Stop during the check of dropped or listed files.</summary>
     internal const string ImportCheckStoppedStatus = "Stopped while the files were checked. Nothing was imported.";
+
+    /// <summary>The status after a Stop during the walk of a dropped or listed folder.</summary>
+    internal const string ImportWalkStoppedStatus = "Stopped while the folders were read. Nothing was imported.";
 
     /// <summary>
     /// Whether <paramref name="status"/> is a text that <paramref name="busy"/> caused while it held the state: its

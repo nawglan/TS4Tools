@@ -478,6 +478,14 @@ public sealed class FakeFailuresTests
             new MockFileSystemService { OnGetPathKind = _ => hook().GetAwaiter().GetResult() }.GetPathKindsAsync(["/file"]),
         [nameof(MockFileSystemService.OnGetPathKinds)] = hook =>
             new MockFileSystemService { OnGetPathKinds = _ => hook().GetAwaiter().GetResult() }.GetPathKindsAsync(["/file"]),
+        [nameof(MockFileSystemService.OnGetFilesRecursive)] = hook =>
+            new MockFileSystemService { OnGetFilesRecursive = _ => hook().GetAwaiter().GetResult() }.GetFilesRecursiveAsync("/folder"),
+        [nameof(MockFileSystemService.OnGetFilesRecursiveFolder)] = hook =>
+        {
+            var fileSystem = new MockFileSystemService { OnGetFilesRecursiveFolder = _ => hook().GetAwaiter().GetResult() };
+            fileSystem.SetupFile("/folder/file", [1]);
+            return fileSystem.GetFilesRecursiveAsync("/folder");
+        },
         [nameof(FakeClipboardService.OnSetHelperData)] = hook =>
             new FakeClipboardService { OnSetHelperData = _ => hook() }.SetHelperDataAsync([1]),
         [nameof(FakeClipboardService.OnGetHelperData)] = hook =>

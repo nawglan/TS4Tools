@@ -16,35 +16,25 @@ namespace TS4Tools.UI.ViewModels;
 /// about 8 seconds. A Replace change in place of the reset is not an option: the grid throws NotSupportedException
 /// for it.
 /// </para>
+/// <para>
+/// <see cref="BulkObservableCollection{T}.ReplaceAll"/> replaces all rows and announces it as one reset. The browser
+/// grid keeps the selected rows that are still in the collection when it gets the reset (it looks each one up again),
+/// so the selection stays with no change for each row, when its current row is one of the selected rows
+/// (<see cref="Resetting"/>). Rows that are new are not selected.
+/// </para>
 /// </remarks>
-internal sealed class BrowserRowCollection : ObservableCollection<ResourceItemViewModel>
+internal sealed class BrowserRowCollection : BulkObservableCollection<ResourceItemViewModel>
 {
     /// <summary>
-    /// Raised by <see cref="ReplaceAll"/> with the new rows before the collection changes, so that the list control can
-    /// prepare for the reset (see <c>BrowserSelectionSync</c>).
+    /// Raised by <see cref="BulkObservableCollection{T}.ReplaceAll"/> and
+    /// <see cref="BulkObservableCollection{T}.AddRange"/> before the collection changes, with all rows that it will
+    /// hold, so that the list control can prepare for the reset (see <c>BrowserSelectionSync</c>). Those two methods
+    /// never reset without it. <see cref="Collection{T}.Clear"/> announces a reset too and does not raise it. The
+    /// main view model clears the rows when the package closes and when it fills the list of a package from the
+    /// start (<c>PopulateResourceList</c>).
     /// </summary>
     public event EventHandler<IReadOnlyList<ResourceItemViewModel>>? Resetting;
 
-    /// <summary>
-    /// Replaces all rows with <paramref name="rows"/> and announces it as one reset.
-    /// </summary>
-    /// <remarks>
-    /// The browser grid keeps the selected rows that are still in the collection when it gets the reset (it looks
-    /// each one up again), so the selection stays with no change for each row, when its current row is one of the
-    /// selected rows (<see cref="Resetting"/>). Rows that are new are not selected.
-    /// </remarks>
-    public void ReplaceAll(IReadOnlyList<ResourceItemViewModel> rows)
-    {
-        CheckReentrancy();
-        Resetting?.Invoke(this, rows);
-        Items.Clear();
-        foreach (var row in rows)
-        {
-            Items.Add(row);
-        }
-
-        OnPropertyChanged(new PropertyChangedEventArgs(nameof(Count)));
-        OnPropertyChanged(new PropertyChangedEventArgs("Item[]"));
-        OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
-    }
+    /// <inheritdoc />
+    protected override void OnResetting(IReadOnlyList<ResourceItemViewModel> items) => Resetting?.Invoke(this, items);
 }

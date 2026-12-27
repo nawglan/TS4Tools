@@ -655,12 +655,13 @@ public class FileSystemServiceTests
                 await service.DeleteFileAsync(file);
                 await service.CreateDirectoryAsync(Path.Combine(folder, "d", "e"));
                 (await service.GetFileNamesAsync(folder, "*.txt")).Should().Equal("b.txt");
+                (await service.GetFilesRecursiveAsync(Path.Combine(folder, "d"))).Should().BeEmpty();
             });
 
             Directory.Exists(Path.Combine(folder, "d", "e")).Should().BeTrue();
             threads.Select(t => t.Call).Distinct().Should().BeEquivalentTo(
                 "FileExistsAsync", "GetPathKindsAsync", "WriteAllTextAsync", "ReadAllTextAsync", "WriteAllBytesAsync",
-                "ReadAllBytesAsync", "DeleteFileAsync", "CreateDirectoryAsync", "GetFileNamesAsync");
+                "ReadAllBytesAsync", "DeleteFileAsync", "CreateDirectoryAsync", "GetFileNamesAsync", "GetFilesRecursiveAsync");
             threads.Should().OnlyContain(t => t.Thread != ui.ThreadId, "each call leaves the calling thread first");
         }
         finally
@@ -730,6 +731,392 @@ public class FileSystemServiceTests
 
         kinds.Should().HaveCount(paths.Length).And.OnlyContain(k => k == PathKind.None);
         counts.Should().Equal(step, step * 2, paths.Length);
+    }
+
+    // ---- GetFilesRecursiveAsync (GitHub issue 335) ----------------------------------------------------------------
+
+    /// <summary>Writes an empty file at <paramref name="parts"/> below <paramref name="root"/>, with its folders.</summary>
+    private static string WriteFile(string root, params string[] parts)
+    {
+        var file = Path.Combine([root, .. parts]);
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.WriteAllBytes(file, []);
+        return file;
+    }
+
+    /// <summary>Makes the links of a test, or skips the test where the system does not let it make a link.</summary>
+    private static void MakeLinks(Action make)
+    {
+        try
+        {
+            make();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+        {
+            Assert.Skip("this system does not let the test make a link");
+        }
+    }
+
+    [Fact]
+    public async Task FileSystemService_GetFilesRecursiveAsync_ListsTheFilesOfTheFoldersOfAFolderFirst_EachInOrdinalOrder()
+    {
+        // Legacy GetFiles (s4pe/Import/Import.cs lines 652-665): the files of the folders of a folder, then its own
+        // files. The names are in ordinal order, so that the list is the same on every system. A hidden file is listed.
+        var root = NewTempFolder();
+        try
+        {
+            var b = WriteFile(root, "b.txt");
+            var a = WriteFile(root, "A.txt");
+            var hidden = WriteFile(root, ".hidden");
+            if (OperatingSystem.IsWindows()) File.SetAttributes(hidden, FileAttributes.Hidden);
+            var x = WriteFile(root, "sub2", "x.txt");
+            var y = WriteFile(root, "sub1", "deep", "y.txt");
+            var z = WriteFile(root, "sub1", "z.txt");
+            var w = WriteFile(root, "Sub0", "w.txt");
+            Directory.CreateDirectory(Path.Combine(root, "empty"));
+
+            var files = await FileSystemService.Instance.GetFilesRecursiveAsync(root);
+
+            files.Should().Equal(w, y, z, x, hidden, a, b);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task MockFileSystemService_GetFilesRecursiveAsync_GivesTheOrderOfTheRealService_AndFailsForAMissingFolder()
+    {
+        // The tests of the view models walk the mock: its order must be the order of the real service.
+        var root = NewTempFolder();
+        try
+        {
+            string[] files =
+            [
+                WriteFile(root, "b.txt"), WriteFile(root, "A.txt"), WriteFile(root, "sub2", "x.txt"),
+                WriteFile(root, "sub1", "deep", "y.txt"), WriteFile(root, "sub1", "z.txt"), WriteFile(root, "Sub0", "w.txt"),
+            ];
+            var mock = new MockFileSystemService();
+            foreach (var file in files) mock.SetupFile(file, []);
+            mock.SetupFile(Path.Combine(Path.GetTempPath(), "outside.txt"), []);
+            var counts = new ConcurrentQueue<int>();
+
+            var fromMock = await mock.GetFilesRecursiveAsync(root, new SyncProgress(counts.Enqueue));
+
+            fromMock.Should().Equal(await FileSystemService.Instance.GetFilesRecursiveAsync(root));
+            counts.Should().Equal(files.Length);
+            var missing = () => mock.GetFilesRecursiveAsync(Path.Combine(root, "none"));
+            await missing.Should().ThrowAsync<DirectoryNotFoundException>();
+            mock.SetupDirectory(Path.Combine(root, "none"));
+            (await mock.GetFilesRecursiveAsync(Path.Combine(root, "none"))).Should().BeEmpty("a folder that is set up has no file");
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task FileSystemService_GetFilesRecursiveAsync_FollowsALinkToAFolder_AndReadsEachRealFolderOneTime()
+    {
+        // A link back to a parent folder would make the walk endless; a second way to a folder would list its files
+        // twice. The first way in the order of the walk is the one that is read.
+        var root = NewTempFolder();
+        var other = NewTempFolder();
+        try
+        {
+            WriteFile(root, "real", "a.txt");
+            WriteFile(other, "o.txt");
+            MakeLinks(() =>
+            {
+                Directory.CreateSymbolicLink(Path.Combine(root, "link-to-real"), Path.Combine(root, "real"));
+                Directory.CreateSymbolicLink(Path.Combine(root, "real", "up"), "..");
+                Directory.CreateSymbolicLink(Path.Combine(root, "link-out"), other);
+            });
+
+            var files = await FileSystemService.Instance.GetFilesRecursiveAsync(root);
+
+            files.Should().Equal(Path.Combine(root, "link-out", "o.txt"), Path.Combine(root, "link-to-real", "a.txt"));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+            Directory.Delete(other, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task FileSystemService_GetFilesRecursiveAsync_ALinkThatLeadsNowhere_IsNotListed_AndIsNoFailure()
+    {
+        // Linux and macOS list such a link as a file, Windows lists a link to a folder as a folder whose listing
+        // fails. The result is the same on each: the link is left out. A link to a file that exists is a file.
+        var root = NewTempFolder();
+        try
+        {
+            var file = WriteFile(root, "f.txt");
+            MakeLinks(() =>
+            {
+                Directory.CreateSymbolicLink(Path.Combine(root, "to-gone"), Path.Combine(root, "gone"));
+                Directory.CreateSymbolicLink(Path.Combine(root, "loop-a"), Path.Combine(root, "loop-b"));
+                Directory.CreateSymbolicLink(Path.Combine(root, "loop-b"), Path.Combine(root, "loop-a"));
+                File.CreateSymbolicLink(Path.Combine(root, "to-file"), file);
+
+                // Two links that lead to each other through a name below them: the system cannot follow either to
+                // an end ("too many links"), which is no error of access. They lead nowhere too.
+                Directory.CreateSymbolicLink(Path.Combine(root, "mid-a"), Path.Combine(root, "mid-b", "x"));
+                Directory.CreateSymbolicLink(Path.Combine(root, "mid-b"), Path.Combine(root, "mid-a", "y"));
+            });
+
+            var files = await FileSystemService.Instance.GetFilesRecursiveAsync(root);
+
+            files.Should().Equal(file, Path.Combine(root, "to-file"));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task FileSystemService_GetFilesRecursiveAsync_ALinkWithDotDotBelowAFolderReachedThroughALink_IsListed()
+    {
+        // The Mods folder moved to another drive, and a link stands in its old place. A file in it is a link with a
+        // target that starts with "..". The system counts ".." from the real folder (drive/Mods), not from the folder
+        // as the walk names it (home/Mods). The walk must list the file, as the walk of the real folder does.
+        var top = NewTempFolder();
+        try
+        {
+            WriteFile(top, "drive", "shared", "cc.package");
+            WriteFile(top, "drive", "Mods", "own.package");
+            Directory.CreateDirectory(Path.Combine(top, "home"));
+            var mods = Path.Combine(top, "home", "Mods");
+            MakeLinks(() =>
+            {
+                Directory.CreateSymbolicLink(mods, Path.Combine(top, "drive", "Mods"));
+                File.CreateSymbolicLink(Path.Combine(top, "drive", "Mods", "cc.package"), Path.Combine("..", "shared", "cc.package"));
+            });
+
+            var files = await FileSystemService.Instance.GetFilesRecursiveAsync(mods);
+
+            files.Should().Equal(Path.Combine(mods, "cc.package"), Path.Combine(mods, "own.package"));
+            (await FileSystemService.Instance.GetFilesRecursiveAsync(Path.Combine(top, "drive", "Mods")))
+                .Should().HaveCount(2, "the walk of the real folder gives the same two files");
+        }
+        finally
+        {
+            Directory.Delete(top, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task FileSystemService_GetFilesRecursiveAsync_AFolderThatCannotBeListed_FailsTheWalk()
+    {
+        // All or nothing: one folder that cannot be listed fails the whole walk, so that no list is taken as complete.
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Skip("the test takes the permission away with a Unix file mode");
+            return;
+        }
+        Assert.SkipWhen(Environment.IsPrivilegedProcess, "a privileged process can list any folder");
+        var root = NewTempFolder();
+        var locked = Path.Combine(root, "locked");
+        try
+        {
+            WriteFile(root, "a.txt");
+            WriteFile(root, "locked", "b.txt");
+            File.SetUnixFileMode(locked, UnixFileMode.None);
+
+            var walk = () => FileSystemService.Instance.GetFilesRecursiveAsync(root);
+
+            await walk.Should().ThrowAsync<UnauthorizedAccessException>();
+            var missing = () => FileSystemService.Instance.GetFilesRecursiveAsync(Path.Combine(root, "none"));
+            await missing.Should().ThrowAsync<DirectoryNotFoundException>("the folder itself must be there");
+        }
+        finally
+        {
+            File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task FileSystemService_GetFilesRecursiveAsync_ALinkToAFolderThatCannotBeReached_FailsTheWalk()
+    {
+        // Linux and macOS list a link as a file when its target is below a folder that gives no access. The target is
+        // not gone, so the link is no link to nowhere: the walk must fail, and not give a list without those files.
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Skip("the test takes the permission away with a Unix file mode");
+            return;
+        }
+        Assert.SkipWhen(Environment.IsPrivilegedProcess, "a privileged process can reach any folder");
+        var root = NewTempFolder();
+        var outside = NewTempFolder();
+        try
+        {
+            WriteFile(root, "own.bin");
+            WriteFile(outside, "target", "x.bin");
+            var link = Path.Combine(root, "link");
+            Directory.CreateSymbolicLink(link, Path.Combine(outside, "target"));
+            File.SetUnixFileMode(outside, UnixFileMode.None);
+
+            var walk = () => FileSystemService.Instance.GetFilesRecursiveAsync(root);
+
+            (await walk.Should().ThrowAsync<UnauthorizedAccessException>())
+                .Which.Message.Should().Contain(link, "the message names the link whose target cannot be read");
+            FolderLinks.EndOfLink(new FileInfo(link)).Should().Be(LinkEnd.Unreachable);
+
+            // With access again, the same link is a link to a folder, and the walk gives its file.
+            File.SetUnixFileMode(outside, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            (await FileSystemService.Instance.GetFilesRecursiveAsync(root))
+                .Should().Equal(Path.Combine(link, "x.bin"), Path.Combine(root, "own.bin"));
+        }
+        finally
+        {
+            File.SetUnixFileMode(outside, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            Directory.Delete(root, recursive: true);
+            Directory.Delete(outside, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// A folder with <paramref name="count"/> folders, each with one file: the walk lists the folder, then the folders
+    /// in order, so after n folders it found n - 1 files.
+    /// </summary>
+    private static string FolderOfFolders(int count)
+    {
+        var root = NewTempFolder();
+        for (var i = 0; i < count; i++) WriteFile(root, $"f{i:D4}", "a.txt");
+        return root;
+    }
+
+    /// <summary>
+    /// A service whose clock moves by <paramref name="eachFolder"/> at each read. The walk reads it one time at its start
+    /// and one time after each folder that it lists, so each folder seems to take that time.
+    /// </summary>
+    private static FileSystemService ServiceWithFolderTime(TimeSpan eachFolder) =>
+        new(new ManualClock { AdvanceOnRead = eachFolder });
+
+    [Fact]
+    public async Task FileSystemService_GetFilesRecursiveAsync_SlowFolders_ReportTheCountBeforeTheEnd()
+    {
+        // A slow tree with few folders (a slow share) must show its count during the walk. A rule by the number of
+        // folders (a report each 64 folders) showed 0 for the whole walk of such a tree.
+        var root = FolderOfFolders(3);
+        try
+        {
+            var counts = new ConcurrentQueue<int>();
+            var service = ServiceWithFolderTime(FileSystemService.FilesRecursiveProgressInterval);
+
+            var files = await service.GetFilesRecursiveAsync(root, new SyncProgress(counts.Enqueue));
+
+            files.Should().HaveCount(3);
+            counts.Should().Equal([0, 1, 2, 3, 3], "each folder takes the interval: a report after each, and one at the end");
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task FileSystemService_GetFilesRecursiveAsync_ReportsWhenTheIntervalPassedSinceTheLastReport()
+    {
+        // Each folder takes half the interval: the first report comes when one interval passed since the start, each
+        // other one when one interval passed since the report before.
+        var root = FolderOfFolders(5);
+        try
+        {
+            var counts = new ConcurrentQueue<int>();
+            var service = ServiceWithFolderTime(FileSystemService.FilesRecursiveProgressInterval / 2);
+
+            await service.GetFilesRecursiveAsync(root, new SyncProgress(counts.Enqueue));
+
+            // Six listings (the folder and its five folders) at 1, 2, ... 6 half intervals after the start.
+            counts.Should().Equal(1, 3, 5, 5);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task FileSystemService_GetFilesRecursiveAsync_FastFoldersWithinOneInterval_GiveOnlyTheReportAtTheEnd()
+    {
+        // A fast disk must not flood the UI thread with a report for each folder.
+        var root = FolderOfFolders(200);
+        try
+        {
+            var counts = new ConcurrentQueue<int>();
+            var service = ServiceWithFolderTime(TimeSpan.Zero);
+
+            var files = await service.GetFilesRecursiveAsync(root, new SyncProgress(counts.Enqueue));
+
+            files.Should().HaveCount(200);
+            counts.Should().Equal(200);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task FileSystemService_GetFilesRecursiveAsync_ACancelBetweenTwoFolders_EndsTheWalk()
+    {
+        // The cancel comes with the first report (after the folder itself); the walk must end before the next folder,
+        // with no list. Without the check before each folder, the walk would end with the full list.
+        var root = FolderOfFolders(5);
+        try
+        {
+            using var cancel = new CancellationTokenSource();
+            var counts = new ConcurrentQueue<int>();
+            var progress = new SyncProgress(count =>
+            {
+                counts.Enqueue(count);
+                cancel.Cancel();
+            });
+            var service = ServiceWithFolderTime(FileSystemService.FilesRecursiveProgressInterval);
+
+            var walk = () => service.GetFilesRecursiveAsync(root, progress, cancel.Token);
+
+            await walk.Should().ThrowAsync<OperationCanceledException>();
+            counts.Should().Equal(0);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task FileSystemService_GetFilesRecursiveAsync_TwoFoldersWhoseNamesDifferOnlyInLetterCase_EachGiveTheirFiles()
+    {
+        // On a file system that tells the case (Linux, a case-sensitive APFS volume of macOS, a case-sensitive folder
+        // of Windows), Mods/CC and Mods/cc are two real folders. A set of seen folders that ignores case left the
+        // second one out with no message.
+        var root = NewTempFolder();
+        try
+        {
+            var upper = WriteFile(root, "CC", "a.txt");
+            Directory.CreateDirectory(Path.Combine(root, "cc"));
+            if (File.Exists(Path.Combine(root, "cc", "a.txt")))
+            {
+                Assert.Skip("the file system of the temp folder ignores letter case");
+                return;
+            }
+            var lower = WriteFile(root, "cc", "b.txt");
+
+            var files = await FileSystemService.Instance.GetFilesRecursiveAsync(root);
+
+            files.Should().Equal(upper, lower);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
     }
 
     /// <summary>A progress that reports on the thread of the work (<see cref="Progress{T}"/> would post).</summary>

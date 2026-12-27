@@ -65,10 +65,10 @@ public static class AsmSaveRules
         try
         {
             string full = Path.GetFullPath(path);
-            string[] places = [full, AsmGameClipScan.RealPlace(null, full)];
+            string[] places = [full, FolderLinks.RealPlace(null, full)];
             List<string> folders = [];
             foreach (string folder in GameFolders(settings, findGame))
-                folders.AddRange([folder, AsmGameClipScan.RealPlace(null, folder)]);
+                folders.AddRange([folder, FolderLinks.RealPlace(null, folder)]);
             return places.Any(place => folders.Any(folder => IsBelow(place, folder)) || HasGameLayoutAbove(place));
         }
         catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException or NotSupportedException)
@@ -141,11 +141,11 @@ public static class AsmSaveRules
         string[] folderParts = folder.Split(separators, StringSplitOptions.RemoveEmptyEntries);
         if (folderParts.Length > pathParts.Length)
             return false;
-        if (!AsmGameClipScan.PathNames.Equals(Path.GetPathRoot(path), Path.GetPathRoot(folder)))
+        if (!FolderLinks.PathNames.Equals(Path.GetPathRoot(path), Path.GetPathRoot(folder)))
             return false;
         for (int i = 0; i < folderParts.Length; i++)
         {
-            if (!AsmGameClipScan.PathNames.Equals(pathParts[i], folderParts[i]))
+            if (!FolderLinks.PathNames.Equals(pathParts[i], folderParts[i]))
                 return false;
         }
         return true;
