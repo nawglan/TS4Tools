@@ -51,6 +51,12 @@ public sealed class ImportBatchViewModelTests : IDisposable
         await task;
     }
 
+    /// <summary>
+    /// Whether the folder that the mock walk lists has this name. The name is compared, and not the whole path, because
+    /// the mock writes each separator of a path as "\" on Windows.
+    /// </summary>
+    private static bool IsFolderNamed(string folder, string name) => Path.GetFileName(folder) == name;
+
     private static async Task<T> Within<T>(Task<T> task, string what)
     {
         await Within((Task)task, what);
@@ -67,10 +73,9 @@ public sealed class ImportBatchViewModelTests : IDisposable
         var batch = NewBatch();
         batch.Message = "the message of an add before";
         using var gate = new CallGate(Timeout);
-        var blockAt = $"{Folder}/f0005";
         _fileSystem.OnGetFilesRecursiveFolder = folder =>
         {
-            if (folder == blockAt) gate.Block();
+            if (IsFolderNamed(folder, "f0005")) gate.Block();
         };
 
         Task walk = null!;
@@ -166,7 +171,7 @@ public sealed class ImportBatchViewModelTests : IDisposable
         // last count later.
         _fileSystem.OnGetFilesRecursiveFolder = folder =>
         {
-            if (folder == $"{Folder}/f0002") gate.Block();
+            if (IsFolderNamed(folder, "f0002")) gate.Block();
         };
         var late = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
         batch.AbandonedWalkEndedForTesting = outcome => late.TrySetResult(outcome);
@@ -347,7 +352,7 @@ public sealed class ImportBatchViewModelTests : IDisposable
         using var gate = new CallGate(Timeout);
         _fileSystem.OnGetFilesRecursiveFolder = dir =>
         {
-            if (dir == $"{folder}/b") gate.Block();
+            if (IsFolderNamed(dir, "b")) gate.Block();
         };
 
         using (ErrorText.UseRedactor(redactor))
