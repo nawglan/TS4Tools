@@ -2963,8 +2963,10 @@ public sealed class SimDataNoticeTests : IDisposable
     /// its first read of a resource that <paramref name="hold"/> says yes to (null: any resource). When
     /// <paramref name="held"/> reads wait, <paramref name="beforeTheReview"/> runs. Then <paramref name="review"/>
     /// starts the review while those checks wait. The first read of the review lets the held reads go on, and each
-    /// check then waits for the busy state that the review holds. The review takes those checks over. A check that
-    /// reads no resource that is held ends before the review.
+    /// check then waits for the busy state that the review holds. The review takes those checks over. The method does
+    /// not wait for a check that reads no resource that is held: such a check can end before the review, or the review
+    /// can take it over. When it must end before the review, <paramref name="beforeTheReview"/> must wait for its
+    /// result.
     /// Returns the number of checks that were started before the review, and waits for every check at the end.
     /// </summary>
     private async Task<int> WriteThenReviewWhileChecksWaitAsync(MainWindowViewModel vm,
