@@ -509,6 +509,34 @@ public sealed class HelperFileOffUiThreadTests : IDisposable
     }
 
     [Fact]
+    public async Task ARunThatReturnsChangedData_AFailedDeleteLeavesTheFile_AlsoAtTheEndOfTheCleanup()
+    {
+        // The caller has not applied the returned data when the file is deleted. When the delete fails, and the caller
+        // then can neither apply the data nor write a copy of it, the file is the only copy of the edit. So the
+        // cleanup, which deletes a file again when the window closes, must not get it.
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var helperFiles = new MockFileSystemService { FailDelete = _ => true };
+        var cleanup = new ExternalEditFileCleanup();
+        byte[] edited = [4, 2];
+
+        // The "helper" saves its change when it starts: new content and a later write time.
+        var result = await MockHelper(helperFiles).ExecuteAsync(new byte[] { 1 },
+            processStarted: file =>
+            {
+                helperFiles.SetupFile(file!, edited);
+                helperFiles.SetupLastWriteTime(file!, helperFiles.GetLastWriteTimeUtc(file!).AddSeconds(5));
+            },
+            fileCleanup: cleanup);
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        result.ModifiedData.Should().Equal(edited);
+        var file = helperFiles.SingleFileWith(edited);
+        helperFiles.FailDelete = null;
+        cleanup.DeleteLeftovers();
+        helperFiles.SingleFileWith(edited).Should().Be(file, "the file can be the only copy of data that was not applied");
+    }
+
+    [Fact]
     public async Task StandaloneRun_WithNoCleanup_AFailedDeleteLeavesTheFile()
     {
         // A caller that gives no cleanup keeps the behavior from before issue #377.

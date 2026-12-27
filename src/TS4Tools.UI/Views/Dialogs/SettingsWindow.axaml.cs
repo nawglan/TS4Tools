@@ -278,7 +278,8 @@ public partial class SettingsWindow : Window
     /// </summary>
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs HelpLicence() lines 2541-2561. Planned difference from
-    /// legacy: legacy does not look at the result of the start. Here an open that fails gives a message with the URL
+    /// legacy: legacy gives the URL to <c>Help.ShowHelp</c> (line 2560) and does not look at a result. Here an open
+    /// that fails gives a message with the URL
     /// and the cause (<see cref="SystemOpener"/>, issue #377), so that the user can open the page in a browser. This
     /// window has no status bar, so the message is a dialog.
     /// </remarks>

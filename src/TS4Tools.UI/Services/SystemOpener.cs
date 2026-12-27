@@ -7,12 +7,15 @@ namespace TS4Tools.UI.Services;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 2455-2470 (HelpContents) and lines 2541-2565
-/// (HelpLicence), and legacy_references/Sims4Tools/s4pe/Settings/UpdateChecker.cs lines 105-114: each calls
-/// <c>Process.Start</c> with the path or the URL and does not look at the result.
+/// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs line 2469 (HelpContents) and line 2560 (HelpLicence):
+/// each gives the file or the URL to <c>Help.ShowHelp</c> of Windows Forms and does not look at a result.
+/// legacy_references/Sims4Tools/s4pe/Settings/UpdateChecker.cs lines 117-127 (GetUpdate): <c>Process.Start</c> with
+/// the download page at line 124, outside the <c>try</c> block of the method, so a start that throws leaves
+/// GetUpdate as an exception.
 /// </para>
 /// <para>
-/// Planned difference from legacy: legacy sees only a start that throws, and so did this code before issue #377. On
+/// Planned difference from legacy: legacy shows no message of its own for an open that fails, and it cannot see an
+/// open that fails after its start. This code before issue #377 saw only a start that throws. On
 /// Linux and macOS, .NET does not open the target itself. With <c>UseShellExecute</c>, a target that is not an
 /// executable file goes to an opener program as its argument: on Linux the first of <c>xdg-open</c>,
 /// <c>gnome-open</c> and <c>kfmclient</c> that is on the PATH, on macOS <c>/usr/bin/open</c>

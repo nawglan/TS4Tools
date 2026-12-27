@@ -134,17 +134,23 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>
+    /// Gives what Help > Contents opens: <see cref="ResolveHelpContents"/> for the folder of the application
+    /// (replaceable for tests, which have no HelpFiles folder).
+    /// </summary>
+    internal Func<string> HelpContentsTarget { get; set; } = () => ResolveHelpContents(
+        AppContext.BaseDirectory,
+        CultureInfo.CurrentUICulture.Name,
+        Directory.Exists,
+        File.Exists);
+
+    /// <summary>
     /// Opens the help contents. The status says "Opened help", or names what did not open (a local file redacted, the
     /// URL of the online manual as it is) with the cause (<see cref="OpenAndReportAsync"/>).
     /// </summary>
     [RelayCommand]
     private async Task HelpContentsAsync()
     {
-        var target = ResolveHelpContents(
-            AppContext.BaseDirectory,
-            CultureInfo.CurrentUICulture.Name,
-            Directory.Exists,
-            File.Exists);
+        var target = HelpContentsTarget();
         var shown = target == HelpUrl ? target : ErrorText.Redact(target);
         await OpenAndReportAsync(target, "Opened help",
             error => OpenFailedMessage("the help", shown, error, OpenInBrowserAdvice));
@@ -355,14 +361,14 @@ public partial class MainWindowViewModel
     private const string UpdateDialogTitle = "TS4Tools AutoUpdate";
 
     /// <summary>The question shown when an update is available.</summary>
-    /// <remarks>Source: legacy_references/Sims4Tools/s4pe/Settings/UpdateChecker.cs line 105</remarks>
+    /// <remarks>Source: legacy_references/Sims4Tools/s4pe/Settings/UpdateChecker.cs line 119</remarks>
     public const string UpdateAvailableText = "New version available\nDo you want to visit the download site now?";
 
     /// <summary>
     /// Runs the automatic check if enabled; when an update is available asks whether to visit the download site.
     /// </summary>
     /// <remarks>
-    /// Source: legacy_references/Sims4Tools/s4pe/Settings/UpdateChecker.cs lines 68-115 (DailyCheck, GetUpdate)
+    /// Source: legacy_references/Sims4Tools/s4pe/Settings/UpdateChecker.cs lines 68-129 (DailyCheck, GetUpdate)
     /// </remarks>
     internal async Task CheckForUpdateAtStartupAsync()
     {
@@ -375,7 +381,7 @@ public partial class MainWindowViewModel
 
             if (!result.Success)
             {
-                // Source: UpdateChecker.cs lines 117-127 (ShowErrorMessage: "... - will try again later")
+                // Source: UpdateChecker.cs lines 131-139 (ShowErrorMessage: "... - will try again later")
                 StatusMessage = "Problem checking for update - will try again later";
                 await ResourceOpsDialogs.ShowMessageAsync(
                     $"Problem checking for update - will try again later\n{result.ErrorMessage}", UpdateDialogTitle);
@@ -386,7 +392,7 @@ public partial class MainWindowViewModel
             {
                 StatusMessage = $"Update available: version {result.LatestVersion}";
 
-                // Source: UpdateChecker.cs lines 105-114 (Yes opens the download page)
+                // Source: UpdateChecker.cs lines 117-127 (Yes opens the download page)
                 var choice = await ResourceOpsDialogs.AskChoiceAsync(UpdateAvailableText, UpdateDialogTitle,
                     ["Yes", "No"], defaultIndex: 0, cancelIndex: 1);
                 if (choice == 0)

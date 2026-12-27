@@ -355,9 +355,9 @@ public sealed class ShellStartupTests : IDisposable
     [Fact]
     public async Task HelpContentsCommand_TheOpenFails_NamesWhatDidNotOpen_AndTheCause()
     {
-        // Issue #377: the open of the help sees a failure of the system. The help is the bundled Contents.htm or the
-        // online manual: a path is redacted, the URL is shown as it is.
+        // Issue #377: the open of the help sees a failure of the system. The online manual is shown as it is.
         var vm = CreateViewModel();
+        vm.HelpContentsTarget = () => MainWindowViewModel.HelpUrl;
         string? opened = null;
         vm.OpenWithSystem = target =>
         {
@@ -367,8 +367,34 @@ public sealed class ShellStartupTests : IDisposable
 
         await vm.HelpContentsCommand.ExecuteAsync(null);
 
-        vm.StatusMessage.Should().Be($"Could not open the help {opened}: The program that opens it ended with code 3. "
-            + "Open it in a web browser");
+        opened.Should().Be(MainWindowViewModel.HelpUrl);
+        vm.StatusMessage.Should().Be("Could not open the help https://github.com/nawglan/TS4Tools#readme: The program "
+            + "that opens it ended with code 3. Open it in a web browser");
+    }
+
+    [Fact]
+    public async Task HelpContentsCommand_TheOpenOfABundledFileFails_TheStatusHidesTheProfile()
+    {
+        // The bundled Contents.htm is a local file, and the application can be installed below the user profile: the
+        // status shows the path with the profile folder hidden, and the system gets the real path.
+        var vm = CreateViewModel();
+        vm.HelpContentsTarget = () => "/home/john/TS4Tools/HelpFiles/Contents.htm";
+        string? opened = null;
+        vm.OpenWithSystem = target =>
+        {
+            opened = target;
+            return Task.FromResult<string?>("The program that opens it ended with code 3.");
+        };
+
+        // The rules of Unix on every system: the token of the profile is then "~" also on Windows.
+        using (TS4Tools.UI.ErrorText.UseRedactor(new TS4Tools.Privacy.PathRedactor("/home/john", null, TS4Tools.Privacy.PathRules.Unix)))
+        {
+            await vm.HelpContentsCommand.ExecuteAsync(null);
+        }
+
+        opened.Should().Be("/home/john/TS4Tools/HelpFiles/Contents.htm");
+        vm.StatusMessage.Should().Be("Could not open the help ~/TS4Tools/HelpFiles/Contents.htm: The program that opens "
+            + "it ended with code 3. Open it in a web browser");
     }
 
     [Fact]

@@ -674,7 +674,8 @@ public sealed class HelperInstance
     /// Deletes the file of the run when it holds nothing to keep, with <see cref="FileSystem"/>, and deletes it again
     /// when the owner of the cleanup ends (the window closes), if the delete failed (a sync client holds the file) or
     /// has not ended then (issue #377). Null deletes the file with <see cref="FileSystem"/> alone: a failed delete then
-    /// leaves the file. No legacy counterpart: legacy deletes the file once, in a finally block, and keeps no list of
+    /// leaves the file. The file of a run that returns changed data does not go to the cleanup: the caller has not
+    /// applied that data yet, so the file is deleted one time, and a failed delete leaves it. No legacy counterpart: legacy deletes the file once, in a finally block, and keeps no list of
     /// files that stay (legacy_references/Sims4Tools/s4pi Extras/Helpers/Helpers.cs lines 201-204).
     /// </param>
     /// <returns>
@@ -905,7 +906,13 @@ public sealed class HelperInstance
                         // The file holds nothing to keep: it goes in every case.
                     }
 
-                    await (fileCleanup?.DeleteAsync(FileSystem, tempFile) ?? FileSystem.DeleteFileAsync(tempFile));
+                    // The cleanup deletes a file again when the window closes, so it gets only a file that holds
+                    // nothing to keep. A file whose data the caller still has to apply (returnsData) is deleted one
+                    // time here, as before issue #377: when that delete fails and the caller then can neither apply
+                    // the data nor write its copy, the file is the only copy of the edit, and it must stay.
+                    await (returnsData || fileCleanup == null
+                        ? FileSystem.DeleteFileAsync(tempFile)
+                        : fileCleanup.DeleteAsync(FileSystem, tempFile));
                 }
             }
             catch

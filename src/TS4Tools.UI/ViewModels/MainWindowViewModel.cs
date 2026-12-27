@@ -3901,7 +3901,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             var noButton = new Button { Content = "Later", HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right };
 
             // The open runs after the dialog closed, so that a failure can be shown in the status bar
-            // (OpenDownloadSiteAsync). Legacy ignores a failed start (UpdateChecker.cs lines 105-114).
+            // (OpenDownloadSiteAsync). Planned difference from legacy: legacy starts the page with no message of its
+            // own for a failure, and a start that throws leaves GetUpdate as an exception (UpdateChecker.cs lines
+            // 117-127, Process.Start at line 124 outside the try block).
             var visit = false;
             yesButton.Click += (_, _) =>
             {
