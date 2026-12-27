@@ -35,13 +35,18 @@ public class SimDataTuningUpdateRealDataTests(ITestOutputHelper output)
     }
 
     /// <summary>
-    /// The causes that make game SimData not exact (issue #343): rows that no value points at, and bytes that two
-    /// values hold. Both come from the writer of the game, not from this code.
+    /// The causes that make game SimData not exact (issue #343): rows that no value points at, and a row that two
+    /// values point at. Both come from the writer of the game, not from this code. A text that two values point at
+    /// has the same message with the word "text", and is not known in the game data: it fails the test.
     /// </summary>
     private static bool IsKnownNotExactCause(string reason) =>
         (reason.StartsWith("The SimData holds ", StringComparison.Ordinal)
             && reason.Contains("rows that no value points at", StringComparison.Ordinal))
-        || reason.Contains("holds bytes that another value of the SimData holds too", StringComparison.Ordinal);
+        || (reason.Contains("holds bytes that another value of the SimData holds too", StringComparison.Ordinal)
+            && SharedRowKinds.Any(kind => reason.StartsWith($"The {kind} at 0x", StringComparison.Ordinal)));
+
+    /// <summary>The names that the decoder gives the rows of a table in the message of a shared row.</summary>
+    private static readonly string[] SharedRowKinds = ["instance", "object", "vector", "variant value"];
 
     [Fact]
     public async Task PlantedDifference_IsWrittenBack_ToTheBytesOfTheGame()

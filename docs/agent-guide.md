@@ -1554,10 +1554,12 @@ Limits:
 - On the game data of December 2026, a test changed 4,771 cells of game SimData and ran the update on each. It gave
   back the bytes of all 4,771 exactly, also of the 329 cells whose tuning gives the reference as a name. The real-data test
   `SimDataTuningUpdateRealDataTests` runs this.
-- 3 game SimData do not pass the check that their XML form gives back the same bytes, so the update refuses them
-  with `not-exact`, and `unpack --use-s4s-filenames` keeps them binary. They are `rankedStatistic_Fame`
-  (`545AC67A:009BC58E:000000000002DF45`, EP06) and `lifeMilestone_Life_AdoptedHorse`
-  (`545AC67A:00224F51:00000000000528AD`, in two packages of EP14). The data of the game is at fault, not the
+- 2 SimData of the game do not pass the check that their XML form gives back the same bytes, so the update refuses
+  them with `not-exact`, and `unpack --use-s4s-filenames` keeps them binary. They are `rankedStatistic_Fame`
+  (`545AC67A:009BC58E:000000000002DF45`, in `SimulationFullBuild0` and `ClientFullBuild0` of EP06) and
+  `lifeMilestone_Life_AdoptedHorse` (`545AC67A:00224F51:00000000000528AD`, in `SimulationFullBuild0`,
+  `SimulationPreload` and `ClientFullBuild0` of EP14). These are 5 resources in all packages of the game, and 3 in
+  the `Simulation*.package` files that the test reads. The data of the game is at fault, not the
   conversion. In both, the offset of the list `tests` (a list of lists) points one row too early, at the list of
   ages of its first test. The values that the game meant for `tests` are in rows that no value points at, and in
   the second SimData two values point at one row. The XML form is a tree of values: it holds no row that no value

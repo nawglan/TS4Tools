@@ -59,8 +59,10 @@ internal static class SimDataDecoder
     /// <remarks>
     /// Many references to the same rows are valid SimData, and <see cref="Decode"/> writes each of them. A small file
     /// can so give XML text up to <see cref="MaxXmlBytes"/> (a file of 21 KB took 1.7 GB of memory and 6 seconds). For
-    /// <see cref="SimDataXml.TryToExactXml"/> such text is of no use, because its answer would be false. No SimData of
-    /// the game of December 2026 or of the mods that were checked shares a row or a text.
+    /// <see cref="SimDataXml.TryToExactXml"/> such text is of no use, because its answer would be false. One SimData of
+    /// the game of December 2026 shares a row: <c>lifeMilestone_Life_AdoptedHorse</c> of EP14 (issue #343), where the
+    /// offset of a list is wrong. No other SimData of that game or of the mods that were checked shares a row, and
+    /// none shares a text.
     /// </remarks>
     public static byte[] DecodeExact(ReadOnlyMemory<byte> data) => new Reader(data, exact: true).Read();
 
