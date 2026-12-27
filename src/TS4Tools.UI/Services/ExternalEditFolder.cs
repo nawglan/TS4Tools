@@ -5,11 +5,14 @@ namespace TS4Tools.UI.Services;
 /// the copy of data that a helper returned and that was not applied (<see cref="ExternalEditFile"/>), and the file of
 /// the hex editor of a row of the property grid (<c>BinaryPropertyEditorControl.RunHexEditAsync</c>). The folder
 /// is <c>&lt;Documents&gt;/TS4Tools/Edits</c>. A file that holds no edit that was not applied is deleted after the
-/// run. Other files stay in the folder: a kept edit, the file of a run that did not end (the window closed while the
-/// program was open, or the application or the computer stopped), the file of the hex editor of a row when the hex
-/// editor gave the file to a program that the application could not wait for (that program can still have the file
-/// open), and a file that the application could not delete and that the program wrote to later. The application
-/// never deletes these files. The user can delete them.
+/// run. When that delete fails (a sync client holds the file) or has not ended when the window closes, the
+/// application deletes the file again when the window closes, unless the program wrote to it since
+/// (<see cref="ExternalEditFileCleanup"/>). Other files stay in the folder: a kept edit, the file of a run that did
+/// not end (the window closed while the program was open, or the application or the computer stopped), the file of
+/// the hex editor of a row when the hex editor gave the file to a program that the application could not wait for
+/// (that program can still have the file open), a file that the application could not delete and that the program
+/// wrote to later, and a file that the application could not delete at the close of the window either. The
+/// application never deletes these files. The user can delete them.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -92,11 +95,14 @@ internal static class ExternalEditFolder
     /// <param name="data">The data. It must not change until the returned task ends.</param>
     /// <param name="beforeWrite">Gets the path before each write, so that a caller that must delete the file after a
     /// failure knows it; null for none.</param>
+    /// <param name="cleanup">Deletes the file that a failed write in the folder of kept edits left, and deletes it
+    /// again when the window closes if that delete failed or has not ended then (issue #377); null deletes it with
+    /// <paramref name="fileSystem"/> alone.</param>
     /// <returns>The path of the written file.</returns>
     /// <exception cref="IOException">The write in the temporary folder failed too.</exception>
     /// <exception cref="UnauthorizedAccessException">The write in the temporary folder failed too.</exception>
     internal static async Task<string> WriteNewFileAsync(IFileSystemService fileSystem, string fileName,
-        ReadOnlyMemory<byte> data, Action<string>? beforeWrite = null)
+        ReadOnlyMemory<byte> data, Action<string>? beforeWrite = null, ExternalEditFileCleanup? cleanup = null)
     {
         var folder = await ForRunAsync(fileSystem);
         var temp = fileSystem.GetTempPath();
@@ -113,7 +119,7 @@ internal static class ExternalEditFolder
             {
                 // The folder exists but takes no new file (full drive, no permission). A part of the data can be in
                 // the file, and the file holds no edit: it goes.
-                await fileSystem.DeleteFileAsync(path);
+                await (cleanup?.DeleteAsync(fileSystem, path) ?? fileSystem.DeleteFileAsync(path));
                 path = fileSystem.CombinePath(temp, fileName);
             }
         }

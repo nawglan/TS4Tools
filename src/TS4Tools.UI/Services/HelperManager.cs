@@ -670,6 +670,13 @@ public sealed class HelperInstance
     /// <paramref name="processExited"/> is. If it throws, the exception is ignored and the file is still deleted.
     /// No legacy counterpart: legacy blocks its window.
     /// </param>
+    /// <param name="fileCleanup">
+    /// Deletes the file of the run when it holds nothing to keep, with <see cref="FileSystem"/>, and deletes it again
+    /// when the owner of the cleanup ends (the window closes), if the delete failed (a sync client holds the file) or
+    /// has not ended then (issue #377). Null deletes the file with <see cref="FileSystem"/> alone: a failed delete then
+    /// leaves the file. No legacy counterpart: legacy deletes the file once, in a finally block, and keeps no list of
+    /// files that stay (legacy_references/Sims4Tools/s4pi Extras/Helpers/Helpers.cs lines 201-204).
+    /// </param>
     /// <returns>
     /// The result. After a normal exit it holds data when the helper can have changed it: the write time of its file
     /// changed or cannot be read, the helper ignores the write time, or it uses the clipboard. That data can be the
@@ -690,13 +697,15 @@ public sealed class HelperInstance
         Action? processExited = null,
         TimeProvider? clock = null,
         Action<string?>? processStarted = null,
-        Action? nothingToApply = null)
+        Action? nothingToApply = null,
+        ExternalEditFileCleanup? fileCleanup = null)
     {
         var exited = OnCallerContext(processExited);
         var started = OnCallerContext(processStarted);
         var nothing = OnCallerContext(nothingToApply);
         return UsesFileExport
-            ? await ExecuteWithFileAsync(resourceData, resourceName, properties, started, exited, clock, nothing)
+            ? await ExecuteWithFileAsync(resourceData, resourceName, properties, started, exited, clock, nothing,
+                fileCleanup)
             : await ExecuteWithClipboardAsync(resourceData, properties, clipboard, started, exited);
     }
 
@@ -778,7 +787,8 @@ public sealed class HelperInstance
         Action<string?>? processStarted,
         Action? processExited,
         TimeProvider? clock,
-        Action? nothingToApply)
+        Action? nothingToApply,
+        ExternalEditFileCleanup? fileCleanup)
     {
         // True when the result holds data of the file that differs from the data of the resource: the caller still has
         // to apply it. Data that the helper returned as it received it is no edit (the caller compares too).
@@ -807,7 +817,7 @@ public sealed class HelperInstance
             // when that folder takes no file). The path is known before each write, so that the finally block deletes
             // a file that a failed write left.
             tempFile = await ExternalEditFolder.WriteNewFileAsync(FileSystem, fileName,
-                resourceData.ToArray(), path => tempFile = path);
+                resourceData.ToArray(), path => tempFile = path, fileCleanup);
             lastWriteTime = await FileSystem.GetLastWriteTimeUtcAsync(tempFile);
 
             // Expand command line
@@ -876,7 +886,9 @@ public sealed class HelperInstance
         finally
         {
             // Delete the file of the run, unless it is kept. The delete does nothing for a missing file and ignores a
-            // failure. The try block is for a fault of the service itself: no cleanup error may leave this method.
+            // failure. The cleanup of the caller looks for the file afterward and deletes it again when the window
+            // closes, also when the window closes during the delete (issue #377). The try block is for a fault of the
+            // service itself: no cleanup error may leave this method.
             try
             {
                 if (keptFile == null && tempFile != null)
@@ -893,7 +905,7 @@ public sealed class HelperInstance
                         // The file holds nothing to keep: it goes in every case.
                     }
 
-                    await FileSystem.DeleteFileAsync(tempFile);
+                    await (fileCleanup?.DeleteAsync(FileSystem, tempFile) ?? FileSystem.DeleteFileAsync(tempFile));
                 }
             }
             catch
@@ -1002,6 +1014,8 @@ public sealed class HelperInstance
     /// Documents folder, which can be a network share, so each call runs off the calling thread (GitHub issue 374,
     /// see the remarks of <see cref="IFileSystemService"/>). The real service by default. Tests can replace it. The
     /// view model does not give its own service here: its tests run helpers on real files with a mock file system.
+    /// The delete of the file through the cleanup of the caller (the fileCleanup parameter of
+    /// <see cref="ExecuteAsync"/>) uses this service too, also when the window closes.
     /// </summary>
     internal IFileSystemService FileSystem { get; set; } = FileSystemService.Instance;
 

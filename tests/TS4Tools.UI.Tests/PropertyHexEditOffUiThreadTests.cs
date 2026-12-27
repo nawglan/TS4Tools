@@ -207,7 +207,11 @@ public sealed class PropertyHexEditOffUiThreadTests : IDisposable
         var ended = 0;
 
         await RunWithBlockedCallAsync("FileExistsAsync", () => BinaryPropertyEditorControl.CompleteHexEditAsync(
-            Row(), missing, [0, 0], fileSystem, () => ended++));
+            Row(), missing, [0, 0], fileSystem, path =>
+            {
+                ended++;
+                return fileSystem.DeleteFileAsync(path);
+            }));
 
         _notices.Should().ContainSingle().Which.KeptFile.Should().BeNull();
         ended.Should().Be(0, "the record ends early only before the delete of a file with nothing to keep");
@@ -222,7 +226,11 @@ public sealed class PropertyHexEditOffUiThreadTests : IDisposable
         var ended = 0;
 
         await RunWithBlockedCallAsync("DeleteFileAsync", () => BinaryPropertyEditorControl.CompleteHexEditAsync(
-            Row(), file, [0, 0], fileSystem, () => ended++),
+            Row(), file, [0, 0], fileSystem, path =>
+            {
+                ended++;
+                return fileSystem.DeleteFileAsync(path);
+            }),
             () => ended.Should().Be(1, "the record of the editor ends before the delete, which can wait for a share"));
 
         File.Exists(file).Should().BeFalse();
@@ -237,7 +245,11 @@ public sealed class PropertyHexEditOffUiThreadTests : IDisposable
         var ended = 0;
 
         await RunWithBlockedCallAsync("DeleteFileAsync", () => BinaryPropertyEditorControl.CompleteHexEditAsync(
-            Row(), file, [0, 0], fileSystem, () => ended++),
+            Row(), file, [0, 0], fileSystem, path =>
+            {
+                ended++;
+                return fileSystem.DeleteFileAsync(path);
+            }),
             () =>
             {
                 _holder.Payload.Should().Equal(7, 8);
