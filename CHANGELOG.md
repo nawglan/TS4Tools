@@ -146,7 +146,9 @@ The folders of a Batch Import in the application (#335):
   order of the system.
 - A link to a folder is followed, and each real folder is read one time. A link back to a parent folder no longer
   lists the files again and again (0.7.0 went on until the path was too long, or did not end). A link that leads
-  nowhere is left out, on each system. Hidden files are listed, as before.
+  nowhere is left out, on each system. A link whose target cannot be read (a folder on the way to it gives no
+  access) is not left out: it counts as a folder that cannot be read, so no file is added and the reason names the
+  link. Hidden files are listed, as before.
 
 ### Additions
 

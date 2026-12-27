@@ -904,6 +904,46 @@ public class FileSystemServiceTests
         }
     }
 
+    [Fact]
+    public async Task FileSystemService_GetFilesRecursiveAsync_ALinkToAFolderThatCannotBeReached_FailsTheWalk()
+    {
+        // Linux and macOS list a link as a file when its target is below a folder that gives no access. The target is
+        // not gone, so the link is no link to nowhere: the walk must fail, and not give a list without those files.
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Skip("the test takes the permission away with a Unix file mode");
+            return;
+        }
+        Assert.SkipWhen(Environment.IsPrivilegedProcess, "a privileged process can reach any folder");
+        var root = NewTempFolder();
+        var outside = NewTempFolder();
+        try
+        {
+            WriteFile(root, "own.bin");
+            WriteFile(outside, "target", "x.bin");
+            var link = Path.Combine(root, "link");
+            Directory.CreateSymbolicLink(link, Path.Combine(outside, "target"));
+            File.SetUnixFileMode(outside, UnixFileMode.None);
+
+            var walk = () => FileSystemService.Instance.GetFilesRecursiveAsync(root);
+
+            (await walk.Should().ThrowAsync<UnauthorizedAccessException>())
+                .Which.Message.Should().Contain(link, "the message names the link whose target cannot be read");
+            FolderLinks.EndOfLink(new FileInfo(link)).Should().Be(LinkEnd.Unreachable);
+
+            // With access again, the same link is a link to a folder, and the walk gives its file.
+            File.SetUnixFileMode(outside, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            (await FileSystemService.Instance.GetFilesRecursiveAsync(root))
+                .Should().Equal(Path.Combine(link, "x.bin"), Path.Combine(root, "own.bin"));
+        }
+        finally
+        {
+            File.SetUnixFileMode(outside, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            Directory.Delete(root, recursive: true);
+            Directory.Delete(outside, recursive: true);
+        }
+    }
+
     /// <summary>
     /// A folder with <paramref name="count"/> folders, each with one file: the walk lists the folder, then the folders
     /// in order, so after n folders it found n - 1 files.

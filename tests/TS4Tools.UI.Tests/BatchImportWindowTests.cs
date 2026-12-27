@@ -327,4 +327,18 @@ public sealed class BatchImportWindowTests
         effects.Should().NotBe(DragDropEffects.Link, "the window got the drag over it");
         return effects;
     }
+
+    [Fact]
+    public Task AnAdd_KeepsTheSelection()
+    {
+        return WithWindowAsync(FileSystemWithFolder(), (window, batch) =>
+        {
+            window.FilesListBox.SelectedIndex = 0;
+            Dispatcher.UIThread.RunJobs();
+            batch.AddItems(["/loose/y.bin", "/loose/z.bin"]).Should().Be(2);
+            Dispatcher.UIThread.RunJobs();
+            window.FilesListBox.SelectedItems!.Cast<string>().Should().Equal(["/loose/x.bin"], "an add does not take the selection of the user away");
+            window.RemoveButton.IsEnabled.Should().BeTrue();
+        });
+    }
 }

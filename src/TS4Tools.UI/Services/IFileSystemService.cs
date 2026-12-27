@@ -149,7 +149,9 @@ public interface IFileSystemService
     /// to itself) is not walked, is not in the list and is no failure, on each system.
     /// <para>
     /// All or nothing: when a folder cannot be listed (<see cref="IOException"/>, <see cref="UnauthorizedAccessException"/>,
-    /// also for <paramref name="folder"/> itself), the task fails with that exception and gives no list.
+    /// also for <paramref name="folder"/> itself), the task fails with that exception and gives no list. A link whose
+    /// target the system cannot ask about (a folder on the way to it gives no access) fails the task in the same way:
+    /// the target can be a folder with files, so the link is not left out as a link that leads nowhere.
     /// </para>
     /// </remarks>
     /// <param name="folder">The folder.</param>

@@ -345,9 +345,10 @@ public sealed class FileSystemService : IFileSystemService
                 entries = new DirectoryInfo(walked).GetFileSystemInfos("*", OneFolder);
             }
             catch (Exception ex) when (!isRoot && (ex is IOException or UnauthorizedAccessException)
-                                       && FolderLinks.IsLinkToNowhere(walked))
+                                       && FolderLinks.EndOfLink(new DirectoryInfo(walked)) is LinkEnd.Nowhere or LinkEnd.File)
             {
-                // Windows lists a link to a folder that leads nowhere as a folder, and its listing fails.
+                // Windows lists a link to a folder that leads nowhere as a folder, and its listing fails. A link whose
+                // target the system cannot ask about (LinkEnd.Unreachable) is not left out: the error fails the walk.
                 return;
             }
 
@@ -359,13 +360,31 @@ public sealed class FileSystemService : IFileSystemService
                 {
                     folders.Add(sub);
                 }
-                else if (!entry.Attributes.HasFlag(FileAttributes.ReparsePoint) || FolderLinks.EndOfLink(entry) != LinkEnd.Nowhere)
+                else if (!entry.Attributes.HasFlag(FileAttributes.ReparsePoint))
                 {
                     // Linux and macOS list a link that leads nowhere as a file, so each file entry is asked whether
                     // it is a link. On Windows the answer comes with the listing. On Linux and macOS it costs one
-                    // question to the system (lstat) for each file, and one more for a link. That cost is accepted:
+                    // question to the system (lstat) for each file, and more for a link. That cost is accepted:
                     // without it a link that leads nowhere would be in the list as a file that the import cannot read.
                     files.Add(entry.FullName);
+                }
+                else
+                {
+                    switch (FolderLinks.EndOfLink(entry, out var unreachable))
+                    {
+                        case LinkEnd.Nowhere:
+                            break;
+                        case LinkEnd.Unreachable:
+                            // Linux and macOS also list a link as a file when its target is a folder that the system
+                            // cannot ask about (a folder on the way gives no access). The files below it would be
+                            // missing with no message, so the walk fails, as for a folder that cannot be listed.
+                            throw unreachable is UnauthorizedAccessException
+                                ? new UnauthorizedAccessException($"The target of the link '{entry.FullName}' cannot be read. {unreachable.Message}", unreachable)
+                                : new IOException($"The target of the link '{entry.FullName}' cannot be read. {unreachable?.Message}", unreachable);
+                        default:
+                            files.Add(entry.FullName);
+                            break;
+                    }
                 }
             }
 

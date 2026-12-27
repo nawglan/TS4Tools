@@ -1,11 +1,13 @@
 // Legacy has no counterpart for this file: s4pe walks a folder with Directory.GetDirectories and Directory.GetFiles
 // (legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 652-665) and has no rule for links. The rules here serve
 // each walk of the application that follows a link to a folder: the scan of the game clips (AsmGameClipScan) and the
-// walk of a folder to import (FileSystemService.GetFilesRecursiveAsync).
+// walk of a folder to import (FileSystemService.GetFilesRecursiveAsync). RealPlace and PathNames also serve code that
+// compares two paths and walks no folder: the save rules of the state machine editor (AsmSaveRules), and its map of
+// written overrides and its test for the open package (MainWindowViewModel.AsmEditor.cs).
 
 namespace TS4Tools.UI.Services;
 
-/// <summary>Where the last link of a chain of links leads (<see cref="FolderLinks.EndOfLink"/>).</summary>
+/// <summary>Where the last link of a chain of links leads (<see cref="FolderLinks.EndOfLink(FileSystemInfo)"/>).</summary>
 internal enum LinkEnd
 {
     /// <summary>The path is no link, or the system cannot tell whether it is one.</summary>
@@ -22,11 +24,20 @@ internal enum LinkEnd
     /// system cannot follow it to an end.
     /// </summary>
     Nowhere,
+
+    /// <summary>
+    /// The system cannot say where the link leads: a folder on the way to its target gives no access, or the drive
+    /// gives an error. The target can exist. A walk that must be complete must not take such a link for
+    /// <see cref="Nowhere"/>.
+    /// </summary>
+    Unreachable,
 }
 
 /// <summary>
 /// The rules for links in a walk of folders: the real place of a folder, so that a walk reads each folder one time,
-/// and where a link leads. One copy of these rules serves each walk of the application.
+/// and where a link leads. One copy of these rules serves each walk of the application. <see cref="RealPlace"/> and
+/// <see cref="PathNames"/> also serve the code that compares two paths with no walk (<see cref="AsmSaveRules"/> and
+/// the state machine editor of the main window), so a change of them changes those answers too.
 /// </summary>
 internal static class FolderLinks
 {
@@ -64,9 +75,16 @@ internal static class FolderLinks
     /// <see cref="DirectoryInfo"/> for an entry that the system lists as a folder and a <see cref="FileInfo"/> for an
     /// entry that it lists as a file: Windows reads a link to a folder in another way than a link to a file.
     /// </summary>
-    internal static LinkEnd EndOfLink(FileSystemInfo info)
+    internal static LinkEnd EndOfLink(FileSystemInfo info) => EndOfLink(info, out _);
+
+    /// <summary>
+    /// <see cref="EndOfLink(FileSystemInfo)"/>, and for <see cref="LinkEnd.Unreachable"/> the error of the system in
+    /// <paramref name="unreachable"/> (null for each other answer).
+    /// </summary>
+    internal static LinkEnd EndOfLink(FileSystemInfo info, out Exception? unreachable)
     {
         ArgumentNullException.ThrowIfNull(info);
+        unreachable = null;
         try
         {
             if (info.LinkTarget is null)
@@ -78,28 +96,53 @@ internal static class FolderLinks
             return LinkEnd.NotALink;
         }
 
+        string? target;
         try
         {
-            // The final target is no link, so these two questions are about the target itself.
-            string? target = info.ResolveLinkTarget(returnFinalTarget: true)?.FullName;
-            return target is null ? LinkEnd.Nowhere
-                : Directory.Exists(target) ? LinkEnd.Folder
-                : File.Exists(target) ? LinkEnd.File
-                : LinkEnd.Nowhere;
+            target = info.ResolveLinkTarget(returnFinalTarget: true)?.FullName;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (UnauthorizedAccessException ex)
+        {
+            // A link on the way is in a folder that gives no access.
+            unreachable = ex;
+            return LinkEnd.Unreachable;
+        }
+        catch (IOException)
         {
             // The system cannot follow the link to an end: too many links, which is a link that leads to itself.
             return LinkEnd.Nowhere;
         }
+
+        // The final target is no link, so these questions are about the target itself.
+        if (target is null) return LinkEnd.Nowhere;
+        if (Directory.Exists(target)) return LinkEnd.Folder;
+        if (File.Exists(target)) return LinkEnd.File;
+
+        // Both questions give false for a target that is gone and also for a target that the system cannot ask about
+        // (a folder on the way gives no access). The read of the attributes tells the two apart by its error.
+        try
+        {
+            return File.GetAttributes(target).HasFlag(FileAttributes.Directory) ? LinkEnd.Folder : LinkEnd.File;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return LinkEnd.Nowhere;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            unreachable = ex;
+            return LinkEnd.Unreachable;
+        }
     }
 
     /// <summary>
-    /// True for a link that leads to no folder: to itself (two links that lead to each other), or to a folder that
-    /// is gone. False for a folder that is not a link, and for a link to a folder that exists.
+    /// True for a link that leads to no folder that can be listed: to itself (two links that lead to each other), to
+    /// a folder that is gone, to a file, or to a place that the system cannot ask about
+    /// (<see cref="LinkEnd.Unreachable"/>). False for a folder that is not a link, and for a link to a folder that
+    /// exists.
     /// </summary>
     internal static bool IsLinkToNowhere(string folder) =>
-        EndOfLink(new DirectoryInfo(folder)) is LinkEnd.File or LinkEnd.Nowhere;
+        EndOfLink(new DirectoryInfo(folder)) is LinkEnd.File or LinkEnd.Nowhere or LinkEnd.Unreachable;
 
     /// <summary>
     /// The real place of a path: the path that is left when each link in it is replaced by its target, part by
