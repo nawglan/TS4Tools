@@ -425,6 +425,61 @@ public class FileSystemServiceTests
         }
     }
 
+    /// <summary>
+    /// Issue #377: on Linux, <c>new FileInfo(path).Attributes</c> throws <see cref="UnauthorizedAccessException"/> for a
+    /// path below a folder that the user cannot search (stat gives EACCES). Such a path can exist, so it is
+    /// <see cref="PathKind.Inaccessible"/>, not <see cref="PathKind.None"/>. The folder itself can still be looked at.
+    /// </summary>
+    [Fact]
+    public async Task FileSystemService_GetPathKindsAsync_APathBelowAFolderThatCannotBeSearched_IsInaccessible()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Skip("the test takes the search permission of a folder, which Windows does not have");
+            return;
+        }
+        var folder = NewTempFolder();
+        var locked = Directory.CreateDirectory(Path.Combine(folder, "locked")).FullName;
+        var inner = Directory.CreateDirectory(Path.Combine(locked, "Edits")).FullName;
+        var file = Path.Combine(locked, "a.bin");
+        await File.WriteAllBytesAsync(file, [1], TestContext.Current.CancellationToken);
+        File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        try
+        {
+            if (Directory.Exists(inner)) Assert.Skip("the user of the test can search every folder (root)");
+
+            var kinds = await FileSystemService.Instance.GetPathKindsAsync(
+                [inner, file, Path.Combine(locked, "none"), locked]);
+
+            kinds.Should().Equal(PathKind.Inaccessible, PathKind.Inaccessible, PathKind.Inaccessible, PathKind.Directory);
+        }
+        finally
+        {
+            File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task FileSystemService_GetPathKindsAsync_APathThatTheSystemRefusesAsAPath_IsNone()
+    {
+        var folder = NewTempFolder();
+        try
+        {
+            // A name of 300 characters is longer than a name may be on the file systems of all three systems
+            // (PathTooLongException, an IOException that still means "no such path"), and a NUL character is in no
+            // path (ArgumentException).
+            var kinds = await FileSystemService.Instance.GetPathKindsAsync(
+                [Path.Combine(folder, new string('a', 300)), Path.Combine(folder, "a\0b")]);
+
+            kinds.Should().Equal(PathKind.None, PathKind.None);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
     [Fact]
     public async Task FileSystemService_GetFileNamesAsync_GivesTheNamesOfTheMatchingFiles_AndNothingForAMissingFolder()
     {

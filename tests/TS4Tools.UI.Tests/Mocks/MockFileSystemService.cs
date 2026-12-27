@@ -33,6 +33,7 @@ public sealed class MockFileSystemService : IFileSystemService
     private readonly Dictionary<string, string> _textFiles = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, DateTime> _lastWriteTimes = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _directories = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _inaccessible = new(StringComparer.OrdinalIgnoreCase);
     private readonly Lock _lock = new();
     private readonly List<string> _operationLog = [];
 
@@ -281,14 +282,25 @@ public sealed class MockFileSystemService : IFileSystemService
     }
 
     /// <summary>
+    /// Configures a path that the system does not answer a query of (no permission, an IO error):
+    /// <see cref="GetPathKindsAsync"/> gives <see cref="PathKind.Inaccessible"/> for it, before a folder or a file that
+    /// the mock has at the same path.
+    /// </summary>
+    public void SetupInaccessible(string path)
+    {
+        lock (_lock) _inaccessible.Add(path);
+    }
+
+    /// <summary>
     /// Runs once at the start of <see cref="GetPathKindsAsync"/>, on its thread-pool thread and before the answer, with
     /// the paths: a test can record the thread, or block the call as a dropped network share does.
     /// </summary>
     public Action<IReadOnlyList<string>>? OnGetPathKinds { get; set; }
 
     /// <summary>
-    /// For each path, a folder (<see cref="SetupDirectory"/>, <see cref="CreateDirectory"/>), else a file, else
-    /// neither, on a thread-pool thread in one hop as the real service does. It logs "GetPathKindsAsync" once per path.
+    /// For each path, a path that cannot be looked at (<see cref="SetupInaccessible"/>), else a folder
+    /// (<see cref="SetupDirectory"/>, <see cref="CreateDirectory"/>), else a file, else neither, on a thread-pool
+    /// thread in one hop as the real service does. It logs "GetPathKindsAsync" once per path.
     /// </summary>
     /// <remarks>As the real service: <paramref name="cancellationToken"/> is checked before each path (after
     /// <see cref="OnGetPathKinds"/>), <see cref="OnGetPathKind"/> runs before each path, and <paramref name="progress"/>
@@ -308,7 +320,8 @@ public sealed class MockFileSystemService : IFileSystemService
                 Log($"GetPathKindsAsync: {copy[i]}");
                 lock (_lock)
                 {
-                    kinds[i] = _directories.Contains(copy[i]) ? PathKind.Directory
+                    kinds[i] = _inaccessible.Contains(copy[i]) ? PathKind.Inaccessible
+                        : _directories.Contains(copy[i]) ? PathKind.Directory
                         : _files.ContainsKey(copy[i]) || _textFiles.ContainsKey(copy[i]) ? PathKind.File
                         : PathKind.None;
                 }
