@@ -140,8 +140,10 @@ The folders of a Batch Import in the application (#335):
   Stop, and the status bar showed only `Import error: <reason>` for a dropped folder and `Start up error: <reason>`
   for a folder of the command line (the check for updates at the start then did not run).
 - The files of a folder come in a fixed order on each system: for each folder, first the files of its folders, then
-  its own files, as before, and now each in the ordinal order of their names. 0.7.0 took the order of the system,
-  which on Linux is no fixed order.
+  its own files, and each in the ordinal order of their names. For a dropped folder and a folder of `-import`, 0.7.0
+  had the same order of folders and files, but took the names in the order of the system, which on Linux is no fixed
+  order. Add Folder of the dialog in 0.7.0 gave the own files of a folder before the files of its folders, also in the
+  order of the system.
 - A link to a folder is followed, and each real folder is read one time. A link back to a parent folder no longer
   lists the files again and again (0.7.0 went on until the path was too long, or did not end). A link that leads
   nowhere is left out, on each system. Hidden files are listed, as before.

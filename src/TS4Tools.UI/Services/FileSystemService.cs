@@ -22,12 +22,28 @@ public sealed class FileSystemService : IFileSystemService
     /// </summary>
     private readonly Action<string, string>? _onWork;
 
+    /// <summary>
+    /// Test seam: the clock of the reports of <see cref="GetFilesRecursiveAsync"/> (<see cref="FilesRecursiveProgress"/>).
+    /// <see cref="TimeProvider.System"/> in the application.
+    /// </summary>
+    private readonly TimeProvider _clock = TimeProvider.System;
+
     private FileSystemService()
     {
     }
 
     /// <summary>A service for a test, with <paramref name="onWork"/> as its seam (see <see cref="_onWork"/>).</summary>
     internal FileSystemService(Action<string, string> onWork) => _onWork = onWork;
+
+    /// <summary>
+    /// A service for a test, with <paramref name="clock"/> as the clock of the reports of
+    /// <see cref="GetFilesRecursiveAsync"/> (see <see cref="_clock"/>).
+    /// </summary>
+    internal FileSystemService(TimeProvider clock)
+    {
+        ArgumentNullException.ThrowIfNull(clock);
+        _clock = clock;
+    }
 
     /// <summary>Runs the seam of a test for the call <paramref name="call"/> on <paramref name="path"/>.</summary>
     private void Work(string call, string path) => _onWork?.Invoke(call, path);
@@ -228,8 +244,8 @@ public sealed class FileSystemService : IFileSystemService
     /// until the path is too long, or with no end), and a link that leads nowhere is left out (legacy lists it as a
     /// file on Linux and macOS and fails on it on Windows). See <see cref="FolderLinks"/>.
     /// <para>
-    /// The walk is by hand, one folder at a time, so that it can follow a link and still read each folder one time, and
-    /// so that it can check the cancel and report the count between two folders. A link that leads nowhere shows in
+    /// The walk is by hand, one folder at a time, so that it can follow a link and still read each real place one
+    /// time, and so that it can check the cancel and report the count between two folders. A link that leads nowhere shows in
     /// another way on each system: Linux and macOS list it as a file, and Windows lists a link to a folder as a folder
     /// whose listing fails. The walk leaves it out in both cases, so the result is the same on each system. The folder
     /// that the caller gives is not left out: when it cannot be listed, the walk fails.
@@ -240,11 +256,54 @@ public sealed class FileSystemService : IFileSystemService
         => Task.Run<IReadOnlyList<string>>(() =>
         {
             Work(nameof(GetFilesRecursiveAsync), folder);
-            return FilesBelow(folder, progress, cancellationToken);
+            return FilesBelow(folder, new FilesRecursiveProgress(progress, _clock), cancellationToken);
         }, cancellationToken);
 
-    /// <summary>The number of folders listed between two reports of <see cref="GetFilesRecursiveAsync"/>.</summary>
-    internal const int FilesRecursiveProgressStep = 64;
+    /// <summary>
+    /// The shortest time between two reports of the count of <see cref="GetFilesRecursiveAsync"/>: often enough that
+    /// the count moves on a slow share, and seldom enough that a fast disk does not flood the UI thread with reports.
+    /// </summary>
+    internal static readonly TimeSpan FilesRecursiveProgressInterval = TimeSpan.FromMilliseconds(200);
+
+    /// <summary>
+    /// The rule of the reports of <see cref="GetFilesRecursiveAsync"/>: after a folder is listed, the count goes to the
+    /// progress when at least <see cref="FilesRecursiveProgressInterval"/> passed since the last report (for the first
+    /// report, since the start of the walk), and it always goes to the progress once at the end.
+    /// </summary>
+    /// <remarks>
+    /// A rule by time and not by the number of folders: a slow tree with few folders (40 folders of 1,000 files on a
+    /// slow share) must show its count during the walk, and a fast tree with very many folders must not report after
+    /// each one. The mock of the tests uses this class too, so that the two rules cannot differ.
+    /// </remarks>
+    internal sealed class FilesRecursiveProgress
+    {
+        private readonly IProgress<int>? _progress;
+        private readonly TimeProvider _clock;
+        private long _last;
+
+        /// <param name="progress">Gets the count; null for none (the clock is then not read).</param>
+        /// <param name="clock">The clock; the start of the walk is read from it now.</param>
+        public FilesRecursiveProgress(IProgress<int>? progress, TimeProvider clock)
+        {
+            ArgumentNullException.ThrowIfNull(clock);
+            _progress = progress;
+            _clock = clock;
+            if (progress != null) _last = clock.GetTimestamp();
+        }
+
+        /// <summary>A folder was listed, and <paramref name="found"/> files were found so far.</summary>
+        public void Listed(int found)
+        {
+            if (_progress == null) return;
+            var now = _clock.GetTimestamp();
+            if (_clock.GetElapsedTime(_last, now) < FilesRecursiveProgressInterval) return;
+            _last = now;
+            _progress.Report(found);
+        }
+
+        /// <summary>The walk ended with <paramref name="found"/> files.</summary>
+        public void End(int found) => _progress?.Report(found);
+    }
 
     // One folder at a time, with no error left out (all or nothing). Hidden and system files are listed, as
     // Directory.GetFiles(string) of legacy lists them.
@@ -266,13 +325,22 @@ public sealed class FileSystemService : IFileSystemService
         public int Next { get; set; }
     }
 
-    private static List<string> FilesBelow(string root, IProgress<int>? progress, CancellationToken cancellationToken)
+    private static List<string> FilesBelow(string root, FilesRecursiveProgress progress, CancellationToken cancellationToken)
     {
-        var seen = new HashSet<string>(FolderLinks.PathNames);
+        // The real places are compared ordinal, with letter case, on every system, and not with FolderLinks.PathNames
+        // (which ignores case except on Linux). A file system can tell the case also on macOS (a case-sensitive APFS
+        // volume) and on Windows (a folder with case sensitivity on): there Mods/CC and Mods/cc are two real folders, and
+        // a set that ignores case would leave the second out with no message. The cost is on a file system that ignores
+        // case: a link whose target is written in another letter case than the names of the folders gives another real
+        // place for the same folder, so that folder and the folders below it are read one more time, and their files
+        // are in the list one more time, under the path of the link. The walk still ends: a real place has no link in
+        // it, so it is no deeper than the real folder, and each of its names is a name of a listing or a part of a link
+        // target. So a folder has a bounded number of spellings, and each spelling is read one time. A file in the list two
+        // times is better than a real folder that is left out.
+        var seen = new HashSet<string>(StringComparer.Ordinal);
         var result = new List<string>();
         var open = new Stack<ListedFolder>();
         var found = 0;
-        var listed = 0;
 
         // Lists one folder and puts it on the stack, unless a folder at the same real place was listed before.
         void Enter(string walked, string real, bool isRoot)
@@ -313,8 +381,7 @@ public sealed class FileSystemService : IFileSystemService
             Array.Sort(folderArray, (a, b) => StringComparer.Ordinal.Compare(a.Name, b.Name));
             open.Push(new ListedFolder(real, fileArray, folderArray));
             found += fileArray.Length;
-            listed++;
-            if (progress != null && listed % FilesRecursiveProgressStep == 0) progress.Report(found);
+            progress.Listed(found);
         }
 
         Enter(root, FolderLinks.RealPlace(null, Path.GetFullPath(root)), isRoot: true);
@@ -332,7 +399,7 @@ public sealed class FileSystemService : IFileSystemService
             result.AddRange(folder.Files);
         }
 
-        progress?.Report(found);
+        progress.End(found);
         return result;
     }
 

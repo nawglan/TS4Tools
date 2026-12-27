@@ -37,6 +37,9 @@ public sealed partial class ImportBatchViewModel : ViewModelBase
     /// <summary>The token of the walk that runs, or null when none runs.</summary>
     private CancellationTokenSource? _walkStop;
 
+    /// <summary>Whether <see cref="Close"/> was called: the list then does not change any more.</summary>
+    private bool _closed;
+
     /// <summary>
     /// Creates the dialog state for a list of items.
     /// </summary>
@@ -75,7 +78,9 @@ public sealed partial class ImportBatchViewModel : ViewModelBase
 
     /// <summary>
     /// The items to import: file paths, or TGIN names for pasted resources. <see cref="SetItems"/> and
-    /// <see cref="AddItems"/> change it with one reset, so that a long list is one change for the list control.
+    /// <see cref="AddItems"/> change it with one reset, so that a long list is one change for the list control. After
+    /// <see cref="Close"/> the methods of this class do not change it, so the list that the caller reads after the
+    /// dialog returns stays as it was at the close.
     /// </summary>
     public ObservableCollection<string> Items => _items;
 
@@ -123,16 +128,22 @@ public sealed partial class ImportBatchViewModel : ViewModelBase
     public bool CanAdd => !IsWalking && !IsPickerOpen;
 
     /// <summary>
-    /// Replaces the item list (legacy addDrop, ImportBatch.cs lines 76-81), with one reset.
+    /// Replaces the item list (legacy addDrop, ImportBatch.cs lines 76-81), with one reset. No effect after
+    /// <see cref="Close"/>.
     /// </summary>
-    public void SetItems(IEnumerable<string> items) => _items.ReplaceAll([.. items]);
+    public void SetItems(IEnumerable<string> items)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        if (_closed) return;
+        _items.ReplaceAll([.. items]);
+    }
 
     /// <summary>
     /// Adds each path of <paramref name="paths"/> that is not in the list and not earlier in
     /// <paramref name="paths"/>, in order, with one reset (none when no path is added). The paths are compared ordinal,
-    /// as <see cref="Collection{T}.Contains"/> compares them.
+    /// as <see cref="Collection{T}.Contains"/> compares them. No effect after <see cref="Close"/>.
     /// </summary>
-    /// <returns>The number of paths added.</returns>
+    /// <returns>The number of paths added: 0 after <see cref="Close"/>.</returns>
     /// <remarks>
     /// Issue #335: the dialog added each path with a search of the whole list, and with one change for each path. The
     /// time grew with the square of the count, and a folder of 100,000 files took minutes. Here one set of the paths in
@@ -141,6 +152,7 @@ public sealed partial class ImportBatchViewModel : ViewModelBase
     public int AddItems(IEnumerable<string> paths)
     {
         ArgumentNullException.ThrowIfNull(paths);
+        if (_closed) return 0;
         var known = new HashSet<string>(_items, StringComparer.Ordinal);
         var added = new List<string>();
         foreach (var path in paths)
@@ -155,9 +167,10 @@ public sealed partial class ImportBatchViewModel : ViewModelBase
     /// <summary>
     /// Removes the items of <paramref name="items"/> from the list, with one reset (none when nothing is removed): for
     /// each time that a text is in <paramref name="items"/>, its first place in the list that is left, as one
-    /// <see cref="Collection{T}.Remove"/> for each text does. The texts are compared ordinal.
+    /// <see cref="Collection{T}.Remove"/> for each text does. The texts are compared ordinal. No effect after
+    /// <see cref="Close"/>.
     /// </summary>
-    /// <returns>The number of items removed.</returns>
+    /// <returns>The number of items removed: 0 after <see cref="Close"/>.</returns>
     /// <remarks>
     /// Issue #335: Remove Selected removed one item at a time, with a search of the list and one change for each item,
     /// so the time grew with the square of the count, as the add did. Here the time grows with the count.
@@ -165,6 +178,7 @@ public sealed partial class ImportBatchViewModel : ViewModelBase
     public int RemoveItems(IEnumerable<string> items)
     {
         ArgumentNullException.ThrowIfNull(items);
+        if (_closed) return 0;
         var toRemove = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var item in items)
         {
@@ -190,7 +204,8 @@ public sealed partial class ImportBatchViewModel : ViewModelBase
     /// <summary>
     /// Adds the files below <paramref name="folder"/>, in all its folders (legacy GetFiles,
     /// legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 652-665), through <see cref="AddItems"/>, and sets
-    /// <see cref="Message"/> to the result. A call while a walk runs has no effect.
+    /// <see cref="Message"/> to the result. A call while a walk runs, or after <see cref="Close"/>, has no effect: it
+    /// starts no walk.
     /// </summary>
     /// <remarks>
     /// The walk runs off the UI thread (<see cref="IFileSystemService.GetFilesRecursiveAsync"/>). While it runs,
@@ -204,6 +219,10 @@ public sealed partial class ImportBatchViewModel : ViewModelBase
     /// is ignored (<see cref="AbandonableWait"/>).
     /// </para>
     /// <para>
+    /// The texts of <see cref="WalkStatus"/> and <see cref="Message"/> show the folder with the profile folder hidden
+    /// (<see cref="ErrorText.Redact"/>), because a user can copy them into an issue.
+    /// </para>
+    /// <para>
     /// Legacy has no counterpart for the state, the count and Stop: legacy walks the folder on its UI thread and
     /// cannot stop it, and a folder that cannot be read ends the command with the exception.
     /// </para>
@@ -211,7 +230,10 @@ public sealed partial class ImportBatchViewModel : ViewModelBase
     public async Task AddFolderAsync(string folder)
     {
         ArgumentException.ThrowIfNullOrEmpty(folder);
-        if (IsWalking) return;
+        if (IsWalking || _closed) return;
+
+        // The folder as the texts show it, redacted here one time for all texts of this add.
+        var shown = ErrorText.Redact(folder);
 
         // Not disposed: it has no timer and no wait handle, so it holds nothing to free. A dispose here could also run
         // inside its own Cancel (with no context the end of the wait runs on the thread of StopWalk), and the abandoned
@@ -219,14 +241,14 @@ public sealed partial class ImportBatchViewModel : ViewModelBase
         var stop = new CancellationTokenSource();
         _walkStop = stop;
         Message = null;
-        WalkStatus = WalkStatusText(folder, 0);
+        WalkStatus = WalkStatusText(shown, 0);
         IsWalking = true;
         var progress = SynchronizationContext.Current == null
             ? null
             : new Progress<int>(count =>
             {
                 // A late report of a walk that ended or was stopped does not change the status.
-                if (ReferenceEquals(_walkStop, stop) && !stop.IsCancellationRequested) WalkStatus = WalkStatusText(folder, count);
+                if (ReferenceEquals(_walkStop, stop) && !stop.IsCancellationRequested) WalkStatus = WalkStatusText(shown, count);
             });
 
         WaitOutcome<IReadOnlyList<string>> walk;
@@ -237,7 +259,7 @@ public sealed partial class ImportBatchViewModel : ViewModelBase
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            Message = ErrorText.Redact($"Could not read the folder {folder}. No file of it was added.\n{ErrorText.Of(ex)}");
+            Message = $"Could not read the folder {shown}. No file of it was added.\n{ErrorText.Of(ex)}";
             return;
         }
         finally
@@ -247,22 +269,24 @@ public sealed partial class ImportBatchViewModel : ViewModelBase
             WalkStatus = null;
         }
 
-        if (walk.Stopped)
+        // A close of the dialog stops the walk. A walk that ended just before the close, whose end runs after it, adds
+        // nothing either: the caller may read the list already.
+        if (walk.Stopped || _closed)
         {
-            Message = $"Stopped. No file of {folder} was added.";
+            Message = $"Stopped. No file of {shown} was added.";
             return;
         }
 
         var files = walk.Value;
         if (files.Count == 0)
         {
-            Message = $"The folder {folder} has no file. Nothing was added.";
+            Message = $"The folder {shown} has no file. Nothing was added.";
             return;
         }
 
         var added = AddItems(files);
         var inList = files.Count - added;
-        var addedText = $"Added {SimDataUpdateReviewViewModel.Count(added, "file")} from {folder}.";
+        var addedText = $"Added {SimDataUpdateReviewViewModel.Count(added, "file")} from {shown}.";
         Message = inList == 0
             ? addedText
             : $"{addedText} {SimDataUpdateReviewViewModel.Count(inList, "file")} {(inList == 1 ? "was" : "were")} in the list already and {(inList == 1 ? "was" : "were")} not added again.";
@@ -270,9 +294,25 @@ public sealed partial class ImportBatchViewModel : ViewModelBase
 
     /// <summary>
     /// Ends the wait for the walk that runs, at once, and adds none of its files. No walk: no effect. The dialog calls
-    /// it for Stop, for Cancel and when it closes.
+    /// it for Stop, and <see cref="Close"/> calls it when the dialog closes (also by Cancel).
     /// </summary>
     public void StopWalk() => _walkStop?.Cancel();
+
+    /// <summary>
+    /// The dialog closed: stops the walk that runs (<see cref="StopWalk"/>), and from now on
+    /// <see cref="AddFolderAsync"/>, <see cref="AddItems"/>, <see cref="SetItems"/> and <see cref="RemoveItems"/> have
+    /// no effect. The dialog calls it when it closes, in each way.
+    /// </summary>
+    /// <remarks>
+    /// A picker of the system portal is not always modal: the user can close the dialog while a picker is open and
+    /// then pick a folder or files. Without this rule that folder would start a walk that nothing shows and nothing can
+    /// stop, and the files would go into a list that the caller already read.
+    /// </remarks>
+    public void Close()
+    {
+        _closed = true;
+        StopWalk();
+    }
 
     /// <summary>
     /// Test seam: runs on a thread-pool thread when a walk that <see cref="StopWalk"/> abandoned ended, with its result
@@ -286,7 +326,7 @@ public sealed partial class ImportBatchViewModel : ViewModelBase
         AbandonedWalkEndedForTesting?.Invoke(outcome);
     }
 
-    /// <summary>"12,400 files found so far in C:\Mods".</summary>
-    private static string WalkStatusText(string folder, int found) =>
-        $"{SimDataUpdateReviewViewModel.Count(found, "file")} found so far in {folder}";
+    /// <summary>"12,400 files found so far in C:\Mods", with the folder as the texts show it.</summary>
+    private static string WalkStatusText(string shownFolder, int found) =>
+        $"{SimDataUpdateReviewViewModel.Count(found, "file")} found so far in {shownFolder}";
 }

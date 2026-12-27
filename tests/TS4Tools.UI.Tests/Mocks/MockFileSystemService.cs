@@ -463,6 +463,14 @@ public sealed class MockFileSystemService : IFileSystemService
     public Action<string>? OnGetFilesRecursiveFolder { get; set; }
 
     /// <summary>
+    /// The clock of the reports of the count of <see cref="GetFilesRecursiveAsync"/>, read on its thread-pool thread.
+    /// The default never moves, so a walk reports its count only at the end. A test gives a
+    /// <see cref="ManualClock"/> that it moves, or one with <see cref="ManualClock.AdvanceOnRead"/>, to get the reports
+    /// during the walk.
+    /// </summary>
+    public TimeProvider FilesRecursiveClock { get; set; } = new ManualClock();
+
+    /// <summary>
     /// The files of the mock (bytes and text) below <paramref name="folder"/> at any depth, on a thread-pool thread in
     /// one hop as the real service does, in the order of the real service: for each folder, first the files of its
     /// folders, then its own files, the folders and the files each in ordinal order of their names. The folders are
@@ -472,8 +480,8 @@ public sealed class MockFileSystemService : IFileSystemService
     /// </summary>
     /// <remarks>As the real service: <paramref name="cancellationToken"/> is checked before each folder (after
     /// <see cref="OnGetFilesRecursive"/>), <see cref="OnGetFilesRecursiveFolder"/> runs before each folder, and
-    /// <paramref name="progress"/> gets the count of files found every
-    /// <see cref="FileSystemService.FilesRecursiveProgressStep"/> folders and at the end.</remarks>
+    /// <paramref name="progress"/> gets the count of files found by the rule of the real service
+    /// (<see cref="FileSystemService.FilesRecursiveProgress"/>), with the time of <see cref="FilesRecursiveClock"/>.</remarks>
     public Task<IReadOnlyList<string>> GetFilesRecursiveAsync(string folder, IProgress<int>? progress = null,
         CancellationToken cancellationToken = default) =>
         Task.Run<IReadOnlyList<string>>(() =>
@@ -492,7 +500,7 @@ public sealed class MockFileSystemService : IFileSystemService
             var result = new List<string>();
             var open = new Stack<(string[] Files, string[] Folders, int Next)>();
             var found = 0;
-            var listed = 0;
+            var reports = new FileSystemService.FilesRecursiveProgress(progress, FilesRecursiveClock);
             void Enter(string dir)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -502,8 +510,7 @@ public sealed class MockFileSystemService : IFileSystemService
                 string[] folderArray = [.. entries.Folders.Order(ComparerOfNames)];
                 open.Push((fileArray, folderArray, 0));
                 found += fileArray.Length;
-                listed++;
-                if (progress != null && listed % FileSystemService.FilesRecursiveProgressStep == 0) progress.Report(found);
+                reports.Listed(found);
             }
 
             Enter(root);
@@ -517,7 +524,7 @@ public sealed class MockFileSystemService : IFileSystemService
                 }
                 result.AddRange(top.Files);
             }
-            progress?.Report(found);
+            reports.End(found);
             return result;
         }, cancellationToken);
 

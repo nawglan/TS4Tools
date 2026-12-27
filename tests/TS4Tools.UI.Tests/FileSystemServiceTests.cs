@@ -915,19 +915,71 @@ public class FileSystemServiceTests
         return root;
     }
 
+    /// <summary>
+    /// A service whose clock moves by <paramref name="eachFolder"/> at each read. The walk reads it one time at its start
+    /// and one time after each folder that it lists, so each folder seems to take that time.
+    /// </summary>
+    private static FileSystemService ServiceWithFolderTime(TimeSpan eachFolder) =>
+        new(new ManualClock { AdvanceOnRead = eachFolder });
+
     [Fact]
-    public async Task FileSystemService_GetFilesRecursiveAsync_ReportsTheCountOfFilesFoundEveryStepOfFolders_AndAtTheEnd()
+    public async Task FileSystemService_GetFilesRecursiveAsync_SlowFolders_ReportTheCountBeforeTheEnd()
     {
-        var step = FileSystemService.FilesRecursiveProgressStep;
-        var root = FolderOfFolders(step * 2 + 2);
+        // A slow tree with few folders (a slow share) must show its count during the walk. A rule by the number of
+        // folders (a report each 64 folders) showed 0 for the whole walk of such a tree.
+        var root = FolderOfFolders(3);
         try
         {
             var counts = new ConcurrentQueue<int>();
+            var service = ServiceWithFolderTime(FileSystemService.FilesRecursiveProgressInterval);
 
-            var files = await FileSystemService.Instance.GetFilesRecursiveAsync(root, new SyncProgress(counts.Enqueue));
+            var files = await service.GetFilesRecursiveAsync(root, new SyncProgress(counts.Enqueue));
 
-            files.Should().HaveCount(step * 2 + 2);
-            counts.Should().Equal(step - 1, step * 2 - 1, step * 2 + 2);
+            files.Should().HaveCount(3);
+            counts.Should().Equal([0, 1, 2, 3, 3], "each folder takes the interval: a report after each, and one at the end");
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task FileSystemService_GetFilesRecursiveAsync_ReportsWhenTheIntervalPassedSinceTheLastReport()
+    {
+        // Each folder takes half the interval: the first report comes when one interval passed since the start, each
+        // other one when one interval passed since the report before.
+        var root = FolderOfFolders(5);
+        try
+        {
+            var counts = new ConcurrentQueue<int>();
+            var service = ServiceWithFolderTime(FileSystemService.FilesRecursiveProgressInterval / 2);
+
+            await service.GetFilesRecursiveAsync(root, new SyncProgress(counts.Enqueue));
+
+            // Six listings (the folder and its five folders) at 1, 2, ... 6 half intervals after the start.
+            counts.Should().Equal(1, 3, 5, 5);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task FileSystemService_GetFilesRecursiveAsync_FastFoldersWithinOneInterval_GiveOnlyTheReportAtTheEnd()
+    {
+        // A fast disk must not flood the UI thread with a report for each folder.
+        var root = FolderOfFolders(200);
+        try
+        {
+            var counts = new ConcurrentQueue<int>();
+            var service = ServiceWithFolderTime(TimeSpan.Zero);
+
+            var files = await service.GetFilesRecursiveAsync(root, new SyncProgress(counts.Enqueue));
+
+            files.Should().HaveCount(200);
+            counts.Should().Equal(200);
         }
         finally
         {
@@ -938,10 +990,9 @@ public class FileSystemServiceTests
     [Fact]
     public async Task FileSystemService_GetFilesRecursiveAsync_ACancelBetweenTwoFolders_EndsTheWalk()
     {
-        // The cancel comes with the first report (after one step of folders); the walk must end before the next
-        // folder, with no list. Without the check before each folder, the walk would end with the full list.
-        var step = FileSystemService.FilesRecursiveProgressStep;
-        var root = FolderOfFolders(step * 2);
+        // The cancel comes with the first report (after the folder itself); the walk must end before the next folder,
+        // with no list. Without the check before each folder, the walk would end with the full list.
+        var root = FolderOfFolders(5);
         try
         {
             using var cancel = new CancellationTokenSource();
@@ -951,11 +1002,40 @@ public class FileSystemServiceTests
                 counts.Enqueue(count);
                 cancel.Cancel();
             });
+            var service = ServiceWithFolderTime(FileSystemService.FilesRecursiveProgressInterval);
 
-            var walk = () => FileSystemService.Instance.GetFilesRecursiveAsync(root, progress, cancel.Token);
+            var walk = () => service.GetFilesRecursiveAsync(root, progress, cancel.Token);
 
             await walk.Should().ThrowAsync<OperationCanceledException>();
-            counts.Should().Equal(step - 1);
+            counts.Should().Equal(0);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task FileSystemService_GetFilesRecursiveAsync_TwoFoldersWhoseNamesDifferOnlyInLetterCase_EachGiveTheirFiles()
+    {
+        // On a file system that tells the case (Linux, a case-sensitive APFS volume of macOS, a case-sensitive folder
+        // of Windows), Mods/CC and Mods/cc are two real folders. A set of seen folders that ignores case left the
+        // second one out with no message.
+        var root = NewTempFolder();
+        try
+        {
+            var upper = WriteFile(root, "CC", "a.txt");
+            Directory.CreateDirectory(Path.Combine(root, "cc"));
+            if (File.Exists(Path.Combine(root, "cc", "a.txt")))
+            {
+                Assert.Skip("the file system of the temp folder ignores letter case");
+                return;
+            }
+            var lower = WriteFile(root, "cc", "b.txt");
+
+            var files = await FileSystemService.Instance.GetFilesRecursiveAsync(root);
+
+            files.Should().Equal(upper, lower);
         }
         finally
         {

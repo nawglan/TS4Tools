@@ -142,7 +142,10 @@ public interface IFileSystemService
     /// <remarks>
     /// A link to a folder is followed, and each real folder is read one time, also when a link leads back to a parent
     /// folder: the walk ends, and a folder that two ways lead to gives its files one time, by the way that comes first
-    /// in the order of the walk. A link below <paramref name="folder"/> that leads nowhere (to a place that is gone, or
+    /// in the order of the walk. Folders are told apart with letter case, so two folders whose names differ only in
+    /// letter case each give their files. On a file system that ignores case, a link whose target is written in
+    /// another letter case than the folder can give that folder and its files one more time, under the path of the
+    /// link. The walk still ends. A link below <paramref name="folder"/> that leads nowhere (to a place that is gone, or
     /// to itself) is not walked, is not in the list and is no failure, on each system.
     /// <para>
     /// All or nothing: when a folder cannot be listed (<see cref="IOException"/>, <see cref="UnauthorizedAccessException"/>,
@@ -150,8 +153,8 @@ public interface IFileSystemService
     /// </para>
     /// </remarks>
     /// <param name="folder">The folder.</param>
-    /// <param name="progress">Gets the count of files found so far, from time to time and once at the end; null for
-    /// none. It is called on the thread of the work: a <see cref="Progress{T}"/> made on the UI thread posts it
+    /// <param name="progress">Gets the count of files found so far, after a folder is listed when a short time passed
+    /// since the last report, and once at the end; null for none. It is called on the thread of the work: a <see cref="Progress{T}"/> made on the UI thread posts it
     /// there.</param>
     /// <param name="cancellationToken">Checked before each folder is listed: a cancel ends the walk with an
     /// <see cref="OperationCanceledException"/> before the next folder. It cannot end a listing that waits.</param>

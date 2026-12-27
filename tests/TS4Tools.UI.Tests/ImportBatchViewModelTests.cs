@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using TS4Tools.Privacy;
 using TS4Tools.UI.Services;
 using TS4Tools.UI.Tests.Mocks;
 using TS4Tools.UI.ViewModels;
@@ -59,13 +60,14 @@ public sealed class ImportBatchViewModelTests : IDisposable
     [Fact]
     public async Task AddFolder_WhileTheWalkRuns_ShowsTheStateAndTheCount_ASecondCallHasNoEffect_AndTheEndAddsTheFiles()
     {
-        // The first report comes after one step of folders: the folder itself and step - 1 folders with one file each.
-        var step = FileSystemService.FilesRecursiveProgressStep;
-        var files = FilesInFolders(step + 6);
+        // Each folder takes the time between two reports, so the walk reports after each folder. When it blocks before
+        // the folder f0005, it reported the files of f0000 to f0004.
+        _fileSystem.FilesRecursiveClock = new ManualClock { AdvanceOnRead = FileSystemService.FilesRecursiveProgressInterval };
+        var files = FilesInFolders(9);
         var batch = NewBatch();
         batch.Message = "the message of an add before";
         using var gate = new CallGate(Timeout);
-        var blockAt = $"{Folder}/f{step + 1:D4}";
+        var blockAt = $"{Folder}/f0005";
         _fileSystem.OnGetFilesRecursiveFolder = folder =>
         {
             if (folder == blockAt) gate.Block();
@@ -75,13 +77,13 @@ public sealed class ImportBatchViewModelTests : IDisposable
         await Within(_ui.InvokeAsync(() => walk = batch.AddFolderAsync(Folder)), "the walk starts");
         try
         {
-            await gate.WaitEnteredAsync("the walk lists the folder after the first report");
+            await gate.WaitEnteredAsync("the walk lists the folder after the reports");
             await Within(_ui.RunAsync(async () =>
             {
                 batch.IsWalking.Should().BeTrue();
                 batch.CanAdd.Should().BeFalse("no other add starts while the walk runs");
                 batch.Message.Should().BeNull("a new walk clears the message of the add before");
-                batch.WalkStatus.Should().Be($"{step - 1} files found so far in {Folder}");
+                batch.WalkStatus.Should().Be($"5 files found so far in {Folder}");
 
                 // The decision: a call while a walk runs has no effect.
                 await Within(batch.AddFolderAsync("/other"), "the second call returns");
@@ -229,6 +231,149 @@ public sealed class ImportBatchViewModelTests : IDisposable
 
         batch.Message.Should().BeNull();
         batch.IsWalking.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task AfterClose_AddFolderStartsNoWalk_AndNoMethodChangesTheList()
+    {
+        // A picker of the system portal is not always modal: the user can close the dialog and then pick a folder or
+        // files. The list that the caller read after the close must not change, and no walk may start that nothing
+        // shows and nothing can stop.
+        FilesInFolders(3);
+        var batch = NewBatch("/loose/x.bin", "/loose/y.bin");
+
+        batch.Close();
+        await batch.AddFolderAsync(Folder);
+
+        _fileSystem.OperationLog.Should().BeEmpty("the service gets no call after the close");
+        batch.IsWalking.Should().BeFalse();
+        batch.WalkStatus.Should().BeNull();
+        batch.Message.Should().BeNull();
+        batch.AddItems(["/picked/a.bin"]).Should().Be(0);
+        batch.RemoveItems(["/loose/x.bin"]).Should().Be(0);
+        batch.SetItems(["/dropped/b.bin"]);
+        batch.Items.Should().Equal("/loose/x.bin", "/loose/y.bin");
+    }
+
+    [Fact]
+    public async Task Close_WhileTheWalkIsBlocked_StopsIt_AndAddsNothing()
+    {
+        FilesInFolders(3);
+        var batch = NewBatch("/loose/x.bin");
+        using var gate = new CallGate(Timeout);
+        _fileSystem.OnGetFilesRecursive = _ => gate.Block();
+
+        Task walk = null!;
+        await Within(_ui.InvokeAsync(() => walk = batch.AddFolderAsync(Folder)), "the walk starts");
+        try
+        {
+            await gate.WaitEnteredAsync("the walk starts to list the folder");
+            await Within(_ui.InvokeAsync(batch.Close), "the dialog closes");
+            await Within(walk, "the close ends the wait at once");
+        }
+        finally
+        {
+            gate.Release();
+        }
+
+        batch.IsWalking.Should().BeFalse();
+        batch.Items.Should().Equal("/loose/x.bin");
+        batch.Message.Should().Be($"Stopped. No file of {Folder} was added.");
+    }
+
+    [Fact]
+    public async Task Close_AfterTheWalkEndedButBeforeItsResultIsTaken_AddsNothing()
+    {
+        // The walk ends on its thread and posts the rest of the add to the UI thread. A close that runs on the UI
+        // thread before that post must still keep the list as it is: the caller may read it already. The test holds
+        // the UI thread until the walk posted the end of its count and the end of the wait (two posts), so the walk
+        // has ended when the close runs.
+        FilesInFolders(3);
+        var batch = NewBatch("/loose/x.bin");
+
+        Task walk = null!;
+        await Within(_ui.InvokeAsync(() =>
+        {
+            var before = _ui.PostCount;
+            walk = batch.AddFolderAsync(Folder);
+            SpinWait.SpinUntil(() => _ui.PostCount >= before + 2, Timeout).Should().BeTrue("the walk ends and posts its end");
+            batch.Close();
+        }), "the walk ends and the dialog closes");
+        await Within(walk, "the add ends");
+
+        batch.Items.Should().Equal("/loose/x.bin");
+        batch.Message.Should().Be($"Stopped. No file of {Folder} was added.");
+    }
+
+    [Fact]
+    public async Task TheTextsOfTheWalk_HideTheProfileFolder()
+    {
+        // A user can copy the message and the status into an issue. The folder is below the (fake) profile folder. The
+        // redactor is an async local, which a post to the UI thread does not carry, so each start on the UI thread sets
+        // it too. The add takes the redacted folder at its start.
+        var redactor = new PathRedactor("/home/someone", null, PathRules.Unix);
+        const string folder = "/home/someone/Mods";
+        var hidden = "~/Mods";
+        _fileSystem.FilesRecursiveClock = new ManualClock { AdvanceOnRead = FileSystemService.FilesRecursiveProgressInterval };
+        _fileSystem.SetupFile($"{folder}/a/1.bin", []);
+        _fileSystem.SetupFile($"{folder}/b/2.bin", []);
+        _fileSystem.SetupDirectory("/home/someone/Empty");
+        var batch = NewBatch();
+        using var gate = new CallGate(Timeout);
+        _fileSystem.OnGetFilesRecursiveFolder = dir =>
+        {
+            if (dir == $"{folder}/b") gate.Block();
+        };
+
+        using (ErrorText.UseRedactor(redactor))
+        {
+            Task walk = null!;
+            await Within(_ui.InvokeAsync(() =>
+            {
+                using (ErrorText.UseRedactor(redactor)) walk = batch.AddFolderAsync(folder);
+            }), "the walk starts");
+            try
+            {
+                await gate.WaitEnteredAsync("the walk reported a count");
+                await Within(_ui.InvokeAsync(() =>
+                    batch.WalkStatus.Should().Be($"1 file found so far in {hidden}")), "the UI thread shows the count");
+            }
+            finally
+            {
+                gate.Release();
+            }
+            await Within(walk, "the walk ends");
+            batch.Message.Should().Be($"Added 2 files from {hidden}.");
+
+            await batch.AddFolderAsync(folder);
+            batch.Message.Should().Be($"Added 0 files from {hidden}. 2 files were in the list already and were not added again.");
+
+            await batch.AddFolderAsync("/home/someone/Empty");
+            batch.Message.Should().Be("The folder ~/Empty has no file. Nothing was added.");
+
+            _fileSystem.OnGetFilesRecursive = _ => throw new IOException("the share went away");
+            await batch.AddFolderAsync(folder);
+            batch.Message.Should().Be($"Could not read the folder {hidden}. No file of it was added.\nthe share went away");
+
+            using var stopGate = new CallGate(Timeout);
+            _fileSystem.OnGetFilesRecursive = _ => stopGate.Block();
+            Task stopped = null!;
+            await Within(_ui.InvokeAsync(() =>
+            {
+                using (ErrorText.UseRedactor(redactor)) stopped = batch.AddFolderAsync(folder);
+            }), "the walk starts");
+            try
+            {
+                await stopGate.WaitEnteredAsync("the walk blocks");
+                await Within(_ui.InvokeAsync(batch.StopWalk), "Stop is pressed");
+                await Within(stopped, "the wait ends");
+            }
+            finally
+            {
+                stopGate.Release();
+            }
+            batch.Message.Should().Be($"Stopped. No file of {hidden} was added.");
+        }
     }
 
     [Fact]

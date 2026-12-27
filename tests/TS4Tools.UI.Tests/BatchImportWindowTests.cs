@@ -124,6 +124,10 @@ public sealed class BatchImportWindowTests
                 window.MessageText.Text.Should().Be(batch.Message);
                 ButtonsShouldBeEnabled(window, true, "the walk ended");
                 batch.Items.Should().Equal("/loose/x.bin");
+
+                // Stop ends the walk only. It is not a close of the dialog: the list still takes files after it.
+                batch.AddItems(["/loose/y.bin"]).Should().Be(1, "Stop does not close the view model");
+                batch.Items.Should().Equal("/loose/x.bin", "/loose/y.bin");
             }
             finally
             {
@@ -236,6 +240,27 @@ public sealed class BatchImportWindowTests
             {
                 gate.Release();
             }
+        });
+    }
+
+    [Fact]
+    public Task AfterTheWindowClosed_APickedFolderStartsNoWalk_AndPickedFilesAreNotAdded()
+    {
+        // A picker of the system portal is not always modal: the user can close the dialog while it is open and pick
+        // later. The click handler then calls the view model, which must do nothing.
+        var fileSystem = FileSystemWithFolder();
+        return WithWindowAsync(fileSystem, (window, batch) =>
+        {
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+
+            var walk = batch.AddFolderAsync(Folder);
+            WaitUntil(() => walk.IsCompleted, "the add returns");
+            batch.AddItems(["/picked/a.bin"]).Should().Be(0);
+
+            fileSystem.OperationLog.Should().BeEmpty("no walk starts after the close");
+            batch.IsWalking.Should().BeFalse();
+            batch.Items.Should().Equal("/loose/x.bin");
         });
     }
 

@@ -17,7 +17,8 @@ namespace TS4Tools.UI.Views.Dialogs;
 /// While the walk of an added folder runs (<see cref="ImportBatchViewModel.IsWalking"/>), the dialog shows what the
 /// walk found and Stop, and OK, Add Files, Add Folder, Remove Selected, Clear All and a drop are refused, so that the
 /// list does not change under the walk. Cancel stays: it closes the dialog, and each close of the dialog stops the
-/// walk. Legacy has no counterpart: legacy walks the folder on its UI thread.
+/// walk (<see cref="ImportBatchViewModel.Close"/>). After the close a picker that was still open adds nothing. Legacy
+/// has no counterpart: legacy walks the folder on its UI thread.
 /// </para>
 /// </remarks>
 public partial class BatchImportWindow : Window
@@ -43,8 +44,9 @@ public partial class BatchImportWindow : Window
 
     private void OnClosed(object? sender, EventArgs e)
     {
-        // Each close (OK, Cancel, the close button of the window, a close by the owner) ends the walk of a folder.
-        ViewModel?.StopWalk();
+        // Each close (OK, Cancel, the close button of the window, a close by the owner) ends the walk of a folder, and
+        // the list does not change after it: a picker that is still open (it is not always modal) adds nothing.
+        ViewModel?.Close();
 
         ImportButton.Click -= ImportButton_Click;
         CancelButton.Click -= CancelButton_Click;
