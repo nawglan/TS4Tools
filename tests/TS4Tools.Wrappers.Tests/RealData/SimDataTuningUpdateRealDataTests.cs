@@ -37,11 +37,19 @@ public class SimDataTuningUpdateRealDataTests(ITestOutputHelper output)
     /// <summary>
     /// The SimData of the game that have no exact XML form (issue #343, <c>DECISIONS.md</c> D-0018):
     /// <c>rankedStatistic_Fame</c> and <c>lifeMilestone_Life_AdoptedHorse</c>. An offset of the game data is wrong in
-    /// both. The test knows them by key and not by the text of the reason, so that each other SimData that is not
-    /// exact fails the test, whatever its reason. <c>SimDataXmlRealDataTests</c> makes sure of the reason of each.
-    /// Add a key only when the bytes show that the data of the game is at fault, and then add it to D-0018, to the
-    /// guide and to the test of the reasons too. In each other case the decoder or the encoder has a defect.
+    /// both. The test knows them by key and not by the text of the reason, so that each other SimData that it reads
+    /// (one of a <c>Simulation*.package</c> file that has a tuning) fails the test when it is not exact, whatever
+    /// its reason. <c>SimDataXmlRealDataTests</c> makes sure of the reason of each.
+    /// Add a key only when the bytes show that the data of the game is at fault. In each other case the decoder or
+    /// the encoder has a defect, or the SimData passes a limit of the XML form.
     /// </summary>
+    /// <remarks>
+    /// A new key also goes into <c>SimDataXmlRealDataTests.TwoKnownFiles_GiveTheKnownReason_AndStableXml</c>, with
+    /// its reason. The texts that give the known SimData and their number then change too: <c>AGENTS.md</c> and
+    /// <c>docs/agent-guide.md</c> ("simdata update"), <c>RealDataHarness.Report</c> (which writes
+    /// <c>docs/real-data-validation.md</c>) and the remark of <c>SimDataDecoder.DecodeExact</c>. An accepted entry of
+    /// <c>DECISIONS.md</c> does not change, so the new SimData gets a new entry that names D-0018.
+    /// </remarks>
     private static readonly HashSet<ResourceKey> KnownNotExact =
     [
         new ResourceKey(0x545AC67A, 0x009BC58E, 0x000000000002DF45),
@@ -98,9 +106,10 @@ public class SimDataTuningUpdateRealDataTests(ITestOutputHelper output)
                     // Only the two SimData of issue #343 are known in the game data of December 2026. Any other one
                     // is new and must be looked at, so it fails the test.
                     if (!KnownNotExact.Contains(pair.Key))
-                        problems.Add($"game data: {pair.Source}: a SimData with no exact XML form that is not known: {exactReason} "
-                            + "Find the cause in its bytes. If the data of the game is at fault, as in DECISIONS.md D-0018, add its key to "
-                            + "KnownNotExact. If not, the decoder or the encoder has a defect.");
+                        problems.Add($"game data: {pair.Source}: a SimData with no exact XML form that is not known. Find the cause in "
+                            + "its bytes. If the data of the game is at fault, as in DECISIONS.md D-0018, add its key to KnownNotExact. "
+                            + "If not, the decoder or the encoder has a defect, or the SimData passes a limit of the XML form. "
+                            + $"The reason: {exactReason}");
                     output.WriteLine($"not exact: {pair.Source}: {exactReason}");
                     string reason = exactReason.Length > 60 ? exactReason[..60] : exactReason;
                     notExactReasons[reason] = notExactReasons.GetValueOrDefault(reason) + 1;

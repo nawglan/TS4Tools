@@ -76,9 +76,10 @@ The exact decoder now makes sure that each row of each table is reached, and nam
 of the rows that are not. The check covers characters too, because they are the rows of the tables of type Char8.
 Characters that no value points at (a text, or Char8 values of a list) get a message of their own (`of characters`
 in the place of `of rows`), so that the reason names what the bytes are. The real-data test
-`SimDataTuningUpdateRealDataTests` accepts only the 2 SimData that are known, by their keys, so each other game
-SimData with no exact XML form fails the test. `SimDataXmlRealDataTests` makes sure that each of the 2 gives its
-known reason. The guide names the 2 SimData and the cause.
+`SimDataTuningUpdateRealDataTests` accepts only the 2 SimData that are known, by their keys. It reads the SimData of
+the `Simulation*.package` files that have a tuning, and each other one of them with no exact XML form fails the
+test. No test reads the SimData of the other packages of the packs for this. `SimDataXmlRealDataTests` makes sure
+that each of the 2 gives its known reason. The guide names the 2 SimData and the cause.
 
 Options that were not taken:
 

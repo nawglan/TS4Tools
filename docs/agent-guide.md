@@ -1568,7 +1568,8 @@ Limits:
   the first, and `The variant value at 0x4B0 holds bytes that another value of the SimData holds too.` for the
   second, each with a second sentence that says that the XML would not give back the same data. Edit such a SimData
   in the application, which writes a cell into the bytes. The same test accepts only these 2 SimData, by
-  their keys: each other game SimData with no exact XML form fails it (issue #343, `DECISIONS.md` D-0018).
+  their keys. Each other SimData that it reads (a SimData of a `Simulation*.package` file that has a tuning) fails
+  it when it has no exact XML form (issue #343, `DECISIONS.md` D-0018).
 - The run keeps the new data of each SimData that it writes in memory until it writes: at most the decompressed size of
   the SimData that differ, a few times. A dry run, and a run that a refusal or an error stops, drop the data as soon
   as they know that they do not write.
