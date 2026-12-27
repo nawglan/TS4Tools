@@ -2937,6 +2937,171 @@ public sealed class SimDataNoticeTests : IDisposable
         vm.StatusMessage.Should().Be(TuningBEmptyStatus);
     }
 
+    // ---- a review that takes over the check of such a write gives the reason (issue #373) ----
+
+    /// <summary>The status of a review of the notice of buff_b when buff_b has no tuning that pairs with it.</summary>
+    private const string NoticeReviewNoTuningStatus =
+        "No SimData was compared: no tuning of the package pairs with it (1 SimData resource checked).";
+
+    /// <summary>
+    /// On a UI thread: writes <paramref name="data"/> over the tuning of buff_b (which has a notice) and holds the
+    /// check that the write starts at its first read. <paramref name="beforeTheReview"/> runs then. Then
+    /// <paramref name="review"/> starts the review while that check waits; the first read of the review lets the held
+    /// read go on, and the check waits for the busy state that the review holds. The review takes the check over.
+    /// Returns the number of checks that were started before the review, and waits for every check at the end.
+    /// </summary>
+    private async Task<int> WriteThenReviewWhileTheCheckWaitsAsync(MainWindowViewModel vm, byte[] data,
+        Func<MainWindowViewModel, Task> review, Action<MainWindowViewModel>? beforeTheReview = null)
+    {
+        using var ui = new SingleThreadSynchronizationContext();
+        return await ui.RunAsync(async () =>
+        {
+            var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            int reads = 0;
+            vm.SimDataReadForTesting = _ =>
+            {
+                int read = ++reads;
+                if (read == 1)
+                {
+                    reached.TrySetResult();
+                    return held.Task;
+                }
+
+                if (read == 2) held.TrySetResult();
+                return Task.CompletedTask;
+            };
+
+            await ReplaceAsync(vm, TuningB, data, wait: false);
+            await reached.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            vm.HasSimDataNotice.Should().BeTrue("the check is held before it applies a result");
+            beforeTheReview?.Invoke(vm);
+            int started = vm.SimDataChecksStartedForTesting;
+
+            await review(vm);
+            await vm.SimDataChecksForTesting.WaitAsync(TimeSpan.FromSeconds(10));
+            return started;
+        }).WaitAsync(TimeSpan.FromSeconds(30));
+    }
+
+    private static Task ReviewTheNoticeAsync(MainWindowViewModel vm) => vm.ReviewSimDataNoticeCommand.ExecuteAsync(null);
+
+    [Fact]
+    public async Task Review_ThatTakesOverTheCheckOfAWriteThatIsNoTuning_RemovesTheNotice_AndSaysWhy()
+    {
+        var vm = await WithNoticeAsync(CreatePackage(moodB: 20), TuningText("buff_b", 2, 5));
+
+        int started = await WriteThenReviewWhileTheCheckWaitsAsync(vm, NotXml, ReviewTheNoticeAsync);
+
+        vm.SimDataChecksStartedForTesting.Should().Be(started, "the review started no check");
+        _ops.SimDataReviewsShown.Should().BeEmpty("nothing differs");
+        vm.HasSimDataNotice.Should().BeFalse("the review finds no tuning for the SimData");
+        vm.StatusMessage.Should().Be($"{NoticeReviewNoTuningStatus} {TuningBNotReadAsTuningStatus}",
+            "the review took over the check (it never set its status), and it gives the reason in its place");
+    }
+
+    [Fact]
+    public async Task Review_ThatTakesOverTheCheckOfAWriteOfEmptyData_RemovesTheNotice_AndSaysThatItIsEmpty()
+    {
+        var vm = await WithNoticeAsync(CreatePackage(moodB: 20), TuningText("buff_b", 2, 5));
+
+        int started = await WriteThenReviewWhileTheCheckWaitsAsync(vm, [], ReviewTheNoticeAsync);
+
+        vm.SimDataChecksStartedForTesting.Should().Be(started);
+        _ops.SimDataReviewsShown.Should().BeEmpty();
+        vm.HasSimDataNotice.Should().BeFalse();
+        vm.StatusMessage.Should().Be($"{NoticeReviewNoTuningStatus} {TuningBEmptyStatus}");
+    }
+
+    [Fact]
+    public async Task Review_ThatTakesOverTheCheckOfAWriteThatIsNoTuning_AndOpensTheDialog_ShowsTheReasonInTheDialog()
+    {
+        // buff_a differs too, so the review of the selected tunings opens the dialog. The reason is a line of the
+        // dialog, above the SimData, and Copy takes it.
+        var vm = await WithNoticeAsync(CreatePackage(moodB: 20, moodA: 7), TuningText("buff_b", 2, 5));
+        List<SimDataReviewLine>? lines = null;
+        string? copyText = null;
+        bool? noticeDuringTheDialog = null;
+        _ops.OnSimDataUpdate = r =>
+        {
+            lines = [.. r.Lines];
+            copyText = r.CopyText;
+            noticeDuringTheDialog = vm.HasSimDataNotice;
+            return false;
+        };
+
+        int started = await WriteThenReviewWhileTheCheckWaitsAsync(vm, Utf32Tuning(5), v =>
+        {
+            v.SelectedResources.Clear();
+            v.SelectedResources.Add(v.Resources.Single(r => r.Key == TuningA));
+            v.SelectedResources.Add(v.Resources.Single(r => r.Key == TuningB));
+            return v.UpdateSimDataFromTuningCommand.ExecuteAsync(null);
+        });
+
+        vm.SimDataChecksStartedForTesting.Should().Be(started);
+        _ops.SimDataReviewsShown.Should().ContainSingle();
+        lines.Should().NotBeNull();
+        lines![0].Should().Be(new SimDataReviewLine(TuningBNotReadAsTuningStatus, SimDataReviewLineKind.Note));
+        lines[0].IsHeader.Should().BeTrue("the line is not below a SimData");
+        lines[1].Text.Should().StartWith("buff_a (545AC67A:0017E8F6:0000000000000001): ");
+        lines.Should().ContainSingle(l => l.Kind == SimDataReviewLineKind.Note);
+        copyText.Should().Contain(TuningBNotReadAsTuningStatus + Environment.NewLine);
+        noticeDuringTheDialog.Should().BeFalse("the notice of buff_b went before the dialog opened");
+        vm.StatusMessage.Should().Be("SimData not updated", "the status after the dialog reports the write");
+        vm.HasSimDataNotice.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Review_WithANote_ShowsItAfterTheTuningErrorsInBold_AndCopyTakesIt_AlsoAfterTheCheckboxChanges()
+    {
+        var error = SimDataUpdateReviewViewModel.CombinedTuningErrorLine(
+            new ResourceKey(0x62E94D38, 0, 7), "the combined tuning cannot be read: bad XML");
+        var note = new SimDataReviewLine(TuningBEmptyStatus, SimDataReviewLineKind.Note);
+        var review = new SimDataUpdateReviewViewModel([], readOnly: false, [error], [note]);
+
+        review.Lines.Should().Equal(error, note);
+        note.IsHeader.Should().BeTrue("a note is a line of its own, not below a SimData");
+        review.CopyText.Should().Be(
+            review.Summary + Environment.NewLine + error.Text + Environment.NewLine + note.Text + Environment.NewLine);
+
+        review.WriteOtherValues = true;
+
+        review.Lines.Should().Equal(error, note);
+    }
+
+    [Fact]
+    public async Task Review_ThatTakesOverTheCheck_WhenACombinedTuningStillPairsWithTheSimData_GivesNoReason()
+    {
+        // The combined tuning agrees with the SimData. After the write the SimData pairs with it, and the notice goes
+        // because they agree: the written resource was not the only tuning of the SimData.
+        var package = CreatePackage(moodB: 20);
+        package.AddResource(new ResourceKey(SimDataCheckInput.CombinedTuningTypeId, 0, 0x99), CombinedTuning(20));
+        var vm = await WithNoticeAsync(package, TuningText("buff_b", 2, 5));
+
+        int started = await WriteThenReviewWhileTheCheckWaitsAsync(vm, NotXml, ReviewTheNoticeAsync);
+
+        vm.SimDataChecksStartedForTesting.Should().Be(started);
+        _ops.SimDataReviewsShown.Should().BeEmpty();
+        vm.HasSimDataNotice.Should().BeFalse();
+        vm.StatusMessage.Should().Be("No SimData differs from its tuning (1 SimData resource checked).");
+    }
+
+    [Fact]
+    public async Task Review_ThatTakesOverTheCheck_WhenTheWrittenResourceWasMarkedDeleted_GivesNoReason()
+    {
+        // The delete starts a new check of the instance, which keeps the record of the write. The status would name a
+        // resource that the package no longer holds, so the review gives no reason.
+        var vm = await WithNoticeAsync(CreatePackage(moodB: 20), TuningText("buff_b", 2, 5));
+
+        int started = await WriteThenReviewWhileTheCheckWaitsAsync(vm, NotXml, ReviewTheNoticeAsync,
+            v => v.ToggleDeletedCommand.Execute(null));
+
+        vm.SimDataChecksStartedForTesting.Should().Be(started);
+        _ops.SimDataReviewsShown.Should().BeEmpty();
+        vm.HasSimDataNotice.Should().BeFalse();
+        vm.StatusMessage.Should().Be(NoticeReviewNoTuningStatus);
+    }
+
     // ---- a plain tuning in UTF-16, or with a long text before its first element, is tuning (issue #372) ----
 
     /// <summary>The plain status of a replace: the check has nothing to add.</summary>

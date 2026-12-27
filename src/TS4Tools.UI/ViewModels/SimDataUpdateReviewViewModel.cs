@@ -93,6 +93,12 @@ public enum SimDataReviewLineKind
     /// SimData.
     /// </summary>
     TuningError,
+
+    /// <summary>
+    /// A sentence about the review as a whole, shown above the SimData: for example why the notice of a SimData went
+    /// that has no tuning now, which the review does not list (GitHub issue 373).
+    /// </summary>
+    Note,
 }
 
 /// <summary>One line of the review.</summary>
@@ -101,10 +107,12 @@ public enum SimDataReviewLineKind
 public sealed record SimDataReviewLine(string Text, SimDataReviewLineKind Kind)
 {
     /// <summary>
-    /// Whether the line is the first line of a SimData, or the line of a combined tuning or a module tuning file that
-    /// cannot be read: it is bold.
+    /// Whether the line is the first line of a SimData, the line of a combined tuning or a module tuning file that
+    /// cannot be read, or a note about the review as a whole: it is bold. The last two are lines of their own, not
+    /// below a SimData.
     /// </summary>
-    public bool IsHeader => Kind is SimDataReviewLineKind.Header or SimDataReviewLineKind.TuningError;
+    public bool IsHeader => Kind is SimDataReviewLineKind.Header or SimDataReviewLineKind.TuningError
+        or SimDataReviewLineKind.Note;
 }
 
 /// <summary>
@@ -128,6 +136,7 @@ public sealed partial class SimDataUpdateReviewViewModel : ViewModelBase
 {
     private readonly bool _readOnly;
     private readonly IReadOnlyList<SimDataReviewLine> _tuningErrors;
+    private readonly IReadOnlyList<SimDataReviewLine> _notes;
 
     /// <summary>Makes the review.</summary>
     /// <param name="items">The SimData with a difference or an error, in the order of the package.</param>
@@ -136,13 +145,17 @@ public sealed partial class SimDataUpdateReviewViewModel : ViewModelBase
     /// (<see cref="CombinedTuningErrorLine"/>), shown above the SimData; null for none. The lines of the module
     /// tuning files that cannot be read come from <paramref name="items"/> (<see cref="ModuleTuningErrorLine"/>),
     /// after these.</param>
+    /// <param name="notes">The lines about the review as a whole (<see cref="SimDataReviewLineKind.Note"/>), shown
+    /// after the lines of the tuning that cannot be read and above the SimData; null for none. A review that took over
+    /// a check gives here why the notice of a SimData went that has no tuning now (GitHub issue 373).</param>
     public SimDataUpdateReviewViewModel(IReadOnlyList<SimDataReviewItem> items, bool readOnly,
-        IReadOnlyList<SimDataReviewLine>? tuningErrors = null)
+        IReadOnlyList<SimDataReviewLine>? tuningErrors = null, IReadOnlyList<SimDataReviewLine>? notes = null)
     {
         ArgumentNullException.ThrowIfNull(items);
         Items = items;
         _readOnly = readOnly;
         _tuningErrors = tuningErrors ?? [];
+        _notes = notes ?? [];
         HasRefusedValues = items.Any(i => i.HasRefused);
         Introduction = IntroductionFor(HasRefusedValues);
         Rebuild();
@@ -247,6 +260,8 @@ public sealed partial class SimDataUpdateReviewViewModel : ViewModelBase
             Lines.Add(line);
         foreach (var file in UnreadModuleTuningOf(Items))
             Lines.Add(ModuleTuningErrorLine(file));
+        foreach (var line in _notes)
+            Lines.Add(line);
         foreach (var item in Items)
         {
             foreach (var line in LinesOf(item, WriteOtherValues, _readOnly))

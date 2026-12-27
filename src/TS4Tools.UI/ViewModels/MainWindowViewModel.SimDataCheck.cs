@@ -50,14 +50,16 @@ namespace TS4Tools.UI.ViewModels;
 /// when they agree; with no other tuning, the notice goes, and it stays when a combined tuning cannot be read; a write
 /// of data that the check does not read as tuning in the place of its tuning runs the check at once in the same way,
 /// and when the notice goes because the SimData has no tuning now, a status line names the written resource and says
-/// why (<see cref="NotReadAsTuningStatus"/>); when a
+/// why (<see cref="NotReadAsTuningStatus"/>), also when a review takes that check over (then the review gives the
+/// sentence, GitHub issue 373); when a
 /// check or a review finds no difference for it, finds it empty, or finds no tuning that pairs with it while every
 /// combined tuning can be read (<see cref="ApplySimDataVerdicts"/>); and after Update, for each SimData of the review
 /// except one whose write failed or whose dry run gave an error, at its write or when the dialog closes
 /// (<see cref="WriteSimDataUpdatesAsync"/>). A SimData that is not written keeps a notice that a check made or renewed
 /// after the review: a write after the reads of the review started that check, so it compared the SimData with data
 /// that the review did not show. A check of an instance of the review that started before its reads does not run: the
-/// review takes it over and makes the notice that the check would have made (<see cref="ReviewSimDataAsync"/>). A
+/// review takes it over and makes the notice that the check would have made, and it gives the sentence of a write
+/// that the check does not read as tuning that the check would have given (<see cref="ReviewSimDataAsync"/>). A
 /// check or a review that cannot compare a SimData (an error of the SimData or of its tuning, or a combined tuning that
 /// cannot be read when the SimData has no tuning) keeps its notice and does not make one. Cancel keeps every notice,
 /// and the notices that the review made for the checks that it took over.</para>
@@ -130,7 +132,9 @@ public partial class MainWindowViewModel
     /// that the write starts holds this one object: a write of empty data over a combined tuning or a module tuning
     /// file starts the check of every notice that is shown, and the status line of the last check counts the notices
     /// of all of them (<see cref="NotReadAsTuningStatus"/>). A line for each check would name only the SimData of the
-    /// check that ends last. Used on the UI thread only (<see cref="ApplySimDataCheck"/>).
+    /// check that ends last. A review that takes such a check over adds to the list in its place
+    /// (<see cref="ReviewSimDataAsync"/>, GitHub issue 373). Used on the UI thread only
+    /// (<see cref="NotReadAsTuningLine"/>).
     /// </summary>
     /// <param name="key">The key of the written resource.</param>
     private sealed class SimDataNotTuningWrite(ResourceKey key)
@@ -178,7 +182,8 @@ public partial class MainWindowViewModel
         /// The write that gave a resource data that the check does not read as tuning (empty data, or data that
         /// <see cref="SimDataCheckInput.CanBeTuning"/> says no to), or null. When the check then removes a notice
         /// that was shown because its SimData has no tuning now, the status says why
-        /// (<see cref="NotReadAsTuningStatus"/>, GitHub issue 369).
+        /// (<see cref="NotReadAsTuningStatus"/>, GitHub issue 369). A review that takes the check over gets this record
+        /// from <see cref="CancelSimDataChecks"/> and gives the sentence in its place (GitHub issue 373).
         /// </summary>
         public SimDataNotTuningWrite? NotReadAsTuning { get; } = notReadAsTuning;
 
@@ -1097,12 +1102,14 @@ public partial class MainWindowViewModel
     /// Cancels the check of each instance of <paramref name="instances"/> (null: of every instance) that still waits or
     /// runs, and takes it out of the table. Under the lock of the table, as <see cref="StartSimDataCheck"/>: a run
     /// disposes its token source only after it left the table (<see cref="RunSimDataCheckAsync"/>). The cancelled run
-    /// ends at its next check of the token, with no result and no status.
+    /// ends at its next check of the token, with no result and no status. A review that takes the checks over gives
+    /// the status of each record of a write that the check does not read as tuning in their place
+    /// (<see cref="ReviewSimDataAsync"/>, GitHub issue 373).
     /// </summary>
-    /// <returns>The instances whose check was cancelled.</returns>
-    private HashSet<ulong> CancelSimDataChecks(HashSet<ulong>? instances)
+    /// <returns>The instances whose check was cancelled, and the record of each such check that has one.</returns>
+    private SimDataTakeover CancelSimDataChecks(HashSet<ulong>? instances)
     {
-        var cancelled = new HashSet<ulong>();
+        var takeover = new SimDataTakeover([], []);
         lock (_simDataChecks)
         {
             foreach (var (instance, run) in _simDataChecks.ToList())
@@ -1110,12 +1117,21 @@ public partial class MainWindowViewModel
                 if (instances is not null && !instances.Contains(instance)) continue;
                 _simDataChecks.Remove(instance);
                 run.Cts.Cancel();
-                cancelled.Add(instance);
+                takeover.Instances.Add(instance);
+                if (run.NotReadAsTuning is { } record) takeover.NotReadAsTuning[instance] = record;
             }
         }
 
-        return cancelled;
+        return takeover;
     }
+
+    /// <summary>The checks that <see cref="CancelSimDataChecks"/> cancelled.</summary>
+    /// <param name="Instances">The instances whose check was cancelled.</param>
+    /// <param name="NotReadAsTuning">The record of a write that the check does not read as tuning
+    /// (<see cref="SimDataCheckRun.NotReadAsTuning"/>) of each cancelled check that has one, by instance. The checks
+    /// that one write started share one record.</param>
+    private readonly record struct SimDataTakeover(HashSet<ulong> Instances,
+        Dictionary<ulong, SimDataNotTuningWrite> NotReadAsTuning);
 
     /// <summary>
     /// Cancels every check and hides the notice: the package was closed, or another one was opened
@@ -1323,18 +1339,35 @@ public partial class MainWindowViewModel
 
             StatusMessage = status;
         }
-        else if (notReadAsTuning is { } written)
+        else if (notReadAsTuning is { } written
+            && NotReadAsTuningLine(package, written,
+                noTuning.Where(id => shownBefore.ContainsKey(id) && !_simDataNotices.ContainsKey(id))
+                    .Select(id => shownBefore[id]).ToList()) is { } line)
         {
-            var gone = noTuning.Where(id => shownBefore.ContainsKey(id) && !_simDataNotices.ContainsKey(id)).ToList();
-            var live = package.Resources.Where(e => !e.IsDeleted && e.Key == written.Key).ToList();
-            if (gone.Count > 0 && live.Count > 0)
-            {
-                // The checks of one write share the list: the line of the last one counts the notices of all of them.
-                written.Gone.AddRange(gone.Select(id => shownBefore[id]));
-                StatusMessage = NotReadAsTuningStatus(written.Gone.Count == 1 ? written.Gone[0] : null, written.Gone.Count,
-                    written.Key, empty: live.All(e => e.MemorySize == 0));
-            }
+            StatusMessage = line;
         }
+    }
+
+    /// <summary>
+    /// The sentence of <see cref="NotReadAsTuningStatus"/> for one record of a write that the check does not read as
+    /// tuning, after a pass of a check (<see cref="ApplySimDataCheck"/>) or of a review that took the check over
+    /// (<see cref="ReviewSimDataAsync"/>, GitHub issue 373). Null when no notice went in this pass, or when the package
+    /// holds no live entry with the written key now (it was marked deleted since the write): the sentence would name
+    /// a resource that the package no longer holds. Else it adds the names to <see cref="SimDataNotTuningWrite.Gone"/>:
+    /// the passes of one write share the list, so the sentence of the last one counts the notices of all of them.
+    /// </summary>
+    /// <param name="package">The open package.</param>
+    /// <param name="written">The record of the write.</param>
+    /// <param name="goneNow">The name of each notice that was shown before this pass and that the pass removed,
+    /// because its SimData has no tuning now while every combined tuning could be read.</param>
+    private static string? NotReadAsTuningLine(DbpfPackage package, SimDataNotTuningWrite written, List<string> goneNow)
+    {
+        if (goneNow.Count == 0) return null;
+        var live = package.Resources.Where(e => !e.IsDeleted && e.Key == written.Key).ToList();
+        if (live.Count == 0) return null;
+        written.Gone.AddRange(goneNow);
+        return NotReadAsTuningStatus(written.Gone.Count == 1 ? written.Gone[0] : null, written.Gone.Count,
+            written.Key, empty: live.All(e => e.MemorySize == 0));
     }
 
     /// <summary>
@@ -1689,6 +1722,15 @@ public partial class MainWindowViewModel
     /// or runs (every check, for a review of the whole package): it cancels the check and makes the notice that the
     /// check would have made. A review that is stopped, or whose package closes, during the dry run takes over no
     /// check: the check then runs as before.</para>
+    /// <para>A check that it takes over can carry the record of a write that the check does not read as tuning
+    /// (<see cref="SimDataCheckRun.NotReadAsTuning"/>). When a notice of that instance was shown, and the review
+    /// removes it because its SimData has no tuning now while every combined tuning can be read, the review gives the
+    /// sentence that the check would have given (<see cref="NotReadAsTuningLines"/>, GitHub issue 373). Before, the
+    /// notice went with no word. With nothing to review, the sentences come after the status of the review. When the
+    /// dialog opens, each is a line of the dialog above the SimData (<see cref="SimDataReviewLineKind.Note"/>): the
+    /// statuses after the dialog report the write, and the line stays in view while the user decides. With no SimData
+    /// of the instances in the package, no sentence comes: a notice of a SimData that is gone is not the case of no
+    /// tuning.</para>
     /// </remarks>
     private async Task ReviewSimDataAsync(HashSet<ulong>? instances, SimDataReviewScope reviewScope)
     {
@@ -1717,8 +1759,8 @@ public partial class MainWindowViewModel
         int count = 0;
         bool stopped = false;
 
-        // The instances whose check after a commit this review took over (see below).
-        HashSet<ulong> takenOver = [];
+        // The checks after a commit that this review took over (see below).
+        var takenOver = new SimDataTakeover([], []);
         try
         {
             (int Saves, int Holders, int Changes) readMarks;
@@ -1751,7 +1793,9 @@ public partial class MainWindowViewModel
             // refused value, though the user saw that and chose. So the review takes the check over: it cancels it
             // and makes the notice that the check would have made (ApplySimDataVerdicts). A check that a write
             // starts after this point is not cancelled. Only when the package did not change since the reads (it
-            // cannot, while the review holds the busy state): else the check runs, as it would have.
+            // cannot, while the review holds the busy state): else the check runs, as it would have. The record of a
+            // write that the check does not read as tuning comes with it, for the sentence that the check would have
+            // given (GitHub issue 373).
             if (PackageMarks() == readMarks) takenOver = CancelSimDataChecks(instances);
         }
         catch (OperationCanceledException) when (busy.IsStopRequested)
@@ -1795,6 +1839,14 @@ public partial class MainWindowViewModel
             return;
         }
 
+        // The names of the notices that are shown before the pass, of each instance whose check the review took over
+        // and that carries the record of a write that the check does not read as tuning (as ApplySimDataCheck does).
+        var shownBefore = takenOver.NotReadAsTuning.Count == 0
+            ? []
+            : _simDataNotices.Where(n => takenOver.NotReadAsTuning.ContainsKey(n.Key.Key.Instance) && IsShown(n.Value))
+                .ToDictionary(n => n.Key, n => n.Value.Name);
+        var noTuning = new List<SimDataId>();
+
         var items = new List<SimDataReviewItem>();
         var tuningErrors = new List<SimDataReviewLine>();
         var verdicts = new Dictionary<SimDataId, SimDataVerdict>();
@@ -1823,7 +1875,15 @@ public partial class MainWindowViewModel
         {
             var (place, sameKey) = lookup.PlaceOf(entry);
             string name = NameOfSimData(entry, result.TuningName, lookup);
-            verdicts[new SimDataId(entry.Key, place)] = ReviewVerdict(result, entry, name, tuningErrors.Count > 0);
+            var id = new SimDataId(entry.Key, place);
+            var verdict = ReviewVerdict(result, entry, name, tuningErrors.Count > 0);
+            verdicts[id] = verdict;
+            if (result.Outcome == SimDataUpdateOutcome.NoTuning && verdict.Kind == SimDataVerdictKind.Agrees
+                && shownBefore.ContainsKey(id))
+            {
+                noTuning.Add(id);
+            }
+
             if (result.Updated.Count > 0 || result.Refused.Count > 0 || result.Outcome == SimDataUpdateOutcome.Error)
                 items.Add(new SimDataReviewItem(result, entry, name, place, sameKey));
         }
@@ -1831,17 +1891,20 @@ public partial class MainWindowViewModel
         // The number of this pass marks each notice that the review saw: Update removes only those (no await between).
         // A SimData of an instance whose check the review took over gets the notice that the check would have made:
         // it stays when the user cancels the dialog, or when the review has nothing to show.
-        long reviewPass = ApplySimDataVerdicts(instances, verdicts, complete, addNewFor: takenOver);
+        long reviewPass = ApplySimDataVerdicts(instances, verdicts, complete, addNewFor: takenOver.Instances);
+        var notes = NotReadAsTuningLines(package, takenOver, noTuning, shownBefore);
         if (items.Count == 0)
         {
-            StatusMessage = NothingToReviewStatus(simDataResults.Select(r => r.Result.Outcome).ToList(), count,
+            string nothing = NothingToReviewStatus(simDataResults.Select(r => r.Result.Outcome).ToList(), count,
                 reviewScope, tuningErrors.Count > 0 ? tuningErrors[0].Text : null);
+            StatusMessage = string.Join(" ", [nothing, .. notes]);
             return;
         }
 
         // The check ended: the status must not say that it still runs while the dialog is open.
         StatusMessage = $"SimData checked: {SimDataUpdateReviewViewModel.Count(items.Count, "SimData resource")} to review";
-        var review = new SimDataUpdateReviewViewModel(items, package.IsReadOnly, tuningErrors);
+        var review = new SimDataUpdateReviewViewModel(items, package.IsReadOnly, tuningErrors,
+            [.. notes.Select(n => new SimDataReviewLine(n, SimDataReviewLineKind.Note))]);
         if (!await ResourceOpsDialogs.ShowSimDataUpdateAsync(review) || !review.CanUpdate)
         {
             StatusMessage = SimDataNotUpdatedStatus;
@@ -1862,6 +1925,44 @@ public partial class MainWindowViewModel
 
         // The dry run took the snapshot of the pairing with each input that had a SimData (count > 0 here).
         await WriteSimDataUpdatesAsync(review, scope, pairing!, session, reviewPass);
+    }
+
+    /// <summary>
+    /// The sentences of the records of a write that the check does not read as tuning, which the checks that a review
+    /// took over carried (<see cref="ReviewSimDataAsync"/>, GitHub issue 373): one for each record whose notices went
+    /// in the pass of the review, by the rules of the check (<see cref="NotReadAsTuningLine"/>). In the order of the
+    /// first SimData of each record in the package. Call it right after <see cref="ApplySimDataVerdicts"/>.
+    /// </summary>
+    /// <param name="package">The open package.</param>
+    /// <param name="takenOver">The checks that the review took over.</param>
+    /// <param name="noTuning">The SimData of the pass that have no tuning while every combined tuning could be read,
+    /// and whose notice was shown before the pass, in the order of the package.</param>
+    /// <param name="shownBefore">The name of each such notice before the pass.</param>
+    private List<string> NotReadAsTuningLines(DbpfPackage package, SimDataTakeover takenOver, List<SimDataId> noTuning,
+        Dictionary<SimDataId, string> shownBefore)
+    {
+        // The checks that one write started share one record, so the names are grouped by the record.
+        var byRecord = new List<(SimDataNotTuningWrite Record, List<string> Gone)>();
+        foreach (var id in noTuning)
+        {
+            if (_simDataNotices.ContainsKey(id)
+                || !takenOver.NotReadAsTuning.TryGetValue(id.Key.Instance, out var record))
+            {
+                continue;
+            }
+
+            int at = byRecord.FindIndex(r => ReferenceEquals(r.Record, record));
+            if (at < 0) byRecord.Add((record, [shownBefore[id]]));
+            else byRecord[at].Gone.Add(shownBefore[id]);
+        }
+
+        var lines = new List<string>();
+        foreach (var (record, gone) in byRecord)
+        {
+            if (NotReadAsTuningLine(package, record, gone) is { } line) lines.Add(line);
+        }
+
+        return lines;
     }
 
     /// <summary>

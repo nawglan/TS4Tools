@@ -49,6 +49,59 @@ Links:
 - The issue, the pull request, the design document.
 ```
 
+## D-0020: a review that takes over the check of a write that is not tuning says why a notice went
+
+- Date: 2026-12-27
+- Written: 2026-12-27
+- Status: accepted
+
+Context: A write of data that the SimData check does not read as tuning starts a check that carries a record of the
+write (D-0012). When that check removes a notice because the SimData has no tuning now, the status line says why. A
+review ("Review and Update..." of the notice, or Tools > Update SimData from Tuning) takes over each check of its
+instances that still waits or runs, and that check then ends with no result. The record did not go to the review, so
+the notice went with no word (issue [#373](https://github.com/nawglan/TS4Tools/issues/373)). The time for this is
+short: the check starts as soon as the application is idle, and the user must start the review before it ends.
+
+Decision:
+
+- When the review cancels the checks that it takes over, it gets the record of each check that has one, by instance.
+  The checks that one write started share one record. A close of the package or another package ignores the records.
+- Before the review applies its verdicts to the notices, it notes the notices that are shown of each instance with a
+  record. After that, it uses the rule of the check: a sentence comes for a record when at least one of those notices
+  went because its SimData has no tuning now while every combined tuning could be read, and the package still holds
+  a live entry with the written key. The names go into the list of the record, and the sentence is the one of the
+  check: it names the SimData when one notice went, else it counts them, and it says that the resource is empty when
+  every live entry with the key is empty. The check and the review call one method for this rule. An error line of
+  the check still wins over its sentence.
+- When the review has nothing to show, the sentences come after its status, in the order of the first SimData of
+  each record in the package, each after a space.
+- When the dialog of the review opens, each sentence is a line of the dialog, after the lines of the tuning that
+  cannot be read and above the SimData. It is bold, as the lines of the tuning that cannot be read are, and Copy takes
+  it. The statuses after the dialog (Cancel, Update) do not change.
+- When the package holds no SimData of the instances of the review, no sentence comes: a notice of a SimData that is
+  gone is not the case of no tuning.
+- A review that is stopped takes over no check, so the check runs and gives its sentence as before.
+
+Options that were not taken:
+
+- Keep the last sentence of the consequences of D-0012 (the review sets no line). The notice would go with no word,
+  in exactly the case that D-0012 gave the status line for.
+- A status line after the dialog. The statuses after the dialog report the write, and the line of the dialog stays in
+  view while the user decides.
+- Give the record to a later check in the place of the review. The review already applied its verdict to the
+  notices, so no later check runs for them.
+
+Consequences: The status of a review with nothing to show gets longer. A record whose other checks ended before the
+review already holds their notices, and the sentence of the review counts them too, as the sentence of the last check
+does.
+
+Links:
+
+- [`MainWindowViewModel.SimDataCheck.cs`](src/TS4Tools.UI/ViewModels/MainWindowViewModel.SimDataCheck.cs),
+  `CancelSimDataChecks`, `NotReadAsTuningLine`, `ReviewSimDataAsync`
+- Entry D-0012, the status line for a write of data that is not tuning
+- Issue [#373](https://github.com/nawglan/TS4Tools/issues/373)
+
 ## D-0019: the SimData check reads a plain tuning in UTF-16 and with any length of text before its first element
 
 - Date: 2026-12-27
@@ -540,7 +593,7 @@ Links:
 - Date: 2026-12-24
 - Written: 2026-12-24
 - Status: accepted, in part replaced by D-0019 (a plain tuning in UTF-16 is tuning for the check, and the second
-  sentence of the status line)
+  sentence of the status line) and by D-0020 (a review that takes over the check gives the reason)
 
 Context: The check after a commit started only when the written data was tuning by
 `SimDataCheckInput.CanBeTuning` or was a SimData. A commit that put other data in the place of a tuning (a plain

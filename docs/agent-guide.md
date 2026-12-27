@@ -1378,7 +1378,9 @@ no XML, or XML with another first element. The application then checks each SimD
 empty data in the place of a combined tuning or a module tuning file, it checks each SimData that has a notice. When
 a notice goes because the SimData has no tuning now, the status line names the resource. For empty data, the line says
 that the resource is empty. For other data, it says that the check reads tuning only as XML of at most 32 MiB, in
-UTF-8 or UTF-16, whose first element is `<I>` or `<M>`.
+UTF-8 or UTF-16, whose first element is `<I>` or `<M>`. A review that starts before that check ends takes the check
+over and gives the same sentence: after its status when nothing differs, else as a line of its dialog above the
+SimData.
 
 What it reads: the same paths as `simdata check`, by the same code. It pairs each SimData with its tuning by the same
 rules, gives the same errors and warnings, and hides the profile folder on stderr in the same way.
