@@ -218,7 +218,7 @@ public sealed class ShellEditTests
         Path.GetDirectoryName(editorFile).Should().Be(
             Path.GetDirectoryName(Path.Combine("/mock/documents", "TS4Tools", "Edits", "x")));
         vm.StatusMessage.Should().Be(
-            $"Text editor error: the file is in use. The edited data was kept: {{Documents}}{editorFile!["/mock/documents".Length..]}");
+            $"Text editor error: the file is in use. The edited data was kept: {{Documents}}{editorFile!["/mock/documents".Length..]}. {ExternalEditFolder.KeptFileHint}");
         mockFs.BeforeReadBytes = null;
     }
 
@@ -307,7 +307,7 @@ public sealed class ShellEditTests
         vm.Resources.Should().BeEmpty("the new package is not changed");
         var kept = mockFs.SingleFileWith(edited);
         vm.StatusMessage.Should().Be(
-            $"Text editor changes not committed: the package is no longer open. The edited data was kept: {kept}");
+            $"Text editor changes not committed: the package is no longer open. The edited data was kept: {kept}. {ExternalEditFolder.KeptFileHint}");
     }
 
     [Fact]
@@ -368,7 +368,7 @@ public sealed class ShellEditTests
         vm.Resources.Should().BeEmpty("the new package is not changed");
         var kept = mockFs.SingleFileWith(edited);
         vm.StatusMessage.Should().Be(
-            $"Hex editor changes not applied: the resource is no longer in the open package. The edited data was kept: {kept}");
+            $"Hex editor changes not applied: the resource is no longer in the open package. The edited data was kept: {kept}. {ExternalEditFolder.KeptFileHint}");
     }
 
     [Fact]
@@ -512,7 +512,7 @@ public sealed class ShellEditTests
         await vm.EditInTextEditorCommand.ExecuteAsync(null);
 
         mockFs.SingleFileWith(edited).Should().Be(editorFile);
-        vm.StatusMessage.Should().Be($"Text editor error: the file is in use. The edited data was kept: {editorFile}");
+        vm.StatusMessage.Should().Be($"Text editor error: the file is in use. The edited data was kept: {editorFile}. {ExternalEditFolder.KeptFileHint}");
         vm.IsPackageDirty.Should().BeFalse();
         mockFs.BeforeReadBytes = null;
         (await vm.ConfirmClosePackageAsync()).Should().BeTrue("the failed edit is not pending");
@@ -537,7 +537,7 @@ public sealed class ShellEditTests
         await vm.ExecuteHexEditorAsync();
 
         mockFs.SingleFileWith(edited).Should().Be(editorFile);
-        vm.StatusMessage.Should().Be($"Hex editor error: the file is in use. The edited data was kept: {editorFile}");
+        vm.StatusMessage.Should().Be($"Hex editor error: the file is in use. The edited data was kept: {editorFile}. {ExternalEditFolder.KeptFileHint}");
         vm.IsPackageDirty.Should().BeFalse();
         mockFs.BeforeReadBytes = null;
         (await vm.ConfirmClosePackageAsync()).Should().BeTrue("the failed edit is not pending");
@@ -631,7 +631,7 @@ public sealed class ShellEditTests
 
         fs.SingleFileWith(edited).Should().Be(files.Should().ContainSingle().Subject);
         vm.StatusMessage.Should().Be(
-            $"Hex editor changes not applied: the resource is no longer in the open package. The edited data was kept: {files[0]}");
+            $"Hex editor changes not applied: the resource is no longer in the open package. The edited data was kept: {files[0]}. {ExternalEditFolder.KeptFileHint}");
     }
 
     [Fact]
@@ -649,7 +649,7 @@ public sealed class ShellEditTests
         var kept = fs.SingleFileWith(edited);
         kept.Should().NotBe(files[0]);
         vm.StatusMessage.Should().Be(
-            $"Hex editor changes not applied: the resource is no longer in the open package. The edited data was kept: {kept}");
+            $"Hex editor changes not applied: the resource is no longer in the open package. The edited data was kept: {kept}. {ExternalEditFolder.KeptFileHint}");
     }
 
     [Fact]
@@ -688,7 +688,7 @@ public sealed class ShellEditTests
 
         // The refused close set the status during the write, so the path is in a message of its own.
         vm.StatusMessage.Should().Be(
-            $"Changes from an external program were not applied. The edited data was kept: {fs.SingleFileWith(edited)}");
+            $"Changes from an external program were not applied. The edited data was kept: {fs.SingleFileWith(edited)}. {ExternalEditFolder.KeptFileHint}");
     }
 
     [Fact]
@@ -710,7 +710,7 @@ public sealed class ShellEditTests
             });
 
         vm.StatusMessage.Should().Be(
-            $"Changes from an external program were not applied. The edited data was kept: {fs.SingleFileWith(edited)}");
+            $"Changes from an external program were not applied. The edited data was kept: {fs.SingleFileWith(edited)}. {ExternalEditFolder.KeptFileHint}");
     }
 
     [Fact]
@@ -758,7 +758,7 @@ public sealed class ShellEditTests
 
         mockFs.WrittenFiles.Should().ContainKey(editorFile!);
         vm.StatusMessage.Should().Be(
-            $"Hex editor error: the file is in use. The file of the editor was kept, because it can hold changes: {editorFile}");
+            $"Hex editor error: the file is in use. The file of the editor was kept, because it can hold changes: {editorFile}. Tools > Open Kept Edits Folder opens its folder.");
     }
 
     [Fact]
@@ -923,7 +923,7 @@ public sealed class ShellEditTests
         await vm.EditInTextEditorCommand.ExecuteAsync(null);
 
         mockFs.SingleFileWith(second).Should().Be(editorFile);
-        vm.StatusMessage.Should().EndWith($". The edited data was kept: {editorFile}");
+        vm.StatusMessage.Should().EndWith($". The edited data was kept: {editorFile}. {ExternalEditFolder.KeptFileHint}");
     }
 
     [Fact]
@@ -950,7 +950,7 @@ public sealed class ShellEditTests
 
         var kept = mockFs.SingleFileWith(edited);
         vm.StatusMessage.Should().Be(
-            $"Hex editor changes not applied: the resource is no longer in the open package. The edited data was kept: {kept}");
+            $"Hex editor changes not applied: the resource is no longer in the open package. The edited data was kept: {kept}. {ExternalEditFolder.KeptFileHint}");
     }
 
     [Fact]
@@ -1214,8 +1214,8 @@ public sealed class ShellEditTests
         await vm.EditInTextEditorCommand.ExecuteAsync(null);
 
         const string Marker = "Text editor error: before the commit. The edited data was kept: ";
-        vm.StatusMessage.Should().StartWith(Marker);
-        mockFs.WrittenFiles[vm.StatusMessage[Marker.Length..]].Should().Equal(edited);
+        vm.StatusMessage.Should().StartWith(Marker).And.EndWith($". {ExternalEditFolder.KeptFileHint}");
+        mockFs.WrittenFiles[vm.StatusMessage[Marker.Length..^(ExternalEditFolder.KeptFileHint.Length + 2)]].Should().Equal(edited);
         vm.ExternalEditsPendingForTesting.Should().Be(0);
         vm.IsPackageDirty.Should().BeFalse();
 
@@ -1244,8 +1244,8 @@ public sealed class ShellEditTests
         await vm.ExecuteHexEditorAsync();
 
         const string Marker = "Hex editor error: before the commit. The edited data was kept: ";
-        vm.StatusMessage.Should().StartWith(Marker);
-        mockFs.WrittenFiles[vm.StatusMessage[Marker.Length..]].Should().Equal(edited);
+        vm.StatusMessage.Should().StartWith(Marker).And.EndWith($". {ExternalEditFolder.KeptFileHint}");
+        mockFs.WrittenFiles[vm.StatusMessage[Marker.Length..^(ExternalEditFolder.KeptFileHint.Length + 2)]].Should().Equal(edited);
         vm.ExternalEditsPendingForTesting.Should().Be(0);
         vm.IsPackageDirty.Should().BeFalse();
 

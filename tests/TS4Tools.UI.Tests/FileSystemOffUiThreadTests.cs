@@ -518,7 +518,7 @@ public sealed class FileSystemOffUiThreadTests : IDisposable
         await RunWithBlockedCallAsync(gate, "FileExists", () => vm.EditInTextEditorCommand.ExecuteAsync(null));
 
         vm.StatusMessage.Should().Be(
-            $"Text editor error: the file is in use. The edited data was kept: {ErrorText.Redact(editorFile!)}");
+            $"Text editor error: the file is in use. The edited data was kept: {ErrorText.Redact(editorFile!)}. {ExternalEditFolder.KeptFileHint}");
         _fileSystem.SingleFileWith(edited).Should().Be(editorFile);
         await DisposeOnUiAsync(vm);
     }
@@ -544,7 +544,7 @@ public sealed class FileSystemOffUiThreadTests : IDisposable
             });
 
         vm.StatusMessage.Should().Be(
-            $"Changes from an external program were not applied. The edited data was kept: {ErrorText.Redact(editorFile!)}",
+            $"Changes from an external program were not applied. The edited data was kept: {ErrorText.Redact(editorFile!)}. {ExternalEditFolder.KeptFileHint}",
             "the note about the file does not go onto the end of the status of another operation");
         await DisposeOnUiAsync(vm);
     }

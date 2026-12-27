@@ -741,7 +741,7 @@ public sealed class PropertyGridOutsideChangeTests : IAsyncDisposable
         holder.Payload.Should().Equal(1, 2);
         notices.Should().HaveCount(2);
         notices[1].Text.Should().StartWith("Hex edit of Payload not applied: its property grid row is gone")
-            .And.EndWith($"The edited data was kept: {ErrorText.Redact(kept)}");
+            .And.EndWith($"The edited data was kept: {ErrorText.Redact(kept)}. Tools > Open Kept Edits Folder opens its folder.");
         notices[1].KeptFile.Should().Be(kept, "the receiver gets the full path, to keep the notice in view");
     }
 
@@ -812,7 +812,7 @@ public sealed class PropertyGridOutsideChangeTests : IAsyncDisposable
         File.Exists(file).Should().BeTrue("the file is the only copy of the edit");
         var notice = notices.Should().ContainSingle().Subject;
         notice.KeptFile.Should().Be(file);
-        notice.Text.Should().Contain(reason).And.EndWith($"The edited data was kept: {ErrorText.Redact(file)}");
+        notice.Text.Should().Contain(reason).And.EndWith($"The edited data was kept: {ErrorText.Redact(file)}. {ExternalEditFolder.KeptFileHint}");
     }
 
     /// <summary>A file that is gone after the editor ended holds no edit: the notice does not say that data was kept.</summary>
@@ -850,7 +850,7 @@ public sealed class PropertyGridOutsideChangeTests : IAsyncDisposable
         var notice = notices.Should().ContainSingle().Subject;
         notice.KeptFile.Should().Be(file);
         notice.Text.Should().StartWith("Hex edit of Payload failed: ")
-            .And.EndWith($"The edited data was kept: {ErrorText.Redact(file)}");
+            .And.EndWith($"The edited data was kept: {ErrorText.Redact(file)}. {ExternalEditFolder.KeptFileHint}");
         File.Exists(file).Should().BeTrue();
     }
 
@@ -1080,7 +1080,7 @@ public sealed class PropertyGridOutsideChangeTests : IAsyncDisposable
         // The text names the resource of the grid, because another resource is on screen now.
         var expected = vm.StatusMessage;
         expected.Should().Contain($": Hex edit of {row.Name} not applied: its property grid row is gone")
-            .And.EndWith($"The edited data was kept: {ErrorText.Redact(kept)}");
+            .And.EndWith($"The edited data was kept: {ErrorText.Redact(kept)}. {ExternalEditFolder.KeptFileHint}");
         expected.Should().NotStartWith("Hex edit", "the name of the resource comes first");
         // The status line can be replaced by the next status, so a dialog shows the same text.
         _opsDialogs.Messages.Should().Equal(expected);
@@ -1125,8 +1125,8 @@ public sealed class PropertyGridOutsideChangeTests : IAsyncDisposable
         await vm.PropertyGridNoticeTask;
 
         _opsDialogs.Messages.Should().HaveCount(2);
-        _opsDialogs.Messages[0].Should().EndWith("ts4tools_one.bin");
-        _opsDialogs.Messages[1].Should().EndWith("ts4tools_two.bin");
+        _opsDialogs.Messages[0].Should().EndWith($"ts4tools_one.bin. {ExternalEditFolder.KeptFileHint}");
+        _opsDialogs.Messages[1].Should().EndWith($"ts4tools_two.bin. {ExternalEditFolder.KeptFileHint}");
     }
 
     /// <summary>A notice with no kept file is a status line only: no data is at risk, so no dialog interrupts.</summary>

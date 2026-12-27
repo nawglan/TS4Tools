@@ -274,7 +274,7 @@ public sealed class KeptEditsFolderTests
 
         Path.GetDirectoryName(editorFile).Should().Be(MockTempFolder);
         fs.WrittenFiles.Keys.Should().NotContain(f => f.StartsWith(MockEditsFolder, StringComparison.Ordinal));
-        vm.StatusMessage.Should().Be($"Text editor error: the file is in use. The edited data was kept: {editorFile}");
+        vm.StatusMessage.Should().Be($"Text editor error: the file is in use. The edited data was kept: {editorFile}. Tools > Open Kept Edits Folder opens its folder.");
         fs.BeforeReadBytes = null;
         await vm.DisposeAsync();
     }

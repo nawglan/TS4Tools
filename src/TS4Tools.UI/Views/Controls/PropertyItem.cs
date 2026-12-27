@@ -396,11 +396,11 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
     /// </remarks>
     /// <param name="keptFile">
     /// The file that keeps data that was not applied, or null. The text of the notice gets a sentence that names
-    /// it, so the text and <see cref="PropertyNotice.KeptFile"/> cannot differ.
+    /// it and the command that opens its folder, so the text and <see cref="PropertyNotice.KeptFile"/> cannot differ.
     /// </param>
     internal void Notify(string text, string? keptFile = null)
     {
-        if (keptFile != null) text = $"{text} The edited data was kept: {ErrorText.Redact(keptFile)}";
+        if (keptFile != null) text = $"{text} The edited data was kept: {ErrorText.Redact(keptFile)}. {ExternalEditFolder.KeptFileHint}";
         if (_tree.Notice is not { } receiver)
         {
             // A grid with no receiver (a design-time grid, a test row). A developer still sees the line.

@@ -1706,7 +1706,7 @@ public sealed class BusyStateTests : IDisposable
         Path.GetFileName(kept).Should().StartWith($"{ExternalEditFile.Stem(key)}_20310203-040506-007Z_",
             "the time in the name is that of the clock of the view model");
         vm.StatusMessage.Should().Be(
-            $"Test helper changes not committed: the package is no longer open. The edited data was kept: {kept}");
+            $"Test helper changes not committed: the package is no longer open. The edited data was kept: {kept}. {ExternalEditFolder.KeptFileHint}");
         await vm.DisposeAsync();
     }
 
@@ -2187,7 +2187,8 @@ public sealed class BusyStateTests : IDisposable
 
             const string Marker = ". The edited data was kept: ";
             vm.StatusMessage.Should().StartWith("Helper error: ").And.Contain(Marker);
-            var kept = vm.StatusMessage[(vm.StatusMessage.IndexOf(Marker, StringComparison.Ordinal) + Marker.Length)..];
+            vm.StatusMessage.Should().EndWith($". {ExternalEditFolder.KeptFileHint}");
+            var kept = vm.StatusMessage[(vm.StatusMessage.IndexOf(Marker, StringComparison.Ordinal) + Marker.Length)..^(ExternalEditFolder.KeptFileHint.Length + 2)];
             File.Exists(kept).Should().BeTrue("the status must give a file that exists");
             vm.IsPackageDirty.Should().BeFalse("nothing was applied");
             (await vm.PrepareWindowCloseAsync()).Should().BeTrue("the edit is not pending any more");
@@ -2216,7 +2217,8 @@ public sealed class BusyStateTests : IDisposable
 
             const string Marker = ". The file of the helper was kept, because it can hold changes: ";
             vm.StatusMessage.Should().StartWith("Helper error: ").And.Contain(Marker);
-            var kept = vm.StatusMessage[(vm.StatusMessage.IndexOf(Marker, StringComparison.Ordinal) + Marker.Length)..];
+            vm.StatusMessage.Should().EndWith($". {ExternalEditFolder.KeptFileHint}");
+            var kept = vm.StatusMessage[(vm.StatusMessage.IndexOf(Marker, StringComparison.Ordinal) + Marker.Length)..^(ExternalEditFolder.KeptFileHint.Length + 2)];
             File.Exists(kept).Should().BeTrue("the status must give a file that exists");
         }
         finally

@@ -1285,7 +1285,7 @@ public sealed class ShellHelperTests : IDisposable
             var kept = FilesWithStem(stem).Should().ContainSingle().Subject;
             vm.StatusMessage.Should().Be(
                 "Helper error: Helper process exited with code 3. The edited data was kept: "
-                + TS4Tools.UI.ErrorText.Redact(kept));
+                + TS4Tools.UI.ErrorText.Redact(kept) + ". " + ExternalEditFolder.KeptFileHint);
             File.ReadAllText(kept).Should().EndWith("y\n");
             vm.ExternalEditsPendingForTesting.Should().Be(0);
             vm.IsPackageDirty.Should().BeFalse("the data of a helper that failed is not applied");
@@ -1322,7 +1322,7 @@ public sealed class ShellHelperTests : IDisposable
             var kept = FilesWithStem(stem).Should().ContainSingle().Subject;
             vm.StatusMessage.Should().Be(
                 "Helper error: Helper process exited with code 3. The edited data was kept: "
-                + TS4Tools.UI.ErrorText.Redact(kept));
+                + TS4Tools.UI.ErrorText.Redact(kept) + ". " + ExternalEditFolder.KeptFileHint);
             File.ReadAllBytes(kept)[0].Should().Be((byte)'z');
             vm.IsPackageDirty.Should().BeFalse();
             dialogs.CommitPrompts.Should().BeEmpty();
@@ -1348,8 +1348,8 @@ public sealed class ShellHelperTests : IDisposable
             await vm.ExecuteHelperAsync(helper);
 
             const string Marker = "Helper error: before the commit. The edited data was kept: ";
-            vm.StatusMessage.Should().StartWith(Marker);
-            var kept = vm.StatusMessage[Marker.Length..];
+            vm.StatusMessage.Should().StartWith(Marker).And.EndWith($". {ExternalEditFolder.KeptFileHint}");
+            var kept = vm.StatusMessage[Marker.Length..^(ExternalEditFolder.KeptFileHint.Length + 2)];
             fs.FileExists(kept).Should().BeTrue("the status must give the file with the data");
             fs.WrittenFiles[kept].Should().EndWith("y\n"u8.ToArray());
             vm.ExternalEditsPendingForTesting.Should().Be(0);
@@ -1561,7 +1561,8 @@ public sealed class ShellHelperTests : IDisposable
             vm.StatusMessage.Should().StartWith(
                 $"The window stays open, because Test helper for {resource} closed while the question was open. "
                 + "Close the window again. ").And.Contain(Marker);
-            var kept = vm.StatusMessage[(vm.StatusMessage.IndexOf(Marker, StringComparison.Ordinal) + Marker.Length)..];
+            vm.StatusMessage.Should().EndWith($". {ExternalEditFolder.KeptFileHint}");
+            var kept = vm.StatusMessage[(vm.StatusMessage.IndexOf(Marker, StringComparison.Ordinal) + Marker.Length)..^(ExternalEditFolder.KeptFileHint.Length + 2)];
             fs.FileExists(kept).Should().BeTrue("the status must still name the file with the data");
             fs.WrittenFiles[kept].Should().EndWith("y\n"u8.ToArray());
         }

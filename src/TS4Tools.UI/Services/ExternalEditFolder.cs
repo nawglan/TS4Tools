@@ -37,6 +37,13 @@ internal static class ExternalEditFolder
     internal const string FolderName = "Edits";
 
     /// <summary>
+    /// The sentence that every text about a kept file ends with, after the path: it names the command that finds
+    /// the file again (issue #377). One constant, so that the texts cannot differ. A text has the form
+    /// <c>... kept: &lt;path&gt;. </c> and then this sentence.
+    /// </summary>
+    internal const string KeptFileHint = "Tools > Open Kept Edits Folder opens its folder.";
+
+    /// <summary>
     /// The folder of kept edits, <c>&lt;Documents&gt;/TS4Tools/Edits</c>, or null when the system gives no Documents
     /// folder. The folder can be missing: <see cref="ForRunAsync"/> creates it.
     /// </summary>

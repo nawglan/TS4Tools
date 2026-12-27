@@ -156,7 +156,7 @@ public partial class MainWindowViewModel
     /// <summary>
     /// Puts the full text of the status bar on the clipboard (issue #253). The status bar cuts a long status, and its
     /// tooltip needs the mouse and cannot be copied, but the status can hold a path that the user needs, for example
-    /// "The edited data was kept: &lt;file&gt;".
+    /// "The edited data was kept: &lt;file&gt;. Tools &gt; Open Kept Edits Folder opens its folder.".
     /// </summary>
     /// <remarks>
     /// No legacy counterpart: s4pe has no status bar for these texts (its only status text is the progress label
@@ -1507,7 +1507,8 @@ public partial class MainWindowViewModel
         ExternalEditFile.NewName(key, extension, resourceName, Clock);
 
     /// <summary>
-    /// The end of a "changes not committed" status message: where the edited data was kept. The path is redacted
+    /// The end of a "changes not committed" status message: where the edited data was kept, and the command that opens
+    /// its folder (<see cref="ExternalEditFolder.KeptFileHint"/>, a sentence of its own after the path). The path is redacted
     /// (<see cref="ErrorText.Redact"/>): it is in the folder of kept edits below the Documents folder, or in the temp
     /// folder, and both are below the user profile on most systems. The message reports a failure that users paste
     /// into issues.
@@ -1515,7 +1516,7 @@ public partial class MainWindowViewModel
     /// <param name="path">The file that holds the data, or null if it could not be kept.</param>
     private static string KeptMessage(string? path) => path == null
         ? ". The edited data could not be kept"
-        : $". The edited data was kept: {ErrorText.Redact(path)}";
+        : $". The edited data was kept: {ErrorText.Redact(path)}. {ExternalEditFolder.KeptFileHint}";
 
     /// <summary>
     /// The end of the status message of a change from outside the built-in editor (the text editor, a helper, the
@@ -1535,7 +1536,7 @@ public partial class MainWindowViewModel
     /// <param name="path">The file of the program.</param>
     /// <param name="program">The kind of program that the file belongs to: "editor" or "helper".</param>
     private static string MaybeKeptMessage(string path, string program = "editor") =>
-        $". The file of the {program} was kept, because it can hold changes: {ErrorText.Redact(path)}";
+        $". The file of the {program} was kept, because it can hold changes: {ErrorText.Redact(path)}. {ExternalEditFolder.KeptFileHint}";
 
     /// <summary>The status texts of the caller of <see cref="AfterEditAsync"/>.</summary>
     /// <param name="Committed">The text when the data is in the package, such as "Resource updated from text editor".
