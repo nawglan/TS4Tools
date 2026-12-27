@@ -183,6 +183,63 @@ public class SimDataCheckCliTests
         run.Err.Should().Contain("in 1 input(s)");
     }
 
+    /// <summary>The tuning of buff_b in another form: an encoding with its byte order mark, or a long comment first.</summary>
+    private static byte[] TuningInForm(string form)
+    {
+        string text = $"""<I c="Buff" i="buff" m="buffs.buff" n="buff_b" s="2">{Members}</I>""";
+        Encoding? encoding = form switch
+        {
+            "utf-16le" => new UnicodeEncoding(bigEndian: false, byteOrderMark: true),
+            "utf-16be" => new UnicodeEncoding(bigEndian: true, byteOrderMark: true),
+            "utf-32" => new UTF32Encoding(bigEndian: false, byteOrderMark: true),
+            _ => null,
+        };
+        if (encoding is null)
+            return Encoding.UTF8.GetBytes($"<!-- {new string('c', 5000)} -->{text}");
+        string name = form == "utf-32" ? "utf-32" : "utf-16";
+        return [.. encoding.GetPreamble(), .. encoding.GetBytes($"""<?xml version="1.0" encoding="{name}"?>{text}""")];
+    }
+
+    [Theory]
+    [InlineData("utf-16le")]
+    [InlineData("utf-16be")]
+    [InlineData("long comment")]
+    public async Task TuningInUtf16OrWithALongComment_IsCompared(string form)
+    {
+        // Up to 0.7.0 such a tuning was left out with no message, and the run gave exit code 0 (GitHub issue 372).
+        using var scratch = new Scratch();
+        var package = await TestPackages.CreateAsync(scratch.PathOf("mod.package"),
+        [
+            new(new ResourceKey(TuningType, 0, 2), TuningInForm(form)),
+            new(new ResourceKey(SimDataTuningCheck.SimDataTypeId, BuffGroup, 2), SimData("buff_b", 20)),
+        ]);
+
+        var run = await CliRunner.RunAsync("simdata", "check", package);
+
+        run.ExitCode.Should().Be(1);
+        run.Out.Should().Be($"differ {Q(package + ":545AC67A:0017E8F6:0000000000000002")} buff_b mood_weight tuning=3 simdata=20{Environment.NewLine}");
+        run.Err.Should().Contain("SimData without tuning in the input: 0, empty SimData skipped: 0, errors: 0, warnings: 0");
+    }
+
+    [Fact]
+    public async Task TuningInUtf32_IsLeftOut_AndTheSimDataHasNoTuning()
+    {
+        // The parser of the game does not read UTF-32, so the check does not take such data as tuning.
+        using var scratch = new Scratch();
+        var package = await TestPackages.CreateAsync(scratch.PathOf("mod.package"),
+        [
+            new(new ResourceKey(TuningType, 0, 2), TuningInForm("utf-32")),
+            new(new ResourceKey(SimDataTuningCheck.SimDataTypeId, BuffGroup, 2), SimData("buff_b", 20)),
+        ]);
+
+        var run = await CliRunner.RunAsync("simdata", "check", package, "--all");
+
+        run.ExitCode.Should().Be(0, run.Err);
+        run.Out.Should().BeEmpty();
+        run.Err.Should().Contain($"note: {Q(package + ":545AC67A:0017E8F6:0000000000000002")}: no tuning in the input");
+        run.Err.Should().Contain("SimData without tuning in the input: 1");
+    }
+
     [Fact]
     public async Task SimDataWithoutTuning_IsANoteAndNoFailure()
     {

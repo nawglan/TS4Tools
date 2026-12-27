@@ -2632,11 +2632,18 @@ public sealed class SimDataNoticeTests : IDisposable
 
     /// <summary>The status after a write of data that the check does not read as tuning over the tuning of buff_b.</summary>
     private const string TuningBNotReadAsTuningStatus =
-        "The SimData of buff_b is no longer compared with a tuning: the check does not read 6017E896:00000000:0000000000000002 as tuning. It reads tuning only as UTF-8 XML of at most 32 MiB whose first element (<I> or <M>) starts in the first 4 KiB: save a tuning in UTF-16 or another encoding as UTF-8, and keep the text before the first element short.";
+        "The SimData of buff_b is no longer compared with a tuning: the check does not read 6017E896:00000000:0000000000000002 as tuning. It reads tuning only as XML of at most 32 MiB, in UTF-8 or UTF-16, whose first element is <I> or <M>.";
 
     /// <summary>The status after a write of empty data over the tuning of buff_b.</summary>
     private const string TuningBEmptyStatus =
         "The SimData of buff_b is no longer compared with a tuning: 6017E896:00000000:0000000000000002 is empty.";
+
+    /// <summary>
+    /// The tuning of buff_b with mood weight <paramref name="moodWeight"/>, as UTF-32 text with a byte order mark. The
+    /// reader of the library reads it, and the quick test of the check refuses it.
+    /// </summary>
+    private static byte[] Utf32Tuning(int moodWeight) =>
+        [.. Encoding.UTF32.GetPreamble(), .. Encoding.UTF32.GetBytes(TuningText("buff_b", 2, moodWeight).Replace("utf-8", "utf-32"))];
 
     /// <summary>The tuning of buff_b with mood weight <paramref name="moodWeight"/>, as UTF-16 text with a byte order mark.</summary>
     private static byte[] Utf16Tuning(int moodWeight) =>
@@ -2646,14 +2653,14 @@ public sealed class SimDataNoticeTests : IDisposable
     private static readonly byte[] NotXml = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0x0D];
 
     [Fact]
-    public async Task Replace_OfTheTuningWithTheSameTuningAsUtf16_ChecksTheSimData_RemovesTheNotice_AndSaysWhy()
+    public async Task Replace_OfTheTuningWithTheSameTuningAsUtf32_ChecksTheSimData_RemovesTheNotice_AndSaysWhy()
     {
         // The notice comes from a real check: the commit of the tuning with mood weight 5 (the SimData has 20).
         var vm = await WithNoticeAsync(CreatePackage(moodB: 20), TuningText("buff_b", 2, 5));
         vm.SimDataNoticeText.Should().Be("The SimData of buff_b differs from its tuning in 1 value.");
         int started = vm.SimDataChecksStartedForTesting;
 
-        await ReplaceAsync(vm, TuningB, Utf16Tuning(5));
+        await ReplaceAsync(vm, TuningB, Utf32Tuning(5));
 
         vm.SimDataChecksStartedForTesting.Should().Be(started + 1, "the instance has a notice that is shown");
         vm.HasSimDataNotice.Should().BeFalse("the check reads no tuning for the SimData now");
@@ -2706,7 +2713,7 @@ public sealed class SimDataNoticeTests : IDisposable
         var vm = await WithNoticeAsync(CreatePackage(moodB: 20), TuningText("buff_b", 2, 5));
         int started = vm.SimDataChecksStartedForTesting;
 
-        await ReplaceAsync(vm, TuningA, Utf16Tuning(5));
+        await ReplaceAsync(vm, TuningA, Utf32Tuning(5));
         await ReplaceAsync(vm, TuningA, []);
 
         vm.SimDataChecksStartedForTesting.Should().Be(started, "buff_a has no notice");
@@ -2737,11 +2744,11 @@ public sealed class SimDataNoticeTests : IDisposable
         vm.SimDataNoticeText.Should().Be("The SimData of buff_b differs from its tuning in 1 value.");
         int started = vm.SimDataChecksStartedForTesting;
 
-        await ReplaceAsync(vm, TuningB, Utf16Tuning(5));
+        await ReplaceAsync(vm, TuningB, Utf32Tuning(5));
 
         vm.SimDataChecksStartedForTesting.Should().Be(started + 1);
         vm.SimDataNoticeText.Should().Be("The SimData of buff_b differs from its tuning in 2 values.");
-        vm.StatusMessage.Should().Be($"Replaced with {Utf16Tuning(5).Length:N0} bytes",
+        vm.StatusMessage.Should().Be($"Replaced with {Utf32Tuning(5).Length:N0} bytes",
             "the SimData is still compared with a tuning");
     }
 
@@ -2752,7 +2759,7 @@ public sealed class SimDataNoticeTests : IDisposable
         SettingsService.Instance.Settings.CheckSimDataAfterCommit = false;
         int started = vm.SimDataChecksStartedForTesting;
 
-        await ReplaceAsync(vm, TuningB, Utf16Tuning(5));
+        await ReplaceAsync(vm, TuningB, Utf32Tuning(5));
         await ReplaceAsync(vm, TuningB, []);
 
         vm.SimDataChecksStartedForTesting.Should().Be(started, "the setting turns the check off");
@@ -2928,6 +2935,68 @@ public sealed class SimDataNoticeTests : IDisposable
         vm.SimDataChecksStartedForTesting.Should().Be(started + 1);
         vm.HasSimDataNotice.Should().BeFalse("the new resource is empty, so the SimData has no tuning");
         vm.StatusMessage.Should().Be(TuningBEmptyStatus);
+    }
+
+    // ---- a plain tuning in UTF-16, or with a long text before its first element, is tuning (issue #372) ----
+
+    /// <summary>The plain status of a replace: the check has nothing to add.</summary>
+    private static string ReplacedStatus(byte[] data) => $"Replaced with {data.Length:N0} bytes";
+
+    /// <summary>The tuning of buff_b (mood weight <paramref name="moodWeight"/>) in UTF-8 with a comment of 5,000 characters between the XML declaration and its first element.</summary>
+    private static byte[] LongCommentTuning(int moodWeight) =>
+        Encoding.UTF8.GetBytes(TuningText("buff_b", 2, moodWeight).Replace("?><I", $"?><!-- {new string('c', 5000)} --><I"));
+
+    public static TheoryData<string> ReadAsTuningKinds => ["utf16", "long comment"];
+
+    private static byte[] ReadAsTuning(string kind, int moodWeight) =>
+        kind == "utf16" ? Utf16Tuning(moodWeight) : LongCommentTuning(moodWeight);
+
+    [Theory]
+    [MemberData(nameof(ReadAsTuningKinds))]
+    public async Task Replace_OfTheTuningWithTheSameTuningInAnotherForm_ChecksTheSimData_AndKeepsTheNotice(string kind)
+    {
+        var vm = await WithNoticeAsync(CreatePackage(moodB: 20), TuningText("buff_b", 2, 5));
+        vm.SimDataNoticeText.Should().Be("The SimData of buff_b differs from its tuning in 1 value.");
+        int started = vm.SimDataChecksStartedForTesting;
+        byte[] data = ReadAsTuning(kind, 5);
+        SimDataCheckInput.CanBeTuning(TuningB, data).Should().BeTrue("the check reads this data as tuning");
+
+        await ReplaceAsync(vm, TuningB, data);
+
+        vm.SimDataChecksStartedForTesting.Should().Be(started + 1, "a write of tuning starts the check");
+        vm.SimDataNoticeText.Should().Be("The SimData of buff_b differs from its tuning in 1 value.",
+            "the check reads the new tuning and finds the same difference");
+        vm.StatusMessage.Should().Be(ReplacedStatus(data), "the SimData is still compared with a tuning");
+    }
+
+    [Theory]
+    [MemberData(nameof(ReadAsTuningKinds))]
+    public async Task Replace_OfTheTuningWithATuningThatAgreesWithTheSimData_RemovesTheNotice_WithThePlainStatus(string kind)
+    {
+        var vm = await WithNoticeAsync(CreatePackage(moodB: 20), TuningText("buff_b", 2, 5));
+        int started = vm.SimDataChecksStartedForTesting;
+        byte[] data = ReadAsTuning(kind, 20);
+
+        await ReplaceAsync(vm, TuningB, data);
+
+        vm.SimDataChecksStartedForTesting.Should().Be(started + 1);
+        vm.HasSimDataNotice.Should().BeFalse("the new tuning agrees with the SimData");
+        vm.StatusMessage.Should().Be(ReplacedStatus(data));
+    }
+
+    [Theory]
+    [MemberData(nameof(ReadAsTuningKinds))]
+    public async Task Replace_OfATuningWithATuningThatDiffers_InAnInstanceWithNoNotice_StartsACheck_AndShowsTheNotice(string kind)
+    {
+        var vm = await OpenAsync(CreatePackage(moodB: 20));
+        vm.HasSimDataNotice.Should().BeFalse();
+        byte[] data = ReadAsTuning(kind, 5);
+
+        await ReplaceAsync(vm, TuningB, data);
+
+        vm.SimDataChecksStartedForTesting.Should().Be(1, "a write of tuning starts the check of its instance");
+        vm.SimDataNoticeText.Should().Be("The SimData of buff_b differs from its tuning in 1 value.");
+        vm.StatusMessage.Should().Be(ReplacedStatus(data));
     }
 
     // ---- a commit and a restore of a combined tuning or a module tuning file (issue #355, D-0011) ----
@@ -3284,15 +3353,22 @@ public sealed class SimDataNoticeTests : IDisposable
     }
 
     [Theory]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    public async Task Commit_OfAModuleTuningThatTheQuickTestRefuses_AndTheReaderReads_ChecksTheModuleSimData(bool utf16, bool longComment)
+    [InlineData("utf16")]
+    [InlineData("long comment")]
+    [InlineData("utf32")]
+    public async Task Commit_OfAModuleTuningFileInUtf16OrWithALongComment_OrInUtf32_ChecksTheModuleSimData(string kind)
     {
-        // UTF-16, or a comment of more than 4 KiB before the root: valid tuning, and the quick test says no. The key
-        // type starts the check, as in the library.
-        string text = (longComment ? $"<!-- {new string('c', 5000)} -->" : string.Empty) + ModuleTuningText(5);
-        byte[] data = utf16 ? [.. Encoding.Unicode.GetPreamble(), .. Encoding.Unicode.GetBytes(text)] : Encoding.UTF8.GetBytes(text);
-        TuningXml.LooksLikeTuning(data).Should().BeFalse("the test is about data that the quick test refuses");
+        // UTF-16, or a comment of 5,000 characters before the root: the quick test says yes now. UTF-32 is valid
+        // tuning for the reader, and the quick test still says no. In all three rows the key type starts the check,
+        // as in the library: the type decides, not the quick test.
+        string text = (kind == "long comment" ? $"<!-- {new string('c', 5000)} -->" : string.Empty) + ModuleTuningText(5);
+        byte[] data = kind switch
+        {
+            "utf16" => [.. Encoding.Unicode.GetPreamble(), .. Encoding.Unicode.GetBytes(text)],
+            "utf32" => [.. Encoding.UTF32.GetPreamble(), .. Encoding.UTF32.GetBytes(text)],
+            _ => Encoding.UTF8.GetBytes(text),
+        };
+        TuningXml.LooksLikeTuning(data).Should().Be(kind != "utf32", "UTF-32 is the one form that the quick test refuses");
         var vm = await OpenAsync(CreatePackageWithModuleTuning());
 
         await ReplaceAsync(vm, ModuleTuningKey, data);
@@ -3305,9 +3381,11 @@ public sealed class SimDataNoticeTests : IDisposable
     [Theory]
     [InlineData(CommitKind.Plain, "valid", true)]
     [InlineData(CommitKind.Plain, "garbage", false)]
-    [InlineData(CommitKind.Plain, "utf16", false)]
+    [InlineData(CommitKind.Plain, "utf16", true)]
+    [InlineData(CommitKind.Plain, "utf32", false)]
     [InlineData(CommitKind.Module, "garbage", true)]
     [InlineData(CommitKind.Module, "utf16", true)]
+    [InlineData(CommitKind.Module, "utf32", true)]
     [InlineData(CommitKind.Combined, "garbage", true)]
     public async Task Commit_StartsACheckExactlyWhenTheLibraryTakesTheDataAsTuning(CommitKind kind, string data, bool starts)
     {
@@ -3324,6 +3402,8 @@ public sealed class SimDataNoticeTests : IDisposable
         {
             (CommitKind.Plain, "valid") => Tuning("buff_a", 1, 5),
             (CommitKind.Plain, "utf16") => [.. Encoding.Unicode.GetPreamble(), .. Encoding.Unicode.GetBytes(TuningText("buff_a", 1, 5))],
+            (CommitKind.Plain, "utf32") => [.. Encoding.UTF32.GetPreamble(), .. Encoding.UTF32.GetBytes(TuningText("buff_a", 1, 5))],
+            (CommitKind.Module, "utf32") => [.. Encoding.UTF32.GetPreamble(), .. Encoding.UTF32.GetBytes(ModuleTuningText(5))],
             (CommitKind.Module, "utf16") => [.. Encoding.Unicode.GetPreamble(), .. Encoding.Unicode.GetBytes(ModuleTuningText(5))],
             _ => [0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07],
         };

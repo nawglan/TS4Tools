@@ -49,6 +49,90 @@ Links:
 - The issue, the pull request, the design document.
 ```
 
+## D-0019: the SimData check reads a plain tuning in UTF-16 and with any length of text before its first element
+
+- Date: 2026-12-27
+- Written: 2026-12-27
+- Status: accepted
+
+Context: `SimDataCheckInput.CanBeTuning` is the one rule for which resources the SimData check reads as tuning
+(issue #364). For a plain type it asks the quick test `TuningXml.LooksLikeTuning`. That test read UTF-8 only, and
+only the first 4 KiB. So the check, `ts4tools simdata check`, `simdata update` and the application left out a tuning
+in UTF-16, and one with a long comment before its first element, with no message. The reader `TuningXml.Read` reads
+both. D-0012 gave the application a status line for one path (a commit that makes a notice go) and named a change of
+the quick test as a separate decision (issue [#372](https://github.com/nawglan/TS4Tools/issues/372)).
+
+Facts that the decision uses:
+
+- A scan on 2026-12-27 read every resource of at most 32 MiB that is no SimData and no combined tuning: 4,448,697
+  resources in the 3,227 packages of the game install, and 143,818 resources in 708 mod packages. None is data that
+  the old quick test refused and that `TuningXml.Read` reads. So the case comes from a write of a user (an editor
+  that saves as UTF-16, a long comment), not from data that exists.
+- The scripts of the game read a tuning file with `ElementTree.parse` on the bytes of the resource
+  (`sims4/tuning/serialization.py`, `ETreeTuningLoader.feed` and `ETreeClassCreator.feed`, with the bytes from
+  `sims4/resources.py`, `ResourceLoader.cook`). No script decodes the bytes or tests them before the parse. The
+  scripts find the tuning files of a mod by their keys (`merged_tuning_manager.py`, `sims4.resources.list_local`),
+  not by their content.
+- The parser of that call is expat. The game install has `Game/Bin/Python/DLLs/pyexpat_x64.pyd` and no
+  `_elementtree` module, so `ElementTree` uses its Python code with `pyexpat`. The file holds the text
+  `expat_2.2.4`, the path of a build of Python 3.7.0, and the encoding names of expat: `UTF-8`, `UTF-16`,
+  `UTF-16LE`, `UTF-16BE`, `US-ASCII` and `ISO-8859-1`.
+- A build of the source of expat 2.2.4 on 2026-12-27 parsed a tuning in UTF-8 with and without a byte order mark,
+  in UTF-16 (little-endian and big-endian, each with and without a mark), in ISO-8859-1 by its declaration, and with
+  a comment of 100,000 characters before the first element. It refused UTF-32, and UTF-16 with a declaration that
+  names UTF-8. `ElementTree.parse` of Python 3.7.17 (with expat 2.5.0) gave the same result for each file.
+- No test in the running game showed a UTF-16 tuning, and the module of the game itself was not run. A search of
+  the web on 2026-12-27 found no report that the game reads or refuses a tuning in UTF-16. The evidence is the
+  script code, the parser module of the install and the two runs. One step is not seen: the native call
+  `sims4.resources.load` gives the bytes to the scripts, and the entry takes it that the bytes are the bytes of the
+  resource.
+
+Decision:
+
+- `TuningXml.LooksLikeTuning` reads UTF-8 and UTF-16. It finds UTF-16 by its byte order mark, or with no mark by a
+  first character `<`. It has no limit of its own for the text before the first element.
+  `CanBeTuning` still gives it at most 32 MiB for a plain type. The test stays a test on bytes that reads each byte
+  at most one time and throws nothing.
+- The rule changes for every caller at one time, because `CanBeTuning` is the one rule: the check, both commands and
+  the application. A plain tuning of those two forms is now compared, and one that cannot be read gives an error to
+  its SimData.
+- A tuning in UTF-32 is still left out with no message. `TuningXml.Read` reads it, and the parser of the game does
+  not, so the game does not use it as tuning.
+- In the application, a write of a UTF-16 tuning is a write of tuning: it starts the check of its instance, with or
+  without a notice. The rule of D-0012 stays for data that the check does not read (empty data, an image, XML with
+  another first element, UTF-32). The second sentence of its status line gives the new rule: "It reads tuning only as
+  XML of at most 32 MiB, in UTF-8 or UTF-16, whose first element is <I> or <M>."
+
+Options that were not taken:
+
+- Keep the rule and report the resource: a `note:` line in `simdata check --all` and a count in the summary, for a
+  resource of a tuning type that has the instance of a SimData and that the quick test refuses. The user would then
+  learn that the check left a tuning out, and would have to save the file again in another form, for a tuning that
+  the game reads as it is. The check would also need a list of the tuning types, which it does not have: it reads
+  each resource of the instance.
+- Close the issue because no data has the case. The application can make the case with one Replace Resource, and
+  D-0012 added a status line only because of it.
+- Read to the first element with the XML reader of `TuningXml.Read`, so that the two cannot differ. Data that is no
+  XML would then cost an exception for each resource of the instance of a SimData, and the test would read UTF-32,
+  which the game does not.
+- Keep a limit for the text before the first element (a larger one than 4 KiB). The parser of the game has none, and
+  the test reads each byte one time, so a limit would only keep a way to differ from the game.
+
+Consequences: If a test in the game shows that the game does not load a tuning in UTF-16, this decision is worth
+a new look: the check then compares a SimData with a tuning that the game does not use. `simdata check` can give exit code 1, and `simdata update` can write, for a package for which 0.7.0
+found nothing (`CHANGELOG.md`). The tests of D-0012 that used a UTF-16 tuning as data that the check does not read
+use other data now. Two differences between the quick test and `TuningXml.Read` stay, and both are older than this
+decision. Data with a document type declaration that holds a `>` (an internal subset) gets false from the quick test,
+and `TuningXml.Read` refuses every document type declaration on purpose, while the parser of the game reads one. A
+tuning in UTF-32 gets false and `TuningXml.Read` reads it.
+
+Links:
+
+- [`TuningTree.cs`](src/TS4Tools.Wrappers/SimDataResource/TuningTree.cs), `TuningXml.LooksLikeTuning`
+- [`SimDataCheckInput.cs`](src/TS4Tools.Wrappers/SimDataResource/SimDataCheckInput.cs), `CanBeTuning`
+- Entry D-0012, the status line for a write of data that is not tuning
+- Issue [#372](https://github.com/nawglan/TS4Tools/issues/372)
+
 ## D-0018: the XML form of SimData stays inexact for data with rows that no value points at
 
 - Date: 2026-12-26
@@ -428,7 +512,8 @@ Links:
 
 - Date: 2026-12-24
 - Written: 2026-12-24
-- Status: accepted
+- Status: accepted, in part replaced by D-0019 (a plain tuning in UTF-16 is tuning for the check, and the second
+  sentence of the status line)
 
 Context: The check after a commit started only when the written data was tuning by
 `SimDataCheckInput.CanBeTuning` or was a SimData. A commit that put other data in the place of a tuning (a plain

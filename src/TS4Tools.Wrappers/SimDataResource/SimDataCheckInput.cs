@@ -482,16 +482,18 @@ public sealed class SimDataCheckInput
     /// (<see cref="CombinedTuningTypeId"/>) and a module tuning file (<see cref="ModuleTuningTypeId"/>) with any other
     /// data: the type decides. For each other type, true when the data is within
     /// <see cref="TuningXml.MaxTuningFileSize"/> and its start looks like tuning
-    /// (<see cref="TuningXml.LooksLikeTuning"/>).
+    /// (<see cref="TuningXml.LooksLikeTuning"/>): XML in UTF-8 or UTF-16 whose first element is <c>&lt;I</c> or
+    /// <c>&lt;M</c>.
     /// </returns>
     /// <remarks>
     /// <para>The quick test of the start keeps images and other data of the same instance out, with no error. It
     /// does not decide for a module tuning file. The XML reader reads that file, and a failure has the reason
     /// of the reader (too large, no XML, another root). The remarks of <see cref="SimDataCheckInput"/> say which
-    /// SimData gets that failure as an error. The quick test says no to tuning that the reader
-    /// reads (UTF-16, a long comment before the root), and a module tuning file that is left out with no error makes
-    /// a module SimData a SimData with no tuning, which the check of the application takes as "agrees" (GitHub issue
-    /// 355). The data of a combined tuning can be the binary <c>DATA</c> form or <c>&lt;combined&gt;</c> XML, and it
+    /// SimData gets that failure as an error. The quick test says no to some tuning that the reader
+    /// reads (UTF-32, see <see cref="TuningXml.LooksLikeTuning"/>), and a module tuning file that is left out with no
+    /// error makes a module SimData a SimData with no tuning, which the check of the application takes as "agrees"
+    /// (GitHub issue 355). Until GitHub issue 372 the quick test also said no to UTF-16 and to a first element after
+    /// the first 4 KiB, and a plain tuning of that form was left out with no error (DECISIONS.md D-0019). The data of a combined tuning can be the binary <c>DATA</c> form or <c>&lt;combined&gt;</c> XML, and it
     /// can be far larger than the size limit of a tuning file.</para>
     /// <para>Legacy has no counterpart: s4pi has no check of SimData against tuning. Two copies of this rule, one
     /// here and one in the application, differed one time, and a commit of a module tuning file in UTF-16 then

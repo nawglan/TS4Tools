@@ -7,6 +7,18 @@ pull request of a release.
 
 ### Changes in behavior
 
+- `ts4tools simdata check`, `simdata update` and the SimData check of the application read a plain tuning in UTF-16,
+  and one whose first element (`<I>` or `<M>`) starts after the first 4 KiB, for example after a long comment (#372).
+  0.7.0 left such a tuning out with no message, and its SimData counted as a SimData with no tuning. Now the SimData
+  is compared with it: `simdata check` can write `differ` lines and give exit code 1 where 0.7.0 gave exit code 0,
+  and `simdata update` can write values that 0.7.0 did not write. A tuning in UTF-16 that cannot be read gives an
+  error to its SimData. The scripts of the game read a tuning with `ElementTree.parse`, which takes UTF-16 and has no
+  such limit. The game data and 708 mod packages of December 2026 hold no tuning of those two forms, so no result for
+  them changes. `TuningXml.LooksLikeTuning` and `SimDataCheckInput.CanBeTuning` give true for such data now. A tuning
+  in UTF-32 is still left out: the parser of the game does not read UTF-32. In the application, a commit that saves
+  a tuning as UTF-16 no longer removes the notice of its SimData: the check compares as before. The status line for
+  data that the check does not read as tuning has a new second sentence: `It reads tuning only as XML of at most
+  32 MiB, in UTF-8 or UTF-16, whose first element is <I> or <M>.`
 - A SimData with rows that no value points at gets its own reason (#343). `SimDataXml.TryToExactXml` gave false for
   such data before too, so no result changes: `unpack --use-s4s-filenames` keeps it binary and `simdata update`
   refuses it with `not-exact`. The reason was `the XML does not give back the same bytes`. Now it is, for example,

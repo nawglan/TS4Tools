@@ -291,41 +291,143 @@ public static class TuningXml
     };
 
     /// <summary>
-    /// True when the data starts like a tuning file: XML whose first element is <c>&lt;I</c> or <c>&lt;M</c>. It reads at
-    /// most the first 4 KiB and does not check the rest. A comment ends at <c>--&gt;</c> and a declaration at
-    /// <c>?&gt;</c>, so a <c>&gt;</c> inside one of them does not end it. It reads UTF-8 only: <see cref="Read"/> reads
-    /// more (another encoding, a longer text before the root), so false is no proof that the data is not tuning.
+    /// True when the data starts like a tuning file: XML in UTF-8 or UTF-16 whose first element is <c>&lt;I</c> or
+    /// <c>&lt;M</c>. It reads the text before that element and one character after its name, and it does not check
+    /// the rest. A comment ends at <c>--&gt;</c> and a declaration at <c>?&gt;</c>, so a <c>&gt;</c> inside one of
+    /// them does not end it.
     /// </summary>
+    /// <remarks>
+    /// <para>The encoding. UTF-16 is found by its byte order mark (<c>FF FE</c> or <c>FE FF</c>), or with no mark by
+    /// the first character <c>&lt;</c> (<c>3C 00</c> or <c>00 3C</c>). Every other data is read as UTF-8. The text
+    /// before the first element of XML is ASCII, so an encoding that keeps ASCII (one that the XML declaration
+    /// names, for example ISO-8859-1) is read in the same way. The test is on bytes: it makes no text.</para>
+    /// <para>The length. The test has no limit of its own: a comment before the first element can have any length.
+    /// It reads each byte at most one time. <see cref="SimDataCheckInput.CanBeTuning"/> gives it at most
+    /// <see cref="MaxTuningFileSize"/> bytes.</para>
+    /// <para>Why these rules. The scripts of the game read a tuning file with <c>ElementTree.parse</c> on the bytes
+    /// of the resource (<c>sims4/tuning/serialization.py</c>, <c>ETreeTuningLoader.feed</c>, with the bytes from
+    /// <c>sims4.resources.ResourceLoader.cook</c>). Its parser is expat 2.2.4 (<c>pyexpat_x64.pyd</c> of the game
+    /// install), which reads UTF-8 and UTF-16, with or without a mark, and has no limit for the text before the
+    /// first element. Until GitHub issue 372 this test read UTF-8 only and the first 4 KiB only, so the SimData
+    /// check left out a tuning that this parser reads. No test in the running game showed a UTF-16 tuning: the
+    /// evidence is the script code and a run of expat 2.2.4 (DECISIONS.md D-0019).</para>
+    /// <para>What it still refuses and <see cref="Read"/> reads: UTF-32 (the parser of the game has no UTF-32).
+    /// Data with a document type declaration that holds a <c>&gt;</c> gives false, and <see cref="Read"/> refuses
+    /// every document type declaration. So false is no proof that <see cref="Read"/> refuses the data, and true is
+    /// no proof that it reads it.</para>
+    /// </remarks>
     public static bool LooksLikeTuning(ReadOnlySpan<byte> data)
     {
+        // The number of bytes of a character, and the place of its low byte in it. UTF-16 holds an ASCII character
+        // as that byte and a zero byte.
+        int width = 1;
+        int low = 0;
         if (data.StartsWith("\uFEFF"u8))
+        {
             data = data[3..];
+        }
+        else if (data.Length >= 2 && data[0] == 0xFF && data[1] == 0xFE)
+        {
+            data = data[2..];
+            width = 2;
+        }
+        else if (data.Length >= 2 && data[0] == 0xFE && data[1] == 0xFF)
+        {
+            data = data[2..];
+            (width, low) = (2, 1);
+        }
+        else if (data.Length >= 2 && data[0] == (byte)'<' && data[1] == 0)
+        {
+            width = 2;
+        }
+        else if (data.Length >= 2 && data[0] == 0 && data[1] == (byte)'<')
+        {
+            (width, low) = (2, 1);
+        }
+
+        // A byte at the end that is half a UTF-16 character is no character.
+        int end = data.Length - (data.Length % width);
         int i = 0;
-        int end = Math.Min(data.Length, 4096);
         while (i < end)
         {
-            while (i < end && data[i] is (byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n')
-                i++;
-            if (i + 1 >= end || data[i] != (byte)'<')
+            while (i < end && IsXmlSpace(CharAt(data, i, width, low)))
+                i += width;
+            if (i + width >= end || CharAt(data, i, width, low) != '<')
                 return false;
-            byte next = data[i + 1];
-            if (next is (byte)'?' or (byte)'!')
+            int next = CharAt(data, i + width, width, low);
+            if (next is '?' or '!')
             {
                 // A declaration or a comment: skip to its end. The end of a comment is "-->" and that of a declaration
                 // or a processing instruction is "?>": a '>' inside one of them (<!-- 4 -> 5 -->) is not its end.
-                ReadOnlySpan<byte> terminator = data[i..end].StartsWith("<!--"u8) ? "-->"u8 : next == (byte)'?' ? "?>"u8 : ">"u8;
-                int close = data[i..end].IndexOf(terminator);
+                bool comment = next == '!' && i + (4 * width) <= end && CharAt(data, i + (2 * width), width, low) == '-'
+                    && CharAt(data, i + (3 * width), width, low) == '-';
+                ReadOnlySpan<byte> terminator = comment ? "-->"u8 : next == '?' ? "?>"u8 : ">"u8;
+                // The search starts after the two characters that were read ("<?", "<!"), and for a comment after
+                // all four ("<!--"): the end of "<!-->" or "<?>" is not in its own start.
+                int close = IndexOfText(data[..end], i + ((comment ? 4 : 2) * width), terminator, width, low);
                 if (close < 0)
                     return false;
-                i += close + terminator.Length;
+                i = close + (terminator.Length * width);
                 continue;
             }
 
-            return next is (byte)'I' or (byte)'M' && i + 2 < end && data[i + 2] is (byte)' ' or (byte)'>' or (byte)'/'
-                or (byte)'\t' or (byte)'\r' or (byte)'\n';
+            return next is 'I' or 'M' && i + (2 * width) < end
+                && CharAt(data, i + (2 * width), width, low) is ' ' or '>' or '/' or '\t' or '\r' or '\n';
         }
 
         return false;
+    }
+
+    private static bool IsXmlSpace(int c) => c is ' ' or '\t' or '\r' or '\n';
+
+    /// <summary>
+    /// The character at byte <paramref name="i"/> of text with <paramref name="width"/> bytes for each character
+    /// (1: UTF-8, 2: UTF-16 with its low byte at <paramref name="low"/>), when it is ASCII. -1 for a UTF-16
+    /// character that is not ASCII. A byte of UTF-8 above 0x7F is given as it is: the caller compares with ASCII only.
+    /// </summary>
+    private static int CharAt(ReadOnlySpan<byte> data, int i, int width, int low) =>
+        width == 1 ? data[i] : data[i + 1 - low] == 0 ? data[i + low] : -1;
+
+    /// <summary>
+    /// The byte index of the first place at or after <paramref name="from"/> where the ASCII text
+    /// <paramref name="text"/> stands in <paramref name="data"/>, or -1. For UTF-16 a place counts only at the start
+    /// of a character: the bytes of two other characters can hold the same bytes one byte off.
+    /// </summary>
+    private static int IndexOfText(ReadOnlySpan<byte> data, int from, ReadOnlySpan<byte> text, int width, int low)
+    {
+        if (width == 1)
+        {
+            int found = from <= data.Length ? data[from..].IndexOf(text) : -1;
+            return found < 0 ? -1 : from + found;
+        }
+
+        // The search is for the first character, at each place where a character starts: one pass over the data.
+        Span<byte> first = stackalloc byte[2];
+        first[low] = text[0];
+        first[1 - low] = 0;
+        while (from + (text.Length * 2) <= data.Length)
+        {
+            int found = data[from..].IndexOf(first);
+            if (found < 0)
+                return -1;
+            from += found;
+            if ((from & 1) != 0)
+            {
+                from++;
+                continue;
+            }
+
+            if (from + (text.Length * 2) > data.Length)
+                return -1;
+            bool all = true;
+            for (int k = 1; k < text.Length && all; k++)
+                all = CharAt(data, from + (k * 2), 2, low) == text[k];
+            if (all)
+                return from;
+            from += 2;
+        }
+
+        return -1;
     }
 
     /// <summary>
