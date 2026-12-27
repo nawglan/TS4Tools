@@ -81,11 +81,16 @@ Facts that the decision uses:
   in UTF-16 (little-endian and big-endian, each with and without a mark), in ISO-8859-1 by its declaration, and with
   a comment of 100,000 characters before the first element. It refused UTF-32, and UTF-16 with a declaration that
   names UTF-8. `ElementTree.parse` of Python 3.7.17 (with expat 2.5.0) gave the same result for each file.
-- No test in the running game showed a UTF-16 tuning, and the module of the game itself was not run. A search of
-  the web on 2026-12-27 found no report that the game reads or refuses a tuning in UTF-16. The evidence is the
-  script code, the parser module of the install and the two runs. One step is not seen: the native call
-  `sims4.resources.load` gives the bytes to the scripts, and the entry takes it that the bytes are the bytes of the
-  resource.
+- A test in the game on 2026-12-27 (by the maintainer, on a Mac install) used three packages. Each holds one override of the interaction `mirror_PracticeSpeech`
+  (`E882D22F:00000000:0000000000003543`) with the name "Sleep" in the place of "Practice Speech", and the three
+  hold the same text. With no package the mirror showed "Practice Speech". With the tuning in UTF-8 it showed
+  "Sleep". With the tuning in UTF-16 (little-endian, a byte order mark, `encoding="utf-16"`) it showed "Sleep" too:
+  the game loads a tuning in UTF-16. With the tuning in UTF-16 and the declaration `encoding="utf-8"` of the UTF-8
+  file, the interactions of the mirror were gone, and the game wrote no exception file: the game does not load
+  such a tuning.
+- The game test did not cover UTF-16 with no byte order mark, big-endian UTF-16, UTF-32 or a long comment. For
+  those the evidence is the script code, the parser module of the install and the two runs. A search of the web on
+  2026-12-27 found no report that the game reads or refuses a tuning in UTF-16.
 
 Decision:
 
@@ -95,8 +100,10 @@ Decision:
   and its cost grows with the length of the data and no faster.
 - `TuningXml.Read` refuses UTF-16 data whose XML declaration names another encoding, before the XML reader gets
   it, with an error that names the cause and says what to do. An editor that saves a tuning as UTF-16 keeps
-  `encoding="utf-8"` in the declaration, so this is the usual form of a UTF-16 tuning. The parser of the game
-  refuses it (the run of expat 2.2.4 above). The quick test takes it as tuning, so the SimData gets that error and
+  `encoding="utf-8"` in the declaration, so this is the usual form of a UTF-16 tuning. The game does not load it
+  (the test in the game above). The declaration can name `utf-16`, or `utf-16le` or `utf-16be` for that byte order,
+  as the parser of the game takes them. For the names `ucs-2`, `ISO-10646-UCS-2` and `unicode` the XML reader of
+  .NET read such data before, so a module tuning file of that form was compared in 0.7.0 and is an error now. The quick test takes it as tuning, so the SimData gets that error and
   not a silent "no tuning".
 - The rule changes for every caller at one time, because `CanBeTuning` is the one rule: the check, both commands and
   the application. A plain tuning of those two forms is now compared, and one that cannot be read gives an error to
@@ -127,8 +134,7 @@ Options that were not taken:
   SimData would then count as one with no tuning, with no message, for the file that an editor makes most often.
   An error tells the user that the game does not read the tuning.
 
-Consequences: If a test in the game shows that the game does not load a tuning in UTF-16, this decision is worth
-a new look: the check then compares a SimData with a tuning that the game does not use. `simdata check` can give exit code 1, and `simdata update` can write, for a package for which 0.7.0
+Consequences: `simdata check` can give exit code 1, and `simdata update` can write, for a package for which 0.7.0
 found nothing (`CHANGELOG.md`). The tests of D-0012 that used a UTF-16 tuning as data that the check does not read
 use other data now. Three differences between the quick test, `TuningXml.Read` and the parser of the game stay.
 Data with a document type declaration that holds a `>` (an internal subset) gets false from the quick test, and

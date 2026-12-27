@@ -310,8 +310,9 @@ public static class TuningXml
     /// <c>sims4.resources.ResourceLoader.cook</c>). Its parser is expat 2.2.4 (<c>pyexpat_x64.pyd</c> of the game
     /// install), which reads UTF-8 and UTF-16, with or without a mark, and has no limit for the text before the
     /// first element. Until GitHub issue 372 this test read UTF-8 only and the first 4 KiB only, so the SimData
-    /// check left out a tuning that this parser reads. No test in the running game showed a UTF-16 tuning: the
-    /// evidence is the script code and a run of expat 2.2.4 (DECISIONS.md D-0019).</para>
+    /// check left out a tuning that this parser reads. A test in the game showed that the game loads a tuning in
+    /// UTF-16 whose declaration names UTF-16, and does not load one whose declaration names UTF-8 (DECISIONS.md
+    /// D-0019).</para>
     /// <para>Where it differs from <see cref="Read"/> and from the parser of the game. The test does not read the
     /// XML declaration. So it gives true for UTF-16 data whose declaration names another encoding (an editor that
     /// saves a tuning as UTF-16 keeps <c>encoding="utf-8"</c>): the parser of the game refuses such data, and
@@ -510,18 +511,25 @@ public static class TuningXml
     /// Reads a tuning file: one instance for a root <c>&lt;I&gt;</c>, one for each class (also nested ones) for a root
     /// <c>&lt;M&gt;</c>.
     /// </summary>
-    /// <param name="xml">The XML text, in the encoding that its byte order mark or declaration names.</param>
+    /// <param name="xml">
+    /// The XML text, in the encoding that its byte order mark or declaration names. For UTF-16 the byte order mark,
+    /// or with no mark the first character <c>&lt;</c>, gives the encoding, and a declaration must agree: it names
+    /// <c>utf-16</c>, or <c>utf-16le</c> or <c>utf-16be</c> for that byte order, or no encoding.
+    /// </param>
     /// <exception cref="ResourceFormatException">
     /// The data is not well-formed XML, its root is not <c>&lt;I&gt;</c> or <c>&lt;M&gt;</c>, it holds an element that
-    /// tuning does not have, or it passes a limit. The message names the line.
+    /// tuning does not have, or it passes a limit: the message of each of these names the line, except for the
+    /// limit of the size. Or the data is UTF-16 and its XML declaration names another encoding: the parser of the
+    /// game refuses such data, and the message says what to change.
     /// </exception>
     public static TuningDocument Read(ReadOnlyMemory<byte> xml)
     {
         if (xml.Length > MaxTuningFileSize)
             throw new ResourceFormatException($"The tuning file has {xml.Length} bytes, more than the limit of {MaxTuningFileSize}.");
-        // UTF-16 data with a declaration that names another encoding. The XML reader refuses it with a message
-        // that does not name the cause, and the parser of the game refuses it too. The test is made before the read,
-        // so that the result does not depend on what the XML reader does with such data.
+        // UTF-16 data with a declaration that names another encoding. The parser of the game refuses it. The XML
+        // reader refuses it for most names (utf-8, for example) with a message that does not name the cause, and it
+        // reads it for the names ucs-2, ISO-10646-UCS-2 and unicode. The test is made before the read, so that the
+        // result does not depend on what the XML reader does with such data.
         // The parser of the game takes the names UTF-16 and, for the byte order of the data, UTF-16LE or UTF-16BE.
         if (Utf16DeclaredEncoding(xml.Span, out bool bigEndian) is { } declared
             && !declared.Equals("utf-16", StringComparison.OrdinalIgnoreCase)

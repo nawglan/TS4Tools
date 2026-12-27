@@ -1031,10 +1031,10 @@ public class SimDataTuningCheckTests
     [Theory]
     [InlineData("utf-16le")]
     [InlineData("utf-16be")]
-    public void LooksLikeTuning_Utf16_ManyStartsOfAnEndOfAComment_AreReadInOnePass(string encoding)
+    public void LooksLikeTuning_Utf16_ManyStartsOfAnEndOfAComment_AreNotItsEnd(string encoding)
     {
         // 4 MiB of "-" after the start of a comment, with no end: each place is the start of "-->" and none is its
-        // end. The answer is false, and the search does not start again at each place.
+        // end. The test checks the answers only, not the time: a time limit would fail on a busy machine.
         byte[] data = Encoded("<!--" + new string('-', 2 * 1024 * 1024) + "<I>", encoding);
 
         TuningXml.LooksLikeTuning(data).Should().BeFalse();
@@ -1055,6 +1055,10 @@ public class SimDataTuningCheckTests
     [InlineData("utf-16le", true, "iso-8859-1")]
     [InlineData("utf-16le", true, "utf-16be")] // the other byte order: the parser of the game refuses it
     [InlineData("utf-16be", true, "UTF-16LE")]
+    // The XML reader of .NET reads UTF-16 data with these names, and the parser of the game does not know them.
+    [InlineData("utf-16le", true, "ucs-2")]
+    [InlineData("utf-16be", false, "ISO-10646-UCS-2")]
+    [InlineData("utf-16le", true, "unicode")]
     public void Read_Utf16WithADeclarationThatNamesAnotherEncoding_IsRefusedWithTheCause(string encoding, bool mark, string declared)
     {
         // An editor that saves a tuning as UTF-16 keeps encoding="utf-8". The parser of the game (expat 2.2.4)

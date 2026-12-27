@@ -1227,14 +1227,16 @@ What it reads:
   file when it is XML in UTF-8 or UTF-16, of at most 32 MiB, whose first element is `<I>` or `<M>`. The text before
   that element (a declaration, comments) can have any length. Other data of such a type with the instance of a
   SimData is left out with no message: an image, XML with another first element, a tuning in UTF-32. The SimData then
-  counts as one with no tuning, and `--all` gives its `note:` line. A resource of type `0x03B33DDF` or `0x62E94D38`
-  is tuning by its type: the check reads it, and data in it that cannot be read is an error.
+  counts as one with no tuning, and `--all` gives its `note:` line. Up to 0.7.0 a tuning of such a type in UTF-16,
+  and one whose first element starts after the first 4 KiB, were left out with no message too. The game data and
+  708 mod packages of December 2026 hold no tuning of those two forms, so the results for them did not change. A
+  resource of type `0x03B33DDF` or `0x62E94D38` is tuning by its type: the check reads it, and data in it that
+  cannot be read is an error.
 - A tuning in UTF-16 whose XML declaration names another encoding is an error for its SimData: `The tuning is in
   UTF-16, and its XML declaration names the encoding utf-8. The game does not read such a file. Change the
   declaration to encoding="utf-16", or save the file as UTF-8.` An editor that saves a tuning as UTF-16 ("Unicode")
-  makes such a file, because it keeps the declaration. Up to 0.7.0 a tuning in UTF-16, and one whose first element starts after the first 4 KiB, were left out
-  in the same way. The game data and 708 mod packages of December 2026 hold no tuning of those two forms, so the
-  results for them did not change.
+  makes such a file, because it keeps the declaration. A test in the game showed that the game does not load such
+  a tuning.
 - A package does not see the tuning of another package. The check does not read the game when you check a mod.
 
 What it compares:
