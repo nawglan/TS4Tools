@@ -68,6 +68,7 @@ public interface IFileSystemService
     /// <summary>
     /// For each path, in order, whether it is a folder, a file or neither, off the calling thread and in one hop for
     /// the whole list (see the remarks of the interface). A path that is a folder is <see cref="PathKind.Directory"/>.
+    /// A path that the query fails on is <see cref="PathKind.Inaccessible"/>, not <see cref="PathKind.None"/>.
     /// </summary>
     /// <param name="paths">The paths.</param>
     /// <param name="progress">Gets the count of paths checked, from time to time and at the end; null for none. It is
@@ -198,7 +199,7 @@ public interface IFileSystemService
 /// <summary>What a path names, as <see cref="IFileSystemService.GetPathKindsAsync"/> finds it.</summary>
 public enum PathKind
 {
-    /// <summary>No file or folder (or one that cannot be reached).</summary>
+    /// <summary>No file or folder, or a path that the system refuses as a path (invalid characters, too long).</summary>
     None,
 
     /// <summary>A file.</summary>
@@ -206,4 +207,11 @@ public enum PathKind
 
     /// <summary>A folder.</summary>
     Directory,
+
+    /// <summary>
+    /// The system did not answer the query: no permission to look at the path (for example a folder above it that the
+    /// user cannot search) or an IO error. The path can exist. A caller that needs a file or a folder treats it as
+    /// <see cref="None"/>.
+    /// </summary>
+    Inaccessible,
 }

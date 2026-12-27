@@ -106,8 +106,12 @@ public sealed class FileSystemService : IFileSystemService
     /// (also through a symbolic link) has the Directory flag, and anything else (a file, a link to a file, a broken
     /// link) is a file. A path that ends in a directory separator names a folder only: File.Exists answers false for
     /// <c>x.package/</c> or <c>link-to-file/</c>, so such a path without the Directory flag is
-    /// <see cref="PathKind.None"/>. A path that the system refuses (invalid characters, too long, no access) is
-    /// <see cref="PathKind.None"/>, as Directory.Exists and File.Exists answer false for it.
+    /// <see cref="PathKind.None"/>. A path that the system refuses as a path (invalid characters, too long) is
+    /// <see cref="PathKind.None"/>, as Directory.Exists and File.Exists answer false for it. A query that the system
+    /// does not answer (no permission, for example below a folder that the user cannot search, or an IO error) is
+    /// <see cref="PathKind.Inaccessible"/> (issue #377): Directory.Exists and File.Exists answer false for it too, and
+    /// the import treats it as <see cref="PathKind.None"/>, but Tools > Open Kept Edits Folder says that it could not
+    /// look at the folder, not that the folder does not exist.
     /// </remarks>
     public Task<IReadOnlyList<PathKind>> GetPathKindsAsync(IReadOnlyList<string> paths,
         IProgress<int>? progress = null, CancellationToken cancellationToken = default)
@@ -140,10 +144,14 @@ public sealed class FileSystemService : IFileSystemService
                 : Path.EndsInDirectorySeparator(path) ? PathKind.None
                 : PathKind.File;
         }
-        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or IOException
-            or UnauthorizedAccessException or System.Security.SecurityException)
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
         {
             return PathKind.None;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+            or System.Security.SecurityException)
+        {
+            return PathKind.Inaccessible;
         }
     }
 

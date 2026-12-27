@@ -48,30 +48,60 @@ public partial class MainWindowViewModel
         "If you wish to see the full text of the licence,\nplease visit " + LicenceUrl + ".\n\n" +
         "Do you wish to visit this site now?";
 
-    private Action<string> _openExternal = OpenWithShell;
+    private Func<string, Task<string?>> _openWithSystem = SystemOpener.Instance.OpenAsync;
 
-    /// <summary>Opens a URL or file with the operating system (replaceable for tests).</summary>
-    internal Action<string> OpenExternal
+    /// <summary>
+    /// Opens a folder, a file or a URL with the program of the system and returns null, or returns the cause when it
+    /// failed (replaceable for tests). It can wait up to <see cref="SystemOpener.ExitWait"/> for the answer of the
+    /// system, off the UI thread. Each open of the view model goes through it, and the caller shows a failure in the
+    /// status bar (<see cref="OpenAndReportAsync"/>).
+    /// </summary>
+    internal Func<string, Task<string?>> OpenWithSystem
     {
-        get => _openExternal;
-        set => _openExternal = value ?? OpenWithShell;
+        get => _openWithSystem;
+        set => _openWithSystem = value ?? SystemOpener.Instance.OpenAsync;
     }
 
     /// <summary>Checks for an update at start up (replaceable for tests).</summary>
     internal Func<CancellationToken, Task<UpdateCheckResult?>> StartupUpdateCheck { get; set; }
         = ct => UpdateCheckerService.Instance.DailyCheckAsync(ct);
 
-    private static void OpenWithShell(string target)
+    /// <summary>
+    /// Opens <paramref name="target"/> (<see cref="OpenWithSystem"/>) and shows the result in the status bar: the
+    /// status of <paramref name="failed"/> with the cause when the open failed, else <paramref name="success"/> (null
+    /// keeps the status as it is).
+    /// </summary>
+    /// <remarks>
+    /// The open can wait up to <see cref="SystemOpener.ExitWait"/>. It holds no busy state: an open does not touch the
+    /// package, and the commands that open are allowed while another operation holds the state (BusyStateTests). The
+    /// user can start other work during the wait, and that work can write a status. So <paramref name="success"/> is
+    /// written only when the status bar still shows the text from the start of the wait: a status that other code
+    /// wrote during the wait is about later work, and it stays. A failure is written always: the user asked for the
+    /// open, nothing opened, and the status is the only place that says so and gives what to do instead.
+    /// </remarks>
+    private async Task OpenAndReportAsync(string target, string? success, Func<string, string> failed)
     {
-        try
+        var before = StatusMessage;
+        if (await OpenWithSystem(target) is { } error)
         {
-            Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
+            StatusMessage = failed(error);
         }
-        catch (Exception ex)
+        else if (success != null && StatusMessage == before)
         {
-            Debug.WriteLine($"[TS4Tools] Could not open {target}: {ErrorText.Of(ex)}");
+            StatusMessage = success;
         }
     }
+
+    /// <summary>
+    /// The status of an open that failed: "Could not open {what} {target}: {cause}. {advice}". The cause loses a dot at
+    /// its end, because a sentence follows it. <paramref name="shownTarget"/> is redacted by the caller when it is a
+    /// local path, and shown as it is when it is a URL.
+    /// </summary>
+    private static string OpenFailedMessage(string what, string shownTarget, string error, string advice) =>
+        $"Could not open {what} {shownTarget}: {ErrorText.Redact(error).TrimEnd().TrimEnd('.')}. {advice}";
+
+    /// <summary>What the user can do when a page or a file did not open in a browser.</summary>
+    private const string OpenInBrowserAdvice = "Open it in a web browser";
 
     /// <summary>
     /// Finds what Help > Contents should open: the bundled HelpFiles/Contents.htm (preferring a
@@ -96,57 +126,43 @@ public partial class MainWindowViewModel
         return fileExists(contents) ? contents : HelpUrl;
     }
 
-    /// <summary>Opens the help contents.</summary>
+    /// <summary>
+    /// Opens the help contents. The status says "Opened help", or names what did not open (a local file redacted, the
+    /// URL of the online manual as it is) with the cause (<see cref="OpenAndReportAsync"/>).
+    /// </summary>
     [RelayCommand]
-    private void HelpContents()
+    private async Task HelpContentsAsync()
     {
         var target = ResolveHelpContents(
             AppContext.BaseDirectory,
             CultureInfo.CurrentUICulture.Name,
             Directory.Exists,
             File.Exists);
-        OpenExternal(target);
-        StatusMessage = "Opened help";
+        var shown = target == HelpUrl ? target : ErrorText.Redact(target);
+        await OpenAndReportAsync(target, "Opened help",
+            error => OpenFailedMessage("the help", shown, error, OpenInBrowserAdvice));
     }
 
     /// <summary>Shows the warranty disclaimer.</summary>
     [RelayCommand]
     private async Task HelpWarrantyAsync() => await ShowTextAsync("Warranty", WarrantyText);
 
-    /// <summary>Shows the licence and offers to open its full text.</summary>
+    /// <summary>Shows the licence and offers to open its full text (<see cref="OpenLicenceAsync"/>).</summary>
     [RelayCommand]
     private async Task HelpLicenceAsync()
     {
         if (await ShowTextAsync("Licence", LicenceText, yesNo: true))
         {
-            OpenExternal(LicenceUrl);
+            await OpenLicenceAsync();
         }
     }
-
-    private Func<string, string?> _openFolder = TryOpenWithShell;
 
     /// <summary>
-    /// Opens a folder in the file manager of the system and returns null, or returns the error text when the start
-    /// failed (replaceable for tests). Unlike <see cref="OpenExternal"/>, the caller sees the failure.
+    /// Opens the full text of the licence. An open that fails gives a status with the URL and the cause
+    /// (<see cref="OpenAndReportAsync"/>); one that works writes no status.
     /// </summary>
-    internal Func<string, string?> OpenFolder
-    {
-        get => _openFolder;
-        set => _openFolder = value ?? TryOpenWithShell;
-    }
-
-    private static string? TryOpenWithShell(string target)
-    {
-        try
-        {
-            Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
-            return null;
-        }
-        catch (Exception ex)
-        {
-            return ErrorText.Of(ex);
-        }
-    }
+    internal Task OpenLicenceAsync() => OpenAndReportAsync(LicenceUrl, null,
+        error => OpenFailedMessage("the licence", LicenceUrl, error, OpenInBrowserAdvice));
 
     /// <summary>
     /// Tools > Open Kept Edits Folder: opens the folder of kept edits (<see cref="ExternalEditFolder"/>) in the file
@@ -161,16 +177,21 @@ public partial class MainWindowViewModel
     /// when the folder of kept edits takes no file, and 0.6.2 and earlier kept their files there.
     /// </para>
     /// <list type="bullet">
-    /// <item>The folder of kept edits exists: the command opens it. The status adds the count of such files in the
-    /// temporary folder when there are some.</item>
+    /// <item>The folder of kept edits exists: the command opens it. The status says how many files of external edits
+    /// it holds, also when it holds none, and adds the count of such files in the temporary folder when there are
+    /// some. The application never deletes a file of the folder (DECISIONS.md, D-0013, and issue #377: it offers no
+    /// cleanup), so the count shows the user the files that a crash or a run that did not end left there. A folder
+    /// that exists but cannot be listed counts 0 (<see cref="CountExternalEditFilesAsync"/>).</item>
     /// <item>No folder of kept edits (or no Documents folder), and such files in the temporary folder: the command
     /// opens the temporary folder and says how many such files it holds.</item>
     /// <item>No folder of kept edits and no such file: the command opens nothing, and the status says where it
-    /// looked.</item>
+    /// looked. It says why the folder of kept edits was not looked at: it does not exist, a file has its path (the
+    /// writes then go to the temporary folder, DECISIONS.md D-0013 "Later facts"), or the system did not answer the
+    /// query (<see cref="PathKind.Inaccessible"/>).</item>
     /// </list>
     /// <para>
-    /// A start of the file manager that fails gives a status that names the folder and the cause
-    /// (<see cref="OpenFolder"/>).
+    /// An open that fails gives a status that names the folder and the cause (<see cref="OpenAndReportAsync"/>, which
+    /// also says how a status that other code writes during the wait for the open is handled).
     /// </para>
     /// </remarks>
     [RelayCommand]
@@ -179,52 +200,48 @@ public partial class MainWindowViewModel
         var temp = _fileSystem.GetTempPath();
         var inTemp = await CountExternalEditFilesAsync(temp);
         var folder = ExternalEditFolder.Of(_fileSystem);
-        var exists = folder != null && (await _fileSystem.GetPathKindsAsync([folder]))[0] == PathKind.Directory;
+        var kind = folder == null ? PathKind.None : (await _fileSystem.GetPathKindsAsync([folder]))[0];
 
-        if (folder != null && exists)
+        if (folder != null && kind == PathKind.Directory)
         {
-            if (OpenFolder(folder) is { } error)
-            {
-                StatusMessage = OpenFolderFailedMessage(folder, error);
-                return;
-            }
-
-            StatusMessage = $"Opened the folder of kept edits: {ErrorText.Redact(folder)}"
+            var inFolder = await CountExternalEditFilesAsync(folder);
+            var opened = $"Opened the folder of kept edits: {ErrorText.Redact(folder)}. It holds {FilesOfEdits(inFolder)}"
                 + (inTemp > 0 ? $". The temporary folder {ErrorText.Redact(temp)} holds {FilesOfEdits(inTemp)} too" : "");
+            await OpenAndReportAsync(folder, opened, error => OpenFolderFailedMessage(folder, error));
             return;
         }
 
         if (inTemp > 0)
         {
-            if (OpenFolder(temp) is { } error)
-            {
-                StatusMessage = OpenFolderFailedMessage(temp, error);
-                return;
-            }
-
-            StatusMessage = $"Opened the temporary folder {ErrorText.Redact(temp)}. It holds {FilesOfEdits(inTemp)}. "
+            var opened = $"Opened the temporary folder {ErrorText.Redact(temp)}. It holds {FilesOfEdits(inTemp)}. "
                 + (inTemp == 1 ? "Its name starts" : "Their names start") + " with S4_ or ts4tools_";
+            await OpenAndReportAsync(temp, opened, error => OpenFolderFailedMessage(temp, error));
             return;
         }
 
+        var inTempText = $"No file of an external edit is in the temporary folder {ErrorText.Redact(temp)}";
         StatusMessage = folder == null
-            ? $"No file of an external edit is in the temporary folder {ErrorText.Redact(temp)}. The system gives no "
-                + "Documents folder"
-            : $"No file of an external edit is in {ErrorText.Redact(folder)} (it does not exist) or in the temporary "
-                + $"folder {ErrorText.Redact(temp)}";
+            ? $"{inTempText}. The system gives no Documents folder"
+            : kind switch
+            {
+                PathKind.File => $"{inTempText}. {ErrorText.Redact(folder)} is a file, not a folder",
+                PathKind.Inaccessible => $"{inTempText}. The application could not look at {ErrorText.Redact(folder)}",
+                _ => $"No file of an external edit is in {ErrorText.Redact(folder)} (it does not exist) or in the "
+                    + $"temporary folder {ErrorText.Redact(temp)}",
+            };
     }
 
-    /// <summary>"1 file of an external edit" or "N files of external edits".</summary>
-    private static string FilesOfEdits(int count) =>
-        count == 1 ? "1 file of an external edit" : $"{count} files of external edits";
+    /// <summary>"no file of an external edit", "1 file of an external edit" or "N files of external edits".</summary>
+    private static string FilesOfEdits(int count) => count switch
+    {
+        0 => "no file of an external edit",
+        1 => "1 file of an external edit",
+        _ => $"{count} files of external edits",
+    };
 
-    /// <summary>
-    /// The status of a start of the file manager that failed. The error loses a dot at its end, because a sentence
-    /// follows it.
-    /// </summary>
+    /// <summary>The status of an open of a folder that failed (<see cref="OpenFailedMessage"/>).</summary>
     private static string OpenFolderFailedMessage(string folder, string error) =>
-        $"Could not open the folder {ErrorText.Redact(folder)}: {ErrorText.Redact(error).TrimEnd().TrimEnd('.')}. "
-        + "Open it in the file manager";
+        OpenFailedMessage("the folder", ErrorText.Redact(folder), error, "Open it in the file manager");
 
     /// <summary>
     /// The number of files of external edits directly in <paramref name="folder"/>
@@ -347,7 +364,7 @@ public partial class MainWindowViewModel
                     ["Yes", "No"], defaultIndex: 0, cancelIndex: 1);
                 if (choice == 0)
                 {
-                    OpenExternal(string.IsNullOrEmpty(result.DownloadUrl) ? UpdateCheckerService.DownloadPage : result.DownloadUrl);
+                    await OpenDownloadSiteAsync(result);
                 }
             }
         }
@@ -355,5 +372,17 @@ public partial class MainWindowViewModel
         {
             Debug.WriteLine($"[TS4Tools] Startup update check failed: {ErrorText.Of(ex)}");
         }
+    }
+
+    /// <summary>
+    /// Opens the download site of an update: its download URL, else <see cref="UpdateCheckerService.DownloadPage"/>.
+    /// An open that works keeps the status as it is; one that fails gives a status with the URL and the cause
+    /// (<see cref="OpenAndReportAsync"/>).
+    /// </summary>
+    private async Task OpenDownloadSiteAsync(UpdateCheckResult result)
+    {
+        var url = string.IsNullOrEmpty(result.DownloadUrl) ? UpdateCheckerService.DownloadPage : result.DownloadUrl;
+        await OpenAndReportAsync(url, null,
+            error => OpenFailedMessage("the download site", url, error, OpenInBrowserAdvice));
     }
 }

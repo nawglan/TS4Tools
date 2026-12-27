@@ -3897,13 +3897,12 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             var yesButton = new Button { Content = "Visit Download Page", HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
             var noButton = new Button { Content = "Later", HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right };
 
+            // The open runs after the dialog closed, so that a failure can be shown in the status bar
+            // (OpenDownloadSiteAsync). Legacy ignores a failed start (UpdateChecker.cs lines 105-114).
+            var visit = false;
             yesButton.Click += (_, _) =>
             {
-                try
-                {
-                    Process.Start(new ProcessStartInfo(result.DownloadUrl) { UseShellExecute = true });
-                }
-                catch { /* Ignore */ }
+                visit = true;
                 updateDialog.Close();
             };
             noButton.Click += (_, _) => updateDialog.Close();
@@ -3928,6 +3927,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             };
 
             await updateDialog.ShowDialog(window);
+            if (visit) await OpenDownloadSiteAsync(result);
         }
         else
         {
