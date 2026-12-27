@@ -3064,6 +3064,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                     // A run that returns no data is not pending while the helper deletes its file (issue #374).
                     nothingToApply: edit.EndPending,
                     clock: Clock,
+                    // A helper file that holds nothing to keep and that a sync client holds, or whose delete waits
+                    // for a share when the window closes, is deleted again at dispose (issue #377).
+                    fileCleanup: _editFileCleanup,
                     processStarted: helper.IsReadOnly
                         ? null
                         : file => edit.BeginRunning(helper.Label, resourceDisplayName, file));
@@ -4978,7 +4981,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         DisposeResourceOps();
         DisposeShell();
         DisposeViewers();
-        DeleteLeftoverEditorFiles();
+        _editFileCleanup.DeleteLeftovers();
         await CloseCurrentPackageAsync().ConfigureAwait(false);
         ClearResourceEditState();
         GC.SuppressFinalize(this);

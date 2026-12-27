@@ -259,12 +259,25 @@ public partial class BinaryPropertyEditorControl : UserControl
         // file: it does not close while the editor is being started (issue #358), a close of the window asks while
         // the editor is open, and the edit is pending from the exit of the editor until the row has the data or the
         // file is found to hold no change (issue #324). The record ends before the delete of a file that holds
-        // nothing to keep (EndRecord): the delete can wait for a network share (issue #374).
+        // nothing to keep (EndRecordAndDeleteAsync): the delete can wait for a network share (issue #374).
         IExternalProgramRecord? program = null;
         void EndRecord()
         {
             program?.Dispose();
             program = null;
+        }
+
+        // Each delete of a file that holds nothing to keep goes through the host (IExternalProgramRecord.DeleteFileAsync),
+        // which deletes the file again when its window closes, if the delete failed or has not ended then (issue #377).
+        // With no host the file system deletes it, and a failed delete leaves the file.
+        Task DeleteAsync(IExternalProgramRecord? record, string path) =>
+            record?.DeleteFileAsync(service, path) ?? service.DeleteFileAsync(path);
+
+        Task EndRecordAndDeleteAsync(string path)
+        {
+            var record = program;
+            EndRecord();
+            return DeleteAsync(record, path);
         }
 
         try
@@ -298,7 +311,7 @@ public partial class BinaryPropertyEditorControl : UserControl
                     // that folder existed. The delete of the part that the write left runs off the UI thread, while
                     // the old record still covers the start. Then the record gets the new path with no await between
                     // the end of one record and the start of the next, so the window does not close in between.
-                    await fileSystem.DeleteFileAsync(tempPath);
+                    await DeleteAsync(program, tempPath);
                     tempPath = Path.Combine(fileSystem.GetTempPath(), fileName);
                     program?.Dispose();
                     program = item.BeginExternalProgram("Hex editor", tempPath);
@@ -312,11 +325,10 @@ public partial class BinaryPropertyEditorControl : UserControl
             {
                 // The editor did not start, so the file holds no edit. The notice and the end of the record come before
                 // the delete, which can wait for a network share: the user sees the failure at once, and a close of
-                // the window meanwhile does not ask about a hex editor that never opened. A window that closes
-                // during the delete can leave the file, which holds only the data of the row.
+                // the window meanwhile does not ask about a hex editor that never opened. The host deletes the file
+                // again if the window closes during the delete.
                 item.Notify($"Hex edit of {item.Name} failed: {ErrorText.Of(ex)}");
-                EndRecord();
-                await fileSystem.DeleteFileAsync(tempPath);
+                await EndRecordAndDeleteAsync(tempPath);
                 return;
             }
 
@@ -330,7 +342,7 @@ public partial class BinaryPropertyEditorControl : UserControl
             }
 
             program?.ProgramExited();
-            await CompleteHexEditAsync(item, tempPath, data, fileSystem, EndRecord);
+            await CompleteHexEditAsync(item, tempPath, data, fileSystem, EndRecordAndDeleteAsync);
         }
         finally
         {
@@ -368,15 +380,18 @@ public partial class BinaryPropertyEditorControl : UserControl
     /// <param name="original">The data that was written to the file before the editor started.</param>
     /// <param name="fileSystem">Does every call on the file, off the calling thread (GitHub issue 374); null is
     /// <see cref="FileSystemService.Instance"/>.</param>
-    /// <param name="endRecord">Ends the record of the editor in the host; null for none. It is called before the
-    /// delete of a file that holds nothing to keep (no change, or the row has the data). That delete can wait for a
-    /// network share, and the host must not refuse a close of the package meanwhile with a message about an edit
-    /// that is not applied. A window that closes during the delete can leave the file, which holds no edit that is
-    /// not applied.</param>
+    /// <param name="endRecordAndDelete">Ends the record of the editor in the host, then deletes the file through the
+    /// host (<see cref="IExternalProgramRecord.DeleteFileAsync"/>); null deletes the file with
+    /// <paramref name="fileSystem"/>. It is called only for a file that holds nothing to keep (no change, or the row
+    /// has the data). The record ends first: the delete can wait for a network share, and the host must not refuse a
+    /// close of the package meanwhile with a message about an edit that is not applied. The host deletes the file
+    /// again if its window closes during the delete (issue #377).</param>
     internal static async Task CompleteHexEditAsync(PropertyItem item, string tempPath, byte[] original,
-        IFileSystemService? fileSystem = null, Action? endRecord = null)
+        IFileSystemService? fileSystem = null, Func<string, Task>? endRecordAndDelete = null)
     {
         fileSystem ??= FileSystemService.Instance;
+        var service = fileSystem;
+        endRecordAndDelete ??= path => service.DeleteFileAsync(path);
         byte[] newData;
         try
         {
@@ -393,8 +408,7 @@ public partial class BinaryPropertyEditorControl : UserControl
         if (newData.AsSpan().SequenceEqual(original))
         {
             // No change: the file holds the data that the row has.
-            endRecord?.Invoke();
-            await fileSystem.DeleteFileAsync(tempPath);
+            await endRecordAndDelete(tempPath);
             return;
         }
 
@@ -411,9 +425,9 @@ public partial class BinaryPropertyEditorControl : UserControl
             return;
         }
 
-        // A leftover file that cannot be deleted is harmless: DeleteFileAsync ignores the failure.
-        endRecord?.Invoke();
-        await fileSystem.DeleteFileAsync(tempPath);
+        // The row has the data, so the file holds nothing to keep. A failed delete leaves a harmless file, which the
+        // host deletes again when its window closes.
+        await endRecordAndDelete(tempPath);
     }
 
     /// <summary>

@@ -428,4 +428,96 @@ public sealed class HelperFileOffUiThreadTests : IDisposable
         vm.StatusMessage.Should().StartWith("Helper error: the share is gone");
         ops.Choices.Should().BeEmpty("the close asked about no program");
     }
+
+    /// <summary>
+    /// A helper that changes nothing, with a mock file system of its own (not the one of the view model), so that a
+    /// test can make the delete of its file fail or wait. The command does not touch the file.
+    /// </summary>
+    private static HelperInstance MockHelper(MockFileSystemService fileSystem) =>
+        new(new HelperDefinition { Id = "test", Command = "sh", Arguments = DoNothing },
+            HelperKey.ResourceType, HelperKey.ResourceGroup, HelperKey.Instance)
+        {
+            FileSystem = fileSystem
+        };
+
+    [Fact]
+    public async Task ViewModel_TheDeleteOfAHelperFileFails_TheFileIsDeletedWhenTheViewModelIsDisposed()
+    {
+        // Issue #377: a sync client holds the file, so the delete after the run does nothing. The file holds nothing
+        // to keep, so the view model deletes it again when it is disposed, with the file system of the helper.
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var vm = await CreateViewModelAsync(new FakeDialogService());
+        var helperFiles = new MockFileSystemService { FailDelete = _ => true };
+
+        await Within(_ui.RunAsync(() => vm.ExecuteHelperAsync(MockHelper(helperFiles))), "the helper run ends");
+
+        helperFiles.WrittenFiles.Should().ContainSingle("the delete failed");
+        helperFiles.FailDelete = null;
+        await Within(_ui.RunAsync(async () => await vm.DisposeAsync()), "the view model is disposed");
+        helperFiles.WrittenFiles.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ViewModel_TheDeleteOfAHelperFileFails_AndTheHelperWritesLater_TheFileStaysAtDispose()
+    {
+        // Issue #179: the program can save into the file after the run was found to hold no change.
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var vm = await CreateViewModelAsync(new FakeDialogService());
+        var helperFiles = new MockFileSystemService { FailDelete = _ => true };
+        await Within(_ui.RunAsync(() => vm.ExecuteHelperAsync(MockHelper(helperFiles))), "the helper run ends");
+        var file = helperFiles.WrittenFiles.Should().ContainSingle("the delete failed").Subject.Key;
+        helperFiles.SetupFile(file, [4, 2]);
+        helperFiles.SetupLastWriteTime(file, helperFiles.GetLastWriteTimeUtc(file).AddSeconds(5));
+        helperFiles.FailDelete = null;
+
+        await Within(_ui.RunAsync(async () => await vm.DisposeAsync()), "the view model is disposed");
+
+        helperFiles.SingleFileWith([4, 2]).Should().Be(file);
+    }
+
+    [Fact]
+    public async Task ViewModel_TheViewModelIsDisposedWhileTheDeleteOfAHelperFileWaits_TheFileIsDeleted()
+    {
+        // Issue #377: the window closes while the delete waits for a share, and the process can end before the delete
+        // ran. The view model does the delete at dispose.
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var vm = await CreateViewModelAsync(new FakeDialogService());
+        var helperFiles = new MockFileSystemService();
+        var deletes = 0;
+        helperFiles.OnDeleteFile = _ =>
+        {
+            if (Interlocked.Increment(ref deletes) == 1) _gate.Block();
+        };
+
+        var run = _ui.RunAsync(() => vm.ExecuteHelperAsync(MockHelper(helperFiles)));
+        try
+        {
+            await _gate.WaitEnteredAsync("the helper run deletes its file");
+            helperFiles.WrittenFiles.Should().ContainSingle();
+
+            await Within(_ui.RunAsync(async () => await vm.DisposeAsync()), "the view model is disposed");
+
+            helperFiles.WrittenFiles.Should().BeEmpty("dispose did the delete that had not returned");
+        }
+        finally
+        {
+            _gate.Release();
+        }
+
+        await Within(run, "the helper run ends after the gate was released");
+        helperFiles.WrittenFiles.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task StandaloneRun_WithNoCleanup_AFailedDeleteLeavesTheFile()
+    {
+        // A caller that gives no cleanup keeps the behavior from before issue #377.
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
+        var helperFiles = new MockFileSystemService { FailDelete = _ => true };
+
+        var result = await MockHelper(helperFiles).ExecuteAsync(new byte[] { 1 });
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        helperFiles.WrittenFiles.Should().ContainSingle("the delete failed, and nothing deletes the file again");
+    }
 }
