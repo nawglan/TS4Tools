@@ -221,6 +221,30 @@ public class SimDataCheckCliTests
         run.Err.Should().Contain("SimData without tuning in the input: 0, empty SimData skipped: 0, errors: 0, warnings: 0");
     }
 
+    [Theory]
+    [InlineData("check")]
+    [InlineData("update")]
+    public async Task TuningInUtf16_WithTheDeclarationOfAUtf8File_IsAnErrorThatNamesTheCause(string command)
+    {
+        // An editor that saves a tuning as UTF-16 keeps encoding="utf-8". The game does not read such a file.
+        using var scratch = new Scratch();
+        var unicode = new UnicodeEncoding(bigEndian: false, byteOrderMark: true);
+        var package = await TestPackages.CreateAsync(scratch.PathOf("mod.package"),
+        [
+            new(new ResourceKey(TuningType, 0, 2), [.. unicode.GetPreamble(), .. unicode.GetBytes(Encoding.UTF8.GetString(Tuning("buff_b", 2, Members)))]),
+            new(new ResourceKey(SimDataTuningCheck.SimDataTypeId, BuffGroup, 2), SimData("buff_b", 20)),
+        ]);
+        string[] args = command == "check" ? ["simdata", "check", package] : ["simdata", "update", package, "--output", scratch.PathOf("out.package")];
+
+        var run = await CliRunner.RunAsync(args);
+
+        run.ExitCode.Should().Be(1);
+        run.Out.Should().BeEmpty();
+        run.Err.Should().Contain($"error: {Q(package + ":545AC67A:0017E8F6:0000000000000002")}: the tuning {Q(package + ":6017E896:00000000:0000000000000002")} cannot be read: "
+            + "The tuning is in UTF-16, and its XML declaration names the encoding utf-8. The game does not read such a file. Change the declaration to encoding=\"utf-16\", or save the file as UTF-8.");
+        File.Exists(scratch.PathOf("out.package")).Should().BeFalse("an error writes nothing");
+    }
+
     [Fact]
     public async Task TuningInUtf32_IsLeftOut_AndTheSimDataHasNoTuning()
     {

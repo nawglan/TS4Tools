@@ -1223,10 +1223,16 @@ What it reads:
   than one tuning has the instance, the group chooses. A group that is not that hash gives a `warning:` line.
 - The SimData of module tuning (group `0x006CA304`) pairs with the class of the name of its table, for example
   `ui.ui_tuning.UiTuning` in the module `ui.ui_tuning`.
-- A tuning file is XML in UTF-8 or UTF-16, of at most 32 MiB, whose first element is `<I>` or `<M>`. The text before
-  that element (a declaration, comments) can have any length. Other data with the instance of a SimData is left out
-  with no message: an image, XML with another first element, a tuning in UTF-32. The SimData then counts as one with
-  no tuning. Up to 0.7.0 a tuning in UTF-16, and one whose first element starts after the first 4 KiB, were left out
+- A resource of a type other than `0x03B33DDF` (a module tuning file) and `0x62E94D38` (combined tuning) is a tuning
+  file when it is XML in UTF-8 or UTF-16, of at most 32 MiB, whose first element is `<I>` or `<M>`. The text before
+  that element (a declaration, comments) can have any length. Other data of such a type with the instance of a
+  SimData is left out with no message: an image, XML with another first element, a tuning in UTF-32. The SimData then
+  counts as one with no tuning, and `--all` gives its `note:` line. A resource of type `0x03B33DDF` or `0x62E94D38`
+  is tuning by its type: the check reads it, and data in it that cannot be read is an error.
+- A tuning in UTF-16 whose XML declaration names another encoding is an error for its SimData: `The tuning is in
+  UTF-16, and its XML declaration names the encoding utf-8. The game does not read such a file. Change the
+  declaration to encoding="utf-16", or save the file as UTF-8.` An editor that saves a tuning as UTF-16 ("Unicode")
+  makes such a file, because it keeps the declaration. Up to 0.7.0 a tuning in UTF-16, and one whose first element starts after the first 4 KiB, were left out
   in the same way. The game data and 708 mod packages of December 2026 hold no tuning of those two forms, so the
   results for them did not change.
 - A package does not see the tuning of another package. The check does not read the game when you check a mod.
@@ -1343,9 +1349,14 @@ file that it reads, and each other resource that has the instance of a SimData. 
 and a module tuning file (type `0x03B33DDF`) are tuning by their type. A resource of another type is tuning when it
 has at most `TuningXml.MaxTuningFileSize` bytes (32 MiB) and starts like tuning (`TuningXml.LooksLikeTuning`): XML
 in UTF-8 or UTF-16 whose first element is `<I>` or `<M>`. UTF-16 is found by its byte order mark, or with no mark by
-its first character `<`. A comment before the first element can have any length. The scripts of the game read a
-tuning with `ElementTree.parse`, which takes the same data. A tuning in UTF-32 is left out with no error: the parser
-of the game has no UTF-32. A SimData and
+its first character `<`. A comment before the first element can have any length. The rule follows the parser of the
+game: the scripts of the game read a tuning with `ElementTree.parse` (expat 2.2.4), which reads UTF-8 and UTF-16 and
+has no such limit. The two differ in three cases. `CanBeTuning` is true for UTF-16 data whose XML declaration names
+another encoding, which the parser of the game refuses: `TuningXml.Read` then refuses it with an error that says so.
+It is false for UTF-16 with no mark that starts with white space, which the parser of the game reads and
+`TuningXml.Read` does not. It is false for a document type declaration with an internal subset, which the parser of
+the game reads and `TuningXml.Read` refuses. A tuning in UTF-32 is left out with no error: the parser of the game
+has no UTF-32. A SimData and
 empty data are not tuning. Call it when your code must know if data that was written is tuning for the check. Do not
 repeat the rule in your code. The method judges one key with one data, so it does not find every change that can
 change a result of the check. Your code must handle three cases itself: a change of a SimData, a delete, and new data

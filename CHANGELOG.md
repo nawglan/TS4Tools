@@ -12,10 +12,18 @@ pull request of a release.
   0.7.0 left such a tuning out with no message, and its SimData counted as a SimData with no tuning. Now the SimData
   is compared with it: `simdata check` can write `differ` lines and give exit code 1 where 0.7.0 gave exit code 0,
   and `simdata update` can write values that 0.7.0 did not write. A tuning in UTF-16 that cannot be read gives an
-  error to its SimData. The scripts of the game read a tuning with `ElementTree.parse`, which takes UTF-16 and has no
+  error to its SimData, and exit code 1. The most frequent case is a tuning that an editor saved as UTF-16
+  ("Unicode"): the editor keeps `encoding="utf-8"` in the XML declaration, and the game does not read such a file.
+  Its error is `The tuning is in UTF-16, and its XML declaration names the encoding utf-8. The game does not read
+  such a file. Change the declaration to encoding="utf-16", or save the file as UTF-8.` `TuningXml.Read` gives that
+  text for such data, also for a module tuning file (0.7.0: `The tuning is not valid XML. Name cannot begin with
+  the '.' character, hexadecimal value 0x00.`). The scripts of the game read a tuning with `ElementTree.parse`, which takes UTF-16 and has no
   such limit. The game data and 708 mod packages of December 2026 hold no tuning of those two forms, so no result for
-  them changes. `TuningXml.LooksLikeTuning` and `SimDataCheckInput.CanBeTuning` give true for such data now. A tuning
-  in UTF-32 is still left out: the parser of the game does not read UTF-32. In the application, a commit that saves
+  them changes. `TuningXml.LooksLikeTuning` and `SimDataCheckInput.CanBeTuning` give true for such data now. A plain
+  tuning in UTF-32 is still left out: the parser of the game does not read UTF-32. (A module tuning file, type
+  `0x03B33DDF`, is tuning by its type in any encoding, as before.) In `LooksLikeTuning`, a comment or a declaration
+  no longer ends inside its own start: `<!--><I n="x" />` and `<?><I n="x" />` give false now (0.7.0: true), and
+  `<!--> --><I n="x" />` gives true (0.7.0: false). In the application, a commit that saves
   a tuning as UTF-16 no longer removes the notice of its SimData: the check compares as before. The status line for
   data that the check does not read as tuning has a new second sentence: `It reads tuning only as XML of at most
   32 MiB, in UTF-8 or UTF-16, whose first element is <I> or <M>.`

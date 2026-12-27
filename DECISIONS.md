@@ -91,8 +91,13 @@ Decision:
 
 - `TuningXml.LooksLikeTuning` reads UTF-8 and UTF-16. It finds UTF-16 by its byte order mark, or with no mark by a
   first character `<`. It has no limit of its own for the text before the first element.
-  `CanBeTuning` still gives it at most 32 MiB for a plain type. The test stays a test on bytes that reads each byte
-  at most one time and throws nothing.
+  `CanBeTuning` still gives it at most 32 MiB for a plain type. The test stays a test on bytes that throws nothing,
+  and its cost grows with the length of the data and no faster.
+- `TuningXml.Read` refuses UTF-16 data whose XML declaration names another encoding, before the XML reader gets
+  it, with an error that names the cause and says what to do. An editor that saves a tuning as UTF-16 keeps
+  `encoding="utf-8"` in the declaration, so this is the usual form of a UTF-16 tuning. The parser of the game
+  refuses it (the run of expat 2.2.4 above). The quick test takes it as tuning, so the SimData gets that error and
+  not a silent "no tuning".
 - The rule changes for every caller at one time, because `CanBeTuning` is the one rule: the check, both commands and
   the application. A plain tuning of those two forms is now compared, and one that cannot be read gives an error to
   its SimData.
@@ -116,15 +121,21 @@ Options that were not taken:
   XML would then cost an exception for each resource of the instance of a SimData, and the test would read UTF-32,
   which the game does not.
 - Keep a limit for the text before the first element (a larger one than 4 KiB). The parser of the game has none, and
-  the test reads each byte one time, so a limit would only keep a way to differ from the game.
+  the cost of the test grows only with the length of the data (32 MiB of UTF-16 with no end of a comment took less
+  than 0.1 s), so a limit would only keep a way to differ from the game.
+- Read the XML declaration in the quick test, and give false for UTF-16 data that names another encoding. The
+  SimData would then count as one with no tuning, with no message, for the file that an editor makes most often.
+  An error tells the user that the game does not read the tuning.
 
 Consequences: If a test in the game shows that the game does not load a tuning in UTF-16, this decision is worth
 a new look: the check then compares a SimData with a tuning that the game does not use. `simdata check` can give exit code 1, and `simdata update` can write, for a package for which 0.7.0
 found nothing (`CHANGELOG.md`). The tests of D-0012 that used a UTF-16 tuning as data that the check does not read
-use other data now. Two differences between the quick test and `TuningXml.Read` stay, and both are older than this
-decision. Data with a document type declaration that holds a `>` (an internal subset) gets false from the quick test,
-and `TuningXml.Read` refuses every document type declaration on purpose, while the parser of the game reads one. A
-tuning in UTF-32 gets false and `TuningXml.Read` reads it.
+use other data now. Three differences between the quick test, `TuningXml.Read` and the parser of the game stay.
+Data with a document type declaration that holds a `>` (an internal subset) gets false from the quick test, and
+`TuningXml.Read` refuses every document type declaration on purpose, while the parser of the game reads one. A
+tuning in UTF-32 gets false, `TuningXml.Read` reads it, and the parser of the game does not. UTF-16 with no byte
+order mark that starts with white space gets false and `TuningXml.Read` refuses it, while the parser of the game
+reads it (it finds UTF-16 by a zero byte in the first two bytes). The first two are older than this decision.
 
 Links:
 

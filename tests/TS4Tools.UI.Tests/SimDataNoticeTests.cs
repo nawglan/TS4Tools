@@ -2999,6 +2999,27 @@ public sealed class SimDataNoticeTests : IDisposable
         vm.StatusMessage.Should().Be(ReplacedStatus(data));
     }
 
+    [Fact]
+    public async Task Replace_OfTheTuningWithTheSameTuningAsUtf16_WithTheDeclarationOfTheUtf8File_KeepsTheNotice_AndNamesTheCause()
+    {
+        // An editor that saves a tuning as UTF-16 keeps encoding="utf-8" in the declaration. The game does not read
+        // such a file, and the reader of the library refuses it with the cause. Nothing is compared, so the notice
+        // stays, and the status says why.
+        var vm = await WithNoticeAsync(CreatePackage(moodB: 20), TuningText("buff_b", 2, 5));
+        int started = vm.SimDataChecksStartedForTesting;
+        string text = TuningText("buff_b", 2, 5);
+        text.Should().Contain("encoding=\"utf-8\"");
+        byte[] data = [.. Encoding.Unicode.GetPreamble(), .. Encoding.Unicode.GetBytes(text)];
+
+        await ReplaceAsync(vm, TuningB, data);
+
+        vm.SimDataChecksStartedForTesting.Should().Be(started + 1, "the check takes the data as tuning");
+        vm.SimDataNoticeText.Should().Be("The SimData of buff_b differs from its tuning in 1 value.",
+            "nothing was compared: the notice keeps its count");
+        vm.StatusMessage.Should().StartWith("The SimData of 545AC67A:0017E8F6:0000000000000002 was not checked against its tuning: ")
+            .And.Contain("The tuning is in UTF-16, and its XML declaration names the encoding utf-8. The game does not read such a file. Change the declaration to encoding=\"utf-16\", or save the file as UTF-8.");
+    }
+
     // ---- a commit and a restore of a combined tuning or a module tuning file (issue #355, D-0011) ----
 
     private static readonly ResourceKey ModuleTuningKey = new(SimDataCheckInput.ModuleTuningTypeId, 0, 0x10);
