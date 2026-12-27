@@ -1674,8 +1674,15 @@ public sealed class ShellEditTests
         message.Should().Contain("and 2 more");
         vm.StatusMessage.Should().EndWith(", and 6 more");
 
-        foreach (var editor in editors) editor.Exit.SetResult(null);
-        await Task.WhenAll(runs);
+        // One editor at a time. The view model belongs to the UI thread, which runs the last steps of the edits one
+        // after the other. This test has no UI thread: editors that exit together run those steps on several threads
+        // at the same moment, and the test then failed now and then with an exception from a collection of the view
+        // model.
+        foreach (var (editor, run) in editors.Zip(runs))
+        {
+            editor.Exit.SetResult(null);
+            await run;
+        }
     }
 
     // Issue #324, review: a program that exits while the question is open.
