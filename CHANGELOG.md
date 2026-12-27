@@ -32,10 +32,11 @@ pull request of a release.
     is tuning by its type in any encoding, as before.
   - In `LooksLikeTuning`, a comment or a declaration no longer ends inside its own start: `<!--><I n="x" />` and
     `<?><I n="x" />` give false now (0.7.0: true), and `<!--> --><I n="x" />` gives true (0.7.0: false).
-  - In the application, a commit that saves a tuning as UTF-16 no longer removes the notice of its SimData. When
-    the declaration names UTF-16 or the file has none, the check compares the SimData with the new tuning. When the
-    declaration names another encoding, nothing is compared: the notice keeps its count, and the status line gives
-    the error above. The status line for data that the check does not read as tuning has a new second sentence:
+  - In the application, a commit that saves a tuning as UTF-16 no longer removes the notice of its SimData as that
+    of a SimData with no tuning. When the declaration names UTF-16 or the file has none, the check compares the
+    SimData with the new tuning: the notice gets the new count, or goes when the two agree. When the declaration
+    names another encoding, nothing is compared: the notice keeps its count, and the status line gives the error
+    above. The status line for data that the check does not read as tuning has a new second sentence:
     `It reads tuning only as XML of at most 32 MiB, in UTF-8 or UTF-16, whose first element is <I> or <M>.`
 - A SimData with rows that no value points at gets its own reason (#343). `SimDataXml.TryToExactXml` gave false for
   such data before too, so no result changes: `unpack --use-s4s-filenames` keeps it binary and `simdata update`
