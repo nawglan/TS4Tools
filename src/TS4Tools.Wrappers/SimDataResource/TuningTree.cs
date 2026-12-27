@@ -298,7 +298,8 @@ public static class TuningXml
     /// </summary>
     /// <remarks>
     /// <para>The encoding. UTF-16 is found by its byte order mark (<c>FF FE</c> or <c>FE FF</c>), or with no mark by
-    /// the first character <c>&lt;</c> (<c>3C 00</c> or <c>00 3C</c>). Every other data is read as UTF-8. The text
+    /// a zero byte in the first two bytes (<c>3C 00</c> or <c>00 3C</c> for a first character <c>&lt;</c>), as the
+    /// parser of the game finds it. Every other data is read as UTF-8. The text
     /// before the first element of XML is ASCII, so an encoding that keeps ASCII (one that the XML declaration
     /// names, for example ISO-8859-1) is read in the same way. The test is on bytes: it makes no text.</para>
     /// <para>The length. The test has no limit of its own: a comment before the first element can have any length.
@@ -317,8 +318,7 @@ public static class TuningXml
     /// XML declaration. So it gives true for UTF-16 data whose declaration names another encoding (an editor that
     /// saves a tuning as UTF-16 keeps <c>encoding="utf-8"</c>): the parser of the game refuses such data, and
     /// <see cref="Read"/> refuses it with an error that says so. It gives false for UTF-32, which <see cref="Read"/>
-    /// reads and the parser of the game does not. It gives false for UTF-16 with no mark that starts with white
-    /// space, which the parser of the game reads and <see cref="Read"/> does not. Data with a document type
+    /// reads and the parser of the game does not. Data with a document type
     /// declaration that holds a <c>&gt;</c> gives false: <see cref="Read"/> refuses every document type
     /// declaration, and the parser of the game reads one. It gives true for data in UTF-8 whose declaration names
     /// another encoding: the XML reader and the parser of the game each decide by that name, and not always in the
@@ -390,10 +390,13 @@ public static class TuningXml
             return data[2..];
         }
 
-        if (data[0] == (byte)'<' && data[1] == 0)
-            width = 2;
-        else if (data[0] == 0 && data[1] == (byte)'<')
+        // No mark: a zero byte in the first two bytes is half of a UTF-16 character, as in the parser of the game
+        // (expat 2.2.4, xmltok.c, initScan: a first byte of zero is big-endian, else a second byte of zero is
+        // little-endian). UTF-8 text holds no zero byte.
+        if (data[0] == 0)
             (width, low) = (2, 1);
+        else if (data[1] == 0)
+            width = 2;
         return data;
     }
 
@@ -515,7 +518,7 @@ public static class TuningXml
     /// </summary>
     /// <param name="xml">
     /// The XML text, in the encoding that its byte order mark or declaration names. For UTF-16 the byte order mark,
-    /// or with no mark the first character <c>&lt;</c>, gives the encoding, and a declaration must agree: it names
+    /// or with no mark a zero byte in the first two bytes, gives the encoding, and a declaration must agree: it names
     /// <c>utf-16</c>, or <c>utf-16le</c> or <c>utf-16be</c> for that byte order, or no encoding.
     /// </param>
     /// <exception cref="ResourceFormatException">
@@ -539,6 +542,18 @@ public static class TuningXml
         {
             throw new ResourceFormatException(
                 $"The tuning is in UTF-16, and its XML declaration names the encoding {declared}. The game does not read such a file. Change the declaration to encoding=\"utf-16\", or save the file as UTF-8.");
+        }
+
+        // UTF-16 with no byte order mark that starts with white space. The parser of the game reads it, and the XML
+        // reader finds UTF-16 with no mark only by a first character '<'. So the reader gets the data after the
+        // mark of its byte order. Planned difference from the XML reader of .NET, to read what the game reads.
+        var unmarked = SkipMark(xml.Span, out int width, out int low);
+        if (width == 2 && unmarked.Length == xml.Length && IsXmlSpace(CharAt(unmarked, 0, 2, low)))
+        {
+            byte[] marked = new byte[xml.Length + 2];
+            (marked[0], marked[1]) = low == 1 ? ((byte)0xFE, (byte)0xFF) : ((byte)0xFF, (byte)0xFE);
+            xml.CopyTo(marked.AsMemory(2));
+            xml = marked;
         }
 
         var bytes = MemoryMarshal.TryGetArray(xml, out var segment) ? segment : new ArraySegment<byte>(xml.ToArray());

@@ -1351,12 +1351,11 @@ file that it reads, and each other resource that has the instance of a SimData. 
 and a module tuning file (type `0x03B33DDF`) are tuning by their type. A resource of another type is tuning when it
 has at most `TuningXml.MaxTuningFileSize` bytes (32 MiB) and starts like tuning (`TuningXml.LooksLikeTuning`): XML
 in UTF-8 or UTF-16 whose first element is `<I>` or `<M>`. UTF-16 is found by its byte order mark, or with no mark by
-its first character `<`. A comment before the first element can have any length. The rule follows the parser of the
+a zero byte in its first two bytes. A comment before the first element can have any length. The rule follows the parser of the
 game: the scripts of the game read a tuning with `ElementTree.parse` (expat 2.2.4), which reads UTF-8 and UTF-16 and
 has no such limit. The two differ in these known cases. `CanBeTuning` is true for UTF-16 data whose XML declaration names
 another encoding, which the parser of the game refuses: `TuningXml.Read` then refuses it with an error that says so.
-It is false for UTF-16 with no mark that starts with white space, which the parser of the game reads and
-`TuningXml.Read` does not. It is false for a document type declaration with an internal subset, which the parser of
+It is false for a document type declaration with an internal subset, which the parser of
 the game reads and `TuningXml.Read` refuses. It does not read the XML declaration, so it is also true for data in
 UTF-8 whose declaration names another encoding (`utf-16`, for example, which the parser of the game and
 `TuningXml.Read` both refuse). A tuning in UTF-32 is left out with no error: the parser of the game

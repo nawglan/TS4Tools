@@ -1349,7 +1349,7 @@ public partial class MainWindowViewModel
     /// The check reads a resource of a plain tuning type as tuning only when it has at most
     /// <see cref="TuningXml.MaxTuningFileSize"/> bytes (32 MiB) and its start looks like tuning: XML in UTF-8 or
     /// UTF-16 whose first element is <c>&lt;I</c> or <c>&lt;M</c> (<see cref="TuningXml.LooksLikeTuning"/>,
-    /// <see cref="SimDataCheckInput.CanBeTuning"/>). The second sentence gives the whole rule, so that a user who
+    /// <see cref="SimDataCheckInput.CanBeTuning"/>). The second sentence gives the rule, so that a user who
     /// wrote a tuning that the rule leaves out (one in UTF-32, or one over the size) learns why. Until GitHub issue
     /// 372 the rule was narrower (UTF-8 only, and the first element in the first 4 KiB), and the sentence said so
     /// (DECISIONS.md D-0019). The text says "a

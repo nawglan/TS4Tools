@@ -95,7 +95,9 @@ uses these facts:
 Decision:
 
 - `TuningXml.LooksLikeTuning` reads UTF-8 and UTF-16. It finds UTF-16 by its byte order mark, or with no mark by a
-  first character `<`. It has no limit of its own for the text before the first element.
+  zero byte in the first two bytes, as expat does (`xmltok.c`, `initScan`). `TuningXml.Read` reads such data also
+  when it starts with white space: the XML reader of .NET finds UTF-16 with no mark only by a first character `<`,
+  so `Read` gives it the data after a byte order mark. It has no limit of its own for the text before the first element.
   `CanBeTuning` still gives it at most 32 MiB for a plain type. The test stays a test on bytes that throws nothing,
   and its cost grows with the length of the data and no faster.
 - `TuningXml.Read` refuses UTF-16 data whose XML declaration names another encoding, before the XML reader gets
@@ -140,9 +142,8 @@ found nothing (`CHANGELOG.md`). The tests of D-0012 that used a UTF-16 tuning as
 use other data now. These known differences between the quick test, `TuningXml.Read` and the parser of the game stay.
 Data with a document type declaration that holds a `>` (an internal subset) gets false from the quick test, and
 `TuningXml.Read` refuses every document type declaration on purpose, while the parser of the game reads one. A
-tuning in UTF-32 gets false, `TuningXml.Read` reads it, and the parser of the game does not. UTF-16 with no byte
-order mark that starts with white space gets false and `TuningXml.Read` refuses it, while the parser of the game
-reads it (it finds UTF-16 by a zero byte in the first two bytes). The first two are older than this decision.
+tuning in UTF-32 gets false, `TuningXml.Read` reads it, and the parser of the game does not. Both are older than
+this decision.
 The quick test does not read the XML declaration, so data in UTF-8 whose declaration names another encoding gets
 true. The XML reader and the parser of the game then each decide by that name: both refuse `utf-16`, and for
 `windows-1252` the XML reader refuses the data and `ElementTree.parse` of Python 3.7.17 reads it. That is older

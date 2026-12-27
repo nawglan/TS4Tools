@@ -975,10 +975,8 @@ public class SimDataTuningCheckTests
         foreach (string encoding in (string[])["utf-16le", "utf-16be"])
         {
             TuningXml.LooksLikeTuning(Encoded(text, encoding)).Should().Be(expected, "{0} with a mark", encoding);
-            // With no mark, UTF-16 is found only by a first character '<'.
-            bool startsWithElement = text.StartsWith('<');
-            TuningXml.LooksLikeTuning(Encoded(text, encoding, mark: false)).Should().Be(expected && startsWithElement,
-                "{0} with no mark", encoding);
+            // With no mark, UTF-16 is found by a zero byte in the first two bytes.
+            TuningXml.LooksLikeTuning(Encoded(text, encoding, mark: false)).Should().Be(expected, "{0} with no mark", encoding);
         }
     }
 
@@ -1018,14 +1016,46 @@ public class SimDataTuningCheckTests
     [Theory]
     [InlineData("utf-16le")]
     [InlineData("utf-16be")]
-    public void LooksLikeTuning_Utf16_WithNoMark_ThatStartsWithWhiteSpace_IsRefused(string encoding)
+    public void Utf16_WithNoMark_ThatStartsWithWhiteSpace_IsRead(string encoding)
     {
-        // UTF-16 with no mark is found only by a first character '<'. The parser of the game reads this data (it
-        // finds UTF-16 by a zero byte), and the reader of the library does not: a difference that stays (D-0019).
-        byte[] data = Encoded("\r\n<I c=\"Buff\" i=\"buff\" m=\"buffs.buff\" n=\"x\" s=\"5\" />", encoding, mark: false);
+        // The parser of the game finds UTF-16 with no mark by a zero byte in the first two bytes, so it reads data
+        // that starts with white space. The XML reader of .NET finds it only by a first character '<', so the
+        // reader of the library gives it the data after a mark.
+        foreach (string start in new[] { "\r\n", " ", "\t\n  " })
+        {
+            byte[] data = Encoded(start + "<I c=\"Buff\" i=\"buff\" m=\"buffs.buff\" n=\"x\" s=\"5\" />", encoding, mark: false);
 
+            TuningXml.LooksLikeTuning(data).Should().BeTrue();
+            SimDataCheckInput.CanBeTuning(new ResourceKey(PlainTuningType, 0, 5), data).Should().BeTrue();
+            TuningXml.Read(data).Instances.Should().ContainSingle().Which.Name.Should().Be("x");
+            TuningXml.Utf16DeclaredEncoding(data, out bool bigEndian).Should().BeNull();
+            bigEndian.Should().Be(encoding == "utf-16be");
+        }
+    }
+
+    [Theory]
+    [InlineData("utf-16le")]
+    [InlineData("utf-16be")]
+    public void Read_Utf16_WithNoMark_KeepsTheLineOfAnError(string encoding)
+    {
+        // The mark that the reader gets is no character of the text: an error names the same line.
+        byte[] data = Encoded("\n\n<I c=\"Buff\" n=\"x\">\n<Z />\n</I>", encoding, mark: false);
+
+        ((Action)(() => TuningXml.Read(data))).Should().Throw<ResourceFormatException>().WithMessage("*line 4*");
+    }
+
+    [Theory]
+    [InlineData(new byte[] { 0x00, 0x00, 0x00, 0x3C, 0x00, 0x00, 0x00, 0x49 })] // UTF-32, big-endian, no mark
+    [InlineData(new byte[] { 0x00, 0x00 })]
+    [InlineData(new byte[] { 0x00 })]
+    [InlineData(new byte[] { 0x20, 0x00 })]
+    [InlineData(new byte[] { 0x00, 0x20 })]
+    [InlineData(new byte[] { 0x20, 0x00, 0x3C })]
+    [InlineData(new byte[] { 0x42, 0x00, 0x3C, 0x00, 0x49, 0x00, 0x20, 0x00 })] // a character that is no white space
+    public void LooksLikeTuning_AZeroByteAtTheStart_ThatIsNoTuning_IsRefused(byte[] data)
+    {
         TuningXml.LooksLikeTuning(data).Should().BeFalse();
-        ((Action)(() => TuningXml.Read(data))).Should().Throw<ResourceFormatException>();
+        TuningXml.Utf16DeclaredEncoding(data, out _).Should().BeNull();
     }
 
     [Theory]
