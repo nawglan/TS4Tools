@@ -3040,9 +3040,13 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         // The data the helper returned stays in the run until it is committed, declined or kept. The helper has
         // deleted its own file (or used the clipboard), so the data is only in memory: changes that were neither
-        // committed nor declined are written to a file (issue #160, FinishHelperEditAsync). A helper file that can hold
+        // committed nor declined are written to a file (issue #160, FinishHelperEditAsync). That delete can have
+        // failed (a sync client held the file): the result then names the file (HelperExecutionResult.RunFile), and
+        // the last step gives it to the cleanup when the data is safe (issue #377). A helper file that can hold
         // changes that nothing read gives no data: the helper keeps that file (HelperExecutionResult.UnreadFile), and
         // the status says where it is.
+        string? runFile = null;
+        DateTime? runFileWriteTime = null;
         await RunExternalEditAsync("Helper error",
             // A read-only helper cannot return an edit, so the close of the window does not ask about it, and its
             // start does not stop the close either.
@@ -3070,6 +3074,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                     processStarted: helper.IsReadOnly
                         ? null
                         : file => edit.BeginRunning(helper.Label, resourceDisplayName, file));
+                runFile = result.RunFile;
+                runFileWriteTime = result.RunFileWriteTimeUtc;
 
                 if (!result.Success)
                 {
@@ -3103,7 +3109,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                     StatusMessage = $"{helper.Label} completed (no changes)";
                 }
             },
-            edit => FinishHelperEditAsync(key, resourceName, edit.Unapplied));
+            edit => FinishHelperEditAsync(key, resourceName, edit.Unapplied, runFile, runFileWriteTime,
+                helper.FileSystem, edit.EndPending));
     }
 
     private static HexViewerViewModel CreateHexViewer(ReadOnlyMemory<byte> data)

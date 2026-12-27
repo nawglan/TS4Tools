@@ -199,7 +199,9 @@ The files of external edits and the commands that open a folder or a page (#377)
   - the part of a file that a failed write left in the folder.
 
   A file that the program wrote to after the run, or whose write time cannot be read, stays: it can hold an edit.
-  A file that can hold an edit that was not applied is never deleted, as before.
+  A file that can hold an edit that was not applied is never deleted, as before. For example, the file of a helper
+  whose changed data was neither applied nor declined and could not be written to a copy stays when its delete
+  failed.
 
 ### Additions
 

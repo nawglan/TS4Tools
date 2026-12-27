@@ -81,6 +81,29 @@ public sealed class ExternalEditFileCleanup
     }
 
     /// <summary>
+    /// <see cref="DeleteAsync"/> for a file whose data was read some time ago and is safe now (applied, declined or
+    /// stored): the file is deleted only when it still has the write time of that read. A file with another write
+    /// time, or whose time cannot be read, is not deleted and not recorded: a program wrote to it after the read, so
+    /// it can hold data that nothing read. With no time of the read (null), nothing can tell, and the file stays too.
+    /// A file that is gone needs no call.
+    /// </summary>
+    /// <param name="fileSystem">The file system that does every call on the file, off the calling thread.</param>
+    /// <param name="path">The file.</param>
+    /// <param name="writeTimeUtc">The write time of the file when its data was read; null if it is not known.</param>
+    /// <remarks>
+    /// A program that writes between the look at the time and the delete still loses that write. The time between
+    /// the two is one call, and no file system call does both in one step. No legacy counterpart: legacy deletes the
+    /// file once, right after it read it (legacy_references/Sims4Tools/s4pi Extras/Helpers/Helpers.cs lines 201-204).
+    /// </remarks>
+    public async Task DeleteIfNotWrittenSinceAsync(IFileSystemService fileSystem, string path, DateTime? writeTimeUtc)
+    {
+        if (writeTimeUtc is not { } readTime) return;
+        if (!await fileSystem.FileExistsAsync(path)) return;
+        if (await TryGetWriteTimeAsync(fileSystem, path) != readTime) return;
+        await DeleteAsync(fileSystem, path);
+    }
+
+    /// <summary>
     /// Reads the write time of a file, off the calling thread. The read can throw (the folder lost its permissions,
     /// for example). This code runs in the last step of an edit, where an exception would replace the status of the
     /// edit. A file whose time cannot be read is not deleted: it stays in its folder.

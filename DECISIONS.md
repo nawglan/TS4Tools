@@ -72,7 +72,10 @@ Decision:
   ([`ExternalEditFileCleanup`](src/TS4Tools.UI/Services/ExternalEditFileCleanup.cs)) records each delete that did
   not return and each delete that failed, for the text editor, the hex editor, the helpers and the hex editor of a
   row of the property grid. When the window closes, it deletes these files again. A file whose write time changed
-  since the failed delete, or cannot be read, stays: a program wrote to it, so it can hold an edit.
+  since the failed delete, or cannot be read, stays: a program wrote to it, so it can hold an edit. The file of a
+  helper run that returned changed data goes to the cleanup only after that data was applied, declined or written
+  to a copy, and only when its write time is still the one of the read of its data. When the copy cannot be written, that file can be the only copy of the edit, so a failed delete leaves
+  it.
 
 Options that were not taken:
 
@@ -84,9 +87,10 @@ Options that were not taken:
 - A cleanup at the start with no question. It deletes files in the Documents folder of the user that the
   application cannot prove to hold no edit.
 
-Consequences: The folder grows by one file for each run that did not end, until the user deletes the files. A file
-of such a run holds a copy of a resource, so a large resource leaves a large file. Reports of a folder that grew
-large would make the first option worth a new look.
+Consequences: The folder grows by one file for each run that did not end, until the user deletes the files. It also
+grows by one file for each helper run whose changed data was neither applied nor declined, could not be written to
+a copy, and whose delete failed. A file of such a run holds a copy of a resource, so a large resource leaves a large
+file. Reports of a folder that grew large would make the first option worth a new look.
 
 Links:
 

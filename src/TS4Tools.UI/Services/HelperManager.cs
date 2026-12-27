@@ -439,6 +439,26 @@ public sealed class HelperExecutionResult
     /// (legacy_references/Sims4Tools/s4pi Extras/Helpers/Helpers.cs lines 187-188 and 203).
     /// </summary>
     public HelperUnreadFile? UnreadFile { get; init; }
+
+    /// <summary>
+    /// The file of a run that returned changed data (<see cref="ModifiedData"/> differs from the data that the helper
+    /// received); else null. The helper deleted the file one time before it returned, and that delete can have failed
+    /// (a sync client held the file). A failed delete leaves the file: it can be the only copy of the data, and the
+    /// caller has not applied that data yet. A caller that applied, declined or stored the data can delete the file
+    /// again, for example through an <see cref="ExternalEditFileCleanup"/> (issue #377). A file that is gone makes that
+    /// delete a no-op. No legacy counterpart: legacy deletes the file once and reports nothing about it
+    /// (legacy_references/Sims4Tools/s4pi Extras/Helpers/Helpers.cs lines 201-204).
+    /// </summary>
+    public string? RunFile { get; init; }
+
+    /// <summary>
+    /// The write time of <see cref="RunFile"/> in UTC, read right before its data was read; null when there is no such
+    /// file or the time could not be read. A caller that deletes the file again deletes it only when it still has
+    /// this write time (<see cref="ExternalEditFileCleanup.DeleteIfNotWrittenSinceAsync"/>): a program can save into
+    /// the file after the helper ended (a helper that only starts another program, for example), and that file then
+    /// holds data that nothing read.
+    /// </summary>
+    public DateTime? RunFileWriteTimeUtc { get; init; }
 }
 
 /// <summary>
@@ -674,9 +694,12 @@ public sealed class HelperInstance
     /// Deletes the file of the run when it holds nothing to keep, with <see cref="FileSystem"/>, and deletes it again
     /// when the owner of the cleanup ends (the window closes), if the delete failed (a sync client holds the file) or
     /// has not ended then (issue #377). Null deletes the file with <see cref="FileSystem"/> alone: a failed delete then
-    /// leaves the file. The file of a run that returns changed data does not go to the cleanup: the caller has not
-    /// applied that data yet, so the file is deleted one time, and a failed delete leaves it. No legacy counterpart: legacy deletes the file once, in a finally block, and keeps no list of
-    /// files that stay (legacy_references/Sims4Tools/s4pi Extras/Helpers/Helpers.cs lines 201-204).
+    /// leaves the file. The file of a run that returns changed data does not go to the cleanup here: the caller has
+    /// not applied that data yet, so the file is deleted one time, and a failed delete leaves it. The result names
+    /// that file (<see cref="HelperExecutionResult.RunFile"/>), so that the caller can give it to the cleanup when the
+    /// data is applied, declined or stored. No legacy counterpart: legacy deletes the file once, in a finally block,
+    /// and keeps no list of files that stay (legacy_references/Sims4Tools/s4pi Extras/Helpers/Helpers.cs lines
+    /// 201-204).
     /// </param>
     /// <returns>
     /// The result. After a normal exit it holds data when the helper can have changed it: the write time of its file
@@ -855,12 +878,17 @@ public sealed class HelperInstance
             // Check for modifications. A file that is gone is read too, as before: the read fails and says so.
             if (state != HelperFileState.NoChanges)
             {
+                // The write time comes before the data: a save during or after the read then shows as a newer time,
+                // and the caller does not delete the file again (HelperExecutionResult.RunFileWriteTimeUtc).
+                var readTime = await TryReadWriteTimeAsync(tempFile);
                 var modifiedData = await FileSystem.ReadAllBytesAsync(tempFile);
                 returnsData = !modifiedData.AsSpan().SequenceEqual(resourceData.Span);
                 return new HelperExecutionResult
                 {
                     Success = true,
-                    ModifiedData = modifiedData
+                    ModifiedData = modifiedData,
+                    RunFile = returnsData ? tempFile : null,
+                    RunFileWriteTimeUtc = returnsData ? readTime : null
                 };
             }
 
@@ -909,7 +937,8 @@ public sealed class HelperInstance
                     // The cleanup deletes a file again when the window closes, so it gets only a file that holds
                     // nothing to keep. A file whose data the caller still has to apply (returnsData) is deleted one
                     // time here, as before issue #377: when that delete fails and the caller then can neither apply
-                    // the data nor write its copy, the file is the only copy of the edit, and it must stay.
+                    // the data nor write its copy, the file is the only copy of the edit, and it must stay. The
+                    // result names the file (RunFile): the caller gives it to the cleanup when the data is safe.
                     await (returnsData || fileCleanup == null
                         ? FileSystem.DeleteFileAsync(tempFile)
                         : fileCleanup.DeleteAsync(FileSystem, tempFile));
@@ -919,6 +948,22 @@ public sealed class HelperInstance
             {
                 // Ignore cleanup errors
             }
+        }
+    }
+
+    /// <summary>
+    /// The write time of the file of the run, or null when it cannot be read. Every failure gives null, as in
+    /// <see cref="CheckFileAsync"/>: the time is then not known, and the caller does not delete the file again.
+    /// </summary>
+    private async Task<DateTime?> TryReadWriteTimeAsync(string file)
+    {
+        try
+        {
+            return await WriteTimeReader(file);
+        }
+        catch (Exception)
+        {
+            return null;
         }
     }
 

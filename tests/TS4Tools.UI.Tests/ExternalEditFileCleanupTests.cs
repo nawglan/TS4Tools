@@ -50,6 +50,70 @@ public sealed class ExternalEditFileCleanupTests : IDisposable
     }
 
     [Fact]
+    public async Task DeleteIfNotWrittenSince_TheFileHasTheWriteTimeOfTheRead_IsDeleted()
+    {
+        _fileSystem.SetupFile(EditFile, [1]);
+        var readTime = _fileSystem.GetLastWriteTimeUtc(EditFile);
+
+        await _cleanup.DeleteIfNotWrittenSinceAsync(_fileSystem, EditFile, readTime);
+
+        _fileSystem.WrittenFiles.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task DeleteIfNotWrittenSince_TheDeleteFails_TheCloseDeletesTheFile()
+    {
+        _fileSystem.SetupFile(EditFile, [1]);
+        var readTime = _fileSystem.GetLastWriteTimeUtc(EditFile);
+        _fileSystem.FailDelete = _ => true;
+
+        await _cleanup.DeleteIfNotWrittenSinceAsync(_fileSystem, EditFile, readTime);
+        _fileSystem.WrittenFiles.Should().ContainKey(EditFile, "the delete failed");
+        _fileSystem.FailDelete = null;
+        _cleanup.DeleteLeftovers();
+
+        _fileSystem.WrittenFiles.Should().BeEmpty("the failed delete was recorded, as for DeleteAsync");
+    }
+
+    [Fact]
+    public async Task DeleteIfNotWrittenSince_AProgramWroteToTheFileAfterTheRead_TheFileStays_AlsoAtTheClose()
+    {
+        // The data of the file was read, and the user answered the commit prompt some time later. A program saved
+        // into the file meanwhile: it holds data that nothing read, so no delete may run.
+        _fileSystem.SetupFile(EditFile, [1]);
+        var readTime = _fileSystem.GetLastWriteTimeUtc(EditFile);
+        _fileSystem.SetupFile(EditFile, [4, 2]);
+        _fileSystem.SetupLastWriteTime(EditFile, readTime.AddSeconds(5));
+
+        await _cleanup.DeleteIfNotWrittenSinceAsync(_fileSystem, EditFile, readTime);
+        _cleanup.DeleteLeftovers();
+
+        _fileSystem.SingleFileWith([4, 2]).Should().Be(EditFile);
+        Deletes().Should().Be(0);
+    }
+
+    [Fact]
+    public async Task DeleteIfNotWrittenSince_TheTimeOfTheReadIsNotKnown_TheFileStays_AlsoAtTheClose()
+    {
+        _fileSystem.SetupFile(EditFile, [1]);
+
+        await _cleanup.DeleteIfNotWrittenSinceAsync(_fileSystem, EditFile, null);
+        _cleanup.DeleteLeftovers();
+
+        _fileSystem.WrittenFiles.Should().ContainKey(EditFile);
+        Deletes().Should().Be(0);
+    }
+
+    [Fact]
+    public async Task DeleteIfNotWrittenSince_TheFileIsGone_NothingIsCalledOnIt()
+    {
+        await _cleanup.DeleteIfNotWrittenSinceAsync(_fileSystem, EditFile, DateTime.UtcNow);
+        _cleanup.DeleteLeftovers();
+
+        Deletes().Should().Be(0);
+    }
+
+    [Fact]
     public async Task TheDeleteFails_TheCloseDeletesTheFile_WhenItsWriteTimeIsTheSame()
     {
         _fileSystem.SetupFile(EditFile, [1]);

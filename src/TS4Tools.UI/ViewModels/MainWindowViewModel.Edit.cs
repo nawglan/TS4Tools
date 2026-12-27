@@ -347,8 +347,9 @@ public partial class MainWindowViewModel
 
         /// <summary>
         /// Counts the edit as pending from the exit of its program until the run ends, or until the run finds
-        /// nothing to apply or keep (<see cref="EndPending"/>: the last step of an editor run, or a helper before it
-        /// deletes its file). A second call while it is pending does nothing.
+        /// nothing to apply or keep (<see cref="EndPending"/>: the last step of an editor run, a helper before it
+        /// deletes its file, or the last step of a helper run before it gives the file of the run to the cleanup). A
+        /// second call while it is pending does nothing.
         /// The read of the result is an await, and a close that ends during it would leave the edit with no package.
         /// </summary>
         internal void BeginPending() => _pending ??= owner.BeginExternalEdit();
@@ -402,12 +403,13 @@ public partial class MainWindowViewModel
 
         /// <summary>
         /// The run left nothing to apply or keep: the edit is no longer pending, also before the run ends. The last
-        /// step calls it before it deletes the file of the editor, and a helper calls it before it deletes its file.
-        /// That delete can wait for a network share, and a close of the package during it must not be refused with
-        /// a message about changes that do not exist (issue #374).
+        /// step calls it before it deletes the file of the editor, a helper calls it before it deletes its file, and
+        /// the last step of a helper run calls it before it deletes the file of the run again
+        /// (<see cref="FinishHelperEditAsync"/>). That delete can wait for a network share, and a close of the
+        /// package during it must not be refused with a message about changes that do not exist (issue #374).
         /// <para>
         /// The program is no longer recorded as open or as being started either: this is all that the end of the
-        /// run does (<see cref="Dispose"/>). Both callers come after the program ended, failed to start, or was
+        /// run does (<see cref="Dispose"/>). Each caller comes after the program ended, failed to start, or was
         /// never started because a step before the start failed. A program that failed to start was recorded as
         /// open right before the start (<see cref="BeginRunning"/>), and a helper run that failed before the start
         /// still counts as being started inside the steps. Without this, a close of the window during the delete
@@ -1328,20 +1330,46 @@ public partial class MainWindowViewModel
     /// <summary>
     /// The last step of an edit by a helper, in every case: data that the helper returned and that was neither
     /// applied nor declined is written to a file, and the path is added to the status message. A helper deletes
-    /// its own file (or uses the clipboard), so the data is only in memory.
+    /// its own file (or uses the clipboard), so the data is only in memory. When the data is safe (it was applied or
+    /// declined, or its copy was written), the file of the run goes to <see cref="_editFileCleanup"/>: the delete of
+    /// the helper can have failed (a sync client held the file), and the cleanup deletes the file again when the view
+    /// model is disposed (issue #377). When the copy could not be written, the file of the run is not touched: it can
+    /// be the only copy of the data.
     /// </summary>
     /// <param name="key">The key of the edited resource.</param>
     /// <param name="resourceName">The name of the resource for the file name of the copy; null for none.</param>
     /// <param name="unapplied">The data that was neither applied nor declined; null if there is none.</param>
+    /// <param name="runFile">
+    /// The file of a run that returned changed data (<see cref="HelperExecutionResult.RunFile"/>); null if there is
+    /// none (no changed data, a helper that uses the clipboard, or steps that ended before the result).
+    /// </param>
+    /// <param name="runFileWriteTime">
+    /// The write time of <paramref name="runFile"/> when its data was read
+    /// (<see cref="HelperExecutionResult.RunFileWriteTimeUtc"/>). A file with another write time now is not deleted:
+    /// a program wrote to it after the read (the commit prompt can stay open for a long time).
+    /// </param>
+    /// <param name="runFileSystem">The file system of the helper, which wrote and deleted <paramref name="runFile"/>.</param>
+    /// <param name="endPending">
+    /// Ends the pending count of the edit and the record of its program (<see cref="ExternalEditRun.EndPending"/>).
+    /// </param>
     /// <remarks>No legacy counterpart: legacy commits right after the program exits, so nothing is left over.</remarks>
-    private async Task FinishHelperEditAsync(ResourceKey key, string? resourceName, byte[]? unapplied)
+    private async Task FinishHelperEditAsync(ResourceKey key, string? resourceName, byte[]? unapplied,
+        string? runFile, DateTime? runFileWriteTime, IFileSystemService runFileSystem, Action endPending)
     {
         // The copy gets the extension of the type and the resource name, as the file that the helper worked on
         // (HelperInstance.NewRunFileName), so that the same program opens it and a person sees which resource it is.
-        if (unapplied != null)
+        if (unapplied != null
+            && !await KeepCopyOfUnappliedEditAsync(key, unapplied, ExtList.GetExtension(key.ResourceType), resourceName))
         {
-            await KeepCopyOfUnappliedEditAsync(key, unapplied, ExtList.GetExtension(key.ResourceType), resourceName);
+            return;
         }
+
+        if (runFile == null) return;
+
+        // The data is safe, so the edit is not pending during the delete, as in FinishEditorEditAsync: the delete can
+        // wait for a share, and the package can be closed meanwhile. A file that the helper deleted makes it a no-op.
+        endPending();
+        await _editFileCleanup.DeleteIfNotWrittenSinceAsync(runFileSystem, runFile, runFileWriteTime);
     }
 
     /// <summary>
@@ -1354,7 +1382,8 @@ public partial class MainWindowViewModel
     /// <param name="extension">The extension of the file, with its dot.</param>
     /// <param name="resourceName">The name of the resource for the file name; null for none.</param>
     /// <param name="status">The status message of the edit, read before an await of the caller; null reads it here.</param>
-    private async Task KeepCopyOfUnappliedEditAsync(
+    /// <returns>True if the copy was written; false if it could not be written ("The edited data could not be kept").</returns>
+    private async Task<bool> KeepCopyOfUnappliedEditAsync(
         ResourceKey key, byte[] data, string extension, string? resourceName = null, string? status = null)
     {
         // The write is an await: another operation can set the status message during it. The path then goes into
@@ -1372,6 +1401,7 @@ public partial class MainWindowViewModel
         }
 
         AddToEditStatus(status, KeptMessage(path));
+        return path != null;
     }
 
     /// <summary>
@@ -1400,9 +1430,9 @@ public partial class MainWindowViewModel
 
     /// <summary>
     /// The deletes of the files of external edits that hold nothing to keep: the editors of a resource, the helpers
-    /// (<see cref="HelperInstance.ExecuteAsync"/>) and the hex editor of a row of the property grid
-    /// (<see cref="PropertyGridProgramRecord.DeleteFileAsync"/>). The view model deletes what is left of them when it
-    /// is disposed (<see cref="ExternalEditFileCleanup.DeleteLeftovers"/>).
+    /// (<see cref="HelperInstance.ExecuteAsync"/> and <see cref="FinishHelperEditAsync"/>) and the hex editor of a row
+    /// of the property grid (<see cref="PropertyGridProgramRecord.DeleteFileAsync"/>). The view model deletes what is
+    /// left of them when it is disposed (<see cref="ExternalEditFileCleanup.DeleteLeftovers"/>).
     /// </summary>
     private readonly ExternalEditFileCleanup _editFileCleanup = new();
 
