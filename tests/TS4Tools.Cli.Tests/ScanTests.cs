@@ -268,7 +268,12 @@ public class ScanTests
                 },
                 { "RMAP, wrong object length", 0xAC16FBEC, LegacyNormalizationFixtures.GeomList(239, blocks: 2), "RMAP object position and length" },
                 {
-                    "GEOM, TGI offset as TS4 MorphMaker writes it", 0x015A1849,
+                    "GEOM, a file as TS4 MorphMaker writes it (TGI offset and chunk length too small)", 0x015A1849,
+                    LegacyNormalizationFixtures.GeomV15FileAsMorphMakerWritesIt(),
+                    "RCOL chunk index, GEOM TGI offset"
+                },
+                {
+                    "GEOM, only the TGI offset as TS4 MorphMaker writes it", 0x015A1849,
                     LegacyNormalizationFixtures.Rcol(0, LegacyNormalizationFixtures.GeomV15(LegacyNormalizationFixtures.GeomV15MorphMakerTgiOffset)),
                     "GEOM TGI offset"
                 },

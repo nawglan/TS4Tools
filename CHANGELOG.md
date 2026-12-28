@@ -218,13 +218,13 @@ The files of external edits and the commands that open a folder or a page (#377)
   A file that can hold an edit that was not applied is never deleted, as before. For example, the file of a helper
   whose changed data was neither applied nor declined and could not be written to a copy stays when its delete
   failed.
-- The catalog tag names (`CatalogTagRegistry`) come from the tag tuning of the game, version 1.130.60.1030: 5,630
-  tags and 74 categories. 0.7.0 had the legacy list of 1,758 tags and 47 categories, so a tag such as `Occult_Fairy`
+- The catalog tag names (`CatalogTagRegistry`) come from the tag tuning of the game, version 1.130.60.1030. The
+  table holds 5,630 tags and 74 categories: 5,611 tags and 73 categories of the game, and 19 tags and 1 category of
+  the legacy list that the game no longer has. 0.7.0 had the legacy list of 1,758 tags and 47 categories, so a tag such as `Occult_Fairy`
   (`0xCE9`) showed as a number in the application. 29 values have another name now, the name of the game: for
   example `0x4F` was `OutfitCategory_Unused` and is `OutfitCategory_SmallBusiness`. Code that compares
-  `CatalogTag.Value` with one of those 29 legacy names must use the new name. 19 tags and 1 category that the game no
-  longer lists keep their legacy names, for example `0x301F` `Occult_Alien`, which 461 CAS presets of the game still
-  hold. `scripts/catalog_tag_table.py` makes the table again after a game patch.
+  `CatalogTag.Value` with one of those 29 legacy names must use the new name. The 20 legacy entries keep their legacy
+  names, for example `0x301F` `Occult_Alien`, which 461 CAS presets of the game still hold. `scripts/catalog_tag_table.py` makes the table again after a game patch.
 - The wrappers of the formats of TS4 MorphMaker (the second reference, see AGENTS.md) read more data, write more types
   and refuse more damaged data (#140). Each item below says what changed, what it was before, and who is affected.
   `DECISIONS.md` D-0023 to D-0025 give the reasons of the contract changes. A resource that a reader now refuses stays
@@ -390,7 +390,8 @@ The files of external edits and the commands that open a folder or a page (#377)
     major 4, and no rig of that version is known: all game rigs are 3.1, where the two agree. The reader tries the
     s4pi layout first (a skeleton name, and 11 info nodes and a slot info index in each IK chain), then the layout of
     TS4 MorphMaker (none of them). Data that fits neither is refused (`ResourceFormatException`) with both reasons.
-    Data that fits both is read as s4pi. 0.7.0 read every major 4 rig with the s4pi layout. The new property
+    Data that fits both is read as s4pi, with one exception: when the s4pi reading gives a skeleton name with bytes
+    that are not UTF-8, the MorphMaker reading wins, because only it gives back the bytes. 0.7.0 read every major 4 rig with the s4pi layout. The new property
     `RigResource.Layout` (`RigLayout.Extended` for s4pi, `RigLayout.Compact` for MorphMaker) holds the layout, so the
     rig gives back its bytes. Set it to choose the layout of a major 4 rig that you write. The default is `Extended`,
     so a rig that is raised to major 4 writes the layout that 0.7.0 wrote. With `Compact` the writer refuses a skeleton
@@ -425,9 +426,11 @@ The files of external edits and the commands that open a folder or a page (#377)
     A GEOM of version 0x0E or 0x0F that TS4 MorphMaker saved now opens. MorphMaker writes a TGI offset that is too
     small: by 3 bytes for each slot ray, and in version 0x0F also by 4 bytes and by 20 bytes for each geometry state.
     The reader accepts exactly that value, reads the TGI list where the fields before it end, and sets the new
-    property `GeomBlock.StoredTgiOffsetIsMorphMakerValue`. A save writes the real offset, so the saved GEOM differs
-    from the file in that field only. `ts4tools scan --roundtrip` counts such a resource as `legacy-normalized` with
-    the field `GEOM TGI offset`. Before, also in 0.7.0, the reader refused such a GEOM. Every other wrong offset is
+    property `GeomBlock.StoredTgiOffsetIsMorphMakerValue`. MorphMaker computes the chunk length in the RCOL index from the
+    same offset, so that length is too small by the same amount. A save writes the real offset and the real chunk
+    length, and the saved GEOM differs from the file in those two fields only. `ts4tools scan --roundtrip` counts such
+    a resource as `legacy-normalized` with the field `RCOL chunk index, GEOM TGI offset` (`GEOM TGI offset` alone when
+    the index of the file is right). Before, also in 0.7.0, the reader refused such a GEOM. Every other wrong offset is
     still refused. The message now starts with `GEOM TGI offset` (it started with `GEOM TGI list position`), and it
     gives the offset that the reader expects and the offset that MorphMaker writes. All 192,006 GEOM of the game and
     the 1,007 of the sample mods store the real offset.

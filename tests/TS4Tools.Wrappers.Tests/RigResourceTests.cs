@@ -1031,6 +1031,45 @@ public class RigResourceTests
     }
 
     [Fact]
+    public void Reader_Major4_MorphMakerRigThatS4piReadsOnlyWithADamagedName_IsReadAsMorphMaker()
+    {
+        // MorphMaker: chain count 4, a chain of 128 bones (1, 126, then 126 zeros) with pole, slot offset and root 0,
+        // and three chains of zeros. s4pi reaches the same end: name length 4, the name bytes 80 00 00 00, chain count
+        // 1, and a long chain of 126 bones. The byte 0x80 is not valid UTF-8, so that reading gives U+FFFD and would
+        // write EF BF BD: it does not give back the bytes. The MorphMaker reading does.
+        int[] tail = [4, 128, 1, 126, .. new int[126], 0, 0, 0, .. new int[12]];
+        byte[] data = Rig42WithTail(tail);
+
+        var rig = Read(data);
+
+        rig.Layout.Should().Be(RigLayout.Compact);
+        rig.SkeletonName.Should().BeNull();
+        rig.IkChains.Should().HaveCount(4);
+        rig.IkChains[0].Bones.Should().HaveCount(128);
+        rig.IkChains[0].Bones[0].Should().Be(1);
+        rig.IkChains[0].Bones[1].Should().Be(126);
+        rig.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void Reader_Major4_S4piRigWithANameThatIsNotUtf8_IsReadAsS4piWhenMorphMakerCannotReadIt()
+    {
+        // s4pi: name length 4, the name bytes FF 00 00 00, chain count 0. MorphMaker would read 4 chains, the first
+        // with 255 bones, and the data ends long before that. So only the s4pi layout reads the rig, and the name
+        // gets U+FFFD for the byte 0xFF, as every RIG name does.
+        byte[] data = Rig42WithTail(4, 0xFF, 0);
+
+        var rig = Read(data);
+
+        rig.Layout.Should().Be(RigLayout.Extended);
+        rig.SkeletonName.Should().Be("\uFFFD\0\0\0");
+        rig.IkChains.Should().BeEmpty();
+        // The writer stores EF BF BD for U+FFFD: 2 bytes more than the file.
+        rig.Data.Length.Should().Be(data.Length + 2);
+        Read(rig.Data.ToArray()).SkeletonName.Should().Be("\uFFFD\0\0\0");
+    }
+
+    [Fact]
     public void Writer_Major4Compact_RefusesDataThatTheReaderWouldReadAsS4pi()
     {
         // The MorphMaker reading of the data of the test above. Written with Layout Compact it gives the same bytes,

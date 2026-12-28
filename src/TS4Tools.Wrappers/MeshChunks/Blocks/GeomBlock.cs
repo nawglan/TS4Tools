@@ -316,7 +316,9 @@ public sealed class GeomBlock : RcolBlock
         // (legacy_references/TS4MorphMaker/src/GEOM.cs lines 1382-1387 read the list right after the fields).
         // Without this, a GEOM that MorphMaker saved does not open. Only that exact value is accepted, so a damaged
         // chunk is still refused. The writer writes the real offset, as s4pi does, so a save changes the offset
-        // field and nothing else (ts4tools scan counts such a resource as legacy-normalized, see
+        // field and nothing else in the chunk. MorphMaker computes the chunk length of the RCOL index from the same
+        // offset (GEOM.cs lines 1415 and 1425), so that length is too small by the same amount, and the RCOL writer
+        // stores the real length. ts4tools scan counts such a resource as legacy-normalized, with both fields (see
         // LegacyNormalization). Whether the game reads the offset is not verified. All 192,006 non-empty GEOMs of
         // the game data and all 1,007 of the sample mods (December 2026) store the real offset.
         long expectedOffset = pos - tgiPositionBase;

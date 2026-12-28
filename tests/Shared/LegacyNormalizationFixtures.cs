@@ -116,6 +116,18 @@ internal static class LegacyNormalizationFixtures
     public const uint GeomV15MorphMakerTgiOffset = 139;
 
     /// <summary>
+    /// The RCOL file that TS4 MorphMaker writes for <see cref="GeomV15"/>: the TGI offset of its formula, and a
+    /// chunk length in the index that it computes from that offset (GEOM.cs lines 1415 and 1425), so the length is
+    /// 27 bytes too small as well (155 in place of 182).
+    /// </summary>
+    public static byte[] GeomV15FileAsMorphMakerWritesIt()
+    {
+        byte[] file = Rcol(0, GeomV15(GeomV15MorphMakerTgiOffset));
+        BinaryPrimitives.WriteInt32LittleEndian(file.AsSpan(0x28), 155);
+        return file;
+    }
+
+    /// <summary>
     /// A GEOM chunk of version 0x0F with one Position vertex, one face, one slot ray, one geometry state and an
     /// empty TGI list (182 bytes), with the given TGI offset.
     /// </summary>

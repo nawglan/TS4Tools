@@ -24,8 +24,10 @@ namespace TS4Tools.Wrappers;
 /// name and, for each IK chain, 11 info nodes and a slot info index when the major version is 4 or more. MorphMaker
 /// (RIG.cs lines 169-186, 459-471) never reads a skeleton name and always reads the short IK chain. All game data is
 /// 3.1, so both readers agree on every rig that exists. No major version 4 rig is known, so no game data decides
-/// between them. Each file decides for itself: the reader takes the layout that the data fits exactly, and
-/// <see cref="Layout"/> keeps it, so that the rig gives back its bytes. See <see cref="ParseClear"/>.
+/// between them. Each file decides for itself: the reader takes the layout that reads the data exactly to the end,
+/// the s4pi layout first, and <see cref="Layout"/> keeps it, so that the rig gives back its bytes. A rig that only
+/// the s4pi layout reads, with a skeleton name that holds bytes that are not UTF-8, is the one exception: the name
+/// gets U+FFFD, as every RIG name does, and the bytes of the name change on save. See <see cref="ParseClear"/>.
 /// </para>
 /// </remarks>
 public sealed class RigResource : TypedResource
@@ -226,7 +228,7 @@ public sealed class RigResource : TypedResource
         int tail = reader.Position;
         if (Major < 4)
         {
-            (SkeletonName, var chains) = ReadTail(data, tail, longFields: false);
+            (SkeletonName, var chains, _) = ReadTail(data, tail, longFields: false);
             SetIkChains(chains);
             return;
         }
@@ -239,39 +241,64 @@ public sealed class RigResource : TypedResource
         // The data can fit both. For example, after the bones: the name length 4, 4 NUL chars, the chain count 1, and
         // one long chain with no bones and 0 in every index except InfoNodeIndices[9], which is 2. MorphMaker reads the
         // same 19 ints as 4 short chains (the last one with 2 bones) that end at the same byte. Then s4pi wins, as the
-        // project rule says for a disagreement that game data does not decide. Layout keeps the layout that fits, so the rig gives back its
-        // bytes and the writer writes the same layout.
+        // project rule says for a disagreement that game data does not decide.
+        // One more rule keeps the bytes of a MorphMaker rig. The s4pi reading of a name gives U+FFFD for a byte that
+        // is not valid UTF-8 (LegacyChars.ReadUtf8Chars), so it can reach the end of data that it does not give back:
+        // the writer stores EF BF BD for that char. Such a reading is not exact. The order is therefore: the s4pi
+        // layout when it reads the data exactly, then the MorphMaker layout, then the s4pi layout with a name that
+        // holds bytes that are not UTF-8 (the U+FFFD case of every RIG name, see D-0025). Layout keeps the layout that
+        // was taken, so the writer writes the same layout, and the rig gives back its bytes in the first two cases.
+        (string? Name, List<IkChain> Chains, bool Exact)? extended = null;
+        ResourceFormatException? extendedError = null;
         try
         {
-            (SkeletonName, var chains) = ReadTail(data, tail, longFields: true);
-            SetIkChains(chains);
+            extended = ReadTail(data, tail, longFields: true);
         }
-        catch (ResourceFormatException extendedError)
+        catch (ResourceFormatException error)
         {
-            try
+            extendedError = error;
+        }
+
+        if (extended is { Exact: true } exact)
+        {
+            SkeletonName = exact.Name;
+            SetIkChains(exact.Chains);
+            return;
+        }
+
+        try
+        {
+            (SkeletonName, var chains, _) = ReadTail(data, tail, longFields: false);
+            SetIkChains(chains);
+            Layout = RigLayout.Compact;
+        }
+        catch (ResourceFormatException compactError)
+        {
+            if (extended is { } lossy)
             {
-                (SkeletonName, var chains) = ReadTail(data, tail, longFields: false);
-                SetIkChains(chains);
-                Layout = RigLayout.Compact;
+                SkeletonName = lossy.Name;
+                SetIkChains(lossy.Chains);
+                return;
             }
-            catch (ResourceFormatException compactError)
-            {
-                throw new ResourceFormatException(
-                    $"RIG version {Major}.{Minor}: the data after the {Bones.Count} bones fits neither layout of major 4. " +
-                    $"The extended layout of s4pi (skeleton name and long IK chains) fails: {extendedError.Message} " +
-                    $"The compact layout of TS4 MorphMaker (no skeleton name, short IK chains) fails: {compactError.Message}",
-                    extendedError);
-            }
+
+            throw new ResourceFormatException(
+                $"RIG version {Major}.{Minor}: the data after the {Bones.Count} bones fits neither layout of major 4. " +
+                $"The extended layout of s4pi (skeleton name and long IK chains) fails: {extendedError!.Message} " +
+                $"The compact layout of TS4 MorphMaker (no skeleton name, short IK chains) fails: {compactError.Message}",
+                extendedError);
         }
     }
 
     // Reads the part after the bones: the skeleton name (long fields only) and the IK chains, to the end of the data.
-    // It changes no property, so a failed reading leaves nothing behind for the next one.
-    private static (string? Name, List<IkChain> Chains) ReadTail(ReadOnlySpan<byte> data, int start, bool longFields)
+    // It changes no property, so a failed reading leaves nothing behind for the next one. Exact is false when the
+    // skeleton name holds a byte that is not valid UTF-8: the name then has U+FFFD, and the writer does not give back
+    // the bytes of the name.
+    private static (string? Name, List<IkChain> Chains, bool Exact) ReadTail(ReadOnlySpan<byte> data, int start, bool longFields)
     {
         var reader = new BoundedSpanReader(data, "RIG") { Position = start };
 
         string? name = null;
+        bool exact = true;
         if (longFields)
         {
             int nameLength = reader.ReadInt32();
@@ -283,7 +310,9 @@ public sealed class RigResource : TypedResource
             if (nameLength > 0)
             {
                 int position = reader.Position;
+                int nameStart = position;
                 name = LegacyChars.ReadUtf8Chars(data, ref position, nameLength, "RIG skeleton name");
+                exact = data[nameStart..position].SequenceEqual(Encoding.UTF8.GetBytes(name));
                 reader.Position = position;
             }
         }
@@ -302,7 +331,7 @@ public sealed class RigResource : TypedResource
         }
 
         reader.ExpectEnd();
-        return (name, chains);
+        return (name, chains, exact);
     }
 
     private void SetIkChains(List<IkChain> chains)
@@ -405,22 +434,21 @@ public sealed class RigResource : TypedResource
             }
         }
 
-        // The reader tries the extended layout first (see ParseClear). Compact data that also fits the extended layout
-        // would read back as other values, so the writer refuses it. Such data never comes from the reader: it would
-        // have read the rig as extended.
-        if (Major >= 4 && Layout == RigLayout.Compact && FitsTail(buffer, tail, longFields: true))
+        // The reader takes the extended layout first when it reads the data exactly (see ParseClear). Compact data that
+        // the extended layout also reads exactly would read back as other values, so the writer refuses it. Such data
+        // never comes from the reader: it would have read the rig as extended.
+        if (Major >= 4 && Layout == RigLayout.Compact && ExtendedLayoutReadsExactly(buffer, tail))
             throw new InvalidOperationException(
                 $"RIG version {Major}.{Minor} with Layout Compact gives data that also fits the extended layout, and the reader takes the extended layout first, so the rig would read back with other values. Set Layout to RigLayout.Extended, or change the IK chains.");
 
         return buffer;
     }
 
-    private static bool FitsTail(ReadOnlySpan<byte> data, int start, bool longFields)
+    private static bool ExtendedLayoutReadsExactly(ReadOnlySpan<byte> data, int start)
     {
         try
         {
-            ReadTail(data, start, longFields);
-            return true;
+            return ReadTail(data, start, longFields: true).Exact;
         }
         catch (ResourceFormatException)
         {

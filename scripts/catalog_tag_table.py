@@ -196,7 +196,9 @@ def render(merged: dict, version: str) -> str:
 
 def find_ts4tools(explicit: str | None) -> str:
     candidates = [explicit, os.environ.get("TS4TOOLS"), shutil.which("ts4tools")]
-    candidates += [str(REPO / "src" / "TS4Tools.Cli" / "bin" / c / "net10.0" / "ts4tools") for c in ("Release", "Debug")]
+    # A build on Windows writes ts4tools.exe.
+    candidates += [str(REPO / "src" / "TS4Tools.Cli" / "bin" / c / "net10.0" / n)
+                   for c in ("Release", "Debug") for n in ("ts4tools", "ts4tools.exe")]
     for candidate in candidates:
         if candidate and os.path.isfile(candidate):
             return os.path.abspath(candidate)
@@ -204,7 +206,8 @@ def find_ts4tools(explicit: str | None) -> str:
 
 
 def extract_xml(game_dir: pathlib.Path, ts4tools: str) -> str:
-    package = game_dir / PACKAGE
+    # ts4tools runs in a temporary folder, so a relative game folder must become absolute first.
+    package = pathlib.Path(os.path.abspath(str(game_dir / PACKAGE)))
     if not package.is_file():
         raise TableError("{} not found: --game-dir must be the folder that holds Data/ and Delta/".format(package))
     with tempfile.TemporaryDirectory() as work:
@@ -217,6 +220,19 @@ def extract_xml(game_dir: pathlib.Path, ts4tools: str) -> str:
             raise TableError("ts4tools extract did not write one .SimData.xml file (the SimData would not give XML "
                              "that gives back its bytes): {}".format(run.stderr.strip()))
         return files[0].read_text(encoding="utf-8")
+
+
+def write_atomic(output: pathlib.Path, text: str) -> None:
+    """Writes the table beside the output and renames it, so that a failed write keeps the old table."""
+    temporary = pathlib.Path(str(output) + ".tmp")
+    try:
+        with open(str(temporary), "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
+        os.replace(str(temporary), str(output))
+    except OSError:
+        if temporary.exists():
+            temporary.unlink()
+        raise
 
 
 def report(merged: dict, legacy_only: dict, changed: dict, stream) -> None:
@@ -253,11 +269,10 @@ def main(argv: list[str]) -> int:
             existing = {array: [] for _, array in INSTANCES}
         merged, legacy_only, changed = merge(game, existing)
         text = render(merged, version)
-    except (TableError, OSError) as error:
+        write_atomic(output, text)
+    except (TableError, OSError, UnicodeDecodeError) as error:
         sys.stderr.write("error: {}\n".format(error))
         return 1
-    with open(str(output), "w", encoding="utf-8", newline="\n") as handle:
-        handle.write(text)
     report(merged, legacy_only, changed, sys.stderr)
     sys.stderr.write("Wrote {}\n".format(output))
     return 0

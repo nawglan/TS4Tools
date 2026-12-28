@@ -288,8 +288,7 @@ public class LegacyNormalizationTests
     {
         // TS4 MorphMaker computes the chunk length of the RCOL index from the same too small offset
         // (legacy_references/TS4MorphMaker/src/GEOM.cs line 1415), so it is 27 bytes too small as well
-        var original = Rcol(0, GeomV15(GeomV15MorphMakerTgiOffset));
-        BinaryPrimitives.WriteInt32LittleEndian(original.AsSpan(0x28), 182 - 27);
+        var original = GeomV15FileAsMorphMakerWritesIt();
 
         LegacyNormalization.TryPredict(typeof(GeomResourceFactory), original, out var predicted, out var field)
             .Should().BeTrue();

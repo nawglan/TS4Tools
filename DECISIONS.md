@@ -119,7 +119,9 @@ cases, each stated in the code:
   flag as 1. A flag 2 line of 3 bytes is an empty line, as TS4 MorphMaker reads it, and the writer stores an empty
   line in every version, so that line gives back its bytes.
 - A GEOM with the TGI offset that TS4 MorphMaker writes: the reader accepts it, and the writer stores the real
-  offset. `ts4tools scan` counts it as `legacy-normalized` (`LegacyNormalization`, field `GEOM TGI offset`).
+  offset. MorphMaker also stores a chunk length in the RCOL index that is too small by the same amount, and the writer stores
+  the real length. `ts4tools scan` counts the resource as `legacy-normalized` (`LegacyNormalization`, field `RCOL chunk
+  index, GEOM TGI offset`).
 - A DMAP whose size field of the scan lines (s4pi "totalBytes") holds a wrong value that is not 0: the reader does not
   check it, as s4pi and MorphMaker do not, and the writer stores the real size.
 - A DMAP robe range that the file does not hold (a version below 7, or a robe channel that is not present): the
@@ -209,8 +211,9 @@ Decision:
   it wherever both readings fit. Four cases:
   - A RIG of major version 4 (issue [#396](https://github.com/nawglan/TS4Tools/issues/396)). s4pi reads a skeleton
     name and long IK chains, MorphMaker does not. The reader tries the s4pi layout, then the MorphMaker layout, and
-    `RigResource.Layout` keeps the result. Data that fits both is read as s4pi, and the writer refuses MorphMaker
-    layout data that would read back as s4pi. All game rigs are 3.1, where the two agree.
+    `RigResource.Layout` keeps the result. Data that both layouts read exactly is read as s4pi, and the writer refuses
+    MorphMaker layout data that would read back as s4pi. A s4pi reading that gives a skeleton name with bytes that are
+    not UTF-8 does not give back the bytes, so it comes after the MorphMaker reading. All game rigs are 3.1, where the two agree.
   - A DMAP scan line with the flag 2 before version 7 (issue
     [#400](https://github.com/nawglan/TS4Tools/issues/400)). With the stored size 3 it is an empty line, as MorphMaker
     reads and writes it: s4pi cannot read that line, because its compressed line has at least 5 bytes, so no s4pi
@@ -220,8 +223,9 @@ Decision:
     [#398](https://github.com/nawglan/TS4Tools/issues/398)). s4pi checks the offset. MorphMaker computes it too small
     (63 bytes for each slot ray in every version, and no geometry state list) and ignores it. `GeomBlock` ports the
     MorphMaker formula and accepts exactly its value, a planned difference from s4pi. Every other wrong offset is still
-    refused. The writer writes the real offset, and the scan counts the change as `legacy-normalized`, because the
-    s4pi writer always computes this offset again. All 192,006 GEOM of the game store the real offset.
+    refused. The writer writes the real offset and the real chunk length of the RCOL index, which MorphMaker stores too small
+    by the same amount. The scan counts the change as `legacy-normalized`, because the s4pi writer always computes
+    both fields again. All 192,006 GEOM of the game store the real offset.
   - The image rows of a dropped DMAP robe channel (issue [#397](https://github.com/nawglan/TS4Tools/issues/397)).
     This is no question of the file: it is the exported image. The rows are 0x80, the value for no delta, as
     MorphMaker gives them. The 0 of s4pi decodes to the largest negative delta, so the s4pi image shows a deformation

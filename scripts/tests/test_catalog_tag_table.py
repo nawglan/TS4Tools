@@ -134,6 +134,81 @@ class MainTests(unittest.TestCase):
             self.assertIn("1 names changed", messages)
             self.assertIn('(0x41, "Color_Crimson")', output.read_text(encoding="utf-8"))
 
+    def run_main(self, arguments: list) -> tuple:
+        stderr, sys.stderr = sys.stderr, io.StringIO()
+        try:
+            code = catalog_tag_table.main(arguments)
+            return code, sys.stderr.getvalue()
+        finally:
+            sys.stderr = stderr
+
+    def test_a_failed_write_keeps_the_old_table_and_gives_a_message(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            xml = pathlib.Path(folder) / "tag.xml"
+            xml.write_text(GAME, encoding="utf-8")
+            output = pathlib.Path(folder) / "CatalogTagData.cs"
+            output.write_text(EXISTING, encoding="utf-8")
+            with unittest.mock.patch("os.replace", side_effect=OSError("disk full")):
+                code, messages = self.run_main(["--xml", str(xml), "--output", str(output), "--game-version", "1.2"])
+            self.assertEqual(code, 1)
+            self.assertEqual(messages, "error: disk full\n")
+            self.assertEqual(output.read_text(encoding="utf-8"), EXISTING)
+            self.assertEqual(sorted(p.name for p in pathlib.Path(folder).iterdir()), ["CatalogTagData.cs", "tag.xml"])
+
+    def test_an_output_folder_that_does_not_exist_gives_a_message(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            xml = pathlib.Path(folder) / "tag.xml"
+            xml.write_text(GAME, encoding="utf-8")
+            code, messages = self.run_main(["--xml", str(xml), "--output", str(pathlib.Path(folder) / "no" / "x.cs")])
+            self.assertEqual(code, 1)
+            self.assertTrue(messages.startswith("error: "), messages)
+            self.assertNotIn("Traceback", messages)
+
+    def test_xml_that_is_not_utf8_gives_a_message(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            xml = pathlib.Path(folder) / "tag.xml"
+            xml.write_bytes(b"\xff\xfe\x00bad")
+            code, messages = self.run_main(["--xml", str(xml), "--output", str(pathlib.Path(folder) / "x.cs")])
+            self.assertEqual(code, 1)
+            self.assertTrue(messages.startswith("error: "), messages)
+
+    def test_a_relative_game_folder_reaches_ts4tools_as_an_absolute_path(self) -> None:
+        import os
+        import subprocess
+        with tempfile.TemporaryDirectory() as folder:
+            package = pathlib.Path(folder) / "game" / catalog_tag_table.PACKAGE
+            package.parent.mkdir(parents=True)
+            package.write_bytes(b"")
+            seen = []
+
+            def fake_run(command, cwd, **_):
+                seen.append(command[2])
+                (pathlib.Path(cwd) / "x.SimData.xml").write_text(GAME, encoding="utf-8")
+                return subprocess.CompletedProcess(command, 0, "", "")
+
+            before = os.getcwd()
+            os.chdir(folder)
+            try:
+                with unittest.mock.patch("subprocess.run", side_effect=fake_run):
+                    text = catalog_tag_table.extract_xml(pathlib.Path("game"), "ts4tools")
+            finally:
+                os.chdir(before)
+            self.assertEqual(text, GAME)
+            self.assertTrue(os.path.isabs(seen[0]), seen[0])
+            self.assertEqual(os.path.realpath(seen[0]), os.path.realpath(str(package)))
+
+    def test_the_build_of_windows_is_found(self) -> None:
+        import os
+        with tempfile.TemporaryDirectory() as folder:
+            exe = pathlib.Path(folder) / "src" / "TS4Tools.Cli" / "bin" / "Release" / "net10.0" / "ts4tools.exe"
+            exe.parent.mkdir(parents=True)
+            exe.write_bytes(b"")
+            with unittest.mock.patch.object(catalog_tag_table, "REPO", pathlib.Path(folder)), \
+                    unittest.mock.patch("shutil.which", return_value=None), \
+                    unittest.mock.patch.dict("os.environ", {}, clear=False):
+                os.environ.pop("TS4TOOLS", None)
+                self.assertEqual(catalog_tag_table.find_ts4tools(None), str(exe))
+
     def test_without_a_source_it_fails_with_a_message(self) -> None:
         stderr, sys.stderr = sys.stderr, io.StringIO()
         try:
