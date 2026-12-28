@@ -2037,6 +2037,26 @@ public class DeformerMapResourceTests
         FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>().WithMessage(message);
     }
 
+    // A new map is version 7. The refusal of a flag of 3 or more from version 7 says that the flag of a line is 0, 1
+    // or 2 there, so it must not answer OtherFlag 1 or 2.
+    [Theory]
+    [InlineData((byte)1, "DMAP scan line 0: OtherFlag is 1, which names a compressed line (1) or an empty line (2). Set OtherFlag to 0 and set IsCompressed to true, or set OtherFlag to a value from 3 to 255.")]
+    [InlineData((byte)2, "DMAP scan line 0: OtherFlag is 2, which names a compressed line (1) or an empty line (2). Set OtherFlag to 0 and set IsEmpty to true, or set OtherFlag to a value from 3 to 255.")]
+    public void Writer_OtherFlagOfAKnownKind_InANewMap_IsRefusedWithTheWayOutOfThatFlag(byte flag, string message)
+    {
+        var map = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty) { MaxCol = 1 };
+        map.Version.Should().Be(7u);
+        map.ScanLines.Add(new ScanLine { OtherFlag = flag });
+
+        FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>().WithMessage(message);
+
+        // The way out that the message names
+        map.ScanLines[0] = flag == 1
+            ? new ScanLine { IsCompressed = true, NumIndexes = 1, PixelPosIndexes = [0], DataPosIndexes = [0], RleArrayOfPixels = [1, 0x80] }
+            : new ScanLine { IsEmpty = true };
+        new DeformerMapResource(TestKey, map.Data).ScanLines.Should().ContainSingle();
+    }
+
     [Fact]
     public void Writer_OtherFlagOnACompressedLine_IsRefused()
     {

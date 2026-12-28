@@ -844,7 +844,7 @@ public class RigResourceTests
         rig.SetRawGrannyData([0x05, 0, 0, 0, .. Version31Rig().AsSpan(4)]);
         var clear = () => rig.Data;
         clear.Should().Throw<InvalidOperationException>().WithMessage(
-            "RIG raw Granny data of 173 bytes cannot be written: the reader reads it as a Clear rig, as TS4 MorphMaker does*");
+            "RIG raw Granny data of 173 bytes cannot be written: the reader reads it as a Clear rig, so it would read back with other values. Set other raw data, or read the rig as the Clear format.");
 
         rig.SetRawGrannyData(Version31Rig().AsSpan(0, 20));
         var refused = () => rig.Data;

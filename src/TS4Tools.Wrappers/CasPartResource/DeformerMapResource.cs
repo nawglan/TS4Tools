@@ -46,7 +46,7 @@ namespace TS4Tools.Wrappers.CasPartResource;
 /// the scan lines (s4pi "totalBytes") is used only as zero or non-zero on read, and the writer stores the byte count
 /// of the scan lines, as MorphMaker does (lines 108-109 and 281-286) and as the game stores it; the s4pi writer stores
 /// the number of scan lines (DeformerMapResource.cs line 115). Planned difference from legacy (TS4 MorphMaker, the
-/// second reference), in three points that remain:
+/// second reference), in four points that remain:
 /// </para>
 /// <list type="bullet">
 /// <item>MorphMaker reads version 9 as version 7, which misreads the three extra bytes. The game has 18 version 9
@@ -69,6 +69,13 @@ namespace TS4Tools.Wrappers.CasPartResource;
 /// you raise the version. Where the MorphMaker writer drops a species or a range that a lower version does not store,
 /// this writer refuses it (see <see cref="Version"/>): a change from 7 to 6 refuses to save until the ranges are 0
 /// again, and a change to 5 or lower also until <see cref="Species"/> is <see cref="Species.Invalid"/>.</item>
+/// <item>A flag of 3 or more from version 7. The scan line reader of MorphMaker is the same for every version (lines
+/// 341-376), so it reads such a line as 4 bytes in version 7, 8 and 9 too. This reader refuses the flag from version
+/// 7 (<see cref="InvalidDataException"/>), as it did in TS4Tools 0.7.0: a reading keeps every check of the TS4Tools
+/// reader (DECISIONS.md D-0025). The 1,292 version 7 and 18 version 9 resources of the game hold only the flags 0, 1
+/// and 2. No map of version 8 is known, so for version 8 the check is kept with no game data behind it. Before
+/// version 7 the reader had no such check (s4pi reads the flag as a Boolean), so there the line is read as MorphMaker
+/// reads it (<see cref="ScanLine.OtherFlag"/>).</item>
 /// </list>
 /// </remarks>
 public sealed class DeformerMapResource : TypedResource
@@ -432,8 +439,11 @@ public sealed class DeformerMapResource : TypedResource
                 throw new InvalidDataException($"Invalid width: {width}");
         }
 
-        // From version 7 the game decides the rules of a scan line (flag 0, 1 or 2, and 2 is always the empty line of
-        // 3 bytes). Version 8 follows them, because MorphMaker gives it the layout of version 7. Version 6 keeps the
+        // From version 7 a scan line has the flag 0, 1 or 2, and 2 is always the empty line of 3 bytes: the game data
+        // of version 7 and 9 shows these flags, and the reader refuses another flag, as in TS4Tools 0.7.0. Version 8
+        // takes the same rules, because MorphMaker gives it the header of version 7. No map of version 8 is known, so
+        // no game data stands behind that, and MorphMaker itself reads a flag of 3 or more in every version: the
+        // class remarks state this planned difference. Version 6 keeps the
         // rules before version 7, where the stored size tells an empty line from a compressed line with flag 2 (see
         // ScanLine.Parse): MorphMaker reads flag 2 as NoData in version 6 too (DMAP.cs lines 344-349), which is the
         // empty line of 3 bytes, and its code holds no other rule for version 6.
@@ -510,7 +520,8 @@ public sealed class DeformerMapResource : TypedResource
         {
             var line = ScanLines[i]
                 ?? throw new InvalidOperationException($"DMAP scan line {i} is null. Remove it or set a scan line.");
-            if (line.OtherFlag != 0 && Version >= VersionRanges)
+            // OtherFlag 1 and 2 are refused in every version by ValidateForWrite below, with their own way out.
+            if (line.OtherFlag >= 3 && Version >= VersionRanges)
                 throw new InvalidOperationException(
                     $"DMAP scan line {i}: OtherFlag is {line.OtherFlag}, but from version 7 the flag of a line is 0, 1 or 2, and version {Version} cannot store it. Set OtherFlag to 0 (and give the line the fields of its kind), or set Version to 6 or lower.");
             string? nullArray = line.UncompressedPixels is null ? nameof(ScanLine.UncompressedPixels)
@@ -1203,8 +1214,10 @@ public sealed class ScanLine
     }
 
     /// <summary>
-    /// Checks that the line can be stored and read back: for a compressed line <see cref="NumIndexes"/> equals the
-    /// length of both index arrays, and the size of the line is at most 65,535 bytes.
+    /// Checks that the line can be stored and read back: <see cref="OtherFlag"/> is not 1 or 2 (the flags of a
+    /// compressed and of an empty line) and is not set on an empty or compressed line, for a compressed line
+    /// <see cref="NumIndexes"/> equals the length of both index arrays, and the size of the line is at most 65,535
+    /// bytes.
     /// </summary>
     /// <exception cref="InvalidOperationException">The line cannot be stored.</exception>
     /// <remarks>

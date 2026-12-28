@@ -417,7 +417,8 @@ The files of external edits and the commands that open a folder or a page (#377)
     adjustment, as MorphMaker makes it (with the key that MorphMaker sets when it saves). Before, it had no chunk and
     wrote no data. Each other RCOL type is read and written as before.
     The writer throws `InvalidOperationException` for `ContextData` on a type other than BOND, and for a BOND in that
-    layout with another number of chunks than 1, a `PublicChunksCount` other than 1, an `Unused` above the number of
+    layout with another number of chunks than 1 (a new BOND already has its `BondBlock`: change it or use
+    `ReplaceChunk(0, ...)`, because `AddChunk` gives a second chunk), a `PublicChunksCount` other than 1, an `Unused` above the number of
     `ExternalResources`, or a chunk that is not a `BondBlock`. For a BOND in the `Rcol` layout it throws for data that
     the ContexData layout reads with other values, because the reader takes that layout first: set `HeaderLayout` to
     `ContextData`. s4pi and TS4Tools 0.7.0 read a BOND that holds external keys in the ContexData layout with other
@@ -439,8 +440,8 @@ The files of external edits and the commands that open a folder or a page (#377)
     longer catches a damaged rig. The game data (19,206 non-empty rigs) and the sample mods hold no rig with trailing
     bytes. The writer throws `InvalidOperationException` for a state that the reader refuses or reads as another
     format: a bone or skeleton name longer than 1,024 chars, more than 10,000 bones, more than 1,000 IK chains, an IK
-    chain with more than 1,000 bones, a null bone or IK chain, and `Layout` `RigLayout.Extended` for a version other than
-    4.1 or 4.2. Before, it saved such a rig, and the reader then refused it or read it with other values. Only a null bone
+    chain with more than 1,000 bones, a null bone or IK chain, and `Layout` `RigLayout.Extended` for major 4 with a
+    minor other than 1 or 2 and for a major above 4 (below major 4 the layout changes nothing). Before, it saved such a rig, and the reader then refused it or read it with other values. Only a null bone
     or IK chain was not saved: it gave `NullReferenceException`. The writer also throws `InvalidOperationException` for a bone
     or skeleton name that holds half of a surrogate pair (a lone surrogate), which UTF-8 cannot store. The message names
     the bone or the skeleton name, the position and the code of the char. Before, also in 0.7.0, the writer saved U+FFFD (the bytes EF BF BD)

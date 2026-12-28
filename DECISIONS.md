@@ -81,8 +81,8 @@ and SPRE wrappers of D-0023) follow five rules:
   that its reader refuses or reads as another thing. The DMAP writer refuses a row range that does not give the number
   of scan lines, a reversed range, a width above 8,192, more than 8,192 lines and a null list or line. The RIG writer
   refuses a name above 1,024 chars, more than 10,000 bones, more than 1,000 IK chains, an IK chain with more than 1,000
-  bones, a null bone or chain, the extended layout for a version other than 4.1 and 4.2 (the reader reads that layout only
-  for those versions), and raw Granny data that would read back as a Clear rig or not at all (D-0024). The RIG and NameMap
+  bones, a null bone or chain, the extended layout for major 4 with a minor other than 1 or 2 and for a major above 4 (the reader
+  reads that layout only for 4.1 and 4.2; below major 4 the layout changes nothing), and raw Granny data that would read back as a Clear rig or not at all (D-0024). The RIG and NameMap
   writers refuse a name with half of a surrogate pair (a lone surrogate), which UTF-8 cannot store. s4pi refuses it too, with
   `EncoderFallbackException`, and modern .NET would store U+FFFD in its place. The difference from s4pi is the exception:
   `InvalidOperationException` with the name, the position and the code. The DMAP and RIG readers and writers share their limits of counts, sizes and ranges through
@@ -233,7 +233,9 @@ Decision:
     reader takes the MorphMaker reading and keeps the flag (`ScanLine.OtherFlag`). With the size of a compressed line
     the MorphMaker reading does not read the map, so the s4pi reading stays, as for the flag 2. In an exported image
     such a line is 0x80, the value for no delta. MorphMaker writes no pixels for it, so its later rows move up: the
-    image here keeps each row at its place.
+    image here keeps each row at its place. From version 7 the reader refuses a flag of 3 or more, as TS4Tools 0.7.0
+    did, although MorphMaker reads such a line in every version: a reading keeps every check of the TS4Tools reader
+    (D-0025). The game maps of version 7 and 9 hold only the flags 0, 1 and 2, and no map of version 8 is known.
   - A new DMAP has version 7 and the ranges -0.75 and 1.5, as MorphMaker makes it. It had version 1, which no map
     of the game has.
   - The format of a RIG. s4pi takes a rig as the Clear format only for version 3 or 4 with minor 1 or 2, and passes

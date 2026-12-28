@@ -433,7 +433,7 @@ public sealed class RigResource : TypedResource
             throw new InvalidOperationException(
                 _rawGrannyData.Length == 0
                     ? "RIG raw Granny data is empty, and the reader reads empty data as a new Clear rig. Set raw data that is not empty."
-                    : $"RIG raw Granny data of {_rawGrannyData.Length} bytes cannot be written: the reader reads it as a Clear rig, as TS4 MorphMaker does, so it would read back with other values. Set other raw data, or read the rig as the Clear format.");
+                    : $"RIG raw Granny data of {_rawGrannyData.Length} bytes cannot be written: the reader reads it as a Clear rig, so it would read back with other values. Set other raw data, or read the rig as the Clear format.");
         return _rawGrannyData;
     }
 
