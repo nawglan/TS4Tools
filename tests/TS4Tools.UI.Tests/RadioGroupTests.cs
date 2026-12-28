@@ -127,6 +127,7 @@ public sealed partial class RadioGroupTests
     [InlineData("View.axaml", "<Setter Property=\"GroupName\" Value=\"A\" />", true)]
     [InlineData("View.axaml", "<Setter Property=\"RadioButton.GroupName\" Value=\"A\" />", true)]
     [InlineData("View.axaml", "<Setter Property=\"(RadioButton.GroupName)\" Value=\"A\" />", true)]
+    [InlineData("View.axaml", "<Setter Property='GroupName' Value='A' />", true)]
     [InlineData("View.axaml", "<RadioButton.GroupName>A</RadioButton.GroupName>", true)]
     [InlineData("View.axaml", "<!-- The radio buttons have no GroupName: one group for each parent. -->", false)]
     [InlineData("View.axaml", "<RadioButton Content=\"Off\" />", false)]
@@ -135,6 +136,11 @@ public sealed partial class RadioGroupTests
     [InlineData("View.axaml.cs", "RadioButton radio = Make(); radio.GroupName = name;", true)]
     [InlineData("View.axaml.cs", "radio.SetValue(RadioButton.GroupNameProperty, name);", true)]
     [InlineData("View.axaml.cs", "RadioButton radio = Make(); if (radio.GroupName == name) return;", false)]
+    [InlineData("View.axaml.cs", "AutoOffRadio.GroupName = \"Auto\";", true)]
+    [InlineData("View.axaml.cs", "AutoOffRadio.GroupName ??= \"Auto\";", true)]
+    [InlineData("View.axaml.cs", "AutoOffRadio.SetValue(GroupNameProperty, name);", true)]
+    [InlineData("View.axaml.cs", "if (AutoOffRadio.GroupName == name) return;", false)]
+    [InlineData("Helper.cs", "RadioButton radio = Make(); radio.GroupName ??= name;", true)]
     [InlineData("RowViewModel.cs", "public string GroupName => $\"0x{Group:X8}\";", false)]
     [InlineData("RowViewModel.cs", "GroupName = entry.Group;", false)]
     public void TheSearchForAGroupName_FindsEachFormThatSetsIt(string fileName, string text, bool found) =>
@@ -142,20 +148,26 @@ public sealed partial class RadioGroupTests
 
     /// <summary>
     /// Whether the text of a file gives a control a group name. In a view (.axaml) that is an attribute, a style
-    /// setter (also with the owner type, and in parentheses) or a property element. In code it is an assignment or
-    /// the property object, and only in a file that names <c>RadioButton</c>: a view model can have a property
+    /// setter (also with the owner type, and in parentheses) or a property element. In code it is an assignment
+    /// (<c>=</c> or <c>??=</c>) or the property object. The code of a view (.axaml.cs) always counts: it reaches
+    /// its radio buttons through their names, and the type of those fields is only in the generated file. Other
+    /// code counts only in a file that names <c>RadioButton</c>: a view model can have a property
     /// <c>GroupName</c> of its own (the group of a resource key). A comment that only names the property, a
     /// comparison and a binding do not count.
     /// </summary>
-    private static bool SetsAGroupName(string fileName, string text) =>
-        fileName.EndsWith(".axaml", StringComparison.Ordinal)
-            ? GroupNameInAView().IsMatch(text)
-            : RadioButtonName().IsMatch(text) && GroupNameInCode().IsMatch(text);
+    private static bool SetsAGroupName(string fileName, string text)
+    {
+        if (fileName.EndsWith(".axaml", StringComparison.Ordinal))
+            return GroupNameInAView().IsMatch(text);
+        if (fileName.EndsWith(".axaml.cs", StringComparison.Ordinal))
+            return GroupNameInCode().IsMatch(text);
+        return RadioButtonName().IsMatch(text) && GroupNameInCode().IsMatch(text);
+    }
 
-    [GeneratedRegex(@"\bGroupName\s*=(?![=>])|Property\s*=\s*""\(?(?:\w+\.)?GroupName\)?""|\.GroupName\s*>")]
+    [GeneratedRegex(@"\bGroupName\s*=(?![=>])|Property\s*=\s*[""']\(?(?:\w+\.)?GroupName\)?[""']|\.GroupName\s*>")]
     private static partial Regex GroupNameInAView();
 
-    [GeneratedRegex(@"\bGroupName\s*=(?![=>])|\bGroupNameProperty\b")]
+    [GeneratedRegex(@"\bGroupName\s*(?:\?\?)?=(?![=>])|\bGroupNameProperty\b")]
     private static partial Regex GroupNameInCode();
 
     [GeneratedRegex(@"\bRadioButton\b")]
