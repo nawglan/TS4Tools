@@ -16,8 +16,11 @@ namespace TS4Tools.Wrappers.Tests.SimulationResource;
 ///   tag list; v5 adds a uint32 (U1) after the species and, after the float, uint16 (U2), uint64 PrototypeId, a
 ///   byte-counted SwatchColors list and a uint64 DST image key (VariantThumbnailInstance). Names from the Sims4Studio
 ///   exports (SimPresetResource) of the version 5 resources 324A and 32E4.
-/// - The literals below are real resources from the game. The wrapper keeps the original bytes, so a round trip is
-///   byte-identical.
+/// - TS4 MorphMaker reads and writes version 5 (legacy_references/TS4MorphMaker/src/SPRE.cs lines 41-65 and 67-89) in
+///   the same layout. It names U1 isCASPreset (the property CasPresetFlag) and reads PrototypeId as presetID and
+///   unknown3, two uint32 values.
+/// - The literals below are real resources from the game. The writer builds the data from the properties, and the
+///   round trips below are byte-identical.
 /// </summary>
 public class SimPresetResourceTests
 {
@@ -49,7 +52,7 @@ public class SimPresetResourceTests
         preset.AgeGenderFlags.Should().Be(AgeGenderFlags.Male | AgeGenderFlags.YoungAdult);
         preset.Species.Should().Be(Species.Human);
         preset.SortOrder.Should().Be(2f);
-        preset.Unknown1.Should().BeNull();
+        preset.CasPresetFlag.Should().BeNull();
         preset.Unknown2.Should().BeNull();
         preset.PrototypeId.Should().BeNull();
         preset.SwatchColors.Should().BeEmpty();
@@ -81,7 +84,7 @@ public class SimPresetResourceTests
         preset.Version.Should().Be(5u);
         preset.AgeGenderFlags.Should().Be((AgeGenderFlags)0x3078);
         preset.Species.Should().Be(Species.SmallDog);
-        preset.Unknown1.Should().Be(0u);
+        preset.CasPresetFlag.Should().Be(0u);
         preset.SortOrder.Should().Be(50f);
         preset.Unknown2.Should().Be((ushort)0);
         preset.PrototypeId.Should().Be(0x2C62Dul);
@@ -113,7 +116,7 @@ public class SimPresetResourceTests
         preset.Version.Should().Be(5u);
         preset.AgeGenderFlags.Should().Be((AgeGenderFlags)0x1010);
         preset.Species.Should().Be(Species.Human);
-        preset.Unknown1.Should().Be(1u);
+        preset.CasPresetFlag.Should().Be(1u);
         preset.SortOrder.Should().Be(2f);
         preset.Unknown2.Should().Be((ushort)0);
         preset.PrototypeId.Should().Be(0x31CFul);
@@ -146,7 +149,7 @@ public class SimPresetResourceTests
 
         preset.AgeGenderFlags.Should().Be((AgeGenderFlags)0x3078);
         preset.Species.Should().Be(Species.SmallDog);
-        preset.Unknown1.Should().Be(0u);
+        preset.CasPresetFlag.Should().Be(0u);
         preset.SortOrder.Should().Be(50f);
         preset.Unknown2.Should().Be((ushort)0);
         preset.PrototypeId.Should().Be(0x2C62Dul);
@@ -283,5 +286,244 @@ public class SimPresetResourceTests
         var resource = new SimPresetResourceFactory().CreateEmpty(Key);
 
         resource.Should().BeOfType<SimPresetResource>().Which.IsEmpty.Should().BeTrue();
+    }
+
+    /// <summary>
+    /// A version 5 preset in the write order of TS4 MorphMaker (SPRE.cs lines 67-89 and 125-136): version, ageGender,
+    /// species, isCASPreset, sortPriority, unknown2, presetID (uint32), unknown3 (uint32, 0 as in all game data), the
+    /// byte count of coatSwatches and the colors, coatPatternLink, simOutfitLink, the int32 tag count and the tags
+    /// (uint16 type, uint32 value). The values are those of the game preset 2525F.
+    /// </summary>
+    private static byte[] MorphMakerVersion5()
+    {
+        using var ms = new MemoryStream();
+        using var w = new BinaryWriter(ms);
+        w.Write(5u);
+        w.Write(0x3078u);
+        w.Write(4u);
+        w.Write(0u);                    // isCASPreset
+        w.Write(50f);                   // sortPriority
+        w.Write((ushort)0);             // unknown2
+        w.Write(0x2C62Du);              // presetID
+        w.Write(0u);                    // unknown3
+        w.Write((byte)2);
+        w.Write(0xFF99481Fu);
+        w.Write(0xFF202020u);
+        w.Write(0x25DA27F3CE209BBAUL);  // coatPatternLink
+        w.Write(0xC1597368989FA623UL);  // simOutfitLink
+        w.Write(1);
+        w.Write((ushort)0x6D);
+        w.Write(0x51Eu);
+        return ms.ToArray();
+    }
+
+    [Fact]
+    public void Parse_MorphMakerWriteOrder_IsTheVersion5Layout()
+    {
+        var data = MorphMakerVersion5();
+
+        var preset = new SimPresetResource(Key, data);
+
+        preset.Version.Should().Be(5u);
+        preset.AgeGenderFlags.Should().Be((AgeGenderFlags)0x3078);
+        preset.Species.Should().Be(Species.SmallDog);
+        preset.CasPresetFlag.Should().Be(0u);
+        preset.SortOrder.Should().Be(50f);
+        preset.Unknown2.Should().Be((ushort)0);
+        preset.PrototypeId.Should().Be(0x2C62Dul, "presetID is the lower half and unknown3 (0) the upper half");
+        preset.SwatchColors.Should().Equal(0xFF99481Fu, 0xFF202020u);
+        preset.VariantThumbnailInstance.Should().Be(0x25DA27F3CE209BBAul);
+        preset.SimInfoFileInstanceId.Should().Be(0xC1597368989FA623ul);
+        preset.Tags.Should().Equal(new CaspFlag(0x6D, 0x51E));
+        preset.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void RoundTrip_AfterAnEditThatIsUndone_IsByteIdentical()
+    {
+        // Versions 1 and 2 are not in TS4 MorphMaker. The writer gives back the game bytes after a change and its undo.
+        foreach (var data in new[] { Version1(), Version2(), Version5() })
+        {
+            var preset = new SimPresetResource(Key, data);
+            float sortOrder = preset.SortOrder;
+
+            preset.SortOrder = sortOrder + 1;
+            preset.Data.ToArray().Should().NotEqual(data);
+            preset.SortOrder = sortOrder;
+
+            preset.IsDirty.Should().BeTrue();
+            preset.Data.ToArray().Should().Equal(data);
+        }
+    }
+
+    [Fact]
+    public void Edit_Version5_IsWrittenAndParsesAgain()
+    {
+        var preset = new SimPresetResource(Key, Version5());
+
+        preset.AgeGenderFlags = AgeGenderFlags.Adult | AgeGenderFlags.Female;
+        preset.Species = Species.Fox;
+        preset.CasPresetFlag = 1;
+        preset.SortOrder = 7f;
+        preset.Unknown2 = 15;
+        preset.PrototypeId = 0x31CF;
+        preset.SetSwatchColor(0, 0xFF000000);
+        preset.RemoveSwatchColorAt(1);
+        preset.AddSwatchColor(0xFFFFFFFF);
+        preset.VariantThumbnailInstance = 0;
+        preset.SimInfoFileInstanceId = 0x1234;
+        preset.ClearTags();
+        preset.AddTag(new CaspFlag(0x6D, 0x10000));
+
+        var reread = new SimPresetResource(Key, preset.Data);
+
+        reread.AgeGenderFlags.Should().Be(AgeGenderFlags.Adult | AgeGenderFlags.Female);
+        reread.Species.Should().Be(Species.Fox);
+        reread.CasPresetFlag.Should().Be(1u);
+        reread.SortOrder.Should().Be(7f);
+        reread.Unknown2.Should().Be((ushort)15);
+        reread.PrototypeId.Should().Be(0x31CFul);
+        reread.SwatchColors.Should().Equal(0xFF000000u, 0xFFC2C2C2u, 0xFFFFFFFFu);
+        reread.VariantThumbnailInstance.Should().Be(0ul);
+        reread.SimInfoFileInstanceId.Should().Be(0x1234ul);
+        reread.Tags.Should().Equal(new CaspFlag(0x6D, 0x10000));
+    }
+
+    [Fact]
+    public void Edit_Version2_IsWrittenAndParsesAgain()
+    {
+        var preset = new SimPresetResource(Key, Version2());
+
+        preset.SetTag(0, new CaspFlag(0x6D, 0xFFFF));
+        preset.AddTag(new CaspFlag(0x45, 0x49));
+        preset.SimInfoFileInstanceId = 0x99;
+
+        var reread = new SimPresetResource(Key, preset.Data);
+        reread.Version.Should().Be(2u);
+        reread.Tags.Should().Equal(new CaspFlag(0x6D, 0xFFFF), new CaspFlag(0x45, 0x49));
+        reread.SimInfoFileInstanceId.Should().Be(0x99ul);
+    }
+
+    [Fact]
+    public void Version_SetOnEmptyResource_StartsWithZeros()
+    {
+        var preset = new SimPresetResource(Key, ReadOnlyMemory<byte>.Empty);
+
+        preset.Version = 5;
+
+        preset.IsEmpty.Should().BeFalse();
+        preset.CasPresetFlag.Should().Be(0u);
+        preset.Unknown2.Should().Be((ushort)0);
+        preset.PrototypeId.Should().Be(0ul);
+        preset.VariantThumbnailInstance.Should().Be(0ul);
+        // 4 version + 4 age and gender + 4 species + 4 flag + 4 sort order + 2 + 8 prototype + 1 color count
+        // + 8 thumbnail + 8 outfit + 4 tag count.
+        preset.Data.ToArray().Should().Equal([5, 0, 0, 0, .. new byte[47]]);
+    }
+
+    [Fact]
+    public void Version_Change_FillsOrDropsTheVersion5Fields()
+    {
+        var preset = new SimPresetResource(Key, Version2());
+
+        preset.Version = 5;
+        preset.CasPresetFlag.Should().Be(0u);
+        preset.PrototypeId.Should().Be(0ul);
+        var v5 = new SimPresetResource(Key, preset.Data);
+        v5.Tags.Should().Equal(new CaspFlag(0x6D, 0x301F));
+        v5.SimInfoFileInstanceId.Should().Be(0x363B2AB5601B4289ul);
+
+        preset.Version = 2;
+        preset.CasPresetFlag.Should().BeNull();
+        preset.Data.ToArray().Should().Equal(Version2());
+    }
+
+    [Fact]
+    public void Empty_RefusesEveryEditUntilTheVersionIsSet()
+    {
+        var preset = new SimPresetResource(Key, ReadOnlyMemory<byte>.Empty);
+
+        new Action[]
+        {
+            () => preset.SortOrder = 1f,
+            () => preset.Species = Species.Human,
+            () => preset.PrototypeId = 1,
+            () => preset.AddSwatchColor(1),
+            () => preset.AddTag(new CaspFlag(1, 1)),
+        }.Should().AllSatisfy(act => act.Should().Throw<InvalidOperationException>().WithMessage("*empty*Version*"));
+        preset.Data.Length.Should().Be(0);
+    }
+
+    [Theory]
+    [InlineData(0u)]
+    [InlineData(3u)]
+    [InlineData(6u)]
+    public void Version_Unsupported_IsRefused(uint version)
+    {
+        var preset = new SimPresetResource(Key, Version5());
+
+        var act = () => preset.Version = version;
+
+        act.Should().Throw<ArgumentOutOfRangeException>().WithMessage($"*version {version} is not supported*");
+    }
+
+    [Fact]
+    public void Version_ThatCannotHoldTheColorsOrTags_IsRefused()
+    {
+        var v5 = new SimPresetResource(Key, Version5());
+        var v2 = new SimPresetResource(Key, Version2());
+        var wide = new SimPresetResource(Key, Export324A());
+        wide.SetTag(0, new CaspFlag(0x6D, 0x10000));
+
+        ((Action)(() => v5.Version = 2)).Should().Throw<InvalidOperationException>().WithMessage("*no colors*3*");
+        ((Action)(() => v2.Version = 1)).Should().Throw<InvalidOperationException>().WithMessage("*no tags*1*");
+        ((Action)(() => wide.Version = 2)).Should().Throw<InvalidOperationException>().WithMessage("*16 bits*0x10000*");
+        v5.Version.Should().Be(5u);
+        v2.Version.Should().Be(2u);
+    }
+
+    [Fact]
+    public void FieldsAndLists_RefuseAValueTheVersionCannotHold()
+    {
+        var v1 = new SimPresetResource(Key, Version1());
+        var v2 = new SimPresetResource(Key, Version2());
+        var v5 = new SimPresetResource(Key, Version5());
+
+        ((Action)(() => v1.AddTag(new CaspFlag(0x6D, 1)))).Should().Throw<InvalidOperationException>().WithMessage("*no tags*");
+        ((Action)(() => v2.AddTag(new CaspFlag(0x6D, 0x10000)))).Should().Throw<ArgumentOutOfRangeException>()
+            .WithMessage("*16 bits*");
+        ((Action)(() => v2.AddSwatchColor(0xFF000000))).Should().Throw<InvalidOperationException>().WithMessage("*no colors*");
+        ((Action)(() => v2.PrototypeId = 1)).Should().Throw<InvalidOperationException>()
+            .WithMessage("*version 2 has no PrototypeId*");
+        ((Action)(() => v5.PrototypeId = null)).Should().Throw<ArgumentNullException>();
+        ((Action)(() => v5.SetSwatchColor(3, 0))).Should().Throw<ArgumentOutOfRangeException>();
+        v1.Data.ToArray().Should().Equal(Version1());
+        v2.Data.ToArray().Should().Equal(Version2());
+        v5.Data.ToArray().Should().Equal(Version5());
+    }
+
+    [Fact]
+    public void AddSwatchColor_RefusesMoreThanTheByteCountCanHold()
+    {
+        var preset = new SimPresetResource(Key, Export324A());
+        for (int i = 0; i < SimPresetResource.MaxSwatchColors; i++)
+            preset.AddSwatchColor((uint)i);
+
+        var act = () => preset.AddSwatchColor(0);
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*at most 255 colors*");
+        new SimPresetResource(Key, preset.Data).SwatchColors.Should().HaveCount(255);
+    }
+
+    [Fact]
+    public void Writer_RefusesATagThatWasChangedInPlace()
+    {
+        // The property grid replaces a list item through IList, without the methods of the wrapper (PropertyListAdapter).
+        var preset = new SimPresetResource(Key, Version2());
+        ((IList<CaspFlag>)preset.Tags)[0] = new CaspFlag(0x6D, 0x10000);
+
+        var act = () => preset.Data;
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*tag 0 has the value 0x10000*");
     }
 }

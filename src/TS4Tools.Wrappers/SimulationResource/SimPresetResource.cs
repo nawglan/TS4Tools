@@ -3,50 +3,63 @@ using TS4Tools.Wrappers.CasPartResource;
 
 namespace TS4Tools.Wrappers;
 
+// Source: legacy_references/TS4MorphMaker/src/SPRE.cs lines 41-65 (reader of version 5) with lines 97-109 (tag), and
+// lines 67-89 (writer of version 5) with lines 125-136. Versions 1 and 2 come from game data (see the remarks of
+// SimPresetResource). Legacy s4pi has no parser for this type.
+
 /// <summary>
-/// Sim preset (Sims4Studio <c>SimPresetResource</c>): a premade look for Create a Sim (one sim outfit, 0x025ED6F4) with
-/// age, gender, species, colors and tags.
+/// Sim preset (Sims4Studio <c>SimPresetResource</c>, TS4 MorphMaker <c>SPRE</c>): a premade look for Create a Sim (one
+/// sim outfit, 0x025ED6F4) with age, gender, species, colors and tags.
 /// Type ID: 0x105205BA
 /// </summary>
 /// <remarks>
-/// <para>Source: legacy s4pi has no wrapper for this type; legacy_references/Sims4Tools/s4pi Extras/Extensions/Extensions.txt
+/// <para>Source: legacy s4pi has no wrapper for this type. legacy_references/Sims4Tools/s4pi Extras/Extensions/Extensions.txt
 /// line 49 lists the type id only as "UNKN .bnry". The age and gender field uses the flags of
 /// legacy_references/Sims4Tools/s4pi Wrappers/CASPartResource/CASPFlags.cs lines 42-54, and the tag list the CAS part
-/// flag layout of Handlers/Flag.cs lines 36-42 (16-bit value in version 2, 32-bit value in version 5).</para>
+/// flag layout of Handlers/Flag.cs lines 36-42 (16-bit value in version 2, 32-bit value in version 5). TS4 MorphMaker
+/// reads and writes version 5 only (legacy_references/TS4MorphMaker/src/SPRE.cs lines 41-89), and it never makes a new
+/// sim preset.</para>
 /// <para>The layout was verified against every resource of this type in the game install (2,938 resources with data,
 /// 44 more are empty). Three versions exist:</para>
 /// <code>
 /// version 1: uint32 version, uint32 ageGenderFlags, uint32 species, float sortOrder, uint64 simInfoFileInstanceId
 /// version 2: the same, then uint32 tagCount, tagCount times: uint16 category, uint16 value
-/// version 5: uint32 version, uint32 ageGenderFlags, uint32 species, uint32 unknown1, float sortOrder, uint16 unknown2,
-///            uint64 prototypeId, uint8 colorCount, colorCount times uint32 color (0xAARRGGBB),
+/// version 5: uint32 version, uint32 ageGenderFlags, uint32 species, uint32 casPresetFlag, float sortOrder,
+///            uint16 unknown2, uint64 prototypeId, uint8 colorCount, colorCount times uint32 color (0xAARRGGBB),
 ///            uint64 variantThumbnailInstance, uint64 simInfoFileInstanceId,
 ///            uint32 tagCount, tagCount times: uint16 category, uint32 value
 /// </code>
+/// <para>The version 5 layout of TS4 MorphMaker is the same, byte for byte. Its reader reads all 1,263 distinct
+/// version 5 contents of the game to the exact end. It cannot read version 1 or 2. The TS4 MorphMaker names:
+/// <c>isCASPreset</c> for <see cref="CasPresetFlag"/>, <c>sortPriority</c> for <see cref="SortOrder"/>,
+/// <c>unknown2</c> for <see cref="Unknown2"/>, <c>presetID</c> (uint32) and <c>unknown3</c> (uint32) for the two halves
+/// of <see cref="PrototypeId"/>, <c>coatSwatches</c> for <see cref="SwatchColors"/>, <c>coatPatternLink</c> for
+/// <see cref="VariantThumbnailInstance"/> and <c>simOutfitLink</c> for <see cref="SimInfoFileInstanceId"/>.</para>
 /// <para>The names come from the Sims4Studio exports of 3 version 5 resources (<c>105205BA:00000000:000000000000324A</c>,
 /// <c>00000000000032E4</c> and <c>000000000002525F</c>). Their values match the data: <c>AgeGenderFlags</c>,
 /// <c>Species</c> ("Human" 1, "SmallDog" 4), <c>U1</c> (1, 1, 0), <c>SortOrder</c> (2, 12, 50), <c>U2</c> 0,
 /// <c>PrototypeId</c> (0x31CF, 0x2C62D), <c>SwatchColors</c> (none, or three), <c>VariantThumbnailInstance</c>,
 /// <c>SimInfoFileInstanceId</c> and the tags. In 2525F <c>Species</c> is 4 and <c>U1</c> 0, which places
-/// <see cref="Species"/> right after the age and gender (it is also in version 1) and <see cref="Unknown1"/> after
+/// <see cref="Species"/> right after the age and gender (it is also in version 1) and <see cref="CasPresetFlag"/> after
 /// it. 2525F also has a non-zero <c>VariantThumbnailInstance</c> (0x25DA27F3CE209BBA) where the data has its only
 /// uint64 between the colors and the sim info id, so that uint64 is <see cref="VariantThumbnailInstance"/>.
 /// Sims4Studio also shows <c>ThumbnailInstance</c> (0 in all three) and <c>SortField</c> (equal to <c>SortOrder</c>
-/// in all three); neither is in the data.</para>
+/// in all three). Neither is in the data.</para>
 /// <para>What the data shows: <see cref="SimInfoFileInstanceId"/> is the instance of a sim outfit (0x025ED6F4) for 839
-/// of the 840 distinct values; <see cref="VariantThumbnailInstance"/>, when not 0, is the instance of a DST image
-/// (0x00B2D882) in all 194 distinct values. <see cref="AgeGenderFlags"/> holds valid CAS age and gender flags (one age
-/// and one gender in version 1). <see cref="Species"/> holds 1 to 6 (0 in 30 version 1 resources), the values the
-/// species field of deformer maps uses (1 human, 2 dog, 3 cat, 4 little dog, 5 fox, 6 horse). The colors have an alpha
-/// of 0xFF. All 72 version 2 resources have exactly one tag, so the 16-bit split of their 4-byte tag is inferred from
-/// the CAS part layout. <see cref="PrototypeId"/> is a small id; in 520 version 5 resources it is the instance of the
-/// preset plus or minus 1.</para>
-/// <para>Not established: <see cref="Unknown1"/> (0 or 1) and <see cref="Unknown2"/> (0, 1, 2, 5, 10 or 15).</para>
-/// <para>Other versions have no verified layout and are refused. The original bytes are kept and written back
-/// unchanged. A resource of length 0 is valid and stays empty.</para>
+/// of the 840 distinct values. <see cref="VariantThumbnailInstance"/>, when not 0, is the instance of a DST image
+/// (0x00B2D882) in all 194 distinct values, and it is not 0 only for the species 2, 3 and 4.
+/// <see cref="AgeGenderFlags"/> holds valid CAS age and gender flags (one age and one gender in version 1).
+/// <see cref="Species"/> holds 1 to 6 (0 in 30 version 1 resources), the values the species field of deformer maps
+/// uses (1 human, 2 dog, 3 cat, 4 little dog, 5 fox, 6 horse). The colors have an alpha of 0xFF. All 72 version 2
+/// resources have exactly one tag, so the 16-bit split of their 4-byte tag is inferred from the CAS part layout.
+/// <see cref="PrototypeId"/> is a small id. In 520 version 5 resources it is the instance of the preset plus or minus
+/// 1, and its upper 32 bits are 0 in all game data. <see cref="CasPresetFlag"/> is 1 only on presets with no colors and
+/// no variant thumbnail.</para>
+/// <para>Not established: the meaning of <see cref="Unknown2"/> (0, 1, 2, 5, 10 or 15).</para>
+/// <para>The writer builds the data from the properties at each read of <see cref="IResource.Data"/>. A resource of
+/// length 0 is valid and stays empty until <see cref="Version"/> is set. Other versions have no verified layout and are
+/// refused.</para>
 /// </remarks>
-// The writer returns the stored bytes (Serialize), so a property grid edit would never be saved.
-[ReadOnly(true)]
 public sealed class SimPresetResource : TypedResource
 {
     /// <summary>Type ID for sim presets.</summary>
@@ -65,92 +78,298 @@ public sealed class SimPresetResource : TypedResource
     public const uint MaxSupportedVersion = Version5;
 
     /// <summary>
-    /// The versions the wrapper reads, in ascending order. A version that is not in this list (for example 3 or 4) has
-    /// no verified layout and is refused.
+    /// The versions the wrapper reads and writes, in ascending order. A version that is not in this list (for example 3
+    /// or 4) has no verified layout and is refused.
     /// </summary>
     public static IReadOnlyList<uint> SupportedVersions { get; } = [Version1, Version2, Version5];
 
-    private byte[] _raw = [];
+    /// <summary>The most colors that version 5 can hold: the count is one byte.</summary>
+    public const int MaxSwatchColors = byte.MaxValue;
 
-    /// <summary>True when the resource holds no data.</summary>
-    public bool IsEmpty => _raw.Length == 0;
+    private const string Name = "Sim preset";
 
-    /// <summary>Format version (1, 2 or 5); 0 when empty.</summary>
-    public uint Version { get; private set; }
+    private uint _version;
+    private AgeGenderFlags _ageGenderFlags;
+    private Species _species;
+    private uint? _casPresetFlag;
+    private float _sortOrder;
+    private ushort? _unknown2;
+    private ulong? _prototypeId;
+    private List<uint> _swatchColors = [];
+    private ulong? _variantThumbnailInstance;
+    private ulong _simInfoFileInstanceId;
+    private List<CaspFlag> _tags = [];
+
+    /// <summary>True when the resource holds no data (<see cref="Version"/> is 0).</summary>
+    public bool IsEmpty => _version == 0;
+
+    /// <summary>
+    /// Format version (1, 2 or 5), or 0 when empty. Set it to start a preset in an empty resource, or to change the version.
+    /// </summary>
+    /// <remarks>
+    /// <para>A set gives an empty resource the value 0 in every field (TS4 MorphMaker has no defaults, because it never
+    /// makes a new sim preset). A field that version 5 adds gets the value 0. A field that the new version does not hold
+    /// becomes null.</para>
+    /// <para>A set refuses a version that is not in <see cref="SupportedVersions"/>, including 0. It also refuses a
+    /// version below 5 while <see cref="SwatchColors"/> is not empty, version 1 while <see cref="Tags"/> is not empty,
+    /// and version 2 when a tag value does not fit in 16 bits, because the version cannot hold them. Before a set, the
+    /// other setters and the list methods of an empty resource refuse.</para>
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">The version is not supported.</exception>
+    /// <exception cref="InvalidOperationException">The version cannot hold the current colors or tags.</exception>
+    public uint Version
+    {
+        get => _version;
+        set
+        {
+            if (value == _version) return;
+            if (!SupportedVersions.Contains(value))
+                throw new ArgumentOutOfRangeException(nameof(value), value,
+                    $"{Name} version {value} is not supported. The supported versions are {string.Join(", ", SupportedVersions)}.");
+            if (value < Version5 && _swatchColors.Count > 0)
+                throw new InvalidOperationException(
+                    $"{Name} version {value} has no colors, and the preset has {_swatchColors.Count}. Remove them first.");
+            if (value < Version2 && _tags.Count > 0)
+                throw new InvalidOperationException(
+                    $"{Name} version {value} has no tags, and the preset has {_tags.Count}. Remove them first.");
+            if (value < Version5)
+            {
+                int tag = _tags.FindIndex(t => t.Value > ushort.MaxValue);
+                if (tag >= 0)
+                    throw new InvalidOperationException(
+                        $"{Name} version {value} stores tag values in 16 bits, and tag {tag} has the value 0x{_tags[tag].Value:X}.");
+            }
+
+            _version = value;
+            bool v5 = value >= Version5;
+            _casPresetFlag = v5 ? _casPresetFlag ?? 0 : null;
+            _unknown2 = v5 ? _unknown2 ?? 0 : null;
+            _prototypeId = v5 ? _prototypeId ?? 0 : null;
+            _variantThumbnailInstance = v5 ? _variantThumbnailInstance ?? 0 : null;
+            OnChanged();
+        }
+    }
 
     /// <summary>Sims4Studio <c>AgeGenderFlags</c>: the ages and genders the preset is for.</summary>
-    public AgeGenderFlags AgeGenderFlags { get; private set; }
+    public AgeGenderFlags AgeGenderFlags
+    {
+        get => _ageGenderFlags;
+        set => Set(ref _ageGenderFlags, value);
+    }
 
     /// <summary>
     /// Sims4Studio <c>Species</c>: 1 is <see cref="Species.Human"/> and 4 <see cref="Species.SmallDog"/>. Game data holds
     /// 1 to 6 (2 <see cref="Species.Dog"/>, which Sims4Studio shows as "LargeDog", 3 cat, 4 small dog, 5 fox, 6 horse) and
     /// 0 in some version 1 resources.
     /// </summary>
-    public Species Species { get; private set; }
+    public Species Species
+    {
+        get => _species;
+        set => Set(ref _species, value);
+    }
 
     /// <summary>
-    /// Sims4Studio <c>U1</c>: uint32 that version 5 adds after <see cref="Species"/> (0 or 1; meaning not established);
-    /// null before version 5.
+    /// TS4 MorphMaker <c>isCASPreset</c>, Sims4Studio <c>U1</c>: the uint32 that version 5 adds after
+    /// <see cref="Species"/>. Game data holds 0 or 1, and 1 only on presets with no colors and no variant thumbnail.
+    /// Null before version 5.
     /// </summary>
-    public uint? Unknown1 { get; private set; }
+    /// <exception cref="ArgumentNullException">The version is 5, and the value is null.</exception>
+    /// <exception cref="InvalidOperationException">The version is below 5, and the value is not null.</exception>
+    public uint? CasPresetFlag
+    {
+        get => _casPresetFlag;
+        set => SetVersion5(ref _casPresetFlag, value, nameof(CasPresetFlag));
+    }
 
-    /// <summary>Sims4Studio <c>SortOrder</c> (0 to 595 in game data).</summary>
-    public float SortOrder { get; private set; }
-
-    /// <summary>Sims4Studio <c>U2</c>: uint16 that version 5 adds (meaning not established); null before version 5.</summary>
-    public ushort? Unknown2 { get; private set; }
-
-    /// <summary>Sims4Studio <c>PrototypeId</c>: uint64 that version 5 adds (a small id); null before version 5.</summary>
-    public ulong? PrototypeId { get; private set; }
-
-    /// <summary>Sims4Studio <c>SwatchColors</c>: the colors (0xAARRGGBB), in file order; empty before version 5.</summary>
-    public IReadOnlyList<uint> SwatchColors { get; private set; } = [];
+    /// <summary>Sims4Studio <c>SortOrder</c>, TS4 MorphMaker <c>sortPriority</c> (0 to 595 in game data).</summary>
+    public float SortOrder
+    {
+        get => _sortOrder;
+        set
+        {
+            if (BitConverter.SingleToInt32Bits(_sortOrder) == BitConverter.SingleToInt32Bits(value)) return;
+            RequireNotEmpty();
+            _sortOrder = value;
+            OnChanged();
+        }
+    }
 
     /// <summary>
-    /// Sims4Studio <c>VariantThumbnailInstance</c>: instance of a DST image (0x00B2D882), 0 for none; null before
-    /// version 5.
+    /// Sims4Studio <c>U2</c>, TS4 MorphMaker <c>unknown2</c>: the uint16 that version 5 adds (meaning not established).
+    /// Null before version 5.
     /// </summary>
-    public ulong? VariantThumbnailInstance { get; private set; }
-
-    /// <summary>Sims4Studio <c>SimInfoFileInstanceId</c>: instance of the sim outfit (0x025ED6F4) that holds the look.</summary>
-    public ulong SimInfoFileInstanceId { get; private set; }
+    /// <exception cref="ArgumentNullException">The version is 5, and the value is null.</exception>
+    /// <exception cref="InvalidOperationException">The version is below 5, and the value is not null.</exception>
+    public ushort? Unknown2
+    {
+        get => _unknown2;
+        set => SetVersion5(ref _unknown2, value, nameof(Unknown2));
+    }
 
     /// <summary>
-    /// Sims4Studio <c>Tags</c>, in file order; empty in version 1. Version 2 stores 16-bit values, version 5 32-bit
-    /// values.
+    /// Sims4Studio <c>PrototypeId</c>: the uint64 that version 5 adds (a small id). TS4 MorphMaker reads it as two
+    /// uint32 values, <c>presetID</c> and then <c>unknown3</c>. The upper half (<c>unknown3</c>) is 0 in all game data.
+    /// Null before version 5.
     /// </summary>
-    public IReadOnlyList<CaspFlag> Tags { get; private set; } = [];
+    /// <exception cref="ArgumentNullException">The version is 5, and the value is null.</exception>
+    /// <exception cref="InvalidOperationException">The version is below 5, and the value is not null.</exception>
+    public ulong? PrototypeId
+    {
+        get => _prototypeId;
+        set => SetVersion5(ref _prototypeId, value, nameof(PrototypeId));
+    }
+
+    /// <summary>
+    /// Sims4Studio <c>SwatchColors</c>, TS4 MorphMaker <c>coatSwatches</c>: the colors (0xAARRGGBB), in file order.
+    /// Empty before version 5. Change the list with <see cref="AddSwatchColor"/>, <see cref="SetSwatchColor"/>,
+    /// <see cref="RemoveSwatchColorAt"/> and <see cref="ClearSwatchColors"/>.
+    /// </summary>
+    public IReadOnlyList<uint> SwatchColors => _swatchColors;
+
+    /// <summary>
+    /// Sims4Studio <c>VariantThumbnailInstance</c>, TS4 MorphMaker <c>coatPatternLink</c>: instance of a DST image
+    /// (0x00B2D882), 0 for none. Not 0 only for the species 2, 3 and 4 in game data. Null before version 5.
+    /// </summary>
+    /// <exception cref="ArgumentNullException">The version is 5, and the value is null.</exception>
+    /// <exception cref="InvalidOperationException">The version is below 5, and the value is not null.</exception>
+    public ulong? VariantThumbnailInstance
+    {
+        get => _variantThumbnailInstance;
+        set => SetVersion5(ref _variantThumbnailInstance, value, nameof(VariantThumbnailInstance));
+    }
+
+    /// <summary>
+    /// Sims4Studio <c>SimInfoFileInstanceId</c>, TS4 MorphMaker <c>simOutfitLink</c>: instance of the sim outfit
+    /// (0x025ED6F4) that holds the look.
+    /// </summary>
+    public ulong SimInfoFileInstanceId
+    {
+        get => _simInfoFileInstanceId;
+        set => Set(ref _simInfoFileInstanceId, value);
+    }
+
+    /// <summary>
+    /// Sims4Studio <c>Tags</c>, in file order. Empty in version 1. Version 2 stores 16-bit values, version 5 32-bit
+    /// values. Change the list with <see cref="AddTag"/>, <see cref="SetTag"/>, <see cref="RemoveTag"/> and
+    /// <see cref="ClearTags"/>.
+    /// </summary>
+    public IReadOnlyList<CaspFlag> Tags => _tags;
 
     /// <inheritdoc/>
     public SimPresetResource(ResourceKey key, ReadOnlyMemory<byte> data) : base(key, data) { }
 
+    #region Colors and tags
+
+    /// <summary>Adds a color (0xAARRGGBB) at the end of <see cref="SwatchColors"/>.</summary>
+    /// <exception cref="InvalidOperationException">The resource is empty, the version is below 5, or the list already
+    /// holds <see cref="MaxSwatchColors"/> colors.</exception>
+    public void AddSwatchColor(uint color)
+    {
+        RequireColors();
+        if (_swatchColors.Count >= MaxSwatchColors)
+            throw new InvalidOperationException($"A {Name} holds at most {MaxSwatchColors} colors.");
+        _swatchColors.Add(color);
+        OnChanged();
+    }
+
+    /// <summary>Replaces the color at <paramref name="index"/>.</summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="index"/> is not an index of <see cref="SwatchColors"/>.</exception>
+    public void SetSwatchColor(int index, uint color)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(index);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, _swatchColors.Count);
+        if (_swatchColors[index] == color) return;
+        _swatchColors[index] = color;
+        OnChanged();
+    }
+
+    /// <summary>Removes the color at <paramref name="index"/>.</summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="index"/> is not an index of <see cref="SwatchColors"/>.</exception>
+    public void RemoveSwatchColorAt(int index)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(index);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, _swatchColors.Count);
+        _swatchColors.RemoveAt(index);
+        OnChanged();
+    }
+
+    /// <summary>Removes all colors.</summary>
+    public void ClearSwatchColors()
+    {
+        if (_swatchColors.Count == 0) return;
+        _swatchColors.Clear();
+        OnChanged();
+    }
+
+    /// <summary>Adds a tag at the end of <see cref="Tags"/>.</summary>
+    /// <exception cref="InvalidOperationException">The resource is empty, or the version is 1 (no tags).</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The version is 2, and the value does not fit in 16 bits.</exception>
+    public void AddTag(CaspFlag tag)
+    {
+        RequireTag(tag);
+        _tags.Add(tag);
+        OnChanged();
+    }
+
+    /// <summary>Replaces the tag at <paramref name="index"/>.</summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="index"/> is not an index of <see cref="Tags"/>, or
+    /// the version is 2 and the value does not fit in 16 bits.</exception>
+    public void SetTag(int index, CaspFlag tag)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(index);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, _tags.Count);
+        RequireTag(tag);
+        _tags[index] = tag;
+        OnChanged();
+    }
+
+    /// <summary>Removes the first tag that equals <paramref name="tag"/>.</summary>
+    /// <returns>True when a tag was removed.</returns>
+    public bool RemoveTag(CaspFlag tag)
+    {
+        if (!_tags.Remove(tag)) return false;
+        OnChanged();
+        return true;
+    }
+
+    /// <summary>Removes all tags.</summary>
+    public void ClearTags()
+    {
+        if (_tags.Count == 0) return;
+        _tags.Clear();
+        OnChanged();
+    }
+
+    #endregion
+
     /// <inheritdoc/>
     protected override void Parse(ReadOnlySpan<byte> data)
     {
-        // Layout verified against game data (see class remarks); no legacy parser exists.
-        var reader = new BoundedSpanReader(data, "Sim preset");
+        // Layout verified against game data (see class remarks). Version 5 follows
+        // legacy_references/TS4MorphMaker/src/SPRE.cs lines 41-65 and 97-109.
+        var reader = new BoundedSpanReader(data, Name);
         uint version = reader.ReadUInt32();
         if (!SupportedVersions.Contains(version))
-            throw new UnsupportedResourceVersionException("Sim preset", version, MaxSupportedVersion);
+            throw new UnsupportedResourceVersionException(Name, version, MaxSupportedVersion);
 
         var ageGenderFlags = (AgeGenderFlags)reader.ReadUInt32();
         var species = (Species)reader.ReadUInt32();
-        uint? unknown1 = version >= Version5 ? reader.ReadUInt32() : null;
+        uint? casPresetFlag = version >= Version5 ? reader.ReadUInt32() : null;
         float sortOrder = reader.ReadSingle();
 
         ushort? unknown2 = null;
         ulong? prototypeId = null;
         ulong? variantThumbnailInstance = null;
-        uint[] swatchColors = [];
+        var swatchColors = new List<uint>();
         if (version >= Version5)
         {
             unknown2 = reader.ReadUInt16();
             prototypeId = reader.ReadUInt64();
             int colorCount = reader.ReadByte();
             reader.CheckCount((uint)colorCount, sizeof(uint), "colors");
-            swatchColors = new uint[colorCount];
+            swatchColors.Capacity = colorCount;
             for (int i = 0; i < colorCount; i++)
-                swatchColors[i] = reader.ReadUInt32();
+                swatchColors.Add(reader.ReadUInt32());
             variantThumbnailInstance = reader.ReadUInt64();
         }
 
@@ -160,20 +379,112 @@ public sealed class SimPresetResource : TypedResource
             : [];
         reader.ExpectEnd();
 
-        _raw = data.ToArray();
-        Version = version;
-        AgeGenderFlags = ageGenderFlags;
-        Species = species;
-        Unknown1 = unknown1;
-        SortOrder = sortOrder;
-        Unknown2 = unknown2;
-        PrototypeId = prototypeId;
-        SwatchColors = swatchColors;
-        VariantThumbnailInstance = variantThumbnailInstance;
-        SimInfoFileInstanceId = simInfoFileInstanceId;
-        Tags = tags;
+        _version = version;
+        _ageGenderFlags = ageGenderFlags;
+        _species = species;
+        _casPresetFlag = casPresetFlag;
+        _sortOrder = sortOrder;
+        _unknown2 = unknown2;
+        _prototypeId = prototypeId;
+        _swatchColors = swatchColors;
+        _variantThumbnailInstance = variantThumbnailInstance;
+        _simInfoFileInstanceId = simInfoFileInstanceId;
+        _tags = [.. tags];
     }
 
     /// <inheritdoc/>
-    protected override ReadOnlyMemory<byte> Serialize() => _raw;
+    /// <exception cref="InvalidOperationException">A tag that was changed in the list itself (not through the methods of
+    /// this class) does not fit in 16 bits in version 2, or the color list holds more than
+    /// <see cref="MaxSwatchColors"/> colors.</exception>
+    protected override ReadOnlyMemory<byte> Serialize()
+    {
+        if (_version == 0) return ReadOnlyMemory<byte>.Empty;
+
+        // The setters and the list methods keep each field in line with the version. A property grid replaces list
+        // items in place, without those methods, so the items are checked here.
+        bool v5 = _version >= Version5;
+        if (_swatchColors.Count > (v5 ? MaxSwatchColors : 0))
+            throw new InvalidOperationException(
+                $"{Name} version {_version} holds at most {(v5 ? MaxSwatchColors : 0)} colors, and the preset has {_swatchColors.Count}.");
+        if (_version < Version2 && _tags.Count > 0)
+            throw new InvalidOperationException($"{Name} version {_version} has no tags, and the preset has {_tags.Count}.");
+        int badTag = v5 ? -1 : _tags.FindIndex(t => t.Value > ushort.MaxValue);
+        if (badTag >= 0)
+            throw new InvalidOperationException(
+                $"{Name} version {_version} stores tag values in 16 bits, and tag {badTag} has the value 0x{_tags[badTag].Value:X}.");
+
+        // Version 5: legacy_references/TS4MorphMaker/src/SPRE.cs lines 67-89 and 125-136. Versions 1 and 2 write the
+        // fields that Parse reads, in the same order.
+        using var ms = new MemoryStream();
+        using var w = new BinaryWriter(ms);
+        w.Write(_version);
+        w.Write((uint)_ageGenderFlags);
+        w.Write((uint)_species);
+        if (v5) w.Write(_casPresetFlag!.Value);
+        w.Write(_sortOrder);
+        if (v5)
+        {
+            w.Write(_unknown2!.Value);
+            w.Write(_prototypeId!.Value);
+            w.Write((byte)_swatchColors.Count);
+            foreach (uint color in _swatchColors)
+                w.Write(color);
+            w.Write(_variantThumbnailInstance!.Value);
+        }
+        w.Write(_simInfoFileInstanceId);
+        if (_version >= Version2)
+        {
+            w.Write(_tags.Count);
+            foreach (var tag in _tags)
+            {
+                w.Write(tag.Category);
+                if (v5) w.Write(tag.Value);
+                else w.Write((ushort)tag.Value);
+            }
+        }
+        w.Flush();
+        return ms.ToArray();
+    }
+
+    private void RequireNotEmpty()
+    {
+        if (_version == 0)
+            throw new InvalidOperationException($"The {Name} is empty. Set {nameof(Version)} first.");
+    }
+
+    private void RequireColors()
+    {
+        RequireNotEmpty();
+        if (_version < Version5)
+            throw new InvalidOperationException($"{Name} version {_version} has no colors. They start at version {Version5}.");
+    }
+
+    private void RequireTag(CaspFlag tag)
+    {
+        RequireNotEmpty();
+        if (_version < Version2)
+            throw new InvalidOperationException($"{Name} version {_version} has no tags. They start at version {Version2}.");
+        if (_version < Version5 && tag.Value > ushort.MaxValue)
+            throw new ArgumentOutOfRangeException(nameof(tag), tag.Value, $"{Name} version {_version} stores tag values in 16 bits.");
+    }
+
+    private void Set<T>(ref T field, T value) where T : struct
+    {
+        if (EqualityComparer<T>.Default.Equals(field, value)) return;
+        RequireNotEmpty();
+        field = value;
+        OnChanged();
+    }
+
+    private void SetVersion5<T>(ref T? field, T? value, string property) where T : struct
+    {
+        if (EqualityComparer<T?>.Default.Equals(field, value)) return;
+        RequireNotEmpty();
+        if (_version >= Version5 && !value.HasValue)
+            throw new ArgumentNullException(property, $"{Name} version {_version} holds {property}, so it cannot be null.");
+        if (_version < Version5 && value.HasValue)
+            throw new InvalidOperationException($"{Name} version {_version} has no {property}. The field starts at version {Version5}.");
+        field = value;
+        OnChanged();
+    }
 }
