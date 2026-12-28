@@ -246,6 +246,19 @@ Decision:
     the current value or the computed one, and the sculpt property is read-only.
   - A new SMOD is the SMOD that MorphMaker makes (version 0x90, one object entry). Its public key is the key of the
     resource and not 0:0:0, because every game and sample mod SMOD holds its own key.
+  - The face index size of a GEOM. s4pi refuses a size other than 2 bytes. MorphMaker reads 1, 2 or 4 bytes and
+    writes the size back. All 192,006 game GEOM and the sample mod GEOM have 2 bytes, so the game does not show that
+    it refuses another size. The reader takes 1, 2 and 4, `GeomBlock.FaceIndexSize` keeps the size, and the indices
+    of a face are 32-bit. The sub-mesh count stays limited to 1: MorphMaker reads the field and then reads one face
+    list whatever it holds, so its reading does not read the data of a second sub-mesh.
+  - A GEOM chunk that ends after the bone hashes. MorphMaker stops there for any version and reads no state list and
+    no TGI list. The reader accepts such a chunk only when its TGI size is 0 and its TGI offset points at that end,
+    and a save gives back the bytes. No game or sample mod GEOM has this form, and the MorphMaker writer does not
+    write it.
+  - A new GEOM has RCOL version 3 and the chunk key 0:0:0, where s4pi gives version 0 and the GEOM type in the key.
+    Here the game decides: every game GEOM stores those values, and MorphMaker writes the same.
+  - Not a case of the rule: for a version 5 GEOM the MorphMaker writer changes the bone index of a bone with the
+    weight 0. That is a change at write time and no other way to read the file, so the bytes stay as they were read.
   - The version of a name map. s4pi refuses a version other than 1, and MorphMaker reads any version with the same
     layout. The reader does the same and keeps the version. All game and sample mod name maps have version 1.
   - A name map with a repeated hash. s4pi refuses it, because it holds a dictionary, and MorphMaker keeps both
