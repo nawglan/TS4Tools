@@ -302,8 +302,18 @@ public sealed class GeomBlock : RcolBlock
         // MorphMaker). Whether the game reads the offset is not verified. Issue #398 tracks it.
         if (pos != tgiAbsolutePos)
             throw new InvalidDataException($"GEOM TGI list position 0x{tgiAbsolutePos:X8}, actual 0x{pos:X8}");
-        ParseTgiBlocks(data, tgiAbsolutePos, tgiSize);
+        int end = ParseTgiBlocks(data, tgiAbsolutePos, tgiSize);
         _tgiListOmitted = tgiSize == 0 && Version >= Version13;
+
+        // Planned difference from legacy: s4pi (GEOM.cs line 174, DependentList.cs lines 677-700) reads the TGI list
+        // and stops. It does not check that the chunk ends there, so bytes after the list are read past, and the
+        // writer (GEOM.cs lines 179-236) rebuilds the chunk without them. This reader refuses such bytes, as the
+        // SMOD, RIG, NameMap, sculpt and DMAP readers refuse bytes after their last field, so that a save drops no
+        // byte without notice. The RCOL container gives the block its exact chunk bytes: the padding that the RCOL
+        // writer adds goes before a chunk (RcolResource, GenericRCOLResource.cs line 129), and a single chunk takes
+        // the rest of the resource. No GEOM of the game data (192,006) or of the sample mods has such bytes (a scan
+        // of December 2026 reads all of them with this check).
+        GeomReadGuard.ExpectEnd(data, end, "the TGI list");
     }
 
     /// <summary>
@@ -313,20 +323,20 @@ public sealed class GeomBlock : RcolBlock
     /// list is read as an int32 count followed by that many 16-byte TGIBlocks in the default "TGI" order
     /// (s4pi/Interfaces/TGIBlock.cs line 37); the size covers the count field too.
     /// </summary>
-    private void ParseTgiBlocks(ReadOnlySpan<byte> data, int tgiPos, uint tgiSize)
+    /// <returns>The position after the list: <paramref name="tgiPos"/> when the size is 0.</returns>
+    private int ParseTgiBlocks(ReadOnlySpan<byte> data, int tgiPos, uint tgiSize)
     {
         TgiBlocks.Clear();
 
         if (tgiSize == 0)
-            return;
+            return tgiPos;
 
         if (tgiPos < 0 || tgiPos > data.Length - 4)
             throw new InvalidDataException($"GEOM TGI list position 0x{tgiPos:X} outside the block ({data.Length} bytes)");
 
         int count = BinaryPrimitives.ReadInt32LittleEndian(data[tgiPos..]);
         tgiPos += 4;
-        if (count < 0 || count > (data.Length - tgiPos) / RcolTgiBlock.Size)
-            throw new InvalidDataException($"Invalid GEOM TGI count: {count}");
+        GeomReadGuard.CheckCount(count, data.Length - tgiPos, RcolTgiBlock.Size, "TGI");
 
         for (int i = 0; i < count; i++)
         {
@@ -337,6 +347,7 @@ public sealed class GeomBlock : RcolBlock
         // Source: DependentList.cs lines 690-698 - the stored size must match what was read
         if (tgiSize != 4 + (uint)count * RcolTgiBlock.Size)
             throw new InvalidDataException($"GEOM TGI list size 0x{tgiSize:X8} does not match {count} entries");
+        return tgiPos;
     }
 
     /// <summary>

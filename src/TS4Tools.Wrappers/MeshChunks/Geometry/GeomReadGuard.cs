@@ -33,7 +33,19 @@ internal static class GeomReadGuard
     public static void CheckCount(int count, int remaining, int minEntrySize, string what)
     {
         if (count < 0 || count > Math.Max(remaining, 0) / minEntrySize)
-            throw new InvalidDataException($"Invalid GEOM {what} count: {count}");
+            throw new InvalidDataException(
+                $"Invalid GEOM {what} count {count}: only {Math.Max(remaining, 0)} bytes remain (each entry needs at least {minEntrySize}).");
+    }
+
+    /// <summary>
+    /// Checks that the chunk ends at <paramref name="position"/>, after <paramref name="after"/>.
+    /// </summary>
+    /// <exception cref="InvalidDataException">Bytes follow the last field.</exception>
+    public static void ExpectEnd(ReadOnlySpan<byte> data, int position, string after)
+    {
+        if (position != data.Length)
+            throw new InvalidDataException(
+                $"GEOM has {data.Length - position} bytes after {after}, at 0x{position:X}");
     }
 
     /// <summary>

@@ -220,13 +220,19 @@ The files of external edits and the commands that open a folder or a page (#377)
   failed.
 - The wrappers of the formats of TS4 MorphMaker (the second reference, see AGENTS.md) read more data, write more types
   and refuse more damaged data (#140). Each item below says what changed, what it was before, and who is affected.
-  `DECISIONS.md` D-0023 to D-0025 give the reasons of the contract changes.
+  `DECISIONS.md` D-0023 to D-0025 give the reasons of the contract changes. A resource that a reader now refuses stays
+  in its package as raw bytes: `ts4tools extract`, `unpack` and `pack`, and a save of the package, keep its bytes,
+  because they do not read it through the wrapper. Only the typed view refuses it. The application shows "Error reading
+  resource" and the reason in place of the editor, and the `HexOnly` box shows the bytes. `ts4tools scan` counts it as
+  `unsupported-version` for a version with no known layout, else as `parse-error`.
   - Sculpt (`0x9D1AB874`, `SCLP`): `TS4Tools.Wrappers.CasPartResource.SculptResource` and `SculptResourceFactory` read
     the type as typed fields. Before, `RcolResourceFactory` gave an `RcolResource` with one raw chunk. Code that casts a
     sculpt to `RcolResource` now fails. `RcolConstants.Untagged9D1AB874` is removed, and `RcolConstants.StandaloneTypes`
     no longer lists the type. The reader refuses a body version other than 96 or 176, a ContexData version other than 3,
-    and an object entry that does not cover the body. No game resource is affected: all 3,542 sculpts of the game parse
-    and write back the same bytes.
+    and an object entry that does not cover the body. 0.7.0 opened any sculpt as one raw RCOL chunk, so it opened such
+    a sculpt too. Now `ts4tools scan` reports a sculpt with another body or ContexData version as
+    `unsupported-version`, and one with a bad object entry as `parse-error`. No game resource is affected: all 3,542
+    sculpts of the game parse and write back the same bytes.
   - `SimHotspotControlResource` and `SimHotspotControlItem` can be edited. Before, the wrapper was read-only and wrote
     back the bytes that it read. Seven members have new names: `Unknown1` is `Level` (`HotspotLevel`), `Unknown2` is
     `ColorId`, `Unknown3` is `Cursor` (`HotspotCursor`), `Unknown4` is `SubRegion` (`SimSubRegion?`) and `Unknown5` is
@@ -292,8 +298,9 @@ The files of external edits and the commands that open a folder or a page (#377)
     bytes and the pixels). Before, the stored size was read and written back, and the pixels were read from the real
     size. No game map has such a line. One damaged map of the sample mods has one: its size field of the scan lines is
     4 bytes larger than the data that follows, and the header of its first line is zero. 0.7.0 refused that map too,
-    with another message ("Invalid scan line compression value"). Such a resource stays in its package as raw bytes:
-    `ts4tools extract`, `unpack` and `pack`, and a save of the package keep its bytes. Only the typed view refuses it.
+    with another message ("Invalid scan line compression value"). The lead of this list says what happens to such a
+    resource. A message about one scan line, of the reader or of the writer, now starts with `DMAP scan line N: `, with
+    the 0-based index of the line, and the message about a null array names the array.
 
     The reader also refuses (`InvalidDataException`) bytes after the last scan line, and bytes after the header of a
     map with no scan lines. Before, it read past them, and a save dropped them without notice. No game map has such
@@ -319,12 +326,28 @@ The files of external edits and the commands that open a folder or a page (#377)
     `NullReferenceException`. The writer also refuses a line with a null array (`InvalidOperationException`). Before, a
     null array gave `NullReferenceException` when the writer used it, and the writer ignored it when it did not.
 
+    The writer throws `InvalidOperationException` for a value that the version does not store and that is not the
+    value that the reader gives for that version: below version 7 a `Species` other than `Invalid` (0) and a
+    `SkintightMinVal` or `SkintightDelta` other than 0 (also -0), and below version 9 a `B1` other than 3 and a `B2` or
+    `B3` other than 0. The message names the field, the value, the version to set and the value that the version
+    keeps. Before, the writer dropped such a value without notice, also in 0.7.0. So a map of version 7 or 9 whose
+    `Version` is set lower now needs these fields at those values before a save. A map that was read from a file
+    saves with no edit. A robe range (`RobeMinVal`, `RobeDelta`) that the file does not hold, below version 7 or when
+    `HasRobeChannel` is not `Present`, is still dropped without notice, because an image import with no robe data
+    switches the robe channel off.
+
     In a map of version 7 or later with no stored robe range, `RobeMinVal` and `RobeDelta` give the skin-tight range
     until a value is set. They gave 0 before, so a robe channel that an image import switched on wrote the range 0.
     `DeformerMapImageConverter.ToImage` fills an empty scan line with 0x80, the value for "no delta". It filled it with
     0 before.
   - `BondBlock` (BOND): a new block has `Version` 1. It was 4. All 2,036 BOND resources of the game have version 1.
-  - `RigResource`: a new rig has version 3.1, the only version of the game data. It was 4.2. A damaged rig gives
+  - `RigResource`: a new rig has version 3.1, the only version of the game data. It was 4.2. Version 3.1 has no
+    skeleton name, and its IK chains are short: they have no `InfoNodeIndices` and no `SlotInfoIndex`. The writer
+    throws `InvalidOperationException` for a rig below major 4 with a `SkeletonName` that is not null or empty, or with
+    an IK chain that holds an info node or a slot info index other than 0, because the version cannot store the value.
+    The message names the chain, the field and the value. Before, the writer dropped such a value without notice, and
+    0.7.0 kept it because a new rig was 4.2. Code that builds a rig with a skeleton name or long IK chains sets
+    `Major = 4` and `Minor = 2` first, to write the layout that 0.7.0 wrote. A damaged rig gives
     `ResourceFormatException`: truncated data, a count or a name length outside the limits of the reader or larger
     than the data can hold, and bytes after the last IK chain. Before, truncated data gave
     `ArgumentOutOfRangeException` (`ResourceFormatException` when the data ended inside a name), a count or a name
@@ -347,8 +370,13 @@ The files of external edits and the commands that open a folder or a page (#377)
     color with alpha 0 and a color other than 0.
   - GEOM: version 5 with weights of 16 bytes (usage 5, data type 1, element size 16) now reads and writes. Before, the
     reader refused it. Data type 2 for the weights of a version 5 GEOM is now refused. A damaged GEOM (a negative count,
-    a count larger than the data, data that ends early, or a face index count that is not a multiple of 3) makes
-    `GeomBlock` throw `InvalidDataException`. Before, the exception depended on the place of the damage:
+    a count larger than the data, data that ends early, a face index count that is not a multiple of 3, or bytes after
+    the TGI list) makes `GeomBlock` throw `InvalidDataException`. Before, the reader ignored bytes after the TGI list,
+    and a save dropped them without notice. No game GEOM (192,006) and no GEOM of the sample mods has such bytes. The
+    writer throws `InvalidOperationException` for a slot ray (`GeomUnknownThing2`) with a value in the trailing field
+    that the version does not store: `Unknown18` from version 0x0E, `Unknown18Wide` before it. Before, it dropped that
+    value without notice. `GeomUnknownThing2.Write(BinaryWriter)` and `GeomUnknownThing2List.Write(BinaryWriter)` use
+    the version 0x0C layout, so they refuse an `Unknown18Wide` other than 0. Before, the exception depended on the place of the damage:
     `ArgumentOutOfRangeException`, `IndexOutOfRangeException`, `ResourceFormatException` (for example for a bad vertex
     count) or `InvalidDataException` (for example for a bad vertex stitch or geometry state count). Some such damage
     was read: a face index count of 3n + 1 was read as n faces. A caller of the resource (`RcolResource`, or the GEOM factory) gets a

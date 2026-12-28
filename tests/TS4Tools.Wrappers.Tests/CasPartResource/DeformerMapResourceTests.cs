@@ -493,7 +493,7 @@ public class DeformerMapResourceTests
         var act = () => new DeformerMapResource(TestKey, data);
 
         act.Should().Throw<InvalidDataException>()
-            .WithMessage($"Uncompressed scan line has data size {storedSize}, expected 13 (4 header bytes and 9 pixel bytes)");
+            .WithMessage($"DMAP scan line 0: Uncompressed scan line has data size {storedSize}, expected 13 (4 header bytes and 9 pixel bytes)");
     }
 
     [Fact]
@@ -544,8 +544,12 @@ public class DeformerMapResourceTests
         // misalign every following line.
         var map = new DeformerMapResource(TestKey, BuildNewVersionMap(9, RobeChannel.Dropped, bytesPerLayer: 4));
         map.Version = 7;
+        // Version 7 does not store B1 to B3, so they must hold the values that the reader gives for version 7.
+        map.B1 = 3;
+        map.B3 = 0;
 
-        FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>().WithMessage("*re-encode*");
+        FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>()
+            .WithMessage("DMAP scan line 0: the uncompressed line holds 8 bytes but version 0x7 with 3 bytes per layer needs 6. Re-encode*");
     }
 
     [Fact]
@@ -925,7 +929,10 @@ public class DeformerMapResourceTests
         var map = new DeformerMapResource(TestKey, BuildVersion5Map(25, maxCol: 9, maxRow: 0, MorphMakerRleLine()));
         map.ScanLines[0].NumIndexes = 4;
 
-        FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>().WithMessage("*NumIndexes*");
+        FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>()
+            .WithMessage("DMAP scan line 0: the compressed line has NumIndexes 4 but 3 pixel positions and 3 data positions.");
+        FluentActions.Invoking(() => map.ScanLines[0].ValidateForWrite()).Should().Throw<InvalidOperationException>()
+            .WithMessage("DMAP scan line: the compressed line has NumIndexes 4*");
 
         map.ScanLines[0].NumIndexes = 2;
 
@@ -996,6 +1003,127 @@ public class DeformerMapResourceTests
 
         var act = () => map.Data;
 
-        act.Should().Throw<InvalidOperationException>().WithMessage("*null array*empty array*");
+        act.Should().Throw<InvalidOperationException>()
+            .WithMessage("DMAP scan line 0: UncompressedPixels is null. Set it to an empty array.");
+    }
+
+    [Fact]
+    public void Writer_NamesTheIndexOfTheWrongScanLine()
+    {
+        // TwoLineMap has two lines. The messages give the 0-based index, as the RIG writer does.
+        var map = TwoLineMap();
+        map.ScanLines[1].RleArrayOfPixels = null!;
+        map.ScanLines[1].IsCompressed = true;
+        FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>()
+            .WithMessage("DMAP scan line 1: RleArrayOfPixels is null. Set it to an empty array.");
+
+        map = TwoLineMap();
+        map.ScanLines[1] = null!;
+        FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>()
+            .WithMessage("DMAP scan line 1 is null. Remove it or set a scan line.");
+    }
+
+    [Fact]
+    public void Writer_LegacyVersionEmptyLine_NamesTheLine()
+    {
+        var resource = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty) { Version = 5, MaxCol = 1, MaxRow = 1 };
+        resource.ScanLines.Add(new ScanLine { UncompressedPixels = new byte[6], RobeChannel = RobeChannel.Dropped });
+        resource.ScanLines.Add(new ScanLine { IsEmpty = true });
+
+        FluentActions.Invoking(() => resource.Data).Should().Throw<InvalidOperationException>()
+            .WithMessage("DMAP scan line 1: version 5 cannot store an empty scan line*");
+    }
+
+    [Fact]
+    public void Reader_NamesTheIndexOfTheDamagedScanLine()
+    {
+        // BuildNewVersionMap writes line 0 uncompressed (4 + 6 bytes), line 1 compressed, line 2 empty. A flag of 3
+        // in line 1 is not a valid value for version 7.
+        var data = BuildNewVersionMap(7, RobeChannel.Dropped);
+        data[51 + 10 + 2] = 3;
+
+        var act = () => new DeformerMapResource(TestKey, data);
+
+        act.Should().Throw<InvalidDataException>().WithMessage("DMAP scan line 1: Invalid scan line compression value: 3");
+    }
+
+    // The layouts of the class remarks: version 5 stores no species and no skin-tight range (the reader gives
+    // Species.Invalid and 0), and versions below 9 store no B1 to B3 (the reader gives 3, 0 and 0).
+
+    [Fact]
+    public void Writer_Version5_RefusesASpeciesOrRangeThatItCannotStore()
+    {
+        var map = new DeformerMapResource(TestKey, BuildNewVersionMap(7, RobeChannel.Dropped));
+        map.Version = 5;
+        map.ScanLines.RemoveAt(2);  // version 5 has no empty line
+        map.MaxRow = 5;
+
+        FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>()
+            .WithMessage("DMAP version 5 does not store Species, so the value Horse (6) would be lost. Set Version to 7 or 9, or set Species to Invalid (0).");
+        map.Species = Species.Invalid;
+        FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>()
+            .WithMessage("DMAP version 5 does not store SkintightMinVal, so the value -0.25 would be lost. Set Version to 7 or 9, or set SkintightMinVal to 0.");
+        map.SkintightMinVal = 0;
+        FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>()
+            .WithMessage("DMAP version 5 does not store SkintightDelta, so the value 0.5 would be lost*");
+        map.SkintightDelta = -0f;
+        FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>()
+            .WithMessage("*SkintightDelta, so the value -0 would be lost*");
+        map.SkintightDelta = 0;
+
+        var reread = new DeformerMapResource(TestKey, map.Data);
+        reread.Version.Should().Be(5);
+        reread.Species.Should().Be(Species.Invalid);
+        reread.Data.ToArray().Should().Equal(map.Data.ToArray());
+    }
+
+    [Fact]
+    public void Writer_Version7_KeepsTheSpeciesAndTheRanges()
+    {
+        var map = new DeformerMapResource(TestKey, BuildNewVersionMap(7, RobeChannel.Dropped));
+        map.Species = Species.Cat;
+        map.SkintightMinVal = -2f;
+
+        var reread = new DeformerMapResource(TestKey, map.Data);
+
+        reread.Species.Should().Be(Species.Cat);
+        reread.SkintightMinVal.Should().Be(-2f);
+        reread.SkintightDelta.Should().Be(0.5f);
+    }
+
+    [Theory]
+    [InlineData(1, (byte)4, (byte)0, (byte)0, "B1")]
+    [InlineData(2, (byte)3, (byte)1, (byte)0, "B2")]
+    [InlineData(3, (byte)3, (byte)0, (byte)2, "B3")]
+    public void Writer_Version7_RefusesALayerByteThatItCannotStore(int _, byte b1, byte b2, byte b3, string name)
+    {
+        var map = new DeformerMapResource(TestKey, BuildNewVersionMap(7, RobeChannel.Dropped));
+        map.B1 = b1;
+        map.B2 = b2;
+        map.B3 = b3;
+
+        FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>()
+            .WithMessage($"DMAP version 7 does not store {name}*Set Version to 9, or set {name} to*");
+
+        // Version 9 stores the three bytes. The lines of the map hold 3-byte layers, so B1 goes back to 3 for the write.
+        map.Version = 9;
+        map.B1 = 3;
+        var reread = new DeformerMapResource(TestKey, map.Data);
+        reread.B2.Should().Be(b2);
+        reread.B3.Should().Be(b3);
+    }
+
+    [Fact]
+    public void Writer_Version9MapChangedToVersion7_SavesOnceTheLayerBytesAreTheVersion7Values()
+    {
+        // A game version 9 map holds B3 = 2 (class remarks), which version 7 does not store.
+        var map = new DeformerMapResource(TestKey, BuildNewVersionMap(9, RobeChannel.Dropped));
+        map.Version = 7;
+        FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>().WithMessage("*B3*");
+
+        map.B3 = 0;
+        var reread = new DeformerMapResource(TestKey, map.Data);
+        reread.Version.Should().Be(7);
+        reread.B1.Should().Be(3);
     }
 }

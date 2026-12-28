@@ -632,7 +632,7 @@ public class GeomBlockTests
         var action = () => new GeomBlock(data);
 
         action.Should().Throw<InvalidDataException>()
-            .WithMessage("*data type for Weights: expected 0x00000001, got 0x00000002*");
+            .WithMessage("*data type for Weights in GEOM version 0x05: expected 0x00000001, got 0x00000002*");
     }
 
     private static byte[] GeomBlockWeightsV5(uint weightsDataType)
@@ -756,6 +756,9 @@ public class GeomBlockTests
 
         // Every count check of the GEOM block throws InvalidDataException (GeomReadGuard). RcolResource wraps it in a
         // ResourceFormatException for a caller of the resource.
-        action.Should().Throw<InvalidDataException>().WithMessage("Invalid GEOM vertex count: 1000000");
+        // The message gives the count, the bytes that remain after the format list and the smallest vertex size (1
+        // with no formats), as CountGuard does and as TS4Tools 0.7.0 did for this count.
+        action.Should().Throw<InvalidDataException>()
+            .WithMessage("Invalid GEOM vertex count 1000000: only 16 bytes remain (each entry needs at least 1).");
     }
 }

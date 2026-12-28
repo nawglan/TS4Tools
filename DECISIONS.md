@@ -63,10 +63,14 @@ found, round after round, a reader that took data that the writer then changed o
 data that the reader then refused.
 
 Decision: the readers and writers that the branch changed (SMOD, RIG, NameMap, sculpt, DMAP, GEOM, and the CPRE, HOTC
-and SPRE wrappers of D-0023) follow four rules:
+and SPRE wrappers of D-0023) follow five rules:
 
 - A reader drops no byte after its last field. The readers of SMOD, RIG, NameMap (s4pi refuses such bytes too),
-  sculpt, DMAP, CPRE, HOTC and SPRE refuse such bytes.
+  sculpt, DMAP, GEOM (bytes after the TGI list), CPRE, HOTC and SPRE refuse such bytes. The branch also changed the
+  BGEO and LRLE readers, and they read every byte: the BGEO reader refuses a body that its header does not describe
+  to the end, and the last LRLE mip runs to the end of the data. The BOND reader is outside these rules: the branch
+  changed only the version of a new block. It stops after the last adjustment, as s4pi does. Each game and sample
+  mod BOND gives back data of the same length (scan of December 2026), so none of them has bytes after that.
 - A reader uses no count without a check: it refuses a count that the data cannot hold before it reserves memory for
   it (`CountGuard`, `GeomReadGuard` for GEOM, and the count check of the readers of CPRE, HOTC, SPRE and the sculpt).
   A DMAP reader also refuses an uncompressed scan line whose stored size is not its real size, and a row or column
@@ -78,6 +82,13 @@ and SPRE wrappers of D-0023) follow four rules:
   bones, a null bone or chain, and a version that the reader does not take as the Clear format. The DMAP and RIG
   readers and writers share their limits of counts, sizes and ranges through one constant or one helper, so that the
   two sides cannot drift. The RIG writer repeats the version test of the reader (Major 3 or 4, Minor 1 or 2).
+- A writer also refuses a value that the version does not store, when that value is not the one that the reader
+  gives for the version. Below major 4 the RIG writer refuses a skeleton name and an IK chain with an info node or a
+  slot info index other than 0. Below version 7 the DMAP writer refuses a `Species` other than `Invalid` and a
+  skin-tight range other than 0, and below version 9 it refuses a `B1` other than 3 and a `B2` or `B3` other than 0.
+  The GEOM writer refuses a value in the trailing field of a slot ray that the version does not store (`Unknown18`
+  from version 0x0E, `Unknown18Wide` before it). The DMAP robe range and the fields that a kind of scan line does
+  not store are not refused, see the list below.
 - A writer does not refuse a resource that its reader accepted, when no edit was made. A round trip of each game and
   sample mod resource of these types that the reader accepts gives back its bytes (scan of December 2026).
 
@@ -85,12 +96,23 @@ Where such a rule differs from legacy, the code has a comment with the words "pl
 legacy file and lines, and the reason, as `AGENTS.md` asks.
 
 These rules do not mean that a save gives back every byte that a read took. The readers accept some data that their
-writer then writes in another form. The known cases, each stated in the code:
+writer then writes in another form, and the DMAP writer drops some values that the file cannot hold. The known
+cases, each stated in the code:
 
 - A DMAP before version 7 with a scan-line flag of 2 or more: the reader takes the line as compressed, as s4pi does
   (`ReadBoolean`), and the writer stores the flag as 1.
 - A DMAP whose size field of the scan lines (s4pi "totalBytes") holds a wrong value that is not 0: the reader does not
   check it, as s4pi and MorphMaker do not, and the writer stores the real size.
+- A DMAP robe range that the file does not hold (a version below 7, or a robe channel that is not present): the
+  reader gives the skin-tight range, and the writer drops a robe range that was set, without notice, as TS4Tools
+  0.7.0 and MorphMaker do. `DeformerMapImageConverter.ImportFromImage` switches the robe channel off for an image with
+  no robe data, and a user can switch it off in the property grid. A refusal would stop each such save of a map that
+  held a robe range.
+- A DMAP scan line with a value in a field that its kind of line does not store (for example the robe channel of an
+  empty line, or the pixels of a compressed line): the writer ignores the field, as s4pi does, and the reader gives
+  its default. A line made in code as `new ScanLine { IsEmpty = true }` has the robe channel `Present` (the value 0),
+  and a refusal would stop that save. So for DMAP the third and the fourth rule hold except for this case and the
+  robe range.
 - A RIG or NameMap name with a byte that is not valid UTF-8: the reader gives U+FFFD, as the s4pi `ReadChars` does,
   and the writer stores the bytes EF BF BD.
 - An SMOD with no object entry (object count 0), which is what s4pi and TS4Tools 0.7.0 write for an SMOD made from
@@ -111,6 +133,9 @@ Options that were not taken:
 - Refuse an SMOD with the object count 0. Files that s4pi and TS4Tools 0.7.0 wrote would then not open.
 - Count the SMOD repair as `legacy-normalized`. The rule of that class does not fit, and this decision does not
   change the classification.
+- Refuse a DMAP robe range that the file does not hold. Each image import with no robe data into a map that held a
+  robe range would then fail to save, until the user set the robe range to the skin-tight range by hand. The robe
+  range belongs to the robe channel: the file holds it only when that channel is present.
 
 Consequences: no game resource of the changed types is refused. A scan of the game and of the sample mods gives the
 same counts for these types as TS4Tools 0.7.0 (December 2026), with `parse-error` and `roundtrip-mismatch` at 0 for the
@@ -130,6 +155,7 @@ Links:
 - [`DeformerMapResource.cs`](src/TS4Tools.Wrappers/CasPartResource/DeformerMapResource.cs),
   [`RigResource.cs`](src/TS4Tools.Wrappers/RigResource/RigResource.cs),
   [`SimModifierResource.cs`](src/TS4Tools.Wrappers/MiscResource/SimModifierResource.cs),
+  [`GeomBlock.cs`](src/TS4Tools.Wrappers/MeshChunks/Blocks/GeomBlock.cs),
   [`ScanEngine.cs`](src/TS4Tools.Cli/Scan/ScanEngine.cs)
 
 ## D-0024: the sculpt gets a typed wrapper, CPRE versions 8 to 11 come from MorphMaker alone, and s4pi stays where the references disagree

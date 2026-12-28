@@ -326,8 +326,10 @@ public sealed class GeomUnknownThing2
     /// Writes the UnknownThing2 using the layout of the given GEOM version.
     /// Source: GEOM.cs UnknownThing2.UnParse lines 1183-1204; the 0x0E+ trailing field is described on the class.
     /// </summary>
+    /// <exception cref="InvalidOperationException">The trailing field that the version does not store is not 0.</exception>
     public void Write(BinaryWriter writer, uint version)
     {
+        CheckTrailingField(version, "GEOM slot ray");
         writer.Write(Unknown1);
         writer.Write(Unknown2);
         writer.Write(Unknown3);
@@ -349,6 +351,21 @@ public sealed class GeomUnknownThing2
             writer.Write(Unknown18Wide);
         else
             writer.Write(Unknown18);
+    }
+
+    // Planned difference from legacy: s4pi has only the one-byte field (GEOM.cs lines 1183-1204), and the layout of
+    // version 0x0E and later has no legacy code. Each version stores one of the two trailing fields, and the reader
+    // gives 0 for the other one. A writer that stored one and ignored the other would lose a value that a caller set
+    // in the field that the version does not store. This check refuses such a value before any byte is written, so
+    // that a save never loses it. A GEOM that was read holds 0 there, so it saves with no edit.
+    internal void CheckTrailingField(uint version, string entry)
+    {
+        if (version >= WideTrailingFieldVersion && Unknown18 != 0)
+            throw new InvalidOperationException(
+                $"{entry}: Unknown18 is {Unknown18}, but GEOM version 0x{version:X2} stores only Unknown18Wide, so the value would be lost. Set Unknown18Wide, and set Unknown18 to 0.");
+        if (version < WideTrailingFieldVersion && Unknown18Wide != 0)
+            throw new InvalidOperationException(
+                $"{entry}: Unknown18Wide is {Unknown18Wide}, but GEOM version 0x{version:X2} stores only the one-byte Unknown18, so the value would be lost. Set Unknown18, and set Unknown18Wide to 0.");
     }
 }
 
@@ -405,8 +422,14 @@ public sealed class GeomUnknownThing2List
     /// <summary>
     /// Writes the list using the entry layout of the given GEOM version.
     /// </summary>
+    /// <exception cref="InvalidOperationException">An entry holds a value in the trailing field that the version
+    /// does not store (see <see cref="GeomUnknownThing2"/>).</exception>
     public void Write(BinaryWriter writer, uint version)
     {
+        // Check every entry before the first byte, so that a refusal leaves nothing half written in the stream.
+        for (int i = 0; i < _things.Count; i++)
+            _things[i].CheckTrailingField(version, $"GEOM slot ray {i}");
+
         writer.Write(_things.Count);
         foreach (var thing in _things)
         {

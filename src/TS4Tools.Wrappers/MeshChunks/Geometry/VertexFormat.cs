@@ -152,7 +152,7 @@ public sealed class GeomVertexFormat : IEquatable<GeomVertexFormat>
         uint expectedDataType = GetExpectedDataType(usage, version);
         if (dataType != expectedDataType)
             throw new InvalidDataException(
-                $"Invalid GEOM data type for {usage}: expected 0x{expectedDataType:X8}, got 0x{dataType:X8}");
+                $"Invalid GEOM data type for {usage} in GEOM version 0x{version:X2}: expected 0x{expectedDataType:X8}, got 0x{dataType:X8}");
 
         // Read and validate element size
         byte elementSize = data[position++];
@@ -160,7 +160,7 @@ public sealed class GeomVertexFormat : IEquatable<GeomVertexFormat>
         byte expectedSize = GetExpectedElementSize(usage, version);
         if (elementSize != expectedSize)
             throw new InvalidDataException(
-                $"Invalid GEOM element size for {usage}: expected {expectedSize}, got {elementSize}");
+                $"Invalid GEOM element size for {usage} in GEOM version 0x{version:X2}: expected {expectedSize}, got {elementSize}");
 
         return new GeomVertexFormat(version, usage);
     }

@@ -266,4 +266,66 @@ public class GeomBlockNewerVersionTests
 
         action.Should().Throw<InvalidDataException>().WithMessage("*geometry state count*");
     }
+
+    // s4pi reads the TGI list and stops (GEOM.cs line 174), and its writer rebuilds the chunk without the bytes after
+    // the list. This reader refuses such bytes. No game or sample mod GEOM has them (scan of December 2026).
+
+    [Theory]
+    [InlineData(0x0Cu, true)]
+    [InlineData(0x0Fu, true)]
+    [InlineData(0x0Du, false)]
+    public void GeomBlock_BytesAfterTheTgiList_AreRefused(uint version, bool writeTgiList)
+    {
+        byte[] data = [.. Build(new Fixture(version, WriteTgiList: writeTgiList)), 1, 2, 3, 4, 5, 6, 7, 8];
+
+        var act = () => new GeomBlock(data);
+
+        act.Should().Throw<InvalidDataException>()
+            .WithMessage($"GEOM has 8 bytes after the TGI list, at 0x{data.Length - 8:X}");
+    }
+
+    [Fact]
+    public void GeomResource_BytesAfterTheTgiList_GiveAResourceFormatException()
+    {
+        // A single chunk takes the rest of the RCOL resource (legacy GenericRCOLResource.cs lines 86-89), so bytes
+        // after the chunk reach the block.
+        var rcol = new RcolResource(new ResourceKey(GeomBlock.TypeId, 0, 0), ReadOnlyMemory<byte>.Empty);
+        rcol.AddChunk(new RcolTgiBlock(0, GeomBlock.TypeId, 0), new GeomBlock(Build(new Fixture(0x0Fu))));
+        byte[] data = [.. rcol.Data.ToArray(), 0, 0, 0, 0];
+
+        var act = () => new RcolResource(new ResourceKey(GeomBlock.TypeId, 0, 0), data);
+
+        act.Should().Throw<ResourceFormatException>().WithMessage("*GEOM has 4 bytes after the TGI list*");
+    }
+
+    // Each version stores one of the two trailing fields of a slot ray, and the reader gives 0 for the other one.
+    // The writer refuses a value in the field that the version does not store.
+
+    [Fact]
+    public void GeomBlock_Version14_RefusesTheNarrowTrailingField()
+    {
+        var block = new GeomBlock(Build(new Fixture(0x0Eu)));
+        block.UnknownThings2!.Things[0].Unknown18 = 5;
+
+        var act = () => block.Serialize();
+
+        act.Should().Throw<InvalidOperationException>().WithMessage(
+            "GEOM slot ray 0: Unknown18 is 5, but GEOM version 0x0E stores only Unknown18Wide, so the value would be lost.*");
+        block.UnknownThings2.Things[0].Unknown18 = 0;
+        new GeomBlock(block.Serialize().Span).UnknownThings2!.Things[0].Unknown18Wide.Should().Be(0x0C9E57D0u);
+    }
+
+    [Fact]
+    public void GeomBlock_Version13_RefusesTheWideTrailingField()
+    {
+        var block = new GeomBlock(Build(new Fixture(0x0Du)));
+        block.UnknownThings2!.Things[0].Unknown18Wide = 0x1234;
+
+        var act = () => block.Serialize();
+
+        act.Should().Throw<InvalidOperationException>().WithMessage(
+            "GEOM slot ray 0: Unknown18Wide is 4660, but GEOM version 0x0D stores only the one-byte Unknown18*");
+        block.UnknownThings2.Things[0].Unknown18Wide = 0;
+        new GeomBlock(block.Serialize().Span).UnknownThings2!.Things[0].Unknown18.Should().Be(0x39);
+    }
 }

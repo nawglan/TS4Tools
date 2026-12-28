@@ -747,4 +747,119 @@ public class RigResourceTests
         rig.IkChains.RemoveAt(1);
         ReadsBack(rig);
     }
+
+    // Below major 4 the layout has no skeleton name, no info nodes and no slot info index (legacy RigResource.cs lines
+    // 93-94 and 365-390). The reader gives null and 0 for them, so the writer refuses any other value.
+
+    private static RigResource NewRigWithChain()
+    {
+        var rig = new RigResource(new ResourceKey(RigResource.TypeId, 0, 0), ReadOnlyMemory<byte>.Empty);
+        rig.AddBone(new RigBone { Name = "b", Hash = 1 });
+        rig.AddIkChain(new IkChain { RootIndex = 5 });
+        return rig;
+    }
+
+    private static RigResource ReadBack(RigResource rig) =>
+        new(new ResourceKey(RigResource.TypeId, 0, 0), rig.Data.ToArray());
+
+    [Fact]
+    public void Writer_Major3_RefusesASkeletonName()
+    {
+        var rig = NewRigWithChain();
+        rig.SkeletonName = "auRig";
+
+        var act = () => rig.Data;
+
+        act.Should().Throw<InvalidOperationException>().WithMessage(
+            "RIG version 3.1 has no skeleton name, so the name \"auRig\" would be lost. Set Major to 4 (and Minor to 1 or 2), or set SkeletonName to null.");
+    }
+
+    [Fact]
+    public void Writer_Major3_RefusesAnInfoNodeIndexOtherThanZero()
+    {
+        var rig = NewRigWithChain();
+        rig.IkChains[0].InfoNodeIndices[3] = 5;
+
+        var act = () => rig.Data;
+
+        act.Should().Throw<InvalidOperationException>().WithMessage(
+            "RIG IK chain 0: InfoNodeIndices[3] is 5, but RIG version 3.1 does not store the info nodes*Set Major to 4 (and Minor to 1 or 2), or set InfoNodeIndices[3] to 0.");
+    }
+
+    [Fact]
+    public void Writer_Major3_RefusesASlotInfoIndexOtherThanZero()
+    {
+        var rig = NewRigWithChain();
+        rig.AddIkChain(new IkChain { SlotInfoIndex = -1 });
+
+        var act = () => rig.Data;
+
+        act.Should().Throw<InvalidOperationException>().WithMessage(
+            "RIG IK chain 1: SlotInfoIndex is -1, but RIG version 3.1 does not store it*Set Major to 4 (and Minor to 1 or 2), or set SlotInfoIndex to 0.");
+    }
+
+    [Fact]
+    public void Writer_Major3_AcceptsAnEmptySkeletonNameAndZeroFields_AndReadsThemBack()
+    {
+        // The second way out of each message: null (or empty) and 0 are the values that the reader gives for major 3.
+        var rig = NewRigWithChain();
+        rig.SkeletonName = "";
+
+        var reread = ReadBack(rig);
+
+        reread.Major.Should().Be(3);
+        reread.SkeletonName.Should().BeNull();
+        reread.IkChains[0].InfoNodeIndices.Should().AllBeEquivalentTo(0);
+        reread.IkChains[0].SlotInfoIndex.Should().Be(0);
+        reread.IkChains[0].RootIndex.Should().Be(5);
+    }
+
+    [Theory]
+    [InlineData(1u)]
+    [InlineData(2u)]
+    public void Writer_Major4_KeepsTheSkeletonNameAndTheLongChainFields(uint minor)
+    {
+        // The first way out of each message: a 4.x rig stores the name and the long chain (legacy RigResource.cs
+        // lines 139-144 and 392-418). The minor version gates no field.
+        var rig = NewRigWithChain();
+        rig.SkeletonName = "auRig";
+        rig.IkChains[0].SlotInfoIndex = 7;
+        rig.IkChains[0].InfoNodeIndices[0] = 5;
+        rig.IkChains[0].InfoNodeIndices[10] = -1;
+        rig.Major = 4;
+        rig.Minor = minor;
+
+        var reread = ReadBack(rig);
+
+        reread.Major.Should().Be(4);
+        reread.Minor.Should().Be(minor);
+        reread.SkeletonName.Should().Be("auRig");
+        reread.IkChains[0].SlotInfoIndex.Should().Be(7);
+        reread.IkChains[0].InfoNodeIndices[0].Should().Be(5);
+        reread.IkChains[0].InfoNodeIndices[10].Should().Be(-1);
+        reread.IkChains[0].RootIndex.Should().Be(5);
+    }
+
+    [Fact]
+    public void Writer_GameRig31_SavesWithNoEdit()
+    {
+        // The real layout of a game rig (3.1, short chains) reads with null and 0 for the absent fields, so it saves.
+        var rig = Rig31();
+        rig.IkChains.Should().NotBeEmpty();
+        ReadsBack(rig);
+    }
+
+    [Fact]
+    public void Writer_Rig42ChangedToMajor3_RefusesTheLongChainFields()
+    {
+        // A chain read from a 4.2 rig holds info nodes 0 to 10 and slot info index 101 (CreateClearFormatRigWithIkChains).
+        var rig = new RigResource(new ResourceKey(RigResource.TypeId, 0, 0), CreateClearFormatRigWithIkChains());
+        rig.SkeletonName = null;
+        rig.Major = 3;
+        rig.Minor = 1;
+
+        var act = () => rig.Data;
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("RIG IK chain 0: InfoNodeIndices[1] is 1*");
+    }
 }

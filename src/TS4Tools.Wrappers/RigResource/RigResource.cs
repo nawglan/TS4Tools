@@ -67,7 +67,9 @@ public sealed class RigResource : TypedResource
     /// <remarks>
     /// Planned difference from legacy: s4pi (RigResource.cs lines 41-42) starts a new rig at 4.2. This code starts it
     /// at 3.1, the one version that game files have. A 4.2 rig has a skeleton name and 11 info nodes in each IK
-    /// chain, a layout that no game file has. Whether the game reads a rig of version 4.2 is not verified.
+    /// chain, a layout that no game file has. Whether the game reads a rig of version 4.2 is not verified. To keep a
+    /// skeleton name or the long IK chain fields, set Major to 4 (and Minor to 1 or 2) first: below major 4 the
+    /// writer refuses them. The minor version gates no field.
     /// </remarks>
     public uint Major { get; set; } = DefaultMajor;
 
@@ -85,13 +87,15 @@ public sealed class RigResource : TypedResource
 
     /// <summary>
     /// Skeleton name. The data holds it only when <see cref="Major"/> is 4 or more, so the property is null for a
-    /// version 3 rig and is not written for it.
+    /// version 3 rig. Below major 4 the writer refuses a name that is not null or empty
+    /// (<see cref="InvalidOperationException"/>), because the name would be lost.
     /// </summary>
     public string? SkeletonName { get; set; }
 
     /// <summary>
     /// List of IK chains. Every rig has the list (the count is 0 when there are no chains). A chain has the 11 info
-    /// nodes and the slot info index only when <see cref="Major"/> is 4 or more.
+    /// nodes and the slot info index only when <see cref="Major"/> is 4 or more. Below major 4 the reader gives 0 for
+    /// them, and the writer refuses a chain where one of them is not 0 (<see cref="InvalidOperationException"/>).
     /// </summary>
     public List<IkChain> IkChains { get; } = [];
 
@@ -320,8 +324,8 @@ public sealed class RigResource : TypedResource
     }
 
     /// <summary>
-    /// Refuses every state that <see cref="ParseClear"/> refuses or reads as another format, so that a save never
-    /// gives a rig that cannot be opened again.
+    /// Refuses every state that <see cref="ParseClear"/> refuses or reads as another format or another value, so that
+    /// a save never gives a rig that cannot be opened again or that lost a value.
     /// </summary>
     /// <remarks>
     /// Planned difference from legacy: the s4pi writer (RigResource.cs lines 128-152, 220-236 and 392-418) writes any
@@ -346,6 +350,9 @@ public sealed class RigResource : TypedResource
 
         if (Major >= 4)
             CheckNameLength(SkeletonName, "skeleton name");
+        else if (!string.IsNullOrEmpty(SkeletonName))
+            throw new InvalidOperationException(
+                $"RIG version {Major}.{Minor} has no skeleton name, so the name \"{Preview(SkeletonName)}\" would be lost. Set Major to 4 (and Minor to 1 or 2), or set SkeletonName to null.");
 
         if (IkChains.Count > MaxIkChainCount)
             throw new InvalidOperationException(
@@ -356,8 +363,34 @@ public sealed class RigResource : TypedResource
             if (chain.Bones.Count > IkChain.MaxBoneCount)
                 throw new InvalidOperationException(
                     $"RIG IK chain {i} has {chain.Bones.Count} bones but the reader accepts at most {IkChain.MaxBoneCount}. Remove bones from the chain.");
+            if (Major < 4)
+                CheckShortChain(chain, i);
         }
     }
+
+    // Planned difference from legacy: below major 4 the s4pi writer (RigResource.cs lines 139-144 for the skeleton
+    // name, lines 392-418 for the IK chain) leaves out the skeleton name, the 11 info nodes and the slot info index
+    // without notice. The reader (lines 93-94 and 365-390) then gives null and 0 for them. s4pi refuses a set of the
+    // skeleton name below major 4 (line 597), but not a set of the IK chain fields (lines 489-513). The default
+    // version of a new rig is 3.1 here (4.2 in s4pi), so a caller that sets these values on a new rig would lose them
+    // on save. This writer refuses such a value with InvalidOperationException. The values that the reader gives for major 3
+    // (null or an empty name, 0 for each index) pass, so a game rig (3.1) saves with no edit.
+    private void CheckShortChain(IkChain chain, int index)
+    {
+        for (int n = 0; n < IkChain.InfoNodeCount; n++)
+        {
+            if (chain.InfoNodeIndices[n] != 0)
+                throw new InvalidOperationException(
+                    $"RIG IK chain {index}: InfoNodeIndices[{n}] is {chain.InfoNodeIndices[n]}, but RIG version {Major}.{Minor} does not store the info nodes, so the value would be lost. Set Major to 4 (and Minor to 1 or 2), or set InfoNodeIndices[{n}] to 0.");
+        }
+
+        if (chain.SlotInfoIndex != 0)
+            throw new InvalidOperationException(
+                $"RIG IK chain {index}: SlotInfoIndex is {chain.SlotInfoIndex}, but RIG version {Major}.{Minor} does not store it, so the value would be lost. Set Major to 4 (and Minor to 1 or 2), or set SlotInfoIndex to 0.");
+    }
+
+    private static string Preview(string name) =>
+        name.Length <= NamePreviewLength ? name : name[..NamePreviewLength] + "...";
 
     private static void CheckNameLength(string? name, string what)
     {

@@ -46,9 +46,10 @@ namespace TS4Tools.Wrappers.CasPartResource;
 /// The game stores the byte count, and this class writes that.</item>
 /// <item>Before version 7 the file holds no ranges. MorphMaker then assumes -0.2 and 0.4 for shape maps and -0.75 and
 /// 1.5 for normal maps (DMAP.cs lines 57-60). This class keeps <see cref="SkintightMinVal"/> and
-/// <see cref="SkintightDelta"/> at 0 for such a map and does not write them. A change of <see cref="Version"/> from 5
-/// to 7 therefore writes the ranges that the properties hold (0 for a map that was read from version 5), not the
-/// MorphMaker defaults. Set the ranges when you raise the version.</item>
+/// <see cref="SkintightDelta"/> at 0 for such a map, does not write them, and refuses another value on write. A
+/// change of <see cref="Version"/> from 5 to 7 therefore writes the ranges that the properties hold (0 for a map that
+/// was read from version 5), not the MorphMaker defaults. Set the ranges when you raise the version. A change from 7
+/// to 5 refuses to save until <see cref="Species"/> and the ranges are 0 again.</item>
 /// </list>
 /// </remarks>
 public sealed class DeformerMapResource : TypedResource
@@ -85,7 +86,10 @@ public sealed class DeformerMapResource : TypedResource
     /// <summary>Age and gender flags for this deformer.</summary>
     public AgeGenderFlags AgeGender { get; set; }
 
-    /// <summary>Species (S4S "Species"; game data holds 1-6). Serialized from version 7.</summary>
+    /// <summary>
+    /// Species (S4S "Species", game data holds 1-6). Serialized from version 7. Below version 7 the reader gives
+    /// <see cref="Species.Invalid"/>, and the writer refuses another value (<see cref="InvalidOperationException"/>).
+    /// </summary>
     public Species Species { get; set; }
 
     /// <summary>Physique type this deformer applies to.</summary>
@@ -96,14 +100,21 @@ public sealed class DeformerMapResource : TypedResource
 
     /// <summary>
     /// S4S "B1". Serialized from version 9. Byte count of one pixel layer in uncompressed scan lines
-    /// (verified on the game's version 9 maps, which hold 3 or 4). Earlier versions always use 3.
+    /// (verified on the game's version 9 maps, which hold 3 or 4). Earlier versions always use 3: the reader gives 3,
+    /// and the writer refuses another value (<see cref="InvalidOperationException"/>).
     /// </summary>
     public byte B1 { get; set; } = 3;
 
-    /// <summary>S4S "B2" (meaning unknown; 0 in all game data). Serialized from version 9.</summary>
+    /// <summary>
+    /// S4S "B2" (meaning unknown, 0 in all game data). Serialized from version 9. Below version 9 the reader gives 0,
+    /// and the writer refuses another value.
+    /// </summary>
     public byte B2 { get; set; }
 
-    /// <summary>S4S "B3" (meaning unknown; 2 in all game data). Serialized from version 9.</summary>
+    /// <summary>
+    /// S4S "B3" (meaning unknown, 2 in all game data). Serialized from version 9. Below version 9 the reader gives 0,
+    /// and the writer refuses another value.
+    /// </summary>
     public byte B3 { get; set; }
 
     /// <summary>Minimum column index.</summary>
@@ -121,10 +132,16 @@ public sealed class DeformerMapResource : TypedResource
     /// <summary>Robe channel presence flag.</summary>
     public RobeChannel HasRobeChannel { get; set; }
 
-    /// <summary>S4S "SkintightMinVal". Serialized from version 7.</summary>
+    /// <summary>
+    /// S4S "SkintightMinVal". Serialized from version 7. Below version 7 the reader gives 0, and the writer refuses
+    /// another value (also -0).
+    /// </summary>
     public float SkintightMinVal { get; set; }
 
-    /// <summary>S4S "SkintightDelta". Serialized from version 7.</summary>
+    /// <summary>
+    /// S4S "SkintightDelta". Serialized from version 7. Below version 7 the reader gives 0, and the writer refuses
+    /// another value (also -0).
+    /// </summary>
     public float SkintightDelta { get; set; }
 
     private float? _robeMinVal;
@@ -138,7 +155,9 @@ public sealed class DeformerMapResource : TypedResource
     /// robe range only when the robe channel is present. For any other file the robe range is the skin-tight range, as
     /// in MorphMaker (legacy_references/TS4MorphMaker/src/DMAP.cs lines 102-106 and 197-201). Because the value
     /// follows the skin-tight range until it is set, a robe channel that is switched on later (for example by
-    /// <see cref="DeformerMapImageConverter.ImportFromImage"/>) gets a valid range and not 0.
+    /// <see cref="DeformerMapImageConverter.ImportFromImage"/>) gets a valid range and not 0. The writer drops a robe
+    /// range that the file does not hold (version below 7, or a robe channel that is not present) without notice,
+    /// so that an import that switches the robe channel off can save. DECISIONS.md D-0025 lists this case.
     /// </remarks>
     public float RobeMinVal
     {
@@ -290,7 +309,16 @@ public sealed class DeformerMapResource : TypedResource
         int bytesPerLayer = BytesPerLayer;
         for (int i = 0; i < numScanLines; i++)
         {
-            var scanLine = ScanLine.Parse(data, ref offset, (int)width, bytesPerLayer, allowEmpty);
+            ScanLine scanLine;
+            try
+            {
+                scanLine = ScanLine.Parse(data, ref offset, (int)width, bytesPerLayer, allowEmpty);
+            }
+            catch (InvalidDataException ex)
+            {
+                // The map has up to 8,192 lines, so the message names the 0-based line, as the writer does.
+                throw new InvalidDataException($"DMAP scan line {i}: {ex.Message}", ex);
+            }
             ScanLines.Add(scanLine);
         }
         ExpectEnd(data, offset, "the last scan line");
@@ -335,17 +363,30 @@ public sealed class DeformerMapResource : TypedResource
         if (!IsSupportedVersion(Version))
             throw new InvalidOperationException($"DMAP version 0x{Version:X} has no known layout and cannot be written.");
 
+        CheckFieldsThatTheVersionDoesNotStore();
+
         // Planned difference from legacy: the s4pi writer (DeformerMapResource.cs line 114) replaces a null scan-line
         // array with an empty one and writes a map with no scan lines, so a property that was cleared by mistake drops
         // every line without notice. This writer refuses a null list or a null line and names the property to set.
-        if (ScanLines is null || ScanLines.Contains(null!))
-            throw new InvalidOperationException("DMAP ScanLines is null or holds a null line. Set it to a list of scan lines.");
-        if (ScanLines.Any(l => l.UncompressedPixels is null || l.PixelPosIndexes is null || l.DataPosIndexes is null || l.RleArrayOfPixels is null))
-            throw new InvalidOperationException("A DMAP scan line holds a null array. Set the array to an empty array.");
-
+        if (ScanLines is null)
+            throw new InvalidOperationException("DMAP ScanLines is null. Set it to a list of scan lines.");
         bool allowEmpty = Version >= VersionSpecies;
-        if (!allowEmpty && ScanLines.Any(l => l.IsEmpty))
-            throw new InvalidOperationException($"DMAP version {Version} cannot store empty scan lines (version 7 or later required).");
+        for (int i = 0; i < ScanLines.Count; i++)
+        {
+            var line = ScanLines[i]
+                ?? throw new InvalidOperationException($"DMAP scan line {i} is null. Remove it or set a scan line.");
+            string? nullArray = line.UncompressedPixels is null ? nameof(ScanLine.UncompressedPixels)
+                : line.PixelPosIndexes is null ? nameof(ScanLine.PixelPosIndexes)
+                : line.DataPosIndexes is null ? nameof(ScanLine.DataPosIndexes)
+                : line.RleArrayOfPixels is null ? nameof(ScanLine.RleArrayOfPixels)
+                : null;
+            if (nullArray is not null)
+                throw new InvalidOperationException(
+                    $"DMAP scan line {i}: {nullArray} is null. Set it to an empty array.");
+            if (!allowEmpty && line.IsEmpty)
+                throw new InvalidOperationException(
+                    $"DMAP scan line {i}: version {Version} cannot store an empty scan line (version 7 or later required). Set Version to 7 or 9, or set IsEmpty to false.");
+        }
 
         // The checks below refuse every input that the reader refuses, so what is written can be read back. The range
         // rules are the ones of the reader (CheckRanges). B1 is the bytes per pixel layer from version 9, and every
@@ -384,19 +425,20 @@ public sealed class DeformerMapResource : TypedResource
                     $"DMAP MinCol {MinCol} to MaxCol {MaxCol} gives a width of {width} but the file can hold at most {MaxWidth}. Lower MaxCol.");
 
             int bytesPerLayer = BytesPerLayer;
-            foreach (var line in ScanLines)
+            for (int i = 0; i < ScanLines.Count; i++)
             {
+                var line = ScanLines[i];
                 if (line.IsEmpty || line.IsCompressed)
                     continue;
                 long expected = width * (line.RobeChannel == RobeChannel.Present ? 2 : 1) * bytesPerLayer;
                 if (line.UncompressedPixels.Length != expected)
                     throw new InvalidOperationException(
-                        $"DMAP uncompressed scan line holds {line.UncompressedPixels.Length} bytes but version 0x{Version:X} with {bytesPerLayer} bytes per layer needs {expected}. Re-encode the line before writing.");
+                        $"DMAP scan line {i}: the uncompressed line holds {line.UncompressedPixels.Length} bytes but version 0x{Version:X} with {bytesPerLayer} bytes per layer needs {expected}. Re-encode the line before writing.");
             }
         }
 
-        foreach (var line in ScanLines)
-            line.ValidateForWrite();
+        for (int i = 0; i < ScanLines.Count; i++)
+            ScanLines[i].ValidateForWrite(i);
 
         int headerSize = HeaderSize;
         int size = GetSerializedSize(headerSize);
@@ -465,6 +507,52 @@ public sealed class DeformerMapResource : TypedResource
         }
 
         return buffer;
+    }
+
+    // Planned difference from legacy: s4pi has a single layout (DeformerMapResource.cs lines 67-121) with none of these
+    // fields. TS4 MorphMaker writes the species from version 6 and the ranges from version 7 (DMAP.cs lines 262 and
+    // 270-279) and drops them without notice for a lower version. This writer refuses a value that the version does not store and that
+    // is not the value that the reader gives for that version: Species and the skin-tight range below version 7 (the
+    // reader gives Species.Invalid and 0), and B1, B2 and B3 below version 9 (the reader gives 3, 0 and 0). So a
+    // change of Version to a lower one cannot lose these values on save. A float is compared by its bits, because the
+    // reader gives +0 and a -0 would also be lost. A map that was read from the file holds these values, so it saves
+    // with no edit.
+    //
+    // The robe range is not checked. The file holds it only from version 7 and only when HasRobeChannel is Present,
+    // and the reader then gives the skin-tight range. DeformerMapImageConverter.ImportFromImage switches the robe
+    // channel off when the image has no robe data, and a user can switch it off in the property grid. A refusal
+    // would stop each such save of a map that held a robe range. The robe range is dropped then, as in TS4Tools 0.7.0
+    // and in MorphMaker (DMAP.cs lines 274-278). DECISIONS.md D-0025 lists the case.
+    private void CheckFieldsThatTheVersionDoesNotStore()
+    {
+        if (Version < VersionSpecies)
+        {
+            if (Species != Species.Invalid)
+                throw new InvalidOperationException(
+                    $"DMAP version {Version} does not store Species, so the value {Species} ({(uint)Species}) would be lost. Set Version to 7 or 9, or set Species to Invalid (0).");
+            CheckZero(SkintightMinVal, nameof(SkintightMinVal), "7 or 9");
+            CheckZero(SkintightDelta, nameof(SkintightDelta), "7 or 9");
+        }
+
+        if (Version < VersionLayerBytes)
+        {
+            if (B1 != 3)
+                throw new InvalidOperationException(
+                    $"DMAP version {Version} does not store B1 and uses 3 bytes per layer, so the value {B1} would be lost. Set Version to 9, or set B1 to 3.");
+            if (B2 != 0)
+                throw new InvalidOperationException(
+                    $"DMAP version {Version} does not store B2, so the value {B2} would be lost. Set Version to 9, or set B2 to 0.");
+            if (B3 != 0)
+                throw new InvalidOperationException(
+                    $"DMAP version {Version} does not store B3, so the value {B3} would be lost. Set Version to 9, or set B3 to 0.");
+        }
+    }
+
+    private void CheckZero(float value, string name, string versions)
+    {
+        if (BitConverter.SingleToInt32Bits(value) != 0)
+            throw new InvalidOperationException(
+                $"DMAP version {Version} does not store {name}, so the value {value.ToString("R", CultureInfo.InvariantCulture)} would be lost. Set Version to {versions}, or set {name} to 0.");
     }
 
     // A step that makes the row range give lineCount rows: raise or lower MaxRow when the new value fits in 32 bits,
@@ -562,6 +650,15 @@ public enum RobeChannel : byte
 /// pixel data (<see cref="IsEmpty"/>). Derived from S4S plus byte analysis, verified on every version 7 and 9 map
 /// in the installed game. Uncompressed lines hold <c>bytesPerLayer</c> bytes per pixel, doubled when the robe
 /// channel is present (legacy: 3 or 6, lines 225-235; version 9 maps take it from <see cref="DeformerMapResource.B1"/>).
+/// <para>
+/// Each kind of line stores only its own fields. An empty line stores no <see cref="IsCompressed"/>, no
+/// <see cref="RobeChannel"/> and no pixel data, a compressed line no <see cref="UncompressedPixels"/>, and an
+/// uncompressed line no index arrays and no <see cref="RleArrayOfPixels"/>. The writer ignores the fields that the
+/// kind of the line does not store, as s4pi does (DeformerMapResource.cs lines 249-267), and the reader gives their
+/// defaults (an empty line reads with <see cref="RobeChannel.Dropped"/>). The writer does not refuse such a value: a
+/// line made in code as <c>new ScanLine { IsEmpty = true }</c> has the robe channel <see cref="RobeChannel.Present"/>
+/// (the value 0), and a refusal would stop that save. DECISIONS.md D-0025 lists this case.
+/// </para>
 /// </remarks>
 public sealed class ScanLine
 {
@@ -739,7 +836,7 @@ public sealed class ScanLine
     /// <summary>
     /// Serializes this scan line to binary data.
     /// </summary>
-    /// <exception cref="InvalidOperationException">The line cannot be stored: see <see cref="ValidateForWrite"/>.</exception>
+    /// <exception cref="InvalidOperationException">The line cannot be stored: see <see cref="ValidateForWrite()"/>.</exception>
     public void Serialize(Span<byte> buffer, ref int offset)
     {
         ValidateForWrite();
@@ -797,18 +894,26 @@ public sealed class ScanLine
     /// This check refuses both states before any byte is written, so that a save never gives a line that cannot be
     /// read again.
     /// </remarks>
-    public void ValidateForWrite()
+    public void ValidateForWrite() => ValidateForWrite("DMAP scan line");
+
+    /// <summary>
+    /// Makes the checks of <see cref="ValidateForWrite()"/> and names the 0-based index of the line in the message,
+    /// as the writer of the map does.
+    /// </summary>
+    internal void ValidateForWrite(int index) => ValidateForWrite($"DMAP scan line {index}");
+
+    private void ValidateForWrite(string line)
     {
         if (IsEmpty)
             return;
 
         if (IsCompressed && (PixelPosIndexes.Length != NumIndexes || DataPosIndexes.Length != NumIndexes))
             throw new InvalidOperationException(
-                $"DMAP compressed scan line has NumIndexes {NumIndexes} but {PixelPosIndexes.Length} pixel positions and {DataPosIndexes.Length} data positions.");
+                $"{line}: the compressed line has NumIndexes {NumIndexes} but {PixelPosIndexes.Length} pixel positions and {DataPosIndexes.Length} data positions.");
 
         int size = ScanLineDataSize;
         if (size > MaxScanLineDataSize)
-            throw new InvalidOperationException($"DMAP scan line of {size} bytes is larger than the 65535 bytes that the file can store.");
+            throw new InvalidOperationException($"{line}: the line of {size} bytes is larger than the 65535 bytes that the file can store.");
     }
 
     /// <summary>
