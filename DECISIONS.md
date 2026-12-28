@@ -282,8 +282,8 @@ Decision:
     that the MorphMaker layout would read with other values. The type of a BOND stays `RcolResource`.
   - A new BOND is a complete resource, as MorphMaker makes it: version 3, one public key, one block of version 1
     with no adjustments. The public key is the key of the resource, as all game BOND have it and as MorphMaker sets
-    it on save. A new adjustment is all zeros, as in MorphMaker, where s4pi gives the scale 1 and the quaternion
-    (0, 0, 0, 1). The game holds both forms. The MorphMaker writer sets W to 0 for some adjustments: that rule is not
+    it on save. A new adjustment is all zeros, as in MorphMaker and in s4pi. The two do not disagree here: only
+    TS4Tools 0.7.0 gave the scale 1 and the quaternion (0, 0, 0, 1). The game holds both forms. The MorphMaker writer sets W to 0 for some adjustments: that rule is not
     ported, because it would change about 9,400 adjustments of the game.
   - The version of a name map. s4pi refuses a version other than 1, and MorphMaker reads any version with the same
     layout. The reader does the same and keeps the version. All game and sample mod name maps have version 1.

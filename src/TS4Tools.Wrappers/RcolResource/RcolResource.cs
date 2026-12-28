@@ -254,6 +254,17 @@ public sealed class RcolResource : TypedResource, IWriterCheck
     /// check of a count against the data. This reading checks each count as the s4pi reading does, and needs the body to
     /// end at the end of the data (see <see cref="HeaderLayout"/>).
     /// </remarks>
+    // For LegacyNormalization: whether the ContexData reading reads the data (at least the 20 header bytes), and the
+    // number of its external and delay-load keys.
+    internal static bool TryReadContextDataKeyCount(ReadOnlySpan<byte> data, out int keyCount)
+    {
+        keyCount = 0;
+        if (data.Length < MinHeaderSize || TryReadContextDataLayout(data, out var reading) is not null)
+            return false;
+        keyCount = reading.Keys.Count;
+        return true;
+    }
+
     private static string? TryReadContextDataLayout(ReadOnlySpan<byte> data, out ContextDataReading reading)
     {
         reading = default;

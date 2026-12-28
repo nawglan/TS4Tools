@@ -29,12 +29,13 @@ public sealed class SlotAdjustment : IEquatable<SlotAdjustment>
     /// quaternion (0, 0, 0, 0). This is the adjustment that changes nothing, as TS4 MorphMaker reads it.
     /// </summary>
     /// <remarks>
-    /// Planned difference from legacy: s4pi (SlotAdjust.cs, the Adjustment constructor) and TS4Tools 0.7.0 start with
-    /// scale (1, 1, 1) and quaternion (0, 0, 0, 1). TS4 MorphMaker starts with all zeros (the default constructor of
-    /// BoneAdjust, legacy_references/TS4MorphMaker/src/BOND.cs line 174). It reads the scale as a delta that it adds
-    /// to 1, and an empty quaternion as the identity (legacy_references/TS4MorphMaker/src/MakeBoneDelta.cs lines
-    /// 314-320). Game data holds both forms (about 17,200 adjustments with scale 0 and quaternion 0, about 9,400 with
-    /// scale 1 and quaternion (0, 0, 0, 1)), so no game data decides, and MorphMaker wins (DECISIONS.md D-0024).
+    /// Both references start with all zeros: the s4pi Adjustment constructor sets no field (SlotAdjust.cs lines
+    /// 94-108), and neither does the default constructor of the MorphMaker class BoneAdjust
+    /// (legacy_references/TS4MorphMaker/src/BOND.cs line 174). TS4Tools 0.7.0 started with scale (1, 1, 1) and
+    /// quaternion (0, 0, 0, 1), which no reference does, so this is a change from 0.7.0 and no difference from legacy.
+    /// MorphMaker reads the scale as a delta that it adds to 1, and an empty quaternion as the identity
+    /// (legacy_references/TS4MorphMaker/src/MakeBoneDelta.cs lines 314-320). Game data holds both forms (about
+    /// 17,200 adjustments with scale 0 and quaternion 0, about 9,400 with scale 1 and quaternion (0, 0, 0, 1)).
     /// </remarks>
     public SlotAdjustment()
     {
@@ -120,8 +121,8 @@ public sealed class SlotAdjustment : IEquatable<SlotAdjustment>
 /// (0, 0, 0) and quaternion (0, 0, 0, 0). That is the default of the MorphMaker class BoneAdjust, which reads the scale
 /// as a delta (scale + 1, MakeBoneDelta.cs line 320) and an empty quaternion as the identity (MakeBoneDelta.cs lines
 /// 314-316). About 9.4 thousand store scale (1, 1, 1) and quaternion (0, 0, 0, 1), which was the default of
-/// <see cref="SlotAdjustment"/> up to TS4Tools 0.7.0 (s4pi). A new <see cref="SlotAdjustment"/> now has the
-/// MorphMaker form. The meaning of the two forms is not verified, so this class keeps the values as stored.
+/// <see cref="SlotAdjustment"/> up to TS4Tools 0.7.0. A new <see cref="SlotAdjustment"/> now has the first form, as
+/// a new adjustment of s4pi and of MorphMaker has it. The meaning of the two forms is not verified, so this class keeps the values as stored.
 /// The MorphMaker writer stores W as 0 when none of X, Y and Z is above 0 (BOND.cs lines 203-210). This class writes W
 /// as stored, a planned difference from MorphMaker that game data decides: about 9,400 game adjustments store
 /// (0, 0, 0, 1), and the MorphMaker rule would change each of them on save.

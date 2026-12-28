@@ -157,6 +157,21 @@ public static class LegacyNormalization
         if (data.Length < RcolHeaderSize)
             return null;
 
+        // A BOND in the ContexData layout of TS4 MorphMaker (RcolResource.HeaderLayout): the external keys (count at
+        // 0x08) lie before the delay-load keys (count at 0x0C), so the object entry is after both lists. The writer
+        // of that layout computes the entry of its one object again, as the RCOL writer does for a single chunk. The
+        // rule has no resource type, so it takes this layout for data that the BOND reader reads in it. For a BOND
+        // with no external key (every game BOND) both layouts give the same place.
+        if (RcolResource.TryReadContextDataKeyCount(data, out int contextKeyCount))
+        {
+            int entryAt = RcolHeaderSize + ((1 + contextKeyCount) * RcolTgiSize);
+            int bodyAt = entryAt + RcolIndexEntrySize;
+            chunks = [((uint)bodyAt, data.Length - bodyAt)];
+            var bond = data.ToArray();
+            WriteIndex(bond, entryAt, chunks);
+            return bond;
+        }
+
         int countResources = BinaryPrimitives.ReadInt32LittleEndian(data[0x0C..]);
         int countChunks = BinaryPrimitives.ReadInt32LittleEndian(data[0x10..]);
         if (countResources < 0 || countChunks <= 0)

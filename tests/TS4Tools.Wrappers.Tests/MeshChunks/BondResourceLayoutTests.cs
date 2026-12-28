@@ -82,6 +82,24 @@ public class BondResourceLayoutTests
             Key(0x2222, 0xBBBBBBBB, 2), 0x4Cu, 52u, OneAdjustmentBody()));
 
     [Fact]
+    public void StoredObjectLength_OfABondWithAnExternalKey_IsAFieldThatTheWriterComputesAgain()
+    {
+        // The object length is 48 and not 52, as some mods store it. The scan rule must find the object entry after
+        // both key lists (0x44), not where the RCOL layout has its index for one external key.
+        var original = Bytes(3u, 1u, 1u, 1u, 1u, Key(0x0123456789ABCDEF, 0x0355E0A6, 0), Key(0x1111, 0xAAAAAAAA, 1),
+            Key(0x2222, 0xBBBBBBBB, 2), 0x4Cu, 48u, OneAdjustmentBody());
+        var expected = (byte[])original.Clone();
+        expected[0x48] = 52;
+
+        LegacyNormalization.TryPredict(typeof(RcolResourceFactory), original, out var normalized, out var field)
+            .Should().BeTrue();
+
+        normalized.Should().Equal(expected);
+        field.Should().Be("RCOL chunk index");
+        new RcolResource(BondKey, original).Data.ToArray().Should().Equal(expected);
+    }
+
+    [Fact]
     public void ExternalKey_Removed_LeavesTheDelayLoadKeyADelayLoadKey()
     {
         var resource = WithAnExternalAndADelayLoadKey();
@@ -333,7 +351,8 @@ public class BondResourceLayoutTests
     [Fact]
     public void NewSlotAdjustment_HasEveryValueZero_AsMorphMakerBoneAdjust()
     {
-        // MorphMaker BoneAdjust() (BOND.cs line 174); s4pi and 0.7.0 gave scale 1 and quaternion (0, 0, 0, 1).
+        // MorphMaker BoneAdjust() (BOND.cs line 174) and the s4pi Adjustment constructor (SlotAdjust.cs line 108) set
+        // no value. TS4Tools 0.7.0 gave scale 1 and quaternion (0, 0, 0, 1).
         var adjustment = new SlotAdjustment();
         var block = new BondBlock();
         block.Adjustments.Add(adjustment);

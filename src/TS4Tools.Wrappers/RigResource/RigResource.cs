@@ -180,8 +180,9 @@ public sealed class RigResource : TypedResource
     /// </remarks>
     protected override void Parse(ReadOnlySpan<byte> data)
     {
-        // The MorphMaker reading needs 16 bytes: the version, the minor version, the bone count and the IK chain count.
-        // s4pi reads shorter data as raw (a Clear rig of fewer than 8 bytes throws in s4pi before the test).
+        // Planned difference from legacy: s4pi reads two 4-byte values before it tests the format (RigResource.cs
+        // lines 54-55), so it throws for data shorter than 8 bytes. This reader keeps such data as raw Granny data,
+        // so that the resource opens and gives back its bytes. Data of 8 bytes or more goes to the format test below.
         if (data.Length < 8)
         {
             // Too short to determine format, treat as raw

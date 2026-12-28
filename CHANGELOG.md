@@ -397,7 +397,7 @@ The files of external edits and the commands that open a folder or a page (#377)
     delta). No game map has such a line.
   - `BondBlock` (BOND): a new block has `Version` 1. It was 4. All 2,036 BOND resources of the game have version 1.
     A new `SlotAdjustment` has every value 0, as a new `BoneAdjust` of TS4 MorphMaker: scale (0, 0, 0) and quaternion
-    (0, 0, 0, 0). It had scale (1, 1, 1) and quaternion (0, 0, 0, 1), the s4pi default. MorphMaker reads a scale of 0
+    (0, 0, 0, 0). It had scale (1, 1, 1) and quaternion (0, 0, 0, 1). A new adjustment of s4pi is all zeros too. MorphMaker reads a scale of 0
     as no change and an empty quaternion as the identity. Game data holds both forms, so code that needs the old form
     must set `Scale` and `Quaternion`. The writer throws `InvalidOperationException` for more than 10,000 adjustments
     (the most that the reader takes) and for a null item. Before, it wrote a block that the reader refused, or threw
