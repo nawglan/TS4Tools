@@ -39,10 +39,9 @@ public sealed class ContextData
     public List<ResourceKey> DelayLoadKeys { get; }
 
     /// <summary>
-    /// Object entries (position and length of each object in the resource data). SMOD writes them back as they are.
-    /// GEOM list and BGEO have one entry that is derived from the content: when they write their data they replace
-    /// this list with a new one holding the entry they wrote, so an edit made here does not survive on those
-    /// resources. A GEOM list that did not parse writes its original bytes instead and refuses such an edit.
+    /// Object entries (position and length of each object in the resource data). SMOD, GEOM list and BGEO have one
+    /// entry that is derived from the content: when they write their data they replace this list with a new one
+    /// holding the entry they wrote, so an edit made here does not survive on those resources. A GEOM list that did not parse writes its original bytes instead and refuses such an edit.
     /// </summary>
     public List<ContextObjectEntry> ObjectData { get; private set; }
 

@@ -15,12 +15,16 @@ namespace TS4Tools.Wrappers.Tests;
 /// - Version: uint32
 /// - Gender: uint32
 /// - Region: uint32
+/// - SubRegion: uint32 (version 144 and later)
 /// - LinkTag: uint32
 /// - BonePoseKey: TGIBlock (ITG order, 16 bytes)
 /// - DeformerMapShapeKey: TGIBlock (ITG order, 16 bytes)
 /// - DeformerMapNormalKey: TGIBlock (ITG order, 16 bytes)
 /// - BoneEntryCount: uint32
 /// - BoneEntries: BoneEntry[] (8 bytes each)
+///
+/// The ContexData has one object entry, the body (position and length). Every game and mod SMOD has it, and TS4
+/// MorphMaker writes it (legacy_references/TS4MorphMaker/src/SMOD.cs lines 136 and 140-141), so the fixtures compute it.
 /// </summary>
 public class SimModifierResourceTests
 {
@@ -31,7 +35,8 @@ public class SimModifierResourceTests
     private const int BoneEntrySize = 8; // BoneHash (4) + Multiplier (4)
 
     /// <summary>
-    /// Creates valid SMOD resource data.
+    /// Creates valid SMOD resource data. Without <paramref name="objectData"/> the ContexData holds the one object entry
+    /// that game data has: the body, from the version to the end.
     /// </summary>
     private static byte[] CreateValidData(
         uint contextVersion = 1,
@@ -51,11 +56,35 @@ public class SimModifierResourceTests
         publicKeys ??= [];
         externalKeys ??= [];
         delayLoadKeys ??= [];
-        objectData ??= [];
         boneEntries ??= [];
         bonePoseKey ??= default;
         deformerMapShapeKey ??= default;
         deformerMapNormalKey ??= default;
+
+        using var bodyStream = new MemoryStream();
+        using (var body = new BinaryWriter(bodyStream, Encoding.UTF8, leaveOpen: true))
+        {
+            // Main resource fields
+            body.Write(version);
+            body.Write(gender);
+            body.Write(region);
+            body.Write(linkTag);
+
+            WriteTgiBlock(body, bonePoseKey.Value);
+            WriteTgiBlock(body, deformerMapShapeKey.Value);
+            WriteTgiBlock(body, deformerMapNormalKey.Value);
+
+            // Bone entries
+            body.Write(boneEntries.Length);
+            foreach (var entry in boneEntries)
+            {
+                body.Write(entry.BoneHash);
+                body.Write(entry.Multiplier);
+            }
+        }
+
+        int headerSize = 20 + (publicKeys.Length + externalKeys.Length + delayLoadKeys.Length) * TgiBlockSize;
+        objectData ??= [new((uint)(headerSize + ObjectDataSize), (uint)bodyStream.Length)];
 
         using var ms = new MemoryStream();
         using var writer = new BinaryWriter(ms);
@@ -92,25 +121,19 @@ public class SimModifierResourceTests
             writer.Write(obj.Length);
         }
 
-        // Main resource fields
-        writer.Write(version);
-        writer.Write(gender);
-        writer.Write(region);
-        writer.Write(linkTag);
-
-        WriteTgiBlock(writer, bonePoseKey.Value);
-        WriteTgiBlock(writer, deformerMapShapeKey.Value);
-        WriteTgiBlock(writer, deformerMapNormalKey.Value);
-
-        // Bone entries
-        writer.Write(boneEntries.Length);
-        foreach (var entry in boneEntries)
-        {
-            writer.Write(entry.BoneHash);
-            writer.Write(entry.Multiplier);
-        }
-
+        writer.Write(bodyStream.ToArray());
         return ms.ToArray();
+    }
+
+    /// <summary>
+    /// Sets the object entry of <paramref name="data"/> (one entry, no keys: bytes 20 to 27) to cover the bytes after
+    /// it, so that a test of a body field reaches that field and not the object entry check.
+    /// </summary>
+    private static byte[] WithBodyEntry(byte[] data)
+    {
+        BitConverter.TryWriteBytes(data.AsSpan(20), 28u);
+        BitConverter.TryWriteBytes(data.AsSpan(24), (uint)(data.Length - 28));
+        return data;
     }
 
     private static void WriteTgiBlock(BinaryWriter writer, ResourceKey key)
@@ -174,13 +197,11 @@ public class SimModifierResourceTests
         var publicKeys = new ResourceKey[] { new(0x11111111, 0x22222222, 0x3333333344444444) };
         var externalKeys = new ResourceKey[] { new(0x55555555, 0x66666666, 0x7777777788888888) };
         var delayLoadKeys = new ResourceKey[] { new(0x99999999, 0xAAAAAAAA, 0xBBBBBBBBCCCCCCCC) };
-        var objectData = new ContextObjectEntry[] { new(100, 200), new(300, 400) };
 
         var data = CreateValidData(
             publicKeys: publicKeys,
             externalKeys: externalKeys,
-            delayLoadKeys: delayLoadKeys,
-            objectData: objectData);
+            delayLoadKeys: delayLoadKeys);
 
         // Act
         var resource = new SimModifierResource(TestKey, data);
@@ -195,11 +216,39 @@ public class SimModifierResourceTests
         resource.ContextData.DelayLoadKeys.Should().HaveCount(1);
         resource.ContextData.DelayLoadKeys[0].Should().Be(delayLoadKeys[0]);
 
-        resource.ContextData.ObjectData.Should().HaveCount(2);
-        resource.ContextData.ObjectData[0].Position.Should().Be(100);
-        resource.ContextData.ObjectData[0].Length.Should().Be(200);
-        resource.ContextData.ObjectData[1].Position.Should().Be(300);
-        resource.ContextData.ObjectData[1].Length.Should().Be(400);
+        // The body follows the header (20 + 3 keys * 16 + one entry of 8 = 76) and has 68 bytes (16 fields + 48 keys
+        // + 4 count) at version 1.
+        resource.ContextData.ObjectData.Should().Equal(new ContextObjectEntry(76, 68));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(2)]
+    public void Parse_ObjectCountNotOne_ThrowsResourceFormatException(int count)
+    {
+        // Every game and mod SMOD has exactly one object entry (see the class summary). The BGEO wrapper refuses
+        // other counts in the same way.
+        var objectData = Enumerable.Repeat(new ContextObjectEntry((uint)(20 + count * 8), 68), count).ToArray();
+        var data = CreateValidData(objectData: objectData);
+
+        Action act = () => _ = new SimModifierResource(TestKey, data);
+
+        act.Should().Throw<ResourceFormatException>().WithMessage($"*object count {count}*");
+    }
+
+    [Theory]
+    [InlineData(27u, 68u)] // starts one byte early
+    [InlineData(28u, 67u)] // ends one byte early
+    [InlineData(28u, 69u)] // ends past the data
+    public void Parse_ObjectEntryNotTheBody_ThrowsResourceFormatException(uint position, uint length)
+    {
+        // The body of this fixture starts at 28 and has 68 bytes. Game data has no other entry, and the writer
+        // recomputes it, so another entry would not round-trip.
+        var data = CreateValidData(objectData: [new(position, length)]);
+
+        Action act = () => _ = new SimModifierResource(TestKey, data);
+
+        act.Should().Throw<ResourceFormatException>().WithMessage("*does not follow*");
     }
 
     [Fact]
@@ -215,7 +264,7 @@ public class SimModifierResourceTests
         resource.ContextData.PublicKeys.Should().BeEmpty();
         resource.ContextData.ExternalKeys.Should().BeEmpty();
         resource.ContextData.DelayLoadKeys.Should().BeEmpty();
-        resource.ContextData.ObjectData.Should().BeEmpty();
+        resource.ContextData.ObjectData.Should().Equal(new ContextObjectEntry(28, 68));
         resource.BoneEntries.Should().BeEmpty();
     }
 
@@ -273,8 +322,8 @@ public class SimModifierResourceTests
     {
         // Arrange
         var data = CreateValidData(boneEntries: [new SimModifierBoneEntry(1, 1.0f)]);
-        // Truncate the bone entry data
-        var truncated = data[..^4];
+        // Truncate the bone entry data (the object entry follows, so that the bone entry check is what refuses it)
+        var truncated = WithBodyEntry(data[..^4]);
 
         // Act
         Action act = () => _ = new SimModifierResource(TestKey, truncated);
@@ -298,13 +347,13 @@ public class SimModifierResourceTests
     }
 
     [Theory]
-    [InlineData(20)] // ends after the ContexData header: no version
-    [InlineData(24)] // ends after the version
-    [InlineData(87)] // one byte short of the bone entry count (20 + 4 + 12 + 48 + 4 = 88)
+    [InlineData(28)] // ends after the ContexData header and its object entry: no version
+    [InlineData(32)] // ends after the version
+    [InlineData(95)] // one byte short of the bone entry count (28 + 4 + 12 + 48 + 4 = 96)
     public void Parse_TruncatedMainFields_ThrowsResourceFormatException(int length)
     {
-        // Arrange
-        var data = CreateValidData()[..length];
+        // Arrange - the object entry follows the cut, so that the field checks are what refuse it
+        var data = WithBodyEntry(CreateValidData()[..length]);
 
         // Act
         Action act = () => _ = new SimModifierResource(TestKey, data);
@@ -333,7 +382,6 @@ public class SimModifierResourceTests
         // Arrange
         var publicKeys = new ResourceKey[] { new(0x11111111, 0x22222222, 0x3333333344444444) };
         var externalKeys = new ResourceKey[] { new(0x55555555, 0x66666666, 0x7777777788888888) };
-        var objectData = new ContextObjectEntry[] { new(100, 200) };
         var boneEntries = new SimModifierBoneEntry[] { new(0xAAAA, 2.0f), new(0xBBBB, 3.0f) };
         var bonePoseKey = new ResourceKey(0xDDDDDDDD, 0xEEEEEEEE, 0xFFFFFFFFFFFFFFFF);
 
@@ -341,7 +389,6 @@ public class SimModifierResourceTests
             contextVersion: 5,
             publicKeys: publicKeys,
             externalKeys: externalKeys,
-            objectData: objectData,
             version: 7,
             gender: 2,
             region: 3,
@@ -612,11 +659,6 @@ public class SimModifierResourceTests
             new(uint.MaxValue, uint.MaxValue, ulong.MaxValue),
             new(0, 0, 0),
         };
-        var objectData = new ContextObjectEntry[]
-        {
-            new(uint.MaxValue, uint.MaxValue),
-            new(0, 0),
-        };
         var boneEntries = new SimModifierBoneEntry[]
         {
             new(uint.MaxValue, float.MaxValue),
@@ -627,7 +669,6 @@ public class SimModifierResourceTests
         var data = CreateValidData(
             contextVersion: uint.MaxValue,
             publicKeys: publicKeys,
-            objectData: objectData,
             version: SimModifierResource.SubRegionVersion - 1, // largest version without the v144 sub-region
             gender: uint.MaxValue,
             region: uint.MaxValue,
@@ -698,11 +739,25 @@ public class SimModifierResourceTests
         resource.ContextData.DelayLoadKeys.Add(new ResourceKey(7, 8, 9));
         resource.ContextData.ObjectData.Add(new ContextObjectEntry(100, 200));
 
-        // Assert
+        // Assert - the object data held the body entry before the add
         resource.ContextData.PublicKeys.Should().HaveCount(1);
         resource.ContextData.ExternalKeys.Should().HaveCount(1);
         resource.ContextData.DelayLoadKeys.Should().HaveCount(1);
-        resource.ContextData.ObjectData.Should().HaveCount(1);
+        resource.ContextData.ObjectData.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public void Serialize_AfterObjectDataModification_WritesTheBodyEntry()
+    {
+        // The writer derives the one object entry from the content (TS4 MorphMaker SMOD.cs lines 140-141), so an
+        // edit of the list does not survive, as on BGEO.
+        var resource = new SimModifierResource(TestKey, CreateValidData());
+        resource.ContextData.ObjectData.Add(new ContextObjectEntry(100, 200));
+
+        var reloaded = new SimModifierResource(TestKey, resource.Data);
+
+        resource.ContextData.ObjectData.Should().Equal(new ContextObjectEntry(28, 68));
+        reloaded.ContextData.ObjectData.Should().Equal(new ContextObjectEntry(28, 68));
     }
 
     [Fact]
@@ -751,8 +806,159 @@ public class SimModifierResourceTests
 
         var resource = new SimModifierResource(TestKey, data);
 
-        resource.SubRegion.Should().Be(5);
+        resource.SubRegion.Should().Be((SimSubRegion)5);
         resource.BonePoseKey.Instance.Should().Be(instance);
+        resource.Data.ToArray().Should().Equal(data);
+    }
+
+    /// <summary>
+    /// After a change of the bone list the one object entry is (header + 8, body length): the values that TS4
+    /// MorphMaker writes (legacy_references/TS4MorphMaker/src/SMOD.cs lines 140-141) and that all game data holds.
+    /// Legacy writes the stored entry (SimModifierResource.cs lines 127-143), which then has the old length.
+    /// </summary>
+    [Fact]
+    public void Serialize_AfterBoneListChange_RecomputesTheObjectEntry()
+    {
+        var publicKeys = new ResourceKey[] { new(0xC5F6763E, 0, 0x1234) };
+        var resource = new SimModifierResource(TestKey, CreateValidData(publicKeys: publicKeys, version: 144 - 32));
+        // header 20 + 16 (one key), entry at 36 + 8 = 44, body 16 + 48 + 4 = 68 at version 112
+        resource.ContextData.ObjectData.Should().Equal(new ContextObjectEntry(44, 68));
+
+        resource.AddBoneEntry(new SimModifierBoneEntry(0xAAAA, 1f));
+        resource.AddBoneEntry(new SimModifierBoneEntry(0xBBBB, 2f));
+        var added = resource.Data.ToArray();
+
+        added.Should().HaveCount(44 + 68 + 16);
+        BitConverter.ToUInt32(added, 36).Should().Be(44);
+        BitConverter.ToUInt32(added, 40).Should().Be(68 + 16);
+        resource.ContextData.ObjectData.Should().Equal(new ContextObjectEntry(44, 68 + 16));
+        new SimModifierResource(TestKey, added).BoneEntries.Should().HaveCount(2);
+
+        resource.ClearBoneEntries();
+        var cleared = resource.Data.ToArray();
+
+        cleared.Should().HaveCount(44 + 68);
+        BitConverter.ToUInt32(cleared, 40).Should().Be(68);
+        new SimModifierResource(TestKey, cleared).BoneEntries.Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// A change of <see cref="SimModifierResource.Version"/> from 112 to 144 adds the 4-byte sub-region
+    /// (TS4 MorphMaker SMOD.cs lines 141 and 146), and the object entry takes the new length.
+    /// </summary>
+    [Fact]
+    public void Serialize_VersionChangeTo144_AddsSubRegionAndUpdatesTheLength()
+    {
+        var data = CreateValidData(version: 112, boneEntries: [new SimModifierBoneEntry(1, 1f)]);
+        var resource = new SimModifierResource(TestKey, data);
+
+        resource.Version = SimModifierResource.SubRegionVersion;
+        resource.SubRegion = SimSubRegion.TailRing;
+        var written = resource.Data.ToArray();
+
+        written.Should().HaveCount(data.Length + 4);
+        BitConverter.ToUInt32(written, 24).Should().Be(68 + 8 + 4);
+        var reloaded = new SimModifierResource(TestKey, written);
+        reloaded.Version.Should().Be(144);
+        reloaded.SubRegion.Should().Be(SimSubRegion.TailRing);
+        reloaded.BoneEntries.Should().Equal(new SimModifierBoneEntry(1, 1f));
+    }
+
+    /// <summary>
+    /// The bytes that TS4 MorphMaker writes for a new SMOD: <c>new SMOD()</c> (SMOD.cs lines 89-105) and
+    /// <c>Write</c> (SMOD.cs lines 127-157), built here by hand in that order.
+    /// </summary>
+    [Fact]
+    public void Parse_MorphMakerDefaultSmod_ReadsAndRoundTrips()
+    {
+        using var ms = new MemoryStream();
+        using var w = new BinaryWriter(ms);
+        w.Write(3u);                                // contextVersion
+        w.Write(1); w.Write(0); w.Write(0); w.Write(1); // public, external, BGEO key counts, then the object count 1
+        w.Write(0UL); w.Write(0u); w.Write(0u);     // public key TGI(0, 0, 0) in ITG order
+        w.Write(20u + 16 + 8);                      // object position: 20 + keys * 16 + 8 = 44
+        w.Write(16u + 4 + 48 + 4);                  // object length: 16 + 4 (version >= 144) + 48 + 4 + 0 bones = 72
+        w.Write(0x90u);                             // version
+        w.Write(0u);                                // AgeGender.None
+        w.Write(0u);                                // SimRegion.EYES
+        w.Write(0u);                                // SimSubRegion.None
+        w.Write(0u);                                // no BGEO key: BgeoLinkTag.NoBGEO
+        for (int i = 0; i < 3; i++)
+        {
+            w.Write(0UL); w.Write(0u); w.Write(0u); // bone pose, shape and normal keys TGI(0, 0, 0)
+        }
+        w.Write(0);                                 // no bone entries
+        var data = ms.ToArray();
+        data.Should().HaveCount(44 + 72);
+
+        var resource = new SimModifierResource(TestKey, data);
+
+        resource.ContextData.Version.Should().Be(3);
+        resource.ContextData.PublicKeys.Should().Equal(new ResourceKey(0, 0, 0));
+        resource.ContextData.ObjectData.Should().Equal(new ContextObjectEntry(44, 72));
+        resource.Version.Should().Be(0x90);
+        resource.Region.Should().Be(SimRegion.Eyes);
+        resource.SubRegion.Should().Be(SimSubRegion.None);
+        resource.LinkTag.Should().Be(0);
+        resource.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void Parse_TrailingBytesInsideTheObjectEntry_ThrowsResourceFormatException()
+    {
+        // Every game and mod SMOD ends right after the bone list. Here the object entry covers the extra byte, so the
+        // end check after the bone list refuses it.
+        var data = WithBodyEntry([.. CreateValidData(), 0]);
+
+        Action act = () => _ = new SimModifierResource(TestKey, data);
+
+        act.Should().Throw<ResourceFormatException>().WithMessage("*1 unexpected bytes after the bone entries*");
+    }
+
+    [Fact]
+    public void Parse_TrailingBytesOutsideTheObjectEntry_ThrowsResourceFormatException()
+    {
+        // The object entry covers the body only, so the object entry check refuses the extra bytes.
+        byte[] data = [.. CreateValidData(), 0, 0, 0, 0];
+
+        Action act = () => _ = new SimModifierResource(TestKey, data);
+
+        act.Should().Throw<ResourceFormatException>().WithMessage("*does not follow*");
+    }
+
+    /// <summary>
+    /// <see cref="SimModifierResource.BlendGeometryLinkTag"/> is TS4 MorphMaker <c>BgeoLinkTag.UseBGEO</c>
+    /// (Enums.cs line 255). With one delay-load key (a BGEO, 0x067CAA11), as in game data, the link tag is kept.
+    /// </summary>
+    [Fact]
+    public void Parse_BlendGeometryLinkTagWithOneDelayLoadKey_KeepsTheValue()
+    {
+        SimModifierResource.BlendGeometryLinkTag.Should().Be(0x30000001);
+        var bgeo = new ResourceKey(0x067CAA11, 0, 0x1234567890ABCDEF);
+        var data = CreateValidData(contextVersion: 3, delayLoadKeys: [bgeo],
+            version: 144 - 32, linkTag: SimModifierResource.BlendGeometryLinkTag);
+
+        var resource = new SimModifierResource(TestKey, data);
+
+        resource.ContextData.DelayLoadKeys.Should().Equal(bgeo);
+        resource.LinkTag.Should().Be(SimModifierResource.BlendGeometryLinkTag);
+        resource.Data.ToArray().Should().Equal(data);
+    }
+
+    /// <summary>
+    /// Region 52 is TS4 MorphMaker <c>CUSTOM_Breasts</c> (Enums.cs lines 138-140). The game has no such region, and
+    /// 7 SMODs of the sample mods hold it, so it must read and write back as it is.
+    /// </summary>
+    [Fact]
+    public void Parse_MorphMakerCustomRegion_RoundTrips()
+    {
+        var data = CreateValidData(contextVersion: 3, version: 144 - 32, region: 52,
+            boneEntries: [new SimModifierBoneEntry(0x1234, 0.5f)]);
+
+        var resource = new SimModifierResource(TestKey, data);
+
+        resource.Region.Should().Be((SimRegion)52);
+        Enum.IsDefined(resource.Region).Should().BeFalse();
         resource.Data.ToArray().Should().Equal(data);
     }
 }

@@ -12,6 +12,12 @@ namespace TS4Tools.Wrappers.CasPartResource;
 /// example "Wings" for 33). The docs of <see cref="Mouth"/>, <see cref="Hands"/>, <see cref="Feet"/> and
 /// <see cref="ForeLegs"/> give the alias.
 /// </summary>
+/// <remarks>
+/// TS4 MorphMaker also defines custom regions from 50 to 72 (<c>CUSTOM_MaleParts</c> to <c>CUSTOM_Misc5</c>,
+/// legacy_references/TS4MorphMaker/src/Enums.cs lines 138-160) for the sliders that it makes. The game scripts define no
+/// such value, so they are not members here. Some mods hold them (7 SMODs of the sample mods hold 52,
+/// <c>CUSTOM_Breasts</c>), and a wrapper keeps such a value as it is.
+/// </remarks>
 public enum SimRegion : uint
 {
     /// <summary>Eyes.</summary>
