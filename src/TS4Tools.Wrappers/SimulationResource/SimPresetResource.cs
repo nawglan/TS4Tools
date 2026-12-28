@@ -311,8 +311,8 @@ public sealed class SimPresetResource : TypedResource
     }
 
     /// <summary>Adds a tag at the end of <see cref="Tags"/>.</summary>
-    /// <exception cref="InvalidOperationException">The resource is empty, or the version is 1 (no tags).</exception>
-    /// <exception cref="ArgumentOutOfRangeException">The version is 2, and the value does not fit in 16 bits.</exception>
+    /// <exception cref="InvalidOperationException">The resource is empty, the version is 1 (no tags), or the version is
+    /// 2 and the value does not fit in 16 bits.</exception>
     public void AddTag(CaspFlag tag)
     {
         RequireTag(tag);
@@ -321,8 +321,8 @@ public sealed class SimPresetResource : TypedResource
     }
 
     /// <summary>Replaces the tag at <paramref name="index"/>.</summary>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="index"/> is not an index of <see cref="Tags"/>, or
-    /// the version is 2 and the value does not fit in 16 bits.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="index"/> is not an index of <see cref="Tags"/>.</exception>
+    /// <exception cref="InvalidOperationException">The version is 2, and the value does not fit in 16 bits.</exception>
     public void SetTag(int index, CaspFlag tag)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(index);
@@ -412,15 +412,18 @@ public sealed class SimPresetResource : TypedResource
         // The setters and the list methods keep each field in line with the version. A property grid replaces list
         // items in place, without those methods, so the items are checked here.
         bool v5 = _version >= Version5;
-        if (_swatchColors.Count > (v5 ? MaxSwatchColors : 0))
+        if (v5 && _swatchColors.Count > MaxSwatchColors)
             throw new InvalidOperationException(
-                $"{Name} version {_version} holds at most {(v5 ? MaxSwatchColors : 0)} colors, and the preset has {_swatchColors.Count}.");
+                $"{Name} version {_version} holds at most {MaxSwatchColors} colors, and the preset has {_swatchColors.Count}. Remove colors.");
+        if (!v5 && _swatchColors.Count > 0)
+            throw new InvalidOperationException(
+                $"{Name} version {_version} has no colors, and the preset has {_swatchColors.Count}. Remove them, or set {nameof(Version)} to {Version5}.");
         if (_version < Version2 && _tags.Count > 0)
-            throw new InvalidOperationException($"{Name} version {_version} has no tags, and the preset has {_tags.Count}.");
+            throw new InvalidOperationException(
+                $"{Name} version {_version} has no tags, and the preset has {_tags.Count}. Remove them, or set {nameof(Version)} to {Version2} or later.");
         int badTag = v5 ? -1 : _tags.FindIndex(t => t.Value > ushort.MaxValue);
         if (badTag >= 0)
-            throw new InvalidOperationException(
-                $"{Name} version {_version} stores tag values in 16 bits, and tag {badTag} has the value 0x{_tags[badTag].Value:X}.");
+            throw new InvalidOperationException(TagWidthMessage($"tag {badTag}", _tags[badTag].Value));
 
         // Version 5: legacy_references/TS4MorphMaker/src/SPRE.cs lines 67-89 and 125-136. Versions 1 and 2 write the
         // fields that Parse reads, in the same order.
@@ -465,17 +468,25 @@ public sealed class SimPresetResource : TypedResource
     {
         RequireNotEmpty();
         if (_version < Version5)
-            throw new InvalidOperationException($"{Name} version {_version} has no colors. They start at version {Version5}.");
+            throw new InvalidOperationException(
+                $"{Name} version {_version} has no colors. They start at version {Version5}. Set {nameof(Version)} to {Version5} first.");
     }
 
     private void RequireTag(CaspFlag tag)
     {
         RequireNotEmpty();
         if (_version < Version2)
-            throw new InvalidOperationException($"{Name} version {_version} has no tags. They start at version {Version2}.");
+            throw new InvalidOperationException(
+                $"{Name} version {_version} has no tags. They start at version {Version2}. Set {nameof(Version)} to {Version2} or later first.");
         if (_version < Version5 && tag.Value > ushort.MaxValue)
-            throw new ArgumentOutOfRangeException(nameof(tag), tag.Value, $"{Name} version {_version} stores tag values in 16 bits.");
+            throw new InvalidOperationException(TagWidthMessage("the new tag", tag.Value));
     }
+
+    // The refusal of a tag value that does not fit in 16 bits, from a list method or from the writer (an item that a
+    // property grid changed in place). Both remedies work in both places.
+    private string TagWidthMessage(string subject, uint value) =>
+        $"{Name} version {_version} stores tag values in 16 bits, and {subject} has the value 0x{value:X}. Set "
+        + $"{nameof(Version)} to {Version5} first, or give the tag a value of 0x{ushort.MaxValue:X} or less.";
 
     private static void RequireZero<T>(T? field, string property, uint newVersion) where T : struct
     {
@@ -499,7 +510,8 @@ public sealed class SimPresetResource : TypedResource
         if (_version >= Version5 && !value.HasValue)
             throw new ArgumentNullException(property, $"{Name} version {_version} holds {property}, so it cannot be null.");
         if (_version < Version5 && value.HasValue)
-            throw new InvalidOperationException($"{Name} version {_version} has no {property}. The field starts at version {Version5}.");
+            throw new InvalidOperationException(
+                $"{Name} version {_version} has no {property}. The field starts at version {Version5}. Set {nameof(Version)} to {Version5} first.");
         field = value;
         OnChanged();
     }

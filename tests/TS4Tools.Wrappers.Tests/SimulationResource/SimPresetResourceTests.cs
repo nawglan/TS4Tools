@@ -555,8 +555,12 @@ public class SimPresetResourceTests
         var v5 = new SimPresetResource(Key, Version5());
 
         ((Action)(() => v1.AddTag(new CaspFlag(0x6D, 1)))).Should().Throw<InvalidOperationException>().WithMessage("*no tags*");
-        ((Action)(() => v2.AddTag(new CaspFlag(0x6D, 0x10000)))).Should().Throw<ArgumentOutOfRangeException>()
+        // A refusal whose cause is the version is an InvalidOperationException in every version. A bad index is an
+        // ArgumentOutOfRangeException, so that a caller can tell the two apart.
+        ((Action)(() => v2.AddTag(new CaspFlag(0x6D, 0x10000)))).Should().Throw<InvalidOperationException>()
             .WithMessage("*16 bits*");
+        ((Action)(() => v2.SetTag(0, new CaspFlag(0x6D, 0x10000)))).Should().Throw<InvalidOperationException>();
+        ((Action)(() => v2.SetTag(5, new CaspFlag(0x6D, 1)))).Should().Throw<ArgumentOutOfRangeException>();
         ((Action)(() => v2.AddSwatchColor(0xFF000000))).Should().Throw<InvalidOperationException>().WithMessage("*no colors*");
         ((Action)(() => v2.PrototypeId = 1)).Should().Throw<InvalidOperationException>()
             .WithMessage("*version 2 has no PrototypeId*");
@@ -589,7 +593,37 @@ public class SimPresetResourceTests
 
         var act = () => preset.Data;
 
-        act.Should().Throw<InvalidOperationException>().WithMessage("*tag 0 has the value 0x10000*");
+        act.Should().Throw<InvalidOperationException>()
+            .WithMessage("*tag 0 has the value 0x10000. Set Version to 5 first, or give the tag a value of 0xFFFF or less.");
+        // The remedy that the message names makes the data write again.
+        preset.Version = 5;
+        new SimPresetResource(Key, preset.Data).Tags[0].Should().Be(new CaspFlag(0x6D, 0x10000));
+    }
+
+    [Fact]
+    public void VersionRefusals_NameTheStepThatWorks()
+    {
+        // Each refusal names a step. The test does that step and repeats the edit.
+        var preset = new SimPresetResource(Key, Version1());
+        var tag = new CaspFlag(0x6D, 0x10000);
+
+        ((Action)(() => preset.AddTag(tag))).Should().Throw<InvalidOperationException>()
+            .WithMessage("*has no tags. They start at version 2. Set Version to 2 or later first.");
+        preset.Version = 2;
+        ((Action)(() => preset.AddTag(tag))).Should().Throw<InvalidOperationException>()
+            .WithMessage("*the new tag has the value 0x10000. Set Version to 5 first, or give the tag a value of 0xFFFF or less.");
+        ((Action)(() => preset.AddSwatchColor(0xFF000000))).Should().Throw<InvalidOperationException>()
+            .WithMessage("*Set Version to 5 first.");
+        ((Action)(() => preset.PrototypeId = 7)).Should().Throw<InvalidOperationException>()
+            .WithMessage("*Set Version to 5 first.");
+        preset.Version = 5;
+        preset.AddTag(tag);
+        preset.AddSwatchColor(0xFF000000);
+        preset.PrototypeId = 7;
+        var reread = new SimPresetResource(Key, preset.Data);
+        reread.Tags.Should().Equal(tag);
+        reread.SwatchColors.Should().Equal(0xFF000000u);
+        reread.PrototypeId.Should().Be(7ul);
     }
 
     [Fact]

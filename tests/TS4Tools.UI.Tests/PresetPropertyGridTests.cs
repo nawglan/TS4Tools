@@ -93,9 +93,16 @@ public sealed class PresetPropertyGridTests
         vm.IsResourceDirty.Should().BeTrue();
         vm.CommitCommand.Execute(null);
 
-        vm.StatusMessage.Should().StartWith("Commit error: CAS preset version 7 stores tag values in 16 bits");
+        vm.StatusMessage.Should().StartWith("Commit error: CAS preset version 7 stores tag values in 16 bits")
+            .And.EndWith("Set Version to 10 or later first, or give the tag a value of 0xFFFF or less.");
         vm.IsResourceDirty.Should().BeTrue("the edit stays in the editor");
         (await package.GetResourceDataAsync(package.Find(CpreKey)!)).ToArray().Should().Equal(stored);
+
+        // The remedy that the message names works in the grid.
+        Child(tags.Children[0], nameof(CaspFlag.Value)).Value = "0x0000FFFF";
+        vm.CommitCommand.Execute(null);
+        vm.IsResourceDirty.Should().BeFalse();
+        new CasPresetResource(CpreKey, await package.GetResourceDataAsync(package.Find(CpreKey)!)).Tags[0].Value.Should().Be(0xFFFFu);
     }
 
     [Fact]

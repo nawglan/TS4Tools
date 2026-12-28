@@ -299,7 +299,7 @@ public sealed class GeomBlock : RcolBlock
         // (legacy_references/TS4MorphMaker/src/GEOM.cs lines 194-197 and 1405-1414), but a slot ray has 66 bytes
         // from version 14, and for version 15 it leaves out the geometry state list (4 + 20 x count bytes). Its
         // own reader ignores the offset. s4pi checks the offset, so this code does too (s4pi wins over
-        // MorphMaker). Whether the game reads the offset is not verified.
+        // MorphMaker). Whether the game reads the offset is not verified. Issue #398 tracks it.
         if (pos != tgiAbsolutePos)
             throw new InvalidDataException($"GEOM TGI list position 0x{tgiAbsolutePos:X8}, actual 0x{pos:X8}");
         ParseTgiBlocks(data, tgiAbsolutePos, tgiSize);

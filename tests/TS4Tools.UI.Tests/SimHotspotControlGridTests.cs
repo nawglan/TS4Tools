@@ -118,7 +118,7 @@ public sealed class SimHotspotControlGridTests
 
         Row(grid, nameof(SimHotspotControlResource.Species)).Value = "Human";
 
-        grid.StatusMessage.Should().StartWith("Not changed: Species:").And.Contain("set Version first");
+        grid.StatusMessage.Should().StartWith("Not changed: Species:").And.Contain("set Version to 14 or later first");
         hotspot.Species.Should().BeNull();
         hotspot.Data.ToArray().Should().Equal(stored);
     }

@@ -59,6 +59,29 @@ public sealed class SculptResource : TypedResource
     /// <summary>The full body version (the one that TS4 MorphMaker writes, Sculpt.cs line 105).</summary>
     public const uint FullVersion = 0xB0;
 
+    /// <summary>
+    /// The value of <see cref="SpecularKey"/> that means "no specular texture": the type 0xBA856C78 (RLES), group 0 and
+    /// instance 0. A version 96 sculpt reads this value, a set to 176 gives it, and a set to 96 requires it.
+    /// </summary>
+    /// <remarks>
+    /// Game data (December 2026), all 931 distinct version 176 sculpts: every one holds this type and group 0 in the
+    /// key. 888 of them hold instance 0, which is the game's form of "no texture", and 43 name a texture. None holds
+    /// the key 0:0:0, so this wrapper does not use 0:0:0 as the absent value. Source for the new-sculpt
+    /// default: legacy_references/TS4MorphMaker/src/Sculpt.cs lines 109-111.
+    /// </remarks>
+    public static readonly ResourceKey NoSpecularKey = new(0xBA856C78, 0, 0);
+
+    /// <summary>
+    /// The value of <see cref="BumpMapKey"/> that means "no bump map": the type 0x00B2D882 (DDS), group 0 and instance
+    /// 0. A version 96 sculpt reads this value, a set to 176 gives it, and a set to 96 requires it.
+    /// </summary>
+    /// <remarks>
+    /// Game data (December 2026), all 931 distinct version 176 sculpts: every one holds this type and group 0 in the
+    /// key. 888 of them hold instance 0, which is the game's form of "no texture", and 43 name a texture. None holds
+    /// the key 0:0:0.
+    /// </remarks>
+    public static readonly ResourceKey NoBumpMapKey = new(0x00B2D882, 0, 0);
+
     private const string Name = "Sculpt";
     private const int KeySize = 16;          // ITG: instance (8) + type (4) + group (4)
     private const int BoneEntrySize = 8;     // bone hash (4) + multiplier (4)
@@ -95,12 +118,13 @@ public sealed class SculptResource : TypedResource
     /// </summary>
     /// <remarks>
     /// <para>The setter takes 96 or 176 only. A set to 176 gives the fields that version 96 does not have the values
-    /// that a version 96 resource reads as: <see cref="SubRegion"/> <see cref="SimSubRegion.None"/>, the key 0:0:0 for
-    /// <see cref="SpecularKey"/>, <see cref="BumpMapKey"/> and <see cref="BoneDeltaKey"/>, and no bone entries.</para>
+    /// that a version 96 resource reads as: <see cref="SubRegion"/> <see cref="SimSubRegion.None"/>,
+    /// <see cref="NoSpecularKey"/> for <see cref="SpecularKey"/>, <see cref="NoBumpMapKey"/> for
+    /// <see cref="BumpMapKey"/>, the key 0:0:0 for <see cref="BoneDeltaKey"/> (846 of the 931 version 176 sculpts of the
+    /// game hold it), and no bone entries.</para>
     /// <para>A set to 96 refuses while one of those fields has another value, or while <see cref="BoneEntries"/> is not
     /// empty, so that no value is lost without notice. Set the field to its default, or remove the bone entries, first.
-    /// A new sculpt has the specular and bump map keys of TS4 MorphMaker (their types with instance 0, see
-    /// <see cref="InitializeDefaults"/>), so set those two keys to 0:0:0 before a set to 96.</para>
+    /// A new sculpt holds those defaults, so it needs no other step before a set to 96.</para>
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">The value is not 96 or 176.</exception>
     /// <exception cref="InvalidOperationException">A field that version 96 does not have is not at its default.</exception>
@@ -116,14 +140,16 @@ public sealed class SculptResource : TypedResource
                     $"{Name} version {value} has no verified layout (only {ShortVersion} and {FullVersion} are supported)");
             if (value == ShortVersion)
             {
-                RequireShortDefault(_subRegion, nameof(SubRegion), "None");
-                RequireShortDefault(_specularKey, nameof(SpecularKey), "0:0:0");
-                RequireShortDefault(_bumpMapKey, nameof(BumpMapKey), "0:0:0");
-                RequireShortDefault(_boneDeltaKey, nameof(BoneDeltaKey), "0:0:0");
+                RequireShortDefault(_subRegion, SimSubRegion.None, nameof(SubRegion));
+                RequireShortDefault(_specularKey, NoSpecularKey, nameof(SpecularKey));
+                RequireShortDefault(_bumpMapKey, NoBumpMapKey, nameof(BumpMapKey));
+                RequireShortDefault(_boneDeltaKey, default, nameof(BoneDeltaKey));
                 if (_boneEntries.Count != 0)
                     throw new InvalidOperationException(
                         $"{Name} version {ShortVersion} has no bone entries, and the sculpt has {_boneEntries.Count}. Remove them first.");
             }
+            // A version 96 sculpt holds the absent value in every field that it lacks (the reader and the setters keep
+            // it so), so a set to 176 needs to change no field.
             _version = value;
             OnChanged();
         }
@@ -151,7 +177,7 @@ public sealed class SculptResource : TypedResource
     public SimSubRegion SubRegion
     {
         get => _subRegion;
-        set => SetFull(ref _subRegion, value, nameof(SubRegion));
+        set => SetFull(ref _subRegion, value, SimSubRegion.None, nameof(SubRegion));
     }
 
     /// <summary>
@@ -172,25 +198,25 @@ public sealed class SculptResource : TypedResource
     }
 
     /// <summary>
-    /// The specular key (type 0xBA856C78, RLES, in game data). Version 96 has no such field: it reads as the key 0:0:0,
-    /// and the setter refuses another value.
+    /// The specular key (type 0xBA856C78, RLES, in game data). <see cref="NoSpecularKey"/> means no texture. Version 96
+    /// has no such field: it reads as <see cref="NoSpecularKey"/>, and the setter refuses another value.
     /// </summary>
-    /// <exception cref="InvalidOperationException">The version is 96, and the value is not the key 0:0:0.</exception>
+    /// <exception cref="InvalidOperationException">The version is 96, and the value is not <see cref="NoSpecularKey"/>.</exception>
     public ResourceKey SpecularKey
     {
         get => _specularKey;
-        set => SetFull(ref _specularKey, value, nameof(SpecularKey));
+        set => SetFull(ref _specularKey, value, NoSpecularKey, nameof(SpecularKey));
     }
 
     /// <summary>
-    /// The bump map key (type 0x00B2D882, DDS, in game data). Version 96 has no such field: it reads as the key 0:0:0,
-    /// and the setter refuses another value.
+    /// The bump map key (type 0x00B2D882, DDS, in game data). <see cref="NoBumpMapKey"/> means no texture. Version 96
+    /// has no such field: it reads as <see cref="NoBumpMapKey"/>, and the setter refuses another value.
     /// </summary>
-    /// <exception cref="InvalidOperationException">The version is 96, and the value is not the key 0:0:0.</exception>
+    /// <exception cref="InvalidOperationException">The version is 96, and the value is not <see cref="NoBumpMapKey"/>.</exception>
     public ResourceKey BumpMapKey
     {
         get => _bumpMapKey;
-        set => SetFull(ref _bumpMapKey, value, nameof(BumpMapKey));
+        set => SetFull(ref _bumpMapKey, value, NoBumpMapKey, nameof(BumpMapKey));
     }
 
     /// <summary>
@@ -218,14 +244,15 @@ public sealed class SculptResource : TypedResource
     }
 
     /// <summary>
-    /// The bone delta key (type 0x0355E0A6 or 0 in game data). Version 96 has no such field: it reads as the key 0:0:0,
-    /// and the setter refuses another value.
+    /// The bone delta key (type 0x0355E0A6 or 0 in game data: the key 0:0:0 means no bone delta, and 846 of the 931
+    /// version 176 sculpts of the game hold it). Version 96 has no such field: it reads as the key 0:0:0, and the
+    /// setter refuses another value.
     /// </summary>
     /// <exception cref="InvalidOperationException">The version is 96, and the value is not the key 0:0:0.</exception>
     public ResourceKey BoneDeltaKey
     {
         get => _boneDeltaKey;
-        set => SetFull(ref _boneDeltaKey, value, nameof(BoneDeltaKey));
+        set => SetFull(ref _boneDeltaKey, value, default, nameof(BoneDeltaKey));
     }
 
     /// <summary>
@@ -296,31 +323,32 @@ public sealed class SculptResource : TypedResource
         OnChanged();
     }
 
-    // A field that version 96 does not have: on version 96 only its default is accepted (the value that the reader
-    // gives it), so that the writer never drops a value.
-    private void SetFull<T>(ref T field, T value, string property) where T : struct
+    // A field that version 96 does not have: on version 96 only its absent value is accepted (the value that the
+    // reader gives it), so that the writer never drops a value.
+    private void SetFull<T>(ref T field, T value, T absent, string property) where T : struct
     {
         if (EqualityComparer<T>.Default.Equals(field, value))
             return;
-        if (_version == ShortVersion && !EqualityComparer<T>.Default.Equals(value, default))
+        if (_version == ShortVersion && !EqualityComparer<T>.Default.Equals(value, absent))
             throw new InvalidOperationException(
                 $"{Name} version {ShortVersion} has no {property} field: set Version to {FullVersion} first");
         field = value;
         OnChanged();
     }
 
-    private static void RequireShortDefault<T>(T value, string property, string defaultText) where T : struct
+    private static void RequireShortDefault<T>(T value, T absent, string property) where T : struct
     {
-        if (!EqualityComparer<T>.Default.Equals(value, default))
+        if (!EqualityComparer<T>.Default.Equals(value, absent))
             throw new InvalidOperationException(
-                $"{Name} version {ShortVersion} has no {property} field: set {property} to {defaultText} first (it is {value})");
+                $"{Name} version {ShortVersion} has no {property} field: set {property} to {absent} first (it is {value})");
     }
 
     /// <inheritdoc/>
     /// <remarks>
     /// A new resource gets the header of the game data (version 3, the resource's own key as the only public key)
     /// and the body defaults of the TS4 MorphMaker constructor (Sculpt.cs lines 97-117): version 176, region
-    /// <see cref="SimRegion.Eyes"/>, and texture, specular and bump map keys with their types and instance 0.
+    /// <see cref="SimRegion.Eyes"/>, and texture, specular and bump map keys with their types and instance 0
+    /// (<see cref="NoSpecularKey"/> and <see cref="NoBumpMapKey"/> for the last two).
     /// Planned difference from legacy: s4pi has no counterpart, and MorphMaker uses the key 0:0:0 as the public key
     /// (Sculpt.cs line 100). This wrapper uses the resource's own key, because every game resource holds that.
     /// A new resource writes data that this wrapper reads back.
@@ -330,8 +358,8 @@ public sealed class SculptResource : TypedResource
         ContextData.PublicKeys.Add(Key);
         // Source: Sculpt.cs lines 109-111 (RLE2, RLES and DDS types; Enums.cs lines 238-240).
         _textureKey = new ResourceKey(0x3453CF95, 0, 0);
-        _specularKey = new ResourceKey(0xBA856C78, 0, 0);
-        _bumpMapKey = new ResourceKey(0x00B2D882, 0, 0);
+        _specularKey = NoSpecularKey;
+        _bumpMapKey = NoBumpMapKey;
     }
 
     /// <inheritdoc/>
@@ -365,8 +393,8 @@ public sealed class SculptResource : TypedResource
         _subRegion = full ? (SimSubRegion)reader.ReadUInt32() : SimSubRegion.None;
         _linkTag = reader.ReadUInt32();
         _textureKey = ReadKey(ref reader);
-        _specularKey = full ? ReadKey(ref reader) : default;
-        _bumpMapKey = full ? ReadKey(ref reader) : default;
+        _specularKey = full ? ReadKey(ref reader) : NoSpecularKey;
+        _bumpMapKey = full ? ReadKey(ref reader) : NoBumpMapKey;
         _unknown = reader.ReadByte();
         _deformerMapShapeKey = ReadKey(ref reader);
         _deformerMapNormalKey = ReadKey(ref reader);
@@ -405,7 +433,7 @@ public sealed class SculptResource : TypedResource
         // read-only list.
         if (ContextData.Version != SupportedContextVersion)
             throw new InvalidOperationException(
-                $"{Name} can only be written as ContexData version 0x{SupportedContextVersion:X} (got 0x{ContextData.Version:X})");
+                $"{Name} can only be written as ContexData version 0x{SupportedContextVersion:X} (got 0x{ContextData.Version:X}): set ContextData.Version back to {SupportedContextVersion}");
 
         bool full = Version == FullVersion;
 

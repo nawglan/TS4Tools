@@ -239,11 +239,12 @@ public sealed class CasPresetResource : TypedResource
             if (value >= Version9 && entryRegionsBefore)
             {
                 // Version 9 and later hold no region for each entry. A region that equals the preset's region is what
-                // a lower version gets back (see below), so only another region is lost.
-                int sculpt = _sculpts.FindIndex(s => s.Region != _region);
+                // a lower version gets back (see below), so only another region is lost. An entry with no region (a
+                // list item that a property grid changed in place) has nothing to lose.
+                int sculpt = _sculpts.FindIndex(s => s.Region is { } r && r != _region);
                 if (sculpt >= 0)
                     throw new InvalidOperationException(EntryRegionLossMessage("sculpt", sculpt, _sculpts[sculpt].Region, value));
-                int modifier = _modifiers.FindIndex(m => m.Region != _region);
+                int modifier = _modifiers.FindIndex(m => m.Region is { } r && r != _region);
                 if (modifier >= 0)
                     throw new InvalidOperationException(EntryRegionLossMessage("modifier", modifier, _modifiers[modifier].Region, value));
             }
@@ -524,8 +525,8 @@ public sealed class CasPresetResource : TypedResource
     #region Sculpts, modifiers and tags
 
     /// <summary>Adds a sculpt at the end of <see cref="Sculpts"/>.</summary>
-    /// <exception cref="ArgumentException">The region of the sculpt does not match the version (see <see cref="CasPresetSculpt.Region"/>).</exception>
-    /// <exception cref="InvalidOperationException">The resource is empty.</exception>
+    /// <exception cref="InvalidOperationException">The resource is empty, or the region of the sculpt does not match
+    /// the version (see <see cref="CasPresetSculpt.Region"/>).</exception>
     public void AddSculpt(CasPresetSculpt sculpt)
     {
         RequireEntryRegion(sculpt.Region, "sculpt");
@@ -535,7 +536,8 @@ public sealed class CasPresetResource : TypedResource
 
     /// <summary>Replaces the sculpt at <paramref name="index"/>.</summary>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="index"/> is not an index of <see cref="Sculpts"/>.</exception>
-    /// <exception cref="ArgumentException">The region of the sculpt does not match the version.</exception>
+    /// <exception cref="InvalidOperationException">The resource is empty, or the region of the sculpt does not match
+    /// the version.</exception>
     public void SetSculpt(int index, CasPresetSculpt sculpt)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(index);
@@ -583,8 +585,8 @@ public sealed class CasPresetResource : TypedResource
     }
 
     /// <summary>Adds a modifier at the end of <see cref="Modifiers"/>.</summary>
-    /// <exception cref="ArgumentException">The region of the modifier does not match the version (see <see cref="CasPresetModifier.Region"/>).</exception>
-    /// <exception cref="InvalidOperationException">The resource is empty.</exception>
+    /// <exception cref="InvalidOperationException">The resource is empty, or the region of the modifier does not match
+    /// the version (see <see cref="CasPresetModifier.Region"/>).</exception>
     public void AddModifier(CasPresetModifier modifier)
     {
         RequireEntryRegion(modifier.Region, "modifier");
@@ -594,7 +596,8 @@ public sealed class CasPresetResource : TypedResource
 
     /// <summary>Replaces the modifier at <paramref name="index"/>.</summary>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="index"/> is not an index of <see cref="Modifiers"/>.</exception>
-    /// <exception cref="ArgumentException">The region of the modifier does not match the version.</exception>
+    /// <exception cref="InvalidOperationException">The resource is empty, or the region of the modifier does not match
+    /// the version.</exception>
     public void SetModifier(int index, CasPresetModifier modifier)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(index);
@@ -642,8 +645,8 @@ public sealed class CasPresetResource : TypedResource
     }
 
     /// <summary>Adds a tag at the end of <see cref="Tags"/>.</summary>
-    /// <exception cref="ArgumentOutOfRangeException">The version is below 10, and the value does not fit in 16 bits.</exception>
-    /// <exception cref="InvalidOperationException">The resource is empty.</exception>
+    /// <exception cref="InvalidOperationException">The resource is empty, or the version is below 10 and the value does
+    /// not fit in 16 bits.</exception>
     public void AddTag(CaspFlag tag)
     {
         RequireTagValue(tag);
@@ -652,8 +655,9 @@ public sealed class CasPresetResource : TypedResource
     }
 
     /// <summary>Replaces the tag at <paramref name="index"/>.</summary>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="index"/> is not an index of <see cref="Tags"/>, or
-    /// the version is below 10 and the value does not fit in 16 bits.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="index"/> is not an index of <see cref="Tags"/>.</exception>
+    /// <exception cref="InvalidOperationException">The resource is empty, or the version is below 10 and the value does
+    /// not fit in 16 bits.</exception>
     public void SetTag(int index, CaspFlag tag)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(index);
@@ -793,15 +797,14 @@ public sealed class CasPresetResource : TypedResource
         bool entryRegions = _version < Version9;
         int badSculpt = _sculpts.FindIndex(s => s.Region.HasValue != entryRegions);
         if (badSculpt >= 0)
-            throw new InvalidOperationException(EntryRegionMessage("sculpt", badSculpt));
+            throw new InvalidOperationException(EntryRegionMessage("sculpt", $"sculpt {badSculpt}"));
         int badModifier = _modifiers.FindIndex(m => m.Region.HasValue != entryRegions);
         if (badModifier >= 0)
-            throw new InvalidOperationException(EntryRegionMessage("modifier", badModifier));
+            throw new InvalidOperationException(EntryRegionMessage("modifier", $"modifier {badModifier}"));
         bool wideTags = _version >= Version10;
         int badTag = wideTags ? -1 : _tags.FindIndex(t => t.Value > ushort.MaxValue);
         if (badTag >= 0)
-            throw new InvalidOperationException(
-                $"{Name} version {_version} stores tag values in 16 bits, and tag {badTag} has the value 0x{_tags[badTag].Value:X}.");
+            throw new InvalidOperationException(TagWidthMessage($"tag {badTag}", _tags[badTag].Value));
 
         // Source: legacy_references/TS4MorphMaker/src/CPRE.cs lines 148-205, 252-259, 288-296 and 326-337.
         using var ms = new MemoryStream();
@@ -871,9 +874,19 @@ public sealed class CasPresetResource : TypedResource
                 $"{Name} version {newVersion} has no {property}: set {property} to {defaultValue} first (it is {value}).");
     }
 
-    private string EntryRegionMessage(string what, int index) => _version < Version9
-        ? $"{Name} version {_version} needs a region for each {what}, and {what} {index} has none."
-        : $"{Name} version {_version} has no region for each {what}, and {what} {index} has one.";
+    // The refusal of an entry whose region does not fit the version, from a list method or from the writer (an item
+    // that a property grid changed in place). Each remedy works in both places: a raise of the version drops the
+    // regions, and a lower one gives each entry with no region the preset's region.
+    private string EntryRegionMessage(string what, string subject) => _version < Version9
+        ? $"{Name} version {_version} needs a region for each {what}, and {subject} has none. Give the {what} a region, "
+          + $"or set {nameof(Version)} to {Version9} or later first."
+        : $"{Name} version {_version} has no region for each {what}, and {subject} has one. Give the {what} no region "
+          + $"(null), or set {nameof(Version)} to {Version7} or {Version8} first.";
+
+    // The refusal of a tag value that does not fit in 16 bits, from a list method or from the writer.
+    private string TagWidthMessage(string subject, uint value) =>
+        $"{Name} version {_version} stores tag values in 16 bits, and {subject} has the value 0x{value:X}. Set "
+        + $"{nameof(Version)} to {Version10} or later first, or give the tag a value of 0x{ushort.MaxValue:X} or less.";
 
     private void RequireNotEmpty()
     {
@@ -889,7 +902,8 @@ public sealed class CasPresetResource : TypedResource
             throw new ArgumentNullException(property, $"{Name} version {_version} holds {property}, so it cannot be null.");
         if (!held && hasValue)
             throw new InvalidOperationException(
-                $"{Name} version {_version} has no {property}. The field starts at version {firstVersion}.");
+                $"{Name} version {_version} has no {property}. The field starts at version {firstVersion}. Set "
+                + $"{nameof(Version)} to {firstVersion}{(firstVersion < MaxSupportedVersion ? " or later" : "")} first.");
     }
 
     private void RequireEntryRegion(SimRegion? region, string what)
@@ -897,17 +911,14 @@ public sealed class CasPresetResource : TypedResource
         RequireNotEmpty();
         bool entryRegions = _version < Version9;
         if (region.HasValue != entryRegions)
-            throw new ArgumentException(entryRegions
-                ? $"{Name} version {_version} needs a region for each {what}."
-                : $"{Name} version {_version} has no region for each {what}: the region must be null.", what);
+            throw new InvalidOperationException(EntryRegionMessage(what, $"the new {what}"));
     }
 
     private void RequireTagValue(CaspFlag tag)
     {
         RequireNotEmpty();
         if (_version < Version10 && tag.Value > ushort.MaxValue)
-            throw new ArgumentOutOfRangeException(nameof(tag), tag.Value,
-                $"{Name} version {_version} stores tag values in 16 bits.");
+            throw new InvalidOperationException(TagWidthMessage("the new tag", tag.Value));
     }
 
     private void Set<T>(ref T field, T value) where T : struct

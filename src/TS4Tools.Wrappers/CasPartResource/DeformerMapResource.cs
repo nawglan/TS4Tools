@@ -251,8 +251,16 @@ public sealed class DeformerMapResource : TypedResource
 
         ScanLines.Clear();
 
+        // Planned difference from legacy: neither s4pi (DeformerMapResource.cs lines 82-96) nor TS4 MorphMaker (DMAP.cs
+        // lines 108-122) checks the end of the data, so bytes after the last scan line are read past and lost on save.
+        // This reader refuses them in both paths, as the SMOD, RIG, NameMap and sculpt readers refuse bytes after their
+        // last field, so that no byte is lost without notice. A map with no scan lines holds nothing after this field:
+        // the s4pi writer stores 0 here only for an empty scan-line array and then writes nothing (lines 114-119), and
+        // the game maps with no scan lines (50 of version 7) end here. No game or sample mod map has bytes after its
+        // last scan line (a round trip of each one gives back all its bytes).
         if (totalBytes == 0)
         {
+            ExpectEnd(data, offset, "the header (the map has no scan lines)");
             return;
         }
 
@@ -271,6 +279,14 @@ public sealed class DeformerMapResource : TypedResource
             var scanLine = ScanLine.Parse(data, ref offset, width, bytesPerLayer, allowEmpty);
             ScanLines.Add(scanLine);
         }
+        ExpectEnd(data, offset, "the last scan line");
+    }
+
+    private static void ExpectEnd(ReadOnlySpan<byte> data, int offset, string after)
+    {
+        if (offset != data.Length)
+            throw new InvalidDataException(
+                $"DeformerMapResource has {data.Length - offset} bytes after {after}, at offset {offset}");
     }
 
     /// <inheritdoc/>

@@ -462,7 +462,10 @@ public class SimHotspotControlResourceTests
         var hotspot = new SimHotspotControlResource(Key, Hotspot(11, Item1));
 
         hotspot.Version = 15;
-        hotspot.Species.Should().Be(Species.Invalid);
+        // Every version 14 and 15 hotspot of the game holds a species from 1 to 6 (a survey of the game install of
+        // December 2026: 161 and 503 distinct contents, none with 0), so a raise gives Human, as a new CAS preset of
+        // TS4 MorphMaker has (CPRE.cs line 130).
+        hotspot.Species.Should().Be(Species.Human);
         hotspot.OccultTypes.Should().Be(OccultType.None);
         hotspot.SubRegion.Should().Be(SimSubRegion.None);
         hotspot.RestrictToGender.Should().Be(HotspotGenderRestriction.None);
@@ -490,6 +493,45 @@ public class SimHotspotControlResourceTests
         hotspot.Version = 14;
         hotspot.OccultTypes.Should().BeNull();
         hotspot.Data.ToArray().Should().HaveCount(Hotspot(14, Item1).Length);
+    }
+
+    [Fact]
+    public void Version_LowerTo11_RequiresTheDefaultSpecies()
+    {
+        // Version 11 has no species. A lower keeps no value only when the species is the one that a raise gives back.
+        var hotspot = new SimHotspotControlResource(Key, Hotspot(14, Item1));
+        hotspot.SubRegion = SimSubRegion.None;
+        hotspot.RestrictToGender = HotspotGenderRestriction.None;
+        hotspot.Species = Species.Dog;
+
+        var act = () => hotspot.Version = 11;
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*set Species to Human first (it is Dog)*");
+        hotspot.Species = Species.Human;
+        var v14 = hotspot.Data.ToArray();
+        hotspot.Version = 11;
+        hotspot.Data.ToArray().Should().Equal(Hotspot(11, Item1));
+        hotspot.Version = 14;
+        hotspot.Data.ToArray().Should().Equal(v14);
+    }
+
+    [Fact]
+    public void VersionedField_Refusal_NamesTheStepThatWorks()
+    {
+        // The message names the version to set. That step makes the same edit work.
+        var hotspot = new SimHotspotControlResource(Key, Hotspot(11, Item1));
+
+        var act = () => hotspot.Species = Species.Cat;
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*set Version to 14 or later first*");
+        hotspot.Version = 14;
+        hotspot.Species = Species.Cat;
+        hotspot.Species.Should().Be(Species.Cat);
+        ((Action)(() => hotspot.OccultTypes = OccultType.Werewolf)).Should().Throw<InvalidOperationException>()
+            .WithMessage("*set Version to 15 first*");
+        hotspot.Version = 15;
+        hotspot.OccultTypes = OccultType.Werewolf;
+        new SimHotspotControlResource(Key, hotspot.Data).OccultTypes.Should().Be(OccultType.Werewolf);
     }
 
     [Theory]

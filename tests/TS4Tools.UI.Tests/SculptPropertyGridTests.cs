@@ -91,8 +91,6 @@ public sealed class SculptPropertyGridTests
     {
         var sculpt = new SculptResource(Key, ReadOnlyMemory<byte>.Empty)
         {
-            SpecularKey = default,
-            BumpMapKey = default,
             Version = SculptResource.ShortVersion,
         };
         var stored = sculpt.Data.ToArray();

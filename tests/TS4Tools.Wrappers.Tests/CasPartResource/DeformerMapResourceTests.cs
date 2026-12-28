@@ -620,6 +620,34 @@ public class DeformerMapResourceTests
     }
 
     [Fact]
+    public void DataAfterTheLastScanLine_IsRefused()
+    {
+        // Neither reference checks the end, so the bytes would be lost on save. The SMOD, RIG, NameMap and sculpt
+        // readers refuse the same case. No game or sample mod map has such bytes.
+        byte[] line = [10, 0, 0, (byte)RobeChannel.Dropped, 1, 2, 3, 4, 5, 6];
+        var data = BuildVersion5Map(totalBytes: 20, maxCol: 1, maxRow: 1, line, line).Concat(new byte[4]).ToArray();
+
+        var act = () => new DeformerMapResource(TestKey, data);
+
+        act.Should().Throw<InvalidDataException>().WithMessage("*4 bytes after the last scan line, at offset 59*");
+    }
+
+    [Fact]
+    public void DataAfterTheHeaderOfAMapWithoutScanLines_IsRefused()
+    {
+        // A field of 0 means no scan lines: the s4pi writer then writes nothing more (DeformerMapResource.cs lines
+        // 114-119), and the game maps with no scan lines end after the field.
+        byte[] line = [10, 0, 0, (byte)RobeChannel.Dropped, 1, 2, 3, 4, 5, 6];
+        var data = BuildVersion5Map(totalBytes: 0, maxCol: 1, maxRow: 0, line);
+
+        var act = () => new DeformerMapResource(TestKey, data);
+
+        act.Should().Throw<InvalidDataException>().WithMessage("*10 bytes after the header (the map has no scan lines), at offset 39*");
+        var empty = BuildVersion5Map(totalBytes: 0, maxCol: 1, maxRow: 0);
+        new DeformerMapResource(TestKey, empty).Data.ToArray().Should().Equal(empty);
+    }
+
+    [Fact]
     public void MorphMakerRleLine_ParsesRoundTripsAndConvertsToImage()
     {
         var data = BuildVersion5Map(25, maxCol: 9, maxRow: 0, MorphMakerRleLine());

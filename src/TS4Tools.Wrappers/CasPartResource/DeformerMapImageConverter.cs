@@ -166,7 +166,7 @@ public static class DeformerMapImageConverter
             case RobeChannel.Dropped:
                 // A dropped robe channel gives 0 here, as s4pi does (DeformerMapResource.cs lines 340-344).
                 // MorphMaker gives 0x80 instead (legacy_references/TS4MorphMaker/src/DMAP.cs lines 504-508). The two
-                // references disagree, and s4pi is the rule for this behavior.
+                // references disagree, and s4pi is the rule for this behavior. Issue #397 tracks it.
                 robe[dest++] = 0;
                 robe[dest++] = 0;
                 robe[dest++] = 0;

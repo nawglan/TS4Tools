@@ -114,6 +114,12 @@ public sealed class SimHotspotControlResource : TypedResource
     /// </summary>
     public static IReadOnlyList<uint> SupportedVersions { get; } = [Version11, Version14, Version15];
 
+    // The species that a raise to version 14 or 15 gives, and the value that a lower to version 11 requires. Every
+    // version 14 and 15 hotspot of the game holds a species from 1 to 6 (none holds 0, Species.Invalid). TS4 MorphMaker
+    // has no constructor for a new hotspot control, so the default is the one of a new TS4 MorphMaker CAS preset
+    // (legacy_references/TS4MorphMaker/src/CPRE.cs line 130), as CasPresetResource uses for the same field.
+    private const Species DefaultSpecies = global::TS4Tools.Wrappers.CasPartResource.Species.Human;
+
     private uint _version;
     private AgeGenderFlags _ageGenderFlags;
     private Species? _species;
@@ -136,14 +142,15 @@ public sealed class SimHotspotControlResource : TypedResource
     /// </summary>
     /// <remarks>
     /// <para>The setter takes 11, 14 or 15 only. Setting it on an empty resource starts a new resource with every
-    /// field 0 and no items.</para>
-    /// <para>The fields that the new version adds (<see cref="Species"/>, <see cref="SubRegion"/> and
-    /// <see cref="RestrictToGender"/> from version 14, <see cref="OccultTypes"/> from version 15) become 0. The fields
-    /// that the new version does not have become null, and the setter refuses the change while one of them is not 0,
-    /// so that no value is lost without notice.</para>
+    /// field 0 (except <see cref="Species"/>, see below) and no items.</para>
+    /// <para>A field that the new version adds gets a default: <see cref="Species"/> <see cref="Species.Human"/>,
+    /// and <see cref="SubRegion"/> and <see cref="RestrictToGender"/> (from version 14) and <see cref="OccultTypes"/>
+    /// (version 15) 0. The fields that the new version does not have become null, and the setter refuses the change
+    /// while one of them is not at that default, so that no value is lost without notice.</para>
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">The value is not 11, 14 or 15.</exception>
-    /// <exception cref="InvalidOperationException">A field that the new version does not have is not 0.</exception>
+    /// <exception cref="InvalidOperationException">A field that the new version does not have is not at its
+    /// default.</exception>
     public uint Version
     {
         get => _version;
@@ -156,14 +163,14 @@ public sealed class SimHotspotControlResource : TypedResource
                     $"Sim hotspot control version {value} has no verified layout (only 11, 14 and 15 are supported)");
             if (value < Version14)
             {
-                RequireZero(_species, nameof(Species), value);
-                RequireZero(_subRegion, nameof(SubRegion), value);
-                RequireZero(_restrictToGender, nameof(RestrictToGender), value);
+                RequireDefault(_species, DefaultSpecies, nameof(Species), value);
+                RequireDefault(_subRegion, default, nameof(SubRegion), value);
+                RequireDefault(_restrictToGender, default, nameof(RestrictToGender), value);
             }
             if (value < Version15)
-                RequireZero(_occultTypes, nameof(OccultTypes), value);
+                RequireDefault(_occultTypes, default, nameof(OccultTypes), value);
 
-            _species = value >= Version14 ? _species ?? 0 : null;
+            _species = value >= Version14 ? _species ?? DefaultSpecies : null;
             _subRegion = value >= Version14 ? _subRegion ?? 0 : null;
             _restrictToGender = value >= Version14 ? _restrictToGender ?? 0 : null;
             _occultTypes = value >= Version15 ? _occultTypes ?? 0 : null;
@@ -537,15 +544,15 @@ public sealed class SimHotspotControlResource : TypedResource
                 $"Sim hotspot control version {_version} has the field {name}: it cannot be null");
         if (!hasField && value is not null)
             throw new InvalidOperationException(
-                $"Sim hotspot control version {_version} has no field {name} (version {firstVersion} and later): set Version first");
+                $"Sim hotspot control version {_version} has no field {name} (version {firstVersion} and later): set Version to {firstVersion}{(firstVersion < MaxSupportedVersion ? " or later" : "")} first");
         Set(ref field, value);
     }
 
-    private static void RequireZero<T>(T? field, string name, uint newVersion) where T : struct
+    private static void RequireDefault<T>(T? field, T defaultValue, string name, uint newVersion) where T : struct
     {
-        if (field is { } value && !EqualityComparer<T>.Default.Equals(value, default))
+        if (field is { } value && !EqualityComparer<T>.Default.Equals(value, defaultValue))
             throw new InvalidOperationException(
-                $"Sim hotspot control version {newVersion} has no field {name}: set {name} to 0 first (it is {value})");
+                $"Sim hotspot control version {newVersion} has no field {name}: set {name} to {defaultValue} first (it is {value})");
     }
 }
 

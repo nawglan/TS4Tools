@@ -918,16 +918,54 @@ public class CasPresetResourceTests
         var v7 = new CasPresetResource(Key, Preset(7));
         var v12 = new CasPresetResource(Key, Preset(12));
 
-        ((Action)(() => v7.AddSculpt(new CasPresetSculpt(1, null)))).Should().Throw<ArgumentException>()
-            .WithMessage("*needs a region*");
-        ((Action)(() => v7.AddModifier(new CasPresetModifier(1, 1f, null)))).Should().Throw<ArgumentException>();
-        ((Action)(() => v7.AddTag(new CaspFlag(0x6D, 0x10000)))).Should().Throw<ArgumentOutOfRangeException>()
+        // A refusal whose cause is the version is an InvalidOperationException, as for the setters. A bad index is an
+        // ArgumentOutOfRangeException, so that a caller can tell the two apart.
+        ((Action)(() => v7.AddSculpt(new CasPresetSculpt(1, null)))).Should().Throw<InvalidOperationException>()
+            .WithMessage("*needs a region for each sculpt*");
+        ((Action)(() => v7.AddModifier(new CasPresetModifier(1, 1f, null)))).Should().Throw<InvalidOperationException>();
+        ((Action)(() => v7.AddTag(new CaspFlag(0x6D, 0x10000)))).Should().Throw<InvalidOperationException>()
             .WithMessage("*16 bits*");
-        ((Action)(() => v12.AddSculpt(new CasPresetSculpt(1, SimRegion.Eyes)))).Should().Throw<ArgumentException>()
-            .WithMessage("*must be null*");
-        ((Action)(() => v12.SetModifier(0, new CasPresetModifier(1, 1f, SimRegion.Eyes)))).Should().Throw<ArgumentException>();
+        ((Action)(() => v7.SetTag(0, new CaspFlag(0x6D, 0x10000)))).Should().Throw<InvalidOperationException>();
+        ((Action)(() => v7.SetTag(9, new CaspFlag(0x6D, 1)))).Should().Throw<ArgumentOutOfRangeException>();
+        ((Action)(() => v12.AddSculpt(new CasPresetSculpt(1, SimRegion.Eyes)))).Should().Throw<InvalidOperationException>()
+            .WithMessage("*has no region for each sculpt*");
+        ((Action)(() => v12.SetModifier(0, new CasPresetModifier(1, 1f, SimRegion.Eyes)))).Should().Throw<InvalidOperationException>();
         ((Action)(() => v12.SetSculpt(5, new CasPresetSculpt(1, null)))).Should().Throw<ArgumentOutOfRangeException>();
         v12.Data.ToArray().Should().Equal(Preset(12));
+    }
+
+    [Fact]
+    public void VersionRefusals_NameTheStepThatWorks()
+    {
+        // Each refusal names a step. The test does that step and repeats the edit.
+        var v7 = new CasPresetResource(Key, Preset(7, sculpts: 0, modifiers: 0));
+        var sculpt = new CasPresetSculpt(1, null);
+        var wideTag = new CaspFlag(0x6D, 0x10000);
+
+        ((Action)(() => v7.AddSculpt(sculpt))).Should().Throw<InvalidOperationException>()
+            .WithMessage("*Give the sculpt a region, or set Version to 9 or later first.");
+        ((Action)(() => v7.AddTag(wideTag))).Should().Throw<InvalidOperationException>()
+            .WithMessage("*the new tag has the value 0x10000. Set Version to 10 or later first, or give the tag a value of 0xFFFF or less.");
+        ((Action)(() => v7.BodyFrameGender = AgeGenderFlags.Female)).Should().Throw<InvalidOperationException>()
+            .WithMessage("*Set Version to 11 or later first.");
+        ((Action)(() => v7.IsPartSet = true)).Should().Throw<InvalidOperationException>()
+            .WithMessage("*Set Version to 12 first.");
+        v7.Version = 12;
+        v7.AddSculpt(sculpt);
+        v7.AddTag(wideTag);
+        v7.BodyFrameGender = AgeGenderFlags.Female;
+        v7.IsPartSet = true;
+        var reread = new CasPresetResource(Key, v7.Data);
+        reread.Sculpts.Should().Equal(sculpt);
+        reread.Tags[^1].Should().Be(wideTag);
+        reread.BodyFrameGender.Should().Be(AgeGenderFlags.Female);
+        reread.IsPartSet.Should().BeTrue();
+
+        var v12 = new CasPresetResource(Key, Preset(12));
+        ((Action)(() => v12.AddModifier(new CasPresetModifier(1, 1f, SimRegion.Eyes)))).Should().Throw<InvalidOperationException>()
+            .WithMessage("*Give the modifier no region (null), or set Version to 7 or 8 first.");
+        v12.AddModifier(new CasPresetModifier(1, 1f, null));
+        new CasPresetResource(Key, v12.Data).Modifiers[^1].Should().Be(new CasPresetModifier(1, 1f, null));
     }
 
     [Fact]
@@ -940,9 +978,30 @@ public class CasPresetResourceTests
         ((IList<CaspFlag>)v7.Tags)[1] = new CaspFlag(0x6D, 0x10000);
 
         ((Func<ReadOnlyMemory<byte>>)(() => v12.Data)).Should().Throw<InvalidOperationException>()
-            .WithMessage("*version 12 has no region for each sculpt, and sculpt 0 has one*");
+            .WithMessage("*version 12 has no region for each sculpt, and sculpt 0 has one. Give the sculpt no region (null)*");
         ((Func<ReadOnlyMemory<byte>>)(() => v7.Data)).Should().Throw<InvalidOperationException>()
-            .WithMessage("*tag 1 has the value 0x10000*");
+            .WithMessage("*tag 1 has the value 0x10000. Set Version to 10 or later first, or give the tag a value of 0xFFFF or less.");
+
+        // The remedies that the messages name make the data write again.
+        ((IList<CasPresetSculpt>)v12.Sculpts)[0] = new CasPresetSculpt(1, null);
+        new CasPresetResource(Key, v12.Data).Sculpts[0].Should().Be(new CasPresetSculpt(1, null));
+        ((IList<CaspFlag>)v7.Tags)[1] = new CaspFlag(0x6D, 0xFFFF);
+        new CasPresetResource(Key, v7.Data).Tags[1].Should().Be(new CaspFlag(0x6D, 0xFFFF));
+    }
+
+    [Fact]
+    public void Writer_EntryWithoutARegionInVersion7_IsWrittenAfterARaise()
+    {
+        // A property grid can clear the region of an entry of a version 7 preset. The refusal offers a raise to version
+        // 9 or later, and the raise works: an entry with no region has no region to lose.
+        var v7 = new CasPresetResource(Key, Preset(7, sculpts: 1, modifiers: 0));
+        ((IList<CasPresetSculpt>)v7.Sculpts)[0] = new CasPresetSculpt(5, null);
+
+        ((Func<ReadOnlyMemory<byte>>)(() => v7.Data)).Should().Throw<InvalidOperationException>()
+            .WithMessage("*sculpt 0 has none. Give the sculpt a region, or set Version to 9 or later first.");
+        v7.Version = 9;
+
+        new CasPresetResource(Key, v7.Data).Sculpts.Should().Equal(new CasPresetSculpt(5, null));
     }
 
     #endregion

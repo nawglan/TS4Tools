@@ -24,7 +24,7 @@ namespace TS4Tools.Wrappers;
 /// name and, for each IK chain, 11 info nodes and a slot info index when the major version is 4 or more. MorphMaker
 /// (RIG.cs lines 169-186, 459-471) never reads a skeleton name and always reads the short IK chain. All game data is
 /// 3.1, so both readers agree on every rig that exists. No major version 4 rig is known, so no data decides between
-/// them. As the project rule says, s4pi wins, and this class follows s4pi for major 4.
+/// them. As the project rule says, s4pi wins, and this class follows s4pi for major 4. Issue #396 tracks it.
 /// </para>
 /// </remarks>
 public sealed class RigResource : TypedResource

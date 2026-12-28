@@ -235,10 +235,11 @@ public class SculptResourceTests
         r.Unknown.Should().Be(0);
         r.DeformerMapShapeKey.Should().Be(Shape);
         r.DeformerMapNormalKey.Should().Be(Normal);
-        // Version 96 has none of these fields: they keep their defaults.
+        // Version 96 has none of these fields: they read as their absent values (the survey of the game data is in
+        // the docs of SculptResource.NoSpecularKey: no version 176 sculpt holds 0:0:0 in the texture keys).
         r.SubRegion.Should().Be(SimSubRegion.None);
-        r.SpecularKey.Should().Be(default(ResourceKey));
-        r.BumpMapKey.Should().Be(default(ResourceKey));
+        r.SpecularKey.Should().Be(SculptResource.NoSpecularKey);
+        r.BumpMapKey.Should().Be(SculptResource.NoBumpMapKey);
         r.BoneDeltaKey.Should().Be(default(ResourceKey));
         r.BoneEntries.Should().BeEmpty();
         r.Data.ToArray().Should().Equal(data);
@@ -482,12 +483,26 @@ public class SculptResourceTests
         var r = new SculptResource(TestKey, FixtureShort());
 
         r.SubRegion = SimSubRegion.None;
-        r.SpecularKey = default;
-        r.BumpMapKey = default;
+        r.SpecularKey = SculptResource.NoSpecularKey;
+        r.BumpMapKey = SculptResource.NoBumpMapKey;
         r.BoneDeltaKey = default;
 
         r.IsDirty.Should().BeFalse();
         r.Data.ToArray().Should().Equal(FixtureShort());
+    }
+
+    [Fact]
+    public void Setter_OnVersion96_RefusesTheKey000OfTheTextureKeys()
+    {
+        // The key 0:0:0 is not the absent value: no version 176 sculpt of the game holds it in these two fields.
+        var r = new SculptResource(TestKey, FixtureShort());
+
+        var specular = () => r.SpecularKey = default;
+        var bump = () => r.BumpMapKey = default;
+
+        specular.Should().Throw<InvalidOperationException>().WithMessage("*version 96 has no SpecularKey*");
+        bump.Should().Throw<InvalidOperationException>().WithMessage("*version 96 has no BumpMapKey*");
+        r.IsDirty.Should().BeFalse();
     }
 
     [Theory]
@@ -517,11 +532,63 @@ public class SculptResourceTests
 
         r.Version = SculptResource.FullVersion;
         var full = new SculptResource(TestKey, r.Data);
-        full.SpecularKey.Should().Be(default(ResourceKey));
+        full.SpecularKey.Should().Be(SculptResource.NoSpecularKey);
+        full.BumpMapKey.Should().Be(SculptResource.NoBumpMapKey);
         full.BoneEntries.Should().BeEmpty();
         r.Version = SculptResource.ShortVersion;
 
         r.Data.ToArray().Should().Equal(FixtureShort());
+    }
+
+    [Fact]
+    public void Version_96To176_WritesTheTypedKeysWithInstance0()
+    {
+        // Every version 176 sculpt of the game holds the key type of the texture kind (specular 0xBA856C78, bump map
+        // 0x00B2D882) with group 0, and 888 of 931 hold instance 0. A raise from 96 writes that form, not 0:0:0.
+        var r = new SculptResource(TestKey, FixtureShort());
+
+        r.Version = SculptResource.FullVersion;
+        var data = r.Data.ToArray();
+
+        // The body starts at the object entry position. Offsets in the body: 20 bytes of fields, then the texture key,
+        // then the specular key and the bump map key (16 bytes each, ITG order: instance 8, type 4, group 4).
+        int body = (int)r.ContextData.ObjectData[0].Position;
+        int specular = body + 20 + 16;
+        int bump = specular + 16;
+        BinaryPrimitives.ReadUInt64LittleEndian(data.AsSpan(specular)).Should().Be(0UL);
+        BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(specular + 8)).Should().Be(0xBA856C78u);
+        BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(specular + 12)).Should().Be(0u);
+        BinaryPrimitives.ReadUInt64LittleEndian(data.AsSpan(bump)).Should().Be(0UL);
+        BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(bump + 8)).Should().Be(0x00B2D882u);
+        BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(bump + 12)).Should().Be(0u);
+    }
+
+    [Fact]
+    public void Version_NewSculptTo96_NeedsNoOtherStep()
+    {
+        // A new sculpt has version 176 with no sub-region, the absent texture keys, no bone delta and no bone entries:
+        // every field that version 96 lacks is at its absent value already.
+        var r = (SculptResource)new SculptResourceFactory().CreateEmpty(TestKey);
+
+        r.Version = SculptResource.ShortVersion;
+
+        var reread = new SculptResource(TestKey, r.Data);
+        reread.Version.Should().Be(SculptResource.ShortVersion);
+        reread.SpecularKey.Should().Be(SculptResource.NoSpecularKey);
+        reread.BumpMapKey.Should().Be(SculptResource.NoBumpMapKey);
+    }
+
+    [Theory]
+    [InlineData(nameof(SculptResource.SpecularKey), "T:0xBA856C78 G:0x00000000 I:0x0000000000000000")]
+    [InlineData(nameof(SculptResource.BumpMapKey), "T:0x00B2D882 G:0x00000000 I:0x0000000000000000")]
+    public void Version_To96WithAKeyThatIsNotAbsent_NamesTheValueToSet(string field, string expected)
+    {
+        var r = (SculptResource)new SculptResourceFactory().CreateEmpty(TestKey);
+        SetFieldOfFullVersion(r, field);
+
+        var act = () => r.Version = SculptResource.ShortVersion;
+
+        act.Should().Throw<InvalidOperationException>().WithMessage($"*set {field} to {expected} first*");
     }
 
     [Theory]
@@ -547,7 +614,24 @@ public class SculptResourceTests
 
         var act = () => r.Data;
 
-        act.Should().Throw<InvalidOperationException>().WithMessage("*can only be written*");
+        act.Should().Throw<InvalidOperationException>().WithMessage("*can only be written*set ContextData.Version back to 3*");
+        // The step that the message names makes the data write again.
+        r.ContextData.Version = 3;
+        r.Data.ToArray().Should().Equal(FixtureFullNoBones());
+    }
+
+    [Fact]
+    public void FullVersionField_Refusal_NamesTheStepThatWorks()
+    {
+        // The message names the version to set. That step makes the same edit work.
+        var r = new SculptResource(TestKey, Build(BuildBody(Short)));
+
+        var act = () => r.BoneDeltaKey = Delta;
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*set Version to 176 first*");
+        r.Version = SculptResource.FullVersion;
+        r.BoneDeltaKey = Delta;
+        new SculptResource(TestKey, r.Data).BoneDeltaKey.Should().Be(Delta);
     }
 
     [Fact]
@@ -556,8 +640,8 @@ public class SculptResourceTests
         // 176 to 96: once the fields that version 96 cannot hold are cleared, the body is 65 bytes.
         var r = new SculptResource(TestKey, FixtureFullTwoBones());
         r.SubRegion = SimSubRegion.None;
-        r.SpecularKey = default;
-        r.BumpMapKey = default;
+        r.SpecularKey = SculptResource.NoSpecularKey;
+        r.BumpMapKey = SculptResource.NoBumpMapKey;
         r.BoneDeltaKey = default;
         r.ClearBoneEntries();
         r.Version = SculptResource.ShortVersion;
@@ -654,8 +738,8 @@ public class SculptResourceTests
         r.SubRegion.Should().Be(SimSubRegion.None);
         r.LinkTag.Should().Be(0u);
         r.TextureKey.Should().Be(new ResourceKey(Rle2, 0, 0));
-        r.SpecularKey.Should().Be(new ResourceKey(Rles, 0, 0));
-        r.BumpMapKey.Should().Be(new ResourceKey(Dds, 0, 0));
+        r.SpecularKey.Should().Be(new ResourceKey(Rles, 0, 0)).And.Be(SculptResource.NoSpecularKey);
+        r.BumpMapKey.Should().Be(new ResourceKey(Dds, 0, 0)).And.Be(SculptResource.NoBumpMapKey);
         r.BoneEntries.Should().BeEmpty();
 
         var data = r.Data.ToArray();

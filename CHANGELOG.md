@@ -233,29 +233,36 @@ The files of external edits and the commands that open a folder or a page (#377)
     `Unknown2` is `Flip`. Five of them also have the new type in brackets. `ColorId` and `Flip` keep the type `byte`. The
     constructor of `SimHotspotControlItem` takes these types in the same places. Each property now has a setter. A setter refuses an empty resource (`Version` 0). A property that
     only some versions hold refuses null in a version that has it (`ArgumentNullException`) and refuses a value in a
-    version that lacks it (`InvalidOperationException`). `Version` takes 11, 14 or 15, gives a field that a higher version adds the value 0, and refuses a
-    lower version while a field that it lacks is not 0. `SetItem` compares the floats of an item by their bits, so a set
+    version that lacks it (`InvalidOperationException`), and the message names the `Version` to set first. `Version`
+    takes 11, 14 or 15. It gives a field that a higher version adds a default: `Species` `Human` (every version 14 and 15
+    hotspot of the game holds a species), the other fields 0. It refuses a lower version (`InvalidOperationException`)
+    while a field that it lacks is not at that default. `SetItem` compares the floats of an item by their bits, so a set
     of -0 over 0, or of another NaN, is saved. The list of `Items` changes through `AddItem`, `SetItem`, `RemoveItem`, `ClearItems` and
     `ReplaceModifierInstance`, and `MaxItemCount` is 255. Every game and mod hotspot gives back its bytes.
   - `CasPresetResource` can be edited. Before, the wrapper was read-only. `BodySubType` (`uint?`) is now `SubRegion`
     (`SimSubRegion?`). `Archetype` was a `uint` and is now the flags enum `Archetypes`. Versions 8 to 11 are read and
     written. Before, they gave `UnsupportedResourceVersionException`. Their layout comes from the reader of TS4 MorphMaker
     alone: no game or mod resource of these versions was found to confirm it. A property that only some versions hold refuses null in a version that
-    has it (`ArgumentNullException`) and a value in a version that lacks it (`InvalidOperationException`). `Version`
-    takes 7 to 12. A higher version gives a field that it adds a default (`BodyFrameGender` 0, `Species` `Human`,
+    has it (`ArgumentNullException`) and a value in a version that lacks it (`InvalidOperationException`). `AddSculpt`,
+    `SetSculpt`, `AddModifier` and `SetModifier` refuse a region in version 9 or later and a missing region in version 7
+    or 8, and `AddTag` and `SetTag` refuse a tag value above 16 bits below version 10, all with
+    `InvalidOperationException`. A bad index gives `ArgumentOutOfRangeException`. Each message of such a refusal names
+    the step that works. `Version` takes 7 to 12. A higher version gives a field that it adds a default (`BodyFrameGender` 0, `Species` `Human`,
     `SubRegion` `None`, `IsPartSet` false). A lower version refuses (`InvalidOperationException`) while a field that it
     lacks is not at that default, or while a tag value does not fit in 16 bits (below version 10). A change from version
     9 or later to 7 or 8 gives each sculpt and modifier the preset's `Region`, as TS4 MorphMaker does for a new entry. A
-    change from 7 or 8 to 9 or later drops those regions, and refuses while an entry has another region than the
-    preset's `Region`. A list item that a property grid
+    change from 7 or 8 to 9 or later drops those regions, and refuses while an entry has a region other than the
+    preset's `Region` (an entry with no region does not stop it). A list item that a property grid
     changed in place and that the version cannot hold makes `Data` throw `InvalidOperationException`. `IsEmpty` is now
     true when `Version` is 0. The lists change through `AddSculpt`, `SetSculpt`, `RemoveSculpt`, `ClearSculpts`,
     `ReplaceSculptInstance`, `AddModifier`, `SetModifier`, `RemoveModifier`, `ClearModifiers`,
     `ReplaceModifierInstance`, `AddTag`, `SetTag`, `RemoveTag` and `ClearTags`. All 7,115 game presets give back their
     bytes.
   - `SimPresetResource` can be edited. Before, the wrapper was read-only. `Unknown1` is now `CasPresetFlag`. Each
-    property has a setter that refuses an edit of an empty resource and a value that the version cannot hold. `Version`
-    takes 1, 2 or 5. A change to version 5 gives `CasPresetFlag`, `Unknown2`, `PrototypeId` and
+    property has a setter that refuses an edit of an empty resource and a value that the version cannot hold
+    (`InvalidOperationException`, and the message names the `Version` to set first). `AddTag` and `SetTag` refuse a tag in
+    version 1, and a tag value above 16 bits in version 2, with the same exception. A bad index gives
+    `ArgumentOutOfRangeException`. `Version` takes 1, 2 or 5. A change to version 5 gives `CasPresetFlag`, `Unknown2`, `PrototypeId` and
     `VariantThumbnailInstance` the value 0. A change to 1 or 2 refuses (`InvalidOperationException`) while one of them is
     not 0. The color and tag lists change through `AddSwatchColor`, `SetSwatchColor`, `RemoveSwatchColorAt`,
     `ClearSwatchColors`, `AddTag`, `SetTag`, `RemoveTag` and `ClearTags`, and `MaxSwatchColors` is 255. All 2,938 game
@@ -278,7 +285,9 @@ The files of external edits and the commands that open a folder or a page (#377)
     above 65,535 bytes. The new `ScanLine.ValidateForWrite()` makes the same checks. The reader refuses
     (`InvalidDataException`) an uncompressed line whose stored size is not its real size (4 header bytes and the
     pixels). Before, the stored size was read and written back, and the pixels were read from the real size. No game or
-    sample mod map has such a line. In a map of version 7 or later with
+    sample mod map has such a line. The reader also refuses (`InvalidDataException`) bytes after the last scan line,
+    and bytes after the header of a map with no scan lines. Before, it read past them, and a save dropped them without
+    notice. No game or sample mod map has such bytes. In a map of version 7 or later with
     no stored robe range, `RobeMinVal` and `RobeDelta` give the skin-tight range until a value is set. They gave 0
     before, so a robe channel that an image import switched on wrote the range 0. `DeformerMapImageConverter.ToImage`
     fills an empty scan line with 0x80, the value for "no delta". It filled it with 0 before.
@@ -312,13 +321,17 @@ The files of external edits and the commands that open a folder or a page (#377)
   `DeformerMapNormalKey`, `BoneDeltaKey`, `BoneEntries` and `ContextData`. `BoneEntries` is read-only and changes
   through `AddBoneEntry`, `SetBoneEntry`, `RemoveBoneEntry` and `ClearBoneEntries`. `Version` takes 96 or 176 only.
   Version 96 has no sub-region, specular, bump map or bone delta key and no bone entries: their setters refuse another
-  value than the default (`None`, the key 0:0:0) on version 96, and a change to 96 refuses while one of them has
-  another value or a bone entry exists. A change to 176 gives them those defaults. `docs/agent-guide.md` states the
+  value than the absent value on version 96, and a change to 96 refuses while one of them has another value or a bone
+  entry exists. A change to 176 gives them those values. The absent values are `SubRegion.None`, the key 0:0:0 for
+  `BoneDeltaKey`, and the constants `SculptResource.NoSpecularKey` (type 0xBA856C78, instance 0) and
+  `SculptResource.NoBumpMapKey` (type 0x00B2D882, instance 0) for the two texture keys: all 931 distinct version 176
+  sculpts of the game hold their typed keys, 888 of them with instance 0, and none holds 0:0:0. A new sculpt holds
+  these values too, so it needs no other step before a set to 96. `docs/agent-guide.md` states the
   rules that the five wrappers with version-dependent fields share. The new enums are `SimSubRegion` (the ear or
   tail variant of a pet region), `Archetypes`, `HotspotLevel`, `HotspotViewAngles`, `HotspotGenderRestriction` and
   `HotspotCursor`. `CasPresetResource` has the constants `Version8` to `Version11`. `SimModifierResource` has the constant
   `BlendGeometryLinkTag` (0x30000001). The list methods, `MaxItemCount`, `MaxSwatchColors` and
-  `DeformerMapResource.ScanLine.ValidateForWrite()` are in the entries above.
+  `ScanLine.ValidateForWrite()` are in the entries above.
 
 - With `--json`, `simdata check` and `simdata update` write one finding with the new status `unread-module-tuning`
   for each module tuning file that cannot be read and that gives its error to a SimData (#365). It has `source` (the
