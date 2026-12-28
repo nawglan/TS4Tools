@@ -127,6 +127,21 @@ public sealed class GeomBlock : RcolBlock
     /// <summary>TGI block list for external resource references.</summary>
     public List<RcolTgiBlock> TgiBlocks { get; } = [];
 
+    /// <summary>
+    /// Whether the chunk stored the wrong TGI offset that TS4 MorphMaker writes, and not the real offset of the TGI
+    /// list.
+    /// </summary>
+    /// <remarks>
+    /// TS4 MorphMaker counts 63 bytes for each slot ray in every version, but a slot ray has 66 bytes from version
+    /// 0x0E, and it leaves out the geometry state list of version 0x0F
+    /// (legacy_references/TS4MorphMaker/src/GEOM.cs lines 194-197 and 1405-1414). So the offset of a version 0x0E
+    /// GEOM with slot rays, and of every version 0x0F GEOM, that it saves is too small. The reader accepts exactly
+    /// that value and reads the TGI list where the fields before it end. Any other wrong offset is refused.
+    /// <see cref="Serialize"/> always writes the real offset, so a save of such a chunk differs from the file in
+    /// the TGI offset only. The value describes the bytes that were read, and a save does not change it.
+    /// </remarks>
+    public bool StoredTgiOffsetIsMorphMakerValue { get; private set; }
+
     /// <summary>Number of vertices in this geometry.</summary>
     public int VertexCount => Vertices?.Count ?? 0;
 
@@ -184,7 +199,7 @@ public sealed class GeomBlock : RcolBlock
         uint tgiSize = BinaryPrimitives.ReadUInt32LittleEndian(data[pos..]);
         pos += 4;
 
-        int tgiAbsolutePos = (int)(tgiPositionBase + tgiOffset);
+        long tgiAbsolutePos = tgiPositionBase + (long)tgiOffset;
 
         // Read shader type
         // Source: GEOM.cs lines 135-145
@@ -294,15 +309,37 @@ public sealed class GeomBlock : RcolBlock
         // Read TGI blocks
         // Source: GEOM.cs line 174; DependentList.cs lines 677-685 - the list must start where the
         // body ends.
-        // This check refuses a version 14 or 15 GEOM that TS4 MorphMaker exported with slot rays or geometry
-        // states. MorphMaker computes the TGI offset with 63 bytes for each slot ray in every version
-        // (legacy_references/TS4MorphMaker/src/GEOM.cs lines 194-197 and 1405-1414), but a slot ray has 66 bytes
-        // from version 14, and for version 15 it leaves out the geometry state list (4 + 20 x count bytes). Its
-        // own reader ignores the offset. s4pi checks the offset, so this code does too (s4pi wins over
-        // MorphMaker). Whether the game reads the offset is not verified. Issue #398 tracks it.
-        if (pos != tgiAbsolutePos)
-            throw new InvalidDataException($"GEOM TGI list position 0x{tgiAbsolutePos:X8}, actual 0x{pos:X8}");
-        int end = ParseTgiBlocks(data, tgiAbsolutePos, tgiSize);
+        // Planned difference from legacy: s4pi refuses every chunk whose TGI offset does not point at the end of the
+        // fields before the list. This reader also accepts the offset that TS4 MorphMaker writes for the chunk (see
+        // MorphMakerTgiOffset) and then reads the list where the fields end. MorphMaker saves version 0x0E and 0x0F
+        // GEOMs with a too small offset, and its own reader ignores the offset
+        // (legacy_references/TS4MorphMaker/src/GEOM.cs lines 1382-1387 read the list right after the fields).
+        // Without this, a GEOM that MorphMaker saved does not open. Only that exact value is accepted, so a damaged
+        // chunk is still refused. The writer writes the real offset, as s4pi does, so a save changes the offset
+        // field and nothing else (ts4tools scan counts such a resource as legacy-normalized, see
+        // LegacyNormalization). Whether the game reads the offset is not verified. All 192,006 non-empty GEOMs of
+        // the game data and all 1,007 of the sample mods (December 2026) store the real offset.
+        long expectedOffset = pos - tgiPositionBase;
+        StoredTgiOffsetIsMorphMakerValue = false;
+        if (tgiAbsolutePos != pos)
+        {
+            long morphMakerOffset = MorphMakerTgiOffset(numVertices);
+            if (morphMakerOffset != expectedOffset && tgiOffset == morphMakerOffset)
+            {
+                StoredTgiOffsetIsMorphMakerValue = true;
+            }
+            else
+            {
+                string accepted = morphMakerOffset == expectedOffset
+                    ? "TS4 MorphMaker writes the same offset for this chunk."
+                    : $"The offset 0x{morphMakerOffset:X8}, which TS4 MorphMaker writes for this chunk, is accepted too.";
+                throw new InvalidDataException(
+                    $"GEOM TGI offset 0x{tgiOffset:X8} puts the TGI list at 0x{tgiAbsolutePos:X8}, but the fields before " +
+                    $"the list end at 0x{pos:X8}. The reader expects the offset 0x{expectedOffset:X8}. {accepted} " +
+                    "The chunk is damaged or was written by another tool: save the GEOM again with the tool that made it.");
+            }
+        }
+        int end = ParseTgiBlocks(data, pos, tgiSize);
         _tgiListOmitted = tgiSize == 0 && Version >= Version13;
 
         // Planned difference from legacy: s4pi (GEOM.cs line 174, DependentList.cs lines 677-700) reads the TGI list
@@ -314,6 +351,53 @@ public sealed class GeomBlock : RcolBlock
         // the rest of the resource. No GEOM of the game data (192,006) or of the sample mods has such bytes (a scan
         // of December 2026 reads all of them with this check).
         GeomReadGuard.ExpectEnd(data, end, "the TGI list");
+    }
+
+    /// <summary>
+    /// The TGI offset that TS4 MorphMaker writes for the chunk that was read, a port of its formula.
+    /// Source: legacy_references/TS4MorphMaker/src/GEOM.cs lines 1404-1414 (TGIoff), lines 142-151 (UVStitches_size:
+    /// 8 + 8 x count bytes for each UV stitch), lines 194-197 (slotrayAdjustments_size: 63 bytes for each slot ray),
+    /// lines 360-371 (vertexDataLength: the sum of the element sizes of the formats) and line 1413 (6 bytes for each
+    /// seam stitch).
+    /// </summary>
+    /// <remarks>
+    /// The constant 37 counts the fields after the offset that every version has: the TGI size, the shader, the
+    /// merge group, the sort order, the vertex count, the format count, the face point size count (4 bytes each),
+    /// the face point size (1 byte), the face index count and the bone hash count (4 bytes each). 9 bytes is one
+    /// vertex format. A face index has 2 bytes (the reader accepts no other size). The size of the MTNF data and its
+    /// size field come from the chunk: MorphMaker writes the size that it counts into that field (lines 1398 and
+    /// 1433). For versions 0x05, 0x0C and 0x0D the formula gives the real offset. For version 0x0E it is 3 bytes too
+    /// small for each slot ray (a slot ray has 66 bytes from that version, see <see cref="GeomUnknownThing2.SizeV14"/>),
+    /// and for version 0x0F it is also 4 + 20 x count bytes too small (the geometry state list, which line 1405 does
+    /// not count, is written at lines 1520-1527).
+    /// </remarks>
+    private long MorphMakerTgiOffset(int numVertices)
+    {
+        long offset = 37
+            + (9L * (VertexFormats?.Count ?? 0))
+            + (Shader != 0 ? (MtnfData?.Length ?? 0) + 4L : 0)
+            + ((long)numVertices * (VertexFormats?.CalculateVertexSize() ?? 0))
+            + (3L * FaceCount * 2)
+            + (4L * (BoneHashes?.Count ?? 0));
+        if (Version == Version5)
+        {
+            offset += 4;
+        }
+        else
+        {
+            long uvStitches = 0;
+            if (UnknownThings is not null)
+            {
+                foreach (var stitch in UnknownThings.Things)
+                    uvStitches += 8 + (8L * stitch.Unknown2.Count);
+            }
+
+            offset += 8 + uvStitches + (63L * (UnknownThings2?.Count ?? 0));
+            if (Version >= Version13)
+                offset += 4 + (6L * (VertexStitches?.Count ?? 0));
+        }
+
+        return offset;
     }
 
     /// <summary>

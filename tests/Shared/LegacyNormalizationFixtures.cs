@@ -103,4 +103,50 @@ internal static class LegacyNormalizationFixtures
     }
 
     public static byte[] Filled(int length, byte value) => Enumerable.Repeat(value, length).ToArray();
+
+    /// <summary>The real TGI offset of <see cref="GeomV15"/>.</summary>
+    public const uint GeomV15TgiOffset = 166;
+
+    /// <summary>
+    /// The TGI offset that TS4 MorphMaker writes for <see cref="GeomV15"/>
+    /// (legacy_references/TS4MorphMaker/src/GEOM.cs lines 1405-1414): 37 + 9 (one format) + 12 (one vertex) + 6
+    /// (one face) + 8 + 63 (one slot ray) + 4 (no seam stitch) = 139. It is 27 bytes too small: 3 for the slot ray
+    /// and 4 + 20 for the geometry state list.
+    /// </summary>
+    public const uint GeomV15MorphMakerTgiOffset = 139;
+
+    /// <summary>
+    /// A GEOM chunk of version 0x0F with one Position vertex, one face, one slot ray, one geometry state and an
+    /// empty TGI list (182 bytes), with the given TGI offset.
+    /// </summary>
+    public static byte[] GeomV15(uint tgiOffset)
+    {
+        using var ms = new MemoryStream();
+        using var w = new BinaryWriter(ms);
+        w.Write("GEOM"u8);
+        w.Write(0x0Fu);
+        w.Write(tgiOffset);
+        w.Write(4u);           // TGI size: the count only
+        w.Write(0u);           // no shader
+        w.Write(0x11u);        // merge group
+        w.Write(0x22u);        // sort order
+        w.Write(1);            // vertex count
+        w.Write(1);            // one format: Position, float3, 12 bytes
+        w.Write(1u); w.Write(1u); w.Write((byte)12);
+        w.Write(1f); w.Write(2f); w.Write(3f);
+        w.Write(1); w.Write((byte)2);
+        w.Write(3); w.Write((ushort)0); w.Write((ushort)0); w.Write((ushort)0);
+        w.Write(0);            // UV stitches
+        w.Write(0);            // seam stitches
+        w.Write(1);            // one slot ray of 66 bytes
+        w.Write(0x100u);
+        w.Write((ushort)0); w.Write((ushort)0); w.Write((ushort)0);
+        for (int k = 0; k < 13; k++) w.Write(k * 0.5f);
+        w.Write(0xA1B2C3D4u);
+        w.Write(0);            // bone hashes
+        w.Write(1);            // one geometry state
+        w.Write(0x6B2AEA32u); w.Write(0); w.Write(0); w.Write(1); w.Write(1);
+        w.Write(0);            // TGI count
+        return ms.ToArray();
+    }
 }

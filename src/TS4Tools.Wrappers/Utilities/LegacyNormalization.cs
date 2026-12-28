@@ -45,6 +45,8 @@ public static class LegacyNormalization
     private const int ContextKeySize = 16;
     private const int StblHeaderSize = 21;
     private const int StblEntryHeaderSize = 7;
+    private const int GeomHeaderSize = 16; // tag, version, TGI offset, TGI size
+    private const int GeomOffsetBase = 12; // the TGI offset counts from the end of its own field
     private const int MaxGeomReferenceBlocks = 10000; // the wrapper's own limit (GeomListResource.Parse)
 
     /// <summary>Maps a factory type to the family whose rule applies to its resources.</summary>
@@ -108,7 +110,7 @@ public static class LegacyNormalization
         {
             (byte[]? result, string field) = family switch
             {
-                LegacyNormalizationFamily.Rcol => (NormalizeRcol(original), "RCOL chunk index"),
+                LegacyNormalizationFamily.Rcol => NormalizeRcol(original),
                 LegacyNormalizationFamily.Stbl => (NormalizeStbl(original), "STBL string data length"),
                 LegacyNormalizationFamily.GeomList => (NormalizeGeomList(original), "RMAP object position and length"),
                 _ => (null, string.Empty),
@@ -127,8 +129,31 @@ public static class LegacyNormalization
     // lines 104-140 (UnParse: every chunk is padded to a 4-byte boundary and every index entry rewritten;
     // the padding goes before each chunk, so the last chunk is not padded).
     // Deliberately not predicted: legacy also replaces a stored chunk type of 0 (lines 90-94); the port keeps it.
-    private static byte[]? NormalizeRcol(ReadOnlySpan<byte> data)
+    // The rule also writes the real TGI offset into each GEOM chunk of version 0x0E or 0x0F (see
+    // NormalizeGeomTgiOffset). The field name says which of the two fields changed.
+    private static (byte[]? Bytes, string Field) NormalizeRcol(ReadOnlySpan<byte> data)
     {
+        byte[]? result = NormalizeRcolIndex(data, out var chunks);
+        if (result is null)
+            return (null, string.Empty);
+
+        bool indexChanged = !result.AsSpan().SequenceEqual(data);
+        bool geomChanged = false;
+        foreach (var (position, length) in chunks)
+            geomChanged |= NormalizeGeomTgiOffset(result.AsSpan((int)position, length));
+
+        string field = (indexChanged, geomChanged) switch
+        {
+            (true, true) => "RCOL chunk index, GEOM TGI offset",
+            (false, true) => "GEOM TGI offset",
+            _ => "RCOL chunk index",
+        };
+        return (result, field);
+    }
+
+    private static byte[]? NormalizeRcolIndex(ReadOnlySpan<byte> data, out (uint Position, int Length)[] chunks)
+    {
+        chunks = [];
         if (data.Length < RcolHeaderSize)
             return null;
 
@@ -149,6 +174,7 @@ public static class LegacyNormalization
             entries[0] = ((uint)dataStart, (int)(data.Length - dataStart));
             var single = data.ToArray();
             WriteIndex(single, (int)indexAt, entries);
+            chunks = entries;
             return single;
         }
 
@@ -184,7 +210,38 @@ public static class LegacyNormalization
 
         var output = ms.ToArray();
         WriteIndex(output, (int)indexAt, rewritten);
+        chunks = rewritten;
         return output;
+    }
+
+    // Source: legacy_references/Sims4Tools/s4pi Wrappers/MeshChunks/GEOM.cs lines 187-189 and 233, and
+    // legacy_references/Sims4Tools/s4pi/Interfaces/DependentList.cs lines 714-727: the s4pi writer always writes the
+    // TGI offset as the distance from the end of the offset field to the start of the TGI list, which ends the
+    // chunk. TS4 MorphMaker writes a too small offset into a GEOM of version 0x0E or 0x0F
+    // (legacy_references/TS4MorphMaker/src/GEOM.cs lines 194-197 and 1405-1414). GeomBlock reads such a chunk and
+    // writes the real offset, so this rule predicts that rewrite. It applies to those two versions only, because
+    // GeomBlock accepts no wrong offset of another version. It does not walk the fields before the list: the list
+    // ends the chunk (GeomBlock refuses bytes after it), so its start is the chunk length minus the stored TGI
+    // size. Whether the stored offset is the one that MorphMaker writes is for GeomBlock to decide: a chunk with any
+    // other wrong offset does not parse, and a scan counts it as a parse error before it compares any bytes.
+    private static bool NormalizeGeomTgiOffset(Span<byte> chunk)
+    {
+        // Tag, version, TGI offset and TGI size
+        if (chunk.Length < GeomHeaderSize || !chunk.StartsWith("GEOM"u8))
+            return false;
+        uint version = BinaryPrimitives.ReadUInt32LittleEndian(chunk[4..]);
+        if (version is not (0x0E or 0x0F))
+            return false;
+
+        uint tgiSize = BinaryPrimitives.ReadUInt32LittleEndian(chunk[12..]);
+        if (tgiSize > (uint)(chunk.Length - GeomHeaderSize))
+            return false;
+        uint offset = (uint)(chunk.Length - (int)tgiSize - GeomOffsetBase);
+        if (BinaryPrimitives.ReadUInt32LittleEndian(chunk[8..]) == offset)
+            return false;
+
+        BinaryPrimitives.WriteUInt32LittleEndian(chunk[8..], offset);
+        return true;
     }
 
     private static void WriteIndex(byte[] buffer, int indexAt, (uint Position, int Length)[] entries)

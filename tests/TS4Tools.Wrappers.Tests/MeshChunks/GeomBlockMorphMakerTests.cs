@@ -27,9 +27,9 @@ public class GeomBlockMorphMakerTests
     /// <summary>
     /// Builds a chunk with one Position vertex, one face and every list that the version has: two UV stitches (one
     /// and three coordinates), two seam stitches (the first with vertex id 0x3005), the slot rays, three bone
-    /// hashes, two geometry states (version 15) and a TGI list with two entries.
+    /// hashes, the geometry states (version 15) and a TGI list with two entries.
     /// </summary>
-    private static Built Build(uint version, int slotRays = 2, bool shader = false, int tgiOffsetShortBy = 0)
+    private static Built Build(uint version, int slotRays = 2, bool shader = false, int tgiOffsetShortBy = 0, int states = 2)
     {
         using var ms = new MemoryStream();
         using var writer = new BinaryWriter(ms);
@@ -103,9 +103,12 @@ public class GeomBlockMorphMakerTests
         if (version >= GeomBlock.Version15)
         {
             counts["states"] = (int)ms.Position;
-            writer.Write(2);
-            writer.Write(0x6B2AEA32u); writer.Write(0); writer.Write(0); writer.Write(1); writer.Write(1);
-            writer.Write(0x6B2AEA33u); writer.Write(3); writer.Write(1); writer.Write(2); writer.Write(4);
+            writer.Write(states);
+            for (int i = 0; i < states; i++)
+            {
+                writer.Write(0x6B2AEA32u + (uint)i); writer.Write(3 * i); writer.Write(i); writer.Write(i + 1);
+                writer.Write(i == 0 ? 1 : 4);
+            }
         }
 
         long tgiStart = ms.Position;
@@ -189,21 +192,167 @@ public class GeomBlockMorphMakerTests
         new GeomBlock(v14.Data).Serialize().ToArray().Should().Equal(v14.Data);
     }
 
-    /// <summary>
-    /// TS4 MorphMaker computes the TGI offset with 63 bytes for each slot ray (GEOM.cs lines 194-197 and
-    /// 1405-1414) and leaves out the geometry states of version 15. The offset is then short by 3 x slot rays + 4 +
-    /// 20 x states. This code refuses such a chunk, as s4pi checks the offset (DependentList.cs lines 677-685).
-    /// </summary>
-    [Fact]
-    public void V15_TgiOffsetAsMorphMakerWritesIt_IsRefused()
+    private static uint TgiOffset(byte[] data) => BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(8));
+
+    private static byte[] WithTgiOffset(byte[] data, uint offset)
     {
-        const int slotRays = 2;
-        const int states = 2;
-        var built = Build(GeomBlock.Version15, slotRays, tgiOffsetShortBy: 3 * slotRays + 4 + 20 * states);
+        var copy = (byte[])data.Clone();
+        BinaryPrimitives.WriteUInt32LittleEndian(copy.AsSpan(8), offset);
+        return copy;
+    }
 
-        var action = () => new GeomBlock(built.Data);
+    /// <summary>
+    /// TS4 MorphMaker computes the TGI offset with 63 bytes for each slot ray in every version and leaves out the
+    /// geometry states of version 15 (legacy_references/TS4MorphMaker/src/GEOM.cs lines 194-197 and 1405-1414). The
+    /// offsets of MorphMaker are worked out by hand from its formula for the chunks of <see cref="Build"/>: 37 + 9
+    /// (one format) + 12 (one vertex) + 6 (one face) + 12 (three bone hashes) + 8 + 48 (two UV stitches of 16 and 32
+    /// bytes) + 63 for each slot ray + 4 + 12 (two seam stitches). The real offsets come from the layout: 3 bytes more
+    /// for each slot ray, and 4 + 20 for each geometry state in version 15.
+    /// </summary>
+    [Theory]
+    [InlineData(GeomBlock.Version14, 2, 0, 280u, 274u)] // short by 3 x 2
+    [InlineData(GeomBlock.Version15, 2, 2, 324u, 274u)] // short by 3 x 2 + 4 + 20 x 2
+    [InlineData(GeomBlock.Version15, 0, 2, 192u, 148u)] // short by 4 + 20 x 2
+    [InlineData(GeomBlock.Version15, 2, 0, 284u, 274u)] // short by 3 x 2 + 4
+    [InlineData(GeomBlock.Version15, 0, 0, 152u, 148u)] // short by 4: every version 15 GEOM of MorphMaker
+    public void TgiOffsetAsMorphMakerWritesIt_ParsesToTheSameValues_AndTheWriteHasTheRealOffset(
+        uint version, int slotRays, int states, uint realOffset, uint morphMakerOffset)
+    {
+        var real = Build(version, slotRays, states: states).Data;
+        TgiOffset(real).Should().Be(realOffset);
+        var morphMaker = WithTgiOffset(real, morphMakerOffset);
 
-        action.Should().Throw<InvalidDataException>().WithMessage("*GEOM TGI list position*, actual*");
+        var fromReal = new GeomBlock(real);
+        var fromMorphMaker = new GeomBlock(morphMaker);
+
+        fromReal.StoredTgiOffsetIsMorphMakerValue.Should().BeFalse();
+        fromMorphMaker.StoredTgiOffsetIsMorphMakerValue.Should().BeTrue();
+        fromMorphMaker.UnknownThings2!.Count.Should().Be(slotRays);
+        (fromMorphMaker.GeometryStates?.Count ?? 0).Should().Be(states);
+        fromMorphMaker.BoneHashes!.Hashes.Should().Equal(0x6FAF7238u, 0xBC81D5B8u, 1u);
+        fromMorphMaker.TgiBlocks.Should().Equal(fromReal.TgiBlocks);
+        fromMorphMaker.TgiBlocks[1].Should().Be(new RcolTgiBlock(2, 0x00B2D882, 1));
+        // The write gives every byte of the real chunk back, so it differs from the file in the offset only
+        var written = fromMorphMaker.Serialize().ToArray();
+        written.Should().Equal(real);
+        TgiOffset(written).Should().Be(realOffset);
+        new GeomBlock(written).StoredTgiOffsetIsMorphMakerValue.Should().BeFalse();
+    }
+
+    [Fact]
+    public void TgiOffsetAsMorphMakerWritesIt_WithShader_CountsTheMtnfSizeField()
+    {
+        // MorphMaker adds the MTNF size and 4 for its size field (GEOM.cs line 1404), as the layout has it, so the
+        // difference stays 3 x 2 + 4 + 20 x 2 = 50
+        var real = Build(GeomBlock.Version15, shader: true).Data;
+        uint realOffset = TgiOffset(real);
+        realOffset.Should().Be(324u + 4 + (uint)ShaderBytes.Length);
+
+        var block = new GeomBlock(WithTgiOffset(real, realOffset - 50));
+
+        block.StoredTgiOffsetIsMorphMakerValue.Should().BeTrue();
+        block.Mtnf.Should().NotBeNull();
+        block.Serialize().ToArray().Should().Equal(real);
+    }
+
+    [Fact]
+    public void GeomResourceFactory_TgiOffsetAsMorphMakerWritesIt_Opens()
+    {
+        // A .simgeom of MorphMaker is an RCOL resource with one GEOM chunk (Form1.WriteGEOM, GEOM.cs lines
+        // 1418-1428). The RCOL index stores a chunk length that is too small by the same amount (line 1415). The
+        // RCOL reader takes the rest of the resource for a single chunk, as s4pi does.
+        var key = new ResourceKey(0x015A1849, 0, 0x99);
+        var rcol = new RcolResource(key, ReadOnlyMemory<byte>.Empty);
+        rcol.AddChunk(new RcolTgiBlock(0x99, 0x015A1849, 0), new GeomBlock(Build(GeomBlock.Version15).Data));
+        var real = rcol.Data.ToArray();
+        const int chunkAt = 0x2C; // header (0x14), one chunk key (16), the index entry (8)
+        BinaryPrimitives.ReadUInt32LittleEndian(real.AsSpan(chunkAt + 8)).Should().Be(324u);
+        var morphMaker = (byte[])real.Clone();
+        BinaryPrimitives.WriteUInt32LittleEndian(morphMaker.AsSpan(chunkAt + 8), 274u);
+        int length = BinaryPrimitives.ReadInt32LittleEndian(morphMaker.AsSpan(chunkAt - 4));
+        BinaryPrimitives.WriteInt32LittleEndian(morphMaker.AsSpan(chunkAt - 4), length - 50);
+
+        using var resource = new GeomResourceFactory().Create(key, morphMaker);
+
+        var block = ((RcolResource)resource).Chunks[0].Block.Should().BeOfType<GeomBlock>().Subject;
+        block.StoredTgiOffsetIsMorphMakerValue.Should().BeTrue();
+        resource.Data.ToArray().Should().Equal(real);
+    }
+
+    [Theory]
+    [InlineData(GeomBlock.Version15, 2, 2, 273u, "0x00000144", "0x00000112")] // one byte below the MorphMaker value
+    [InlineData(GeomBlock.Version15, 2, 2, 275u, "0x00000144", "0x00000112")] // one byte above it
+    [InlineData(GeomBlock.Version15, 2, 2, 280u, "0x00000144", "0x00000112")] // the value of version 14
+    [InlineData(GeomBlock.Version14, 2, 0, 277u, "0x00000118", "0x00000112")] // short by one slot ray of two
+    public void TgiOffsetWrongByAnotherAmount_IsRefused_AndTheMessageNamesBothValues(
+        uint version, int slotRays, int states, uint storedOffset, string real, string morphMaker)
+    {
+        var data = WithTgiOffset(Build(version, slotRays, states: states).Data, storedOffset);
+
+        var action = () => new GeomBlock(data);
+
+        action.Should().Throw<InvalidDataException>().WithMessage(
+            $"GEOM TGI offset 0x{storedOffset:X8} puts the TGI list at *, but the fields before the list end at *. " +
+            $"The reader expects the offset {real}. The offset {morphMaker}, which TS4 MorphMaker writes for this " +
+            "chunk, is accepted too.*");
+    }
+
+    /// <summary>
+    /// For versions 12 and 13, and for version 14 with no slot ray, the formula of MorphMaker gives the real offset
+    /// (version 12: 37 + 9 + 12 + 6 + 12 + 8 + 48 + 63 x 2 = 258; version 13 adds 4 + 12). Each wrong offset stays
+    /// refused, also one that is short by what version 14 or 15 would be.
+    /// </summary>
+    [Theory]
+    [InlineData(GeomBlock.Version12, 2, 258u, 252u)]
+    [InlineData(GeomBlock.Version13, 2, 274u, 268u)]
+    [InlineData(GeomBlock.Version13, 2, 274u, 230u)]
+    [InlineData(GeomBlock.Version14, 0, 148u, 144u)]
+    public void OlderVersionOrNoSlotRay_MorphMakerOffsetIsTheRealOne_AndAWrongOffsetIsRefused(
+        uint version, int slotRays, uint realOffset, uint wrongOffset)
+    {
+        var real = Build(version, slotRays).Data;
+        TgiOffset(real).Should().Be(realOffset);
+        new GeomBlock(real).StoredTgiOffsetIsMorphMakerValue.Should().BeFalse();
+
+        var action = () => new GeomBlock(WithTgiOffset(real, wrongOffset));
+
+        action.Should().Throw<InvalidDataException>().WithMessage(
+            $"*The reader expects the offset 0x{realOffset:X8}. TS4 MorphMaker writes the same offset for this chunk.*");
+    }
+
+    [Fact]
+    public void Version5_MorphMakerOffsetIsTheRealOne_AndAWrongOffsetIsRefused()
+    {
+        // 37 + 9 (one format) + 16 (one vertex of float weights) + 6 (one face) + 0 (no bone hash) + 4 (skin index)
+        var data = Version5Chunk();
+        TgiOffset(data).Should().Be(72u);
+        new GeomBlock(data).StoredTgiOffsetIsMorphMakerValue.Should().BeFalse();
+
+        var action = () => new GeomBlock(WithTgiOffset(data, 68u));
+
+        action.Should().Throw<InvalidDataException>().WithMessage(
+            "*The reader expects the offset 0x00000048. TS4 MorphMaker writes the same offset for this chunk.*");
+    }
+
+    private static byte[] Version5Chunk()
+    {
+        using var ms = new MemoryStream();
+        using var writer = new BinaryWriter(ms);
+        writer.Write("GEOM"u8.ToArray());
+        writer.Write(5u);
+        writer.Write(0u); writer.Write(0u);
+        writer.Write(0u); writer.Write(0u); writer.Write(0u);
+        writer.Write(1); writer.Write(1);
+        writer.Write(5u); writer.Write(1u); writer.Write((byte)16);
+        writer.Write(0.5f); writer.Write(0.3f); writer.Write(0.2f); writer.Write(0.0f);
+        writer.Write(1); writer.Write((byte)2);
+        writer.Write(3); writer.Write((ushort)0); writer.Write((ushort)0); writer.Write((ushort)0);
+        writer.Write(0); // skin index
+        writer.Write(0); // bone hashes
+        var data = ms.ToArray();
+        // Here TGI offset 0 and size 0 mean no list, which ends the chunk right after the bone hashes
+        BitConverter.GetBytes(data.Length - 12).CopyTo(data, 8);
+        return data;
     }
 
     [Theory]
@@ -284,22 +433,7 @@ public class GeomBlockMorphMakerTests
     [Fact]
     public void TruncatedChunk_Version5_AtEveryLength_GivesADataException()
     {
-        using var ms = new MemoryStream();
-        using var writer = new BinaryWriter(ms);
-        writer.Write("GEOM"u8.ToArray());
-        writer.Write(5u);
-        writer.Write(0u); writer.Write(0u);
-        writer.Write(0u); writer.Write(0u); writer.Write(0u);
-        writer.Write(1); writer.Write(1);
-        writer.Write(5u); writer.Write(1u); writer.Write((byte)16);
-        writer.Write(0.5f); writer.Write(0.3f); writer.Write(0.2f); writer.Write(0.0f);
-        writer.Write(1); writer.Write((byte)2);
-        writer.Write(3); writer.Write((ushort)0); writer.Write((ushort)0); writer.Write((ushort)0);
-        writer.Write(0); // skin index
-        writer.Write(0); // bone hashes
-        var data = ms.ToArray();
-        // Here TGI offset 0 and size 0 mean no list, which ends the chunk right after the bone hashes
-        BitConverter.GetBytes(data.Length - 12).CopyTo(data, 8);
+        var data = Version5Chunk();
 
         for (int length = 0; length < data.Length; length++)
         {

@@ -25,7 +25,8 @@ internal static class ScanCommand
           empty               zero-length resource (e.g. 0xFFE0 deletion record); not a problem
           legacy-normalized   with --roundtrip: the bytes differ only in a field the legacy s4pi writer
                               always recomputes (RCOL chunk index, STBL string data length, RMAP object
-                              length) and nothing else; not a problem, not counted as ok
+                              length, the GEOM TGI offset that TS4 MorphMaker writes too small) and
+                              nothing else; not a problem, not counted as ok
           repaired-read       the stored zlib stream had a wrong checksum or was shorter than the index
                               size (filled with zeros), and the wrapper handled the repaired data; not
                               a problem, not counted as ok. Types without a wrapper are not read, so

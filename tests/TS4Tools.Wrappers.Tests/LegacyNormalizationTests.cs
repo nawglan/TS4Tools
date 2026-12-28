@@ -259,6 +259,80 @@ public class LegacyNormalizationTests
         }
     }
 
+    // ---------------------------------------------------------------- GEOM TGI offset (TS4 MorphMaker)
+
+    private static readonly ResourceKey GeomKey = new(0x015A1849, 0, 1);
+
+    [Fact]
+    public void Geom_MorphMakerTgiOffset_IsRewrittenAndTheWrapperWritesThePrediction()
+    {
+        var original = Rcol(0, GeomV15(GeomV15MorphMakerTgiOffset));
+
+        LegacyNormalization.TryPredict(typeof(GeomResourceFactory), original, out var predicted, out var field)
+            .Should().BeTrue();
+
+        field!.Should().Be("GEOM TGI offset");
+        predicted!.Should().NotBeNull();
+        // The chunk starts at 0x2C, its TGI offset field at 0x2C + 8
+        BinaryPrimitives.ReadUInt32LittleEndian(predicted.AsSpan(0x2C + 8)).Should().Be(166);
+        predicted.Length.Should().Be(original.Length);
+        int differences = predicted.Zip(original).Count(p => p.First != p.Second);
+        differences.Should().Be(1, "only the low byte of the offset changes from 139 to 166");
+
+        using var resource = new GeomResourceFactory().Create(GeomKey, original);
+        resource.Data.ToArray().Should().Equal(predicted);
+    }
+
+    [Fact]
+    public void Geom_MorphMakerChunkLengthAndTgiOffset_AreBothRewritten()
+    {
+        // TS4 MorphMaker computes the chunk length of the RCOL index from the same too small offset
+        // (legacy_references/TS4MorphMaker/src/GEOM.cs line 1415), so it is 27 bytes too small as well
+        var original = Rcol(0, GeomV15(GeomV15MorphMakerTgiOffset));
+        BinaryPrimitives.WriteInt32LittleEndian(original.AsSpan(0x28), 182 - 27);
+
+        LegacyNormalization.TryPredict(typeof(GeomResourceFactory), original, out var predicted, out var field)
+            .Should().BeTrue();
+
+        field!.Should().Be("RCOL chunk index, GEOM TGI offset");
+        predicted!.Should().NotBeNull();
+        BinaryPrimitives.ReadInt32LittleEndian(predicted.AsSpan(0x28)).Should().Be(182);
+        BinaryPrimitives.ReadUInt32LittleEndian(predicted.AsSpan(0x2C + 8)).Should().Be(166);
+        using var resource = new GeomResourceFactory().Create(GeomKey, original);
+        resource.Data.ToArray().Should().Equal(predicted);
+    }
+
+    [Fact]
+    public void Geom_RealTgiOffset_IsReturnedUnchanged()
+    {
+        var original = Rcol(0, GeomV15(GeomV15TgiOffset));
+
+        LegacyNormalization.Predict(LegacyNormalizationFamily.Rcol, original).Should().BeSameAs(original);
+        using var resource = new GeomResourceFactory().Create(GeomKey, original);
+        resource.Data.ToArray().Should().Equal(original);
+    }
+
+    [Theory]
+    [InlineData(0x0Cu)]
+    [InlineData(0x0Du)]
+    public void Geom_OtherVersion_OffsetIsNotRewritten(uint version)
+    {
+        // The reader accepts no wrong offset of these versions, so the rule does not touch them
+        var original = Rcol(0, GeomV15(GeomV15MorphMakerTgiOffset));
+        BinaryPrimitives.WriteUInt32LittleEndian(original.AsSpan(0x2C + 4), version);
+
+        LegacyNormalization.Predict(LegacyNormalizationFamily.Rcol, original).Should().BeSameAs(original);
+    }
+
+    [Fact]
+    public void Geom_TgiSizeLargerThanTheChunk_IsReturnedUnchanged()
+    {
+        var original = Rcol(0, GeomV15(GeomV15MorphMakerTgiOffset));
+        BinaryPrimitives.WriteUInt32LittleEndian(original.AsSpan(0x2C + 12), 182 - 15);
+
+        LegacyNormalization.Predict(LegacyNormalizationFamily.Rcol, original).Should().BeSameAs(original);
+    }
+
     [Fact]
     public void Predict_NoRule_IsReturnedUnchanged()
     {
