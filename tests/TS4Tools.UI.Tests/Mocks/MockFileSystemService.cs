@@ -284,7 +284,8 @@ public sealed class MockFileSystemService : IFileSystemService
     /// <summary>
     /// Configures a path that the system does not answer a query of (no permission, an IO error):
     /// <see cref="GetPathKindsAsync"/> gives <see cref="PathKind.Inaccessible"/> for it, before a folder or a file that
-    /// the mock has at the same path.
+    /// the mock has at the same path, and <see cref="GetFileNamesAsync"/> gives null for it, as the real service does:
+    /// a folder with files can be there.
     /// </summary>
     public void SetupInaccessible(string path)
     {
@@ -454,8 +455,9 @@ public sealed class MockFileSystemService : IFileSystemService
     /// The names of the files of the mock (bytes and text) whose folder is <paramref name="folder"/> and whose names
     /// match <paramref name="searchPattern"/> (<c>*</c> and <c>?</c>; the letter case counts as in the real service, see below), on a
     /// thread-pool thread as the real service does, in order of name. The mock holds no folder of a file, so a file counts also when its folder
-    /// was not set up. A folder of <see cref="SetupUnlistable"/> gives null, as the real service does for a folder that
-    /// exists and cannot be listed. It logs "GetFileNamesAsync".
+    /// was not set up. A folder of <see cref="SetupUnlistable"/> or <see cref="SetupInaccessible"/> gives null, as the
+    /// real service does for a folder that exists and cannot be listed, and for a path that the system does not let
+    /// the application look at. It logs "GetFileNamesAsync".
     /// </summary>
     /// <remarks>
     /// The pattern follows the system, as in <c>FileSystemService.GetFileNamesAsync</c>, which uses
@@ -475,7 +477,8 @@ public sealed class MockFileSystemService : IFileSystemService
             var trimmed = Path.GetDirectoryName(Path.Combine(Path.TrimEndingDirectorySeparator(folder), "x"));
             lock (_lock)
             {
-                if (_unlistable.Contains(Path.TrimEndingDirectorySeparator(folder))) return null;
+                var asGiven = Path.TrimEndingDirectorySeparator(folder);
+                if (_unlistable.Contains(asGiven) || _inaccessible.Contains(asGiven) || _inaccessible.Contains(folder)) return null;
                 return _files.Keys.Concat(_textFiles.Keys)
                     .Where(f => string.Equals(Path.GetDirectoryName(f), trimmed, StringComparison.OrdinalIgnoreCase))
                     .Select(f => Path.GetFileName(f))

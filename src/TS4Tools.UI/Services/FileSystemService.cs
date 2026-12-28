@@ -144,7 +144,8 @@ public sealed class FileSystemService : IFileSystemService
                 : Path.EndsInDirectorySeparator(path) ? PathKind.None
                 : PathKind.File;
         }
-        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException
+            || IsRefusedName(ex))
         {
             return PathKind.None;
         }
@@ -154,6 +155,19 @@ public sealed class FileSystemService : IFileSystemService
             return PathKind.Inaccessible;
         }
     }
+
+    /// <summary>
+    /// True for the plain <see cref="IOException"/> that Windows gives for a name that it refuses: a character such as
+    /// <c>|</c> or <c>*</c>, or a name that is longer than the file system takes (ERROR_INVALID_NAME, 123, and
+    /// ERROR_BAD_PATHNAME, 161, as the HRESULT of a Win32 error). No file or folder can have such a path, so it is
+    /// <see cref="PathKind.None"/> and not a query that the system did not answer. Linux and macOS give an
+    /// <see cref="ArgumentException"/> or a <see cref="PathTooLongException"/> for the paths that they refuse, and no
+    /// error of theirs has one of these values. The codes come from the .NET source (the attribute query of
+    /// <c>FileSystem.Windows.cs</c> throws for each error that is not "not found"). The test of this is
+    /// <c>FileSystemService_GetPathKindsAsync_APathThatTheSystemRefusesAsAPath_IsNone</c>.
+    /// </summary>
+    private static bool IsRefusedName(Exception ex) =>
+        ex is IOException && ex.HResult is unchecked((int)0x8007007B) or unchecked((int)0x800700A1);
 
     /// <inheritdoc />
     public Task DeleteFileAsync(string path)

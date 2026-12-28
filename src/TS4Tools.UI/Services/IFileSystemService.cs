@@ -213,8 +213,10 @@ public enum PathKind
 
     /// <summary>
     /// The system did not answer the query: no permission to look at the path (for example a folder above it that the
-    /// user cannot search) or an IO error. The path can exist. A caller that needs a file or a folder treats it as
-    /// <see cref="None"/>.
+    /// user cannot search) or an IO error. The path can exist, so a caller must not take the answer to mean that no file or
+    /// folder is there: <see cref="IFileSystemService.GetFileNamesAsync"/> gives null for such a folder, and Tools >
+    /// Open Kept Edits Folder says that it could not look at the folder. The import, which needs a file or a folder
+    /// that it can read, treats it as <see cref="None"/>.
     /// </summary>
     Inaccessible,
 }

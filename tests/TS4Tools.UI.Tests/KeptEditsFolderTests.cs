@@ -569,6 +569,26 @@ public sealed class KeptEditsFolderTests
         await vm.DisposeAsync();
     }
 
+    [Fact]
+    public async Task OpenKeptEditsFolder_TheSystemDoesNotAnswerForTheTempFolder_SaysThatItCouldNotListIt()
+    {
+        // The temporary folder is below a folder that the user cannot search, for example: a folder with files can
+        // be there, so the status must not say that it holds no file.
+        var fs = new MockFileSystemService();
+        fs.SetupDirectory(MockEditsFolder);
+        fs.SetupFile(Path.Combine("/tmp/mock", RunFile), [2]);
+        fs.SetupInaccessible("/tmp/mock");
+        var opened = new List<string>();
+        var vm = await CreateForOpenAsync(fs, opened);
+
+        await vm.OpenKeptEditsFolderCommand.ExecuteAsync(null);
+
+        opened.Should().Equal(MockEditsFolder);
+        vm.StatusMessage.Should().Be($"Opened the folder of kept edits: {MockEditsFolder}. "
+            + "It holds no file of an external edit. The application could not list the temporary folder /tmp/mock");
+        await vm.DisposeAsync();
+    }
+
     [Theory]
     [InlineData("none", "No file of an external edit is in {0} (it does not exist). The application could not list the temporary folder /tmp/mock")]
     [InlineData("file", "The application could not list the temporary folder /tmp/mock. {0} is a file, not a folder")]

@@ -467,12 +467,22 @@ public class FileSystemServiceTests
         try
         {
             // A name of 300 characters is longer than a name may be on the file systems of all three systems
-            // (PathTooLongException, an IOException that still means "no such path"), and a NUL character is in no
-            // path (ArgumentException).
+            // (PathTooLongException on Linux and macOS, and on Windows the plain IOException of a name that the
+            // system refuses: both still mean "no such path"), and a NUL character is in no path (ArgumentException).
             var kinds = await FileSystemService.Instance.GetPathKindsAsync(
                 [Path.Combine(folder, new string('a', 300)), Path.Combine(folder, "a\0b")]);
 
             kinds.Should().Equal(PathKind.None, PathKind.None);
+
+            if (OperatingSystem.IsWindows())
+            {
+                // Windows takes no '|' in a name, and reports it only when the query runs. On Linux and macOS such a
+                // name is a valid one.
+                (await FileSystemService.Instance.GetPathKindsAsync([Path.Combine(folder, "a|b")]))
+                    .Should().Equal(PathKind.None);
+                (await FileSystemService.Instance.GetFileNamesAsync(Path.Combine(folder, "a|b"), "*"))
+                    .Should().BeEmpty("no folder can have this path");
+            }
         }
         finally
         {
