@@ -15,21 +15,25 @@ namespace TS4Tools.UI.Tests;
 /// </summary>
 /// <remarks>
 /// Avalonia 12.2 keeps the radio buttons that have a group name and are in no window in one list for the whole
-/// process (<c>RadioButtonGroupManager.s_default</c>). A check of one button reads every button of that list and
-/// unchecks the ones that are checked. Two intermittent failures of the UI tests came from it (seen in CI on
-/// 2026-12-28):
+/// process (<c>RadioButtonGroupManager.s_default</c>). The list holds weak references, so a button of an earlier test
+/// stays in it until the garbage collector takes the button. A check of one button reads every button of that list
+/// and unchecks the ones that are checked.
+/// <para>
+/// A headless session runs on a worker of the thread pool (<c>HeadlessUnitTestSession.StartNew</c>), and a control
+/// belongs for good to the thread that made it (<c>Dispatcher.CheckAccess</c> compares threads). The test classes run
+/// one at a time, but a later session can get another worker. Two intermittent failures of the UI tests came from
+/// that (seen in CI on 2026-12-28):
+/// </para>
 /// <list type="bullet">
-/// <item>A button of the list belonged to a headless session that was still alive. The read threw "The calling
+/// <item>The later session ran on another worker than the session of the older button. The read threw "The calling
 /// thread cannot access this object because a different thread owns it" in the constructor of the toolbar
-/// (BrowserListRebuildTests). The test classes run one at a time, and it was not found which session was still
-/// alive.</item>
-/// <item>A button of the list belonged to a toolbar whose session had ended. The new toolbar unchecked it, and the
-/// older toolbar stored "Auto: Off" in the settings that all tests share. A later test got no preview
+/// (BrowserListRebuildTests).</item>
+/// <item>The later session ran on the same worker. The new toolbar unchecked the older button, and the older
+/// toolbar stored "Auto: Off" in the settings that all tests share. A later test got no preview
 /// (ClipboardFailureTests).</item>
 /// </list>
 /// <para>
-/// The first test here covers the list through the second failure, which needs no two sessions that are alive at
-/// the same time. A test with two such sessions was not stable.
+/// The first test here fails in both cases when a toolbar has a group name: by the exception, or by its assertion.
 /// </para>
 /// <para>
 /// A radio button with no group name that is in no window still goes through the same process-wide manager when
@@ -52,7 +56,8 @@ public sealed partial class RadioGroupTests
         await HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(
             () => older = new ControlPanelToolbar(OwnService(olderSettings)));
 
-        // The UI thread of the older toolbar ended, so a read of its buttons from another thread does not throw.
+        // The older toolbar is alive and in no window. With a group name, the check below reads its buttons: that
+        // throws when this session runs on another thread, and unchecks the older button when it runs on the same.
         await HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(() =>
         {
             var newer = new ControlPanelToolbar(OwnService(new AppSettings { AutoDisplayMode = 2 }));
@@ -105,34 +110,56 @@ public sealed partial class RadioGroupTests
         files.Should().Contain(f => f.EndsWith("ControlPanelToolbar.axaml.cs", StringComparison.Ordinal));
 
         var withGroupName = files
-            .Where(f => GroupNameUse().IsMatch(File.ReadAllText(f)))
+            .Where(f => SetsAGroupName(f, File.ReadAllText(f)))
             .Select(f => Path.GetRelativePath(root, f))
             .ToList();
 
         withGroupName.Should().BeEmpty(
-            "a group name puts radio buttons (and radio menu items) that are in no window into one list for the whole "
-            + "process; put the buttons of one group into a parent of their own, with no GroupName");
+            "a group name puts radio buttons that are in no window into one list for the whole process; put the "
+            + "buttons of one group into a parent of their own, with no GroupName. A MenuItem with a GroupName has "
+            + "no such list (its menu keeps the group), but this search cannot tell it from a radio button: for a "
+            + "radio menu item, make the search skip it");
     }
 
     [Theory]
-    [InlineData("<RadioButton GroupName=\"A\" />", true)]
-    [InlineData("<RadioButton GroupName = \"A\" />", true)]
-    [InlineData("<Setter Property=\"GroupName\" Value=\"A\" />", true)]
-    [InlineData("<RadioButton.GroupName>A</RadioButton.GroupName>", true)]
-    [InlineData("new RadioButton { GroupName = \"A\" }", true)]
-    [InlineData("radio.GroupName = name;", true)]
-    [InlineData("radio.SetValue(RadioButton.GroupNameProperty, name);", true)]
-    [InlineData("<!-- The radio buttons have no GroupName: one group for each parent. -->", false)]
-    [InlineData("<RadioButton Content=\"Off\" />", false)]
-    public void TheSearchForAGroupName_FindsEachFormThatSetsIt(string text, bool found) =>
-        GroupNameUse().IsMatch(text).Should().Be(found);
+    [InlineData("View.axaml", "<RadioButton GroupName=\"A\" />", true)]
+    [InlineData("View.axaml", "<RadioButton GroupName = \"A\" />", true)]
+    [InlineData("View.axaml", "<Setter Property=\"GroupName\" Value=\"A\" />", true)]
+    [InlineData("View.axaml", "<Setter Property=\"RadioButton.GroupName\" Value=\"A\" />", true)]
+    [InlineData("View.axaml", "<Setter Property=\"(RadioButton.GroupName)\" Value=\"A\" />", true)]
+    [InlineData("View.axaml", "<RadioButton.GroupName>A</RadioButton.GroupName>", true)]
+    [InlineData("View.axaml", "<!-- The radio buttons have no GroupName: one group for each parent. -->", false)]
+    [InlineData("View.axaml", "<RadioButton Content=\"Off\" />", false)]
+    [InlineData("View.axaml", "<TextBlock Text=\"{Binding GroupName}\" />", false)]
+    [InlineData("View.axaml.cs", "var radio = new RadioButton { GroupName = \"A\" };", true)]
+    [InlineData("View.axaml.cs", "RadioButton radio = Make(); radio.GroupName = name;", true)]
+    [InlineData("View.axaml.cs", "radio.SetValue(RadioButton.GroupNameProperty, name);", true)]
+    [InlineData("View.axaml.cs", "RadioButton radio = Make(); if (radio.GroupName == name) return;", false)]
+    [InlineData("RowViewModel.cs", "public string GroupName => $\"0x{Group:X8}\";", false)]
+    [InlineData("RowViewModel.cs", "GroupName = entry.Group;", false)]
+    public void TheSearchForAGroupName_FindsEachFormThatSetsIt(string fileName, string text, bool found) =>
+        SetsAGroupName(fileName, text).Should().Be(found);
 
     /// <summary>
-    /// The forms that set a group name: an attribute or an assignment (<c>GroupName=</c>), a style setter, a
-    /// property element, and the property object in code. A comment that only names the property does not match.
+    /// Whether the text of a file gives a control a group name. In a view (.axaml) that is an attribute, a style
+    /// setter (also with the owner type, and in parentheses) or a property element. In code it is an assignment or
+    /// the property object, and only in a file that names <c>RadioButton</c>: a view model can have a property
+    /// <c>GroupName</c> of its own (the group of a resource key). A comment that only names the property, a
+    /// comparison and a binding do not count.
     /// </summary>
-    [GeneratedRegex(@"\bGroupName\s*=(?!=)|Property\s*=\s*""GroupName""|\.GroupName\s*>|\bGroupNameProperty\b")]
-    private static partial Regex GroupNameUse();
+    private static bool SetsAGroupName(string fileName, string text) =>
+        fileName.EndsWith(".axaml", StringComparison.Ordinal)
+            ? GroupNameInAView().IsMatch(text)
+            : RadioButtonName().IsMatch(text) && GroupNameInCode().IsMatch(text);
+
+    [GeneratedRegex(@"\bGroupName\s*=(?![=>])|Property\s*=\s*""\(?(?:\w+\.)?GroupName\)?""|\.GroupName\s*>")]
+    private static partial Regex GroupNameInAView();
+
+    [GeneratedRegex(@"\bGroupName\s*=(?![=>])|\bGroupNameProperty\b")]
+    private static partial Regex GroupNameInCode();
+
+    [GeneratedRegex(@"\bRadioButton\b")]
+    private static partial Regex RadioButtonName();
 
     private static bool InBuildOutput(string relativePath)
     {
