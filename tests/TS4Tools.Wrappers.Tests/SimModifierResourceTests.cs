@@ -768,7 +768,8 @@ public class SimModifierResourceTests
         resource.IsDirty.Should().BeFalse();
 
         Action other = () => resource.LinkTag = 999;
-        other.Should().Throw<InvalidOperationException>().WithMessage("*derived from ContextData.DelayLoadKeys*");
+        other.Should().Throw<InvalidOperationException>().WithMessage(
+            "*derived from ContextData.DelayLoadKeys*The current value is 0x5, and the setter takes only that value or the derived value 0x0.*(got 0x3E7)");
         resource.LinkTag.Should().Be(5u);
 
         // The derived value drops the value of the file.

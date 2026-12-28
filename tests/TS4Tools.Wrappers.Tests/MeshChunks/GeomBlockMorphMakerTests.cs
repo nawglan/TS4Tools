@@ -707,11 +707,34 @@ public class GeomBlockMorphMakerTests
         var action = () => new GeomBlock(data);
 
         action.Should().Throw<InvalidDataException>()
-            .WithMessage($"*The reader expects the offset 0x{data.Length - 12:X8}. A chunk with no geometry state list must store that offset.*");
+            .WithMessage($"*The reader expects the offset 0x{data.Length - 12:X8}. A chunk with no TGI list (TGI size 0) must store that offset.*");
 
         // With the real offset the same chunk reads and gives back its bytes
         BitConverter.GetBytes(data.Length - 12).CopyTo(data, 8);
         new GeomBlock(data).Serialize().ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void Version14_EndingAfterTheBoneHashes_WithTheOffsetOfTheMorphMakerWriter_IsRefused()
+    {
+        // Version 0x0E has no state list. The MorphMaker writer always writes the TGI list, so no file of MorphMaker
+        // has its offset (3 too small for one slot ray) in a chunk with no list.
+        var built = Build(GeomBlock.Version14, slotRays: 1);
+        int end = BitConverter.ToInt32(built.Data, 8) + 12;
+        var data = built.Data[..end];
+        BitConverter.GetBytes(end - 12 - 3).CopyTo(data, 8);
+        BitConverter.GetBytes(0).CopyTo(data, 12);
+
+        var action = () => new GeomBlock(data);
+
+        action.Should().Throw<InvalidDataException>()
+            .WithMessage($"*The reader expects the offset 0x{end - 12:X8}. A chunk with no TGI list (TGI size 0) must store that offset.*");
+
+        // With the real offset the same chunk reads and gives back its bytes, as 35 GEOMs of the game do
+        BitConverter.GetBytes(end - 12).CopyTo(data, 8);
+        var block = new GeomBlock(data);
+        block.StoredTgiOffsetIsMorphMakerValue.Should().BeFalse();
+        block.Serialize().ToArray().Should().Equal(data);
     }
 
     [Fact]

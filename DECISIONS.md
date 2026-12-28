@@ -258,8 +258,8 @@ Decision:
     and a save gives back the bytes. 35 game GEOMs of the versions 0x0D and 0x0E, which have no state list, end
     there, and they gave back their bytes before this decision too. Two forms are new: a version 0x0F chunk with no
     state list, and a version 0x05 or 0x0C chunk with no TGI list. No game or sample mod GEOM has one of them, and
-    the MorphMaker writer does not write them. For the version 0x0F form the reader does not accept the too small
-    TGI offset of the MorphMaker writer (the case below), because that writer always writes the state count.
+    the MorphMaker writer does not write them. For a chunk of any version with no TGI list the reader does not accept
+    the too small TGI offset of the MorphMaker writer (the case below), because that writer always writes the list.
   - A new GEOM has RCOL version 3 and the chunk key 0:0:0, where s4pi gives version 0 and the GEOM type in the key.
     Here the game decides: every game GEOM stores those values, and MorphMaker writes the same.
   - Not a case of the rule: for a version 5 GEOM the MorphMaker writer changes the bone index of a bone with the
@@ -314,8 +314,8 @@ Options that were not taken:
   that casts a sculpt to `RcolResource` fails.
 - Refuse CPRE versions 8 to 11 as unsupported, as before. A preset of such a version from MorphMaker or another tool
   would then not open, and the MorphMaker reader is the only description of these versions that the project knows.
-- Follow s4pi alone in the four cases of the issues #396, #397, #398 and #400 (the major 4 rig, the two DMAP flag
-  cases and the GEOM TGI offset) and track each one in an issue until a game file decides. The first
+- Follow s4pi alone in the four cases of the issues #396, #397, #398 and #400 (the major 4 rig, the DMAP flag 2
+  case, the GEOM TGI offset and the image rows of a dropped robe channel) and track each one in an issue until a game file decides. The first
   form of this branch did that. No such game file exists, so the issues would stay open with no end, and a file that
   MorphMaker wrote (a version 0x0F GEOM, a version 5 DMAP with an empty line) would not open.
 - Follow MorphMaker alone in those cases, with no s4pi reading at all. A file that s4pi or TS4Tools 0.7.0 wrote in a
@@ -330,8 +330,8 @@ game or mod file of such a version is worth a check against this layout. A game 
 game reads one of the cases above decides that case, and the code then follows the game. Until then it is not known
 whether the game loads any form of the list above for which the list names no game data: a major 4 rig in either
 layout, a rig of another version, a deformer map of version 6 or 8 or with a line flag of 2 or more before version 7,
-a GEOM with the offset of MorphMaker or with face indices of 1 or 4 bytes, a version 0x0F GEOM with no state list, a
-BOND with external or delay-load keys, a name map of another version than 1 or with a repeated hash, and a link tag
+a GEOM with the offset of MorphMaker or with face indices of 1 or 4 bytes, a version 0x0F GEOM with no state list, a version 0x05 or 0x0C GEOM
+with no TGI list, a BOND with external or delay-load keys, a name map of another version than 1 or with a repeated hash, and a link tag
 that is not the derived value.
 
 Links:

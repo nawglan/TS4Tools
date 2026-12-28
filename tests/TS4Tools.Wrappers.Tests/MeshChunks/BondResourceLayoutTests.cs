@@ -120,6 +120,33 @@ public class BondResourceLayoutTests
     }
 
     [Fact]
+    public void KeyAddedToAGameBond_IsADelayLoadKey()
+    {
+        // The most common edit: Unused is 0 and the list is empty, so the key goes to index Unused.
+        var resource = new RcolResource(BondKey,
+            Bytes(3u, 1u, 0u, 0u, 1u, Key(0x0123456789ABCDEF, 0x0355E0A6, 0), 0x2Cu, 52u, OneAdjustmentBody()));
+
+        resource.AddExternalResource(new RcolTgiBlock(0x4444, 0xDDDDDDDD, 4));
+
+        resource.Unused.Should().Be(0u);
+        resource.Data.ToArray().Should().Equal(Bytes(3u, 1u, 0u, 1u, 1u, Key(0x0123456789ABCDEF, 0x0355E0A6, 0),
+            Key(0x4444, 0xDDDDDDDD, 4), 0x3Cu, 52u, OneAdjustmentBody()));
+    }
+
+    [Fact]
+    public void KeyInsertedAtIndexUnused_IsADelayLoadKey()
+    {
+        var resource = WithAnExternalAndADelayLoadKey();
+
+        resource.InsertExternalResource(1, new RcolTgiBlock(0x4444, 0xDDDDDDDD, 4));
+
+        resource.Unused.Should().Be(1u);
+        resource.Data.ToArray().Should().Equal(Bytes(3u, 1u, 1u, 2u, 1u, Key(0x0123456789ABCDEF, 0x0355E0A6, 0),
+            Key(0x1111, 0xAAAAAAAA, 1), Key(0x4444, 0xDDDDDDDD, 4), Key(0x2222, 0xBBBBBBBB, 2), 0x5Cu, 52u,
+            OneAdjustmentBody()));
+    }
+
+    [Fact]
     public void ExternalKey_ReadsAsMorphMakerReadsIt()
     {
         // MorphMaker: 1 public key, 1 external key, 1 delay-load key, then the object. The s4pi reading takes the

@@ -220,7 +220,7 @@ public sealed class SimModifierResource : TypedResource
                 return;
             if (value != DerivedLinkTag)
                 throw new InvalidOperationException(
-                    $"SMOD LinkTag is derived from ContextData.DelayLoadKeys: 0x{BlendGeometryLinkTag:X8} with a delay-load key, 0 without one, and it is 0x{DerivedLinkTag:X} now. Add or remove the BGEO key to change it (got 0x{value:X})");
+                    $"SMOD LinkTag is derived from ContextData.DelayLoadKeys: 0x{BlendGeometryLinkTag:X8} with a delay-load key, 0 without one. The current value is 0x{LinkTag:X}, and the setter takes only that value or the derived value 0x{DerivedLinkTag:X}. Add or remove the BGEO key to change it (got 0x{value:X})");
             _keptLinkTag = null;
             OnChanged();
         }

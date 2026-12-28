@@ -349,8 +349,8 @@ public sealed class GeomBlock : RcolBlock
         // TS4 MorphMaker also reads a stream that ends right after the bone hashes, with no state list and no TGI list
         // (legacy_references/TS4MorphMaker/src/GEOM.cs line 1371). This reader takes that form too when the TGI size
         // is 0, the size of an absent list. The TGI offset must then point at the end of the fields: the check
-        // below does not accept the too small offset of the MorphMaker writer for this form, because that writer
-        // always writes the state count, so no file of MorphMaker has both. See _geometryStatesOmitted.
+        // below does not accept the too small offset of the MorphMaker writer for a chunk of any version with no
+        // TGI list, because that writer always writes the list. See _geometryStatesOmitted.
         _geometryStatesOmitted = Version >= Version15 && pos == data.Length && tgiSize == 0;
         if (Version < Version15)
             GeometryStates = null;
@@ -368,7 +368,10 @@ public sealed class GeomBlock : RcolBlock
         // GEOMs with a too small offset, and its own reader ignores the offset
         // (legacy_references/TS4MorphMaker/src/GEOM.cs lines 1382-1387 read the list right after the fields).
         // Without this, a GEOM that MorphMaker saved does not open. Only that exact value is accepted, so a damaged
-        // chunk is still refused. The writer writes the real offset, as s4pi does, so a save changes the offset
+        // chunk is still refused. It is accepted only for a chunk that has a TGI list (a TGI size other than 0):
+        // the MorphMaker writer always writes the count of the list (GEOM.cs line 1528) and a TGI size of at least
+        // 4, so no file of MorphMaker has its offset and no list, and a save of such a chunk would not give back
+        // the bytes. The writer writes the real offset, as s4pi does, so a save changes the offset
         // field and nothing else in the chunk. MorphMaker computes the chunk length of the RCOL index from the same
         // offset (GEOM.cs lines 1415 and 1425), so that length is too small by the same amount, and the RCOL writer
         // stores the real length. ts4tools scan counts such a resource as legacy-normalized, with both fields (see
@@ -379,16 +382,16 @@ public sealed class GeomBlock : RcolBlock
         if (tgiAbsolutePos != pos)
         {
             long morphMakerOffset = MorphMakerTgiOffset(numVertices);
-            if (morphMakerOffset != expectedOffset && tgiOffset == morphMakerOffset && !_geometryStatesOmitted)
+            if (morphMakerOffset != expectedOffset && tgiOffset == morphMakerOffset && tgiSize != 0)
             {
                 StoredTgiOffsetIsMorphMakerValue = true;
             }
             else
             {
-                string accepted = _geometryStatesOmitted
-                    ? "A chunk with no geometry state list must store that offset."
-                    : morphMakerOffset == expectedOffset
+                string accepted = morphMakerOffset == expectedOffset
                     ? "TS4 MorphMaker writes the same offset for this chunk."
+                    : tgiSize == 0
+                    ? "A chunk with no TGI list (TGI size 0) must store that offset."
                     : $"The offset 0x{morphMakerOffset:X8}, which TS4 MorphMaker writes for this chunk, is accepted too.";
                 throw new InvalidDataException(
                     $"GEOM TGI offset 0x{tgiOffset:X8} puts the TGI list at 0x{tgiAbsolutePos:X8}, but the fields before " +

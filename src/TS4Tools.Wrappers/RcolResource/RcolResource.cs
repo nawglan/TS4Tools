@@ -88,7 +88,8 @@ public sealed class RcolResource : TypedResource, IWriterCheck
     /// Unknown/unused field, preserved for round-trip. With <see cref="HeaderLayout"/>
     /// <see cref="RcolHeaderLayout.ContextData"/> (a BOND only) it is the external key count of TS4 MorphMaker: the
     /// number of keys at the start of <see cref="ExternalResources"/> that are external keys. The keys after them are
-    /// the delay-load keys.
+    /// the delay-load keys. <see cref="InsertExternalResource"/> and <see cref="RemoveExternalResourceAt"/> keep it
+    /// right in that layout.
     /// Source: GenericRCOLResource.cs lines 48-50; legacy_references/TS4MorphMaker/src/BOND.cs lines 70 and 75-76
     /// </summary>
     public uint Unused
@@ -679,6 +680,11 @@ public sealed class RcolResource : TypedResource, IWriterCheck
     /// Appends an external resource reference.
     /// Source: GenericRCOLResource.cs Resources property (lines 664-680)
     /// </summary>
+    /// <remarks>
+    /// With <see cref="HeaderLayout"/> <see cref="RcolHeaderLayout.ContextData"/> (a BOND) the appended key is a
+    /// delay-load key of TS4 MorphMaker, not an external key, because it comes after the first <see cref="Unused"/>
+    /// keys. For an external key, see <see cref="InsertExternalResource"/>.
+    /// </remarks>
     /// <returns>The index of the new reference.</returns>
     public int AddExternalResource(RcolTgiBlock tgi)
     {
