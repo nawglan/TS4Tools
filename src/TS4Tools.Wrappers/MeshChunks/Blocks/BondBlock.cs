@@ -95,6 +95,24 @@ public sealed class SlotAdjustment : IEquatable<SlotAdjustment>
 /// Source: s4pi Wrappers/s4piRCOLChunks/SlotAdjust.cs
 /// IMPORTANT: Unlike other RCOL blocks, this block has NO tag in the binary data.
 /// The tag "BOND" is used for registration only.
+/// <para>
+/// Second reference: legacy_references/TS4MorphMaker/src/BOND.cs lines 60-100 (reader) and 195-215 (writer).
+/// </para>
+/// <para>
+/// Names of the RCOL header fields. The s4pi RCOL reader reads version, publicChunks, unused, externalCount and
+/// chunkCount (legacy_references/Sims4Tools/s4pi Wrappers/GenericRCOLResource/GenericRCOLResource.cs lines 75-79).
+/// MorphMaker reads version, public, external, delayLoad and object counts (BOND.cs lines 68-72). All 2,036 BOND
+/// resources of the game hold 3, 1, 0, 0, 1, so both readings agree on game data. The s4pi reading is the rule here.
+/// </para>
+/// <para>
+/// Two forms of the transform of an adjustment occur in game data. About 17.6 thousand adjustments store scale
+/// (0, 0, 0) and quaternion (0, 0, 0, 0). That is the default of the MorphMaker class BoneAdjust, which reads the scale
+/// as a delta (scale + 1, MakeBoneDelta.cs line 320) and an empty quaternion as the identity (MakeBoneDelta.cs lines
+/// 314-316). About 9.4 thousand store scale (1, 1, 1) and quaternion (0, 0, 0, 1), which is the default of
+/// <see cref="SlotAdjustment"/>. The meaning of the two forms is not verified, so this class keeps the values as stored.
+/// The MorphMaker writer stores W as 0 when none of X, Y and Z is above 0 (BOND.cs lines 203-210). This class writes W
+/// as stored.
+/// </para>
 /// </remarks>
 public sealed class BondBlock : RcolBlock
 {
@@ -110,8 +128,15 @@ public sealed class BondBlock : RcolBlock
     /// <inheritdoc/>
     public override bool IsKnownType => true;
 
-    /// <summary>Format version (typically 4).</summary>
-    public uint Version { get; set; } = 4;
+    /// <summary>
+    /// Format version of the body. A new block has version 1. Parsing keeps any version that the data holds.
+    /// </summary>
+    /// <remarks>
+    /// Planned difference from legacy: s4pi SlotAdjust.cs line 34 starts with version 4. TS4 MorphMaker
+    /// (legacy_references/TS4MorphMaker/src/BOND.cs line 35) starts with version 1, and all 2,036 BOND resources of the
+    /// game have the body version 1 and none has 4. A new block takes the version that the game uses.
+    /// </remarks>
+    public uint Version { get; set; } = 1;
 
     /// <summary>List of slot adjustments.</summary>
     public List<SlotAdjustment> Adjustments { get; } = [];

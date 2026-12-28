@@ -1,3 +1,5 @@
+// Source: legacy_references/TS4MorphMaker/src/DMAP.cs lines 78-123 (reader of the version 7 fields), 256-291 (writer)
+
 using TS4Tools.Resources;
 
 namespace TS4Tools.Wrappers.CasPartResource;
@@ -21,7 +23,32 @@ namespace TS4Tools.Wrappers.CasPartResource;
 /// <item>9: <see cref="B1"/>, <see cref="B2"/>, <see cref="B3"/> (bytes) after <see cref="IsShapeOrNormals"/>.
 /// <see cref="B1"/> is the byte count of one pixel layer in uncompressed scan lines (3 or 4 in the game).</item>
 /// </list>
-/// Versions 6 and 8 (not present in the game) and anything above 9 are refused.
+/// Versions 6 and 8 (not present in the game) and anything above 9 are refused. The refusal is an
+/// <see cref="UnsupportedResourceVersionException"/>, so <c>ts4tools scan</c> reports such a resource as
+/// <c>unsupported-version</c>.
+/// <para>
+/// Second reference: TS4 MorphMaker (legacy_references/TS4MorphMaker/src/DMAP.cs). Its version 7 reader and writer
+/// (lines 78-123 and 256-291) read the same layout that this class derived from Sims 4 Studio: the species, the
+/// skin-tight range, and the robe range only when the robe channel is present. The empty scan line (flag 2) is its
+/// <c>CompressionType.NoData</c> (lines 341-376 and 454-459). Differences from MorphMaker:
+/// </para>
+/// <list type="bullet">
+/// <item>MorphMaker reads version 6 (species but no ranges) and version 8 (as version 7). No game resource has
+/// either, so this class refuses both.</item>
+/// <item>MorphMaker reads version 9 as version 7, which misreads the three extra bytes. The game has 18 version 9
+/// resources, and this class reads them.</item>
+/// <item>Flag 2 before version 7: this class follows s4pi, which reads the flag with <c>ReadBoolean</c>, so any value
+/// other than 0 is a compressed line and is written back as 1. MorphMaker reads 2 as NoData for every version. The 250
+/// version 5 resources of the game hold only 0 and 1.</item>
+/// <item>The first field before the scan lines (s4pi "totalBytes") is not checked on read. MorphMaker and s4pi use it
+/// only as zero or non-zero, and the s4pi writer stores the number of scan lines (DeformerMapResource.cs line 115).
+/// The game stores the byte count, and this class writes that.</item>
+/// <item>Before version 7 the file holds no ranges. MorphMaker then assumes -0.2 and 0.4 for shape maps and -0.75 and
+/// 1.5 for normal maps (DMAP.cs lines 57-60). This class keeps <see cref="SkintightMinVal"/> and
+/// <see cref="SkintightDelta"/> at 0 for such a map and does not write them. A change of <see cref="Version"/> from 5
+/// to 7 therefore writes the ranges that the properties hold (0 for a map that was read from version 5), not the
+/// MorphMaker defaults. Set the ranges when you raise the version.</item>
+/// </list>
 /// </remarks>
 public sealed class DeformerMapResource : TypedResource
 {
@@ -98,11 +125,34 @@ public sealed class DeformerMapResource : TypedResource
     /// <summary>S4S "SkintightDelta". Serialized from version 7.</summary>
     public float SkintightDelta { get; set; }
 
-    /// <summary>S4S "RobeMinVal". Serialized from version 7 when <see cref="HasRobeChannel"/> is <see cref="RobeChannel.Present"/>.</summary>
-    public float RobeMinVal { get; set; }
+    private float? _robeMinVal;
+    private float? _robeDelta;
 
-    /// <summary>S4S "RobeDelta". Serialized from version 7 when <see cref="HasRobeChannel"/> is <see cref="RobeChannel.Present"/>.</summary>
-    public float RobeDelta { get; set; }
+    /// <summary>
+    /// S4S "RobeMinVal". Serialized from version 7 when <see cref="HasRobeChannel"/> is <see cref="RobeChannel.Present"/>.
+    /// </summary>
+    /// <remarks>
+    /// Until a value is stored or set, this is <see cref="SkintightMinVal"/>. A file of version 7 or later holds the
+    /// robe range only when the robe channel is present. For any other file the robe range is the skin-tight range, as
+    /// in MorphMaker (legacy_references/TS4MorphMaker/src/DMAP.cs lines 102-106 and 197-201). Because the value
+    /// follows the skin-tight range until it is set, a robe channel that is switched on later (for example by
+    /// <see cref="DeformerMapImageConverter.ImportFromImage"/>) gets a valid range and not 0.
+    /// </remarks>
+    public float RobeMinVal
+    {
+        get => _robeMinVal ?? SkintightMinVal;
+        set => _robeMinVal = value;
+    }
+
+    /// <summary>
+    /// S4S "RobeDelta". Serialized from version 7 when <see cref="HasRobeChannel"/> is <see cref="RobeChannel.Present"/>.
+    /// Until a value is stored or set, this is <see cref="SkintightDelta"/>. See <see cref="RobeMinVal"/>.
+    /// </summary>
+    public float RobeDelta
+    {
+        get => _robeDelta ?? SkintightDelta;
+        set => _robeDelta = value;
+    }
 
     /// <summary>Byte count of one pixel layer in uncompressed scan lines: <see cref="B1"/> from version 9, otherwise 3.</summary>
     public int BytesPerLayer => Version >= VersionLayerBytes ? B1 : 3;
@@ -252,6 +302,9 @@ public sealed class DeformerMapResource : TypedResource
                         $"DMAP uncompressed scan line holds {line.UncompressedPixels.Length} bytes but version 0x{Version:X} with {bytesPerLayer} bytes per layer needs {expected}; re-encode the line before writing.");
             }
         }
+
+        foreach (var line in ScanLines)
+            line.ValidateForWrite();
 
         int headerSize = HeaderSize;
         int size = GetSerializedSize(headerSize);
@@ -413,8 +466,22 @@ public sealed class ScanLine
     /// <summary>Stored data size of an empty scan line: its 3 header bytes.</summary>
     private const ushort EmptyLineDataSize = 3;
 
-    /// <summary>Size of the scan line data in bytes.</summary>
-    public ushort ScanLineDataSize { get; set; }
+    /// <summary>Largest size of a scan line in bytes: the stored size is a 16-bit value.</summary>
+    private const int MaxScanLineDataSize = ushort.MaxValue;
+
+    /// <summary>
+    /// Size of the scan line in bytes, as the file stores it: the header, the index table and the data. It is computed
+    /// from the content, so it cannot be stale after an edit of <see cref="UncompressedPixels"/>, <see cref="NumIndexes"/>
+    /// or <see cref="RleArrayOfPixels"/>.
+    /// </summary>
+    /// <remarks>
+    /// Planned difference from legacy: s4pi keeps the size as a field that is read and written as stored
+    /// (DeformerMapResource.cs lines 160-222). A changed line then writes a size that does not match its data, and the
+    /// file reads back wrong. MorphMaker computes the size from the content (legacy_references/TS4MorphMaker/src/DMAP.cs
+    /// lines 406 and 797). In the game data the stored size equals the real size of every line. A value above 65,535
+    /// cannot be stored: the writer refuses such a line.
+    /// </remarks>
+    public int ScanLineDataSize => GetSerializedSize();
 
     /// <summary>Whether the scan line data is RLE compressed.</summary>
     public bool IsCompressed { get; set; }
@@ -432,7 +499,10 @@ public sealed class ScanLine
     /// <summary>Uncompressed pixel data (only valid if not compressed).</summary>
     public byte[] UncompressedPixels { get; set; } = [];
 
-    /// <summary>Number of index entries for RLE decoding.</summary>
+    /// <summary>
+    /// Number of index entries for RLE decoding. It must equal the length of <see cref="PixelPosIndexes"/> and of
+    /// <see cref="DataPosIndexes"/> when the line is written.
+    /// </summary>
     public byte NumIndexes { get; set; }
 
     /// <summary>Pixel position indexes for RLE decoding.</summary>
@@ -468,7 +538,7 @@ public sealed class ScanLine
         if (offset + 3 > data.Length)
             throw new InvalidDataException("Unexpected end of data while parsing scan line header");
 
-        scanLine.ScanLineDataSize = BinaryPrimitives.ReadUInt16LittleEndian(data[offset..]);
+        int storedSize = BinaryPrimitives.ReadUInt16LittleEndian(data[offset..]);
         byte flag = data[offset + 2];
 
         if (allowEmpty)
@@ -477,8 +547,8 @@ public sealed class ScanLine
                 throw new InvalidDataException($"Invalid scan line compression value: {flag}");
             if (flag == EmptyFlag)
             {
-                if (scanLine.ScanLineDataSize != EmptyLineDataSize)
-                    throw new InvalidDataException($"Empty scan line has data size {scanLine.ScanLineDataSize}, expected 3");
+                if (storedSize != EmptyLineDataSize)
+                    throw new InvalidDataException($"Empty scan line has data size {storedSize}, expected 3");
                 scanLine.IsEmpty = true;
                 scanLine.RobeChannel = RobeChannel.Dropped;
                 offset += 3;
@@ -533,7 +603,7 @@ public sealed class ScanLine
 
             // Calculate RLE data size: total - header (4) - numIndexes (1) - indexes (4 * numIndexes)
             uint headerDataSize = 4U + 1U + (4U * scanLine.NumIndexes);
-            int rleDataSize = scanLine.ScanLineDataSize - (int)headerDataSize;
+            int rleDataSize = storedSize - (int)headerDataSize;
 
             if (rleDataSize < 0)
                 throw new InvalidDataException("Invalid scan line data size");
@@ -551,8 +621,11 @@ public sealed class ScanLine
     /// <summary>
     /// Serializes this scan line to binary data.
     /// </summary>
+    /// <exception cref="InvalidOperationException">The line cannot be stored: see <see cref="ValidateForWrite"/>.</exception>
     public void Serialize(Span<byte> buffer, ref int offset)
     {
+        ValidateForWrite();
+
         if (IsEmpty)
         {
             // An empty line is always its 3 header bytes; the parser refuses any other stored size.
@@ -562,7 +635,7 @@ public sealed class ScanLine
             return;
         }
 
-        BinaryPrimitives.WriteUInt16LittleEndian(buffer[offset..], ScanLineDataSize);
+        BinaryPrimitives.WriteUInt16LittleEndian(buffer[offset..], (ushort)ScanLineDataSize);
         offset += 2;
 
         buffer[offset++] = IsCompressed ? (byte)1 : (byte)0;
@@ -592,6 +665,25 @@ public sealed class ScanLine
             RleArrayOfPixels.CopyTo(buffer[offset..]);
             offset += RleArrayOfPixels.Length;
         }
+    }
+
+    /// <summary>
+    /// Checks that the line can be stored and read back: for a compressed line <see cref="NumIndexes"/> equals the
+    /// length of both index arrays, and the size of the line is at most 65,535 bytes.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The line cannot be stored.</exception>
+    public void ValidateForWrite()
+    {
+        if (IsEmpty)
+            return;
+
+        if (IsCompressed && (PixelPosIndexes.Length != NumIndexes || DataPosIndexes.Length != NumIndexes))
+            throw new InvalidOperationException(
+                $"DMAP compressed scan line has NumIndexes {NumIndexes} but {PixelPosIndexes.Length} pixel positions and {DataPosIndexes.Length} data positions.");
+
+        int size = ScanLineDataSize;
+        if (size > MaxScanLineDataSize)
+            throw new InvalidOperationException($"DMAP scan line of {size} bytes is larger than the 65535 bytes that the file can store.");
     }
 
     /// <summary>

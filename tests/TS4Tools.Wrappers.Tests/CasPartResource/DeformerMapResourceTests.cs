@@ -88,7 +88,6 @@ public class DeformerMapResourceTests
         // Create uncompressed scan line (3 bytes per pixel, 3 pixels = 9 bytes)
         var scanLine = new ScanLine
         {
-            ScanLineDataSize = 4 + 9, // header + pixel data
             IsCompressed = false,
             RobeChannel = RobeChannel.Dropped,
             UncompressedPixels = new byte[] { 10, 20, 30, 40, 50, 60, 70, 80, 90 },
@@ -120,7 +119,6 @@ public class DeformerMapResourceTests
         // Create uncompressed scan line with robe (6 bytes per pixel, 2 pixels = 12 bytes)
         var scanLine = new ScanLine
         {
-            ScanLineDataSize = 4 + 12, // header + pixel data
             IsCompressed = false,
             RobeChannel = RobeChannel.Present,
             UncompressedPixels = new byte[] { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 },
@@ -160,8 +158,6 @@ public class DeformerMapResourceTests
             RleArrayOfPixels = new byte[] { 5, 100, 150, 200, 5, 50, 75, 100 }, // Two runs of 5 pixels each
             Width = 10
         };
-        // Calculate size: header(4) + numIndexes(1) + indexes(2*2*2=8) + rleData(8) = 21
-        scanLine.ScanLineDataSize = 4 + 1 + 8 + 8;
         original.ScanLines.Add(scanLine);
 
         var data = original.Data.ToArray();
@@ -192,7 +188,6 @@ public class DeformerMapResourceTests
         {
             var scanLine = new ScanLine
             {
-                ScanLineDataSize = 4 + 6, // header + 2 pixels * 3 bytes
                 IsCompressed = false,
                 RobeChannel = RobeChannel.Dropped,
                 UncompressedPixels = new byte[] { (byte)(i * 10), (byte)(i * 10 + 1), (byte)(i * 10 + 2),
@@ -232,7 +227,6 @@ public class DeformerMapResourceTests
         {
             var scanLine = new ScanLine
             {
-                ScanLineDataSize = 4 + 9, // header + 3 pixels * 3 bytes
                 IsCompressed = false,
                 RobeChannel = RobeChannel.IsCopy,
                 UncompressedPixels = new byte[] { 11, 22, 33, 44, 55, 66, 77, 88, 99 },
@@ -374,8 +368,9 @@ public class DeformerMapResourceTests
         resource.HasRobeChannel.Should().Be(robe);
         resource.SkintightMinVal.Should().Be(-0.25f);
         resource.SkintightDelta.Should().Be(0.5f);
-        resource.RobeMinVal.Should().Be(robe == RobeChannel.Present ? -0.125f : 0f);
-        resource.RobeDelta.Should().Be(robe == RobeChannel.Present ? 0.75f : 0f);
+        // Without a stored robe range the robe range is the skin-tight range (MorphMaker DMAP.cs lines 102-106).
+        resource.RobeMinVal.Should().Be(robe == RobeChannel.Present ? -0.125f : -0.25f);
+        resource.RobeDelta.Should().Be(robe == RobeChannel.Present ? 0.75f : 0.5f);
         resource.BytesPerLayer.Should().Be(3);
         resource.ScanLines.Should().HaveCount(3);
         resource.ScanLines[0].IsCompressed.Should().BeFalse();
@@ -479,7 +474,7 @@ public class DeformerMapResourceTests
     public void LegacyVersion_EmptyScanLine_CannotBeWritten()
     {
         var resource = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty) { Version = 5, MaxCol = 1 };
-        resource.ScanLines.Add(new ScanLine { ScanLineDataSize = 3, IsEmpty = true });
+        resource.ScanLines.Add(new ScanLine { IsEmpty = true });
 
         var act = () => resource.Data.ToArray();
 
@@ -520,11 +515,186 @@ public class DeformerMapResourceTests
     {
         var map = new DeformerMapResource(TestKey, BuildNewVersionMap(7, RobeChannel.Dropped));
         int emptyIndex = map.ScanLines.FindIndex(l => l.IsEmpty);
-        map.ScanLines[emptyIndex] = new ScanLine { IsEmpty = true }; // ScanLineDataSize left at 0
+        map.ScanLines[emptyIndex] = new ScanLine { IsEmpty = true };
 
         var reparsed = new DeformerMapResource(TestKey, map.Data);
 
         reparsed.ScanLines[emptyIndex].IsEmpty.Should().BeTrue();
         reparsed.ScanLines[emptyIndex].ScanLineDataSize.Should().Be(3);
+    }
+
+    // Version 5 maps of the shape that the s4pi layout reads: 39-byte header, then scan lines.
+
+    private static byte[] BuildVersion5Map(uint totalBytes, uint maxCol, uint maxRow, params byte[][] lines)
+    {
+        using var ms = new MemoryStream();
+        using var w = new BinaryWriter(ms);
+        w.Write(5u);            // version
+        w.Write(0x130u);        // doubled width
+        w.Write(0x9Eu);         // height
+        w.Write(0x3078u);       // age/gender
+        w.Write((byte)0);       // physique
+        w.Write((byte)0);       // shape or normals
+        w.Write(0u); w.Write(maxCol);
+        w.Write(0u); w.Write(maxRow);
+        w.Write((byte)RobeChannel.Dropped);
+        w.Write(totalBytes);
+        foreach (var line in lines) w.Write(line);
+        w.Flush();
+        return ms.ToArray();
+    }
+
+    /// <summary>
+    /// The line that the MorphMaker Compress() makes for width 10 and pixels AAAA BBBBBB, with A = (10, 20, 30) and
+    /// B = (40, 50, 60) (legacy_references/TS4MorphMaker/src/DMAP.cs lines 736-797): two runs, so the index table is
+    /// built from [0, 4] and [0, 1], the last entry is duplicated, and entry 1 is reset because 4 is above 1 * (10 / 3).
+    /// That gives numIndexes 3, pixelPos [0, 0, 4], dataPos [0, 0, 1]. The size is numIndexes * 4 + rle + 5 = 25.
+    /// </summary>
+    private static byte[] MorphMakerRleLine(byte flag = 1)
+    {
+        using var ms = new MemoryStream();
+        using var w = new BinaryWriter(ms);
+        w.Write((ushort)25);
+        w.Write(flag);
+        w.Write((byte)RobeChannel.Dropped);
+        w.Write((byte)3);
+        w.Write((ushort)0); w.Write((ushort)0); w.Write((ushort)4);
+        w.Write((ushort)0); w.Write((ushort)0); w.Write((ushort)1);
+        w.Write(new byte[] { 4, 10, 20, 30, 6, 40, 50, 60 });
+        w.Flush();
+        return ms.ToArray();
+    }
+
+    [Fact]
+    public void Version5_TotalBytesHoldingTheLineCount_ParsesBothLinesAndWritesTheByteSize()
+    {
+        // The s4pi writer stores the number of scan lines in this field (DeformerMapResource.cs line 115), here 2.
+        // Both references use the field only as zero or non-zero on read, so both lines must parse.
+        byte[] line = [10, 0, 0, (byte)RobeChannel.Dropped, 1, 2, 3, 4, 5, 6]; // size 4 + 6, uncompressed
+        var data = BuildVersion5Map(totalBytes: 2, maxCol: 1, maxRow: 1, line, line);
+
+        var map = new DeformerMapResource(TestKey, data);
+
+        map.ScanLines.Should().HaveCount(2);
+        map.ScanLines[1].UncompressedPixels.Should().Equal(1, 2, 3, 4, 5, 6);
+        var written = map.Data.ToArray();
+        BinaryPrimitives.ReadInt32LittleEndian(written.AsSpan(35)).Should().Be(20); // two lines of 10 bytes
+        written.AsSpan(39).ToArray().Should().Equal(line.Concat(line));
+    }
+
+    [Fact]
+    public void MorphMakerRleLine_ParsesRoundTripsAndConvertsToImage()
+    {
+        var data = BuildVersion5Map(25, maxCol: 9, maxRow: 0, MorphMakerRleLine());
+
+        var map = new DeformerMapResource(TestKey, data);
+
+        var line = map.ScanLines.Should().ContainSingle().Subject;
+        line.IsCompressed.Should().BeTrue();
+        line.NumIndexes.Should().Be(3);
+        line.PixelPosIndexes.Should().Equal([0, 0, 4]);
+        line.DataPosIndexes.Should().Equal([0, 0, 1]);
+        line.RleArrayOfPixels.Should().Equal(4, 10, 20, 30, 6, 40, 50, 60);
+        line.ScanLineDataSize.Should().Be(25);
+        map.Data.ToArray().Should().Equal(data);
+
+        var image = DeformerMapImageConverter.ToImage(map, DeformerMapImageType.Skin)!;
+        byte[] a = [10, 20, 30];
+        byte[] b = [40, 50, 60];
+        image.Pixels.Should().Equal(Enumerable.Repeat(a, 4).Concat(Enumerable.Repeat(b, 6)).SelectMany(x => x));
+    }
+
+    [Fact]
+    public void Version5_CompressedFlagTwo_IsCompressedAndWrittenBackAsOne()
+    {
+        // s4pi reads the flag with ReadBoolean, so any non-zero value is a compressed line (this pins s4pi).
+        // MorphMaker reads 2 as NoData for every version, but the 250 version 5 game maps hold only 0 and 1.
+        var data = BuildVersion5Map(25, maxCol: 9, maxRow: 0, MorphMakerRleLine(flag: 2));
+
+        var map = new DeformerMapResource(TestKey, data);
+
+        map.ScanLines[0].IsCompressed.Should().BeTrue();
+        map.ScanLines[0].IsEmpty.Should().BeFalse();
+        map.Data.ToArray()[39 + 2].Should().Be(1);
+    }
+
+    [Fact]
+    public void ScanLine_RleDataChangedAfterParse_WritesTheNewSize()
+    {
+        // Before the fix the stored size of 25 was written for 12 bytes of RLE data, and 4 bytes were lost on reading.
+        var map = new DeformerMapResource(TestKey, BuildVersion5Map(25, maxCol: 9, maxRow: 0, MorphMakerRleLine()));
+        byte[] longer = [4, 10, 20, 30, 2, 1, 1, 1, 4, 40, 50, 60];
+        map.ScanLines[0].RleArrayOfPixels = longer;
+
+        map.ScanLines[0].ScanLineDataSize.Should().Be(29);
+        var reparsed = new DeformerMapResource(TestKey, map.Data);
+
+        reparsed.ScanLines[0].RleArrayOfPixels.Should().Equal(longer);
+        reparsed.ScanLines[0].ScanLineDataSize.Should().Be(29);
+    }
+
+    [Fact]
+    public void ScanLine_NumIndexesNotEqualToTheArrays_CannotBeWritten()
+    {
+        var map = new DeformerMapResource(TestKey, BuildVersion5Map(25, maxCol: 9, maxRow: 0, MorphMakerRleLine()));
+        map.ScanLines[0].NumIndexes = 4;
+
+        FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>().WithMessage("*NumIndexes*");
+
+        map.ScanLines[0].NumIndexes = 2;
+
+        FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>().WithMessage("*NumIndexes*");
+    }
+
+    [Fact]
+    public void ScanLine_LargerThanSixteenBits_CannotBeWritten()
+    {
+        var map = new DeformerMapResource(TestKey, BuildVersion5Map(25, maxCol: 9, maxRow: 0, MorphMakerRleLine()));
+        map.ScanLines[0].RleArrayOfPixels = new byte[70000];
+
+        FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>().WithMessage("*65535*");
+    }
+
+    [Fact]
+    public void Version7_RobeSwitchedOnLater_GetsTheSkintightRangeAndWritesIt()
+    {
+        // MorphMaker uses the skin-tight range as the robe range when the file holds none
+        // (legacy_references/TS4MorphMaker/src/DMAP.cs lines 102-106). Before the fix the robe range stayed (0, 0).
+        var map = new DeformerMapResource(TestKey, BuildNewVersionMap(7, RobeChannel.Dropped));
+        byte[] skin = new byte[2 * 3 * 3];
+        byte[] robe = new byte[2 * 3 * 3];
+
+        DeformerMapImageConverter.ImportFromImage(map, skin, robe, width: 2, height: 3);
+        var reparsed = new DeformerMapResource(TestKey, map.Data);
+
+        reparsed.HasRobeChannel.Should().Be(RobeChannel.Present);
+        reparsed.RobeMinVal.Should().Be(-0.25f);
+        reparsed.RobeDelta.Should().Be(0.5f);
+    }
+
+    [Fact]
+    public void Version7_RobeRangeFollowsTheSkintightRangeUntilItIsSet()
+    {
+        var map = new DeformerMapResource(TestKey, BuildNewVersionMap(7, RobeChannel.Dropped));
+
+        map.SkintightMinVal = -1f;
+        map.RobeMinVal.Should().Be(-1f);
+
+        map.RobeMinVal = -2f;
+        map.SkintightMinVal = -3f;
+
+        map.RobeMinVal.Should().Be(-2f);
+    }
+
+    [Fact]
+    public void ScanLine_ImageImportOfNoDeltaRow_IsAnUncompressedLine()
+    {
+        // An image has no empty lines: a row of 0x80 pixels is stored as pixels, not as an empty scan line.
+        var map = new DeformerMapResource(TestKey, BuildNewVersionMap(7, RobeChannel.Dropped));
+        byte[] skin = Enumerable.Repeat((byte)0x80, 2 * 3).ToArray();
+
+        DeformerMapImageConverter.ImportFromImage(map, skin, default, width: 2, height: 1);
+
+        map.ScanLines.Should().ContainSingle().Which.IsEmpty.Should().BeFalse();
     }
 }

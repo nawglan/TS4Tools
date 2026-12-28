@@ -38,20 +38,23 @@ public class DeformerMapImageConverterTests
     };
 
     [Fact]
-    public void ToImage_EmptyScanLine_LeavesRowZeroAndKeepsRowsAligned()
+    public void ToImage_EmptyScanLine_FillsRowWithNoDeltaAndKeepsRowsAligned()
     {
-        // Version 7+ empty scan lines carry no pixel data
+        // Version 7+ empty scan lines carry no pixel data. MorphMaker fills a NoData line with 0x80, the value for
+        // "no delta" (legacy_references/TS4MorphMaker/src/DMAP.cs lines 582-593), in the skin and the robe image.
         var map = NewMap(2, 2);
         map.Version = 7;
         map.ScanLines =
         [
-            new ScanLine { ScanLineDataSize = 3, IsEmpty = true },
+            new ScanLine { IsEmpty = true },
             Uncompressed(RobeChannel.Dropped, 1, 2, 3, 4, 5, 6),
         ];
 
         var image = DeformerMapImageConverter.ToImage(map, DeformerMapImageType.Skin);
 
-        image!.Pixels.Should().Equal(0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6);
+        image!.Pixels.Should().Equal(0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 1, 2, 3, 4, 5, 6);
+        DeformerMapImageConverter.ToImage(map, DeformerMapImageType.Robe)!.Pixels
+            .Should().Equal(0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0, 0, 0, 0, 0, 0); // dropped robe stays 0 (s4pi)
     }
 
     [Fact]
