@@ -1,5 +1,8 @@
 // No legacy equivalent: s4pi/s4pe show exception text as it is. Added for GitHub issue 176: users paste error text
-// into issues, and .NET puts full paths, with the account name, into the messages of file exceptions.
+// into issues, and .NET puts full paths, with the account name, into the messages of file exceptions. GitHub issue 189
+// added the form of the profile and Documents folders that the file system gives through a link.
+
+using TS4Tools.Package;
 
 namespace TS4Tools.Privacy;
 
@@ -145,7 +148,9 @@ internal enum PathRedactorFallback
 /// must make sure that it leads to the profile folder before it gives that folder the token (GitHub issue 221).
 /// The rule is wider than the profile: each new source of a name that the redactor has only as text, with no
 /// proof of the folder that it leads to, must set this flag. The default, false, lets the scan resolve the path
-/// through the file system and give the token to the folder that it finds.
+/// through the file system and give the token to the folder that it finds. The form of the profile or the Documents
+/// folder that the file system gives through a link (<see cref="PathRedactor.ForCurrentUser"/>) is false: the file
+/// system proved that it is the folder.
 /// </param>
 internal readonly record struct PathReplacement(string Path, string Replacement, bool IsProfileAlias = false);
 
@@ -156,9 +161,17 @@ internal readonly record struct PathReplacement(string Path, string Replacement,
 /// shown as <c>{Documents}</c>.
 /// </summary>
 /// <remarks>
-/// A folder matches only at a path boundary: <c>/home/al</c> does not match in <c>/home/alice</c>,
-/// <c>/home/al.bak</c> or <c>/mnt/home/al</c>. The longest folder wins. Empty folders and file system roots are
-/// ignored. The redactor is immutable and thread-safe.
+/// <para>A folder matches only at a path boundary: <c>/home/al</c> does not match in <c>/home/alice</c>,
+/// <c>/home/al.bak</c>, <c>/mnt/home/al</c> or <c>/home/al\u0301</c> (a combining mark is part of a name, so that is
+/// the folder of another account in decomposed form). The longest folder wins. Empty folders and file system roots
+/// are ignored. The redactor is immutable and thread-safe.</para>
+/// <para>The redactor compares text. It hides only the forms of a folder that it knows: the text of the folder and,
+/// for <see cref="ForCurrentUser"/>, the forms that <see cref="ForCurrentUser"/> lists. These forms stay not hidden:
+/// a path that reaches the profile through a symbolic link that is not in the path of the profile itself (with
+/// <c>/tmp/alias</c> a link to <c>/home</c>, the text <c>/tmp/alias/al</c>; <c>ts4tools scan</c> resolves its own
+/// roots), another Unicode form of a name on macOS (NFC or NFD), a percent-encoded file URI, a relative path, the
+/// account name as a folder name outside the profile and Documents folders (<c>D:\al\Mods</c>), the folder of another
+/// account, and the macOS form <c>/System/Volumes/Data/Users/al</c>.</para>
 /// </remarks>
 public sealed class PathRedactor
 {
@@ -196,7 +209,7 @@ public sealed class PathRedactor
     /// <param name="documentsFolder">The Documents folder; null, empty or a file system root hides nothing.</param>
     /// <param name="rules">How paths compare and how the profile is shown (<see cref="PathRules.Current"/> for this system).</param>
     public PathRedactor(string? profileFolder, string? documentsFolder, PathRules rules)
-        : this(Folders(profileFolder, [], documentsFolder, rules), rules)
+        : this(Folders(profileFolder, null, [], documentsFolder, null, rules), rules)
     {
     }
 
@@ -246,20 +259,103 @@ public sealed class PathRedactor
     /// profile folder that the <c>TEMP</c>, <c>TMP</c> and <c>USERPROFILE</c> variables can hold, for example
     /// <c>C:\Users\JOHNSM~1</c> for <c>C:\Users\John Smith</c> (<see cref="ProfileAliases"/>).
     /// </summary>
+    /// <remarks>
+    /// On every system it also hides the path that the profile folder and the Documents folder lead to through
+    /// symbolic links or junctions, when that path differs from the folder under the rules, with the token of the
+    /// folder. Examples: the profile <c>/home/al</c> where <c>/home</c> is a link to <c>/var/home</c> (Fedora
+    /// Silverblue) also hides <c>/var/home/al</c>, and on macOS a folder below <c>/var</c> also hides its
+    /// <c>/private/var</c> form. Each form of the Documents folder (its path, and the path that it leads to) is
+    /// judged on its own: a form below one of the forms of the profile gets no token of its own, and a form below
+    /// none of them shows as <c>{Documents}</c>. So with <c>/home/al/Documents</c> a link to <c>/data/docs</c>, the
+    /// first shows as <c>~/Documents</c> and the second as <c>{Documents}</c>. The method reads the file system for
+    /// these two folders only. It does not read it for a folder whose path text is not fully qualified on this
+    /// system, or is a network or device path (<see cref="FileIdentity.IsNetworkOrDevicePath"/>). The test is on the
+    /// text of the folder only. A folder on a mounted network share with a plain path (<c>/home/al</c> on NFS, a
+    /// mapped drive) is read, and so is a link whose target is a share, so a share that does not answer can delay
+    /// the first use of the redactor. When the file system gives no path (a link that cannot be read, no permission),
+    /// the folder gets no second form, and nothing reports it: <see cref="DefaultFallback"/> does not change.
+    /// </remarks>
     public static PathRedactor ForCurrentUser() => ForUser(
         Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
         Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
         Environment.GetEnvironmentVariable("USERPROFILE"),
         [Environment.GetEnvironmentVariable("TEMP"), Environment.GetEnvironmentVariable("TMP"), Path.GetTempPath()],
-        PathRules.Current);
+        PathRules.Current,
+        FileSystemResolver());
 
     /// <summary>
-    /// The redactor that <see cref="ForCurrentUser"/> builds, from the given folders and variables: the profile, its
-    /// other names (<see cref="ProfileAliases"/>), and a Documents folder that is below none of them.
+    /// The resolver that <see cref="ForCurrentUser"/> gives to <see cref="ForUser"/>: <see cref="ResolvedFolder"/>
+    /// with one canonicalizer for all folders of one redactor. A test with a real link uses it too, so that it runs
+    /// the resolver of the product.
     /// </summary>
+    internal static Func<string, string?> FileSystemResolver()
+    {
+        // One canonicalizer for both folders. The links-only mode follows links and lists no folder. A listing would
+        // only change the letter case of a name: the Windows and macOS rules ignore case in the comparison, and the
+        // file systems of the Unix rules keep case apart, so a listing adds nothing and costs a read at each start.
+        var canonicalizer = new PathCanonicalizer(decideCase: false);
+        return path => ResolvedFolder(canonicalizer, path);
+    }
+
+    /// <summary>
+    /// The redactor that <see cref="ForCurrentUser"/> builds, from the given folders and variables: the profile and the
+    /// path that it leads to, its other names (<see cref="ProfileAliases"/>), and the Documents folder and the path
+    /// that it leads to, each when it is below none of the forms of the profile.
+    /// </summary>
+    /// <param name="profile">The user profile folder.</param>
+    /// <param name="documents">The Documents folder.</param>
+    /// <param name="profileVariable">The raw <c>USERPROFILE</c> variable.</param>
+    /// <param name="tempFolders">The temp folders that can hold a short form of the profile.</param>
+    /// <param name="rules">How paths compare.</param>
+    /// <param name="resolve">
+    /// Gives the path that a folder leads to through the file system (<see cref="ResolvedFolder"/>), or null. It is
+    /// called for the profile and the Documents folder only. When it throws, the folder gets no second form.
+    /// </param>
     internal static PathRedactor ForUser(string? profile, string? documents, string? profileVariable,
-        IEnumerable<string?> tempFolders, PathRules rules) =>
-        new(Folders(profile, ProfileAliases(profile, profileVariable, tempFolders, rules), documents, rules), rules);
+        IEnumerable<string?> tempFolders, PathRules rules, Func<string, string?> resolve)
+    {
+        ArgumentNullException.ThrowIfNull(rules);
+        ArgumentNullException.ThrowIfNull(resolve);
+        return new(Folders(profile, ResolvedForm(profile, resolve, rules),
+            ProfileAliases(profile, profileVariable, tempFolders, rules),
+            documents, ResolvedForm(documents, resolve, rules), rules), rules);
+    }
+
+    /// <summary>
+    /// The path that <paramref name="folder"/> leads to through symbolic links and junctions, or null when the method
+    /// does not read the file system for it: a path that is not fully qualified on this system, or a network or device
+    /// path (<see cref="FileIdentity.IsNetworkOrDevicePath"/>).
+    /// </summary>
+    /// <exception cref="ArgumentException">The canonicalizer rejects the path text.</exception>
+    internal static string? ResolvedFolder(PathCanonicalizer canonicalizer, string folder)
+    {
+        ArgumentNullException.ThrowIfNull(canonicalizer);
+        ArgumentNullException.ThrowIfNull(folder);
+        if (!Path.IsPathFullyQualified(folder) || FileIdentity.IsNetworkOrDevicePath(folder)) return null;
+        return canonicalizer.Resolve(folder);
+    }
+
+    /// <summary>
+    /// The second form of <paramref name="folder"/> that <paramref name="resolve"/> gives, or null when it adds
+    /// nothing: the folder or the result is empty or a root, the result is the folder under the rules, or
+    /// <paramref name="resolve"/> throws.
+    /// </summary>
+    private static string? ResolvedForm(string? folder, Func<string, string?> resolve, PathRules rules)
+    {
+        if (rules.IsRootOrEmpty(folder)) return null;
+        string? resolved;
+        try
+        {
+            resolved = resolve(folder);
+        }
+        // Any failure: the default redactor is used by every error handler, and a link that cannot be read must not
+        // make it fall back.
+        catch (Exception)
+        {
+            return null;
+        }
+        return rules.IsRootOrEmpty(resolved) || rules.PathEquals(resolved, folder) ? null : resolved;
+    }
 
     /// <summary>The fallback of <see cref="Default"/> when <see cref="ForCurrentUser"/> throws: the profile folder only.</summary>
     private static PathRedactor CurrentProfileOnly() =>
@@ -422,7 +518,7 @@ public sealed class PathRedactor
         int copied = 0;
         for (int i = 0; i < text.Length; i++)
         {
-            if (i > 0 && IsNameCharBefore(text[i - 1])) continue;
+            if (i > 0 && IsNameCharBefore(text, i - 1)) continue;
             char first = Rules.Fold(text[i]);
             for (int j = 0; j < _replacements.Length; j++)
             {
@@ -478,30 +574,64 @@ public sealed class PathRedactor
         int end = at + path.Length;
         if (end == text.Length) return true;
         char next = text[end];
-        if (next == '.') return end + 1 == text.Length || !IsNameChar(text[end + 1]);
-        return !IsNameChar(next);
+        if (next == '.') return end + 1 == text.Length || !IsNameCharAt(text, end + 1);
+        return !IsNameCharAt(text, end);
     }
 
     private bool HasSeparator(string text) =>
         Rules.BackslashIsSeparator ? text.AsSpan().IndexOfAny('/', '\\') >= 0 : text.Contains('/');
 
-    /// <summary>A character that can be part of a folder name: a letter, a digit, <c>_</c> or <c>-</c>.</summary>
-    private static bool IsNameChar(char c) => char.IsLetterOrDigit(c) || c is '_' or '-';
+    /// <summary>
+    /// A character that can be part of a folder name: a letter, a digit, <c>_</c>, <c>-</c> or a combining mark
+    /// (Unicode categories Mn, Mc and Me). A combining mark belongs to the letter before it, so <c>/home/jose</c>
+    /// does not match in <c>/home/jose\u0301</c>, the folder <c>josé</c> in decomposed form. The test is on the
+    /// code point, so a letter or a mark above U+FFFF (two <see cref="char"/> values in the text) counts too.
+    /// </summary>
+    private static bool IsNameChar(Rune c) =>
+        Rune.IsLetterOrDigit(c) || c.Value is '_' or '-'
+        || Rune.GetUnicodeCategory(c) is UnicodeCategory.NonSpacingMark
+            or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark;
 
-    /// <summary>A character that can sit right before a folder name, so a match after it would be inside a name.</summary>
-    private static bool IsNameCharBefore(char c) => IsNameChar(c) || c == '.';
+    /// <summary>
+    /// True when the code point that starts at <paramref name="at"/> is a name character (<see cref="IsNameChar"/>).
+    /// A surrogate without its pair is no name character.
+    /// </summary>
+    private static bool IsNameCharAt(string text, int at) => Rune.TryGetRuneAt(text, at, out Rune c) && IsNameChar(c);
 
-    private static IEnumerable<PathReplacement> Folders(
-        string? profile, IReadOnlyList<string> profileAliases, string? documents, PathRules rules)
+    /// <summary>
+    /// True when the code point that ends at <paramref name="last"/> can sit right before a folder name, so a match
+    /// after it would be inside a name: a name character (<see cref="IsNameChar"/>) or <c>.</c>.
+    /// </summary>
+    private static bool IsNameCharBefore(string text, int last)
+    {
+        if (text[last] == '.') return true;
+        int start = last > 0 && char.IsLowSurrogate(text[last]) && char.IsHighSurrogate(text[last - 1]) ? last - 1 : last;
+        return IsNameCharAt(text, start);
+    }
+
+    /// <summary>
+    /// The folders to hide: the profile and the path that it leads to (<paramref name="resolvedProfile"/>), its other
+    /// names, and the Documents folder and the path that it leads to, each when it is below none of the forms of the
+    /// profile. A null or empty folder, or a root, gives nothing.
+    /// </summary>
+    private static IEnumerable<PathReplacement> Folders(string? profile, string? resolvedProfile,
+        IReadOnlyList<string> profileAliases, string? documents, string? resolvedDocuments, PathRules rules)
     {
         ArgumentNullException.ThrowIfNull(rules);
-        bool hasProfile = !rules.IsRootOrEmpty(profile);
-        if (hasProfile) yield return new PathReplacement(profile!, rules.ProfileToken);
+        var profileForms = new List<string>();
+        foreach (string? form in new[] { profile, resolvedProfile })
+        {
+            if (rules.IsRootOrEmpty(form)) continue;
+            profileForms.Add(form);
+            yield return new PathReplacement(form, rules.ProfileToken);
+        }
         foreach (string alias in profileAliases)
             yield return new PathReplacement(alias, rules.ProfileToken, IsProfileAlias: true);
-        if (rules.IsRootOrEmpty(documents)) yield break;
-        bool belowProfile = (hasProfile && rules.TryGetRelativePath(documents, profile!, out _))
-            || profileAliases.Any(a => rules.TryGetRelativePath(documents, a, out _));
-        if (!belowProfile) yield return new PathReplacement(documents, DocumentsToken);
+        foreach (string? form in new[] { documents, resolvedDocuments })
+        {
+            if (rules.IsRootOrEmpty(form)) continue;
+            bool belowProfile = profileForms.Concat(profileAliases).Any(p => rules.TryGetRelativePath(form, p, out _));
+            if (!belowProfile) yield return new PathReplacement(form, DocumentsToken);
+        }
     }
 }

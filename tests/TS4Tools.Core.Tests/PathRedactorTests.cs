@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using TS4Tools.Package;
 using TS4Tools.Privacy;
 using Xunit;
 
@@ -361,7 +362,7 @@ public class PathRedactorTests
     [Fact]
     public void ForUser_TempAboveTheProfile_DoesNotHideOtherAccounts()
     {
-        var r = PathRedactor.ForUser(@"C:\Users\al", @"C:\Users\Documents", null, [@"C:\Users\AppData\Local\Temp"], PathRules.Windows);
+        var r = PathRedactor.ForUser(@"C:\Users\al", @"C:\Users\Documents", null, [@"C:\Users\AppData\Local\Temp"], PathRules.Windows, NoLinks);
         r.Redact(@"'C:\Users\bob\x'").Should().Be(@"'C:\Users\bob\x'");
         r.Redact(@"'C:\Users\Documents\x'").Should().Be(@"'{Documents}\x'");
     }
@@ -420,7 +421,7 @@ public class PathRedactorTests
     [Fact]
     public void ForUser_Windows_MarksOnlyTheShortFormAsAProfileAlias()
     {
-        var r = PathRedactor.ForUser(@"C:\Users\bob", @"D:\Documents", @"C:\Users\AL~1", [], PathRules.Windows);
+        var r = PathRedactor.ForUser(@"C:\Users\bob", @"D:\Documents", @"C:\Users\AL~1", [], PathRules.Windows, NoLinks);
 
         r.Replacements.Should().BeEquivalentTo(
         [
@@ -438,7 +439,7 @@ public class PathRedactorTests
     public void ForUser_Windows_ShortFormOfTheProfile_ShowsAsTheProfile()
     {
         var r = PathRedactor.ForUser(@"C:\Users\John Smith", @"C:\Users\JOHNSM~1\Documents", null,
-            [@"C:\Users\JOHNSM~1\AppData\Local\Temp"], PathRules.Windows);
+            [@"C:\Users\JOHNSM~1\AppData\Local\Temp"], PathRules.Windows, NoLinks);
         r.Redact(@"kept at C:\Users\JOHNSM~1\AppData\Local\Temp\tmpX.tmp.")
             .Should().Be(@"kept at %USERPROFILE%\AppData\Local\Temp\tmpX.tmp.");
         r.Redact(@"'C:\Users\John Smith\Mods'").Should().Be(@"'%USERPROFILE%\Mods'");
@@ -469,4 +470,212 @@ public class PathRedactorTests
 
     [Fact]
     public void Redact_NullAndEmpty() => Unix().Redact(null).Should().BeEmpty();
+
+    [Theory]
+    [InlineData("'/home/jose\u0301/x'")]
+    [InlineData("'/home/jose\u0301'")]
+    [InlineData("/home/jose\u0301")]
+    [InlineData("'/home/jose\u0903/x'")]
+    [InlineData("'/home/jose\u20DD/x'")]
+    [InlineData("'/home/jose.\u0301/x'")]
+    // Above U+FFFF, two char values in the text: a variation selector (Mn), a musical mark (Mc) and a letter.
+    [InlineData("'/home/jose\U000E0100/x'")]
+    [InlineData("'/home/jose\U0001D165/x'")]
+    [InlineData("'/home/jose\U00020BB7/x'")]
+    [InlineData("'/home/jose.\U00020BB7/x'")]
+    public void Redact_CombiningMarkAfterTheFolder_IsPartOfTheName(string text)
+    {
+        // /home/jose\u0301 is the folder of another account (josé in decomposed form), not the profile /home/jose
+        // with an accent after it. A non-spacing (Mn), a spacing (Mc) and an enclosing (Me) mark count.
+        Unix("/home/jose").Redact(text).Should().Be(text);
+        new PathRedactor(@"C:\Users\jose", null, PathRules.Windows).Redact(text.Replace("/home/", @"C:\Users\"))
+            .Should().Be(text.Replace("/home/", @"C:\Users\"));
+    }
+
+    [Theory]
+    [InlineData("\U00020BB7/home/jose/x")]
+    [InlineData("x\U000E0100/home/jose/x")]
+    public void Redact_NameCharacterAboveTheBmpBeforeTheFolder_DoesNotMatch(string text) =>
+        // The folder /home/jose below a folder whose name ends in a letter or a mark above U+FFFF, not the profile.
+        Unix("/home/jose").Redact(text).Should().Be(text);
+
+    [Theory]
+    [InlineData("'/home/jose\U0001F600/x'", "'~\U0001F600/x'")]
+    [InlineData("\U0001F600/home/jose/x", "\U0001F600~/x")]
+    public void Redact_SymbolAboveTheBmp_IsABoundary(string text, string expected) =>
+        // An emoji is a symbol, not a letter or a mark.
+        Unix("/home/jose").Redact(text).Should().Be(expected);
+
+    [Fact]
+    public void Redact_SurrogateWithoutItsPair_IsABoundary()
+    {
+        // Built at run time: an attribute argument cannot hold a surrogate without its pair.
+        string high = ((char)0xD83D).ToString(), low = ((char)0xDE00).ToString();
+        Unix("/home/jose").Redact("/home/jose" + high + "/x").Should().Be("~" + high + "/x");
+        Unix("/home/jose").Redact(low + "/home/jose/x").Should().Be(low + "~/x");
+    }
+
+    [Fact]
+    public void Redact_CombiningMarkInsideTheFolder_StillMatches() =>
+        Unix("/home/jose\u0301").Redact("'/home/jose\u0301/x'").Should().Be("'~/x'");
+
+    /// <summary>A resolver that finds no link.</summary>
+    private static string? NoLinks(string path) => null;
+
+    /// <summary>A resolver that gives <paramref name="to"/> for <paramref name="from"/> and nothing for any other path.</summary>
+    private static Func<string, string?> Link(string from, string to) => path => path == from ? to : null;
+
+    [Fact]
+    public void ForUser_ProfileThroughALink_HidesTheResolvedForm()
+    {
+        // Fedora Silverblue: /home is a link to /var/home, so .NET can write either form into a message.
+        var r = PathRedactor.ForUser("/home/al", null, null, [], PathRules.Unix, Link("/home/al", "/var/home/al"));
+
+        r.Redact("'/var/home/al/Mods/x' '/home/al/y'").Should().Be("'~/Mods/x' '~/y'");
+        r.Replacements.Should().BeEquivalentTo(
+            [new PathReplacement("/home/al", "~"), new PathReplacement("/var/home/al", "~")]);
+    }
+
+    [Fact]
+    public void ForUser_MacOS_ProfileBelowVar_HidesThePrivateVarForm()
+    {
+        var r = PathRedactor.ForUser("/var/users/al", null, null, [], PathRules.MacOS,
+            Link("/var/users/al", "/private/var/users/al"));
+
+        r.Redact("'/private/var/users/al/x'").Should().Be("'~/x'");
+    }
+
+    [Fact]
+    public void ForUser_Windows_ProfileThroughAJunction_HidesTheResolvedForm()
+    {
+        var r = PathRedactor.ForUser(@"C:\Users\al", null, null, [], PathRules.Windows, Link(@"C:\Users\al", @"D:\Profiles\al"));
+
+        r.Redact(@"'D:\Profiles\al\Mods'").Should().Be(@"'%USERPROFILE%\Mods'");
+    }
+
+    [Theory]
+    [InlineData("/home/al/Documents", "/var/home/al/Documents")]
+    [InlineData("/var/home/al/Documents", null)]
+    public void ForUser_DocumentsBelowTheResolvedProfile_GetsNoDocumentsEntry(string documents, string? resolvedDocuments)
+    {
+        string? Resolve(string path) => path == "/home/al" ? "/var/home/al" : path == documents ? resolvedDocuments : null;
+        var r = PathRedactor.ForUser("/home/al", documents, null, [], PathRules.Unix, Resolve);
+
+        r.Replacements.Should().NotContain(x => x.Replacement == PathRedactor.DocumentsToken);
+        r.Redact($"'{documents}/x'").Should().Be("'~/Documents/x'");
+    }
+
+    [Fact]
+    public void ForUser_DocumentsOutsideTheProfileThroughALink_HidesBothForms()
+    {
+        var r = PathRedactor.ForUser("/home/al", "/data/docs", null, [], PathRules.Unix, Link("/data/docs", "/mnt/data/docs"));
+
+        r.Redact("'/data/docs/x' '/mnt/data/docs/y'").Should().Be("'{Documents}/x' '{Documents}/y'");
+    }
+
+    [Fact]
+    public void ForUser_DocumentsBelowTheProfileThatLeadsOutside_HidesTheTargetAsDocuments()
+    {
+        // ~/Documents is a link to a folder on another disk: the file system proves that the target is the Documents
+        // folder, and the target is not below the profile.
+        var r = PathRedactor.ForUser("/home/al", "/home/al/Documents", null, [], PathRules.Unix,
+            Link("/home/al/Documents", "/data/docs"));
+
+        r.Redact("'/home/al/Documents/x' '/data/docs/y'").Should().Be("'~/Documents/x' '{Documents}/y'");
+    }
+
+    [Theory]
+    [InlineData("/home/al")]
+    [InlineData("/home/al/")]
+    [InlineData("/")]
+    [InlineData("")]
+    [InlineData(null)]
+    public void ForUser_ResolvedFormThatAddsNothing_GivesNoEntry(string? resolved)
+    {
+        var r = PathRedactor.ForUser("/home/al", "/data/docs", null, [], PathRules.Unix, _ => resolved);
+
+        r.Replacements.Should().BeEquivalentTo(
+            [new PathReplacement("/home/al", "~"), new PathReplacement("/data/docs", PathRedactor.DocumentsToken)]);
+    }
+
+    [Fact]
+    public void ForUser_ResolvedFormThatDiffersOnlyInCase_GivesNoEntryUnderRulesWithoutCase()
+    {
+        var r = PathRedactor.ForUser("/Users/al", null, null, [], PathRules.MacOS, _ => "/users/AL");
+
+        r.Replacements.Should().ContainSingle();
+    }
+
+    [Fact]
+    public void ForUser_ResolverThatThrows_AddsNothingAndDoesNotThrow()
+    {
+        var r = PathRedactor.ForUser("/home/al", "/data/docs", null, [], PathRules.Unix,
+            _ => throw new UnauthorizedAccessException("/home/al"));
+
+        r.Replacements.Should().HaveCount(2);
+        r.Redact("'/home/al/x'").Should().Be("'~/x'");
+    }
+
+    [Fact]
+    public void ForUser_ResolvesOnlyTheProfileAndTheDocumentsFolder()
+    {
+        // A Windows short form is a name that the redactor cannot prove (GitHub issue 221): it is not resolved.
+        var asked = new List<string>();
+        PathRedactor.ForUser(@"C:\Users\John Smith", @"D:\Docs", @"C:\Users\JOHNSM~1", [@"C:\Users\JOHNSM~1\AppData\Local\Temp"],
+            PathRules.Windows, path => { asked.Add(path); return null; });
+
+        asked.Should().Equal(@"C:\Users\John Smith", @"D:\Docs");
+    }
+
+    [Fact]
+    public void ForUser_EmptyProfileAndDocuments_AreNotResolved()
+    {
+        var asked = new List<string>();
+        var r = PathRedactor.ForUser("", "/", null, [], PathRules.Unix, path => { asked.Add(path); return "/x"; });
+
+        asked.Should().BeEmpty();
+        r.Replacements.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("relative/al")]
+    [InlineData("//server/share/al")]
+    [InlineData(@"\\server\share\al")]
+    [InlineData(@"\\?\C:\Users\al")]
+    [InlineData(@"\??\UNC\server\share\al")]
+    public void ResolvedFolder_NetworkDeviceOrRelativePath_ReadsNoFileSystem(string path)
+    {
+        // The redactor must not contact a server that the path text names. The test is on the text only.
+        var canonicalizer = new PathCanonicalizer(decideCase: false);
+
+        PathRedactor.ResolvedFolder(canonicalizer, path).Should().BeNull();
+        canonicalizer.FileSystemCalls.Should().Be(0);
+    }
+
+    [Fact]
+    public void ForUser_RealLink_HidesTheTargetOfTheProfile()
+    {
+        // The acceptance rule of GitHub issue 189 with a fake profile: the profile text goes through a real link.
+        string scratch = Path.Combine(Path.GetTempPath(), "ts4tools-redactor-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            string real = Path.Combine(scratch, "realhome");
+            Directory.CreateDirectory(Path.Combine(real, "MARKER_ACCOUNT"));
+            string link = Path.Combine(scratch, "homelink");
+            FileSystemTestSetups.CreateFolderLinkOrSkip(link, real);
+            string target = new PathCanonicalizer().Resolve(Path.Combine(real, "MARKER_ACCOUNT"));
+
+            var r = PathRedactor.ForUser(Path.Combine(link, "MARKER_ACCOUNT"), null, null, [], PathRules.Current,
+                PathRedactor.FileSystemResolver());
+
+            string sep = Path.DirectorySeparatorChar.ToString();
+            r.Redact($"'{Path.Combine(target, "x.package")}'").Should().Be($"'{PathRules.Current.ProfileToken}{sep}x.package'");
+            r.Redact($"'{Path.Combine(link, "MARKER_ACCOUNT", "x.package")}'").Should().Be($"'{PathRules.Current.ProfileToken}{sep}x.package'");
+        }
+        finally
+        {
+            try { Directory.Delete(scratch, recursive: true); }
+            catch (IOException) { /* best effort */ }
+        }
+    }
 }
