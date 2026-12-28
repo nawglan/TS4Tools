@@ -478,6 +478,11 @@ public class PathRedactorTests
     [InlineData("'/home/jose\u0903/x'")]
     [InlineData("'/home/jose\u20DD/x'")]
     [InlineData("'/home/jose.\u0301/x'")]
+    // Above U+FFFF, two char values in the text: a variation selector (Mn), a musical mark (Mc) and a letter.
+    [InlineData("'/home/jose\U000E0100/x'")]
+    [InlineData("'/home/jose\U0001D165/x'")]
+    [InlineData("'/home/jose\U00020BB7/x'")]
+    [InlineData("'/home/jose.\U00020BB7/x'")]
     public void Redact_CombiningMarkAfterTheFolder_IsPartOfTheName(string text)
     {
         // /home/jose\u0301 is the folder of another account (josé in decomposed form), not the profile /home/jose
@@ -485,6 +490,29 @@ public class PathRedactorTests
         Unix("/home/jose").Redact(text).Should().Be(text);
         new PathRedactor(@"C:\Users\jose", null, PathRules.Windows).Redact(text.Replace("/home/", @"C:\Users\"))
             .Should().Be(text.Replace("/home/", @"C:\Users\"));
+    }
+
+    [Theory]
+    [InlineData("\U00020BB7/home/jose/x")]
+    [InlineData("x\U000E0100/home/jose/x")]
+    public void Redact_NameCharacterAboveTheBmpBeforeTheFolder_DoesNotMatch(string text) =>
+        // The folder /home/jose below a folder whose name ends in a letter or a mark above U+FFFF, not the profile.
+        Unix("/home/jose").Redact(text).Should().Be(text);
+
+    [Theory]
+    [InlineData("'/home/jose\U0001F600/x'", "'~\U0001F600/x'")]
+    [InlineData("\U0001F600/home/jose/x", "\U0001F600~/x")]
+    public void Redact_SymbolAboveTheBmp_IsABoundary(string text, string expected) =>
+        // An emoji is a symbol, not a letter or a mark.
+        Unix("/home/jose").Redact(text).Should().Be(expected);
+
+    [Fact]
+    public void Redact_SurrogateWithoutItsPair_IsABoundary()
+    {
+        // Built at run time: an attribute argument cannot hold a surrogate without its pair.
+        string high = ((char)0xD83D).ToString(), low = ((char)0xDE00).ToString();
+        Unix("/home/jose").Redact("/home/jose" + high + "/x").Should().Be("~" + high + "/x");
+        Unix("/home/jose").Redact(low + "/home/jose/x").Should().Be(low + "~/x");
     }
 
     [Fact]
@@ -635,11 +663,10 @@ public class PathRedactorTests
             Directory.CreateDirectory(Path.Combine(real, "MARKER_ACCOUNT"));
             string link = Path.Combine(scratch, "homelink");
             FileSystemTestSetups.CreateFolderLinkOrSkip(link, real);
-            var canonicalizer = new PathCanonicalizer(decideCase: false);
             string target = new PathCanonicalizer().Resolve(Path.Combine(real, "MARKER_ACCOUNT"));
 
             var r = PathRedactor.ForUser(Path.Combine(link, "MARKER_ACCOUNT"), null, null, [], PathRules.Current,
-                path => PathRedactor.ResolvedFolder(canonicalizer, path));
+                PathRedactor.FileSystemResolver());
 
             string sep = Path.DirectorySeparatorChar.ToString();
             r.Redact($"'{Path.Combine(target, "x.package")}'").Should().Be($"'{PathRules.Current.ProfileToken}{sep}x.package'");

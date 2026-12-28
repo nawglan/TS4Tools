@@ -275,19 +275,26 @@ public sealed class PathRedactor
     /// the first use of the redactor. When the file system gives no path (a link that cannot be read, no permission),
     /// the folder gets no second form, and nothing reports it: <see cref="DefaultFallback"/> does not change.
     /// </remarks>
-    public static PathRedactor ForCurrentUser()
+    public static PathRedactor ForCurrentUser() => ForUser(
+        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+        Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+        Environment.GetEnvironmentVariable("USERPROFILE"),
+        [Environment.GetEnvironmentVariable("TEMP"), Environment.GetEnvironmentVariable("TMP"), Path.GetTempPath()],
+        PathRules.Current,
+        FileSystemResolver());
+
+    /// <summary>
+    /// The resolver that <see cref="ForCurrentUser"/> gives to <see cref="ForUser"/>: <see cref="ResolvedFolder"/>
+    /// with one canonicalizer for all folders of one redactor. A test with a real link uses it too, so that it runs
+    /// the resolver of the product.
+    /// </summary>
+    internal static Func<string, string?> FileSystemResolver()
     {
         // One canonicalizer for both folders. The links-only mode follows links and lists no folder. A listing would
         // only change the letter case of a name: the Windows and macOS rules ignore case in the comparison, and the
         // file systems of the Unix rules keep case apart, so a listing adds nothing and costs a read at each start.
         var canonicalizer = new PathCanonicalizer(decideCase: false);
-        return ForUser(
-            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-            Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
-            Environment.GetEnvironmentVariable("USERPROFILE"),
-            [Environment.GetEnvironmentVariable("TEMP"), Environment.GetEnvironmentVariable("TMP"), Path.GetTempPath()],
-            PathRules.Current,
-            path => ResolvedFolder(canonicalizer, path));
+        return path => ResolvedFolder(canonicalizer, path);
     }
 
     /// <summary>
@@ -511,7 +518,7 @@ public sealed class PathRedactor
         int copied = 0;
         for (int i = 0; i < text.Length; i++)
         {
-            if (i > 0 && IsNameCharBefore(text[i - 1])) continue;
+            if (i > 0 && IsNameCharBefore(text, i - 1)) continue;
             char first = Rules.Fold(text[i]);
             for (int j = 0; j < _replacements.Length; j++)
             {
@@ -567,8 +574,8 @@ public sealed class PathRedactor
         int end = at + path.Length;
         if (end == text.Length) return true;
         char next = text[end];
-        if (next == '.') return end + 1 == text.Length || !IsNameChar(text[end + 1]);
-        return !IsNameChar(next);
+        if (next == '.') return end + 1 == text.Length || !IsNameCharAt(text, end + 1);
+        return !IsNameCharAt(text, end);
     }
 
     private bool HasSeparator(string text) =>
@@ -577,15 +584,30 @@ public sealed class PathRedactor
     /// <summary>
     /// A character that can be part of a folder name: a letter, a digit, <c>_</c>, <c>-</c> or a combining mark
     /// (Unicode categories Mn, Mc and Me). A combining mark belongs to the letter before it, so <c>/home/jose</c>
-    /// does not match in <c>/home/jose\u0301</c>, the folder <c>josé</c> in decomposed form.
+    /// does not match in <c>/home/jose\u0301</c>, the folder <c>josé</c> in decomposed form. The test is on the
+    /// code point, so a letter or a mark above U+FFFF (two <see cref="char"/> values in the text) counts too.
     /// </summary>
-    private static bool IsNameChar(char c) =>
-        char.IsLetterOrDigit(c) || c is '_' or '-'
-        || CharUnicodeInfo.GetUnicodeCategory(c) is UnicodeCategory.NonSpacingMark
+    private static bool IsNameChar(Rune c) =>
+        Rune.IsLetterOrDigit(c) || c.Value is '_' or '-'
+        || Rune.GetUnicodeCategory(c) is UnicodeCategory.NonSpacingMark
             or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark;
 
-    /// <summary>A character that can sit right before a folder name, so a match after it would be inside a name.</summary>
-    private static bool IsNameCharBefore(char c) => IsNameChar(c) || c == '.';
+    /// <summary>
+    /// True when the code point that starts at <paramref name="at"/> is a name character (<see cref="IsNameChar"/>).
+    /// A surrogate without its pair is no name character.
+    /// </summary>
+    private static bool IsNameCharAt(string text, int at) => Rune.TryGetRuneAt(text, at, out Rune c) && IsNameChar(c);
+
+    /// <summary>
+    /// True when the code point that ends at <paramref name="last"/> can sit right before a folder name, so a match
+    /// after it would be inside a name: a name character (<see cref="IsNameChar"/>) or <c>.</c>.
+    /// </summary>
+    private static bool IsNameCharBefore(string text, int last)
+    {
+        if (text[last] == '.') return true;
+        int start = last > 0 && char.IsLowSurrogate(text[last]) && char.IsHighSurrogate(text[last - 1]) ? last - 1 : last;
+        return IsNameCharAt(text, start);
+    }
 
     /// <summary>
     /// The folders to hide: the profile and the path that it leads to (<paramref name="resolvedProfile"/>), its other

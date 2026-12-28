@@ -368,9 +368,8 @@ public class ScanNestedRootsTests
         var (_, _, _, link) = await ProfileBelowALinkAsync(scratch);
         string token = PathRules.Current.ProfileToken;
         string resolvedProfile = new PathCanonicalizer().Resolve(scratch.PathOf("top", "home", "MARKER_ACCOUNT"));
-        var canonicalizer = new PathCanonicalizer(decideCase: false);
         var redactor = PathRedactor.ForUser(Path.Combine(link, "MARKER_ACCOUNT"), Path.Combine(resolvedProfile, "Documents"),
-            null, [], PathRules.Current, path => PathRedactor.ResolvedFolder(canonicalizer, path));
+            null, [], PathRules.Current, PathRedactor.FileSystemResolver());
 
         // The resolved form is an entry of its own, and the Documents folder below it gets no token of its own.
         redactor.Replacements.Should().HaveCount(2).And.OnlyContain(r => r.Replacement == token && !r.IsProfileAlias);
