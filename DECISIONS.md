@@ -207,29 +207,35 @@ Decision:
   game or mod resource of these versions was found, so nothing confirms their layout. `docs/agent-guide.md` and
   `CHANGELOG.md` say so.
 - Where s4pi and MorphMaker disagree and no game data decides, the data of the file decides where it can, so that a
-  file of either tool opens and gives back its bytes. `AGENTS.md` gives s4pi the lead in such a case, and s4pi keeps
-  it wherever both readings fit. Four cases:
+  file of either tool opens. The rule, as `AGENTS.md` states it: a reading is exact when it passes every check of the
+  reader, ends at the end of the data, and a save gives back the bytes, apart from a field that the s4pi writer always
+  computes again. The reader takes the reading that is exact. s4pi wins where both readings are exact or neither
+  is. MorphMaker wins where the s4pi result shows a value that the data does not hold. Four cases:
   - A RIG of major version 4 (issue [#396](https://github.com/nawglan/TS4Tools/issues/396)). s4pi reads a skeleton
     name and long IK chains, MorphMaker does not. The reader tries the s4pi layout, then the MorphMaker layout, and
     `RigResource.Layout` keeps the result. Data that both layouts read exactly is read as s4pi, and the writer refuses
     MorphMaker layout data that would read back as s4pi. A s4pi reading that gives a skeleton name with bytes that are
-    not UTF-8 does not give back the bytes, so it comes after the MorphMaker reading. All game rigs are 3.1, where the two agree.
+    not UTF-8 does not give back the bytes, so it is not exact: this is the rule, not an exception to it. The reader
+    takes that reading only when the MorphMaker layout does not read the data at all, and the name then gets U+FFFD,
+    as every RIG name with such bytes does (D-0025). All game rigs are 3.1, where the two agree.
   - A DMAP scan line with the flag 2 before version 7 (issue
     [#400](https://github.com/nawglan/TS4Tools/issues/400)). With the stored size 3 it is an empty line, as MorphMaker
     reads and writes it: s4pi cannot read that line, because its compressed line has at least 5 bytes, so no s4pi
     reading is lost. With the size of a compressed line it is a compressed line, as s4pi reads it, and a save stores
-    the flag as 1. The 250 version 5 maps of the game hold only 0 and 1.
+    the flag as 1. Neither reading is exact there (MorphMaker reads no byte of the line data, and the s4pi reading
+    changes the flag), so s4pi wins. The 250 version 5 maps of the game hold only 0 and 1.
   - The TGI offset of a version 0x0E or 0x0F GEOM that MorphMaker wrote (issue
     [#398](https://github.com/nawglan/TS4Tools/issues/398)). s4pi checks the offset. MorphMaker computes it too small
     (63 bytes for each slot ray in every version, and no geometry state list) and ignores it. `GeomBlock` ports the
-    MorphMaker formula and accepts exactly its value, a planned difference from s4pi. Every other wrong offset is still
+    MorphMaker formula and accepts exactly its value, a planned difference from s4pi. That reading is exact: the two
+    fields that a save changes are fields that the s4pi writer always computes again. Every other wrong offset is still
     refused. The writer writes the real offset and the real chunk length of the RCOL index, which MorphMaker stores too small
     by the same amount. The scan counts the change as `legacy-normalized`, because the s4pi writer always computes
     both fields again. All 192,006 GEOM of the game store the real offset.
   - The image rows of a dropped DMAP robe channel (issue [#397](https://github.com/nawglan/TS4Tools/issues/397)).
     This is no question of the file: it is the exported image. The rows are 0x80, the value for no delta, as
-    MorphMaker gives them. The 0 of s4pi decodes to the largest negative delta, so the s4pi image shows a deformation
-    that the map does not hold.
+    MorphMaker gives them. The 0 of s4pi decodes to the largest negative delta, so the s4pi image shows a value that
+    the map does not hold, and MorphMaker wins by the last part of the rule.
 - The class remarks of `DeformerMapResource` list each planned difference of that class from MorphMaker. In one of
   them the class follows neither reference: MorphMaker reads DMAP versions 6 and 8, s4pi reads every version with the
   layout of version 5, and this class refuses both versions, as 0.7.0 did, because no game resource has either.

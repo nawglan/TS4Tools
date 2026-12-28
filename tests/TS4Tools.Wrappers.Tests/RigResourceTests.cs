@@ -1103,9 +1103,9 @@ public class RigResourceTests
         var act = () => Read(data);
 
         act.Should().Throw<ResourceFormatException>().WithMessage(
-            "RIG version 4.2: the data after the 0 bones fits neither layout of major 4. " +
-            "The extended layout of s4pi (skeleton name and long IK chains) fails: RIG: 4 unexpected bytes after the last field " +
-            "The compact layout of TS4 MorphMaker (no skeleton name, short IK chains) fails: RIG: 8 unexpected bytes after the last field");
+            "RIG version 4.2: the 12 bytes after the 0 bones (from offset 0xC) fit neither layout of major 4, so the rig is damaged or has a layout that this reader does not know. " +
+            "The extended layout of s4pi (skeleton name and long IK chains) fails with \"RIG: 4 unexpected bytes after the last field\". " +
+            "The compact layout of TS4 MorphMaker (no skeleton name, short IK chains) fails with \"RIG: 8 unexpected bytes after the last field\".");
     }
 
     [Fact]

@@ -74,6 +74,11 @@ class ReadPairsTests(unittest.TestCase):
         with self.assertRaisesRegex(catalog_tag_table.TableError, "character that the table does not write"):
             catalog_tag_table.read_pairs(simdata([], [('A"B', 7)]))
 
+    def test_a_name_that_ends_with_a_line_break_is_an_error(self) -> None:
+        # The table writes a name between quotes with no escape, so a line break would give C# that does not compile.
+        with self.assertRaisesRegex(catalog_tag_table.TableError, "character that the table does not write"):
+            catalog_tag_table.read_pairs(simdata([], [("A_One&#10;", 7)]))
+
     def test_a_value_beyond_32_bits_is_an_error(self) -> None:
         with self.assertRaisesRegex(catalog_tag_table.TableError, "does not fit in 32 bits"):
             catalog_tag_table.read_pairs(simdata([], [("A_One", 0x100000000)]))
@@ -170,7 +175,42 @@ class MainTests(unittest.TestCase):
             xml.write_bytes(b"\xff\xfe\x00bad")
             code, messages = self.run_main(["--xml", str(xml), "--output", str(pathlib.Path(folder) / "x.cs")])
             self.assertEqual(code, 1)
-            self.assertTrue(messages.startswith("error: "), messages)
+            self.assertTrue(messages.startswith("error: the --xml file {} is not UTF-8 text: ".format(xml)), messages)
+
+    def test_an_existing_table_that_is_not_utf8_gives_a_message_that_names_it(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            xml = pathlib.Path(folder) / "tag.xml"
+            xml.write_text(GAME, encoding="utf-8")
+            output = pathlib.Path(folder) / "CatalogTagData.cs"
+            output.write_bytes(b"\xff\xfe\x00bad")
+            code, messages = self.run_main(["--xml", str(xml), "--output", str(output)])
+            self.assertEqual(code, 1)
+            self.assertTrue(
+                messages.startswith("error: the existing table {} is not UTF-8 text: ".format(output)), messages)
+            self.assertEqual(output.read_bytes(), b"\xff\xfe\x00bad")
+
+    def test_a_ts4tools_path_that_is_no_file_is_an_error_and_no_other_build_is_taken(self) -> None:
+        import os
+        with unittest.mock.patch("shutil.which", return_value="/usr/bin/true"):
+            with self.assertRaises(catalog_tag_table.TableError) as explicit:
+                catalog_tag_table.find_ts4tools("/no/such/ts4tools")
+            with unittest.mock.patch.dict("os.environ", {"TS4TOOLS": "/no/such/tool"}, clear=False):
+                with self.assertRaises(catalog_tag_table.TableError) as variable:
+                    catalog_tag_table.find_ts4tools(None)
+        self.assertEqual(str(explicit.exception), "--ts4tools names /no/such/ts4tools, which is not a file")
+        self.assertEqual(str(variable.exception), "the variable TS4TOOLS names /no/such/tool, which is not a file")
+
+    def test_a_ts4tools_that_cannot_run_gives_a_message_that_names_it(self) -> None:
+        import os
+        with tempfile.TemporaryDirectory() as folder:
+            package = pathlib.Path(folder) / catalog_tag_table.PACKAGE
+            package.parent.mkdir(parents=True)
+            package.write_bytes(b"")
+            with unittest.mock.patch("subprocess.run", side_effect=PermissionError(13, "Permission denied")):
+                with self.assertRaises(catalog_tag_table.TableError) as error:
+                    catalog_tag_table.extract_xml(pathlib.Path(folder), "/x/ts4tools")
+        self.assertEqual(str(error.exception),
+                         "cannot run the ts4tools command /x/ts4tools: [Errno 13] Permission denied")
 
     def test_a_relative_game_folder_reaches_ts4tools_as_an_absolute_path(self) -> None:
         import os

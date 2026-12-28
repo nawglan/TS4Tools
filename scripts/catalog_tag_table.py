@@ -56,8 +56,9 @@ COMMAND = 'python3 scripts/catalog_tag_table.py --game-dir "<game folder>"'
 
 # The instance name in the SimData, and the array of the table that each one fills.
 INSTANCES = (("tag.TagCategory", "Categories"), ("tag.Tag", "Tags"))
-# Printable ASCII without the quote and the backslash: the table writes a name between quotes with no escape.
-NAME = re.compile(r'^[ !#-\[\]-~]+$')
+# Printable ASCII without the quote and the backslash: the table writes a name between quotes with no escape. The
+# check uses fullmatch, because `$` would also accept a name that ends with a line break.
+NAME = re.compile(r'[ !#-\[\]-~]+')
 ENTRY = re.compile(r'\(0x([0-9A-Fa-f]{1,8}), "([^"\\]*)"\)')
 MAX_VALUE = 0xFFFFFFFF
 
@@ -124,7 +125,7 @@ def read_pairs(xml_text: str) -> dict:
                 raise TableError("{}: the value '{}' is not a number".format(where, text))
             if not 0 <= value <= MAX_VALUE:
                 raise TableError("{}: the value {} of '{}' does not fit in 32 bits".format(where, value, name))
-            if not NAME.match(name):
+            if not NAME.fullmatch(name):
                 raise TableError("{}: the name '{}' has a character that the table does not write".format(where, name))
             if value == 0 and name == "INVALID":
                 continue
@@ -194,8 +195,24 @@ def render(merged: dict, version: str) -> str:
     return "".join(out)
 
 
+def read_utf8(path: pathlib.Path, what: str) -> str:
+    try:
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as error:
+        raise TableError("{} {} is not UTF-8 text: {}".format(what, path, error))
+    except OSError as error:
+        raise TableError("cannot read {} {}: {}".format(what, path, error))
+
+
 def find_ts4tools(explicit: str | None) -> str:
-    candidates = [explicit, os.environ.get("TS4TOOLS"), shutil.which("ts4tools")]
+    # A path that the user gave must be right: a silent fall back to another ts4tools could make the table with an
+    # older build.
+    for source, given in (("--ts4tools", explicit), ("the variable TS4TOOLS", os.environ.get("TS4TOOLS"))):
+        if given:
+            if not os.path.isfile(given):
+                raise TableError("{} names {}, which is not a file".format(source, given))
+            return os.path.abspath(given)
+    candidates = [shutil.which("ts4tools")]
     # A build on Windows writes ts4tools.exe.
     candidates += [str(REPO / "src" / "TS4Tools.Cli" / "bin" / c / "net10.0" / n)
                    for c in ("Release", "Debug") for n in ("ts4tools", "ts4tools.exe")]
@@ -211,15 +228,18 @@ def extract_xml(game_dir: pathlib.Path, ts4tools: str) -> str:
     if not package.is_file():
         raise TableError("{} not found: --game-dir must be the folder that holds Data/ and Delta/".format(package))
     with tempfile.TemporaryDirectory() as work:
-        run = subprocess.run([ts4tools, "extract", str(package), KEY, "--use-s4s-filenames"], cwd=work,
-                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+        try:
+            run = subprocess.run([ts4tools, "extract", str(package), KEY, "--use-s4s-filenames"], cwd=work,
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+        except OSError as error:
+            raise TableError("cannot run the ts4tools command {}: {}".format(ts4tools, error))
         if run.returncode != 0:
             raise TableError("ts4tools extract failed (exit {}): {}".format(run.returncode, run.stderr.strip()))
         files = sorted(pathlib.Path(work).glob("*.SimData.xml"))
         if len(files) != 1:
             raise TableError("ts4tools extract did not write one .SimData.xml file (the SimData would not give XML "
                              "that gives back its bytes): {}".format(run.stderr.strip()))
-        return files[0].read_text(encoding="utf-8")
+        return read_utf8(files[0], "the SimData XML that ts4tools wrote,")
 
 
 def write_atomic(output: pathlib.Path, text: str) -> None:
@@ -256,21 +276,21 @@ def main(argv: list[str]) -> int:
     try:
         game_dir = args.game_dir or os.environ.get("TS4TOOLS_GAME_DIR")
         if args.xml:
-            xml_text = pathlib.Path(args.xml).read_text(encoding="utf-8")
+            xml_text = read_utf8(pathlib.Path(args.xml), "the --xml file")
         elif game_dir:
             xml_text = extract_xml(pathlib.Path(game_dir), find_ts4tools(args.ts4tools))
         else:
             raise TableError("give --game-dir (or set TS4TOOLS_GAME_DIR) or --xml")
         version = args.game_version or (installs_table.game_version(pathlib.Path(game_dir)) if game_dir else "unknown")
         output = pathlib.Path(args.output)
-        existing = read_table(output.read_text(encoding="utf-8")) if output.is_file() else None
+        existing = read_table(read_utf8(output, "the existing table")) if output.is_file() else None
         game = read_pairs(xml_text)
         if existing is None:
             existing = {array: [] for _, array in INSTANCES}
         merged, legacy_only, changed = merge(game, existing)
         text = render(merged, version)
         write_atomic(output, text)
-    except (TableError, OSError, UnicodeDecodeError) as error:
+    except (TableError, OSError) as error:
         sys.stderr.write("error: {}\n".format(error))
         return 1
     report(merged, legacy_only, changed, sys.stderr)

@@ -91,8 +91,9 @@ public sealed class RigResource : TypedResource
     /// value changes nothing, because both layouts are the same there.
     /// </summary>
     /// <remarks>
-    /// The reader sets <see cref="RigLayout.Compact"/> only for a major 4 rig whose data fits the compact layout and not
-    /// the extended one. Every other rig, and a new rig, has <see cref="RigLayout.Extended"/>, so a rig that a caller
+    /// The reader sets <see cref="RigLayout.Compact"/> only for a major 4 rig that the compact layout reads to the end
+    /// of the data and that the extended layout does not read exactly: the extended reading fails, or it gives a
+    /// skeleton name with bytes that are not UTF-8 (see <see cref="ParseClear"/>). Every other rig, and a new rig, has <see cref="RigLayout.Extended"/>, so a rig that a caller
     /// raises to major 4 gets the layout of 0.7.0. Set the value to choose the layout of a major 4 rig that you write.
     /// With <see cref="RigLayout.Compact"/> the writer refuses a <see cref="SkeletonName"/> that is not null or empty
     /// and an IK chain field of the long form that is not 0, as it does below major 4. The setter does not refuse a
@@ -282,9 +283,9 @@ public sealed class RigResource : TypedResource
             }
 
             throw new ResourceFormatException(
-                $"RIG version {Major}.{Minor}: the data after the {Bones.Count} bones fits neither layout of major 4. " +
-                $"The extended layout of s4pi (skeleton name and long IK chains) fails: {extendedError!.Message} " +
-                $"The compact layout of TS4 MorphMaker (no skeleton name, short IK chains) fails: {compactError.Message}",
+                $"RIG version {Major}.{Minor}: the {data.Length - tail} bytes after the {Bones.Count} bones (from offset 0x{tail:X}) fit neither layout of major 4, so the rig is damaged or has a layout that this reader does not know. " +
+                $"The extended layout of s4pi (skeleton name and long IK chains) fails with \"{extendedError!.Message}\". " +
+                $"The compact layout of TS4 MorphMaker (no skeleton name, short IK chains) fails with \"{compactError.Message}\".",
                 extendedError);
         }
     }

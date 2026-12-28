@@ -390,13 +390,16 @@ The files of external edits and the commands that open a folder or a page (#377)
     major 4, and no rig of that version is known: all game rigs are 3.1, where the two agree. The reader tries the
     s4pi layout first (a skeleton name, and 11 info nodes and a slot info index in each IK chain), then the layout of
     TS4 MorphMaker (none of them). Data that fits neither is refused (`ResourceFormatException`) with both reasons.
-    Data that fits both is read as s4pi, with one exception: when the s4pi reading gives a skeleton name with bytes
-    that are not UTF-8, the MorphMaker reading wins, because only it gives back the bytes. 0.7.0 read every major 4 rig with the s4pi layout. The new property
+    Data that both layouts read exactly is read as s4pi. A s4pi reading that gives a skeleton name with bytes that are
+    not UTF-8 is not exact, because a save does not give back those bytes: the reader takes it only when the MorphMaker
+    layout does not read the data. 0.7.0 read every major 4 rig with the s4pi layout. The new property
     `RigResource.Layout` (`RigLayout.Extended` for s4pi, `RigLayout.Compact` for MorphMaker) holds the layout, so the
     rig gives back its bytes. Set it to choose the layout of a major 4 rig that you write. The default is `Extended`,
     so a rig that is raised to major 4 writes the layout that 0.7.0 wrote. With `Compact` the writer refuses a skeleton
     name and the long IK chain fields, as below major 4, and the message names `Layout`. The writer also refuses
     `Compact` data that the reader would read as the s4pi layout, and a `Layout` value that the enum does not define.
+    s4pi and TS4Tools 0.7.0 read every major 4 rig with the s4pi layout, so they cannot read a rig that is saved with
+    `Compact`. TS4 MorphMaker reads it.
   - `NameMapResource`: the reader refuses bytes after the last entry. Before, it dropped them on save. The writer
     throws `InvalidOperationException` for a null name. Before, it threw `ArgumentNullException`. The writer also throws
     `InvalidOperationException` for a name that holds half of a surrogate pair (a lone surrogate), which UTF-8 cannot
