@@ -105,9 +105,8 @@ public enum Archetypes : uint
 /// shows a <c>Region</c> text for each sculpt and modifier of a version 12 preset, where the data has none. That text
 /// is "EYES" even for the body modifiers of 63B4, so it is not used. <see cref="Archetype"/> holds the bits 0x01 to
 /// 0x10, or 0x1F, in game data. <see cref="DisplayIndex"/> holds 0 to 1200.</para>
-/// <para>The tag values are kept as numbers. Version 12 presets of the game use values that the catalog tag name table
-/// does not know (for example 0xCE9 and 0xBBD in category 0x6D). Such a value reads, shows and writes like any
-/// other.</para>
+/// <para>The tag values are kept as numbers. A value that the catalog tag name table does not know (a tag of a later
+/// game patch, or of a mod) reads, shows and writes like any other.</para>
 /// <para>The writer builds the data from the properties at each read of <see cref="IResource.Data"/>. A resource of
 /// length 0 is valid and stays empty until <see cref="Version"/> is set. The writer refuses a state that the version
 /// cannot hold (see <see cref="Version"/>).</para>

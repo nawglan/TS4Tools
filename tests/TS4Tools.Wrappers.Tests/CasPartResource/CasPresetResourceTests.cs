@@ -613,16 +613,16 @@ public class CasPresetResourceTests
     [Fact]
     public void Tags_UnknownToTheCatalogTagTable_ParseAndRoundTrip()
     {
-        // Version 12 game presets use the values 0xCE9 and 0xBBD in category 0x6D (for example 1FFC holds 0xCE9), and
-        // the catalog tag table has no name for them.
-        global::TS4Tools.Wrappers.CatalogResource.CatalogTagRegistry.TryGetTagName(0xCE9, out _).Should().BeFalse();
-        global::TS4Tools.Wrappers.CatalogResource.CatalogTagRegistry.TryGetTagName(0xBBD, out _).Should().BeFalse();
-        var data = Preset(12, tagValues: [0xCE9, 0xBBD]);
+        // 0x00FFFFF1 and 0x00FFFFF2 stand for tags of a later game patch or of a mod: the catalog tag table has no
+        // name for them. A version 12 preset stores a tag value in 32 bits.
+        global::TS4Tools.Wrappers.CatalogResource.CatalogTagRegistry.TryGetTagName(0x00FFFFF1, out _).Should().BeFalse();
+        global::TS4Tools.Wrappers.CatalogResource.CatalogTagRegistry.TryGetTagName(0x00FFFFF2, out _).Should().BeFalse();
+        var data = Preset(12, tagValues: [0x00FFFFF1, 0x00FFFFF2]);
 
         var preset = new CasPresetResource(Key, data);
 
-        preset.Tags.Should().Equal(new CaspFlag(0x6D, 0xCE9), new CaspFlag(0x6D, 0xBBD));
-        preset.Tags[0].ToString().Should().Contain("3305", "the value shows as a number");
+        preset.Tags.Should().Equal(new CaspFlag(0x6D, 0x00FFFFF1), new CaspFlag(0x6D, 0x00FFFFF2));
+        preset.Tags[0].ToString().Should().Contain("16777201", "the value shows as a number");
         preset.Data.ToArray().Should().Equal(data);
     }
 

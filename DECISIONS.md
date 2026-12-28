@@ -87,7 +87,8 @@ and SPRE wrappers of D-0023) follow five rules:
   reader (Major 3 or 4, Minor 1 or 2).
 - A writer also refuses a value that the version does not store, when that value is not the one that the reader
   gives for the version. Below major 4 the RIG writer refuses a skeleton name and an IK chain with an info node or a
-  slot info index other than 0. Below version 7 the DMAP writer refuses a `Species` other than `Invalid` and a
+  slot info index other than 0. The same holds for a major 4 rig whose `Layout` is `Compact`, the TS4 MorphMaker
+  layout, which stores none of them (D-0024). Below version 7 the DMAP writer refuses a `Species` other than `Invalid` and a
   skin-tight range other than 0, and below version 9 it refuses a `B1` other than 3 and a `B2` or `B3` other than 0.
   The GEOM writer refuses a value in the trailing field of a slot ray that the version does not store (`Unknown18`
   from version 0x0E, `Unknown18Wide` before it). The DMAP robe range and the fields that a kind of scan line does
@@ -113,8 +114,12 @@ These rules do not mean that a save gives back every byte that a read took. The 
 writer then writes in another form, and the DMAP writer drops some values that the file cannot hold. The known
 cases, each stated in the code:
 
-- A DMAP before version 7 with a scan-line flag of 2 or more: the reader takes the line as compressed, as s4pi does
-  (`ReadBoolean`), and the writer stores the flag as 1.
+- A DMAP before version 7 with a scan-line flag of 3 or more, or a flag of 2 with the size of a compressed line (5
+  bytes or more): the reader takes the line as compressed, as s4pi does (`ReadBoolean`), and the writer stores the
+  flag as 1. A flag 2 line of 3 bytes is an empty line, as TS4 MorphMaker reads it, and the writer stores an empty
+  line in every version, so that line gives back its bytes.
+- A GEOM with the TGI offset that TS4 MorphMaker writes: the reader accepts it, and the writer stores the real
+  offset. `ts4tools scan` counts it as `legacy-normalized` (`LegacyNormalization`, field `GEOM TGI offset`).
 - A DMAP whose size field of the scan lines (s4pi "totalBytes") holds a wrong value that is not 0: the reader does not
   check it, as s4pi and MorphMaker do not, and the writer stores the real size.
 - A DMAP robe range that the file does not hold (a version below 7, or a robe channel that is not present): the
@@ -180,7 +185,7 @@ Links:
   [`GeomBlock.cs`](src/TS4Tools.Wrappers/MeshChunks/Blocks/GeomBlock.cs),
   [`ScanEngine.cs`](src/TS4Tools.Cli/Scan/ScanEngine.cs)
 
-## D-0024: the sculpt gets a typed wrapper, CPRE versions 8 to 11 come from MorphMaker alone, and s4pi stays where the references disagree
+## D-0024: the sculpt gets a typed wrapper, CPRE versions 8 to 11 come from MorphMaker alone, and the file decides where the references disagree
 
 - Date: 2026-12-27
 - Written: 2026-12-28
@@ -199,18 +204,31 @@ Decision:
 - `CasPresetResource` reads and writes versions 8 to 11 from the version gates of the MorphMaker reader alone. No
   game or mod resource of these versions was found, so nothing confirms their layout. `docs/agent-guide.md` and
   `CHANGELOG.md` say so.
-- In three such cases the s4pi behavior stays, as `AGENTS.md` says, and an issue tracks each case: a RIG of major
-  version 4 (s4pi reads a skeleton name and long IK chains, MorphMaker does not, issue
-  [#396](https://github.com/nawglan/TS4Tools/issues/396)), the image rows of a dropped DMAP robe channel (s4pi gives
-  0, MorphMaker 0x80, issue [#397](https://github.com/nawglan/TS4Tools/issues/397)), and the TGI offset of a version
-  14 or 15 GEOM that MorphMaker wrote (s4pi checks the offset, MorphMaker computes it wrong and ignores it, issue
-  [#398](https://github.com/nawglan/TS4Tools/issues/398)).
-- In one more such case the s4pi behavior stays (issue [#400](https://github.com/nawglan/TS4Tools/issues/400)):
-  before version 7, a DMAP scan-line flag of 2 is a compressed line (s4pi), not an empty line (MorphMaker). TS4Tools 0.7.0 did the same, and the 250 version 5 maps of
-  the game hold only 0 and 1. The class remarks of `DeformerMapResource` list each planned difference of that class
-  from MorphMaker. In one of them the class follows neither reference: MorphMaker reads DMAP versions 6 and 8, s4pi
-  reads every version with the layout of version 5, and this class refuses both versions, as 0.7.0 did, because no
-  game resource has either.
+- Where s4pi and MorphMaker disagree and no game data decides, the data of the file decides where it can, so that a
+  file of either tool opens and gives back its bytes. `AGENTS.md` gives s4pi the lead in such a case, and s4pi keeps
+  it wherever both readings fit. Four cases:
+  - A RIG of major version 4 (issue [#396](https://github.com/nawglan/TS4Tools/issues/396)). s4pi reads a skeleton
+    name and long IK chains, MorphMaker does not. The reader tries the s4pi layout, then the MorphMaker layout, and
+    `RigResource.Layout` keeps the result. Data that fits both is read as s4pi, and the writer refuses MorphMaker
+    layout data that would read back as s4pi. All game rigs are 3.1, where the two agree.
+  - A DMAP scan line with the flag 2 before version 7 (issue
+    [#400](https://github.com/nawglan/TS4Tools/issues/400)). With the stored size 3 it is an empty line, as MorphMaker
+    reads and writes it: s4pi cannot read that line, because its compressed line has at least 5 bytes, so no s4pi
+    reading is lost. With the size of a compressed line it is a compressed line, as s4pi reads it, and a save stores
+    the flag as 1. The 250 version 5 maps of the game hold only 0 and 1.
+  - The TGI offset of a version 0x0E or 0x0F GEOM that MorphMaker wrote (issue
+    [#398](https://github.com/nawglan/TS4Tools/issues/398)). s4pi checks the offset. MorphMaker computes it too small
+    (63 bytes for each slot ray in every version, and no geometry state list) and ignores it. `GeomBlock` ports the
+    MorphMaker formula and accepts exactly its value, a planned difference from s4pi. Every other wrong offset is still
+    refused. The writer writes the real offset, and the scan counts the change as `legacy-normalized`, because the
+    s4pi writer always computes this offset again. All 192,006 GEOM of the game store the real offset.
+  - The image rows of a dropped DMAP robe channel (issue [#397](https://github.com/nawglan/TS4Tools/issues/397)).
+    This is no question of the file: it is the exported image. The rows are 0x80, the value for no delta, as
+    MorphMaker gives them. The 0 of s4pi decodes to the largest negative delta, so the s4pi image shows a deformation
+    that the map does not hold.
+- The class remarks of `DeformerMapResource` list each planned difference of that class from MorphMaker. In one of
+  them the class follows neither reference: MorphMaker reads DMAP versions 6 and 8, s4pi reads every version with the
+  layout of version 5, and this class refuses both versions, as 0.7.0 did, because no game resource has either.
 
 Options that were not taken:
 
@@ -219,18 +237,25 @@ Options that were not taken:
   that casts a sculpt to `RcolResource` fails.
 - Refuse CPRE versions 8 to 11 as unsupported, as before. A preset of such a version from MorphMaker or another tool
   would then not open, and the MorphMaker reader is the only description of these versions that the project knows.
-- Follow MorphMaker in the disputed cases. No data shows that MorphMaker is right, and the project rule gives s4pi
-  the lead until game data decides.
+- Follow s4pi alone in the four disputed cases and track each one in an issue until a game file decides. The first
+  form of this branch did that. No such game file exists, so the issues would stay open with no end, and a file that
+  MorphMaker wrote (a version 0x0F GEOM, a version 5 DMAP with an empty line) would not open.
+- Follow MorphMaker alone in those cases. No data shows that MorphMaker is right, and a file that s4pi or TS4Tools
+  0.7.0 wrote would then read in another way.
+- Refuse a RIG of major version 4 as a version with no known layout. That breaks code that writes the 0.7.0 layout.
+- Keep the GEOM refusal with a better message. Every version 0x0F GEOM that MorphMaker saves would then not open.
 
 Consequences: a CPRE of version 8 to 11 that the game reads in another way would be read wrong without an error. A
-game or mod file of such a version is worth a check against this layout. A game file that shows which reference is
-right in one of the disputed cases closes its issue, if it has one, and the code then follows the game.
+game or mod file of such a version is worth a check against this layout. A game file that shows how the
+game reads one of the disputed cases decides that case, and the code then follows the game. Until then it is not known
+whether the game loads a major 4 rig in either layout, a version 5 map with an empty line, or a GEOM with the offset
+of MorphMaker.
 
 Links:
 
 - Issue [#140](https://github.com/nawglan/TS4Tools/issues/140), issues
-  [#396](https://github.com/nawglan/TS4Tools/issues/396), [#397](https://github.com/nawglan/TS4Tools/issues/397) and
-  [#398](https://github.com/nawglan/TS4Tools/issues/398)
+  [#396](https://github.com/nawglan/TS4Tools/issues/396), [#397](https://github.com/nawglan/TS4Tools/issues/397),
+  [#398](https://github.com/nawglan/TS4Tools/issues/398) and [#400](https://github.com/nawglan/TS4Tools/issues/400)
 - [`CHANGELOG.md`](CHANGELOG.md), the #140 items of the sculpt and of `CasPresetResource`
 - [`docs/agent-guide.md`](docs/agent-guide.md), "Sculpt" and "CAS presets and sim hotspot controls"
 - [`SculptResource.cs`](src/TS4Tools.Wrappers/CasPartResource/SculptResource.cs)
