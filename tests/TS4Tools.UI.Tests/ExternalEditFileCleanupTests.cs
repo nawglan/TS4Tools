@@ -393,7 +393,9 @@ public sealed class ExternalEditFileCleanupTests : IDisposable
     {
         // ExternalEditFolder.WriteNewFileAsync: the folder of kept edits takes no new file, the write leaves a part,
         // and the data goes to the temporary folder. The part holds nothing to keep.
-        var part = "/mock/documents/TS4Tools/Edits/part.bin";
+        // The path is built as the code under test builds it: on Windows the separators after the Documents folder
+        // are "\", and a path with "/" only would match no call.
+        var part = Path.Combine(ExternalEditFolder.Of(_fileSystem)!, "part.bin");
         _fileSystem.FailedWriteLeavesPartialFile = true;
         _fileSystem.WriteBytesError = path => path == part ? new IOException("the share is full") : null;
         _fileSystem.FailDelete = path => path == part;
