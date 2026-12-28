@@ -110,8 +110,8 @@ public sealed partial class RadioGroupTests
         files.Should().Contain(f => f.EndsWith("ControlPanelToolbar.axaml.cs", StringComparison.Ordinal));
 
         var withGroupName = files
-            .Where(f => SetsAGroupName(f, File.ReadAllText(f)))
             .Select(f => Path.GetRelativePath(root, f))
+            .Where(f => SetsAGroupName(f, File.ReadAllText(Path.Combine(root, f))))
             .ToList();
 
         withGroupName.Should().BeEmpty(
@@ -140,6 +140,10 @@ public sealed partial class RadioGroupTests
     [InlineData("View.axaml.cs", "AutoOffRadio.GroupName ??= \"Auto\";", true)]
     [InlineData("View.axaml.cs", "AutoOffRadio.SetValue(GroupNameProperty, name);", true)]
     [InlineData("View.axaml.cs", "if (AutoOffRadio.GroupName == name) return;", false)]
+    [InlineData("Views/MainWindow.Shell.cs", "ControlPanel.AutoOffRadio.GroupName = \"Auto\";", true)]
+    [InlineData("Views\\Controls\\Helper.cs", "AutoOffRadio.GroupName = \"Auto\";", true)]
+    [InlineData("ViewModels/Views.cs", "GroupName = entry.Group;", false)]
+    [InlineData("View.axaml", "<Setter Property=\"local:MyRadio.GroupName\" Value=\"A\" />", true)]
     [InlineData("Helper.cs", "RadioButton radio = Make(); radio.GroupName ??= name;", true)]
     [InlineData("RowViewModel.cs", "public string GroupName => $\"0x{Group:X8}\";", false)]
     [InlineData("RowViewModel.cs", "GroupName = entry.Group;", false)]
@@ -149,22 +153,26 @@ public sealed partial class RadioGroupTests
     /// <summary>
     /// Whether the text of a file gives a control a group name. In a view (.axaml) that is an attribute, a style
     /// setter (also with the owner type, and in parentheses) or a property element. In code it is an assignment
-    /// (<c>=</c> or <c>??=</c>) or the property object. The code of a view (.axaml.cs) always counts: it reaches
-    /// its radio buttons through their names, and the type of those fields is only in the generated file. Other
-    /// code counts only in a file that names <c>RadioButton</c>: a view model can have a property
-    /// <c>GroupName</c> of its own (the group of a resource key). A comment that only names the property, a
-    /// comparison and a binding do not count.
+    /// (<c>=</c> or <c>??=</c>) or the property object. The code of a view always counts: a file .axaml.cs, and
+    /// each C# file below a folder <c>Views</c> (a view can have more partial files, for example
+    /// MainWindow.Shell.cs). Such code reaches its radio buttons through their names, and the type of those fields
+    /// is only in the generated file. Other code counts only in a file that names <c>RadioButton</c>: a view model
+    /// can have a property <c>GroupName</c> of its own (the group of a resource key). A comment that only names
+    /// the property, a comparison and a binding do not count.
     /// </summary>
-    private static bool SetsAGroupName(string fileName, string text)
+    /// <param name="relativePath">The path of the file below the folder of the UI project.</param>
+    /// <param name="text">The text of the file.</param>
+    private static bool SetsAGroupName(string relativePath, string text)
     {
-        if (fileName.EndsWith(".axaml", StringComparison.Ordinal))
+        if (relativePath.EndsWith(".axaml", StringComparison.Ordinal))
             return GroupNameInAView().IsMatch(text);
-        if (fileName.EndsWith(".axaml.cs", StringComparison.Ordinal))
+        var folders = relativePath.Split('/', '\\')[..^1];
+        if (relativePath.EndsWith(".axaml.cs", StringComparison.Ordinal) || folders.Contains("Views"))
             return GroupNameInCode().IsMatch(text);
         return RadioButtonName().IsMatch(text) && GroupNameInCode().IsMatch(text);
     }
 
-    [GeneratedRegex(@"\bGroupName\s*=(?![=>])|Property\s*=\s*[""']\(?(?:\w+\.)?GroupName\)?[""']|\.GroupName\s*>")]
+    [GeneratedRegex(@"\bGroupName\s*=(?![=>])|Property\s*=\s*[""']\(?(?:\w+:)?(?:\w+\.)?GroupName\)?[""']|\.GroupName\s*>")]
     private static partial Regex GroupNameInAView();
 
     [GeneratedRegex(@"\bGroupName\s*(?:\?\?)?=(?![=>])|\bGroupNameProperty\b")]
