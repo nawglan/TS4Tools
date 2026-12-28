@@ -66,6 +66,7 @@ public sealed class DeformerMapResource : TypedResource
     internal const uint VersionLayerBytes = 9;
 
     private const int MaxScanLines = 8192;
+    private const int MaxWidth = 8192;
     private const int LegacyHeaderSize = 39;
 
     /// <summary>Whether a version has a verified layout: up to <see cref="LegacyMaxVersion"/>, 7 and 9.</summary>
@@ -265,7 +266,7 @@ public sealed class DeformerMapResource : TypedResource
         }
 
         int width = (int)(MaxCol - MinCol + 1);
-        if (width <= 0 || width > 8192)
+        if (width <= 0 || width > MaxWidth)
             throw new InvalidDataException($"Invalid width: {width}");
 
         uint numScanLines = MaxRow - MinRow + 1;
@@ -295,18 +296,43 @@ public sealed class DeformerMapResource : TypedResource
         if (!IsSupportedVersion(Version))
             throw new InvalidOperationException($"DMAP version 0x{Version:X} has no known layout and cannot be written.");
 
+        if (ScanLines is null || ScanLines.Contains(null!))
+            throw new InvalidOperationException("DMAP ScanLines is null or holds a null line. Set it to a list of scan lines.");
+        if (ScanLines.Any(l => l.UncompressedPixels is null || l.PixelPosIndexes is null || l.DataPosIndexes is null || l.RleArrayOfPixels is null))
+            throw new InvalidOperationException("A DMAP scan line holds a null array. Set the array to an empty array.");
+
         bool allowEmpty = Version >= VersionSpecies;
         if (!allowEmpty && ScanLines.Any(l => l.IsEmpty))
             throw new InvalidOperationException($"DMAP version {Version} cannot store empty scan lines (version 7 or later required).");
 
-        // Same checks as the parser, so what is written can be read back: B1 is the bytes per pixel layer from
+        // The checks below refuse every input that the reader refuses, so what is written can be read back. The
+        // reader is more tolerant in one place: it accepts a row or column range that wraps around in 32 bits. The
+        // writer refuses such a range, because the wrap is never intended. B1 is the bytes per pixel layer from
         // version 9, and every uncompressed line must hold exactly width * layers * BytesPerLayer bytes (a line
         // encoded for another B1 or version would shift every line after it).
         if (Version >= VersionLayerBytes && B1 == 0)
             throw new InvalidOperationException("DMAP bytes per layer (B1) is zero and cannot be written.");
+        // With no scan lines the writer stores 0 in the size field, and the reader then ignores the ranges.
         if (ScanLines.Count > 0)
         {
+            if (MaxRow < MinRow)
+                throw new InvalidOperationException(
+                    $"DMAP has {ScanLines.Count} scan lines but MaxRow {MaxRow} is below MinRow {MinRow}. Set MaxRow to {(long)MinRow + ScanLines.Count - 1}, or remove the ScanLines.");
+            long rows = (long)MaxRow - MinRow + 1;
+            if (rows != ScanLines.Count)
+                throw new InvalidOperationException(
+                    $"DMAP has {ScanLines.Count} scan lines but MinRow {MinRow} to MaxRow {MaxRow} gives {rows} {(rows == 1 ? "row" : "rows")}. Set MaxRow to {(long)MinRow + ScanLines.Count - 1}, or change ScanLines.");
+            if (rows > MaxScanLines)
+                throw new InvalidOperationException(
+                    $"DMAP has {rows} scan lines but the file can hold at most {MaxScanLines}. Remove scan lines.");
+            if (MaxCol < MinCol)
+                throw new InvalidOperationException(
+                    $"DMAP MaxCol {MaxCol} is below MinCol {MinCol}. Set MaxCol to MinCol or higher.");
             long width = (long)MaxCol - MinCol + 1;
+            if (width > MaxWidth)
+                throw new InvalidOperationException(
+                    $"DMAP MinCol {MinCol} to MaxCol {MaxCol} gives a width of {width} but the file can hold at most {MaxWidth}. Lower MaxCol.");
+
             int bytesPerLayer = BytesPerLayer;
             foreach (var line in ScanLines)
             {

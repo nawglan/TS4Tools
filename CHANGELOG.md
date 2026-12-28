@@ -287,7 +287,10 @@ The files of external edits and the commands that open a folder or a page (#377)
     pixels). Before, the stored size was read and written back, and the pixels were read from the real size. No game or
     sample mod map has such a line. The reader also refuses (`InvalidDataException`) bytes after the last scan line,
     and bytes after the header of a map with no scan lines. Before, it read past them, and a save dropped them without
-    notice. No game or sample mod map has such bytes. In a map of version 7 or later with
+    notice. No game or sample mod map has such bytes. The writer throws `InvalidOperationException` for a map with
+    scan lines whose count differs from `MaxRow - MinRow + 1`, with `MaxRow` below `MinRow`, with `MaxCol` below
+    `MinCol`, with a width above 8,192 or more than 8,192 rows, and for `ScanLines` that is null or holds a null line.
+    Before, it saved bytes that the reader then refused. A map with no scan lines ignores the ranges. In a map of version 7 or later with
     no stored robe range, `RobeMinVal` and `RobeDelta` give the skin-tight range until a value is set. They gave 0
     before, so a robe channel that an image import switched on wrote the range 0. `DeformerMapImageConverter.ToImage`
     fills an empty scan line with 0x80, the value for "no delta". It filled it with 0 before.

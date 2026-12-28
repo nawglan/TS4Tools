@@ -1,12 +1,12 @@
 // Source: legacy_references/Sims4Tools/s4pi Wrappers/MiscellaneousResource/SimModifierResource.cs lines 89-230
 // (ContexData with its key lists and ObjectData list). Legacy reads and writes the same header inline in
 // legacy_references/Sims4Tools/s4pi Wrappers/CASPartResource/GEOMListResource.cs lines 63-86 and 94-117.
-// This is the one implementation shared by the SMOD, GEOM list and BGEO wrappers.
+// This is the one implementation shared by the SMOD, GEOM list, BGEO and sculpt wrappers.
 
 namespace TS4Tools.Wrappers;
 
 /// <summary>
-/// The "ContexData" header that precedes the body of several resources (SMOD, GEOM list, BGEO).
+/// The "ContexData" header that precedes the body of several resources (SMOD, GEOM list, BGEO, sculpt).
 /// </summary>
 /// <remarks>
 /// <code>
@@ -39,9 +39,11 @@ public sealed class ContextData
     public List<ResourceKey> DelayLoadKeys { get; }
 
     /// <summary>
-    /// Object entries (position and length of each object in the resource data). SMOD, GEOM list and BGEO have one
+    /// Object entries (position and length of each object in the resource data). SMOD, GEOM list, BGEO and sculpt have one
     /// entry that is derived from the content: when they write their data they replace this list with a new one
-    /// holding the entry they wrote, so an edit made here does not survive on those resources. A GEOM list that did not parse writes its original bytes instead and refuses such an edit.
+    /// holding the entry they wrote, so an edit made here does not survive on those resources. A GEOM list that did
+    /// not parse writes its original bytes instead and refuses such an edit. The sculpt also refuses a header
+    /// <see cref="Version"/> other than 3, at read and at write.
     /// </summary>
     public List<ContextObjectEntry> ObjectData { get; private set; }
 

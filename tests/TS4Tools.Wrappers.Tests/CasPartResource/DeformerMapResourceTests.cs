@@ -632,6 +632,139 @@ public class DeformerMapResourceTests
         act.Should().Throw<InvalidDataException>().WithMessage("*4 bytes after the last scan line, at offset 59*");
     }
 
+    // The writer refuses what the reader refuses. Expected values: the reader (Parse) needs MaxRow - MinRow + 1 scan
+    // lines, a width of 1 to 8192 and no bytes after the last line. Each test makes the named change, expects the
+    // refusal, then does the named step and expects that the bytes read back.
+
+    private static DeformerMapResource TwoLineMap()
+    {
+        byte[] line = [10, 0, 0, (byte)RobeChannel.Dropped, 1, 2, 3, 4, 5, 6];
+        return new DeformerMapResource(TestKey, BuildVersion5Map(20, maxCol: 1, maxRow: 1, line, line));
+    }
+
+    private static void ReadsBack(DeformerMapResource map)
+    {
+        var bytes = map.Data.ToArray();
+        new DeformerMapResource(TestKey, bytes).Data.ToArray().Should().Equal(bytes);
+    }
+
+    [Fact]
+    public void Writer_RefusesOneScanLineTooMany_UntilMaxRowIsRaised()
+    {
+        var map = TwoLineMap();
+        map.ScanLines.Add(map.ScanLines[0]);
+
+        var act = () => map.Data;
+
+        act.Should().Throw<InvalidOperationException>()
+            .WithMessage("*3 scan lines*MinRow 0 to MaxRow 1 gives 2 rows*Set MaxRow to 2*");
+        map.MaxRow = 2;
+        ReadsBack(map);
+    }
+
+    [Fact]
+    public void Writer_RefusesOneScanLineTooFew_UntilTheLineIsAddedBack()
+    {
+        var map = TwoLineMap();
+        var removed = map.ScanLines[1];
+        map.ScanLines.RemoveAt(1);
+
+        var act = () => map.Data;
+
+        act.Should().Throw<InvalidOperationException>()
+            .WithMessage("*1 scan lines*MinRow 0 to MaxRow 1 gives 2 rows*Set MaxRow to 0*");
+        map.ScanLines.Add(removed);
+        ReadsBack(map);
+    }
+
+    [Fact]
+    public void Writer_RefusesALoweredMaxRow_UntilItIsSetBack()
+    {
+        var map = TwoLineMap();
+        map.MaxRow = 0;
+
+        var act = () => map.Data;
+
+        act.Should().Throw<InvalidOperationException>()
+            .WithMessage("*2 scan lines*MinRow 0 to MaxRow 0 gives 1 row*Set MaxRow to 1*");
+        map.MaxRow = 1;
+        ReadsBack(map);
+    }
+
+    [Fact]
+    public void Writer_RefusesAMaxRowBelowMinRow()
+    {
+        var map = TwoLineMap();
+        map.MinRow = 5;
+
+        var act = () => map.Data;
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*MaxRow 1 is below MinRow 5*Set MaxRow to 6*");
+        map.MinRow = 0;
+        ReadsBack(map);
+    }
+
+    [Fact]
+    public void Writer_RefusesAWidthOutOfRange()
+    {
+        var map = TwoLineMap();
+        map.MaxCol = 8192; // width 8193
+
+        var tooWide = () => map.Data;
+
+        tooWide.Should().Throw<InvalidOperationException>().WithMessage("*width of 8193*at most 8192*Lower MaxCol*");
+
+        map.MaxCol = 0;
+        map.MinCol = 1; // MaxCol below MinCol
+        var inverted = () => map.Data;
+
+        inverted.Should().Throw<InvalidOperationException>().WithMessage("*MaxCol 0 is below MinCol 1*");
+
+        map.MinCol = 0;
+        map.MaxCol = 1;
+        ReadsBack(map);
+    }
+
+    [Fact]
+    public void Writer_RefusesNullScanLines_UntilTheyAreSet()
+    {
+        var map = TwoLineMap();
+        map.ScanLines = null!;
+
+        var act = () => map.Data;
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*ScanLines is null*");
+        map.ScanLines = [];
+        ReadsBack(map);
+    }
+
+    [Fact]
+    public void Writer_IgnoresTheRowsOfAMapWithoutScanLines()
+    {
+        // With no scan lines the writer stores 0 in the size field, and the reader then ignores the ranges.
+        var map = TwoLineMap();
+        map.ScanLines.Clear();
+        map.MaxRow = 500;
+
+        ReadsBack(map);
+    }
+
+    [Fact]
+    public void WriteThenRead_OfValidMaps_GivesTheSameBytes()
+    {
+        foreach (var data in new[]
+        {
+            BuildVersion5Map(25, maxCol: 9, maxRow: 0, MorphMakerRleLine()),
+            BuildNewVersionMap(7, RobeChannel.Present),
+            BuildNewVersionMap(9, RobeChannel.Dropped, bytesPerLayer: 4),
+        })
+        {
+            var map = new DeformerMapResource(TestKey, data);
+            var written = map.Data.ToArray();
+            new DeformerMapResource(TestKey, written).Data.ToArray().Should().Equal(written);
+        }
+    }
+
     [Fact]
     public void DataAfterTheHeaderOfAMapWithoutScanLines_IsRefused()
     {
@@ -761,5 +894,20 @@ public class DeformerMapResourceTests
         DeformerMapImageConverter.ImportFromImage(map, skin, default, width: 2, height: 1);
 
         map.ScanLines.Should().ContainSingle().Which.IsEmpty.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Writer_ScanLineWithANullArray_IsRefusedWithItsReason()
+    {
+        var map = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty);
+        map.MinRow = 0;
+        map.MaxRow = 0;
+        map.MinCol = 0;
+        map.MaxCol = 0;
+        map.ScanLines.Add(new ScanLine { UncompressedPixels = null! });
+
+        var act = () => map.Data;
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*null array*empty array*");
     }
 }
