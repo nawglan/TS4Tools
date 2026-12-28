@@ -1,0 +1,38 @@
+// Source: legacy_references/Sims4Tools/s4pi Wrappers/MeshChunks/GEOM.cs lines 122-177 (Parse). Legacy reads every
+// count and field with a BinaryReader, which fails with EndOfStreamException when the data ends. This code reads
+// from spans, where a short read throws ArgumentOutOfRangeException, so each read is checked first and a bad
+// count or a short chunk gives an InvalidDataException, the exception that the GEOM block throws for bad data.
+
+namespace TS4Tools.Wrappers.MeshChunks;
+
+/// <summary>
+/// Checks the counts and the fixed-size reads of a GEOM chunk against the bytes that remain.
+/// </summary>
+internal static class GeomReadGuard
+{
+    /// <summary>
+    /// Checks that <paramref name="needed"/> bytes remain at <paramref name="position"/>.
+    /// </summary>
+    /// <exception cref="InvalidDataException">The data ends too early.</exception>
+    public static void Require(ReadOnlySpan<byte> data, int position, int needed, string what)
+    {
+        if (position < 0 || needed < 0 || position > data.Length || needed > data.Length - position)
+            throw new InvalidDataException(
+                $"GEOM data ends inside {what}: {needed} bytes needed at 0x{position:X}, {Math.Max(data.Length - position, 0)} remain");
+    }
+
+    /// <summary>
+    /// Reads an int32 count and checks that this many entries of at least <paramref name="minEntrySize"/> bytes
+    /// fit in the rest of the data.
+    /// </summary>
+    /// <exception cref="InvalidDataException">The data ends, or the count is negative or too large.</exception>
+    public static int ReadCount(ReadOnlySpan<byte> data, ref int position, int minEntrySize, string what)
+    {
+        Require(data, position, 4, $"the {what} count");
+        int count = BinaryPrimitives.ReadInt32LittleEndian(data[position..]);
+        position += 4;
+        if (count < 0 || count > (data.Length - position) / minEntrySize)
+            throw new InvalidDataException($"Invalid GEOM {what} count: {count}");
+        return count;
+    }
+}

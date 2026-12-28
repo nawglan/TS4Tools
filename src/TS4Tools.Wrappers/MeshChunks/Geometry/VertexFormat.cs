@@ -38,8 +38,8 @@ public enum GeomUsageType : uint
 /// </summary>
 public sealed class GeomVertexFormat : IEquatable<GeomVertexFormat>
 {
-    // Expected data types - legacy uses same table for both v5 and v12
-    // Source: GEOM.cs lines 284-296 (expectedDataType0C used for both versions in Parse)
+    // Expected data types for version 0x0C and later.
+    // Source: GEOM.cs lines 284-296 (expectedDataType0C)
     private static readonly uint[] ExpectedDataType =
     [
         0, // Unknown (index 0)
@@ -47,7 +47,30 @@ public sealed class GeomVertexFormat : IEquatable<GeomVertexFormat>
         1, // Normal
         1, // UV
         2, // BoneAssignment
-        2, // Weights (same dataType for both versions, only size differs)
+        2, // Weights (4 bytes)
+        1, // TangentNormal
+        3, // Color
+        0, // Unknown (index 8)
+        0, // Unknown (index 9)
+        4  // VertexID
+    ];
+
+    // Expected data types for version 0x05. Only Weights differs from the table above: 1 (float).
+    // Source: GEOM.cs lines 256-268 (expectedDataType05).
+    // Planned difference from legacy: legacy Parse and UnParse use the 0C table for version 5 (GEOM.cs lines
+    // 337-339 and 372-374), so legacy cannot read a version 5 file with 16-byte weights. This code uses the
+    // version 5 data type table for version 5, as the table was written. TS4 MorphMaker agrees: it reads
+    // weights of data type 1 as 4 floats and writes floats for version 5
+    // (legacy_references/TS4MorphMaker/src/GEOM.cs lines 2423-2447 and 2485-2492). No version 5 GEOM exists
+    // in the game data of December 2026 or in the sample mods, so the two references decide.
+    private static readonly uint[] ExpectedDataTypeV5 =
+    [
+        0, // Unknown (index 0)
+        1, // Position
+        1, // Normal
+        1, // UV
+        2, // BoneAssignment
+        1, // Weights (4 floats)
         1, // TangentNormal
         3, // Color
         0, // Unknown (index 8)
@@ -73,7 +96,7 @@ public sealed class GeomVertexFormat : IEquatable<GeomVertexFormat>
     ];
 
     // Expected element sizes for version 0x05 (Weights uses floats = 16 bytes)
-    // Source: GEOM.cs lines 270-282 (expectedElementSize05) - but note legacy uses v0C for validation!
+    // Source: GEOM.cs lines 270-282 (expectedElementSize05)
     private static readonly byte[] ExpectedElementSizeV5 =
     [
         0,  // Unknown (index 0)
@@ -113,6 +136,7 @@ public sealed class GeomVertexFormat : IEquatable<GeomVertexFormat>
     /// </summary>
     public static GeomVertexFormat Read(ReadOnlySpan<byte> data, ref int position, uint version)
     {
+        GeomReadGuard.Require(data, position, Size, "a vertex format");
         var usage = (GeomUsageType)BinaryPrimitives.ReadUInt32LittleEndian(data[position..]);
         position += 4;
 
@@ -125,21 +149,30 @@ public sealed class GeomVertexFormat : IEquatable<GeomVertexFormat>
         uint dataType = BinaryPrimitives.ReadUInt32LittleEndian(data[position..]);
         position += 4;
 
-        if (dataType != ExpectedDataType[usageIndex])
+        uint expectedDataType = GetExpectedDataType(usage, version);
+        if (dataType != expectedDataType)
             throw new InvalidDataException(
-                $"Invalid GEOM data type for {usage}: expected 0x{ExpectedDataType[usageIndex]:X8}, got 0x{dataType:X8}");
+                $"Invalid GEOM data type for {usage}: expected 0x{expectedDataType:X8}, got 0x{dataType:X8}");
 
         // Read and validate element size
         byte elementSize = data[position++];
 
-        // Note: For Weights in v5, the actual size is 16 (4 floats), but legacy uses the same table
-        // The parsing logic handles this differently based on version
         byte expectedSize = GetExpectedElementSize(usage, version);
         if (elementSize != expectedSize)
             throw new InvalidDataException(
                 $"Invalid GEOM element size for {usage}: expected {expectedSize}, got {elementSize}");
 
         return new GeomVertexFormat(version, usage);
+    }
+
+    /// <summary>
+    /// Gets the expected data type code for a usage type and GEOM version.
+    /// Source: GEOM.cs lines 256-268 (v5) and 284-296 (v12)
+    /// </summary>
+    public static uint GetExpectedDataType(GeomUsageType usage, uint version)
+    {
+        var typeTable = version == 0x00000005 ? ExpectedDataTypeV5 : ExpectedDataType;
+        return typeTable[(uint)usage];
     }
 
     /// <summary>
@@ -163,7 +196,7 @@ public sealed class GeomVertexFormat : IEquatable<GeomVertexFormat>
         BinaryPrimitives.WriteUInt32LittleEndian(data[position..], usageIndex);
         position += 4;
 
-        BinaryPrimitives.WriteUInt32LittleEndian(data[position..], ExpectedDataType[usageIndex]);
+        BinaryPrimitives.WriteUInt32LittleEndian(data[position..], GetExpectedDataType(Usage, Version));
         position += 4;
 
         data[position++] = GetExpectedElementSize(Usage, Version);
@@ -176,7 +209,7 @@ public sealed class GeomVertexFormat : IEquatable<GeomVertexFormat>
     {
         uint usageIndex = (uint)Usage;
         writer.Write(usageIndex);
-        writer.Write(ExpectedDataType[usageIndex]);
+        writer.Write(GetExpectedDataType(Usage, Version));
         writer.Write(GetExpectedElementSize(Usage, Version));
     }
 
@@ -245,8 +278,8 @@ public sealed class GeomVertexFormatList
     /// </summary>
     public static GeomVertexFormatList Read(ReadOnlySpan<byte> data, ref int position, uint version)
     {
-        int count = BinaryPrimitives.ReadInt32LittleEndian(data[position..]);
-        position += 4;
+        // Each format is Size (9) bytes: usage, data type and element size.
+        int count = GeomReadGuard.ReadCount(data, ref position, GeomVertexFormat.Size, "vertex format");
 
         var list = new GeomVertexFormatList(version);
         for (int i = 0; i < count; i++)

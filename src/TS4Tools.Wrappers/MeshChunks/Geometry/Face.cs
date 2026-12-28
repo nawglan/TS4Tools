@@ -127,9 +127,10 @@ public sealed class GeomFaceList
     /// </summary>
     public static GeomFaceList Read(ReadOnlySpan<byte> data, ref int position)
     {
-        // Read the index count (number of face indices, which is faces * 3)
-        int indexCount = BinaryPrimitives.ReadInt32LittleEndian(data[position..]);
-        position += 4;
+        // Read the index count (number of face indices, which is faces * 3). Each index is 2 bytes.
+        int indexCount = GeomReadGuard.ReadCount(data, ref position, sizeof(ushort), "face index");
+        if (indexCount % 3 != 0)
+            throw new InvalidDataException($"Invalid GEOM face index count: {indexCount} is not a multiple of 3");
 
         int faceCount = indexCount / 3;
 

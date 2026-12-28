@@ -11,8 +11,10 @@ namespace TS4Tools.Wrappers.MeshChunks;
 /// <remarks>
 /// Legacy (GEOM.cs lines 122-236) covers 0x05 and 0x0C only. Versions 0x0D-0x0F extend the 0x0C layout; the
 /// deltas are derived from Sims 4 Studio field names plus byte analysis verified against the installed game
-/// (every resource of each version parses to the TGI list exactly and re-serialises identically: 6,919 at 0x0D,
-/// 58,832 at 0x0E, 104,628 at 0x0F):
+/// (game data of December 2026: every resource of each version parses to the TGI list exactly and re-serialises
+/// identically: 6,919 at 0x0D, 58,832 at 0x0E, 111,658 at 0x0F; there are also 14,597 at 0x0C). TS4 MorphMaker
+/// reads the same layouts (legacy_references/TS4MorphMaker/src/GEOM.cs lines 1343-1381), and s4pi has no
+/// reference for 0x0D-0x0F, so MorphMaker is the only reference for these versions:
 /// <list type="bullet">
 /// <item>0x0D: a vertex stitch list (<see cref="VertexStitches"/>) after <see cref="UnknownThings"/>.</item>
 /// <item>0x0E: the trailing field of each <see cref="UnknownThings2"/> entry widens from 1 to 4 bytes.</item>
@@ -66,7 +68,7 @@ public sealed class GeomBlock : RcolBlock
     // Version 0x0D+ only: the chunk was stored with TGI size 0 and no TGI list at all (not even the count). Legacy
     // (DependentList.cs line 692 and lines 714-727) reads such a list as empty and always writes the count back; for
     // the newer versions the absent list is preserved so that the game's resources round-trip byte-identically
-    // (102 of the 170,379 0x0D-0x0F GEOMs in the installed game: 19 at 0x0D, 16 at 0x0E, 67 at 0x0F).
+    // (102 of the 177,409 0x0D-0x0F GEOMs in the game data of December 2026: 19 at 0x0D, 16 at 0x0E, 67 at 0x0F).
     private bool _tgiListOmitted;
 
     /// <summary>
@@ -159,6 +161,8 @@ public sealed class GeomBlock : RcolBlock
             throw new InvalidDataException($"Invalid GEOM tag: expected '{Tag}', got '{tag}'");
         pos += 4;
 
+        GeomReadGuard.Require(data, pos, 4, "the GEOM version");
+
         // Read version
         Version = BinaryPrimitives.ReadUInt32LittleEndian(data[pos..]);
         pos += 4;
@@ -171,8 +175,9 @@ public sealed class GeomBlock : RcolBlock
             throw new InvalidDataException(
                 $"Invalid GEOM version: expected 0x{Version5:X8} or 0x{Version12:X8}-0x{MaxSupportedVersion:X8}, got 0x{Version:X8}");
 
-        // Read TGI offset and size
+        // Read TGI offset and size, then the shader type that is read without a further check below
         // Source: GEOM.cs line 132: long tgiPosn = r.ReadUInt32() + s.Position;
+        GeomReadGuard.Require(data, pos, 12, "the GEOM header");
         uint tgiOffset = BinaryPrimitives.ReadUInt32LittleEndian(data[pos..]);
         pos += 4;
         int tgiPositionBase = pos; // Position after reading offset
@@ -188,6 +193,7 @@ public sealed class GeomBlock : RcolBlock
 
         if (Shader != 0)
         {
+            GeomReadGuard.Require(data, pos, 4, "the MTNF size");
             uint mtnfSize = BinaryPrimitives.ReadUInt32LittleEndian(data[pos..]);
             pos += 4;
             if (mtnfSize > (uint)(data.Length - pos))
@@ -207,8 +213,9 @@ public sealed class GeomBlock : RcolBlock
             _mtnfStructuredIsFaithful = false;
         }
 
-        // Read merge group and sort order
+        // Read merge group, sort order and vertex count
         // Source: GEOM.cs lines 147-148
+        GeomReadGuard.Require(data, pos, 12, "the merge group, sort order and vertex count");
         MergeGroup = BinaryPrimitives.ReadUInt32LittleEndian(data[pos..]);
         pos += 4;
         SortOrder = BinaryPrimitives.ReadUInt32LittleEndian(data[pos..]);
@@ -225,14 +232,15 @@ public sealed class GeomBlock : RcolBlock
 
         // Read vertex data
         // Source: GEOM.cs line 152
-        // The count comes from the data: every vertex element is at least 4 bytes, so a count larger than the
+        // The count comes from the data: a vertex takes the sum of its element sizes, so a count larger than the
         // remaining data allows is invalid. With no formats a vertex reads nothing; bound the count by the data
         // length anyway so a huge count cannot spin allocating empty vertices.
-        CountGuard.Check(numVertices, data.Length - pos, Math.Max(1, 4 * VertexFormats.Formats.Count), "GEOM vertex");
+        CountGuard.Check(numVertices, data.Length - pos, Math.Max(1, VertexFormats.CalculateVertexSize()), "GEOM vertex");
         Vertices = GeomVertexList.Read(data, ref pos, numVertices, VertexFormats);
 
         // Read face point sizes validation
         // Source: GEOM.cs lines 154-160
+        GeomReadGuard.Require(data, pos, 5, "the face point size");
         int numFacePointSizes = BinaryPrimitives.ReadInt32LittleEndian(data[pos..]);
         pos += 4;
 
@@ -253,6 +261,7 @@ public sealed class GeomBlock : RcolBlock
         // Source: GEOM.cs lines 163-171
         if (Version == Version5)
         {
+            GeomReadGuard.Require(data, pos, 4, "the skin index");
             SkinIndex = BinaryPrimitives.ReadInt32LittleEndian(data[pos..]);
             pos += 4;
             UnknownThings = null;
@@ -275,12 +284,21 @@ public sealed class GeomBlock : RcolBlock
         // Source: GEOM.cs line 172
         BoneHashes = GeomBoneHashList.Read(data, ref pos);
 
-        // 0x0F+: geometry state list before the TGI list (no legacy equivalent; see the class remarks)
+        // 0x0F+: geometry state list before the TGI list (no legacy equivalent; see the class remarks).
+        // TS4 MorphMaker also accepts a stream that ends right after the bone hashes
+        // (legacy_references/TS4MorphMaker/src/GEOM.cs line 1371). No game GEOM has that form and the writer of
+        // MorphMaker never makes it, so this code does not read it.
         GeometryStates = Version >= Version15 ? GeomGeometryStateList.Read(data, ref pos) : null;
 
         // Read TGI blocks
         // Source: GEOM.cs line 174; DependentList.cs lines 677-685 - the list must start where the
-        // body ends
+        // body ends.
+        // This check refuses a version 14 or 15 GEOM that TS4 MorphMaker exported with slot rays or geometry
+        // states. MorphMaker computes the TGI offset with 63 bytes for each slot ray in every version
+        // (legacy_references/TS4MorphMaker/src/GEOM.cs lines 194-197 and 1405-1414), but a slot ray has 66 bytes
+        // from version 14, and for version 15 it leaves out the geometry state list (4 + 20 x count bytes). Its
+        // own reader ignores the offset. s4pi checks the offset, so this code does too (s4pi wins over
+        // MorphMaker). Whether the game reads the offset is not verified.
         if (pos != tgiAbsolutePos)
             throw new InvalidDataException($"GEOM TGI list position 0x{tgiAbsolutePos:X8}, actual 0x{pos:X8}");
         ParseTgiBlocks(data, tgiAbsolutePos, tgiSize);
