@@ -40,7 +40,9 @@ internal static class KnownLegacyLimitations
     public const string LegacyRewriteReason =
         "Fields legacy always recomputes (`LegacyNormalization`; some mod files store another value): " +
         "RCOL chunk index entries - one chunk gets Position = 0x2C + externalCount * 16 and Length = rest of the " +
-        "stream (`GenericRCOLResource.cs` lines 84-89), several chunks are each padded to 4 bytes and re-indexed " +
+        "stream (`GenericRCOLResource.cs` lines 84-89; for a BOND in the header layout of TS4 MorphMaker, which " +
+        "stores external keys before the delay-load keys, Position = 0x2C + (external keys + delay-load keys) * 16, " +
+        "as the MorphMaker writer computes it, `BOND.cs` lines 109-110), several chunks are each padded to 4 bytes and re-indexed " +
         "(UnParse, lines 125-137); STBL header string data length = sum of (string length + 1) " +
         "(`StblResource.cs` lines 144-152, 168-171); RMAP object position and length (`GEOMListResource.cs` lines " +
         "112-117); the TGI offset of a GEOM of version 0x0E or 0x0F, which TS4 MorphMaker writes too small " +

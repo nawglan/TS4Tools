@@ -23,10 +23,12 @@ internal static class ScanCommand
           parse-error         the wrapper threw (message recorded)
           roundtrip-mismatch  with --roundtrip: re-serialised bytes differ from the original
           empty               zero-length resource (e.g. 0xFFE0 deletion record); not a problem
-          legacy-normalized   with --roundtrip: the bytes differ only in a field the legacy s4pi writer
+          legacy-normalized   with --roundtrip: the bytes differ only in a field the legacy writer
                               always recomputes (RCOL chunk index, STBL string data length, RMAP object
                               length, the GEOM TGI offset that TS4 MorphMaker writes too small) and
-                              nothing else; not a problem, not counted as ok
+                              nothing else; the legacy writer is the one of s4pi, or the one of TS4
+                              MorphMaker for the chunk index of a BOND in its header layout; not a
+                              problem, not counted as ok
           repaired-read       the stored zlib stream had a wrong checksum or was shorter than the index
                               size (filled with zeros), and the wrapper handled the repaired data; not
                               a problem, not counted as ok. Types without a wrapper are not read, so

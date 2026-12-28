@@ -67,7 +67,7 @@ internal static class ScanOutput
         if (!all && okTypes > 0)
             o.WriteLine($"({okTypes} type(s) fully ok not shown; use --all)");
         if (report.Count(ScanClass.LegacyNormalized) > 0)
-            o.WriteLine("legacy-normalized: the output differs from the file only in fields the legacy s4pi writer always recomputes; not counted as a problem (see --json or --markdown for samples).");
+            o.WriteLine("legacy-normalized: the output differs from the file only in fields that the legacy writer (s4pi, or TS4 MorphMaker for the chunk index of a BOND in its header layout) always recomputes; not counted as a problem (see --json or --markdown for samples).");
         if (report.Count(ScanClass.RepairedRead) > 0)
             o.WriteLine("repaired-read: the stored zlib stream had a wrong checksum or was shorter than the index size (filled with zeros); the wrapper handled the repaired data. Not counted as a problem, but the file is damaged (see --json or --markdown for samples).");
 
@@ -222,7 +222,7 @@ internal static class ScanOutput
                       "), **unwrapped** (no TS4Tools wrapper for the type; handled as raw bytes), **unsupported-version** " +
                       "(the wrapper refused a newer format version), **parse-error** (the wrapper threw), " +
                       "**roundtrip-mismatch** (parsed, but the re-serialised bytes differ" + (report.Roundtrip ? "" : "; not checked in this run") + "), **empty** (zero-length resource such as a 0xFFE0 deletion record in a Delta package; nothing to parse, not a problem)" +
-                      ", **legacy-normalized** (the re-serialised bytes differ from the file only in a field the legacy s4pi writer always recomputes, and in nothing else; the file stores another value; not a problem, not counted as ok" + (report.Roundtrip ? "" : "; not checked in this run") + ")" +
+                      ", **legacy-normalized** (the re-serialised bytes differ from the file only in a field that the legacy writer (s4pi, or TS4 MorphMaker for the chunk index of a BOND in its header layout) always recomputes, and in nothing else; the file stores another value; not a problem, not counted as ok" + (report.Roundtrip ? "" : "; not checked in this run") + ")" +
                       ", **repaired-read** (the stored zlib stream had a wrong checksum or was shorter than the index size and was filled with zeros; the wrapper handled the repaired data; not a problem, not counted as ok).");
         sb.AppendLine();
         sb.AppendLine("## Summary");
@@ -259,7 +259,7 @@ internal static class ScanOutput
         {
             sb.AppendLine("## Legacy-normalized resources");
             sb.AppendLine();
-            sb.AppendLine("These resources store a value that the legacy s4pi writer always recomputes; TS4Tools follows legacy, so saving them changes only that field. They are not problems.");
+            sb.AppendLine("These resources store a value that the legacy writer (s4pi, or TS4 MorphMaker for the chunk index of a BOND in its header layout) always recomputes; TS4Tools follows legacy, so saving them changes only that field. They are not problems.");
             sb.AppendLine();
             sb.AppendLine("| Type | Tag | Wrapper | Count | Sample |");
             sb.AppendLine("|---|---|---|---:|---|");

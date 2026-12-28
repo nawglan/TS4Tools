@@ -22,8 +22,9 @@ internal enum ScanClass
     Empty = 5,
 
     /// <summary>
-    /// The re-serialised bytes differ from the original only in fields the legacy s4pi writer always recomputes
-    /// (see <c>LegacyNormalization</c>), and in nothing else. Not a problem, and not ok either.
+    /// The re-serialised bytes differ from the original only in fields the legacy writer always recomputes: the s4pi
+    /// writer, or the TS4 MorphMaker writer for the chunk index of a BOND in its header layout (see
+    /// <c>LegacyNormalization</c>), and in nothing else. Not a problem, and not ok either.
     /// </summary>
     LegacyNormalized = 6,
 
