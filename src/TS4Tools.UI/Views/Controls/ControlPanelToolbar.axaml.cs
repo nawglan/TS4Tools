@@ -14,10 +14,18 @@ public partial class ControlPanelToolbar : UserControl
 {
     private readonly AppSettings _settings;
 
-    public ControlPanelToolbar()
+    public ControlPanelToolbar() : this(SettingsService.Instance.Settings)
+    {
+    }
+
+    /// <summary>
+    /// Makes a toolbar that reads and changes <paramref name="settings"/>. A test gives its own settings, so that a
+    /// click on a radio button does not change the settings that all tests of the process share.
+    /// </summary>
+    internal ControlPanelToolbar(AppSettings settings)
     {
         InitializeComponent();
-        _settings = SettingsService.Instance.Settings;
+        _settings = settings;
 
         LoadSettings();
 
