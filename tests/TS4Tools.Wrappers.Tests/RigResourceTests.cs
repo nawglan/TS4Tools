@@ -618,7 +618,7 @@ public class RigResourceTests
         var act = () => rig.Data;
 
         act.Should().Throw<InvalidOperationException>()
-            .WithMessage("RIG bone 1 name \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx...\" has 1025 chars but the reader accepts at most 1024*");
+            .WithMessage("RIG bone 1 name \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx...\" has 1025 UTF-16 chars but the reader accepts at most 1024*");
         rig.Bones[1].Name = new string('x', 1024);
         ReadsBack(rig);
     }
@@ -634,7 +634,7 @@ public class RigResourceTests
 
         rig.Bones[0].Name = new string('\u00E9', 1025);
         var act = () => rig.Data;
-        act.Should().Throw<InvalidOperationException>().WithMessage("*bone 0 name*1025 chars*");
+        act.Should().Throw<InvalidOperationException>().WithMessage("*bone 0 name*1025 UTF-16 chars*");
     }
 
     [Fact]
@@ -652,7 +652,7 @@ public class RigResourceTests
 
         rig.Bones[0].Name = string.Concat(Enumerable.Repeat("\U0001F600", 513));
         var act = () => rig.Data;
-        act.Should().Throw<InvalidOperationException>().WithMessage("*bone 0 name*1026 chars*");
+        act.Should().Throw<InvalidOperationException>().WithMessage("*bone 0 name*1026 UTF-16 chars*");
     }
 
     [Fact]
@@ -665,7 +665,7 @@ public class RigResourceTests
 
         var act = () => rig.Data;
 
-        act.Should().Throw<InvalidOperationException>().WithMessage("RIG skeleton name \"sss*\" has 1025 chars*at most 1024*");
+        act.Should().Throw<InvalidOperationException>().WithMessage("RIG skeleton name \"sss*\" has 1025 UTF-16 chars*at most 1024*");
         rig.SkeletonName = new string('s', 1024);
         ReadsBack(rig);
     }
@@ -861,5 +861,98 @@ public class RigResourceTests
         var act = () => rig.Data;
 
         act.Should().Throw<InvalidOperationException>().WithMessage("RIG IK chain 0: InfoNodeIndices[1] is 1*");
+    }
+
+    // A lone surrogate (half of a UTF-16 pair) has no UTF-8 form. The s4pi writer (RigResource.cs lines 142-143 and
+    // 230-231, BinaryWriter.Write(char[]) with UTF-8) stores EF BF BD for it, so the name reads back with U+FFFD. The
+    // writer refuses such a name and names the bone, the position and the code of the char.
+
+    [Theory]
+    [InlineData(@"bone\uDC00", 4, "DC00")]
+    [InlineData(@"A\uD800", 1, "D800")]
+    [InlineData(@"\uD83D\uD83D\uDE00", 0, "D83D")]
+    [InlineData(@"a\uDE00\uD83D", 1, "DE00")]
+    public void Writer_RefusesABoneNameWithALoneSurrogate(string name, int position, string code)
+    {
+        var rig = Rig31();
+        rig.Bones[1].Name = System.Text.RegularExpressions.Regex.Unescape(name); // an attribute cannot hold half of a pair, so the data holds the escape as text
+
+        var act = () => rig.Data;
+
+        act.Should().Throw<InvalidOperationException>().WithMessage(
+            $"RIG bone 1 name holds half of a surrogate pair, U+{code} at char {position}. UTF-8 cannot store it*Remove the char or complete the surrogate pair.");
+    }
+
+    [Fact]
+    public void Writer_AcceptsACompleteSurrogatePairInABoneName_AndReadsItBack()
+    {
+        // The way out of the message: complete the pair. U+1F600 is the pair D83D DE00 (4 UTF-8 bytes).
+        var rig = Rig31();
+        rig.Bones[1].Name = "bone\uD83D\uDE00";
+
+        var reread = new RigResource(new ResourceKey(RigResource.TypeId, 0, 0), rig.Data.ToArray());
+
+        reread.Bones[1].Name.Should().Be("bone\U0001F600");
+        ReadsBack(rig);
+    }
+
+    [Fact]
+    public void Writer_Major4_RefusesASkeletonNameWithALoneSurrogate_AndKeepsAPair()
+    {
+        var rig = Rig31();
+        rig.Major = 4;
+        rig.Minor = 2;
+        rig.SkeletonName = "rig\uD83D";
+
+        var act = () => rig.Data;
+        act.Should().Throw<InvalidOperationException>().WithMessage("RIG skeleton name holds half of a surrogate pair, U+D83D at char 3*");
+
+        rig.SkeletonName = "rig\uDE00x";
+        act.Should().Throw<InvalidOperationException>().WithMessage("RIG skeleton name holds half of a surrogate pair, U+DE00 at char 3*");
+
+        rig.SkeletonName = "rig\U0001F600";
+        var reread = new RigResource(new ResourceKey(RigResource.TypeId, 0, 0), rig.Data.ToArray());
+        reread.SkeletonName.Should().Be("rig\U0001F600");
+    }
+
+    [Fact]
+    public void Writer_NameCutInsideASurrogatePair_IsRefused_AndACutBeforeThePairSaves()
+    {
+        // 1,023 chars and an emoji give 1,025 UTF-16 chars. A cut to 1,024 chars keeps only the high surrogate, which
+        // UTF-8 cannot store. A cut to 1,023 chars removes the whole pair.
+        var rig = Rig31();
+        string name = new string('x', 1023) + "\U0001F600";
+        rig.Bones[0].Name = name;
+        var tooLong = () => rig.Data;
+        tooLong.Should().Throw<InvalidOperationException>()
+            .WithMessage("*bone 0 name*has 1025 UTF-16 chars*Shorten the name to at most 1024 UTF-16 chars, and do not cut a surrogate pair in two.");
+
+        rig.Bones[0].Name = name[..1024];
+        var cut = () => rig.Data;
+        cut.Should().Throw<InvalidOperationException>().WithMessage("RIG bone 0 name holds half of a surrogate pair, U+D83D at char 1023*");
+
+        rig.Bones[0].Name = name[..1023];
+        ReadsBack(rig);
+    }
+
+    [Fact]
+    public void Reader_InvalidUtf8InAName_GivesNoLoneSurrogate_SoTheRigSavesWithNoEdit()
+    {
+        // ED A0 80 is the UTF-8 form of the surrogate U+D800, which UTF-8 does not allow. The reader replaces each
+        // byte of it with U+FFFD, a valid char, as the legacy ReadChars does, so a rig that was read never holds a
+        // lone surrogate and the writer does not refuse it.
+        var rig = Rig31();
+        rig.Bones[0].Name = "abc";
+        byte[] bytes = rig.Data.ToArray();
+        int at = bytes.AsSpan().IndexOf("abc"u8);
+        bytes[at] = 0xED;
+        bytes[at + 1] = 0xA0;
+        bytes[at + 2] = 0x80;
+
+        var reread = new RigResource(new ResourceKey(RigResource.TypeId, 0, 0), bytes);
+
+        reread.Bones[0].Name.Should().Be("\uFFFD\uFFFD\uFFFD");
+        byte[] replacement = [0xEF, 0xBF, 0xBD, 0xEF, 0xBF, 0xBD, 0xEF, 0xBF, 0xBD];
+        reread.Data.ToArray().Should().Equal([.. bytes[..at], .. replacement, .. bytes[(at + 3)..]]);
     }
 }

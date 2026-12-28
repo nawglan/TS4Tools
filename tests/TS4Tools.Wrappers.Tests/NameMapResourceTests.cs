@@ -362,4 +362,48 @@ public class NameMapResourceTests
         nameMap[0x0102] = "x";
         new NameMapResource(TestKey, nameMap.Data).Data.ToArray().Should().Equal(nameMap.Data.ToArray());
     }
+
+    // A lone surrogate (half of a UTF-16 pair) has no UTF-8 form. The s4pi writer (NameMapResource.cs lines 75-77,
+    // BinaryWriter.Write(char[]) with UTF-8) stores EF BF BD for it, and TS4Tools 0.7.0 did the same, so "A\uD800"
+    // read back as "A\uFFFD". The writer refuses such a name and names the hash, the position and the code.
+
+    [Theory]
+    [InlineData(@"A\uD800", 1, "D800")]
+    [InlineData(@"\uDC00b", 0, "DC00")]
+    public void Serialize_NameWithALoneSurrogate_IsRefusedAndNamesTheHash(string name, int position, string code)
+    {
+        var nameMap = new NameMapResource(TestKey, ReadOnlyMemory<byte>.Empty);
+        nameMap[1] = System.Text.RegularExpressions.Regex.Unescape(name); // an attribute cannot hold half of a pair, so the data holds the escape as text
+
+        var act = () => nameMap.Data;
+
+        act.Should().Throw<InvalidOperationException>().WithMessage(
+            $"NameMap name of hash 0x0000000000000001 holds half of a surrogate pair, U+{code} at char {position}*Remove the char or complete the surrogate pair.");
+    }
+
+    [Fact]
+    public void Serialize_NameWithACompleteSurrogatePair_ReadsBack()
+    {
+        var nameMap = new NameMapResource(TestKey, ReadOnlyMemory<byte>.Empty);
+        nameMap[1] = "A\uD83D\uDE00";
+
+        var reread = new NameMapResource(TestKey, nameMap.Data);
+
+        reread[1].Should().Be("A\U0001F600");
+    }
+
+    [Fact]
+    public void Parse_InvalidUtf8_GivesU_FFFD_AndSavesWithNoEdit()
+    {
+        // ED A0 80 is the UTF-8 form of the surrogate U+D800, which UTF-8 does not allow. The reader gives U+FFFD for
+        // each byte, as the legacy ReadChars does (NameMapResource.cs line 61). U+FFFD is a valid char, so the writer
+        // does not refuse a name that was read.
+        byte[] data = [1, 0, 0, 0, 1, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0xED, 0xA0, 0x80];
+
+        var nameMap = new NameMapResource(TestKey, data);
+
+        nameMap[7].Should().Be("\uFFFD\uFFFD\uFFFD");
+        var act = () => nameMap.Data;
+        act.Should().NotThrow();
+    }
 }

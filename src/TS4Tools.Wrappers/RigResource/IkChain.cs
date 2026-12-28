@@ -22,12 +22,23 @@ public sealed class IkChain : IEquatable<IkChain>
     /// Info node indices (11 values, only present in version 4+).
     /// Indices 0-10 are stored in legacy as infoNode0Index through infoNodeAIndex.
     /// </summary>
+    /// <remarks>
+    /// A caller changes the array in place, so no setter sees a change. Below <see cref="RigResource.Major"/> 4 the
+    /// writer refuses a value other than 0 when <see cref="TS4Tools.Resources.TypedResource.Data"/> of the rig is read (for example by
+    /// <c>package.ReplaceResource</c>), with <see cref="InvalidOperationException"/>. The message names the index and
+    /// both ways out: set Major to 4 (and Minor to 1 or 2), or set the value to 0.
+    /// </remarks>
     public int[] InfoNodeIndices { get; } = new int[InfoNodeCount];
 
     /// <summary>Pole vector bone index.</summary>
     public int PoleVectorIndex { get; set; }
 
-    /// <summary>Slot info bone index (version 4+ only).</summary>
+    /// <summary>
+    /// Slot info bone index (version 4+ only). The setter takes any value. Below <see cref="RigResource.Major"/> 4 the
+    /// writer refuses a value other than 0 when <see cref="TS4Tools.Resources.TypedResource.Data"/> of the rig is read, with
+    /// <see cref="InvalidOperationException"/>. The message names the property and both ways out: set Major to 4 (and
+    /// Minor to 1 or 2), or set SlotInfoIndex to 0.
+    /// </summary>
     public int SlotInfoIndex { get; set; }
 
     /// <summary>Slot offset bone index.</summary>

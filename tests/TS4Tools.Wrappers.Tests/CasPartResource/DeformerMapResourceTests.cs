@@ -534,7 +534,12 @@ public class DeformerMapResourceTests
         var map = new DeformerMapResource(TestKey, BuildNewVersionMap(9, RobeChannel.Dropped));
         map.B1 = 0;
 
-        FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>().WithMessage("*B1*");
+        FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>()
+            .WithMessage("DMAP bytes per layer (B1) is zero and cannot be written. Set B1 to the bytes per layer of the uncompressed lines (3 or 4 in the game data).");
+
+        // The lines of the map hold 3-byte layers.
+        map.B1 = 3;
+        new DeformerMapResource(TestKey, map.Data).B1.Should().Be(3);
     }
 
     [Fact]
@@ -549,7 +554,27 @@ public class DeformerMapResourceTests
         map.B3 = 0;
 
         FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>()
-            .WithMessage("DMAP scan line 0: the uncompressed line holds 8 bytes but version 0x7 with 3 bytes per layer needs 6. Re-encode*");
+            .WithMessage("DMAP scan line 0: UncompressedPixels holds 8 bytes but the line needs 6: 2 pixels x 1 layer x 3 bytes per layer (version 0x7). Set UncompressedPixels to an array of 6 bytes (0x80 in each byte is no delta), or build the scan lines again from an image with DeformerMapImageConverter.ImportFromImage.");
+
+        // The first way of the message: an array of the length that the line needs.
+        map.ScanLines[0].UncompressedPixels = [0x80, 0x80, 0x80, 0x81, 0x81, 0x81];
+        var reread = new DeformerMapResource(TestKey, map.Data);
+        reread.ScanLines[0].UncompressedPixels.Should().Equal(0x80, 0x80, 0x80, 0x81, 0x81, 0x81);
+    }
+
+    [Fact]
+    public void Serialize_Version9_LineOfAnotherLayerSize_NamesB1AsTheOtherWay()
+    {
+        // DeformerMapImageConverter converts only 3-byte layers, so for B1 = 4 the message names B1 and not the import.
+        var map = new DeformerMapResource(TestKey, BuildNewVersionMap(9, RobeChannel.Dropped, bytesPerLayer: 3));
+        map.B1 = 4;
+
+        FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>()
+            .WithMessage("DMAP scan line 0: UncompressedPixels holds 6 bytes but the line needs 8: 2 pixels x 1 layer x 4 bytes per layer (version 0x9). Set UncompressedPixels to an array of 8 bytes, or set B1 to the bytes per layer that the line holds.");
+
+        map.B1 = 3;
+        var reread = new DeformerMapResource(TestKey, map.Data);
+        reread.B1.Should().Be(3);
     }
 
     [Fact]
@@ -663,7 +688,7 @@ public class DeformerMapResourceTests
         var act = () => map.Data;
 
         act.Should().Throw<InvalidOperationException>()
-            .WithMessage("*3 scan lines*MinRow 0 to MaxRow 1 gives 2 rows*Set MaxRow to 2*");
+            .WithMessage("*3 scan lines*MinRow 0 to MaxRow 1 gives 2 rows. Set MaxRow to 2, or add or remove scan lines so that ScanLines holds 2.");
         map.MaxRow = 2;
         ReadsBack(map);
     }
@@ -678,7 +703,7 @@ public class DeformerMapResourceTests
         var act = () => map.Data;
 
         act.Should().Throw<InvalidOperationException>()
-            .WithMessage("*1 scan lines*MinRow 0 to MaxRow 1 gives 2 rows*Set MaxRow to 0*");
+            .WithMessage("*1 scan lines*MinRow 0 to MaxRow 1 gives 2 rows. Set MaxRow to 0, or add or remove scan lines so that ScanLines holds 2.");
         map.ScanLines.Add(removed);
         ReadsBack(map);
     }
@@ -705,7 +730,7 @@ public class DeformerMapResourceTests
 
         var act = () => map.Data;
 
-        act.Should().Throw<InvalidOperationException>().WithMessage("*MaxRow 1 is below MinRow 5*Set MaxRow to 6*");
+        act.Should().Throw<InvalidOperationException>().WithMessage("*MaxRow 1 is below MinRow 5. Set MaxRow to 6.");
         map.MinRow = 0;
         ReadsBack(map);
     }
@@ -930,13 +955,17 @@ public class DeformerMapResourceTests
         map.ScanLines[0].NumIndexes = 4;
 
         FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>()
-            .WithMessage("DMAP scan line 0: the compressed line has NumIndexes 4 but 3 pixel positions and 3 data positions.");
+            .WithMessage("DMAP scan line 0: the compressed line has NumIndexes 4 but 3 pixel positions and 3 data positions. Give PixelPosIndexes and DataPosIndexes the same length, and set NumIndexes to it.");
         FluentActions.Invoking(() => map.ScanLines[0].ValidateForWrite()).Should().Throw<InvalidOperationException>()
             .WithMessage("DMAP scan line: the compressed line has NumIndexes 4*");
 
         map.ScanLines[0].NumIndexes = 2;
 
         FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>().WithMessage("*NumIndexes*");
+
+        // The step of the message: NumIndexes equal to the length of both arrays.
+        map.ScanLines[0].NumIndexes = 3;
+        new DeformerMapResource(TestKey, map.Data).ScanLines[0].NumIndexes.Should().Be(3);
     }
 
     [Fact]
@@ -945,7 +974,8 @@ public class DeformerMapResourceTests
         var map = new DeformerMapResource(TestKey, BuildVersion5Map(25, maxCol: 9, maxRow: 0, MorphMakerRleLine()));
         map.ScanLines[0].RleArrayOfPixels = new byte[70000];
 
-        FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>().WithMessage("*65535*");
+        FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>()
+            .WithMessage("DMAP scan line 0: the line of 70017 bytes is larger than the 65535 bytes that the file can store. Make RleArrayOfPixels shorter, or store the line uncompressed in UncompressedPixels.");
     }
 
     [Fact]
@@ -1031,7 +1061,52 @@ public class DeformerMapResourceTests
         resource.ScanLines.Add(new ScanLine { IsEmpty = true });
 
         FluentActions.Invoking(() => resource.Data).Should().Throw<InvalidOperationException>()
-            .WithMessage("DMAP scan line 1: version 5 cannot store an empty scan line*");
+            .WithMessage("DMAP scan line 1: version 5 cannot store an empty scan line (version 7 or later required). Set Version to 7 or 9, or store the line as pixels: set IsEmpty and IsCompressed to false, RobeChannel to Dropped, and UncompressedPixels to 6 bytes of 0x80 (no delta).");
+    }
+
+    [Fact]
+    public void Writer_LegacyVersionEmptyLine_StoredAsPixelsAsTheMessageSays_GivesTheImageOfTheEmptyLine()
+    {
+        // The second way of the message. DeformerMapImageConverter.ToImage fills an empty line with 0x80, the value
+        // for no delta, so the line of pixels gives the same image as the empty line of a version 7 map.
+        var resource = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty) { Version = 5, MaxCol = 1, MaxRow = 1 };
+        resource.ScanLines.Add(new ScanLine { UncompressedPixels = [1, 2, 3, 4, 5, 6], RobeChannel = RobeChannel.Dropped });
+        var empty = new ScanLine { IsEmpty = true };
+        resource.ScanLines.Add(empty);
+        resource.Version = 7;
+        var expected = DeformerMapImageConverter.ToImage(resource, DeformerMapImageType.Skin)!.Pixels;
+        resource.Version = 5;
+
+        empty.IsEmpty = false;
+        empty.IsCompressed = false;
+        empty.RobeChannel = RobeChannel.Dropped;
+        empty.UncompressedPixels = Enumerable.Repeat((byte)0x80, 6).ToArray();
+
+        var reread = new DeformerMapResource(TestKey, resource.Data);
+        reread.Version.Should().Be(5);
+        DeformerMapImageConverter.ToImage(reread, DeformerMapImageType.Skin)!.Pixels.Should().Equal(expected);
+    }
+
+    [Fact]
+    public void Writer_LegacyVersionEmptyLine_SetToNotEmptyOnly_NamesUncompressedPixelsAndTheImport()
+    {
+        // A line made as new ScanLine { IsEmpty = true } has RobeChannel Present (0), so with IsEmpty false it is an
+        // uncompressed line of 2 layers and no pixels. The message names the length and the two ways.
+        var resource = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty) { Version = 5, MaxCol = 1, MaxRow = 1 };
+        resource.ScanLines.Add(new ScanLine { UncompressedPixels = [1, 2, 3, 4, 5, 6], RobeChannel = RobeChannel.Dropped });
+        resource.ScanLines.Add(new ScanLine { IsEmpty = true });
+        var image = DeformerMapImageConverter.ToImage(resource, DeformerMapImageType.Skin)!;
+        resource.ScanLines[1].IsEmpty = false;
+
+        FluentActions.Invoking(() => resource.Data).Should().Throw<InvalidOperationException>()
+            .WithMessage("DMAP scan line 1: UncompressedPixels holds 0 bytes but the line needs 12: 2 pixels x 2 layers (RobeChannel Present) x 3 bytes per layer (version 0x5). Set UncompressedPixels to an array of 12 bytes (0x80 in each byte is no delta), or build the scan lines again from an image with DeformerMapImageConverter.ImportFromImage.");
+
+        // The second way: build the lines again from the image of the map (the empty line gives 0x80 pixels).
+        DeformerMapImageConverter.ImportFromImage(resource, image.Pixels, [], image.Width, image.Height);
+        var reread = new DeformerMapResource(TestKey, resource.Data);
+        reread.ScanLines.Should().HaveCount(2);
+        reread.ScanLines[0].UncompressedPixels.Should().Equal(1, 2, 3, 4, 5, 6);
+        reread.ScanLines[1].UncompressedPixels.Should().Equal(Enumerable.Repeat((byte)0x80, 6));
     }
 
     [Fact]

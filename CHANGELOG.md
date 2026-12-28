@@ -330,8 +330,9 @@ The files of external edits and the commands that open a folder or a page (#377)
     value that the reader gives for that version: below version 7 a `Species` other than `Invalid` (0) and a
     `SkintightMinVal` or `SkintightDelta` other than 0 (also -0), and below version 9 a `B1` other than 3 and a `B2` or
     `B3` other than 0. The message names the field, the value, the version to set and the value that the version
-    keeps. Before, the writer dropped such a value without notice, also in 0.7.0. So a map of version 7 or 9 whose
-    `Version` is set lower now needs these fields at those values before a save. A map that was read from a file
+    keeps. The setters still take any value, so the error comes when `Data` is read. Before, the writer dropped such a
+    value without notice, also in 0.7.0. So a map of version 7 or 9 whose `Version` is set lower now needs these fields
+    at those values before a save. A map that was read from a file
     saves with no edit. A robe range (`RobeMinVal`, `RobeDelta`) that the file does not hold, below version 7 or when
     `HasRobeChannel` is not `Present`, is still dropped without notice, because an image import with no robe data
     switches the robe channel off.
@@ -345,7 +346,8 @@ The files of external edits and the commands that open a folder or a page (#377)
     skeleton name, and its IK chains are short: they have no `InfoNodeIndices` and no `SlotInfoIndex`. The writer
     throws `InvalidOperationException` for a rig below major 4 with a `SkeletonName` that is not null or empty, or with
     an IK chain that holds an info node or a slot info index other than 0, because the version cannot store the value.
-    The message names the chain, the field and the value. Before, the writer dropped such a value without notice, and
+    The message names the chain, the field and the value. The setters still take any value, so the error comes when
+    `Data` is read. Before, the writer dropped such a value without notice, and
     0.7.0 kept it because a new rig was 4.2. Code that builds a rig with a skeleton name or long IK chains sets
     `Major = 4` and `Minor = 2` first, to write the layout that 0.7.0 wrote. A damaged rig gives
     `ResourceFormatException`: truncated data, a count or a name length outside the limits of the reader or larger
@@ -359,9 +361,15 @@ The files of external edits and the commands that open a folder or a page (#377)
     format: a bone or skeleton name longer than 1,024 chars, more than 10,000 bones, more than 1,000 IK chains, an IK
     chain with more than 1,000 bones, a null bone or IK chain, and a `Major` other than 3 or 4 or a `Minor` other than 1
     or 2. Before, it saved such a rig, and the reader then refused it or read it as raw Granny data. Only a null bone or IK
-    chain was not saved: it gave `NullReferenceException`.
+    chain was not saved: it gave `NullReferenceException`. The writer also throws `InvalidOperationException` for a bone
+    or skeleton name that holds half of a surrogate pair (a lone surrogate), which UTF-8 cannot store. The message names
+    the bone or the skeleton name, the position and the code of the char. Before, also in 0.7.0, the writer saved U+FFFD (the bytes EF BF BD)
+    in its place without notice.
   - `NameMapResource`: the reader refuses bytes after the last entry. Before, it dropped them on save. The writer
-    throws `InvalidOperationException` for a null name. Before, it threw `ArgumentNullException`. A version other than
+    throws `InvalidOperationException` for a null name. Before, it threw `ArgumentNullException`. The writer also throws
+    `InvalidOperationException` for a name that holds half of a surrogate pair (a lone surrogate), which UTF-8 cannot
+    store, and the message names the hash. Before, also in 0.7.0, the writer saved U+FFFD (the bytes EF BF BD) in its
+    place without notice. A version other than
     1 gives `UnsupportedResourceVersionException`, a subclass of `ResourceFormatException`, so `ts4tools scan` reports
     `unsupported-version`. Before, it gave a plain `ResourceFormatException` and `scan` reported a parse error.
   - `LrleResource.ImportRgba` stores a pixel with alpha 0 as `00000000`, in mip 0 and in each lower mip. Before, the
@@ -374,8 +382,8 @@ The files of external edits and the commands that open a folder or a page (#377)
     the TGI list) makes `GeomBlock` throw `InvalidDataException`. Before, the reader ignored bytes after the TGI list,
     and a save dropped them without notice. No game GEOM (192,006) and no GEOM of the sample mods has such bytes. The
     writer throws `InvalidOperationException` for a slot ray (`GeomUnknownThing2`) with a value in the trailing field
-    that the version does not store: `Unknown18` from version 0x0E, `Unknown18Wide` before it. Before, it dropped that
-    value without notice. `GeomUnknownThing2.Write(BinaryWriter)` and `GeomUnknownThing2List.Write(BinaryWriter)` use
+    that the version does not store: `Unknown18` from version 0x0E, `Unknown18Wide` before it. The properties still take
+    any value, so the error comes when the GEOM is written. Before, it dropped that value without notice. `GeomUnknownThing2.Write(BinaryWriter)` and `GeomUnknownThing2List.Write(BinaryWriter)` use
     the version 0x0C layout, so they refuse an `Unknown18Wide` other than 0. Before, the exception depended on the place of the damage:
     `ArgumentOutOfRangeException`, `IndexOutOfRangeException`, `ResourceFormatException` (for example for a bad vertex
     count) or `InvalidDataException` (for example for a bad vertex stitch or geometry state count). Some such damage

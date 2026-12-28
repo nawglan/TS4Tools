@@ -217,13 +217,21 @@ public sealed class GeomUnknownThing2
     /// <summary>Unknown field 17 (float).</summary>
     public float Unknown17 { get; set; }
 
-    /// <summary>Unknown field 18 (byte; GEOM versions up to 0x0D).</summary>
+    /// <summary>
+    /// Unknown field 18 (byte; GEOM versions up to 0x0D). The setter takes any value: the slot ray does not know the
+    /// version of its GEOM. From version 0x0E the writer refuses a value other than 0 when the data of the GEOM is
+    /// written (for example when <c>Data</c> of the resource is read by <c>package.ReplaceResource</c>), with
+    /// <see cref="InvalidOperationException"/>. The message names the step: set <see cref="Unknown18Wide"/>, and set
+    /// Unknown18 to 0.
+    /// </summary>
     public byte Unknown18 { get; set; }
 
     /// <summary>
     /// Trailing field (uint32; GEOM version 0x0E and later), which takes the place of
     /// <see cref="Unknown18"/>. TS4 MorphMaker reads it as the pivot bone hash (see the class remarks). Not
-    /// verified in the game. It is preserved as read.
+    /// verified in the game. It is preserved as read. The setter takes any value. Before version 0x0E the writer
+    /// refuses a value other than 0 when the data of the GEOM is written, with <see cref="InvalidOperationException"/>.
+    /// The message names the step: set <see cref="Unknown18"/>, and set Unknown18Wide to 0.
     /// </summary>
     public uint Unknown18Wide { get; set; }
 
@@ -357,7 +365,8 @@ public sealed class GeomUnknownThing2
     // version 0x0E and later has no legacy code. Each version stores one of the two trailing fields, and the reader
     // gives 0 for the other one. A writer that stored one and ignored the other would lose a value that a caller set
     // in the field that the version does not store. This check refuses such a value before any byte is written, so
-    // that a save never loses it. A GEOM that was read holds 0 there, so it saves with no edit.
+    // that a save never loses it. A GEOM that was read holds 0 there, so it saves with no edit. The slot ray does not
+    // know the version of its GEOM, so no setter can make this check (DECISIONS.md D-0025).
     internal void CheckTrailingField(uint version, string entry)
     {
         if (version >= WideTrailingFieldVersion && Unknown18 != 0)

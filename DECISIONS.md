@@ -79,9 +79,11 @@ and SPRE wrappers of D-0023) follow five rules:
   that its reader refuses or reads as another thing. The DMAP writer refuses a row range that does not give the number
   of scan lines, a reversed range, a width above 8,192, more than 8,192 lines and a null list or line. The RIG writer
   refuses a name above 1,024 chars, more than 10,000 bones, more than 1,000 IK chains, an IK chain with more than 1,000
-  bones, a null bone or chain, and a version that the reader does not take as the Clear format. The DMAP and RIG
-  readers and writers share their limits of counts, sizes and ranges through one constant or one helper, so that the
-  two sides cannot drift. The RIG writer repeats the version test of the reader (Major 3 or 4, Minor 1 or 2).
+  bones, a null bone or chain, and a version that the reader does not take as the Clear format. The RIG and NameMap
+  writers refuse a name with half of a surrogate pair (a lone surrogate), which UTF-8 cannot store: the name would
+  read back with U+FFFD. The DMAP and RIG readers and writers share their limits of counts, sizes and ranges through
+  one constant or one helper, so that the two sides cannot drift. The RIG writer repeats the version test of the
+  reader (Major 3 or 4, Minor 1 or 2).
 - A writer also refuses a value that the version does not store, when that value is not the one that the reader
   gives for the version. Below major 4 the RIG writer refuses a skeleton name and an IK chain with an info node or a
   slot info index other than 0. Below version 7 the DMAP writer refuses a `Species` other than `Invalid` and a
@@ -89,6 +91,17 @@ and SPRE wrappers of D-0023) follow five rules:
   The GEOM writer refuses a value in the trailing field of a slot ray that the version does not store (`Unknown18`
   from version 0x0E, `Unknown18Wide` before it). The DMAP robe range and the fields that a kind of scan line does
   not store are not refused, see the list below.
+
+  This rule refuses at write time, when `Data` is read. D-0023 refuses such a value in the setter, and it rejects a
+  refusal at write time because the error then comes far from the edit. RIG, DMAP and the GEOM slot ray are a stated
+  exception to D-0023. Their fields (`Major`, `SkeletonName`, `IkChain.SlotInfoIndex`, the DMAP `Version`,
+  `Species`, `SkintightMinVal`, `SkintightDelta`, `B1`, `B2` and `B3`, and `Unknown18` and `Unknown18Wide`) are
+  plain auto-properties since TS4Tools 0.7.0, with no order between them. An object initializer or a caller can set
+  the fields before `Version` or `Major`. A check in the setter would refuse code that 0.7.0 accepted, and the result
+  would depend on the order of the assignments. `IkChain.InfoNodeIndices` is an array that a caller changes in place,
+  so no setter sees the change. A slot ray holds no version: the version belongs to its GEOM block, so a setter of the
+  slot ray cannot know which field the version stores. Each message names the property and the value. For RIG and
+  DMAP it also names both ways out: the version to set, or the value that the reader gives for the current version.
 - A writer does not refuse a resource that its reader accepted, when no edit was made. A round trip of each game and
   sample mod resource of these types that the reader accepts gives back its bytes (scan of December 2026).
 
@@ -114,7 +127,8 @@ cases, each stated in the code:
   and a refusal would stop that save. So for DMAP the third and the fourth rule hold except for this case and the
   robe range.
 - A RIG or NameMap name with a byte that is not valid UTF-8: the reader gives U+FFFD, as the s4pi `ReadChars` does,
-  and the writer stores the bytes EF BF BD.
+  and the writer stores the bytes EF BF BD. U+FFFD is a valid char, so the writer does not refuse such a name. A name
+  that a caller sets with a lone surrogate is refused (the third rule).
 - An SMOD with no object entry (object count 0), which is what s4pi and TS4Tools 0.7.0 write for an SMOD made from
   an empty resource: this is a repair and not a refusal. The reader takes it with the body after the header, and the
   writer gives it the one object entry that all game data has. So `ts4tools scan --roundtrip` reports such a file as
@@ -133,6 +147,13 @@ Options that were not taken:
 - Refuse an SMOD with the object count 0. Files that s4pi and TS4Tools 0.7.0 wrote would then not open.
 - Count the SMOD repair as `legacy-normalized`. The rule of that class does not fit, and this decision does not
   change the classification.
+- Refuse at the setter, as D-0023 does, for RIG, DMAP and the GEOM slot ray. These properties were plain
+  auto-properties in 0.7.0: a check in the setter would refuse code that 0.7.0 accepted, and an object initializer
+  would then work in one order of assignments and fail in another. A setter cannot see a change in place of
+  `IkChain.InfoNodeIndices`, and a slot ray does not know the version of its GEOM. Of the five wrappers of D-0023,
+  CPRE, HOTC and SPRE were read-only before this change and the sculpt had no typed wrapper, so no caller set their
+  fields. The `SubRegion` of `SimModifierResource` was a plain `uint` in 0.7.0, and this change gives it the type
+  `SimSubRegion`, so each caller of it changes its code anyway.
 - Refuse a DMAP robe range that the file does not hold. Each image import with no robe data into a map that held a
   robe range would then fail to save, until the user set the robe range to the skin-tight range by hand. The robe
   range belongs to the robe channel: the file holds it only when that channel is present.
@@ -259,14 +280,17 @@ Options that were not taken:
 - Keep such a value hidden and write it again after a raise. The data that the user sees would then differ from the
   data that the wrapper holds, and a save at the lower version would still lose it.
 - Accept a value that the version cannot hold and refuse it when `Data` is read. The error then comes far from the
-  edit that caused it.
+  edit that caused it. D-0025 keeps this behavior for RIG, DMAP and the GEOM slot ray, as a stated exception with its
+  reason.
 - Refuse such a value with an argument exception. A caller could not tell it from a bad index or a null, which are
   argument errors.
 - One style for absent fields. A change of the nullable members of CPRE, HOTC and SPRE, or a nullable
   `SimModifierResource.SubRegion`, is a breaking change with no gain for the user.
 
-Consequences: a new field that only some versions hold, in these or in other wrappers, follows the five rules and the
-style of its wrapper. A raise default that is not 0 needs a survey of the game data, written next to the default. A
+Consequences: a new field that only some versions hold, in these five wrappers or in a wrapper that gets its setters
+in a later change, follows the five rules and the style of its wrapper. A wrapper whose fields were plain properties
+before this change (RIG, DMAP and the GEOM slot ray) follows the fourth rule of D-0025: the writer refuses such a value
+when `Data` is read. D-0025 gives the reason. A raise default that is not 0 needs a survey of the game data, written next to the default. A
 version that adds a field to one of these formats needs a layout, a default and a test of the raise and the lower.
 
 Links:

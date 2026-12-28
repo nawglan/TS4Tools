@@ -23,7 +23,11 @@ public sealed class RigBone : IEquatable<RigBone>
     /// <summary>Scaling factor (3 floats).</summary>
     public MeshVector3 Scaling { get; set; }
 
-    /// <summary>Bone name (length-prefixed string).</summary>
+    /// <summary>
+    /// Bone name (length-prefixed string). When <see cref="TS4Tools.Resources.TypedResource.Data"/> of the rig is
+    /// read, the writer refuses (<see cref="InvalidOperationException"/>) a name of more than 1,024 UTF-16 chars and a
+    /// name that holds half of a surrogate pair, because UTF-8 cannot store that char.
+    /// </summary>
     public string Name { get; set; } = "";
 
     /// <summary>

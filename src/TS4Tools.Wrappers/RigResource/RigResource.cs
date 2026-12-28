@@ -68,8 +68,11 @@ public sealed class RigResource : TypedResource
     /// Planned difference from legacy: s4pi (RigResource.cs lines 41-42) starts a new rig at 4.2. This code starts it
     /// at 3.1, the one version that game files have. A 4.2 rig has a skeleton name and 11 info nodes in each IK
     /// chain, a layout that no game file has. Whether the game reads a rig of version 4.2 is not verified. To keep a
-    /// skeleton name or the long IK chain fields, set Major to 4 (and Minor to 1 or 2) first: below major 4 the
-    /// writer refuses them. The minor version gates no field.
+    /// skeleton name or the long IK chain fields, set Major to 4 (and Minor to 1 or 2). Below major 4 the writer
+    /// refuses them when <see cref="TypedResource.Data"/> is read (for example by <c>package.ReplaceResource</c>),
+    /// with <see cref="InvalidOperationException"/>. The setter does not refuse a version, so the order in which a
+    /// caller sets the version and these fields does not matter (DECISIONS.md D-0025). The minor version gates no
+    /// field.
     /// </remarks>
     public uint Major { get; set; } = DefaultMajor;
 
@@ -87,15 +90,19 @@ public sealed class RigResource : TypedResource
 
     /// <summary>
     /// Skeleton name. The data holds it only when <see cref="Major"/> is 4 or more, so the property is null for a
-    /// version 3 rig. Below major 4 the writer refuses a name that is not null or empty
-    /// (<see cref="InvalidOperationException"/>), because the name would be lost.
+    /// version 3 rig. The setter takes any value. Below major 4 the writer refuses a name that is not null or empty
+    /// when <see cref="TypedResource.Data"/> is read (for example by <c>package.ReplaceResource</c>), with
+    /// <see cref="InvalidOperationException"/>, because the name would be lost. The message names the property and
+    /// both ways out: set Major to 4, or set SkeletonName to null. From major 4 the writer refuses a name of more than
+    /// 1,024 UTF-16 chars and a name that holds half of a surrogate pair.
     /// </summary>
     public string? SkeletonName { get; set; }
 
     /// <summary>
     /// List of IK chains. Every rig has the list (the count is 0 when there are no chains). A chain has the 11 info
     /// nodes and the slot info index only when <see cref="Major"/> is 4 or more. Below major 4 the reader gives 0 for
-    /// them, and the writer refuses a chain where one of them is not 0 (<see cref="InvalidOperationException"/>).
+    /// them, and the writer refuses a chain where one of them is not 0 when <see cref="TypedResource.Data"/> is read
+    /// (<see cref="InvalidOperationException"/>, see <see cref="IkChain.InfoNodeIndices"/>).
     /// </summary>
     public List<IkChain> IkChains { get; } = [];
 
@@ -345,11 +352,11 @@ public sealed class RigResource : TypedResource
         for (int i = 0; i < Bones.Count; i++)
         {
             var bone = Bones[i] ?? throw new InvalidOperationException($"RIG bone {i} is null. Remove it or set a bone.");
-            CheckNameLength(bone.Name, $"bone {i} name");
+            CheckName(bone.Name, $"bone {i} name");
         }
 
         if (Major >= 4)
-            CheckNameLength(SkeletonName, "skeleton name");
+            CheckName(SkeletonName, "skeleton name");
         else if (!string.IsNullOrEmpty(SkeletonName))
             throw new InvalidOperationException(
                 $"RIG version {Major}.{Minor} has no skeleton name, so the name \"{Preview(SkeletonName)}\" would be lost. Set Major to 4 (and Minor to 1 or 2), or set SkeletonName to null.");
@@ -374,7 +381,8 @@ public sealed class RigResource : TypedResource
     // skeleton name below major 4 (line 597), but not a set of the IK chain fields (lines 489-513). The default
     // version of a new rig is 3.1 here (4.2 in s4pi), so a caller that sets these values on a new rig would lose them
     // on save. This writer refuses such a value with InvalidOperationException. The values that the reader gives for major 3
-    // (null or an empty name, 0 for each index) pass, so a game rig (3.1) saves with no edit.
+    // (null or an empty name, 0 for each index) pass, so a game rig (3.1) saves with no edit. The refusal comes here
+    // and not in a setter, because these were plain properties in 0.7.0 (DECISIONS.md D-0025 gives the reason).
     private void CheckShortChain(IkChain chain, int index)
     {
         for (int n = 0; n < IkChain.InfoNodeCount; n++)
@@ -389,15 +397,25 @@ public sealed class RigResource : TypedResource
                 $"RIG IK chain {index}: SlotInfoIndex is {chain.SlotInfoIndex}, but RIG version {Major}.{Minor} does not store it, so the value would be lost. Set Major to 4 (and Minor to 1 or 2), or set SlotInfoIndex to 0.");
     }
 
-    private static string Preview(string name) =>
-        name.Length <= NamePreviewLength ? name : name[..NamePreviewLength] + "...";
-
-    private static void CheckNameLength(string? name, string what)
+    // The preview does not end in the first half of a surrogate pair.
+    private static string Preview(string name)
     {
-        if (name is null || name.Length <= MaxNameLength)
+        if (name.Length <= NamePreviewLength)
+            return name;
+        int end = char.IsHighSurrogate(name[NamePreviewLength - 1]) ? NamePreviewLength - 1 : NamePreviewLength;
+        return name[..end] + "...";
+    }
+
+    // Refuses a name that the reader refuses (more than MaxNameLength UTF-16 chars) and a name that UTF-8 cannot store
+    // (a lone surrogate, see LegacyChars.CheckNoLoneSurrogate for the planned difference from legacy).
+    private static void CheckName(string? name, string what)
+    {
+        if (name is null)
             return;
-        throw new InvalidOperationException(
-            $"RIG {what} \"{name[..NamePreviewLength]}...\" has {name.Length} chars but the reader accepts at most {MaxNameLength}. Shorten the name.");
+        if (name.Length > MaxNameLength)
+            throw new InvalidOperationException(
+                $"RIG {what} \"{Preview(name)}\" has {name.Length} UTF-16 chars but the reader accepts at most {MaxNameLength}. Shorten the name to at most {MaxNameLength} UTF-16 chars, and do not cut a surrogate pair in two.");
+        LegacyChars.CheckNoLoneSurrogate(name, $"RIG {what}");
     }
 
     /// <inheritdoc/>

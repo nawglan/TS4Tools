@@ -75,6 +75,16 @@ public sealed class DeformerMapResource : TypedResource
     public static bool IsSupportedVersion(uint version) => version <= LegacyMaxVersion || version is 7 or 9;
 
     /// <summary>Resource version.</summary>
+    /// <remarks>
+    /// The setter takes any value, and the other properties do not check the version either. So the order in which a
+    /// caller sets the version and the fields that only some versions hold does not matter. When
+    /// <see cref="TypedResource.Data"/> is read (for example by <c>package.ReplaceResource</c>), the writer refuses,
+    /// with <see cref="InvalidOperationException"/>, a version with no known layout and a value that the version does
+    /// not store: <see cref="Species"/> and the skin-tight range below version 7, and <see cref="B1"/>,
+    /// <see cref="B2"/> and <see cref="B3"/> below version 9. The message names the property and both ways out: set
+    /// Version, or set the property to the value that the reader gives for that version. DECISIONS.md D-0025 gives the
+    /// reason.
+    /// </remarks>
     public uint Version { get; set; } = 1;
 
     /// <summary>Doubled width of the deformer map.</summary>
@@ -88,7 +98,8 @@ public sealed class DeformerMapResource : TypedResource
 
     /// <summary>
     /// Species (S4S "Species", game data holds 1-6). Serialized from version 7. Below version 7 the reader gives
-    /// <see cref="Species.Invalid"/>, and the writer refuses another value (<see cref="InvalidOperationException"/>).
+    /// <see cref="Species.Invalid"/>. The setter takes any value, and the writer refuses another value when
+    /// <see cref="TypedResource.Data"/> is read (<see cref="InvalidOperationException"/>, see <see cref="Version"/>).
     /// </summary>
     public Species Species { get; set; }
 
@@ -100,20 +111,23 @@ public sealed class DeformerMapResource : TypedResource
 
     /// <summary>
     /// S4S "B1". Serialized from version 9. Byte count of one pixel layer in uncompressed scan lines
-    /// (verified on the game's version 9 maps, which hold 3 or 4). Earlier versions always use 3: the reader gives 3,
-    /// and the writer refuses another value (<see cref="InvalidOperationException"/>).
+    /// (verified on the game's version 9 maps, which hold 3 or 4). Earlier versions always use 3: the reader gives 3.
+    /// The setter takes any value, and the writer refuses another value when <see cref="TypedResource.Data"/> is read
+    /// (<see cref="InvalidOperationException"/>, see <see cref="Version"/>).
     /// </summary>
     public byte B1 { get; set; } = 3;
 
     /// <summary>
-    /// S4S "B2" (meaning unknown, 0 in all game data). Serialized from version 9. Below version 9 the reader gives 0,
-    /// and the writer refuses another value.
+    /// S4S "B2" (meaning unknown, 0 in all game data). Serialized from version 9. Below version 9 the reader gives 0.
+    /// The setter takes any value, and the writer refuses another value when <see cref="TypedResource.Data"/> is read
+    /// (see <see cref="Version"/>).
     /// </summary>
     public byte B2 { get; set; }
 
     /// <summary>
-    /// S4S "B3" (meaning unknown, 2 in all game data). Serialized from version 9. Below version 9 the reader gives 0,
-    /// and the writer refuses another value.
+    /// S4S "B3" (meaning unknown, 2 in all game data). Serialized from version 9. Below version 9 the reader gives 0.
+    /// The setter takes any value, and the writer refuses another value when <see cref="TypedResource.Data"/> is read
+    /// (see <see cref="Version"/>).
     /// </summary>
     public byte B3 { get; set; }
 
@@ -133,14 +147,16 @@ public sealed class DeformerMapResource : TypedResource
     public RobeChannel HasRobeChannel { get; set; }
 
     /// <summary>
-    /// S4S "SkintightMinVal". Serialized from version 7. Below version 7 the reader gives 0, and the writer refuses
-    /// another value (also -0).
+    /// S4S "SkintightMinVal". Serialized from version 7. Below version 7 the reader gives 0. The setter takes any
+    /// value, and the writer refuses another value (also -0) when <see cref="TypedResource.Data"/> is read (see
+    /// <see cref="Version"/>).
     /// </summary>
     public float SkintightMinVal { get; set; }
 
     /// <summary>
-    /// S4S "SkintightDelta". Serialized from version 7. Below version 7 the reader gives 0, and the writer refuses
-    /// another value (also -0).
+    /// S4S "SkintightDelta". Serialized from version 7. Below version 7 the reader gives 0. The setter takes any
+    /// value, and the writer refuses another value (also -0) when <see cref="TypedResource.Data"/> is read (see
+    /// <see cref="Version"/>).
     /// </summary>
     public float SkintightDelta { get; set; }
 
@@ -361,7 +377,8 @@ public sealed class DeformerMapResource : TypedResource
     protected override ReadOnlyMemory<byte> Serialize()
     {
         if (!IsSupportedVersion(Version))
-            throw new InvalidOperationException($"DMAP version 0x{Version:X} has no known layout and cannot be written.");
+            throw new InvalidOperationException(
+                $"DMAP version 0x{Version:X} has no known layout and cannot be written. Set Version to 5 or lower, or to 7 or 9.");
 
         CheckFieldsThatTheVersionDoesNotStore();
 
@@ -371,6 +388,13 @@ public sealed class DeformerMapResource : TypedResource
         if (ScanLines is null)
             throw new InvalidOperationException("DMAP ScanLines is null. Set it to a list of scan lines.");
         bool allowEmpty = Version >= VersionSpecies;
+        // Below version 7 an empty line can only be stored as pixels: one layer of 3 bytes for each pixel, each byte
+        // 0x80, the value that means no delta (DeformerMapImageConverter fills an empty line with it). The width is
+        // named when the column range gives one that the file can hold.
+        long columns = (long)MaxCol - MinCol + 1;
+        string noDeltaBytes = MaxCol >= MinCol && columns <= MaxWidth
+            ? $"{columns * 3} bytes"
+            : "(MaxCol - MinCol + 1) x 3 bytes";
         for (int i = 0; i < ScanLines.Count; i++)
         {
             var line = ScanLines[i]
@@ -385,7 +409,7 @@ public sealed class DeformerMapResource : TypedResource
                     $"DMAP scan line {i}: {nullArray} is null. Set it to an empty array.");
             if (!allowEmpty && line.IsEmpty)
                 throw new InvalidOperationException(
-                    $"DMAP scan line {i}: version {Version} cannot store an empty scan line (version 7 or later required). Set Version to 7 or 9, or set IsEmpty to false.");
+                    $"DMAP scan line {i}: version {Version} cannot store an empty scan line (version 7 or later required). Set Version to 7 or 9, or store the line as pixels: set IsEmpty and IsCompressed to false, RobeChannel to Dropped, and UncompressedPixels to {noDeltaBytes} of 0x80 (no delta).");
         }
 
         // The checks below refuse every input that the reader refuses, so what is written can be read back. The range
@@ -399,7 +423,8 @@ public sealed class DeformerMapResource : TypedResource
         // content from it: s4pi drops the scan lines after the row range, and it reads a reversed range that wraps
         // around. This writer refuses each such state with a message that names the property to change.
         if (Version >= VersionLayerBytes && B1 == 0)
-            throw new InvalidOperationException("DMAP bytes per layer (B1) is zero and cannot be written.");
+            throw new InvalidOperationException(
+                "DMAP bytes per layer (B1) is zero and cannot be written. Set B1 to the bytes per layer of the uncompressed lines (3 or 4 in the game data).");
         // With no scan lines the writer stores 0 in the size field, and the reader then ignores the ranges.
         if (ScanLines.Count > 0)
         {
@@ -415,7 +440,7 @@ public sealed class DeformerMapResource : TypedResource
                     ? $"MaxRow {MaxRow} is below MinRow {MinRow}"
                     : $"MinRow {MinRow} to MaxRow {MaxRow} gives {rows} {(rows == 1 ? "row" : "rows")}";
                 throw new InvalidOperationException(
-                    $"DMAP has {ScanLines.Count} scan lines but {problem}. {RowRemedy(ScanLines.Count)}");
+                    $"DMAP has {ScanLines.Count} scan lines but {problem}. {RowRemedy(ScanLines.Count, fault, rows)}");
             }
             if (fault is RangeFault.ReversedColumns)
                 throw new InvalidOperationException(
@@ -430,10 +455,18 @@ public sealed class DeformerMapResource : TypedResource
                 var line = ScanLines[i];
                 if (line.IsEmpty || line.IsCompressed)
                     continue;
-                long expected = width * (line.RobeChannel == RobeChannel.Present ? 2 : 1) * bytesPerLayer;
+                bool robe = line.RobeChannel == RobeChannel.Present;
+                long expected = width * (robe ? 2 : 1) * bytesPerLayer;
                 if (line.UncompressedPixels.Length != expected)
+                {
+                    // DeformerMapImageConverter converts only 3-byte layers, and 0x80 means no delta in that layout.
+                    string layers = robe ? "2 layers (RobeChannel Present)" : "1 layer";
+                    string ways = bytesPerLayer == 3
+                        ? $"Set UncompressedPixels to an array of {expected} bytes (0x80 in each byte is no delta), or build the scan lines again from an image with DeformerMapImageConverter.ImportFromImage."
+                        : $"Set UncompressedPixels to an array of {expected} bytes, or set B1 to the bytes per layer that the line holds.";
                     throw new InvalidOperationException(
-                        $"DMAP scan line {i}: the uncompressed line holds {line.UncompressedPixels.Length} bytes but version 0x{Version:X} with {bytesPerLayer} bytes per layer needs {expected}. Re-encode the line before writing.");
+                        $"DMAP scan line {i}: UncompressedPixels holds {line.UncompressedPixels.Length} bytes but the line needs {expected}: {width} pixels x {layers} x {bytesPerLayer} bytes per layer (version 0x{Version:X}). {ways}");
+                }
             }
         }
 
@@ -516,7 +549,8 @@ public sealed class DeformerMapResource : TypedResource
     // reader gives Species.Invalid and 0), and B1, B2 and B3 below version 9 (the reader gives 3, 0 and 0). So a
     // change of Version to a lower one cannot lose these values on save. A float is compared by its bits, because the
     // reader gives +0 and a -0 would also be lost. A map that was read from the file holds these values, so it saves
-    // with no edit.
+    // with no edit. The refusal comes here and not in a setter, because these were plain properties in 0.7.0
+    // (DECISIONS.md D-0025 gives the reason).
     //
     // The robe range is not checked. The file holds it only from version 7 and only when HasRobeChannel is Present,
     // and the reader then gives the skin-tight range. DeformerMapImageConverter.ImportFromImage switches the robe
@@ -538,7 +572,7 @@ public sealed class DeformerMapResource : TypedResource
         {
             if (B1 != 3)
                 throw new InvalidOperationException(
-                    $"DMAP version {Version} does not store B1 and uses 3 bytes per layer, so the value {B1} would be lost. Set Version to 9, or set B1 to 3.");
+                    $"DMAP version {Version} does not store B1 and uses 3 bytes per layer, so the value {B1} would be lost. Set Version to 9, or set B1 to 3 (each uncompressed line then needs 3 bytes per layer in UncompressedPixels).");
             if (B2 != 0)
                 throw new InvalidOperationException(
                     $"DMAP version {Version} does not store B2, so the value {B2} would be lost. Set Version to 9, or set B2 to 0.");
@@ -556,16 +590,20 @@ public sealed class DeformerMapResource : TypedResource
     }
 
     // A step that makes the row range give lineCount rows: raise or lower MaxRow when the new value fits in 32 bits,
-    // else lower MinRow below MaxRow, else start the range at row 0.
-    private string RowRemedy(int lineCount)
+    // else lower MinRow below MaxRow, else start the range at row 0. When the range gives a row count that the file
+    // can hold, the other way is a list of that many scan lines.
+    private string RowRemedy(int lineCount, RangeFault fault, long rows)
     {
+        string lines = fault is RangeFault.ReversedRows or RangeFault.TooManyRows
+            ? "."
+            : $", or add or remove scan lines so that ScanLines holds {rows}.";
         long maxRow = (long)MinRow + lineCount - 1;
         if (maxRow <= uint.MaxValue)
-            return $"Set MaxRow to {maxRow}, or change ScanLines.";
+            return $"Set MaxRow to {maxRow}{lines}";
         long minRow = (long)MaxRow - lineCount + 1;
         if (minRow >= 0)
-            return $"Set MinRow to {minRow}, or change ScanLines.";
-        return $"Set MinRow to 0 and MaxRow to {lineCount - 1}, or change ScanLines.";
+            return $"Set MinRow to {minRow}{lines}";
+        return $"Set MinRow to 0 and MaxRow to {lineCount - 1}{lines}";
     }
 
     private int GetSerializedSize(int headerSize)
@@ -909,11 +947,13 @@ public sealed class ScanLine
 
         if (IsCompressed && (PixelPosIndexes.Length != NumIndexes || DataPosIndexes.Length != NumIndexes))
             throw new InvalidOperationException(
-                $"{line}: the compressed line has NumIndexes {NumIndexes} but {PixelPosIndexes.Length} pixel positions and {DataPosIndexes.Length} data positions.");
+                $"{line}: the compressed line has NumIndexes {NumIndexes} but {PixelPosIndexes.Length} pixel positions and {DataPosIndexes.Length} data positions. Give PixelPosIndexes and DataPosIndexes the same length, and set NumIndexes to it.");
 
         int size = ScanLineDataSize;
         if (size > MaxScanLineDataSize)
-            throw new InvalidOperationException($"{line}: the line of {size} bytes is larger than the 65535 bytes that the file can store.");
+            throw new InvalidOperationException(IsCompressed
+                ? $"{line}: the line of {size} bytes is larger than the 65535 bytes that the file can store. Make RleArrayOfPixels shorter, or store the line uncompressed in UncompressedPixels."
+                : $"{line}: the line of {size} bytes is larger than the 65535 bytes that the file can store. Lower the width (MaxCol - MinCol + 1) or B1, and give UncompressedPixels the length that the line then needs.");
     }
 
     /// <summary>
