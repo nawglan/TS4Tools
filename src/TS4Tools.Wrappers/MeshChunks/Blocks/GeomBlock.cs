@@ -126,7 +126,8 @@ public sealed class GeomBlock : RcolBlock
     /// back as read). Planned difference from legacy: s4pi (MeshChunks/GEOM.cs lines 158-160) refuses every size but
     /// 2. TS4 MorphMaker reads 1-, 2- and 4-byte indices, and it wins where the references disagree and no game data
     /// decides. The size is kept, so the bytes come back on save. Set a larger size before you add a face with an
-    /// index that the current size does not store: the writer refuses such a face.
+    /// index that the current size does not store: the writer refuses such a face. No game data shows that the game
+    /// reads a size other than 2.
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">The value is not 1, 2 or 4.</exception>
     public byte FaceIndexSize

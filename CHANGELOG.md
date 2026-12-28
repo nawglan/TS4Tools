@@ -468,7 +468,9 @@ The files of external edits and the commands that open a folder or a page (#377)
     data to the end, as MorphMaker reads every rig. Before, only version 3 or 4 with minor version 1 or 2 was Clear, as
     in s4pi, and data of any other version was raw Granny data (`RigFormat.RawGranny`, or `RigFormat.WrappedGranny` for
     the first values 0x8EAF13DE and 0). Such data now has bones and IK chains, and `ClipAnimation.FromRig` and
-    `FromClip` read it. Data that the Clear reading does not read stays raw Granny data with its bytes, as before. All
+    `FromClip` read it. Data of another version that the Clear reading does not read stays raw Granny data with its bytes, as before.
+    Data with the version 3 or 4 and the minor version 1 or 2 that it does not read is a `ResourceFormatException`,
+    also as before. All
     rigs of the game (19,206) and of the sample mods (639) are 3.1, so no known rig changes. The extended layout of
     s4pi is read only for 4.1 and 4.2, the versions that s4pi reads it for. A rig of any `Major` and `Minor` that
     is written with `Compact` reads back as the Clear format. In 0.7.0 such a rig of another version read back as raw

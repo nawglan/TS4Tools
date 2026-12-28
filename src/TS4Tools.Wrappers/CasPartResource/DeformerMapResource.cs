@@ -51,12 +51,14 @@ namespace TS4Tools.Wrappers.CasPartResource;
 /// <list type="bullet">
 /// <item>MorphMaker reads version 9 as version 7, which misreads the three extra bytes. The game has 18 version 9
 /// resources, and their bytes decide: this class reads <see cref="B1"/>, <see cref="B2"/> and <see cref="B3"/>.</item>
-/// <item>Flag 2 before version 7 with the stored size of a compressed line: MorphMaker reads 2 as NoData in every
-/// version and ignores the stored size of the line, so it reads only the first 3 bytes of such a line and then reads
-/// the rest as the next line. Its reading does not read such a file, and the s4pi reading does: the line is a
+/// <item>A flag of 2 or more before version 7 with the stored size of a compressed line: MorphMaker ignores the
+/// stored size of the line. It reads 2 as NoData in every version, so it reads only the first 3 bytes of such a line,
+/// and it reads only 4 bytes (the robe byte, no data) of a line with a flag of 3 or more (lines 341-376). It then
+/// reads the rest as the next line. Its reading does not read such a file, and the s4pi reading does: the line is a
 /// compressed line, as s4pi reads it (<c>ReadBoolean</c>), and is written back with the flag 1. A line with flag 2 and
-/// the stored size 3 is empty, as MorphMaker reads it. The 250 version 5 resources of the game hold only the flags 0
-/// and 1.</item>
+/// the stored size 3 is empty, and a line with a flag of 3 or more and the stored size 4 is a
+/// <see cref="ScanLine.OtherFlag"/> line, both as MorphMaker reads them. The 250 version 5 resources of the game hold
+/// only the flags 0 and 1.</item>
 /// <item>The names of the ranges. MorphMaker's public <c>SkinTightMinVal</c>, <c>SkinTightDelta</c>,
 /// <c>RobeMinVal</c> and <c>RobeDelta</c> give the assumed ranges before version 7, and its private fields hold the
 /// values of the file. Here <see cref="SkintightMinVal"/>, <see cref="SkintightDelta"/>, <see cref="RobeMinVal"/> and
