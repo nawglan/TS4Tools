@@ -19,7 +19,8 @@ namespace TS4Tools.Wrappers.CasPartResource;
 /// <item>7: <see cref="Species"/> (uint32) after <see cref="AgeGender"/>; <see cref="SkintightMinVal"/> and
 /// <see cref="SkintightDelta"/> (float32) after the robe-channel byte, followed by <see cref="RobeMinVal"/> and
 /// <see cref="RobeDelta"/> (float32) only when <see cref="HasRobeChannel"/> is <see cref="RobeChannel.Present"/>;
-/// scan lines may be empty (<see cref="ScanLine.IsEmpty"/>: 3 bytes, no robe-channel byte, no pixel data).</item>
+/// scan lines may be empty (<see cref="ScanLine.IsEmpty"/>: 3 bytes, no robe-channel byte, no pixel data). Before
+/// version 7 a line with flag 2 is empty only when its stored size is 3 (see the remarks of <see cref="ScanLine"/>).</item>
 /// <item>9: <see cref="B1"/>, <see cref="B2"/>, <see cref="B3"/> (bytes) after <see cref="IsShapeOrNormals"/>.
 /// <see cref="B1"/> is the byte count of one pixel layer of a scan line, uncompressed or compressed (3 or 4 in the game).</item>
 /// </list>
@@ -38,9 +39,12 @@ namespace TS4Tools.Wrappers.CasPartResource;
 /// either, so this class refuses both.</item>
 /// <item>MorphMaker reads version 9 as version 7, which misreads the three extra bytes. The game has 18 version 9
 /// resources, and this class reads them.</item>
-/// <item>Flag 2 before version 7: this class follows s4pi, which reads the flag with <c>ReadBoolean</c>, so any value
-/// other than 0 is a compressed line and is written back as 1. MorphMaker reads 2 as NoData for every version. The 250
-/// version 5 resources of the game hold only 0 and 1. Issue #400 tracks it.</item>
+/// <item>Flag 2 before version 7: MorphMaker reads 2 as NoData in every version and ignores the stored size of the
+/// line. This class lets the stored size decide. A line with flag 2 and the stored size 3 is empty, as MorphMaker reads
+/// it (s4pi cannot read it, because a compressed line has at least 5 bytes). A line with flag 2 and the size of a
+/// compressed line is a compressed line, as s4pi reads it (<c>ReadBoolean</c>), and is written back with the flag 1.
+/// MorphMaker would read only its first 3 bytes and then read the rest as the next line. The 250 version 5 resources
+/// of the game hold only the flags 0 and 1.</item>
 /// <item>The first field before the scan lines (s4pi "totalBytes") is not checked on read. MorphMaker and s4pi use it
 /// only as zero or non-zero, and the s4pi writer stores the number of scan lines (DeformerMapResource.cs line 115).
 /// The game stores the byte count, and this class writes that.</item>
@@ -388,14 +392,8 @@ public sealed class DeformerMapResource : TypedResource
         // every line without notice. This writer refuses a null list or a null line and names the property to set.
         if (ScanLines is null)
             throw new InvalidOperationException("DMAP ScanLines is null. Set it to a list of scan lines.");
-        bool allowEmpty = Version >= VersionSpecies;
-        // Below version 7 an empty line can only be stored as pixels: one layer of 3 bytes for each pixel, each byte
-        // 0x80, the value that means no delta (DeformerMapImageConverter fills an empty line with it). The width is
-        // named when the column range gives one that the file can hold.
-        long columns = (long)MaxCol - MinCol + 1;
-        string noDeltaBytes = MaxCol >= MinCol && columns <= MaxWidth
-            ? $"{columns * 3} bytes"
-            : "(MaxCol - MinCol + 1) x 3 bytes";
+        // Every version stores an empty line (3 bytes, flag 2). Before version 7 the reader takes it from its stored
+        // size, so the writer refuses it in no version (see the remarks of ScanLine).
         for (int i = 0; i < ScanLines.Count; i++)
         {
             var line = ScanLines[i]
@@ -408,9 +406,6 @@ public sealed class DeformerMapResource : TypedResource
             if (nullArray is not null)
                 throw new InvalidOperationException(
                     $"DMAP scan line {i}: {nullArray} is null. Set it to an empty array.");
-            if (!allowEmpty && line.IsEmpty)
-                throw new InvalidOperationException(
-                    $"DMAP scan line {i}: version {Version} cannot store an empty scan line (version 7 or later required). Set Version to 7 or 9, or store the line as pixels: set IsEmpty and IsCompressed to false, RobeChannel to Dropped, and UncompressedPixels to {noDeltaBytes} of 0x80 (no delta).");
         }
 
         // The checks below refuse every input that the reader refuses, so what is written can be read back. The range
@@ -761,6 +756,13 @@ public enum RobeChannel : byte
 /// in the installed game. Uncompressed lines hold <c>bytesPerLayer</c> bytes per pixel, doubled when the robe
 /// channel is present (legacy: 3 or 6, lines 225-235; version 9 maps take it from <see cref="DeformerMapResource.B1"/>).
 /// <para>
+/// Before version 7 the stored size decides what a flag of 2 is. With the stored size 3 the line is empty, as TS4
+/// MorphMaker reads it (legacy_references/TS4MorphMaker/src/DMAP.cs lines 344-349): s4pi cannot read such a line,
+/// because a compressed line has at least 5 bytes. With the size of a compressed line it is a compressed line, as
+/// s4pi reads it (<c>ReadBoolean</c>), and the writer stores its flag as 1. The writer stores an empty line in every
+/// version, so an unedited map gives back its bytes.
+/// </para>
+/// <para>
 /// Each kind of line stores only its own fields. An empty line stores no <see cref="IsCompressed"/>, no
 /// <see cref="RobeChannel"/> and no pixel data, a compressed line no <see cref="UncompressedPixels"/>, and an
 /// uncompressed line no index arrays and no <see cref="RleArrayOfPixels"/>. The writer ignores the fields that the
@@ -772,11 +774,14 @@ public enum RobeChannel : byte
 /// </remarks>
 public sealed class ScanLine
 {
-    /// <summary>Stored "is compressed" value of an empty scan line (version 7 and later).</summary>
+    /// <summary>Stored "is compressed" value of an empty scan line.</summary>
     private const byte EmptyFlag = 2;
 
     /// <summary>Stored data size of an empty scan line: its 3 header bytes.</summary>
     private const ushort EmptyLineDataSize = 3;
+
+    /// <summary>Smallest stored data size of a compressed scan line: 4 header bytes and numIndexes.</summary>
+    private const int MinCompressedLineDataSize = 5;
 
     /// <summary>Largest size of a scan line in bytes: the stored size is a 16-bit value.</summary>
     private const int MaxScanLineDataSize = ushort.MaxValue;
@@ -799,9 +804,10 @@ public sealed class ScanLine
     public bool IsCompressed { get; set; }
 
     /// <summary>
-    /// Whether this is an empty scan line (stored "is compressed" value 2, version 7 and later): no robe-channel
-    /// byte and no pixel data follow. When true, <see cref="IsCompressed"/> is false and <see cref="RobeChannel"/>
-    /// is not stored (S4S reports it as Dropped).
+    /// Whether this is an empty scan line (stored "is compressed" value 2 and stored size 3): no robe-channel byte and
+    /// no pixel data follow. When true, <see cref="IsCompressed"/> is false and <see cref="RobeChannel"/> is not
+    /// stored (S4S reports it as Dropped). Every version stores it: before version 7 the reader takes the line from
+    /// its stored size (see the remarks of <see cref="ScanLine"/>).
     /// </summary>
     public bool IsEmpty { get; set; }
 
@@ -840,7 +846,7 @@ public sealed class ScanLine
     internal int Width { get; set; }
 
     /// <summary>
-    /// Parses a legacy-layout scan line (3 bytes per pixel layer, no empty lines) from binary data.
+    /// Parses a legacy-layout scan line (3 bytes per pixel layer, the rules before version 7) from binary data.
     /// </summary>
     public static ScanLine Parse(ReadOnlySpan<byte> data, ref int offset, int width) =>
         Parse(data, ref offset, width, 3, allowEmpty: false);
@@ -852,7 +858,11 @@ public sealed class ScanLine
     /// <param name="offset">Read position, advanced past the scan line.</param>
     /// <param name="width">Width of the map in pixels.</param>
     /// <param name="bytesPerLayer">Bytes per pixel layer in uncompressed lines (3 before version 9).</param>
-    /// <param name="allowEmpty">Whether the stored "is compressed" value 2 (empty line, version 7+) is accepted.</param>
+    /// <param name="allowEmpty">
+    /// True for the rules of version 7 and later: the stored "is compressed" value is 0, 1 or 2, and 2 is always an
+    /// empty line. False for the rules before version 7: any value other than 0 is a compressed line, as s4pi reads it,
+    /// except a value of 2 with the stored size 3, which can only be an empty line.
+    /// </param>
     public static ScanLine Parse(ReadOnlySpan<byte> data, ref int offset, int width, int bytesPerLayer, bool allowEmpty)
     {
         var scanLine = new ScanLine { Width = width };
@@ -863,19 +873,37 @@ public sealed class ScanLine
         int storedSize = BinaryPrimitives.ReadUInt16LittleEndian(data[offset..]);
         byte flag = data[offset + 2];
 
-        if (allowEmpty)
+        if (allowEmpty && flag > EmptyFlag)
+            throw new InvalidDataException($"Invalid scan line compression value: {flag}");
+
+        // Before version 7 the stored size decides what a flag of 2 is. s4pi reads the flag with ReadBoolean, so it
+        // reads such a line as compressed: the robe byte, numIndexes, the index table, and then
+        // scanLineDataSize - (5 + 4 * numIndexes) bytes of runs, computed in 32 bits without a sign
+        // (legacy_references/Sims4Tools/s4pi Wrappers/CASPartResource/DeformerMapResource.cs lines 220-245). A
+        // compressed line therefore has at least 5 bytes, and with a smaller stored size the s4pi subtraction wraps
+        // and the allocation of the runs throws. TS4 MorphMaker reads a flag of 2 as a line with no data in every
+        // version: it reads no byte after the flag and writes the stored size 3 for such a line
+        // (legacy_references/TS4MorphMaker/src/DMAP.cs lines 344-349 and 727-732). So a line with flag 2 and the
+        // stored size 3 can only be an empty line, and a line with flag 2 and the size of a compressed line is a
+        // compressed line, as s4pi reads it. The sizes 0 to 2 and 4 fit neither kind (s4pi fails on them, and the
+        // version 7 reader refuses an empty line of another size), so they are refused.
+        // Planned difference from legacy: s4pi cannot read the empty line before version 7 (its reader throws), and
+        // this reader takes it, as MorphMaker does, so that a map that MorphMaker wrote opens and gives back its bytes.
+        if (flag == EmptyFlag)
         {
-            if (flag > EmptyFlag)
-                throw new InvalidDataException($"Invalid scan line compression value: {flag}");
-            if (flag == EmptyFlag)
+            if (storedSize == EmptyLineDataSize)
             {
-                if (storedSize != EmptyLineDataSize)
-                    throw new InvalidDataException($"Empty scan line has data size {storedSize}, expected 3");
                 scanLine.IsEmpty = true;
                 scanLine.RobeChannel = RobeChannel.Dropped;
                 offset += 3;
                 return scanLine;
             }
+
+            if (allowEmpty)
+                throw new InvalidDataException($"Empty scan line has data size {storedSize}, expected 3");
+            if (storedSize < MinCompressedLineDataSize)
+                throw new InvalidDataException(
+                    $"Scan line with compression value 2 has data size {storedSize}: an empty line has 3 and a compressed line at least {MinCompressedLineDataSize}");
         }
 
         if (offset + 4 > data.Length)
@@ -1043,7 +1071,7 @@ public sealed class ScanLine
     /// </summary>
     public int GetSerializedSize()
     {
-        // Empty line (version 7+): size(2) + flag(1)
+        // Empty line: size(2) + flag(1)
         if (IsEmpty)
             return 3;
 

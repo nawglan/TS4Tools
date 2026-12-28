@@ -509,14 +509,12 @@ public class DeformerMapResourceTests
     }
 
     [Fact]
-    public void LegacyVersion_EmptyScanLine_CannotBeWritten()
+    public void LegacyVersion_EmptyScanLine_IsWrittenAsThreeBytes()
     {
         var resource = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty) { Version = 5, MaxCol = 1 };
         resource.ScanLines.Add(new ScanLine { IsEmpty = true });
 
-        var act = () => resource.Data.ToArray();
-
-        act.Should().Throw<InvalidOperationException>();
+        resource.Data.ToArray()[^3..].Should().Equal(3, 0, 2);
     }
 
     [Fact]
@@ -1318,38 +1316,117 @@ public class DeformerMapResourceTests
             .WithMessage("DMAP scan line 1 is null. Remove it or set a scan line.");
     }
 
-    [Fact]
-    public void Writer_LegacyVersionEmptyLine_NamesTheLine()
-    {
-        var resource = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty) { Version = 5, MaxCol = 1, MaxRow = 1 };
-        resource.ScanLines.Add(new ScanLine { UncompressedPixels = new byte[6], RobeChannel = RobeChannel.Dropped });
-        resource.ScanLines.Add(new ScanLine { IsEmpty = true });
+    // Before version 7 the stored size decides what a flag of 2 is. s4pi reads the flag with ReadBoolean and a
+    // compressed line needs at least 5 bytes (DeformerMapResource.cs lines 220-245), so a flag 2 line of 3 bytes is the
+    // empty line of TS4 MorphMaker (DMAP.cs lines 344-349, written with the size 3 at lines 727-732).
 
-        FluentActions.Invoking(() => resource.Data).Should().Throw<InvalidOperationException>()
-            .WithMessage("DMAP scan line 1: version 5 cannot store an empty scan line (version 7 or later required). Set Version to 7 or 9, or store the line as pixels: set IsEmpty and IsCompressed to false, RobeChannel to Dropped, and UncompressedPixels to 6 bytes of 0x80 (no delta).");
+    private static readonly byte[] EmptyLine = [3, 0, 2];
+
+    private static readonly byte[] DroppedLineOfWidth2 = [10, 0, 0, (byte)RobeChannel.Dropped, 1, 2, 3, 4, 5, 6];
+
+    [Fact]
+    public void Version5_EmptyLineOfThreeBytes_IsEmptyAndGivesBackItsBytes()
+    {
+        var data = BuildVersion5Map(13, maxCol: 1, maxRow: 1, DroppedLineOfWidth2, EmptyLine);
+
+        var map = new DeformerMapResource(TestKey, data);
+
+        map.ScanLines.Should().HaveCount(2);
+        var empty = map.ScanLines[1];
+        empty.IsEmpty.Should().BeTrue();
+        empty.IsCompressed.Should().BeFalse();
+        empty.RobeChannel.Should().Be(RobeChannel.Dropped);
+        empty.ScanLineDataSize.Should().Be(3);
+        map.Data.ToArray().Should().Equal(data);
+        DeformerMapImageConverter.ToImage(map, DeformerMapImageType.Skin)!.Pixels
+            .Should().Equal(1, 2, 3, 4, 5, 6, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80);
     }
 
     [Fact]
-    public void Writer_LegacyVersionEmptyLine_StoredAsPixelsAsTheMessageSays_GivesTheImageOfTheEmptyLine()
+    public void Version5_EmptyLineAndCompressedFlagTwoLine_AreToldApartByTheStoredSize()
     {
-        // The second way of the message. DeformerMapImageConverter.ToImage fills an empty line with 0x80, the value
-        // for no delta, so the line of pixels gives the same image as the empty line of a version 7 map.
-        var resource = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty) { Version = 5, MaxCol = 1, MaxRow = 1 };
+        // Line 0: flag 2 with the 25 bytes of a compressed line. Line 1: flag 2 with the 3 bytes of an empty line.
+        var data = BuildVersion5Map(28, maxCol: 9, maxRow: 1, MorphMakerRleLine(flag: 2), EmptyLine);
+
+        var map = new DeformerMapResource(TestKey, data);
+
+        map.ScanLines[0].IsCompressed.Should().BeTrue();
+        map.ScanLines[0].IsEmpty.Should().BeFalse();
+        map.ScanLines[0].RleArrayOfPixels.Should().Equal(4, 10, 20, 30, 6, 40, 50, 60);
+        map.ScanLines[1].IsEmpty.Should().BeTrue();
+
+        // The compressed line is written with the flag 1 (s4pi), the empty line keeps its flag 2. No other byte changes.
+        var expected = (byte[])data.Clone();
+        expected[39 + 2] = 1;
+        map.Data.ToArray().Should().Equal(expected);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(4)]
+    public void Version5_FlagTwoWithASizeOfNeitherKind_IsRefused(ushort storedSize)
+    {
+        // An empty line has 3 bytes and a compressed line at least 5. The s4pi reader throws on these sizes, and the
+        // version 7 reader refuses an empty line of another size. Bytes follow, so the refusal is not the end of data.
+        byte[] line = [(byte)storedSize, 0, 2, (byte)RobeChannel.Dropped, 0, 0, 0, 0, 0, 0];
+        var data = BuildVersion5Map(10, maxCol: 1, maxRow: 0, line);
+
+        var act = () => new DeformerMapResource(TestKey, data);
+
+        act.Should().Throw<InvalidDataException>().WithMessage(
+            $"DMAP scan line 0: Scan line with compression value 2 has data size {storedSize}: an empty line has 3 and a compressed line at least 5");
+    }
+
+    [Fact]
+    public void Version7_FlagTwoWithTheSizeOfACompressedLine_IsRefused()
+    {
+        // From version 7 a flag of 2 is always an empty line, so its stored size must be 3.
+        var data = BuildNewVersionMap(7, RobeChannel.Dropped);
+        data[51 + 10 + 2] = 2; // line 1 is compressed, with the stored size 17
+
+        var act = () => new DeformerMapResource(TestKey, data);
+
+        act.Should().Throw<InvalidDataException>().WithMessage("DMAP scan line 1: Empty scan line has data size 17, expected 3");
+    }
+
+    [Fact]
+    public void ScanLine_ParseOfTheLegacyLayout_ReadsTheThreeByteEmptyLine()
+    {
+        int offset = 0;
+
+        var line = ScanLine.Parse([3, 0, 2, 0xFF], ref offset, 2);
+
+        line.IsEmpty.Should().BeTrue();
+        offset.Should().Be(3);
+    }
+
+    [Fact]
+    public void Writer_Version5EmptyLine_IsWrittenAsThreeBytesAndReadsBack()
+    {
+        // What the reader takes before version 7, the writer writes (DECISIONS.md D-0025). Before, the writer refused
+        // an empty line below version 7.
+        var resource = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty)
+        {
+            Version = 5,
+            DoubledWidth = 0x130,
+            Height = 0x9E,
+            AgeGender = (AgeGenderFlags)0x3078,
+            MaxCol = 1,
+            MaxRow = 1,
+            HasRobeChannel = RobeChannel.Dropped,
+        };
         resource.ScanLines.Add(new ScanLine { UncompressedPixels = [1, 2, 3, 4, 5, 6], RobeChannel = RobeChannel.Dropped });
-        var empty = new ScanLine { IsEmpty = true };
-        resource.ScanLines.Add(empty);
-        resource.Version = 7;
-        var expected = DeformerMapImageConverter.ToImage(resource, DeformerMapImageType.Skin)!.Pixels;
-        resource.Version = 5;
+        resource.ScanLines.Add(new ScanLine { IsEmpty = true });
 
-        empty.IsEmpty = false;
-        empty.IsCompressed = false;
-        empty.RobeChannel = RobeChannel.Dropped;
-        empty.UncompressedPixels = Enumerable.Repeat((byte)0x80, 6).ToArray();
+        var written = resource.Data.ToArray();
 
-        var reread = new DeformerMapResource(TestKey, resource.Data);
+        written.Should().Equal(BuildVersion5Map(13, maxCol: 1, maxRow: 1, DroppedLineOfWidth2, EmptyLine));
+        var reread = new DeformerMapResource(TestKey, written);
         reread.Version.Should().Be(5);
-        DeformerMapImageConverter.ToImage(reread, DeformerMapImageType.Skin)!.Pixels.Should().Equal(expected);
+        reread.ScanLines[1].IsEmpty.Should().BeTrue();
+        reread.Data.ToArray().Should().Equal(written);
     }
 
     [Fact]
@@ -1394,9 +1471,7 @@ public class DeformerMapResourceTests
     public void Writer_Version5_RefusesASpeciesOrRangeThatItCannotStore()
     {
         var map = new DeformerMapResource(TestKey, BuildNewVersionMap(7, RobeChannel.Dropped));
-        map.Version = 5;
-        map.ScanLines.RemoveAt(2);  // version 5 has no empty line
-        map.MaxRow = 5;
+        map.Version = 5;  // the empty line (line 2) stays: version 5 stores it too
 
         FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>()
             .WithMessage("DMAP version 5 does not store Species, so the value Horse (6) would be lost. Set Version to 7 or 9, or set Species to Invalid (0).");

@@ -14,7 +14,9 @@ namespace TS4Tools.Wrappers.Tests.CasPartResource;
 /// - Uncompressed scan lines hold 6 bytes per pixel with a robe channel (skin RGB then robe RGB), otherwise 3.
 /// - Compressed scan lines hold NumIndexes (pixelPos, dataPos) pairs and RLE runs of [length][pixelSize bytes];
 ///   lookup step is 1 + width / (NumIndexes - 1).
-/// - ISCOPY copies skin bytes into robe, DROPPED yields zeros.
+/// - ISCOPY copies skin bytes into robe. DROPPED yields zeros in s4pi (lines 340-344 and 405-409) and 0x80 ("no delta")
+///   in TS4 MorphMaker (legacy_references/TS4MorphMaker/src/DMAP.cs lines 504-508 and 569-573). The converter follows
+///   MorphMaker (planned difference from legacy).
 /// </summary>
 public class DeformerMapImageConverterTests
 {
@@ -54,7 +56,7 @@ public class DeformerMapImageConverterTests
 
         image!.Pixels.Should().Equal(0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 1, 2, 3, 4, 5, 6);
         DeformerMapImageConverter.ToImage(map, DeformerMapImageType.Robe)!.Pixels
-            .Should().Equal(0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0, 0, 0, 0, 0, 0); // dropped robe stays 0 (s4pi)
+            .Should().Equal(0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80); // dropped robe: no delta
     }
 
     [Fact]
@@ -107,13 +109,60 @@ public class DeformerMapImageConverterTests
     }
 
     [Fact]
-    public void ToImage_RobeDropped_GivesZeroRobe()
+    public void ToImage_RobeDropped_GivesNoDeltaRobe()
     {
+        // s4pi writes 0 here, which decodes to the largest negative delta. MorphMaker writes 0x80, the value for no
+        // delta (DMAP.cs lines 504-508), and so does the converter.
         var map = NewMap(2, 1);
         map.ScanLines = [Uncompressed(RobeChannel.Dropped, 1, 2, 3, 4, 5, 6)];
 
         DeformerMapImageConverter.ToImage(map, DeformerMapImageType.Skin)!.Pixels.Should().Equal(1, 2, 3, 4, 5, 6);
-        DeformerMapImageConverter.ToImage(map, DeformerMapImageType.Robe)!.Pixels.Should().Equal(0, 0, 0, 0, 0, 0);
+        DeformerMapImageConverter.ToImage(map, DeformerMapImageType.Robe)!.Pixels.Should().Equal(0x80, 0x80, 0x80, 0x80, 0x80, 0x80);
+    }
+
+    [Fact]
+    public void ToImage_CompressedRobeDropped_GivesNoDeltaRobe()
+    {
+        // The RLE path of both references has the same case (s4pi lines 405-409, MorphMaker DMAP.cs lines 569-573).
+        var map = NewMap(4, 1);
+        map.ScanLines =
+        [
+            new ScanLine
+            {
+                IsCompressed = true,
+                RobeChannel = RobeChannel.Dropped,
+                NumIndexes = 2,
+                PixelPosIndexes = [0, 0],
+                DataPosIndexes = [0, 0],
+                RleArrayOfPixels = [2, 1, 2, 3, 2, 9, 8, 7],
+            },
+        ];
+
+        DeformerMapImageConverter.ToImage(map, DeformerMapImageType.Robe)!.Pixels
+            .Should().Equal(0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80);
+    }
+
+    [Fact]
+    public void RobeImageOfADroppedRobe_ImportedAgain_GivesNoDeltaInTheRobeLayer()
+    {
+        // map -> image -> map: the import gives each line a robe layer (Present) of 0x80, the value for no delta.
+        // Before, the robe image held 0 and the import gave the robe layer the largest negative delta.
+        var map = NewMap(2, 1);
+        map.ScanLines = [Uncompressed(RobeChannel.Dropped, 1, 2, 3, 4, 5, 6)];
+        var skin = DeformerMapImageConverter.ToImage(map, DeformerMapImageType.Skin)!;
+        var robe = DeformerMapImageConverter.ToImage(map, DeformerMapImageType.Robe)!;
+
+        var imported = NewMap(1, 1);
+        DeformerMapImageConverter.ImportFromImage(imported, skin.Pixels, robe.Pixels, skin.Width, skin.Height);
+
+        imported.HasRobeChannel.Should().Be(RobeChannel.Present);
+        var line = imported.ScanLines.Should().ContainSingle().Subject;
+        line.RobeChannel.Should().Be(RobeChannel.Present);
+        line.UncompressedPixels.Should().Equal(1, 2, 3, 0x80, 0x80, 0x80, 4, 5, 6, 0x80, 0x80, 0x80);
+
+        // image -> map -> image gives back both images.
+        DeformerMapImageConverter.ToImage(imported, DeformerMapImageType.Skin)!.Pixels.Should().Equal(skin.Pixels);
+        DeformerMapImageConverter.ToImage(imported, DeformerMapImageType.Robe)!.Pixels.Should().Equal(robe.Pixels);
     }
 
     [Fact]
@@ -136,7 +185,7 @@ public class DeformerMapImageConverterTests
         ];
 
         DeformerMapImageConverter.ToImage(map, DeformerMapImageType.Skin)!.Pixels.Should().Equal(1, 2, 3, 1, 2, 3, 4, 5, 6, 4, 5, 6);
-        DeformerMapImageConverter.ToImage(map, DeformerMapImageType.Robe)!.Pixels.Should().Equal(7, 8, 9, 7, 8, 9, 0, 0, 0, 0, 0, 0);
+        DeformerMapImageConverter.ToImage(map, DeformerMapImageType.Robe)!.Pixels.Should().Equal(7, 8, 9, 7, 8, 9, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80);
     }
 
     [Fact]
@@ -279,7 +328,7 @@ public class DeformerMapImageConverterTests
         map.HasRobeChannel.Should().Be(RobeChannel.Dropped);
         map.ScanLines[0].RobeChannel.Should().Be(RobeChannel.Dropped);
         map.ScanLines[0].UncompressedPixels.Should().HaveCount(6);
-        DeformerMapImageConverter.ToImage(map, DeformerMapImageType.Robe)!.Pixels.Should().OnlyContain(b => b == 0);
+        DeformerMapImageConverter.ToImage(map, DeformerMapImageType.Robe)!.Pixels.Should().Equal(0x80, 0x80, 0x80, 0x80, 0x80, 0x80);
     }
 
     [Fact]
