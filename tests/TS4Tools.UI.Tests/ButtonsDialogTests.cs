@@ -200,4 +200,64 @@ public sealed class ButtonsDialogTests
             settings.Close();
         }
     });
+
+    /// <summary>
+    /// The licence button of the settings window says when the page did not open (issue #377): the window has no
+    /// status bar, so the URL and the cause come as a message whose text can be copied.
+    /// </summary>
+    [Fact]
+    public Task SettingsLicence_TheOpenFails_AMessageGivesTheUrlAndTheCause() => HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(async () =>
+    {
+        var targets = new List<string>();
+        var settings = new SettingsWindow
+        {
+            OpenLicence = target =>
+            {
+                targets.Add(target);
+                return Task.FromResult<string?>("The program that opens it ended with code 3.");
+            },
+        };
+        settings.Show();
+        try
+        {
+            await AssertTextCanBeSelectedAsync(_ => settings.OpenLicenceAsync(),
+                $"Could not open the licence {MainWindowViewModel.LicenceUrl}: The program that opens it ended with code 3. "
+                + "Open it in a web browser.", "Licence", settings);
+            targets.Should().Equal(MainWindowViewModel.LicenceUrl);
+        }
+        finally
+        {
+            settings.Close();
+        }
+    });
+
+    [Fact]
+    public Task SettingsLicence_TheOpenWorks_NoMessage() => HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(async () =>
+    {
+        var targets = new List<string>();
+        var settings = new SettingsWindow
+        {
+            OpenLicence = target =>
+            {
+                targets.Add(target);
+                return Task.FromResult<string?>(null);
+            },
+        };
+        settings.Show();
+        try
+        {
+            // The open of the test returns a completed task, so a message would be open when the call returns. The
+            // look comes before the await: a message that nothing closes would make the await wait with no end.
+            var open = settings.OpenLicenceAsync();
+
+            settings.OwnedWindows.Should().BeEmpty("an open that worked shows no message");
+            open.IsCompleted.Should().BeTrue("nothing is left to wait for");
+            await open;
+            targets.Should().Equal(MainWindowViewModel.LicenceUrl);
+        }
+        finally
+        {
+            settings.Close();
+        }
+    });
 }

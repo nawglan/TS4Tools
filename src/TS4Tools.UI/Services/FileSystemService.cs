@@ -106,8 +106,12 @@ public sealed class FileSystemService : IFileSystemService
     /// (also through a symbolic link) has the Directory flag, and anything else (a file, a link to a file, a broken
     /// link) is a file. A path that ends in a directory separator names a folder only: File.Exists answers false for
     /// <c>x.package/</c> or <c>link-to-file/</c>, so such a path without the Directory flag is
-    /// <see cref="PathKind.None"/>. A path that the system refuses (invalid characters, too long, no access) is
-    /// <see cref="PathKind.None"/>, as Directory.Exists and File.Exists answer false for it.
+    /// <see cref="PathKind.None"/>. A path that the system refuses as a path (invalid characters, too long) is
+    /// <see cref="PathKind.None"/>, as Directory.Exists and File.Exists answer false for it. A query that the system
+    /// does not answer (no permission, for example below a folder that the user cannot search, or an IO error) is
+    /// <see cref="PathKind.Inaccessible"/> (issue #377): Directory.Exists and File.Exists answer false for it too, and
+    /// the import treats it as <see cref="PathKind.None"/>, but Tools > Open Kept Edits Folder says that it could not
+    /// look at the folder, not that the folder does not exist.
     /// </remarks>
     public Task<IReadOnlyList<PathKind>> GetPathKindsAsync(IReadOnlyList<string> paths,
         IProgress<int>? progress = null, CancellationToken cancellationToken = default)
@@ -140,12 +144,30 @@ public sealed class FileSystemService : IFileSystemService
                 : Path.EndsInDirectorySeparator(path) ? PathKind.None
                 : PathKind.File;
         }
-        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or IOException
-            or UnauthorizedAccessException or System.Security.SecurityException)
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException
+            || IsRefusedName(ex))
         {
             return PathKind.None;
         }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+            or System.Security.SecurityException)
+        {
+            return PathKind.Inaccessible;
+        }
     }
+
+    /// <summary>
+    /// True for the plain <see cref="IOException"/> that Windows gives for a name that it refuses: a character such as
+    /// <c>|</c> or <c>*</c>, or a name that is longer than the file system takes (ERROR_INVALID_NAME, 123, and
+    /// ERROR_BAD_PATHNAME, 161, as the HRESULT of a Win32 error). No file or folder can have such a path, so it is
+    /// <see cref="PathKind.None"/> and not a query that the system did not answer. Linux and macOS give an
+    /// <see cref="ArgumentException"/> or a <see cref="PathTooLongException"/> for the paths that they refuse, and no
+    /// error of theirs has one of these values. The codes come from the .NET source (the attribute query of
+    /// <c>FileSystem.Windows.cs</c> throws for each error that is not "not found"). The test of this is
+    /// <c>FileSystemService_GetPathKindsAsync_APathThatTheSystemRefusesAsAPath_IsNone</c>.
+    /// </summary>
+    private static bool IsRefusedName(Exception ex) =>
+        ex is IOException && ex.HResult is unchecked((int)0x8007007B) or unchecked((int)0x800700A1);
 
     /// <inheritdoc />
     public Task DeleteFileAsync(string path)
@@ -206,11 +228,12 @@ public sealed class FileSystemService : IFileSystemService
     /// <inheritdoc />
     /// <remarks>
     /// The match is simple (<see cref="MatchType.Simple"/>): with the Win32 match of Windows, <c>*.bin</c> also takes
-    /// <c>x.bin2</c>, and <c>?</c> also takes no character at the end of a name. A folder that cannot be read (also a
-    /// folder below it) gives no error.
+    /// <c>x.bin2</c>, and <c>?</c> also takes no character at the end of a name. The listing does not skip what the
+    /// system refuses (<see cref="EnumerationOptions.IgnoreInaccessible"/> is off): with it on, a folder that cannot be
+    /// read gives an empty list with no error, and the caller would take the folder for an empty one (issue #377).
     /// </remarks>
-    public Task<IReadOnlyList<string>> GetFileNamesAsync(string folder, string searchPattern)
-        => Task.Run<IReadOnlyList<string>>(() =>
+    public Task<IReadOnlyList<string>?> GetFileNamesAsync(string folder, string searchPattern)
+        => Task.Run<IReadOnlyList<string>?>(() =>
         {
             Work(nameof(GetFileNamesAsync), folder);
             try
@@ -218,7 +241,7 @@ public sealed class FileSystemService : IFileSystemService
                 var options = new EnumerationOptions
                 {
                     MatchType = MatchType.Simple,
-                    IgnoreInaccessible = true,
+                    IgnoreInaccessible = false,
                     RecurseSubdirectories = false,
                 };
                 return Directory.EnumerateFiles(folder, searchPattern, options)
@@ -229,8 +252,12 @@ public sealed class FileSystemService : IFileSystemService
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
                 or NotSupportedException or System.Security.SecurityException)
             {
-                // DirectoryNotFoundException is an IOException: a missing folder gives an empty list.
-                return [];
+                // No folder with that path (it is missing, a file has the path, or the system refuses the path): an
+                // empty list. The systems do not agree on the exception for a path that is a file, so the folder is
+                // looked for here. A folder that is there and gave an error could not be listed: null. A path that
+                // the system does not let the application look at (below a folder that the user cannot search) can
+                // be a folder with files too, so it gives null as well: Directory.Exists answers false for it.
+                return KindOf(folder) is PathKind.Directory or PathKind.Inaccessible ? null : [];
             }
         });
 

@@ -425,6 +425,71 @@ public class FileSystemServiceTests
         }
     }
 
+    /// <summary>
+    /// Issue #377: on Linux, <c>new FileInfo(path).Attributes</c> throws <see cref="UnauthorizedAccessException"/> for a
+    /// path below a folder that the user cannot search (stat gives EACCES). Such a path can exist, so it is
+    /// <see cref="PathKind.Inaccessible"/>, not <see cref="PathKind.None"/>. The folder itself can still be looked at.
+    /// </summary>
+    [Fact]
+    public async Task FileSystemService_GetPathKindsAsync_APathBelowAFolderThatCannotBeSearched_IsInaccessible()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Skip("the test takes the search permission of a folder, which Windows does not have");
+            return;
+        }
+        var folder = NewTempFolder();
+        var locked = Directory.CreateDirectory(Path.Combine(folder, "locked")).FullName;
+        var inner = Directory.CreateDirectory(Path.Combine(locked, "Edits")).FullName;
+        var file = Path.Combine(locked, "a.bin");
+        await File.WriteAllBytesAsync(file, [1], TestContext.Current.CancellationToken);
+        File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        try
+        {
+            if (Directory.Exists(inner)) Assert.Skip("the user of the test can search every folder (root)");
+
+            var kinds = await FileSystemService.Instance.GetPathKindsAsync(
+                [inner, file, Path.Combine(locked, "none"), locked]);
+
+            kinds.Should().Equal(PathKind.Inaccessible, PathKind.Inaccessible, PathKind.Inaccessible, PathKind.Directory);
+        }
+        finally
+        {
+            File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task FileSystemService_GetPathKindsAsync_APathThatTheSystemRefusesAsAPath_IsNone()
+    {
+        var folder = NewTempFolder();
+        try
+        {
+            // A name of 300 characters is longer than a name may be on the file systems of all three systems
+            // (PathTooLongException on Linux and macOS, and on Windows the plain IOException of a name that the
+            // system refuses: both still mean "no such path"), and a NUL character is in no path (ArgumentException).
+            var kinds = await FileSystemService.Instance.GetPathKindsAsync(
+                [Path.Combine(folder, new string('a', 300)), Path.Combine(folder, "a\0b")]);
+
+            kinds.Should().Equal(PathKind.None, PathKind.None);
+
+            if (OperatingSystem.IsWindows())
+            {
+                // Windows takes no '|' in a name, and reports it only when the query runs. On Linux and macOS such a
+                // name is a valid one.
+                (await FileSystemService.Instance.GetPathKindsAsync([Path.Combine(folder, "a|b")]))
+                    .Should().Equal(PathKind.None);
+                (await FileSystemService.Instance.GetFileNamesAsync(Path.Combine(folder, "a|b"), "*"))
+                    .Should().BeEmpty("no folder can have this path");
+            }
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
     [Fact]
     public async Task FileSystemService_GetFileNamesAsync_GivesTheNamesOfTheMatchingFiles_AndNothingForAMissingFolder()
     {
@@ -909,6 +974,70 @@ public class FileSystemServiceTests
         }
     }
 
+    /// <summary>
+    /// A folder that exists and cannot be listed gives null, and not an empty list (issue #377): the caller must not
+    /// take it for an empty folder. A path with no folder (missing, or a file) gives an empty list.
+    /// </summary>
+    [Fact]
+    public async Task FileSystemService_GetFileNamesAsync_AFolderThatCannotBeListed_GivesNull()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Skip("the test takes the permission away with a Unix file mode");
+            return;
+        }
+        Assert.SkipWhen(Environment.IsPrivilegedProcess, "a privileged process can list any folder");
+        var root = NewTempFolder();
+        var locked = Path.Combine(root, "locked");
+        try
+        {
+            WriteFile(root, "a.txt");
+            WriteFile(root, "locked", "S4_b.txt");
+            File.SetUnixFileMode(locked, UnixFileMode.None);
+
+            (await FileSystemService.Instance.GetFileNamesAsync(locked, "S4_*")).Should().BeNull();
+            (await FileSystemService.Instance.GetFileNamesAsync(Path.Combine(root, "none"), "*")).Should().BeEmpty();
+            (await FileSystemService.Instance.GetFileNamesAsync(Path.Combine(root, "a.txt"), "*")).Should().BeEmpty();
+        }
+        finally
+        {
+            File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// A folder below a folder that the user cannot search gives null too: the system does not say if it exists, and
+    /// it can hold files. Directory.Exists answers false for such a path, so an empty list would say "no file" for a
+    /// folder that could not be listed.
+    /// </summary>
+    [Fact]
+    public async Task FileSystemService_GetFileNamesAsync_AFolderBelowAFolderThatCannotBeSearched_GivesNull()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Skip("the test takes the permission away with a Unix file mode");
+            return;
+        }
+        Assert.SkipWhen(Environment.IsPrivilegedProcess, "a privileged process can search any folder");
+        var root = NewTempFolder();
+        var locked = Path.Combine(root, "locked");
+        try
+        {
+            WriteFile(root, "locked", "inner", "S4_b.txt");
+            File.SetUnixFileMode(locked, UnixFileMode.None);
+
+            (await FileSystemService.Instance.GetFileNamesAsync(Path.Combine(locked, "inner"), "S4_*")).Should().BeNull();
+            (await FileSystemService.Instance.GetFileNamesAsync(Path.Combine(locked, "none"), "S4_*")).Should().BeNull(
+                "the system does not say that no folder has this path");
+        }
+        finally
+        {
+            File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     [Fact]
     public async Task FileSystemService_GetFilesRecursiveAsync_AFolderThatCannotBeListed_FailsTheWalk()
     {
@@ -1117,6 +1246,43 @@ public class FileSystemServiceTests
         {
             Directory.Delete(root, recursive: true);
         }
+    }
+
+    /// <summary>
+    /// The real service matches the pattern with MatchCasing.PlatformDefault: letter case counts on Linux and does not
+    /// on Windows and macOS. One file and no second file that differs only in case: on a file system that ignores case
+    /// that name cannot exist.
+    /// </summary>
+    [Fact]
+    public async Task FileSystemService_GetFileNamesAsync_PatternCaseFollowsTheSystem()
+    {
+        var folder = NewTempFolder();
+        try
+        {
+            await File.WriteAllBytesAsync(Path.Combine(folder, "Edit.bin"), [1], TestContext.Current.CancellationToken);
+
+            (await FileSystemService.Instance.GetFileNamesAsync(folder, "Edit.*")).Should().Equal("Edit.bin");
+            // The rule is stated here from the system, and not taken from the mock: the test of the mock below
+            // compares the mock with it.
+            (await FileSystemService.Instance.GetFileNamesAsync(folder, "EDIT.*")).Should().Equal(
+                OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? ["Edit.bin"] : []);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    /// <summary>The mock gives the same answer as <see cref="FileSystemService_GetFileNamesAsync_PatternCaseFollowsTheSystem"/>.</summary>
+    [Fact]
+    public async Task MockFileSystemService_GetFileNamesAsync_PatternCaseFollowsTheSystem()
+    {
+        var mock = new MockFileSystemService();
+        mock.SetupFile("/mock/folder/Edit.bin", [1]);
+
+        (await mock.GetFileNamesAsync("/mock/folder", "Edit.*")).Should().Equal("Edit.bin");
+        (await mock.GetFileNamesAsync("/mock/folder", "EDIT.*")).Should().Equal(
+            OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? ["Edit.bin"] : []);
     }
 
     /// <summary>A progress that reports on the thread of the work (<see cref="Progress{T}"/> would post).</summary>

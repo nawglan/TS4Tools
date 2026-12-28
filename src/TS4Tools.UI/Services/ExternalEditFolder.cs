@@ -5,11 +5,18 @@ namespace TS4Tools.UI.Services;
 /// the copy of data that a helper returned and that was not applied (<see cref="ExternalEditFile"/>), and the file of
 /// the hex editor of a row of the property grid (<c>BinaryPropertyEditorControl.RunHexEditAsync</c>). The folder
 /// is <c>&lt;Documents&gt;/TS4Tools/Edits</c>. A file that holds no edit that was not applied is deleted after the
-/// run. Other files stay in the folder: a kept edit, the file of a run that did not end (the window closed while the
-/// program was open, or the application or the computer stopped), the file of the hex editor of a row when the hex
-/// editor gave the file to a program that the application could not wait for (that program can still have the file
-/// open), and a file that the application could not delete and that the program wrote to later. The application
-/// never deletes these files. The user can delete them.
+/// run. When that delete fails (a sync client holds the file), the application deletes the file again when the
+/// window closes, unless the program wrote to it since or its write time cannot be read. When that delete has not
+/// ended when the window closes, the application does the same delete again then, with no look at the write time.
+/// The file of a helper run that returned changed data is the exception: it is deleted, in each of these cases, only
+/// while it has the write time of the read of its data (<see cref="ExternalEditFileCleanup"/>). Other files stay in the folder: a kept edit, the file of a run that did
+/// not end (the window closed while the program was open, or the application or the computer stopped), the file of
+/// the hex editor of a row when the hex editor gave the file to a program that the application could not wait for
+/// (that program can still have the file open), the file of a helper run whose changed data was neither applied nor
+/// declined and could not be stored in a copy, when its delete failed (it can be the only copy of that data), a file
+/// that the application could not delete and that the program wrote to later or whose write time it could not read,
+/// and a file that the application could
+/// not delete at the close of the window either. The application never deletes these files. The user can delete them.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -35,6 +42,25 @@ internal static class ExternalEditFolder
 {
     /// <summary>The name of the folder of kept edits in the folder <see cref="UserDataFolder.AppFolderName"/>.</summary>
     internal const string FolderName = "Edits";
+
+    /// <summary>
+    /// The sentence that each text about a file that stays in its folder has at its end: it names the command that
+    /// leads back to the file (issue #377). One constant, so that the texts cannot differ. The texts are the status
+    /// and the notice of a kept edit (<c>... kept: &lt;path&gt;. </c> and then this sentence), the status of a file
+    /// of an editor or a helper that was kept because it can hold changes
+    /// (<c>MainWindowViewModel.MaybeKeptMessage</c>), the notice of the hex editor of a row that started no program
+    /// to wait for, and the question of a close of the window while a program is open. It has no dot at its end, as
+    /// a status line has none.
+    /// </summary>
+    /// <remarks>
+    /// The sentence does not say that the command opens the folder of the file. A kept file is in the temporary folder
+    /// when the folder of kept edits took no file, and the command then opens the folder of kept edits when that one
+    /// exists, and its status names the temporary folder and the count of such files there.
+    /// </remarks>
+    internal const string KeptFileHint = "Find it later with Tools > Open Kept Edits Folder";
+
+    /// <summary><see cref="KeptFileHint"/> for a text about two or more files.</summary>
+    internal const string KeptFilesHint = "Find them later with Tools > Open Kept Edits Folder";
 
     /// <summary>
     /// The folder of kept edits, <c>&lt;Documents&gt;/TS4Tools/Edits</c>, or null when the system gives no Documents
@@ -85,11 +111,14 @@ internal static class ExternalEditFolder
     /// <param name="data">The data. It must not change until the returned task ends.</param>
     /// <param name="beforeWrite">Gets the path before each write, so that a caller that must delete the file after a
     /// failure knows it; null for none.</param>
+    /// <param name="cleanup">Deletes the file that a failed write in the folder of kept edits left, and deletes it
+    /// again when the window closes if that delete failed or has not ended then (issue #377); null deletes it with
+    /// <paramref name="fileSystem"/> alone.</param>
     /// <returns>The path of the written file.</returns>
     /// <exception cref="IOException">The write in the temporary folder failed too.</exception>
     /// <exception cref="UnauthorizedAccessException">The write in the temporary folder failed too.</exception>
     internal static async Task<string> WriteNewFileAsync(IFileSystemService fileSystem, string fileName,
-        ReadOnlyMemory<byte> data, Action<string>? beforeWrite = null)
+        ReadOnlyMemory<byte> data, Action<string>? beforeWrite = null, ExternalEditFileCleanup? cleanup = null)
     {
         var folder = await ForRunAsync(fileSystem);
         var temp = fileSystem.GetTempPath();
@@ -106,7 +135,7 @@ internal static class ExternalEditFolder
             {
                 // The folder exists but takes no new file (full drive, no permission). A part of the data can be in
                 // the file, and the file holds no edit: it goes.
-                await fileSystem.DeleteFileAsync(path);
+                await (cleanup?.DeleteAsync(fileSystem, path) ?? fileSystem.DeleteFileAsync(path));
                 path = fileSystem.CombinePath(temp, fileName);
             }
         }

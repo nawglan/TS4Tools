@@ -157,6 +157,57 @@ The folders of a Batch Import in the application (#335):
   access) is not left out: it counts as a folder that cannot be read, so no file is added and the reason names the
   link. Hidden files are listed, as before.
 
+The files of external edits and the commands that open a folder or a page (#377):
+
+- A status or a notice that names a kept file ends with a new sentence: `Find it later with Tools > Open Kept Edits
+  Folder`. For example: `Text editor error: the file is in use. The edited data was kept: <file>. Find it later with
+  Tools > Open Kept Edits Folder`. The texts with `The file of the editor was kept, because it can hold changes:
+  <file>` and `The file of the helper was kept, ...` get the same sentence, and so does the notice of a row of the
+  property grid with its dialog. 0.7.0 ended these texts with the path. A script or a user that reads the path from
+  the end of the text must take the new sentence off. Two more texts about a file that stays in the folder get the
+  sentence: the notice `Hex edit of <row>: the hex editor started no program to wait for, ...` ends with `The file
+  stays where it is. Find it later with Tools > Open Kept Edits Folder`, and the question of a close of the window
+  while a program is open says it after `you can import it later.` (for two or more files: `Find them later with
+  ...`).
+- Tools > Open Kept Edits Folder says how many files of external edits the folder holds, also when it holds none:
+  `Opened the folder of kept edits: <folder>. It holds 2 files of external edits`. The application offers no cleanup
+  of the folder (DECISIONS.md, D-0021), so the count shows every file that stays there: the kept edits, the files
+  that a crash or a run that did not end left, and the files that the application could not delete. When the folder
+  exists and its files cannot be listed, the status says `The application could not list its files`. When the files
+  of the temporary folder cannot be listed (the list fails, or the system does not let the application look at the
+  folder), the status says `The application could not list the temporary folder <folder>`. 0.7.0 counted such a
+  temporary folder as one with no file.
+- When no folder is opened, the status gives the exact reason. 0.7.0 said `(it does not exist)` in each case. Now a
+  file with the path of the folder gives `<folder> is a file, not a folder`, and a folder that the system does not
+  let the application look at gives `The application could not look at <folder>`.
+- An open of a folder or a page that fails after its start now gives a status. On Linux and macOS, the system opens
+  a folder or a page through a program (`xdg-open`, `open`). The application waits up to 2 seconds for the end of
+  that program, and an exit code that is not 0 is a failure: `Could not open the folder <folder>: The program that
+  opens it ended with code 3. Open it in the file manager`. 0.7.0 said `Opened the folder ...` then. The status line
+  of the command comes when the program ended, at most 2 seconds later. The exit codes of these programs were not
+  tested on a real failure, and Windows is not changed: there the system reports a failure at the start.
+- Help > Contents, the link of the licence (Help > Licence, and the licence button of the settings), the download
+  link of an update at the start and the "Visit Download Page" button of Help > Check for Updates say when the open
+  failed. 0.7.0 ignored the failure, and Help > Contents said `Opened help`. The texts are `Could not open the help
+  <file or URL>: <cause>. Open it in a web browser`, `Could not open the licence <URL>: ...` and `Could not open the
+  download site <URL>: ...`. The settings window shows the text of the licence as a message, because it has no status
+  bar. An open that works gives the status of 0.7.0.
+- Some files that hold no edit no longer stay in `<Documents>/TS4Tools/Edits`. The application deletes them again
+  when the window closes, as 0.7.0 did only for the files of the text editor and the hex editor of a resource:
+  - the file of a helper, or of the hex editor of a row of the property grid, whose delete after the run failed,
+    for example because a sync client held the file;
+  - the file of a helper, or of the hex editor of a row of the property grid, whose delete still waited for a slow
+    or network Documents folder when the window closed (0.7.0 could leave it, #374);
+  - the part of a file that a failed write left in the folder.
+
+  After a delete that failed, a file that the program wrote to since, or whose write time cannot be read, stays: it
+  can hold an edit. A delete that still waited when the window closed is done again with no look at the write time.
+  The one exception is the file of a helper that returned changed data: it is deleted, also then, only while it
+  has the write time that it had when its data was read.
+  A file that can hold an edit that was not applied is never deleted, as before. For example, the file of a helper
+  whose changed data was neither applied nor declined and could not be written to a copy stays when its delete
+  failed.
+
 ### Additions
 
 - With `--json`, `simdata check` and `simdata update` write one finding with the new status `unread-module-tuning`
@@ -215,14 +266,6 @@ The folder of the files of external edits (#179):
 - The text editor and the hex editor get the path of the file in quotes when the path has white space, also with
   the "wants quotes" setting off. The path of a Documents folder often has a space on Windows, and without quotes
   the editor opens no file. A path with no white space follows the setting, as before.
-- Tools > Open Kept Edits Folder opens the folder in the file manager. It also counts the files of external edits in
-  the temporary folder: files of 0.6.2 and earlier, and files that went there because the folder took no file. When
-  the temporary folder holds such files, the status says how many. When the folder does not exist and the temporary
-  folder holds such files, the command opens the temporary folder. When the folder does not exist and the temporary
-  folder holds no such file, the command opens nothing and the status says where it looked. A folder that exists is
-  opened also when it is empty. When the start of the file manager fails, the status names the folder
-  and the cause. The count leaves out a helper file that 0.6.1 kept for a resource with a name, because the name of
-  such a file can be the name of an export.
 - The file of Edit > Open in Text Editor (the preview text) stays in the temporary folder. It never holds an edit.
 
 Blend geometry (BGEO, type `0x067CAA11`, issue #104):
@@ -442,6 +485,14 @@ The close of the main window while an external program is open (#324):
   SimData have one key, these texts give the place of each ("2nd of 2 with this key"). A save after the review does
   not stop the write. A SimData that is not written keeps a notice that a check made after the review. The menu item
   has a tooltip with the rule for what the command covers.
+- Tools > Open Kept Edits Folder opens the folder of kept files of external edits in the file manager (#179). It
+  also counts the files of external edits in the temporary folder: files of 0.6.2 and earlier, and files that went there because the folder took no file. When
+  the temporary folder holds such files, the status says how many. When the folder does not exist and the temporary
+  folder holds such files, the command opens the temporary folder. When the folder does not exist and the temporary
+  folder holds no such file, the command opens nothing and the status says where it looked. A folder that exists is
+  opened also when it is empty. When the start of the file manager fails, the status names the folder
+  and the cause. The count leaves out a helper file that 0.6.1 kept for a resource with a name, because the name of
+  such a file can be the name of an export.
 
 ## 0.6.2
 

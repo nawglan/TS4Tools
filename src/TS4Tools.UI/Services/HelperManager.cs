@@ -439,7 +439,30 @@ public sealed class HelperExecutionResult
     /// (legacy_references/Sims4Tools/s4pi Extras/Helpers/Helpers.cs lines 187-188 and 203).
     /// </summary>
     public HelperUnreadFile? UnreadFile { get; init; }
+
+    /// <summary>
+    /// The file of a run that returned changed data (<see cref="ModifiedData"/> differs from the data that the helper
+    /// received), with its write time at the read of that data; else null. It is null too when that write time
+    /// could not be read: nothing can then tell if a program wrote to the file later, so no caller may delete it.
+    /// The helper deleted the file one time before it returned, and that delete can have failed (a sync client held
+    /// the file). A failed delete leaves the file: it can be the only copy of the data, and the caller has not
+    /// applied that data yet. A caller that applied, declined or stored the data can delete the file again with
+    /// <see cref="ExternalEditFileCleanup.DeleteIfNotWrittenSinceAsync"/> (issue #377). A file that is gone makes
+    /// that delete a no-op. No legacy counterpart: legacy deletes the file once and reports nothing about it
+    /// (legacy_references/Sims4Tools/s4pi Extras/Helpers/Helpers.cs lines 201-204).
+    /// </summary>
+    public HelperRunFile? RunFile { get; init; }
 }
+
+/// <summary>
+/// The file of a helper run that returned changed data, and the write time that the file had when the data was read.
+/// The two go together: a second delete of the file is right only while the file still has this write time. A
+/// program can save into the file after the helper ended (a helper that only starts another program, for example),
+/// and the file then holds data that nothing read.
+/// </summary>
+/// <param name="Path">The path of the file.</param>
+/// <param name="WriteTimeUtc">The write time of the file in UTC, read right before its data was read.</param>
+public sealed record HelperRunFile(string Path, DateTime WriteTimeUtc);
 
 /// <summary>
 /// A helper file that was kept because it can hold changes that nothing read: the read of the file after the helper
@@ -670,6 +693,18 @@ public sealed class HelperInstance
     /// <paramref name="processExited"/> is. If it throws, the exception is ignored and the file is still deleted.
     /// No legacy counterpart: legacy blocks its window.
     /// </param>
+    /// <param name="fileCleanup">
+    /// Deletes the file of the run when it holds nothing to keep, with <see cref="FileSystem"/>, and deletes it again
+    /// when the owner of the cleanup ends (the window closes), if the delete failed (a sync client holds the file) or
+    /// has not ended then (issue #377). A file whose delete failed is not deleted again when the program wrote to it
+    /// since, or when its write time cannot be read. Null deletes the file with <see cref="FileSystem"/> alone: a failed delete then
+    /// leaves the file. The file of a run that returns changed data does not go to the cleanup here: the caller has
+    /// not applied that data yet, so the file is deleted one time, and a failed delete leaves it. The result names
+    /// that file (<see cref="HelperExecutionResult.RunFile"/>), so that the caller can give it to the cleanup when the
+    /// data is applied, declined or stored. No legacy counterpart: legacy deletes the file once, in a finally block,
+    /// and keeps no list of files that stay (legacy_references/Sims4Tools/s4pi Extras/Helpers/Helpers.cs lines
+    /// 201-204).
+    /// </param>
     /// <returns>
     /// The result. After a normal exit it holds data when the helper can have changed it: the write time of its file
     /// changed or cannot be read, the helper ignores the write time, or it uses the clipboard. That data can be the
@@ -690,13 +725,15 @@ public sealed class HelperInstance
         Action? processExited = null,
         TimeProvider? clock = null,
         Action<string?>? processStarted = null,
-        Action? nothingToApply = null)
+        Action? nothingToApply = null,
+        ExternalEditFileCleanup? fileCleanup = null)
     {
         var exited = OnCallerContext(processExited);
         var started = OnCallerContext(processStarted);
         var nothing = OnCallerContext(nothingToApply);
         return UsesFileExport
-            ? await ExecuteWithFileAsync(resourceData, resourceName, properties, started, exited, clock, nothing)
+            ? await ExecuteWithFileAsync(resourceData, resourceName, properties, started, exited, clock, nothing,
+                fileCleanup)
             : await ExecuteWithClipboardAsync(resourceData, properties, clipboard, started, exited);
     }
 
@@ -778,7 +815,8 @@ public sealed class HelperInstance
         Action<string?>? processStarted,
         Action? processExited,
         TimeProvider? clock,
-        Action? nothingToApply)
+        Action? nothingToApply,
+        ExternalEditFileCleanup? fileCleanup)
     {
         // True when the result holds data of the file that differs from the data of the resource: the caller still has
         // to apply it. Data that the helper returned as it received it is no edit (the caller compares too).
@@ -807,7 +845,7 @@ public sealed class HelperInstance
             // when that folder takes no file). The path is known before each write, so that the finally block deletes
             // a file that a failed write left.
             tempFile = await ExternalEditFolder.WriteNewFileAsync(FileSystem, fileName,
-                resourceData.ToArray(), path => tempFile = path);
+                resourceData.ToArray(), path => tempFile = path, fileCleanup);
             lastWriteTime = await FileSystem.GetLastWriteTimeUtcAsync(tempFile);
 
             // Expand command line
@@ -844,12 +882,16 @@ public sealed class HelperInstance
             // Check for modifications. A file that is gone is read too, as before: the read fails and says so.
             if (state != HelperFileState.NoChanges)
             {
+                // The write time comes before the data: a save during or after the read then shows as a newer time,
+                // and the caller does not delete the file again (HelperRunFile.WriteTimeUtc).
+                var readTime = await TryReadWriteTimeAsync(tempFile);
                 var modifiedData = await FileSystem.ReadAllBytesAsync(tempFile);
                 returnsData = !modifiedData.AsSpan().SequenceEqual(resourceData.Span);
                 return new HelperExecutionResult
                 {
                     Success = true,
-                    ModifiedData = modifiedData
+                    ModifiedData = modifiedData,
+                    RunFile = returnsData && readTime is { } time ? new HelperRunFile(tempFile, time) : null
                 };
             }
 
@@ -876,7 +918,9 @@ public sealed class HelperInstance
         finally
         {
             // Delete the file of the run, unless it is kept. The delete does nothing for a missing file and ignores a
-            // failure. The try block is for a fault of the service itself: no cleanup error may leave this method.
+            // failure. The cleanup of the caller looks for the file afterward and deletes it again when the window
+            // closes, also when the window closes during the delete (issue #377). The try block is for a fault of the
+            // service itself: no cleanup error may leave this method.
             try
             {
                 if (keptFile == null && tempFile != null)
@@ -893,13 +937,36 @@ public sealed class HelperInstance
                         // The file holds nothing to keep: it goes in every case.
                     }
 
-                    await FileSystem.DeleteFileAsync(tempFile);
+                    // The cleanup deletes a file again when the window closes, so it gets only a file that holds
+                    // nothing to keep. A file whose data the caller still has to apply (returnsData) is deleted one
+                    // time here, as before issue #377: when that delete fails and the caller then can neither apply
+                    // the data nor write its copy, the file is the only copy of the edit, and it must stay. The
+                    // result names the file (RunFile): the caller gives it to the cleanup when the data is safe.
+                    await (returnsData || fileCleanup == null
+                        ? FileSystem.DeleteFileAsync(tempFile)
+                        : fileCleanup.DeleteAsync(FileSystem, tempFile));
                 }
             }
             catch
             {
                 // Ignore cleanup errors
             }
+        }
+    }
+
+    /// <summary>
+    /// The write time of the file of the run, or null when it cannot be read. Every failure gives null, as in
+    /// <see cref="CheckFileAsync"/>: the time is then not known, and the result names no file to delete again.
+    /// </summary>
+    private async Task<DateTime?> TryReadWriteTimeAsync(string file)
+    {
+        try
+        {
+            return await WriteTimeReader(file);
+        }
+        catch (Exception)
+        {
+            return null;
         }
     }
 
@@ -1002,6 +1069,8 @@ public sealed class HelperInstance
     /// Documents folder, which can be a network share, so each call runs off the calling thread (GitHub issue 374,
     /// see the remarks of <see cref="IFileSystemService"/>). The real service by default. Tests can replace it. The
     /// view model does not give its own service here: its tests run helpers on real files with a mock file system.
+    /// The delete of the file through the cleanup of the caller (the fileCleanup parameter of
+    /// <see cref="ExecuteAsync"/>) uses this service too, also when the window closes.
     /// </summary>
     internal IFileSystemService FileSystem { get; set; } = FileSystemService.Instance;
 

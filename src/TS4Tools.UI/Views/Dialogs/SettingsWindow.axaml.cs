@@ -277,25 +277,39 @@ public partial class SettingsWindow : Window
     /// Opens the GPLv3 license in the default browser.
     /// </summary>
     /// <remarks>
-    /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs HelpLicence() lines 2541-2561
+    /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs HelpLicence() lines 2541-2561. Planned difference from
+    /// legacy: legacy gives the URL to <c>Help.ShowHelp</c> (line 2560) and does not look at a result. Here an open
+    /// that fails gives a message with the URL
+    /// and the cause (<see cref="SystemOpener"/>, issue #377), so that the user can open the page in a browser. This
+    /// window has no status bar, so the message is a dialog.
     /// </remarks>
-    private void LicenseButton_Click(object? sender, RoutedEventArgs e)
+    private async void LicenseButton_Click(object? sender, RoutedEventArgs e)
     {
-        const string licenseUrl = "https://www.gnu.org/licenses/gpl-3.0.html";
         try
         {
-            var psi = new System.Diagnostics.ProcessStartInfo
-            {
-                FileName = licenseUrl,
-                UseShellExecute = true
-            };
-            System.Diagnostics.Process.Start(psi);
+            await OpenLicenceAsync();
         }
-        catch
+        catch (Exception ex)
         {
-            // Ignore errors opening URL - user can navigate manually
+            // An event handler must not end the application: the page did not open, and the user can open it by hand.
+            Debug.WriteLine($"[TS4Tools] Could not open the licence: {ErrorText.Of(ex)}");
         }
     }
+
+    /// <summary>
+    /// Opens the licence page, and shows <see cref="MainWindowViewModel.LicenceNotOpenedMessage"/> when that failed:
+    /// the text of the status of Help > Licence, with a dot at its end because it is a message.
+    /// </summary>
+    internal async Task OpenLicenceAsync()
+    {
+        if (await OpenLicence(MainWindowViewModel.LicenceUrl) is { } error)
+        {
+            await ButtonsDialog.ShowMessageAsync(this, MainWindowViewModel.LicenceNotOpenedMessage(error) + ".", "Licence");
+        }
+    }
+
+    /// <summary>Opens the licence page; null for success, else the cause (replaceable for tests).</summary>
+    internal Func<string, Task<string?>> OpenLicence { get; set; } = SystemOpener.Instance.OpenAsync;
 
     /// <summary>
     /// Loads helper definitions and creates UI items.

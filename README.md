@@ -71,7 +71,8 @@ The original s4pe (Sims 4 Package Editor), based on the s4pi (Sims 4 Package Int
   file there and the status bar names it. The folder also holds the file of a run that did not end (the window
   closed while the program was open, or the application or the computer stopped), and the file of the hex editor of a
   row of the property grid when the hex editor gave the file to a program that the application could not wait for.
-  The application never deletes these files. You can delete them. Tools > Open Kept Edits Folder opens the folder.
+  The application never deletes these files. You can delete them. Tools > Open Kept Edits Folder opens the folder,
+  and the status bar says how many files of edits it holds.
   When the system gives no Documents folder, or the application cannot write there, the files go to the temporary
   folder of the system. The files that 0.6.2 and earlier kept stay in the temporary folder, and the application does
   not move them. Tools > Open Kept Edits Folder says when the temporary folder holds such files

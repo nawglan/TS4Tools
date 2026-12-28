@@ -274,7 +274,7 @@ public sealed class KeptEditsFolderTests
 
         Path.GetDirectoryName(editorFile).Should().Be(MockTempFolder);
         fs.WrittenFiles.Keys.Should().NotContain(f => f.StartsWith(MockEditsFolder, StringComparison.Ordinal));
-        vm.StatusMessage.Should().Be($"Text editor error: the file is in use. The edited data was kept: {editorFile}");
+        vm.StatusMessage.Should().Be($"Text editor error: the file is in use. The edited data was kept: {editorFile}. Find it later with Tools > Open Kept Edits Folder");
         fs.BeforeReadBytes = null;
         await vm.DisposeAsync();
     }
@@ -330,10 +330,10 @@ public sealed class KeptEditsFolderTests
         string? openError = null)
     {
         var (vm, _) = await CreateAsync(fs);
-        vm.OpenFolder = folder =>
+        vm.OpenWithSystem = folder =>
         {
             opened.Add(folder);
-            return openError;
+            return Task.FromResult(openError);
         };
         return vm;
     }
@@ -356,7 +356,7 @@ public sealed class KeptEditsFolderTests
 
         opened.Should().Equal(MockEditsFolder);
         vm.StatusMessage.Should().Be(
-            $"Opened the folder of kept edits: ~{MockEditsFolder["/mock".Length..]}",
+            $"Opened the folder of kept edits: ~{MockEditsFolder["/mock".Length..]}. It holds no file of an external edit",
             "an export name in the temporary folder is no file of an external edit");
         await vm.DisposeAsync();
     }
@@ -377,8 +377,8 @@ public sealed class KeptEditsFolderTests
         await vm.OpenKeptEditsFolderCommand.ExecuteAsync(null);
 
         opened.Should().Equal(MockEditsFolder);
-        vm.StatusMessage.Should().Be(
-            $"Opened the folder of kept edits: {MockEditsFolder}. The temporary folder /tmp/mock holds {files} too");
+        vm.StatusMessage.Should().Be($"Opened the folder of kept edits: {MockEditsFolder}. It holds no file of an "
+            + $"external edit. The temporary folder /tmp/mock holds {files} too");
         await vm.DisposeAsync();
     }
 
@@ -477,10 +477,10 @@ public sealed class KeptEditsFolderTests
         Path.GetDirectoryName(editorFile).Should().Be(MockTempFolder);
         fs.WrittenFiles.Should().ContainKey(editorFile!, "the file holds an edit that was not applied");
         var opened = new List<string>();
-        vm.OpenFolder = folder =>
+        vm.OpenWithSystem = folder =>
         {
             opened.Add(folder);
-            return null;
+            return Task.FromResult<string?>(null);
         };
 
         await vm.OpenKeptEditsFolderCommand.ExecuteAsync(null);
@@ -488,6 +488,209 @@ public sealed class KeptEditsFolderTests
         opened.Should().Equal("/tmp/mock");
         vm.StatusMessage.Should().Be(
             "Opened the temporary folder /tmp/mock. It holds 1 file of an external edit. Its name starts with S4_ or ts4tools_");
+        await vm.DisposeAsync();
+    }
+    [Theory]
+    [InlineData(1, 0, "It holds 1 file of an external edit")]
+    [InlineData(2, 0, "It holds 2 files of external edits")]
+    [InlineData(1, 1, "It holds 1 file of an external edit. The temporary folder /tmp/mock holds 1 file of an "
+        + "external edit too")]
+    public async Task OpenKeptEditsFolder_TheFolderHoldsFilesOfEdits_SaysHowMany(int inFolder, int inTemp,
+        string holds)
+    {
+        // Issue #377: the application offers no cleanup of the files that a crash left in the folder, so the status
+        // shows how many there are. Other files of the folder do not count.
+        var fs = new MockFileSystemService();
+        fs.SetupDirectory(MockEditsFolder);
+        fs.SetupFile(Path.Combine(MockEditsFolder, RunFile), [1]);
+        if (inFolder > 1) fs.SetupFile(Path.Combine(MockEditsFolder, RowFile), [2]);
+        fs.SetupFile(Path.Combine(MockEditsFolder, "notes.txt"), [3]);
+        if (inTemp > 0) fs.SetupFile(Path.Combine("/tmp/mock", RunFile), [4]);
+        var opened = new List<string>();
+        var vm = await CreateForOpenAsync(fs, opened);
+
+        await vm.OpenKeptEditsFolderCommand.ExecuteAsync(null);
+
+        opened.Should().Equal(MockEditsFolder);
+        vm.StatusMessage.Should().Be($"Opened the folder of kept edits: {MockEditsFolder}. {holds}");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task OpenKeptEditsFolder_AFileHasThePathOfTheFolder_SaysSo_AndOpensNothing()
+    {
+        // DECISIONS.md D-0013 "Later facts": with a plain file in the place of the folder, the files of the edits go
+        // to the temporary folder.
+        var fs = new MockFileSystemService();
+        fs.SetupFile(MockEditsFolder, [1]);
+        var opened = new List<string>();
+        var vm = await CreateForOpenAsync(fs, opened);
+
+        await vm.OpenKeptEditsFolderCommand.ExecuteAsync(null);
+
+        opened.Should().BeEmpty();
+        vm.StatusMessage.Should().Be(
+            $"No file of an external edit is in the temporary folder /tmp/mock. {MockEditsFolder} is a file, not a folder");
+        await vm.DisposeAsync();
+    }
+
+    /// <summary>
+    /// A folder that exists and cannot be listed has no known count (issue #377): the status must not say that it
+    /// holds no file.
+    /// </summary>
+    [Theory]
+    [InlineData(true, false, "The application could not list its files")]
+    [InlineData(false, true, "It holds no file of an external edit. The application could not list the temporary folder /tmp/mock")]
+    [InlineData(true, true, "The application could not list its files. The application could not list the temporary folder /tmp/mock")]
+    public async Task OpenKeptEditsFolder_AFolderCannotBeListed_SaysSo_AndGivesNoCount(bool edits, bool temp, string end)
+    {
+        var fs = new MockFileSystemService();
+        fs.SetupDirectory(MockEditsFolder);
+        // A folder that cannot be listed holds a file of an edit: the status must not count it, and must not say "no file".
+        if (edits)
+        {
+            fs.SetupFile(Path.Combine(MockEditsFolder, RunFile), [1]);
+            fs.SetupUnlistable(MockEditsFolder);
+        }
+
+        if (temp)
+        {
+            fs.SetupFile(Path.Combine("/tmp/mock", RunFile), [2]);
+            fs.SetupUnlistable("/tmp/mock");
+        }
+
+        var opened = new List<string>();
+        var vm = await CreateForOpenAsync(fs, opened);
+
+        await vm.OpenKeptEditsFolderCommand.ExecuteAsync(null);
+
+        opened.Should().Equal(MockEditsFolder);
+        vm.StatusMessage.Should().Be($"Opened the folder of kept edits: {MockEditsFolder}. {end}");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task OpenKeptEditsFolder_TheSystemDoesNotAnswerForTheTempFolder_SaysThatItCouldNotListIt()
+    {
+        // The temporary folder is below a folder that the user cannot search, for example: a folder with files can
+        // be there, so the status must not say that it holds no file.
+        var fs = new MockFileSystemService();
+        fs.SetupDirectory(MockEditsFolder);
+        fs.SetupFile(Path.Combine("/tmp/mock", RunFile), [2]);
+        fs.SetupInaccessible("/tmp/mock");
+        var opened = new List<string>();
+        var vm = await CreateForOpenAsync(fs, opened);
+
+        await vm.OpenKeptEditsFolderCommand.ExecuteAsync(null);
+
+        opened.Should().Equal(MockEditsFolder);
+        vm.StatusMessage.Should().Be($"Opened the folder of kept edits: {MockEditsFolder}. "
+            + "It holds no file of an external edit. The application could not list the temporary folder /tmp/mock");
+        await vm.DisposeAsync();
+    }
+
+    [Theory]
+    [InlineData("none", "No file of an external edit is in {0} (it does not exist). The application could not list the temporary folder /tmp/mock")]
+    [InlineData("file", "The application could not list the temporary folder /tmp/mock. {0} is a file, not a folder")]
+    [InlineData("inaccessible", "The application could not list the temporary folder /tmp/mock. The application could not look at {0}")]
+    public async Task OpenKeptEditsFolder_NoFolder_AndTempCannotBeListed_SaysSo_AndOpensNothing(string kind, string status)
+    {
+        var fs = new MockFileSystemService();
+        if (kind == "file") fs.SetupFile(MockEditsFolder, [1]);
+        if (kind == "inaccessible") fs.SetupInaccessible(MockEditsFolder);
+        fs.SetupFile(Path.Combine("/tmp/mock", RunFile), [2]);
+        fs.SetupUnlistable("/tmp/mock");
+        var opened = new List<string>();
+        var vm = await CreateForOpenAsync(fs, opened);
+
+        await vm.OpenKeptEditsFolderCommand.ExecuteAsync(null);
+
+        opened.Should().BeEmpty();
+        vm.StatusMessage.Should().Be(string.Format(CultureInfo.InvariantCulture, status, MockEditsFolder));
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task OpenKeptEditsFolder_TheSystemDoesNotAnswerForTheFolder_SaysSo_AndOpensNothing()
+    {
+        var fs = new MockFileSystemService();
+        fs.SetupDirectory(MockEditsFolder);
+        fs.SetupInaccessible(MockEditsFolder);
+        var opened = new List<string>();
+        var vm = await CreateForOpenAsync(fs, opened);
+
+        await vm.OpenKeptEditsFolderCommand.ExecuteAsync(null);
+
+        opened.Should().BeEmpty();
+        vm.StatusMessage.Should().Be(
+            $"No file of an external edit is in the temporary folder /tmp/mock. The application could not look at {MockEditsFolder}");
+        await vm.DisposeAsync();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OpenKeptEditsFolder_TheFolderIsNoFolder_AndTempHoldsAFileOfAnEdit_OpensTemp(bool inaccessible)
+    {
+        var fs = new MockFileSystemService();
+        if (inaccessible) fs.SetupInaccessible(MockEditsFolder);
+        else fs.SetupFile(MockEditsFolder, [1]);
+        fs.SetupFile(Path.Combine("/tmp/mock", RunFile), [2]);
+        var opened = new List<string>();
+        var vm = await CreateForOpenAsync(fs, opened);
+
+        await vm.OpenKeptEditsFolderCommand.ExecuteAsync(null);
+
+        opened.Should().Equal("/tmp/mock");
+        vm.StatusMessage.Should().Be(
+            "Opened the temporary folder /tmp/mock. It holds 1 file of an external edit. Its name starts with S4_ or ts4tools_");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task OpenKeptEditsFolder_TheOpenerEndsWithACode_SaysSo_AndNamesTheFolder()
+    {
+        var fs = new MockFileSystemService();
+        fs.SetupDirectory(MockEditsFolder);
+        var opened = new List<string>();
+        var vm = await CreateForOpenAsync(fs, opened, "The program that opens it ended with code 3");
+
+        await vm.OpenKeptEditsFolderCommand.ExecuteAsync(null);
+
+        vm.StatusMessage.Should().Be($"Could not open the folder {MockEditsFolder}: The program that opens it ended "
+            + "with code 3. Open it in the file manager");
+        await vm.DisposeAsync();
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("The program that opens it ended with code 4")]
+    public async Task OpenKeptEditsFolder_AStatusOfOtherCodeDuringTheWait_StaysOverASuccess_ButNotOverAFailure(
+        string? openError)
+    {
+        // The open waits up to two seconds for the answer of the system, and holds no busy state: other work can
+        // write a status then. That status is about later work, so a success does not replace it. A failure does: it
+        // is the only place that says that nothing opened.
+        var fs = new MockFileSystemService();
+        fs.SetupDirectory(MockEditsFolder);
+        var (vm, _) = await CreateAsync(fs);
+        var called = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var answer = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        vm.OpenWithSystem = _ =>
+        {
+            called.SetResult();
+            return answer.Task;
+        };
+
+        var command = vm.OpenKeptEditsFolderCommand.ExecuteAsync(null);
+        await called.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        vm.StatusMessage = "Status of other work";
+        answer.SetResult(openError);
+        await command;
+
+        vm.StatusMessage.Should().Be(openError == null
+            ? "Status of other work"
+            : $"Could not open the folder {MockEditsFolder}: {openError}. Open it in the file manager");
         await vm.DisposeAsync();
     }
 }

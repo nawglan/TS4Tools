@@ -156,7 +156,7 @@ public partial class MainWindowViewModel
     /// <summary>
     /// Puts the full text of the status bar on the clipboard (issue #253). The status bar cuts a long status, and its
     /// tooltip needs the mouse and cannot be copied, but the status can hold a path that the user needs, for example
-    /// "The edited data was kept: &lt;file&gt;".
+    /// "The edited data was kept: &lt;file&gt;. Find it later with Tools &gt; Open Kept Edits Folder".
     /// </summary>
     /// <remarks>
     /// No legacy counterpart: s4pe has no status bar for these texts (its only status text is the progress label
@@ -347,8 +347,9 @@ public partial class MainWindowViewModel
 
         /// <summary>
         /// Counts the edit as pending from the exit of its program until the run ends, or until the run finds
-        /// nothing to apply or keep (<see cref="EndPending"/>: the last step of an editor run, or a helper before it
-        /// deletes its file). A second call while it is pending does nothing.
+        /// nothing to apply or keep (<see cref="EndPending"/>: the last step of an editor run, a helper before it
+        /// deletes its file, or the last step of a helper run before it gives the file of the run to the cleanup). A
+        /// second call while it is pending does nothing.
         /// The read of the result is an await, and a close that ends during it would leave the edit with no package.
         /// </summary>
         internal void BeginPending() => _pending ??= owner.BeginExternalEdit();
@@ -402,12 +403,13 @@ public partial class MainWindowViewModel
 
         /// <summary>
         /// The run left nothing to apply or keep: the edit is no longer pending, also before the run ends. The last
-        /// step calls it before it deletes the file of the editor, and a helper calls it before it deletes its file.
-        /// That delete can wait for a network share, and a close of the package during it must not be refused with
-        /// a message about changes that do not exist (issue #374).
+        /// step calls it before it deletes the file of the editor, a helper calls it before it deletes its file, and
+        /// the last step of a helper run calls it before it deletes the file of the run again
+        /// (<see cref="FinishHelperEditAsync"/>). That delete can wait for a network share, and a close of the
+        /// package during it must not be refused with a message about changes that do not exist (issue #374).
         /// <para>
         /// The program is no longer recorded as open or as being started either: this is all that the end of the
-        /// run does (<see cref="Dispose"/>). Both callers come after the program ended, failed to start, or was
+        /// run does (<see cref="Dispose"/>). Each caller comes after the program ended, failed to start, or was
         /// never started because a step before the start failed. A program that failed to start was recorded as
         /// open right before the start (<see cref="BeginRunning"/>), and a helper run that failed before the start
         /// still counts as being started inside the steps. Without this, a close of the window during the delete
@@ -508,7 +510,7 @@ public partial class MainWindowViewModel
         // (ExternalEditFolder). The run records each path before its write, so that the last step deletes a file
         // that a failed write left.
         var file = await ExternalEditFolder.WriteNewFileAsync(_fileSystem, ExternalEditFileName(key, editor.Extension),
-            data.ToArray(), path => edit.File = path);
+            data.ToArray(), path => edit.File = path, _editFileCleanup);
         // Each call on the file runs off the UI thread: the folder of kept edits is below Documents, which can be a
         // network share or a cloud folder (issue #374).
         var writtenTime = await _fileSystem.GetLastWriteTimeUtcAsync(file);
@@ -983,6 +985,14 @@ public partial class MainWindowViewModel
             _starting = null;
         }
 
+        /// <summary>
+        /// Deletes a file of the hex editor that holds nothing to keep through the deletes of the view model
+        /// (<see cref="_editFileCleanup"/>), so that a window that closes during the delete still deletes the file.
+        /// It works also after <see cref="Dispose"/>, which ends only the record of the program.
+        /// </summary>
+        public Task DeleteFileAsync(IFileSystemService fileSystem, string path) =>
+            owner._editFileCleanup.DeleteAsync(fileSystem, path);
+
         public void Dispose()
         {
             _ended = true;
@@ -1182,8 +1192,19 @@ public partial class MainWindowViewModel
             ? "If you close the window now, TS4Tools does not apply the changes that the program saves later."
             : "If you close the window now, TS4Tools does not apply the changes that these programs save later.");
         var files = programs.Count(program => program.File != null);
-        if (files == 1) text.Append(" The file stays where it is, and you can import it later.");
-        else if (files > 1) text.Append(" The files stay where they are, and you can import them later.");
+        // The file of a run that does not end is the main kind of file that stays in the folder of kept edits
+        // (DECISIONS.md, D-0021), so the question names the way back to it, as each text about a kept file does.
+        if (files == 1)
+        {
+            text.Append(CultureInfo.InvariantCulture,
+                $" The file stays where it is, and you can import it later. {ExternalEditFolder.KeptFileHint}.");
+        }
+        else if (files > 1)
+        {
+            text.Append(CultureInfo.InvariantCulture,
+                $" The files stay where they are, and you can import them later. {ExternalEditFolder.KeptFilesHint}.");
+        }
+
         if (files < programs.Count) text.Append(" A program that uses the clipboard leaves its result on the clipboard.");
         text.Append("\n\nTo apply the changes, choose Keep open. Then save in the program and close it.");
         return text.ToString();
@@ -1243,7 +1264,7 @@ public partial class MainWindowViewModel
         {
             // Nothing is left to apply or keep, so the edit is not pending during the delete: the delete can wait for
             // a share, and the package can be closed meanwhile. A view model that is disposed meanwhile deletes the
-            // file itself (DeleteEditorFileAsync).
+            // file itself (ExternalEditFileCleanup).
             endPending();
             await DeleteEditorFileAsync(editorFile);
             return;
@@ -1309,20 +1330,44 @@ public partial class MainWindowViewModel
     /// <summary>
     /// The last step of an edit by a helper, in every case: data that the helper returned and that was neither
     /// applied nor declined is written to a file, and the path is added to the status message. A helper deletes
-    /// its own file (or uses the clipboard), so the data is only in memory.
+    /// its own file (or uses the clipboard), so the data is only in memory. When the data is safe (it was applied or
+    /// declined, or its copy was written), the file of the run goes to <see cref="_editFileCleanup"/>: the delete of
+    /// the helper can have failed (a sync client held the file), and the cleanup deletes the file again when the view
+    /// model is disposed (issue #377). When the copy could not be written, the file of the run is not touched: it can
+    /// be the only copy of the data.
     /// </summary>
     /// <param name="key">The key of the edited resource.</param>
     /// <param name="resourceName">The name of the resource for the file name of the copy; null for none.</param>
     /// <param name="unapplied">The data that was neither applied nor declined; null if there is none.</param>
+    /// <param name="runFile">
+    /// The file of a run that returned changed data, with its write time at the read of the data
+    /// (<see cref="HelperExecutionResult.RunFile"/>); null if there is none (no changed data, a write time that could
+    /// not be read, a helper that uses the clipboard, or steps that ended before the result). A file with another
+    /// write time now is not deleted: a program wrote to it after the read (the commit prompt can stay open for a
+    /// long time).
+    /// </param>
+    /// <param name="runFileSystem">The file system of the helper, which wrote and deleted <paramref name="runFile"/>.</param>
+    /// <param name="endPending">
+    /// Ends the pending count of the edit and the record of its program (<see cref="ExternalEditRun.EndPending"/>).
+    /// </param>
     /// <remarks>No legacy counterpart: legacy commits right after the program exits, so nothing is left over.</remarks>
-    private async Task FinishHelperEditAsync(ResourceKey key, string? resourceName, byte[]? unapplied)
+    private async Task FinishHelperEditAsync(ResourceKey key, string? resourceName, byte[]? unapplied,
+        HelperRunFile? runFile, IFileSystemService runFileSystem, Action endPending)
     {
         // The copy gets the extension of the type and the resource name, as the file that the helper worked on
         // (HelperInstance.NewRunFileName), so that the same program opens it and a person sees which resource it is.
-        if (unapplied != null)
+        if (unapplied != null
+            && !await KeepCopyOfUnappliedEditAsync(key, unapplied, ExtList.GetExtension(key.ResourceType), resourceName))
         {
-            await KeepCopyOfUnappliedEditAsync(key, unapplied, ExtList.GetExtension(key.ResourceType), resourceName);
+            return;
         }
+
+        if (runFile == null) return;
+
+        // The data is safe, so the edit is not pending during the delete, as in FinishEditorEditAsync: the delete can
+        // wait for a share, and the package can be closed meanwhile. A file that the helper deleted makes it a no-op.
+        endPending();
+        await _editFileCleanup.DeleteIfNotWrittenSinceAsync(runFileSystem, runFile.Path, runFile.WriteTimeUtc);
     }
 
     /// <summary>
@@ -1335,7 +1380,8 @@ public partial class MainWindowViewModel
     /// <param name="extension">The extension of the file, with its dot.</param>
     /// <param name="resourceName">The name of the resource for the file name; null for none.</param>
     /// <param name="status">The status message of the edit, read before an await of the caller; null reads it here.</param>
-    private async Task KeepCopyOfUnappliedEditAsync(
+    /// <returns>True if the copy was written; false if it could not be written ("The edited data could not be kept").</returns>
+    private async Task<bool> KeepCopyOfUnappliedEditAsync(
         ResourceKey key, byte[] data, string extension, string? resourceName = null, string? status = null)
     {
         // The write is an await: another operation can set the status message during it. The path then goes into
@@ -1345,7 +1391,7 @@ public partial class MainWindowViewModel
         try
         {
             path = await ExternalEditFolder.WriteNewFileAsync(_fileSystem,
-                ExternalEditFileName(key, extension, resourceName), data);
+                ExternalEditFileName(key, extension, resourceName), data, cleanup: _editFileCleanup);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -1353,6 +1399,7 @@ public partial class MainWindowViewModel
         }
 
         AddToEditStatus(status, KeptMessage(path));
+        return path != null;
     }
 
     /// <summary>
@@ -1368,124 +1415,25 @@ public partial class MainWindowViewModel
         StatusMessage = (StatusMessage == status ? status : otherwise) + note;
 
     /// <summary>
-    /// Deletes the file of an editor run that left no edit to keep. A delete can fail (the editor still holds the
-    /// file). The file system service does not report that, so the file is looked for afterward and, if it is
-    /// still there, deleted again when the view model is disposed (<see cref="DeleteLeftoverEditorFiles"/>). The
-    /// write time of the file is recorded with its path: an editor that still holds the file can save an edit
-    /// later (issue #179).
+    /// Deletes the file of an editor run that left no edit to keep, through <see cref="_editFileCleanup"/>: a file
+    /// that is still there after the delete is deleted again when the view model is disposed, unless an editor wrote
+    /// to it since or its write time cannot be read (issue #179). A delete that has not returned when the view model
+    /// is disposed is done again then, with no look at the write time.
     /// </summary>
     /// <param name="path">The file of the editor.</param>
     /// <remarks>
     /// Each call on the file runs off the UI thread: the file is below the Documents folder, which can be a network
-    /// share that does not answer (issue #374). The edit is not pending then, so the window can close. The path is
-    /// in <see cref="_editorFileDeletes"/> during the delete only. A view model that is disposed during the delete
-    /// deletes the file itself, because the process can end before the delete of this method ran. A view model that
-    /// is disposed during the two calls after the delete leaves the file: the delete can have failed then, an editor
-    /// that still holds the file can have saved an edit, and no write time is recorded yet to tell (issue #179).
+    /// share that does not answer (issue #374). The edit is not pending then, so the window can close.
     /// </remarks>
-    private async Task DeleteEditorFileAsync(string path)
-    {
-        _editorFileDeletes.Add(path);
-        try
-        {
-            await _fileSystem.DeleteFileAsync(path);
-        }
-        finally
-        {
-            _editorFileDeletes.Remove(path);
-        }
-
-        if (await _fileSystem.FileExistsAsync(path) && await TryGetWriteTimeAsync(path) is { } writeTime)
-        {
-            _leftoverEditorFiles[path] = writeTime;
-        }
-    }
+    private Task DeleteEditorFileAsync(string path) => _editFileCleanup.DeleteAsync(_fileSystem, path);
 
     /// <summary>
-    /// Reads the write time of an editor file, off the UI thread. The read can throw (the folder lost its
-    /// permissions, for example). This code runs in the last step of an edit, where an exception would replace the
-    /// status of the edit. A file whose time cannot be read is not deleted: it stays in its folder.
+    /// The deletes of the files of external edits that hold nothing to keep: the editors of a resource, the helpers
+    /// (<see cref="HelperInstance.ExecuteAsync"/> and <see cref="FinishHelperEditAsync"/>) and the hex editor of a row
+    /// of the property grid (<see cref="PropertyGridProgramRecord.DeleteFileAsync"/>). The view model deletes what is
+    /// left of them when it is disposed (<see cref="ExternalEditFileCleanup.DeleteLeftovers"/>).
     /// </summary>
-    /// <returns>The write time in UTC, or null if it cannot be read.</returns>
-    private async Task<DateTime?> TryGetWriteTimeAsync(string path)
-    {
-        try
-        {
-            return await _fileSystem.GetLastWriteTimeUtcAsync(path);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return null;
-        }
-    }
-
-    /// <summary>
-    /// <see cref="TryGetWriteTimeAsync"/> on the calling thread, for <see cref="DeleteLeftoverEditorFiles"/>, where
-    /// an exception would stop the close of the package.
-    /// </summary>
-    /// <returns>The write time in UTC, or null if it cannot be read.</returns>
-    private DateTime? TryGetWriteTime(string path)
-    {
-        try
-        {
-            return _fileSystem.GetLastWriteTimeUtc(path);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return null;
-        }
-    }
-
-    /// <summary>
-    /// The editor files whose delete failed, each with its write time at that moment. See
-    /// <see cref="DeleteEditorFileAsync"/>.
-    /// </summary>
-    private readonly Dictionary<string, DateTime> _leftoverEditorFiles = [];
-
-    /// <summary>
-    /// The editor files whose delete by <see cref="DeleteEditorFileAsync"/> has not returned. Only the UI thread
-    /// changes the set.
-    /// </summary>
-    private readonly HashSet<string> _editorFileDeletes = [];
-
-    /// <summary>
-    /// Deletes the editor files whose delete failed earlier, and those whose delete has not returned
-    /// (<see cref="_editorFileDeletes"/>). Called when the view model is disposed. A file whose
-    /// write time changed since its delete failed is not deleted: the editor wrote to it after the run was found to
-    /// hold no edit, so it can hold one now. Nothing can tell the user at this point, so the file stays in its folder
-    /// (the folder of kept edits, see <see cref="ExternalEditFolder"/>), as the file of a run that did not end.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1263-1276 (CleanUpTemp, called from
-    /// MainForm_FormClosing line 246: the files of this session are deleted when the window closes). Only files
-    /// that hold no edit are deleted here. The file of a run that did not end is not known here and stays: it can
-    /// hold an edit. Such a run is one whose program was still open when the user chose "Close anyway" at the
-    /// question of the close, which named the file (<see cref="RefuseWindowCloseWhileProgramRunsAsync"/>), or one
-    /// whose program stopped. Planned difference from legacy: legacy deletes each file of the session, also one that
-    /// an editor wrote to after its run ended.
-    /// </para>
-    /// <para>
-    /// These calls stay on the calling thread, the one exception to the rule for the file of an external edit
-    /// (issue #374). The application disposes the view model after its window closed, so no window is there to
-    /// freeze. The process ends soon after, and it does not wait for work on the thread pool: a delete that ran
-    /// there would often not run at all. On a share that does not answer, the process ends after the timeout of the
-    /// share. Most sessions have no such file, and then nothing is called.
-    /// </para>
-    /// </remarks>
-    private void DeleteLeftoverEditorFiles()
-    {
-        foreach (var (path, writeTime) in _leftoverEditorFiles)
-        {
-            if (TryGetWriteTime(path) == writeTime) _fileSystem.DeleteFile(path);
-        }
-
-        _leftoverEditorFiles.Clear();
-
-        // No time to compare: the delete of these files has not returned, so this is the same delete, done now. A
-        // file whose delete returned and can have failed is not in the set.
-        foreach (var path in _editorFileDeletes) _fileSystem.DeleteFile(path);
-    }
+    private readonly ExternalEditFileCleanup _editFileCleanup = new();
 
     /// <summary>
     /// The start of the file names that this view model makes from a resource key (editor files, kept edits,
@@ -1507,7 +1455,8 @@ public partial class MainWindowViewModel
         ExternalEditFile.NewName(key, extension, resourceName, Clock);
 
     /// <summary>
-    /// The end of a "changes not committed" status message: where the edited data was kept. The path is redacted
+    /// The end of a "changes not committed" status message: where the edited data was kept, and the command that leads
+    /// back to it (<see cref="ExternalEditFolder.KeptFileHint"/>, a sentence of its own after the path). The path is redacted
     /// (<see cref="ErrorText.Redact"/>): it is in the folder of kept edits below the Documents folder, or in the temp
     /// folder, and both are below the user profile on most systems. The message reports a failure that users paste
     /// into issues.
@@ -1515,7 +1464,7 @@ public partial class MainWindowViewModel
     /// <param name="path">The file that holds the data, or null if it could not be kept.</param>
     private static string KeptMessage(string? path) => path == null
         ? ". The edited data could not be kept"
-        : $". The edited data was kept: {ErrorText.Redact(path)}";
+        : $". The edited data was kept: {ErrorText.Redact(path)}. {ExternalEditFolder.KeptFileHint}";
 
     /// <summary>
     /// The end of the status message of a change from outside the built-in editor (the text editor, a helper, the
@@ -1535,7 +1484,7 @@ public partial class MainWindowViewModel
     /// <param name="path">The file of the program.</param>
     /// <param name="program">The kind of program that the file belongs to: "editor" or "helper".</param>
     private static string MaybeKeptMessage(string path, string program = "editor") =>
-        $". The file of the {program} was kept, because it can hold changes: {ErrorText.Redact(path)}";
+        $". The file of the {program} was kept, because it can hold changes: {ErrorText.Redact(path)}. {ExternalEditFolder.KeptFileHint}";
 
     /// <summary>The status texts of the caller of <see cref="AfterEditAsync"/>.</summary>
     /// <param name="Committed">The text when the data is in the package, such as "Resource updated from text editor".

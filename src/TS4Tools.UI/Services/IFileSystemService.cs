@@ -68,6 +68,9 @@ public interface IFileSystemService
     /// <summary>
     /// For each path, in order, whether it is a folder, a file or neither, off the calling thread and in one hop for
     /// the whole list (see the remarks of the interface). A path that is a folder is <see cref="PathKind.Directory"/>.
+    /// A path whose query the system does not answer (no permission, an IO error) is
+    /// <see cref="PathKind.Inaccessible"/>, not <see cref="PathKind.None"/>. A path that the system refuses as a path
+    /// (invalid characters, too long) is <see cref="PathKind.None"/>.
     /// </summary>
     /// <param name="paths">The paths.</param>
     /// <param name="progress">Gets the count of paths checked, from time to time and at the end; null for none. It is
@@ -126,12 +129,16 @@ public interface IFileSystemService
     /// <summary>
     /// The names (with no folder) of the files directly in <paramref name="folder"/> whose names match
     /// <paramref name="searchPattern"/>, off the calling thread (see the remarks of the interface). The pattern takes
-    /// <c>*</c> and <c>?</c> and no other wildcard. The list is empty when the folder is missing or cannot be read: the
+    /// <c>*</c> and <c>?</c> and no other wildcard. The list is empty when no folder has that path (it is missing, a
+    /// file has the path, or the system refuses the path). The answer is null when the folder exists and its files
+    /// cannot be listed (no permission, an IO error), and when the system does not let the application look at the
+    /// path (for example below a folder that the user cannot search), because a folder with files can be there: the
+    /// caller then does not know what the folder holds, and must not say that it holds nothing. The
     /// call never throws for a missing folder, an IO error or a missing permission.
     /// </summary>
     /// <param name="folder">The folder.</param>
     /// <param name="searchPattern">The pattern of the names, such as <c>S4_*</c>.</param>
-    Task<IReadOnlyList<string>> GetFileNamesAsync(string folder, string searchPattern);
+    Task<IReadOnlyList<string>?> GetFileNamesAsync(string folder, string searchPattern);
 
     /// <summary>
     /// The full paths of every file below <paramref name="folder"/>, also in its folders at any depth, off the calling
@@ -198,7 +205,7 @@ public interface IFileSystemService
 /// <summary>What a path names, as <see cref="IFileSystemService.GetPathKindsAsync"/> finds it.</summary>
 public enum PathKind
 {
-    /// <summary>No file or folder (or one that cannot be reached).</summary>
+    /// <summary>No file or folder, or a path that the system refuses as a path (invalid characters, too long).</summary>
     None,
 
     /// <summary>A file.</summary>
@@ -206,4 +213,13 @@ public enum PathKind
 
     /// <summary>A folder.</summary>
     Directory,
+
+    /// <summary>
+    /// The system did not answer the query: no permission to look at the path (for example a folder above it that the
+    /// user cannot search) or an IO error. The path can exist, so a caller must not take the answer to mean that no file or
+    /// folder is there: <see cref="IFileSystemService.GetFileNamesAsync"/> gives null for such a folder, and Tools >
+    /// Open Kept Edits Folder says that it could not look at the folder. The import, which needs a file or a folder
+    /// that it can read, treats it as <see cref="None"/>.
+    /// </summary>
+    Inaccessible,
 }

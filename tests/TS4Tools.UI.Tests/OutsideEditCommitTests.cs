@@ -261,7 +261,7 @@ public sealed class OutsideEditCommitTests : IAsyncDisposable
 
         var kept = _fileSystem.SingleFileWith([9, 9]);
         vm.StatusMessage.Should().Be("Test helper changes not committed: more than one resource has its key, and the "
-            + $"edited one cannot be found after the save. The edited data was kept: {kept}");
+            + $"edited one cannot be found after the save. The edited data was kept: {kept}. {ExternalEditFolder.KeptFileHint}");
         vm.Resources.Should().HaveCount(2).And.OnlyContain(r => !r.IsDeleted);
         vm.IsPackageDirty.Should().BeFalse();
         await vm.DisposeAsync();
@@ -307,7 +307,7 @@ public sealed class OutsideEditCommitTests : IAsyncDisposable
                 f => f.StartsWith(MockEditsFolder, StringComparison.Ordinal), "a failed write leaves no part of a file");
         }
 
-        vm.StatusMessage.Should().EndWith($"The edited data was kept: {kept}");
+        vm.StatusMessage.Should().EndWith($"The edited data was kept: {kept}. {ExternalEditFolder.KeptFileHint}");
         await vm.DisposeAsync();
     }
 
@@ -335,7 +335,7 @@ public sealed class OutsideEditCommitTests : IAsyncDisposable
         vm.PackagePath.Should().Be(newPath);
         _fileSystem.SingleFileWith(edited).Should().Be(editorFile, "the file of the editor holds the edit and is kept");
         vm.StatusMessage.Should().Be("Hex editor changes not applied: more than one resource has its key, and the "
-            + $"edited one cannot be found after the save. The edited data was kept: {editorFile}");
+            + $"edited one cannot be found after the save. The edited data was kept: {editorFile}. {ExternalEditFolder.KeptFileHint}");
         vm.IsPackageDirty.Should().BeFalse();
         await vm.DisposeAsync();
     }
@@ -387,7 +387,7 @@ public sealed class OutsideEditCommitTests : IAsyncDisposable
 
         var kept = _fileSystem.SingleFileWith([9, 9]);
         vm.StatusMessage.Should().Be(
-            $"Test helper changes not committed. Package is read-only. The edited data was kept: {kept}",
+            $"Test helper changes not committed. Package is read-only. The edited data was kept: {kept}. {ExternalEditFolder.KeptFileHint}",
             "the status gives the reason of the refusal");
         vm.Resources.Should().ContainSingle().Which.IsDeleted.Should().BeTrue();
         (await package.GetResourceDataAsync(package.Resources[0])).ToArray().Should().Equal(1);
@@ -425,7 +425,7 @@ public sealed class OutsideEditCommitTests : IAsyncDisposable
 
         _fileSystem.SingleFileWith(edited).Should().Be(editorFile, "the file of the editor holds the edit and is kept");
         vm.StatusMessage.Should().Be(
-            $"Hex editor changes not applied. Package is read-only. The edited data was kept: {editorFile}");
+            $"Hex editor changes not applied. Package is read-only. The edited data was kept: {editorFile}. {ExternalEditFolder.KeptFileHint}");
         (await package.GetResourceDataAsync(package.Resources[0])).ToArray().Should().Equal(1);
         vm.IsPackageDirty.Should().BeFalse();
         await vm.DisposeAsync();
@@ -488,7 +488,7 @@ public sealed class OutsideEditCommitTests : IAsyncDisposable
 
         _fileSystem.SingleFileWith(edited).Should().Be(editorFile, "the file of the editor holds the edit and is kept");
         vm.StatusMessage.Should().Be(
-            $"Text editor changes not committed. Package is read-only. The edited data was kept: {editorFile}");
+            $"Text editor changes not committed. Package is read-only. The edited data was kept: {editorFile}. {ExternalEditFolder.KeptFileHint}");
         vm.Resources.Should().ContainSingle().Which.IsDeleted.Should().BeFalse();
         (await package.GetResourceDataAsync(package.Resources[0])).ToArray().Should().Equal(1);
         vm.IsPackageDirty.Should().BeFalse();
@@ -514,7 +514,7 @@ public sealed class OutsideEditCommitTests : IAsyncDisposable
 
         var kept = _fileSystem.SingleFileWith([9, 9]);
         vm.StatusMessage.Should().Be(
-            $"Test helper changes not committed. Package is read-only. The edited data was kept: {kept}");
+            $"Test helper changes not committed. Package is read-only. The edited data was kept: {kept}. {ExternalEditFolder.KeptFileHint}");
         vm.Resources.Should().ContainSingle().Which.IsDeleted.Should().BeFalse();
         (await package.GetResourceDataAsync(package.Resources[0])).ToArray().Should().Equal(1);
         vm.IsPackageDirty.Should().BeFalse();
@@ -580,7 +580,7 @@ public sealed class OutsideEditCommitTests : IAsyncDisposable
 
         var kept = _fileSystem.SingleFileWith([9, 9]);
         vm.StatusMessage.Should().Be("Test helper changes not committed: another change replaced the resource. "
-            + $"The edited data was kept: {kept}");
+            + $"The edited data was kept: {kept}. {ExternalEditFolder.KeptFileHint}");
         await ShouldHaveLeftTheSupersededEntryAsync(vm, path, [7]);
     }
 
@@ -605,7 +605,7 @@ public sealed class OutsideEditCommitTests : IAsyncDisposable
 
         _fileSystem.SingleFileWith(edited).Should().Be(editorFile, "the file of the editor holds the edit and is kept");
         vm.StatusMessage.Should().Be("Hex editor changes not applied: another change replaced the resource. "
-            + $"The edited data was kept: {editorFile}");
+            + $"The edited data was kept: {editorFile}. {ExternalEditFolder.KeptFileHint}");
         await ShouldHaveLeftTheSupersededEntryAsync(vm, path, [7]);
     }
 
@@ -662,7 +662,7 @@ public sealed class OutsideEditCommitTests : IAsyncDisposable
 
         var kept = _fileSystem.SingleFileWith([9, 9]);
         vm.StatusMessage.Should().Be("Test helper changes not committed: another change replaced the resource. "
-            + $"The edited data was kept: {kept}");
+            + $"The edited data was kept: {kept}. {ExternalEditFolder.KeptFileHint}");
         vm.Resources.Select(r => r.IsDeleted).Should().Equal(true, true, false);
         await vm.SaveCommand.ExecuteAsync(null);
         await vm.DisposeAsync();
@@ -819,7 +819,7 @@ public sealed class OutsideEditCommitTests : IAsyncDisposable
 
         var kept = _fileSystem.SingleFileWith([9, 9]);
         vm.StatusMessage.Should().Be("Test helper changes not committed: more than one resource has its key, and the "
-            + $"edited one cannot be found after the save. The edited data was kept: {kept}");
+            + $"edited one cannot be found after the save. The edited data was kept: {kept}. {ExternalEditFolder.KeptFileHint}");
         vm.Resources.Should().HaveCount(2, "no entry was added");
         vm.Resources[0].IsDeleted.Should().BeFalse();
         vm.Resources[1].IsDeleted.Should().BeTrue();

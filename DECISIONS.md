@@ -49,6 +49,56 @@ Links:
 - The issue, the pull request, the design document.
 ```
 
+## D-0021: the application offers no cleanup of the folder of kept edits
+
+- Date: 2026-12-27
+- Written: 2026-12-27
+- Status: accepted
+
+Context: The files of external edits are in `<Documents>/TS4Tools/Edits` (D-0013). A run that does not end leaves
+its file there: the application or the computer stopped while an editor was open, or the user chose "Close anyway".
+In the temporary folder the system cleared such files. In the Documents folder nothing does. Issue
+[#377](https://github.com/nawglan/TS4Tools/issues/377) asked to decide if the application offers a cleanup, for
+example for files older than a number of days that equal the resource in the package.
+
+Decision:
+
+- The application offers no cleanup. It never deletes a file that it cannot prove to hold no edit, and the file of
+  a run that did not end can hold an edit. The rule of D-0013 stays: the user deletes these files.
+- Tools > Open Kept Edits Folder says how many files of external edits the folder holds, also when it holds none.
+  So the user sees that files are there, and the command opens the folder where the user can delete them. When the
+  files of a folder cannot be listed, the status says so and gives no count.
+- A file that the application knows to hold no edit is still deleted, and now for each kind of run. One class
+  ([`ExternalEditFileCleanup`](src/TS4Tools.UI/Services/ExternalEditFileCleanup.cs)) records each delete that did
+  not return and each delete that failed, for the text editor, the hex editor, the helpers and the hex editor of a
+  row of the property grid. When the window closes, it deletes these files again. A file whose write time changed
+  since the failed delete, or cannot be read, stays: a program wrote to it, so it can hold an edit. The file of a
+  helper run that returned changed data goes to the cleanup only after that data was applied, declined or written
+  to a copy, and only when its write time is still the one of the read of its data. When the copy cannot be
+  written, that file can be the only copy of the edit, so a failed delete leaves it.
+
+Options that were not taken:
+
+- A command that lists the files older than a number of days whose bytes equal the resource of the same key in the
+  open package, and deletes them after a confirmation. The owner chose no cleanup on 2026-12-27 and gave no reason
+  against this option. These facts speak against it: the name of a file has the key and not the package, so a file
+  can belong to another package with the same key, and a file that differs from the open package is never safe to
+  delete, so the command would leave most files of real edits to the user anyway.
+- A cleanup at the start with no question. It deletes files in the Documents folder of the user that the
+  application cannot prove to hold no edit.
+
+Consequences: The folder grows by one file for each run that did not end, until the user deletes the files. It also
+grows by one file for each helper run whose changed data was neither applied nor declined, could not be written to
+a copy, and whose delete failed. A file of such a run holds a copy of a resource, so a large resource leaves a large
+file. Reports of a folder that grew large would make the first option worth a new look.
+
+Links:
+
+- Issue [#377](https://github.com/nawglan/TS4Tools/issues/377)
+- D-0013 (the folder), which this entry does not replace
+- [`MainWindowViewModel.Help.cs`](src/TS4Tools.UI/ViewModels/MainWindowViewModel.Help.cs) (the command and its
+  status)
+
 ## D-0020: a review that takes over the check of a write that is not tuning says why a notice went
 
 - Date: 2026-12-27

@@ -741,7 +741,7 @@ public sealed class PropertyGridOutsideChangeTests : IAsyncDisposable
         holder.Payload.Should().Equal(1, 2);
         notices.Should().HaveCount(2);
         notices[1].Text.Should().StartWith("Hex edit of Payload not applied: its property grid row is gone")
-            .And.EndWith($"The edited data was kept: {ErrorText.Redact(kept)}");
+            .And.EndWith($"The edited data was kept: {ErrorText.Redact(kept)}. Find it later with Tools > Open Kept Edits Folder");
         notices[1].KeptFile.Should().Be(kept, "the receiver gets the full path, to keep the notice in view");
     }
 
@@ -812,7 +812,7 @@ public sealed class PropertyGridOutsideChangeTests : IAsyncDisposable
         File.Exists(file).Should().BeTrue("the file is the only copy of the edit");
         var notice = notices.Should().ContainSingle().Subject;
         notice.KeptFile.Should().Be(file);
-        notice.Text.Should().Contain(reason).And.EndWith($"The edited data was kept: {ErrorText.Redact(file)}");
+        notice.Text.Should().Contain(reason).And.EndWith($"The edited data was kept: {ErrorText.Redact(file)}. {ExternalEditFolder.KeptFileHint}");
     }
 
     /// <summary>A file that is gone after the editor ended holds no edit: the notice does not say that data was kept.</summary>
@@ -850,7 +850,7 @@ public sealed class PropertyGridOutsideChangeTests : IAsyncDisposable
         var notice = notices.Should().ContainSingle().Subject;
         notice.KeptFile.Should().Be(file);
         notice.Text.Should().StartWith("Hex edit of Payload failed: ")
-            .And.EndWith($"The edited data was kept: {ErrorText.Redact(file)}");
+            .And.EndWith($"The edited data was kept: {ErrorText.Redact(file)}. {ExternalEditFolder.KeptFileHint}");
         File.Exists(file).Should().BeTrue();
     }
 
@@ -1019,8 +1019,9 @@ public sealed class PropertyGridOutsideChangeTests : IAsyncDisposable
             File.Exists(seen!).Should().BeTrue();
             holder.Payload.Should().Equal(0, 0);
             notices.Should().ContainSingle().Which.Text.Should()
-                .StartWith("Hex edit of Payload: the hex editor started no program to wait for")
-                .And.Contain(ErrorText.Redact(seen!));
+                .Be("Hex edit of Payload: the hex editor started no program to wait for, so a change of "
+                    + $"{ErrorText.Redact(seen!)} is not read. Set a hex editor command that runs until the file is closed. "
+                    + "The file stays where it is. Find it later with Tools > Open Kept Edits Folder");
         }
         finally
         {
@@ -1080,7 +1081,7 @@ public sealed class PropertyGridOutsideChangeTests : IAsyncDisposable
         // The text names the resource of the grid, because another resource is on screen now.
         var expected = vm.StatusMessage;
         expected.Should().Contain($": Hex edit of {row.Name} not applied: its property grid row is gone")
-            .And.EndWith($"The edited data was kept: {ErrorText.Redact(kept)}");
+            .And.EndWith($"The edited data was kept: {ErrorText.Redact(kept)}. {ExternalEditFolder.KeptFileHint}");
         expected.Should().NotStartWith("Hex edit", "the name of the resource comes first");
         // The status line can be replaced by the next status, so a dialog shows the same text.
         _opsDialogs.Messages.Should().Equal(expected);
@@ -1125,8 +1126,8 @@ public sealed class PropertyGridOutsideChangeTests : IAsyncDisposable
         await vm.PropertyGridNoticeTask;
 
         _opsDialogs.Messages.Should().HaveCount(2);
-        _opsDialogs.Messages[0].Should().EndWith("ts4tools_one.bin");
-        _opsDialogs.Messages[1].Should().EndWith("ts4tools_two.bin");
+        _opsDialogs.Messages[0].Should().EndWith($"ts4tools_one.bin. {ExternalEditFolder.KeptFileHint}");
+        _opsDialogs.Messages[1].Should().EndWith($"ts4tools_two.bin. {ExternalEditFolder.KeptFileHint}");
     }
 
     /// <summary>A notice with no kept file is a status line only: no data is at risk, so no dialog interrupts.</summary>
@@ -1315,6 +1316,133 @@ public sealed class PropertyGridOutsideChangeTests : IAsyncDisposable
         vm.ExternalProgramsRunningForTesting.Should().Be(0);
         vm.ExternalEditsPendingForTesting.Should().Be(0);
         (await vm.PrepareWindowCloseAsync()).Should().BeTrue("nothing is being started, open or pending any more");
+    }
+
+    [Fact]
+    public async Task MainWindow_HexEditOfAGridRowWaitsForTheCreateOfTheFolder_TheCloseIsRefusedWithNoQuestion()
+    {
+        // Issue #377 (and #358): the folder of kept edits is created before the file is written, and the create can
+        // wait for a share. The record of the editor begins before the create, so the window does not close then.
+        var vm = await OpenAsync();
+        await SelectAsync(vm, StblKey);
+        if (!vm.ShowPropertyGrid) vm.TogglePropertyGridCommand.Execute(null);
+        var row = vm.CurrentPropertyGrid!.Properties[0];
+        var resource = StblResourceName(vm);
+        using var gate = new CallGate(TimeSpan.FromSeconds(30));
+        var rowFiles = new MockFileSystemService { OnCreateDirectory = _ => gate.Block() };
+        var editorRuns = 0;
+        var run = BinaryPropertyEditorControl.RunHexEditAsync(row, [0, 0], _ =>
+        {
+            editorRuns++;
+            return Task.FromResult(true);
+        }, fileSystem: rowFiles);
+        try
+        {
+            await gate.WaitEnteredAsync("the row creates the folder of kept edits");
+            rowFiles.WrittenFiles.Should().BeEmpty("the file is written after the create");
+            vm.ExternalProgramsStartingForTesting.Should().Be(1, "the record of the editor is active during the create");
+            vm.ExternalProgramsRunningForTesting.Should().Be(0);
+
+            var canClose = await vm.PrepareWindowCloseAsync();
+
+            canClose.Should().BeFalse("the editor is being started");
+            _opsDialogs.Choices.Should().BeEmpty();
+            vm.StatusMessage.Should().Be(
+                $"The window stays open. An external program is being started: Hex editor for the property {row.Name} of {resource}. Try again.");
+        }
+        finally
+        {
+            gate.Release();
+        }
+
+        await run.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+        editorRuns.Should().Be(1);
+        vm.ExternalProgramsStartingForTesting.Should().Be(0);
+        vm.ExternalEditsPendingForTesting.Should().Be(0);
+        (await vm.PrepareWindowCloseAsync()).Should().BeTrue("nothing is being started, open or pending any more");
+    }
+
+    [Fact]
+    public async Task MainWindow_TheDeleteOfTheFileOfAGridRowHexEditFails_TheFileIsDeletedWhenTheViewModelIsDisposed()
+    {
+        // Issue #377: the editor changed nothing, and a sync client holds the file, so the delete does nothing. The
+        // row gives the delete to the host, which deletes the file again at dispose, with the file system of the row.
+        var vm = await OpenAsync();
+        await SelectAsync(vm, StblKey);
+        if (!vm.ShowPropertyGrid) vm.TogglePropertyGridCommand.Execute(null);
+        var row = vm.CurrentPropertyGrid!.Properties[0];
+        var rowFiles = new MockFileSystemService { FailDelete = _ => true };
+
+        await BinaryPropertyEditorControl.RunHexEditAsync(row, [0, 0], _ => Task.FromResult(true), fileSystem: rowFiles);
+
+        rowFiles.WrittenFiles.Should().ContainSingle("the delete failed");
+        vm.ExternalEditsPendingForTesting.Should().Be(0);
+        rowFiles.FailDelete = null;
+        await vm.DisposeAsync();
+        rowFiles.WrittenFiles.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(false)] // the editor changed nothing
+    [InlineData(true)] // the editor did not start
+    public async Task MainWindow_TheViewModelIsDisposedWhileTheDeleteOfTheFileOfAGridRowHexEditWaits_TheFileIsDeleted(
+        bool startFails)
+    {
+        // Issue #377: the window closes while the delete waits for a share, and the process can end before the delete
+        // ran. The view model does the delete at dispose.
+        var vm = await OpenAsync();
+        await SelectAsync(vm, StblKey);
+        if (!vm.ShowPropertyGrid) vm.TogglePropertyGridCommand.Execute(null);
+        var row = vm.CurrentPropertyGrid!.Properties[0];
+        using var gate = new CallGate(TimeSpan.FromSeconds(30));
+        var deletes = 0;
+        var rowFiles = new MockFileSystemService
+        {
+            OnDeleteFile = _ =>
+            {
+                if (Interlocked.Increment(ref deletes) == 1) gate.Block();
+            }
+        };
+
+        var run = BinaryPropertyEditorControl.RunHexEditAsync(row, [0, 0],
+            _ => startFails ? throw new InvalidOperationException("no such program") : Task.FromResult(true),
+            fileSystem: rowFiles);
+        try
+        {
+            await gate.WaitEnteredAsync("the row deletes the file of the editor");
+            rowFiles.WrittenFiles.Should().ContainSingle();
+            vm.ExternalProgramsStartingForTesting.Should().Be(0, "the record ends before the delete");
+            vm.ExternalEditsPendingForTesting.Should().Be(0, "the record ends before the delete");
+
+            await vm.DisposeAsync();
+
+            rowFiles.WrittenFiles.Should().BeEmpty("dispose did the delete that had not returned");
+        }
+        finally
+        {
+            gate.Release();
+        }
+
+        await run.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+        rowFiles.WrittenFiles.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task MainWindow_TheHexEditorOfAGridRowStartedNoProgramToWaitFor_TheFileStaysAtDispose()
+    {
+        // A program that runs already got the file and can still save into it, so nothing deletes it, also not at
+        // dispose.
+        var vm = await OpenAsync();
+        await SelectAsync(vm, StblKey);
+        if (!vm.ShowPropertyGrid) vm.TogglePropertyGridCommand.Execute(null);
+        var row = vm.CurrentPropertyGrid!.Properties[0];
+        var rowFiles = new MockFileSystemService();
+
+        await BinaryPropertyEditorControl.RunHexEditAsync(row, [0, 0], _ => Task.FromResult(false), fileSystem: rowFiles);
+        await vm.DisposeAsync();
+
+        rowFiles.WrittenFiles.Should().ContainSingle();
+        rowFiles.OperationLog.Should().NotContain(op => op.StartsWith("DeleteFile", StringComparison.Ordinal));
     }
 
     [Fact]

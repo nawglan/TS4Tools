@@ -3040,9 +3040,12 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         // The data the helper returned stays in the run until it is committed, declined or kept. The helper has
         // deleted its own file (or used the clipboard), so the data is only in memory: changes that were neither
-        // committed nor declined are written to a file (issue #160, FinishHelperEditAsync). A helper file that can hold
+        // committed nor declined are written to a file (issue #160, FinishHelperEditAsync). That delete can have
+        // failed (a sync client held the file): the result then names the file (HelperExecutionResult.RunFile), and
+        // the last step gives it to the cleanup when the data is safe (issue #377). A helper file that can hold
         // changes that nothing read gives no data: the helper keeps that file (HelperExecutionResult.UnreadFile), and
         // the status says where it is.
+        HelperRunFile? runFile = null;
         await RunExternalEditAsync("Helper error",
             // A read-only helper cannot return an edit, so the close of the window does not ask about it, and its
             // start does not stop the close either.
@@ -3064,9 +3067,13 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                     // A run that returns no data is not pending while the helper deletes its file (issue #374).
                     nothingToApply: edit.EndPending,
                     clock: Clock,
+                    // A helper file that holds nothing to keep and that a sync client holds, or whose delete waits
+                    // for a share when the window closes, is deleted again at dispose (issue #377).
+                    fileCleanup: _editFileCleanup,
                     processStarted: helper.IsReadOnly
                         ? null
                         : file => edit.BeginRunning(helper.Label, resourceDisplayName, file));
+                runFile = result.RunFile;
 
                 if (!result.Success)
                 {
@@ -3100,7 +3107,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                     StatusMessage = $"{helper.Label} completed (no changes)";
                 }
             },
-            edit => FinishHelperEditAsync(key, resourceName, edit.Unapplied));
+            edit => FinishHelperEditAsync(key, resourceName, edit.Unapplied, runFile, helper.FileSystem,
+                edit.EndPending));
     }
 
     private static HexViewerViewModel CreateHexViewer(ReadOnlyMemory<byte> data)
@@ -3897,13 +3905,14 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             var yesButton = new Button { Content = "Visit Download Page", HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
             var noButton = new Button { Content = "Later", HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right };
 
+            // The open runs after the dialog closed, so that a failure can be shown in the status bar
+            // (OpenDownloadSiteAsync). Planned difference from legacy: legacy starts the page with no message of its
+            // own for a failure, and a start that throws leaves GetUpdate as an exception (UpdateChecker.cs lines
+            // 117-127, Process.Start at line 124 outside the try block).
+            var visit = false;
             yesButton.Click += (_, _) =>
             {
-                try
-                {
-                    Process.Start(new ProcessStartInfo(result.DownloadUrl) { UseShellExecute = true });
-                }
-                catch { /* Ignore */ }
+                visit = true;
                 updateDialog.Close();
             };
             noButton.Click += (_, _) => updateDialog.Close();
@@ -3928,6 +3937,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             };
 
             await updateDialog.ShowDialog(window);
+            if (visit) await OpenDownloadSiteAsync(result);
         }
         else
         {
@@ -4978,7 +4988,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         DisposeResourceOps();
         DisposeShell();
         DisposeViewers();
-        DeleteLeftoverEditorFiles();
+        _editFileCleanup.DeleteLeftovers();
         await CloseCurrentPackageAsync().ConfigureAwait(false);
         ClearResourceEditState();
         GC.SuppressFinalize(this);

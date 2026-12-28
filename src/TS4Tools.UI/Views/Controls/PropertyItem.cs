@@ -54,10 +54,22 @@ public readonly record struct ExternalProgramStart(string Program, string Proper
 /// before the file of the program is written until the data that it returned is applied or kept, or its file is
 /// found to hold no change. The program is being started until <see cref="ProgramStarted"/>, then open until
 /// <see cref="ProgramExited"/>. Dispose the record at the end. The delete of a file that holds nothing to keep comes
-/// after the dispose: it can wait for a network share, and the host must not say that an edit is pending then.
+/// after the dispose (<see cref="DeleteFileAsync"/>): it can wait for a network share, and the host must not say that
+/// an edit is pending then.
 /// </summary>
 public interface IExternalProgramRecord : IDisposable
 {
+    /// <summary>
+    /// Deletes a file of the program that holds nothing to keep: the file of a program that did not start, a file
+    /// with no change, a file whose data the row has, or the part of the file that a failed write left. The host
+    /// can delete the file again when its window closes, if the delete failed or has not ended then (issue #377).
+    /// It can be called before and after <see cref="IDisposable.Dispose"/>, which ends only the record of the
+    /// program. By default it deletes the file with <paramref name="fileSystem"/> and no more.
+    /// </summary>
+    /// <param name="fileSystem">The file system of the row, which does every call on the file off the calling thread.</param>
+    /// <param name="path">The file. Never a file that can hold an edit that was not applied.</param>
+    Task DeleteFileAsync(IFileSystemService fileSystem, string path) => fileSystem.DeleteFileAsync(path);
+
     /// <summary>
     /// The file of the program is written, and the program starts right after this call: it is open from here.
     /// Until this call the program is being started, and the host does not close (issue #358).
@@ -396,11 +408,11 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
     /// </remarks>
     /// <param name="keptFile">
     /// The file that keeps data that was not applied, or null. The text of the notice gets a sentence that names
-    /// it, so the text and <see cref="PropertyNotice.KeptFile"/> cannot differ.
+    /// it and the command that leads back to it, so the text and <see cref="PropertyNotice.KeptFile"/> cannot differ.
     /// </param>
     internal void Notify(string text, string? keptFile = null)
     {
-        if (keptFile != null) text = $"{text} The edited data was kept: {ErrorText.Redact(keptFile)}";
+        if (keptFile != null) text = $"{text} The edited data was kept: {ErrorText.Redact(keptFile)}. {ExternalEditFolder.KeptFileHint}";
         if (_tree.Notice is not { } receiver)
         {
             // A grid with no receiver (a design-time grid, a test row). A developer still sees the line.

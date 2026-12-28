@@ -512,7 +512,7 @@ public sealed class OutsideReplaceCommitPromptTests : IAsyncDisposable
         (await StringTableValueAsync(row.Entry!)).Should().Be("Hello");
         _fileSystem.SingleFileWith(edited).Should().Be(editorFile, "the file of the editor holds the edit and is kept");
         vm.StatusMessage.Should().Be(
-            $"Hex editor changes not applied{Cancelled}. The edited data was kept: {editorFile}");
+            $"Hex editor changes not applied{Cancelled}. The edited data was kept: {editorFile}. {ExternalEditFolder.KeptFileHint}");
         TheEditsStay(vm, row, "edited");
         vm.IsPackageDirty.Should().BeFalse();
     }
@@ -531,7 +531,7 @@ public sealed class OutsideReplaceCommitPromptTests : IAsyncDisposable
         await vm.ExecuteHexEditorAsync();
 
         vm.StatusMessage.Should().StartWith("Hex editor changes not applied. Commit error: ")
-            .And.EndWith($". The edited data was kept: {editorFile}");
+            .And.EndWith($". The edited data was kept: {editorFile}. {ExternalEditFolder.KeptFileHint}");
         _fileSystem.SingleFileWith(edited).Should().Be(editorFile);
         (await _package.GetResourceDataAsync(row.Entry!)).ToArray().Should().Equal(before);
         vm.IsResourceDirty.Should().BeTrue();
@@ -585,7 +585,7 @@ public sealed class OutsideReplaceCommitPromptTests : IAsyncDisposable
         await merge!.WaitAsync(TimeSpan.FromSeconds(30));
 
         status.Should().StartWith("Hex editor changes not applied. ")
-            .And.EndWith($"Answer the open dialog first. The edited data was kept: {editorFile}");
+            .And.EndWith($"Answer the open dialog first. The edited data was kept: {editorFile}. {ExternalEditFolder.KeptFileHint}");
         _fileSystem.SingleFileWith(edited).Should().Be(editorFile);
         (await StringTableValueAsync(row.Entry!)).Should().Be("Hello");
         TheEditsStay(vm, row, "edited");
@@ -686,7 +686,7 @@ public sealed class OutsideReplaceCommitPromptTests : IAsyncDisposable
         await vm.EditorRestoreTask.WaitAsync(TimeSpan.FromSeconds(30));
 
         vm.StatusMessage.Should().Be("Hex editor changes not applied: another change replaced the resource. "
-            + $"The edited data was kept: {editorFile}");
+            + $"The edited data was kept: {editorFile}. {ExternalEditFolder.KeptFileHint}");
         _fileSystem.SingleFileWith(edited).Should().Be(editorFile);
         TheEditorShows(vm, row, "Hello");
     }
@@ -839,7 +839,7 @@ public sealed class OutsideReplaceCommitPromptTests : IAsyncDisposable
         await vm.ExecuteHelperAsync(Helper());
 
         var kept = _fileSystem.SingleFileWith(helperData);
-        vm.StatusMessage.Should().Be($"Test helper changes not committed{Cancelled}. The edited data was kept: {kept}");
+        vm.StatusMessage.Should().Be($"Test helper changes not committed{Cancelled}. The edited data was kept: {kept}. {ExternalEditFolder.KeptFileHint}");
         vm.Resources.Should().HaveCount(4, "no entry was added");
         row.IsDeleted.Should().BeFalse();
         (await StringTableValueAsync(row.Entry!)).Should().Be("Hello");
@@ -869,7 +869,7 @@ public sealed class OutsideReplaceCommitPromptTests : IAsyncDisposable
 
         var kept = _fileSystem.SingleFileWith(helperData);
         vm.StatusMessage.Should().Be("Test helper changes not committed: another change replaced the resource. "
-            + $"The edited data was kept: {kept}");
+            + $"The edited data was kept: {kept}. {ExternalEditFolder.KeptFileHint}");
         TheEditorShows(vm, row, "Hello");
     }
 
@@ -896,7 +896,7 @@ public sealed class OutsideReplaceCommitPromptTests : IAsyncDisposable
             "the question about the data of the text editor has its own text, and comes first");
         _fileSystem.SingleFileWith(edited).Should().Be(editorFile, "the file of the editor holds the edit and is kept");
         vm.StatusMessage.Should().Be(
-            $"Text editor changes not committed{Cancelled}. The edited data was kept: {editorFile}");
+            $"Text editor changes not committed{Cancelled}. The edited data was kept: {editorFile}. {ExternalEditFolder.KeptFileHint}");
         vm.Resources.Should().HaveCount(4, "no entry was added");
         TheEditsStay(vm, row, "edited");
     }
@@ -1374,7 +1374,7 @@ public sealed class OutsideReplaceCommitPromptTests : IAsyncDisposable
         {
             _fileSystem.SingleFileWith(edited).Should().Be(editorFile, "the file of the editor holds the data and is kept");
             vm.StatusMessage.Should().Be(
-                $"Text editor changes not committed{Cancelled}. The edited data was kept: {editorFile}");
+                $"Text editor changes not committed{Cancelled}. The edited data was kept: {editorFile}. {ExternalEditFolder.KeptFileHint}");
         }
         else
         {
@@ -1403,7 +1403,7 @@ public sealed class OutsideReplaceCommitPromptTests : IAsyncDisposable
         if (answer == CommitPromptResult.Cancel)
         {
             var kept = _fileSystem.SingleFileWith(helperData);
-            vm.StatusMessage.Should().Be($"Test helper changes not committed{Cancelled}. The edited data was kept: {kept}");
+            vm.StatusMessage.Should().Be($"Test helper changes not committed{Cancelled}. The edited data was kept: {kept}. {ExternalEditFolder.KeptFileHint}");
         }
         else
         {

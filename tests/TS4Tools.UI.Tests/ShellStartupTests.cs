@@ -159,7 +159,11 @@ public sealed class ShellStartupTests : IDisposable
         var opened = new List<string>();
         var vm = CreateViewModel(new AppSettings { AutoCheckForUpdates = true });
         vm.ResourceOpsDialogs = ops;
-        vm.OpenExternal = opened.Add;
+        vm.OpenWithSystem = target =>
+        {
+            opened.Add(target);
+            return Task.FromResult<string?>(null);
+        };
         vm.StartupUpdateCheck = _ =>
         {
             calls++;
@@ -170,7 +174,7 @@ public sealed class ShellStartupTests : IDisposable
 
         // Source: UpdateChecker.cs lines 105-114
         calls.Should().Be(1);
-        vm.StatusMessage.Should().Contain("9.9.9");
+        vm.StatusMessage.Should().Be("Update available: version 9.9.9", "an open that works keeps the status");
         ops.Messages.Should().ContainSingle().Which.Should().Be(MainWindowViewModel.UpdateAvailableText);
         opened.Should().Equal("https://example.test/download");
     }
@@ -182,13 +186,46 @@ public sealed class ShellStartupTests : IDisposable
         var opened = new List<string>();
         var vm = CreateViewModel(new AppSettings { AutoCheckForUpdates = true });
         vm.ResourceOpsDialogs = ops;
-        vm.OpenExternal = opened.Add;
+        vm.OpenWithSystem = target =>
+        {
+            opened.Add(target);
+            return Task.FromResult<string?>(null);
+        };
         vm.StartupUpdateCheck = _ => Task.FromResult<UpdateCheckResult?>(NewVersion());
 
         await vm.RunStartupAsync([]);
 
         ops.Messages.Should().ContainSingle();
         opened.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("https://example.test/download", "https://example.test/download")]
+    [InlineData("", "https://github.com/nawglan/TS4Tools/releases")]
+    public async Task Startup_UpdateAvailable_TheOpenFails_GivesTheUrlAndTheCause(string downloadUrl, string url)
+    {
+        var ops = new FakeResourceOpsDialogService { ChoiceAnswer = 0 };
+        var vm = CreateViewModel(new AppSettings { AutoCheckForUpdates = true });
+        vm.ResourceOpsDialogs = ops;
+        var opened = new List<string>();
+        vm.OpenWithSystem = target =>
+        {
+            opened.Add(target);
+            return Task.FromResult<string?>("The program that opens it ended with code 4");
+        };
+        vm.StartupUpdateCheck = _ => Task.FromResult<UpdateCheckResult?>(new UpdateCheckResult
+        {
+            Success = true,
+            UpdateAvailable = true,
+            LatestVersion = "9.9.9",
+            DownloadUrl = downloadUrl
+        });
+
+        await vm.RunStartupAsync([]);
+
+        opened.Should().Equal(url);
+        vm.StatusMessage.Should().Be($"Could not open the download site {url}: The program that opens it ended with "
+            + "code 4. Open it in a web browser");
     }
 
     [Fact]
@@ -298,16 +335,90 @@ public sealed class ShellStartupTests : IDisposable
     }
 
     [Fact]
-    public void HelpContentsCommand_OpensTheHelp()
+    public async Task HelpContentsCommand_OpensTheHelp()
     {
         var vm = CreateViewModel();
         string? opened = null;
-        vm.OpenExternal = target => opened = target;
+        vm.OpenWithSystem = target =>
+        {
+            opened = target;
+            return Task.FromResult<string?>(null);
+        };
 
-        vm.HelpContentsCommand.Execute(null);
+        await vm.HelpContentsCommand.ExecuteAsync(null);
 
         opened.Should().NotBeNull();
         (opened == MainWindowViewModel.HelpUrl || opened!.EndsWith("Contents.htm", StringComparison.Ordinal)).Should().BeTrue();
+        vm.StatusMessage.Should().Be("Opened help");
+    }
+
+    [Fact]
+    public async Task HelpContentsCommand_TheOpenFails_NamesWhatDidNotOpen_AndTheCause()
+    {
+        // Issue #377: the open of the help sees a failure of the system. The online manual is shown as it is.
+        var vm = CreateViewModel();
+        vm.HelpContentsTarget = () => MainWindowViewModel.HelpUrl;
+        string? opened = null;
+        vm.OpenWithSystem = target =>
+        {
+            opened = target;
+            return Task.FromResult<string?>("The program that opens it ended with code 3.");
+        };
+
+        await vm.HelpContentsCommand.ExecuteAsync(null);
+
+        opened.Should().Be(MainWindowViewModel.HelpUrl);
+        vm.StatusMessage.Should().Be("Could not open the help https://github.com/nawglan/TS4Tools#readme: The program "
+            + "that opens it ended with code 3. Open it in a web browser");
+    }
+
+    [Fact]
+    public async Task HelpContentsCommand_TheOpenOfABundledFileFails_TheStatusHidesTheProfile()
+    {
+        // The bundled Contents.htm is a local file, and the application can be installed below the user profile: the
+        // status shows the path with the profile folder hidden, and the system gets the real path.
+        var vm = CreateViewModel();
+        vm.HelpContentsTarget = () => "/home/john/TS4Tools/HelpFiles/Contents.htm";
+        string? opened = null;
+        vm.OpenWithSystem = target =>
+        {
+            opened = target;
+            return Task.FromResult<string?>("The program that opens it ended with code 3.");
+        };
+
+        // The rules of Unix on every system: the token of the profile is then "~" also on Windows.
+        using (TS4Tools.UI.ErrorText.UseRedactor(new TS4Tools.Privacy.PathRedactor("/home/john", null, TS4Tools.Privacy.PathRules.Unix)))
+        {
+            await vm.HelpContentsCommand.ExecuteAsync(null);
+        }
+
+        opened.Should().Be("/home/john/TS4Tools/HelpFiles/Contents.htm");
+        vm.StatusMessage.Should().Be("Could not open the help ~/TS4Tools/HelpFiles/Contents.htm: The program that opens "
+            + "it ended with code 3. Open it in a web browser");
+    }
+
+    [Fact]
+    public async Task OpenLicence_Success_WritesNoStatus_AndAFailureGivesTheUrlAndTheCause()
+    {
+        var vm = CreateViewModel();
+        vm.StatusMessage = "Before";
+        var opened = new List<string>();
+        string? error = null;
+        vm.OpenWithSystem = target =>
+        {
+            opened.Add(target);
+            return Task.FromResult(error);
+        };
+
+        await vm.OpenLicenceAsync();
+        vm.StatusMessage.Should().Be("Before");
+
+        error = "No application is associated with the file.";
+        await vm.OpenLicenceAsync();
+
+        opened.Should().Equal(MainWindowViewModel.LicenceUrl, MainWindowViewModel.LicenceUrl);
+        vm.StatusMessage.Should().Be($"Could not open the licence {MainWindowViewModel.LicenceUrl}: No application is "
+            + "associated with the file. Open it in a web browser");
     }
 
     [Fact]
