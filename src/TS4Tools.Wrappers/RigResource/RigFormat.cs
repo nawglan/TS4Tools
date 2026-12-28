@@ -9,15 +9,16 @@ namespace TS4Tools.Wrappers;
 public enum RigFormat
 {
     /// <summary>
-    /// Raw Granny2 data - passed through without parsing. Only for data that the Clear reading does not read and that
-    /// s4pi does not take as the Clear format.
+    /// Raw Granny2 data - passed through without parsing. The reader gives it only for data that the Clear reading
+    /// does not read and that s4pi does not take as the Clear format. <see cref="RigResource.SetRawGrannyData"/> sets
+    /// it for any data, and the writer then refuses data that would not read back as raw Granny data.
     /// </summary>
     RawGranny,
 
     /// <summary>
     /// Wrapped Granny format (treated as RawGranny in legacy).
-    /// Detected when first 4 bytes == 0x8EAF13DE and next 4 == 0x00000000, and the Clear reading does not read the
-    /// data.
+    /// The reader gives it when first 4 bytes == 0x8EAF13DE and next 4 == 0x00000000, and the Clear reading does not
+    /// read the data.
     /// </summary>
     WrappedGranny,
 

@@ -68,10 +68,14 @@ public sealed class RigResource : TypedResource
     private byte[] _rawGrannyData = [];
 
     /// <summary>
-    /// The format of this rig resource: <see cref="RigFormat.Clear"/> for every rig that the Clear reading reads, of
-    /// any version. <see cref="RigFormat.RawGranny"/> or <see cref="RigFormat.WrappedGranny"/> only for data that the
-    /// Clear reading does not read.
+    /// The format of this rig resource. The reader gives <see cref="RigFormat.Clear"/> for every rig that the Clear
+    /// reading reads, of any version, and <see cref="RigFormat.RawGranny"/> or <see cref="RigFormat.WrappedGranny"/>
+    /// only for data that the Clear reading does not read.
     /// </summary>
+    /// <remarks>
+    /// <see cref="SetRawGrannyData"/> sets <see cref="RigFormat.RawGranny"/> for any data, also for data that the
+    /// Clear reading reads. The writer then refuses such data (see the remarks of <see cref="SetRawGrannyData"/>).
+    /// </remarks>
     public RigFormat Format { get; private set; } = RigFormat.Clear;
 
     /// <summary>
@@ -703,6 +707,8 @@ public sealed class RigResource : TypedResource
     /// The writer refuses data that the reader would not read back as raw Granny data, when
     /// <see cref="TypedResource.Data"/> is read (<see cref="InvalidOperationException"/>): empty data, data that the
     /// Clear reading reads to the end, and data with the version 3 or 4 and 1 or 2 that the Clear reading refuses.
+    /// This method always keeps the data as raw Granny data, and no call makes the rig a Clear rig again. To store
+    /// data that the Clear reading reads as a Clear rig, make a new <see cref="RigResource"/> from the bytes.
     /// </remarks>
     public void SetRawGrannyData(ReadOnlySpan<byte> data)
     {
