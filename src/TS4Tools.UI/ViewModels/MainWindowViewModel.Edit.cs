@@ -1416,8 +1416,9 @@ public partial class MainWindowViewModel
 
     /// <summary>
     /// Deletes the file of an editor run that left no edit to keep, through <see cref="_editFileCleanup"/>: a file
-    /// that is still there after the delete, or whose delete has not returned when the view model is disposed, is
-    /// deleted again then, unless an editor wrote to it since (issue #179).
+    /// that is still there after the delete is deleted again when the view model is disposed, unless an editor wrote
+    /// to it since or its write time cannot be read (issue #179). A delete that has not returned when the view model
+    /// is disposed is done again then, with no look at the write time.
     /// </summary>
     /// <param name="path">The file of the editor.</param>
     /// <remarks>
