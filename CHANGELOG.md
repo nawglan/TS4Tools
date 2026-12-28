@@ -369,7 +369,7 @@ The files of external edits and the commands that open a folder or a page (#377)
     The message names the chain, the field and the value. The setters still take any value, so the error comes when
     `Data` is read. Before, the writer dropped such a value without notice, and
     0.7.0 kept it because a new rig was 4.2. Code that builds a rig with a skeleton name or long IK chains sets
-    `Major = 4` and `Minor = 2` first, to write the layout that 0.7.0 wrote. A damaged rig gives
+    `Major = 4`, `Minor = 2` and `Layout = RigLayout.Extended`, to write the layout that 0.7.0 wrote. A damaged rig gives
     `ResourceFormatException`: truncated data, a count or a name length outside the limits of the reader or larger
     than the data can hold, and bytes after the last IK chain. Before, truncated data gave
     `ArgumentOutOfRangeException` (`ResourceFormatException` when the data ended inside a name), a count or a name
@@ -386,18 +386,19 @@ The files of external edits and the commands that open a folder or a page (#377)
     the bone or the skeleton name, the position and the code of the char. Before, also in 0.7.0, the writer saved U+FFFD (the bytes EF BF BD)
     in its place without notice.
 
-    A rig of major version 4 is read in the layout that its data fits. s4pi and TS4 MorphMaker give two layouts for
-    major 4, and no rig of that version is known: all game rigs are 3.1, where the two agree. The reader tries the
-    s4pi layout first (a skeleton name, and 11 info nodes and a slot info index in each IK chain), then the layout of
-    TS4 MorphMaker (none of them). Data that fits neither is refused (`ResourceFormatException`) with both reasons.
-    Data that both layouts read exactly is read as s4pi. A s4pi reading that gives a skeleton name with bytes that are
-    not UTF-8 is not exact, because a save does not give back those bytes: the reader takes it only when the MorphMaker
-    layout does not read the data. 0.7.0 read every major 4 rig with the s4pi layout. The new property
-    `RigResource.Layout` (`RigLayout.Extended` for s4pi, `RigLayout.Compact` for MorphMaker) holds the layout, so the
-    rig gives back its bytes. Set it to choose the layout of a major 4 rig that you write. The default is `Extended`,
-    so a rig that is raised to major 4 writes the layout that 0.7.0 wrote. With `Compact` the writer refuses a skeleton
-    name and the long IK chain fields, as below major 4, and the message names `Layout`. The writer also refuses
-    `Compact` data that the reader would read as the s4pi layout, and a `Layout` value that the enum does not define.
+    A rig of major version 4 is read in the layout of TS4 MorphMaker when that layout reads its data. s4pi and TS4
+    MorphMaker give two layouts for major 4, and no rig of that version is known: all game rigs are 3.1, where the two
+    agree. MorphMaker is the first reference for the formats that it reads. So the reader tries the layout of TS4
+    MorphMaker first (no skeleton name, short IK chains), then the s4pi layout (a skeleton name, and 11 info nodes and
+    a slot info index in each IK chain), so that a rig that s4pi wrote still opens. Data that fits neither is refused
+    (`ResourceFormatException`) with both reasons. Data that both layouts read to the end is read as MorphMaker. 0.7.0
+    read every major 4 rig with the s4pi layout, so it gives other values for such data. The new property
+    `RigResource.Layout` (`RigLayout.Compact` for MorphMaker, `RigLayout.Extended` for s4pi) holds the layout, so the
+    rig gives back its bytes. Set it to choose the layout of a major 4 rig that you write. The default is `Compact`.
+    So a rig that is raised to major 4 writes the MorphMaker layout, and 0.7.0 wrote the s4pi layout. With `Compact`
+    the writer refuses a skeleton name and the long IK chain fields, as below major 4, and the message names `Layout`:
+    set `Layout` to `Extended` to keep them. The writer also refuses `Extended` data that the reader would read as the
+    MorphMaker layout, and a `Layout` value that the enum does not define.
     s4pi and TS4Tools 0.7.0 read every major 4 rig with the s4pi layout, and they do not check for bytes after the last
     IK chain. So they read a rig that is saved with `Compact` wrong: some such rigs give a read error, and others give
     wrong values with no error (a skeleton name made from the bytes of the IK chains, and lost IK chains), which a save

@@ -478,7 +478,7 @@ Notes:
 
 - Legacy first: find the legacy implementation, port its algorithm faithfully, cite it in a `// Source: file lines N-M` comment (required for every file in `src/TS4Tools.Wrappers`).
 - Legacy is the default, not a hard rule. The current game decides what is correct, and a difference from legacy is right when it is a material benefit to the product. State each planned difference from legacy in a comment, with the reason. Avoid breaking changes in `TS4Tools.Compatibility`, the legacy API for plugins, if possible.
-- For CAS morphs and the formats of TS4 MorphMaker, `legacy_references/TS4MorphMaker/` is the second reference, with the same rules (port, cite `// Source:` lines, never modify it). When the two disagree about a package resource and game data shows which one is right, the game decides. Otherwise resolve the case in the same work, and do not leave an open issue for it: take the reading that is exact for the file, s4pi wins where both readings are exact or neither is, MorphMaker wins where the s4pi result shows a value that the data does not hold, and `DECISIONS.md` records the case (D-0024). "TS4 MorphMaker is the reference for morphs" says what an exact reading is.
+- For CAS morphs and the formats of TS4 MorphMaker, `legacy_references/TS4MorphMaker/` is the second reference, with the same rules (port, cite `// Source:` lines, never modify it). When the two disagree about a package resource and game data shows which one is right, the game decides. Otherwise MorphMaker wins for the formats that it reads or writes: take the MorphMaker reading, and take the s4pi reading only for a file that the MorphMaker reading does not read, so that the file still opens. Resolve the case in the same work, do not leave an open issue for it, and record it in `DECISIONS.md` (D-0024). "TS4 MorphMaker is the reference for morphs" gives the full rule.
 - Never add `using System.*` to `.cs` files. Add a `<Using Include="..."/>` to the `.csproj`.
 - Run `scripts/check-format.sh` before you commit (`--fix` corrects the files). CI fails on a formatting problem.
 - Validate every count, offset and size read from a package before using it.
@@ -550,20 +550,18 @@ reference, next to s4pi.
   When s4pi also covers a format and the two disagree, the rule below applies.
 - The same rules as for s4pi: port, do not copy. Cite the file and the lines in a `// Source:` comment, for example
   `// Source: legacy_references/TS4MorphMaker/src/BGEO.cs lines 126-140`. Never modify the reference.
-- When s4pi and MorphMaker disagree about how to read or write a package resource, the current game decides what is
-  correct, as "Legacy code is the starting point" says. When no game data decides, resolve the case in the same work,
-  and do not leave an open issue for it:
+- When s4pi and MorphMaker disagree about how to read or write one of these formats, the current game decides what
+  is correct, as "Legacy code is the starting point" says. When no game data decides, MorphMaker wins. Resolve the case
+  in the same work, and do not leave an open issue for it:
   - A reading is the TS4Tools reader with the layout of one reference. It keeps every check of the TS4Tools reader
     (`DECISIONS.md` D-0025), also a check that the tool of that reference does not make. Where that tool writes a
     value that such a check refuses, the reading accepts exactly the value that the tool writes, and no other.
-  - A reading of a file is exact when it passes those checks, ends at the end of the data, and a save gives back the
-    bytes. The only bytes that can change are those of fields that the s4pi writer always computes again (the
-    `legacy-normalized` class of `ts4tools scan`).
-  - Where only one reading of a file is exact, take that reading. For example, s4pi cannot read a file that MorphMaker
-    writes: then the reader takes the MorphMaker reading, so that the file opens.
-  - Where both readings are exact, or neither is, s4pi wins.
-  - Where the s4pi result shows a value that the data does not hold, follow MorphMaker. This also holds where no file
-    is read, for example for an exported image.
+  - A reading reads a file when it passes those checks and ends at the end of the data.
+  - Take the MorphMaker reading of a file. A new resource, a default and a written file follow MorphMaker too.
+  - Take the s4pi reading only for a file that the MorphMaker reading does not read, so that a file of s4pi still
+    opens. A writer refuses data of the s4pi layout that the MorphMaker reading also reads, because the file would
+    read back with other values.
+  - This also holds where no file is read, for example for an exported image.
   - State each such choice as a planned difference from legacy.
   - Record the case in `DECISIONS.md`. D-0024 holds the cases of issue #140.
 - Never copy its game data (`*.grannyrig`, `src/Resources/`), its native DLLs or its signing key into the repository
