@@ -144,9 +144,10 @@ cases, each stated in the code:
 - An SMOD with no object entry (object count 0), which is what s4pi and TS4Tools 0.7.0 write for an SMOD made from
   an empty resource: this is a repair and not a refusal. The reader takes it with the body after the header, and the
   writer gives it the one object entry that all game data has. So `ts4tools scan --roundtrip` reports such a file as
-  `roundtrip-mismatch`. It is not `legacy-normalized`: that class is for a field that the s4pi writer always computes
-  again (`LegacyNormalization`), and the s4pi writer writes the stored object entries, so it writes the count 0 again.
-  No game or sample mod SMOD has the count 0.
+  `roundtrip-mismatch`. It is not `legacy-normalized`: that class is for a field that the legacy writer always
+  computes again at its place (`LegacyNormalization`; the writer of s4pi, or the writer of TS4 MorphMaker for the
+  object entry of a BOND in its header layout, D-0024). The repair adds an object entry of 8 bytes and changes the
+  object count, so it is no such field. No game or sample mod SMOD has the count 0.
 
 Options that were not taken:
 
@@ -275,11 +276,21 @@ Decision:
   - The header of a BOND. s4pi reads it as an RCOL header (version, public chunks, unused, external count, chunk
     count). MorphMaker reads the same five numbers as version, public keys, external keys, delay-load keys and
     objects, with three key lists. All 2,036 game BOND hold 3, 1, 0, 0, 1 and read the same both ways. The reader
-    tries the MorphMaker layout first and needs one public key and one object for it, because MorphMaker writes one
-    object and reads one body. Other data gets the s4pi reading. `RcolResource.HeaderLayout` keeps the layout. In the
+    tries the MorphMaker layout first and needs one public key and one object for it. MorphMaker writes one object
+    and reads one body. It reads any number of public keys, but `RcolResource` gives each chunk one key, so the one
+    public key is the key of the one chunk: a planned difference from MorphMaker. Other data gets the s4pi reading
+    (a BOND with two public keys too, or it is refused). `RcolResource.HeaderLayout` keeps the layout. In the
     MorphMaker layout `Unused` is the count of external keys, `ExternalResources` holds the external keys and then
     the delay-load keys, and the chunk is a `BondBlock` whatever its key says. The writer refuses s4pi layout data
     that the MorphMaker layout would read with other values. The type of a BOND stays `RcolResource`.
+  - The stored object entry of a BOND in `ts4tools scan --roundtrip`. The MorphMaker writer computes the position
+    and the length of its one object again, at the place after its three key lists. s4pi has its index at another
+    place when the BOND has an external key. The scan rule (`LegacyNormalization`) follows the layout that the
+    reader takes, so a BOND that differs only in that entry is `legacy-normalized`. This is the one place where
+    that class follows a writer other than the one of s4pi. The rule gets no resource type, so it takes the
+    MorphMaker layout for any data that the BOND reader reads in it. A survey of 509,383 RCOL resources of the game
+    and the sample mods found no resource of another type that the rule reads so with another result, and no BOND
+    with an external key.
   - A new BOND is a complete resource, as MorphMaker makes it: version 3, one public key, one block of version 1
     with no adjustments. The public key is the key of the resource, as all game BOND have it and as MorphMaker sets
     it on save. A new adjustment is all zeros, as in MorphMaker and in s4pi. The two do not disagree here: only
@@ -351,6 +362,8 @@ Links:
   the deformer map, the SMOD, the name map, the GEOM and the BOND
 - The class remarks of `RigResource`, `DeformerMapResource`, `SimModifierResource`, `SculptResource`,
   `NameMapResource`, `GeomBlock` and `RcolResource` (`HeaderLayout`) in `src/TS4Tools.Wrappers`
+- [`LegacyNormalization.cs`](src/TS4Tools.Wrappers/Utilities/LegacyNormalization.cs) and
+  [`ScanEngine.cs`](src/TS4Tools.Cli/Scan/ScanEngine.cs), for the scan rule of a BOND
 - [`docs/agent-guide.md`](docs/agent-guide.md), "Sculpt" and "CAS presets and sim hotspot controls"
 - [`SculptResource.cs`](src/TS4Tools.Wrappers/CasPartResource/SculptResource.cs)
 
