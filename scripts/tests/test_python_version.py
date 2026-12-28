@@ -22,7 +22,7 @@ def script_files() -> list:
 class LoadTests(unittest.TestCase):
     def test_the_folder_has_the_scripts(self) -> None:
         names = [path.name for path in script_files()]
-        for name in ("asm_batch.py", "game_tuning_types.py", "installs_table.py", "third_party_notices.py"):
+        for name in ("asm_batch.py", "catalog_tag_table.py", "game_tuning_types.py", "installs_table.py", "third_party_notices.py"):
             self.assertIn(name, names)
 
     def test_each_script_loads(self) -> None:

@@ -1,0 +1,153 @@
+#!/usr/bin/env python3
+"""Tests of scripts/catalog_tag_table.py: the table from a small SimData XML and a small existing table."""
+
+from __future__ import annotations
+
+import io
+import pathlib
+import sys
+import tempfile
+import unittest
+import unittest.mock
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
+
+import catalog_tag_table  # noqa: E402
+
+
+def pair(name: str, value: int) -> str:
+    return ('        <U type="Object" schema="EnumNameValuePair">\n          <T name="Name">{}</T>\n'
+            '          <T name="Value">{}</T>\n        </U>\n').format(name, value)
+
+
+def simdata(categories: list, tags: list) -> str:
+    def instance(name: str, pairs: list) -> str:
+        return ('    <I name="{}" schema="{}" type="Object">\n      <L name="_elements">\n      </L>\n'
+                '      <L name="EnumNameValuePairs">\n{}      </L>\n    </I>\n').format(
+                    name, name, "".join(pair(n, v) for n, v in pairs))
+    return ('<?xml version="1.0" encoding="utf-8"?>\n<SimData version="0x00000101" u="0x00000000">\n  <Instances>\n'
+            + instance("tag.TagCategory", [("INVALID", 0)] + (categories or [("Mood", 64)]))
+            + instance("tag.Tag", [("INVALID", 0)] + tags) + "  </Instances>\n</SimData>\n")
+
+
+EXISTING = """\
+namespace X;
+
+internal static class CatalogTagData
+{
+    internal static readonly (uint Index, string Value)[] Categories =
+    [
+        (0x40, "Mood"),
+        (0x43, "Theme"),
+    ];
+
+    internal static readonly (uint Index, string Value)[] Tags =
+    [
+        (0x40, "Mood_Optimism"),
+        (0x41, "Color_Red"),
+        (0x301F, "Occult_Alien"),
+    ];
+}
+"""
+
+GAME = simdata(
+    [("Mood", 64), ("Color", 65)],
+    [("Mood_Optimism", 64), ("Color_Crimson", 65), ("Occult_Alien", 3005), ("Occult_Fairy", 3305), ("Func_Jacko'lantern", 9)])
+
+
+class ReadPairsTests(unittest.TestCase):
+    def test_reads_both_lists_and_leaves_out_invalid(self) -> None:
+        result = catalog_tag_table.read_pairs(GAME)
+        self.assertEqual(result["Categories"], [(64, "Mood"), (65, "Color")])
+        self.assertEqual(result["Tags"][:3], [(64, "Mood_Optimism"), (65, "Color_Crimson"), (3005, "Occult_Alien")])
+        self.assertEqual(len(result["Tags"]), 5)
+
+    def test_two_names_for_one_value_are_an_error(self) -> None:
+        with self.assertRaisesRegex(catalog_tag_table.TableError, "value 7 has two names, 'A_One' and 'A_Two'"):
+            catalog_tag_table.read_pairs(simdata([], [("A_One", 7), ("A_Two", 7)]))
+
+    def test_names_that_differ_only_in_case_are_an_error(self) -> None:
+        with self.assertRaisesRegex(catalog_tag_table.TableError, "differ only in letter case"):
+            catalog_tag_table.read_pairs(simdata([], [("A_One", 7), ("a_one", 8)]))
+
+    def test_a_name_with_a_quote_is_an_error(self) -> None:
+        with self.assertRaisesRegex(catalog_tag_table.TableError, "character that the table does not write"):
+            catalog_tag_table.read_pairs(simdata([], [('A"B', 7)]))
+
+    def test_a_value_beyond_32_bits_is_an_error(self) -> None:
+        with self.assertRaisesRegex(catalog_tag_table.TableError, "does not fit in 32 bits"):
+            catalog_tag_table.read_pairs(simdata([], [("A_One", 0x100000000)]))
+
+    def test_a_missing_instance_is_an_error(self) -> None:
+        with self.assertRaisesRegex(catalog_tag_table.TableError, "no instance 'tag.Tag'"):
+            catalog_tag_table.read_pairs('<SimData><Instances><I name="tag.TagCategory"><L name="EnumNameValuePairs">'
+                                         '<U><T name="Name">Mood</T><T name="Value">64</T></U></L></I></Instances></SimData>')
+
+
+class MergeTests(unittest.TestCase):
+    def test_game_wins_and_legacy_only_values_stay(self) -> None:
+        game = catalog_tag_table.read_pairs(GAME)
+        existing = catalog_tag_table.read_table(EXISTING)
+        merged, legacy_only, changed = catalog_tag_table.merge(game, existing)
+        self.assertEqual(changed["Tags"], [(65, "Color_Red", "Color_Crimson")])
+        self.assertEqual(legacy_only["Tags"], [(0x301F, "Occult_Alien")])
+        self.assertEqual(legacy_only["Categories"], [(0x43, "Theme")])
+        # The same name stays under the old value and the new one.
+        self.assertIn((0x301F, "Occult_Alien", True), merged["Tags"])
+        self.assertIn((3005, "Occult_Alien", False), merged["Tags"])
+        self.assertEqual([v for v, _, _ in merged["Tags"]], sorted(v for v, _, _ in merged["Tags"]))
+
+
+class RenderTests(unittest.TestCase):
+    def test_output_is_stable_and_marks_legacy_only_lines(self) -> None:
+        game = catalog_tag_table.read_pairs(GAME)
+        merged = catalog_tag_table.merge(game, catalog_tag_table.read_table(EXISTING))[0]
+        text = catalog_tag_table.render(merged, "9.9")
+        self.assertIn("game version 9.9.", text)
+        self.assertIn('        (0x301F, "Occult_Alien"), // legacy only\n', text)
+        self.assertIn('        (0xBBD, "Occult_Alien"),\n', text)
+        self.assertIn('        (0x9, "Func_Jacko\'lantern"),\n', text)
+        self.assertTrue(text.endswith("    ];\n}\n"))
+        # The output is a table that the script reads back: a second run gives the same file.
+        again = catalog_tag_table.merge(game, catalog_tag_table.read_table(text))[0]
+        self.assertEqual(catalog_tag_table.render(again, "9.9"), text)
+
+    def test_missing_array_in_the_existing_table_is_an_error(self) -> None:
+        with self.assertRaisesRegex(catalog_tag_table.TableError, "no array 'Categories'"):
+            catalog_tag_table.read_table("class X { }")
+
+
+class MainTests(unittest.TestCase):
+    def test_xml_option_writes_the_file(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            xml = pathlib.Path(folder) / "tag.xml"
+            xml.write_text(GAME, encoding="utf-8")
+            output = pathlib.Path(folder) / "CatalogTagData.cs"
+            output.write_text(EXISTING, encoding="utf-8")
+            stderr, sys.stderr = sys.stderr, io.StringIO()
+            try:
+                code = catalog_tag_table.main(["--xml", str(xml), "--output", str(output), "--game-version", "1.2"])
+                messages = sys.stderr.getvalue()
+            finally:
+                sys.stderr = stderr
+            self.assertEqual(code, 0)
+            self.assertIn("1 names changed", messages)
+            self.assertIn('(0x41, "Color_Crimson")', output.read_text(encoding="utf-8"))
+
+    def test_without_a_source_it_fails_with_a_message(self) -> None:
+        stderr, sys.stderr = sys.stderr, io.StringIO()
+        try:
+            with tempfile.TemporaryDirectory() as folder:
+                with unittest.mock.patch.dict("os.environ", {}, clear=False):
+                    import os
+                    os.environ.pop("TS4TOOLS_GAME_DIR", None)
+                    code = catalog_tag_table.main(["--output", str(pathlib.Path(folder) / "x.cs")])
+            messages = sys.stderr.getvalue()
+        finally:
+            sys.stderr = stderr
+        self.assertEqual(code, 1)
+        self.assertIn("give --game-dir", messages)
+
+
+if __name__ == "__main__":
+    unittest.main()
