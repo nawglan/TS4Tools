@@ -246,10 +246,14 @@ public sealed class ButtonsDialogTests
         settings.Show();
         try
         {
-            await settings.OpenLicenceAsync();
+            // The open of the test returns a completed task, so a message would be open when the call returns. The
+            // look comes before the await: a message that nothing closes would make the await wait with no end.
+            var open = settings.OpenLicenceAsync();
 
-            targets.Should().Equal(MainWindowViewModel.LicenceUrl);
             settings.OwnedWindows.Should().BeEmpty("an open that worked shows no message");
+            open.IsCompleted.Should().BeTrue("nothing is left to wait for");
+            await open;
+            targets.Should().Equal(MainWindowViewModel.LicenceUrl);
         }
         finally
         {
