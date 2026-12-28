@@ -264,11 +264,16 @@ public sealed class PathRedactor
     /// symbolic links or junctions, when that path differs from the folder under the rules, with the token of the
     /// folder. Examples: the profile <c>/home/al</c> where <c>/home</c> is a link to <c>/var/home</c> (Fedora
     /// Silverblue) also hides <c>/var/home/al</c>, and on macOS a folder below <c>/var</c> also hides its
-    /// <c>/private/var</c> form. A Documents folder whose path, or the path that it leads to, is below one of the forms
-    /// of the profile gets no token of its own. The method reads the file system for these two folders only. It does
-    /// not read it for a path that is not fully qualified on this system, or for a network or device path
-    /// (<see cref="FileIdentity.IsNetworkOrDevicePath"/>), so a share that is offline does not delay the start of a
-    /// command. When the file system gives no path, the folder gets no second form.
+    /// <c>/private/var</c> form. Each form of the Documents folder (its path, and the path that it leads to) is
+    /// judged on its own: a form below one of the forms of the profile gets no token of its own, and a form below
+    /// none of them shows as <c>{Documents}</c>. So with <c>/home/al/Documents</c> a link to <c>/data/docs</c>, the
+    /// first shows as <c>~/Documents</c> and the second as <c>{Documents}</c>. The method reads the file system for
+    /// these two folders only. It does not read it for a folder whose path text is not fully qualified on this
+    /// system, or is a network or device path (<see cref="FileIdentity.IsNetworkOrDevicePath"/>). The test is on the
+    /// text of the folder only. A folder on a mounted network share with a plain path (<c>/home/al</c> on NFS, a
+    /// mapped drive) is read, and so is a link whose target is a share, so a share that does not answer can delay
+    /// the first use of the redactor. When the file system gives no path (a link that cannot be read, no permission),
+    /// the folder gets no second form, and nothing reports it: <see cref="DefaultFallback"/> does not change.
     /// </remarks>
     public static PathRedactor ForCurrentUser()
     {

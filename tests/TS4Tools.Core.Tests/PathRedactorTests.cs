@@ -617,7 +617,7 @@ public class PathRedactorTests
     [InlineData(@"\??\UNC\server\share\al")]
     public void ResolvedFolder_NetworkDeviceOrRelativePath_ReadsNoFileSystem(string path)
     {
-        // A share that is offline must not delay the start of each command.
+        // The redactor must not contact a server that the path text names. The test is on the text only.
         var canonicalizer = new PathCanonicalizer(decideCase: false);
 
         PathRedactor.ResolvedFolder(canonicalizer, path).Should().BeNull();

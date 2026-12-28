@@ -14,7 +14,10 @@ pull request of a release.
   that form of the profile gets no `{Documents}` token. A combining mark after a hidden folder is now part of the
   name, on every system: `/home/jose` followed by U+0301 (the folder `josé` of another account, in decomposed form)
   stays as it is, where before the text became `~` with the accent after it. The redactor reads the file system
-  for the two folders at its first use. It does not read a network or device path.
+  for the two folders at its first use. It does not read a folder whose path text is a network or device path (one
+  that starts with two separators, or a separator and `?`). It does read a folder on a mounted share with a plain
+  path, and a link that leads to a share, so a share that does not answer can delay the start of a command. When a
+  target of the Documents folder is outside the profile, that target shows as `{Documents}`.
 - `ts4tools simdata check`, `simdata update` and the SimData check of the application read a plain tuning in UTF-16,
   and one whose first element (`<I>` or `<M>`) starts after the first 4 KiB, for example after a long comment (#372).
   0.7.0 left such a tuning out with no message, and its SimData counted as a SimData with no tuning. The scripts of

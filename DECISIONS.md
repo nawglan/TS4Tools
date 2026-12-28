@@ -68,9 +68,9 @@ Decision:
   symbolic links or junctions (`PathCanonicalizer`, in the mode that follows links and lists no folder), on every
   system, with the token of the folder. The file system proves that this path is the folder, so the entry is not a
   second name without proof (`IsProfileAlias`, issue [#221](https://github.com/nawglan/TS4Tools/issues/221)). The
-  redactor does not read the file system for a path that is not fully qualified, or for a network or device path,
-  so that a share that is offline does not delay the start of each command. A failure of that read adds nothing and
-  does not make `Default` fall back.
+  redactor does not read the file system for a folder whose path text is not fully qualified, or is a network or
+  device path (one that starts with two separators, or a separator and `?`). A failure of that read adds nothing,
+  does not make `Default` fall back, and gives no warning.
 - A combining mark (Unicode categories Mn, Mc and Me) after a hidden folder is part of the name, on every system.
   `/home/jose` followed by U+0301 is the folder `josé` of another account, not the profile `/home/jose`.
 - These forms stay not hidden, and the code and the documents say so:
@@ -101,7 +101,9 @@ Options that were not taken:
   profile token.
 
 Consequences: The redactor of every command reads the file system at its first use, for two folders, one link test
-for each name of their paths. A path through another link, another Unicode form of a name on macOS and the other
+for each name of their paths. The test for a network path is on the text of the folder only: a folder on a mounted
+share with a plain path, and a link whose target is a share, are read, so a share that does not answer can delay the
+start of each command. A path through another link, another Unicode form of a name on macOS and the other
 forms above still show the account name. A report of one of these forms in a real error line would make it worth a
 new look.
 
