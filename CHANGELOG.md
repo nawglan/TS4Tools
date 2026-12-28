@@ -411,9 +411,9 @@ The files of external edits and the commands that open a folder or a page (#377)
     longer catches a damaged rig. The game data (19,206 non-empty rigs) and the sample mods hold no rig with trailing
     bytes. The writer throws `InvalidOperationException` for a state that the reader refuses or reads as another
     format: a bone or skeleton name longer than 1,024 chars, more than 10,000 bones, more than 1,000 IK chains, an IK
-    chain with more than 1,000 bones, a null bone or IK chain, and a `Major` other than 3 or 4 or a `Minor` other than 1
-    or 2. Before, it saved such a rig, and the reader then refused it or read it as raw Granny data. Only a null bone or IK
-    chain was not saved: it gave `NullReferenceException`. The writer also throws `InvalidOperationException` for a bone
+    chain with more than 1,000 bones, a null bone or IK chain, and `Layout` `RigLayout.Extended` for a version other than
+    4.1 or 4.2. Before, it saved such a rig, and the reader then refused it or read it with other values. Only a null bone
+    or IK chain was not saved: it gave `NullReferenceException`. The writer also throws `InvalidOperationException` for a bone
     or skeleton name that holds half of a surrogate pair (a lone surrogate), which UTF-8 cannot store. The message names
     the bone or the skeleton name, the position and the code of the char. Before, also in 0.7.0, the writer saved U+FFFD (the bytes EF BF BD)
     in its place without notice.
@@ -437,13 +437,36 @@ The files of external edits and the commands that open a folder or a page (#377)
     in those tools then writes. For example, 0.7.0 reads a `Compact` rig with no bones and one empty IK chain (32 bytes)
     as a rig with a skeleton name of one NUL char and no IK chain, and saves it with 21 bytes. TS4 MorphMaker reads a
     `Compact` rig.
+
+    A rig of any version is read as the Clear format (`RigFormat.Clear`) when the layout of TS4 MorphMaker reads its
+    data to the end, as MorphMaker reads every rig. Before, only version 3 or 4 with minor version 1 or 2 was Clear, as
+    in s4pi, and data of any other version was raw Granny data (`RigFormat.RawGranny`, or `RigFormat.WrappedGranny` for
+    the first values 0x8EAF13DE and 0). Such data now has bones and IK chains, and `ClipAnimation.FromRig` and
+    `FromClip` read it. Data that the Clear reading does not read stays raw Granny data with its bytes, as before. All
+    rigs of the game (19,206) and of the sample mods (639) are 3.1, so no known rig changes. The extended layout of
+    s4pi is read only for 4.1 and 4.2, the versions that s4pi reads it for. A rig of any `Major` and `Minor` that
+    is written with `Compact` reads back as the Clear format. In 0.7.0 such a rig of another version read back as raw
+    Granny data. The writer refuses raw Granny data (`SetRawGrannyData`) that would read back as a Clear
+    rig or not at all: empty data, data that the Clear reading reads, and data with the version 3 or 4 and 1 or 2
+    (`InvalidOperationException` when `Data` is read). Before, it saved such data, and the reader then gave a Clear rig
+    or refused it.
   - `NameMapResource`: the reader refuses bytes after the last entry. Before, it dropped them on save. The writer
     throws `InvalidOperationException` for a null name. Before, it threw `ArgumentNullException`. The writer also throws
     `InvalidOperationException` for a name that holds half of a surrogate pair (a lone surrogate), which UTF-8 cannot
     store, and the message names the hash. Before, also in 0.7.0, the writer saved U+FFFD (the bytes EF BF BD) in its
-    place without notice. A version other than
-    1 gives `UnsupportedResourceVersionException`, a subclass of `ResourceFormatException`, so `ts4tools scan` reports
-    `unsupported-version`. Before, it gave a plain `ResourceFormatException` and `scan` reported a parse error.
+    place without notice. The reader takes any version with the layout of version 1, as TS4 MorphMaker does, and the
+    writer writes it back. Before, a version other than 1 gave a `ResourceFormatException`, as in s4pi. All name maps
+    of the game and of the sample mods are version 1. The reader also takes a hash that the data holds more than once,
+    as MorphMaker does. Before, it gave `ResourceFormatException`, as in s4pi. No game or sample mod name map holds
+    one. The new property `Entries` lists every entry in file order, and the writer writes them all, so such a map
+    gives back its bytes. The dictionary view shows the first entry of each hash: `Count` is the number of hashes, and
+    `Keys`, `Values` and the enumerator leave out a later entry with the same hash. A set through the indexer changes
+    the first entry, and `Remove` removes every entry with the hash. `Keys` and `Values` are read-only views that
+    throw `NotSupportedException` for an edit, as those of a `Dictionary` do, and `Add` of a hash that the map holds
+    throws `ArgumentException`, as before. The entries keep the order of the edits: an entry added after a `Remove`
+    goes to the end, where the `Dictionary` of 0.7.0 could write it in the place of the removed entry. An edit of the
+    map while it is enumerated now stops the enumeration with `InvalidOperationException`, also after `Remove` or
+    `Clear`.
   - `LrleResource.ImportRgba` stores a pixel with alpha 0 as `00000000`, in mip 0 and in each lower mip. Before, the
     pixel kept its color. A lower-mip pixel whose filtered alpha is 0 is cleared too. A texture that has transparent
     pixels with a color gets other bytes than with 0.7.0. TS4 MorphMaker does the same, and no game palette holds a

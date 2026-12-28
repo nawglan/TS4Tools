@@ -600,7 +600,7 @@ public class RigResourceTests
 
     // The writer refuses every state that the reader refuses (the save must give a rig that opens again). The limits
     // come from the reader (RigResource.ParseClear, RigBone.Read, IkChain.Read): 10,000 bones, 1,000 IK chains,
-    // 1,000 bones in a chain, 1,024 chars in a name, and Clear format only for major 3 or 4 and minor 1 or 2.
+    // 1,000 bones in a chain, 1,024 chars in a name, and the extended layout only for version 4.1 and 4.2.
 
     private static RigResource Rig31() => new(new ResourceKey(RigResource.TypeId, 0, 0), Version31Rig());
 
@@ -720,20 +720,145 @@ public class RigResourceTests
     [InlineData(2u, 1u)]
     [InlineData(3u, 3u)]
     [InlineData(4u, 0u)]
-    public void Writer_RefusesAVersionThatTheReaderDoesNotTakeAsClear(uint major, uint minor)
+    [InlineData(4u, 3u)]
+    [InlineData(0x8EAF13DEu, 0u)]
+    public void Writer_CompactRigOfAnyVersion_ReadsBackAsClear(uint major, uint minor)
     {
-        // The reader takes the first two values as the Clear format only for 3 or 4 and 1 or 2 (legacy
-        // RigResource.cs lines 58-72). Any other version would read back as raw Granny data.
+        // TS4 MorphMaker reads every RIG as the Clear format (RIG.cs lines 169-186), with no test of the version, and
+        // the reader follows it (DECISIONS.md D-0024). s4pi (RigResource.cs lines 58-72) takes only 3 or 4 and 1 or 2 as
+        // Clear, and TS4Tools before this change refused to write any other version. 0x8EAF13DE.0 is the version that
+        // s4pi takes as wrapped Granny data.
         var rig = Rig31();
         rig.Major = major;
         rig.Minor = minor;
 
+        var reread = ReadBack(rig);
+
+        reread.Format.Should().Be(RigFormat.Clear);
+        reread.Major.Should().Be(major);
+        reread.Minor.Should().Be(minor);
+        reread.Layout.Should().Be(RigLayout.Compact);
+        reread.Bones.Select(b => b.Name).Should().Equal("root", "child");
+        reread.IkChains.Should().ContainSingle().Which.Bones.Should().Equal(0, 1, 0);
+        ReadsBack(rig);
+    }
+
+    [Theory]
+    [InlineData(5u, 1u)]
+    [InlineData(4u, 3u)]
+    [InlineData(4u, 0u)]
+    public void Writer_ExtendedLayoutOfAVersionOtherThan41Or42_IsRefused(uint major, uint minor)
+    {
+        // The reader reads the s4pi layout only for 4.1 and 4.2, the only versions that s4pi reads it for (RigResource.cs
+        // lines 58-72 and 93-96). For another version the writer would write a skeleton name and long chains that read
+        // back as compact chains or as raw Granny data.
+        var rig = Rig31();
+        rig.Major = major;
+        rig.Minor = minor;
+        rig.Layout = RigLayout.Extended;
+        rig.SkeletonName = "auRig";
+
         var act = () => rig.Data;
 
-        act.Should().Throw<InvalidOperationException>().WithMessage($"RIG version {major}.{minor} cannot be written*Set Major and Minor.");
-        rig.Major = 3;
-        rig.Minor = 1;
-        ReadsBack(rig);
+        act.Should().Throw<InvalidOperationException>().WithMessage(
+            $"RIG version {major}.{minor} with Layout Extended cannot be written: the reader takes the extended layout of s4pi only for version 4.1 and 4.2*Set Major to 4 and Minor to 1 or 2, or set Layout to RigLayout.Compact.");
+        rig.Major = 4;
+        rig.Minor = 2;
+        var reread = ReadBack(rig);
+        reread.Layout.Should().Be(RigLayout.Extended);
+        reread.SkeletonName.Should().Be("auRig");
+    }
+
+    [Fact]
+    public void Writer_Major5Compact_RefusesASkeletonName_AndOffersVersion42()
+    {
+        var rig = Rig31();
+        rig.Major = 5;
+        rig.SkeletonName = "auRig";
+
+        var act = () => rig.Data;
+
+        act.Should().Throw<InvalidOperationException>().WithMessage(
+            "RIG version 5.1 with Layout Compact has no skeleton name, so the name \"auRig\" would be lost. Set Major to 4, Minor to 1 or 2 and Layout to RigLayout.Extended, or set SkeletonName to null.");
+    }
+
+    [Theory]
+    [InlineData(new byte[] { 0x05, 0, 0, 0, 0x01, 0, 0, 0 }, 5u, 1u)]
+    [InlineData(new byte[] { 0x04, 0, 0, 0, 0x03, 0, 0, 0 }, 4u, 3u)]
+    [InlineData(new byte[] { 0x00, 0, 0, 0, 0x00, 0, 0, 0 }, 0u, 0u)]
+    [InlineData(new byte[] { 0xDE, 0x13, 0xAF, 0x8E, 0x00, 0, 0, 0 }, 0x8EAF13DEu, 0u)]
+    public void Reader_VersionThatS4piPassesThroughAsRaw_IsReadAsClear_AsMorphMakerDoes(byte[] version, uint major, uint minor)
+    {
+        // Planned difference from legacy: s4pi gives raw Granny data for these first 8 bytes (RigResource.cs lines
+        // 58-72), MorphMaker reads the version, the bones and the IK chains (RIG.cs lines 169-186). The rest of the data
+        // is the 3.1 rig of Version31Rig, which the compact layout reads to the end.
+        byte[] data = [.. version, .. Version31Rig().AsSpan(8)];
+
+        var rig = new RigResource(new ResourceKey(RigResource.TypeId, 0, 0), data);
+
+        rig.Format.Should().Be(RigFormat.Clear);
+        rig.Major.Should().Be(major);
+        rig.Minor.Should().Be(minor);
+        rig.Layout.Should().Be(RigLayout.Compact);
+        rig.RawGrannyData.IsEmpty.Should().BeTrue();
+        rig.Bones.Select(b => (b.Name, b.Hash)).Should().Equal(("root", 0xAABBCCDDu), ("child", 0x11223344u));
+        rig.IkChains.Should().ContainSingle().Which.Bones.Should().Equal(0, 1, 0);
+        rig.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void Reader_Version43WithTheS4piLayout_IsRawGranny_AndKeepsItsBytes()
+    {
+        // The compact layout does not read this data: after the bone it reads the skeleton name length 12 as an IK chain
+        // count that the 16 bytes left cannot hold. s4pi does not take 4.3 as Clear (RigResource.cs lines 58-72), so the
+        // s4pi reading is raw Granny data, as in TS4Tools 0.7.0.
+        byte[] data = CreateClearFormatRig();
+        data[4] = 3;
+
+        var rig = new RigResource(new ResourceKey(RigResource.TypeId, 0, 0), data);
+
+        rig.Format.Should().Be(RigFormat.RawGranny);
+        rig.RawGrannyData.ToArray().Should().Equal(data);
+        rig.Bones.Should().BeEmpty();
+        rig.Major.Should().Be(3u, "a rig that is not read as Clear keeps the version of a new rig");
+        rig.Minor.Should().Be(1u);
+        rig.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void Reader_Version31ThatTheClearReadingRefuses_IsStillAParseError()
+    {
+        // s4pi takes 3.1 as Clear too, so no reading passes it through as raw data.
+        byte[] data = [.. Version31Rig(), 0x00];
+
+        var act = () => new RigResource(new ResourceKey(RigResource.TypeId, 0, 0), data);
+
+        act.Should().Throw<ResourceFormatException>();
+    }
+
+    [Fact]
+    public void Writer_RawGranny_RefusesDataThatReadsBackAsClear_OrIsRefused_OrIsEmpty()
+    {
+        var rig = new RigResource(new ResourceKey(RigResource.TypeId, 0, 0), CreateRawGrannyRig());
+
+        rig.SetRawGrannyData([0x05, 0, 0, 0, .. Version31Rig().AsSpan(4)]);
+        var clear = () => rig.Data;
+        clear.Should().Throw<InvalidOperationException>().WithMessage(
+            "RIG raw Granny data of 173 bytes cannot be written: the reader reads it as a Clear rig, as TS4 MorphMaker does*");
+
+        rig.SetRawGrannyData(Version31Rig().AsSpan(0, 20));
+        var refused = () => rig.Data;
+        refused.Should().Throw<InvalidOperationException>().WithMessage(
+            "RIG raw Granny data of 20 bytes cannot be written: it starts with the Clear version 3.1, and the reader refuses it as a Clear rig*");
+
+        rig.SetRawGrannyData([]);
+        var empty = () => rig.Data;
+        empty.Should().Throw<InvalidOperationException>().WithMessage("RIG raw Granny data is empty*");
+
+        rig.SetRawGrannyData(CreateWrappedGrannyRig());
+        var reread = new RigResource(new ResourceKey(RigResource.TypeId, 0, 0), rig.Data.ToArray());
+        reread.Format.Should().Be(RigFormat.WrappedGranny, "raw data that reads back as wrapped Granny data is the same pass-through");
+        reread.RawGrannyData.ToArray().Should().Equal(CreateWrappedGrannyRig());
     }
 
     [Fact]
