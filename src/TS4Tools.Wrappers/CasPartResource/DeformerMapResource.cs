@@ -451,15 +451,24 @@ public sealed class DeformerMapResource : TypedResource
                     $"DMAP MinCol {MinCol} to MaxCol {MaxCol} gives a width of {width} but the file can hold at most {MaxWidth}. Lower MaxCol.");
 
             int bytesPerLayer = BytesPerLayer;
-            for (int i = 0; i < ScanLines.Count; i++)
+            // Two passes over the lines. The first refuses a line whose needed length is above the 65,535 bytes of the
+            // size field, wherever it is in the map: its ways out change the width or B1, which changes the length
+            // that every line needs. The second refuses a line of the wrong length, and it names an array length. In
+            // one pass, the user would give arrays to the lines before a line that cannot fit, and then learn that B1
+            // must change and that each of those arrays is wrong again.
+            for (int pass = 0; pass < 2; pass++)
             {
-                var line = ScanLines[i];
-                if (line.IsEmpty || line.IsCompressed)
-                    continue;
-                bool robe = line.RobeChannel == RobeChannel.Present;
-                long expected = width * (robe ? 2 : 1) * bytesPerLayer;
-                if (line.UncompressedPixels.Length != expected)
+                for (int i = 0; i < ScanLines.Count; i++)
                 {
+                    var line = ScanLines[i];
+                    if (line.IsEmpty || line.IsCompressed)
+                        continue;
+                    bool robe = line.RobeChannel == RobeChannel.Present;
+                    long expected = width * (robe ? 2 : 1) * bytesPerLayer;
+                    bool tooLarge = expected + 4 > ushort.MaxValue;
+                    if (pass == 0 ? !tooLarge : line.UncompressedPixels.Length == expected)
+                        continue;
+
                     // DeformerMapImageConverter converts only 3-byte layers, and 0x80 means no delta in that layout.
                     string layers = robe ? "2 layers (RobeChannel Present)" : "1 layer";
                     // The message has one of two heads and one list of ways out, in this order. Each way that it names
@@ -479,7 +488,6 @@ public sealed class DeformerMapResource : TypedResource
                     // - An array of the length that the line needs. That length must fit the 65,535 bytes of the size
                     //   field (4 bytes of header and the pixels). When it does not, no array can be right: the head
                     //   says so, and the last way names the values that give the length in place of an array.
-                    bool tooLarge = expected + 4 > ushort.MaxValue;
                     int heldByAllLines = Version >= VersionLayerBytes ? LayerBytesThatAllLinesHold(width) : 0;
                     long otherLayerCountLength = width * (robe ? 1 : 2) * bytesPerLayer;
                     string lastWay = tooLarge
@@ -817,9 +825,10 @@ public sealed class ScanLine
     /// layer of the map (<see cref="DeformerMapResource.BytesPerLayer"/>) for each layer of the line (2 layers when
     /// <see cref="RobeChannel"/> is Present, else 1). The run lengths add up to the width of the map, and the last run
     /// ends at the end of the array. Verified on every compressed line of the version 9 maps of the game (1,347
-    /// lines): each fits the bytes per layer of its map and no other size. Legacy does not decode the runs (s4pi
-    /// DeformerMapResource.cs lines 236-246 read the array as it is); the layout is the one that
-    /// <see cref="DeformerMapImageConverter"/> decodes. The writer does not check it.
+    /// lines): each fits the bytes per layer of its map and no other size. The s4pi reader keeps the array as it is
+    /// (DeformerMapResource.cs lines 236-246). Its image export decodes the runs with this layout for 3-byte layers
+    /// (ToBitMap, lines 353-416), and <see cref="DeformerMapImageConverter"/> is a port of that decoder. The writer
+    /// does not check the layout.
     /// </remarks>
     public byte[] RleArrayOfPixels { get; set; } = [];
 
