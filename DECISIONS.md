@@ -314,10 +314,10 @@ Options that were not taken:
   that casts a sculpt to `RcolResource` fails.
 - Refuse CPRE versions 8 to 11 as unsupported, as before. A preset of such a version from MorphMaker or another tool
   would then not open, and the MorphMaker reader is the only description of these versions that the project knows.
-- Follow s4pi alone in the four cases of the issues #396, #397, #398 and #400 (the major 4 rig, the DMAP flag 2
-  case, the GEOM TGI offset and the image rows of a dropped robe channel) and track each one in an issue until a game file decides. The first
-  form of this branch did that. No such game file exists, so the issues would stay open with no end, and a file that
-  MorphMaker wrote (a version 0x0F GEOM, a version 5 DMAP with an empty line) would not open.
+- Follow s4pi alone in four cases and track each one in an issue until game data decides: the major 4 rig (#396),
+  the image rows of a dropped robe channel (#397), the GEOM TGI offset (#398) and the DMAP flag 2 case (#400). The
+  first form of this branch did that. No such game data exists, so the issues would stay open with no end, and a
+  file that MorphMaker wrote (a version 0x0F GEOM, a version 5 DMAP with an empty line) would not open.
 - Follow MorphMaker alone in those cases, with no s4pi reading at all. A file that s4pi or TS4Tools 0.7.0 wrote in a
   layout that the MorphMaker reading does not read would then not open.
 - Let s4pi win where both readings fit a file or neither does. The branch did that until 2026-12-28. The owner of

@@ -525,7 +525,9 @@ The files of external edits and the commands that open a folder or a page (#377)
     a resource as `legacy-normalized` with the field `RCOL chunk index, GEOM TGI offset` (`GEOM TGI offset` alone when
     the index of the file is right). Before, also in 0.7.0, the reader refused such a GEOM. Every other wrong offset is
     still refused. The message now starts with `GEOM TGI offset` (it started with `GEOM TGI list position`), and it
-    gives the offset that the reader expects and the offset that MorphMaker writes. All 192,006 GEOM of the game and
+    gives the offset that the reader expects and, for a chunk with a TGI list, the offset that MorphMaker writes. A
+    chunk with no TGI list (TGI size 0) must store the offset that the reader expects, because MorphMaker always
+    writes the list. All 192,006 GEOM of the game and
     the 1,007 of the sample mods store the real offset.
 
     GEOM follows TS4 MorphMaker where it and s4pi disagree and no game data decides:
