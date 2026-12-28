@@ -145,6 +145,59 @@ public sealed class ExternalEditFileCleanupTests : IDisposable
     }
 
     [Fact]
+    public async Task DeleteIfNotWrittenSince_AProgramWritesToTheFileDuringADeleteThatFails_TheFileStaysAtTheClose()
+    {
+        // The file had the time of the read at the look, and the delete failed (the program holds the file). The
+        // program saved during that delete: the file has a new write time and holds data that nothing read. The
+        // close must not take the new time for the time of a file with nothing to keep.
+        _fileSystem.SetupFile(EditFile, [1]);
+        var readTime = _fileSystem.GetLastWriteTimeUtc(EditFile);
+        _fileSystem.FailDelete = _ =>
+        {
+            _fileSystem.SetupFile(EditFile, [4, 2]);
+            _fileSystem.SetupLastWriteTime(EditFile, readTime.AddSeconds(5));
+            return true;
+        };
+
+        await _cleanup.DeleteIfNotWrittenSinceAsync(_fileSystem, EditFile, readTime);
+        _fileSystem.FailDelete = null;
+        _cleanup.DeleteLeftovers();
+
+        _fileSystem.SingleFileWith([4, 2]).Should().Be(EditFile);
+        Deletes().Should().Be(1, "only the delete that failed ran");
+    }
+
+    [Fact]
+    public async Task DeleteIfNotWrittenSince_TheCloseComesWhileTheDeleteWaits_AndAProgramWroteToTheFile_TheFileStays()
+    {
+        // The close during the delete goes by the time of the read too: it does not repeat the delete with no look.
+        _fileSystem.SetupFile(EditFile, [1]);
+        var readTime = _fileSystem.GetLastWriteTimeUtc(EditFile);
+        _fileSystem.FailDelete = _ => true;
+        _fileSystem.OnDeleteFile = _ => _gate.Block();
+
+        var delete = _cleanup.DeleteIfNotWrittenSinceAsync(_fileSystem, EditFile, readTime);
+        try
+        {
+            await _gate.WaitEnteredAsync("the delete waits");
+            _fileSystem.OnDeleteFile = null;
+            _fileSystem.SetupFile(EditFile, [4, 2]);
+            _fileSystem.SetupLastWriteTime(EditFile, readTime.AddSeconds(5));
+
+            _cleanup.DeleteLeftovers();
+        }
+        finally
+        {
+            _gate.Release();
+        }
+
+        await Within(delete, "the delete returns");
+        _cleanup.DeleteLeftovers();
+        _fileSystem.SingleFileWith([4, 2]).Should().Be(EditFile);
+        Deletes().Should().Be(1, "no close repeats the delete of a file that a program wrote to");
+    }
+
+    [Fact]
     public async Task DeleteIfNotWrittenSince_TheFileIsDeleted_NoRecordOfItIsLeftForTheClose()
     {
         // A new file with the same path and the same write time is not a leftover of the delete that worked.
