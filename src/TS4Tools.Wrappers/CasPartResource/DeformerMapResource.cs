@@ -461,9 +461,21 @@ public sealed class DeformerMapResource : TypedResource
                 {
                     // DeformerMapImageConverter converts only 3-byte layers, and 0x80 means no delta in that layout.
                     string layers = robe ? "2 layers (RobeChannel Present)" : "1 layer";
-                    string ways = bytesPerLayer == 3
-                        ? $"Set UncompressedPixels to an array of {expected} bytes (0x80 in each byte is no delta), or build the scan lines again from an image with DeformerMapImageConverter.ImportFromImage."
-                        : $"Set UncompressedPixels to an array of {expected} bytes, or set B1 to the bytes per layer that the line holds.";
+                    // From version 9 the B1 way is always true: B1 is stored, so it can be set back to the bytes per layer
+                    // that the line holds. When the length fits whole layers of 1 to 255 bytes, the message names that
+                    // value and puts the way first, because it loses no byte. Below version 9 B1 is not stored.
+                    long perLayerLength = width * (robe ? 2 : 1);
+                    long lineLength = line.UncompressedPixels.Length;
+                    bool b1Named = Version >= VersionLayerBytes && lineLength % perLayerLength == 0
+                        && lineLength / perLayerLength is >= 1 and <= 255 && lineLength / perLayerLength != bytesPerLayer;
+                    string arrayWay = bytesPerLayer == 3
+                        ? $"set UncompressedPixels to an array of {expected} bytes (0x80 in each byte is no delta), or build the scan lines again from an image with DeformerMapImageConverter.ImportFromImage"
+                        : $"set UncompressedPixels to an array of {expected} bytes";
+                    string ways = b1Named
+                        ? $"Set B1 to {lineLength / perLayerLength}, the bytes per layer that the line holds (no byte changes), or {arrayWay}."
+                        : Version >= VersionLayerBytes
+                            ? $"{char.ToUpperInvariant(arrayWay[0])}{arrayWay[1..]}, or set B1 to the bytes per layer that the line holds."
+                            : $"{char.ToUpperInvariant(arrayWay[0])}{arrayWay[1..]}.";
                     throw new InvalidOperationException(
                         $"DMAP scan line {i}: UncompressedPixels holds {line.UncompressedPixels.Length} bytes but the line needs {expected}: {width} pixels x {layers} x {bytesPerLayer} bytes per layer (version 0x{Version:X}). {ways}");
                 }

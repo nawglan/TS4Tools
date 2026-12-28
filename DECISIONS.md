@@ -80,8 +80,9 @@ and SPRE wrappers of D-0023) follow five rules:
   of scan lines, a reversed range, a width above 8,192, more than 8,192 lines and a null list or line. The RIG writer
   refuses a name above 1,024 chars, more than 10,000 bones, more than 1,000 IK chains, an IK chain with more than 1,000
   bones, a null bone or chain, and a version that the reader does not take as the Clear format. The RIG and NameMap
-  writers refuse a name with half of a surrogate pair (a lone surrogate), which UTF-8 cannot store: the name would
-  read back with U+FFFD. The DMAP and RIG readers and writers share their limits of counts, sizes and ranges through
+  writers refuse a name with half of a surrogate pair (a lone surrogate), which UTF-8 cannot store. s4pi refuses it too, with
+  `EncoderFallbackException`, and modern .NET would store U+FFFD in its place. The difference from s4pi is the exception:
+  `InvalidOperationException` with the name, the position and the code. The DMAP and RIG readers and writers share their limits of counts, sizes and ranges through
   one constant or one helper, so that the two sides cannot drift. The RIG writer repeats the version test of the
   reader (Major 3 or 4, Minor 1 or 2).
 - A writer also refuses a value that the version does not store, when that value is not the one that the reader

@@ -110,8 +110,8 @@ public sealed class NameMapResource : TypedResource, IDictionary<ulong, string>
         // Planned difference from legacy: the s4pi writer (NameMapResource.cs lines 67-80) throws a
         // NullReferenceException for a null name. The reader never gives a null name, so this writer refuses one with
         // InvalidOperationException and names the hash, as the other writers of this project refuse a state that they
-        // cannot write. It also refuses a name with a lone surrogate, which s4pi stores as U+FFFD
-        // (LegacyChars.CheckNoLoneSurrogate gives the planned difference from legacy).
+        // cannot write. It also refuses a name with a lone surrogate, as s4pi does with EncoderFallbackException
+        // (LegacyChars.CheckNoLoneSurrogate gives the planned difference from legacy: the exception type and message).
         // Calculate total size
         int totalCharBytes = 0;
         foreach (var (hash, value) in _entries)

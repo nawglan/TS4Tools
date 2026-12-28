@@ -310,7 +310,7 @@ public class GeomBlockNewerVersionTests
         var act = () => block.Serialize();
 
         act.Should().Throw<InvalidOperationException>().WithMessage(
-            "GEOM slot ray 0: Unknown18 is 5, but GEOM version 0x0E stores only Unknown18Wide, so the value would be lost.*");
+            "GEOM slot ray 0: Unknown18 is 5, but GEOM version 0x0E does not store Unknown18 and the version cannot be changed, so the value would be lost. Set Unknown18 to 0.*");
         block.UnknownThings2.Things[0].Unknown18 = 0;
         new GeomBlock(block.Serialize().Span).UnknownThings2!.Things[0].Unknown18Wide.Should().Be(0x0C9E57D0u);
     }
@@ -324,7 +324,7 @@ public class GeomBlockNewerVersionTests
         var act = () => block.Serialize();
 
         act.Should().Throw<InvalidOperationException>().WithMessage(
-            "GEOM slot ray 0: Unknown18Wide is 4660, but GEOM version 0x0D stores only the one-byte Unknown18*");
+            "GEOM slot ray 0: Unknown18Wide is 4660, but GEOM version 0x0D does not store Unknown18Wide and the version cannot be changed, so the value would be lost. Set Unknown18Wide to 0.*");
         block.UnknownThings2.Things[0].Unknown18Wide = 0;
         new GeomBlock(block.Serialize().Span).UnknownThings2!.Things[0].Unknown18.Should().Be(0x39);
     }

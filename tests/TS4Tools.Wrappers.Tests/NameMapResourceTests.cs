@@ -363,9 +363,11 @@ public class NameMapResourceTests
         new NameMapResource(TestKey, nameMap.Data).Data.ToArray().Should().Equal(nameMap.Data.ToArray());
     }
 
-    // A lone surrogate (half of a UTF-16 pair) has no UTF-8 form. The s4pi writer (NameMapResource.cs lines 75-77,
-    // BinaryWriter.Write(char[]) with UTF-8) stores EF BF BD for it, and TS4Tools 0.7.0 did the same, so "A\uD800"
-    // read back as "A\uFFFD". The writer refuses such a name and names the hash, the position and the code.
+    // A lone surrogate (half of a UTF-16 pair) has no UTF-8 form. The s4pi writer (NameMapResource.cs lines 70 and
+    // 75-77, BinaryWriter.Write(char[]) on new BinaryWriter(stream), .NET Framework 4.0) throws EncoderFallbackException
+    // for it, so s4pi does not save the name. Modern .NET stores EF BF BD, and TS4Tools 0.7.0 did that, so "A\uD800"
+    // read back as "A\uFFFD". The writer refuses such a name with InvalidOperationException and names the hash, the
+    // position and the code.
 
     [Theory]
     [InlineData(@"A\uD800", 1, "D800")]

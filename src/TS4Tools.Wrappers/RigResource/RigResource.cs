@@ -407,7 +407,8 @@ public sealed class RigResource : TypedResource
     }
 
     // Refuses a name that the reader refuses (more than MaxNameLength UTF-16 chars) and a name that UTF-8 cannot store
-    // (a lone surrogate, see LegacyChars.CheckNoLoneSurrogate for the planned difference from legacy).
+    // (a lone surrogate: s4pi refuses it too, with EncoderFallbackException. See LegacyChars.CheckNoLoneSurrogate for the
+    // planned difference from legacy, which is the exception type and message).
     private static void CheckName(string? name, string what)
     {
         if (name is null)

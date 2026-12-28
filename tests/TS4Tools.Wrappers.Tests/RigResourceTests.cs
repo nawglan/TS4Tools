@@ -863,9 +863,11 @@ public class RigResourceTests
         act.Should().Throw<InvalidOperationException>().WithMessage("RIG IK chain 0: InfoNodeIndices[1] is 1*");
     }
 
-    // A lone surrogate (half of a UTF-16 pair) has no UTF-8 form. The s4pi writer (RigResource.cs lines 142-143 and
-    // 230-231, BinaryWriter.Write(char[]) with UTF-8) stores EF BF BD for it, so the name reads back with U+FFFD. The
-    // writer refuses such a name and names the bone, the position and the code of the char.
+    // A lone surrogate (half of a UTF-16 pair) has no UTF-8 form. The s4pi writer (RigResource.cs lines 131, 142-143,
+    // 222 and 230-231, BinaryWriter.Write(char[]) on new BinaryWriter(stream), .NET Framework 4.0) throws
+    // EncoderFallbackException for it, so s4pi does not save the name. Modern .NET would store EF BF BD, and the name
+    // would read back with U+FFFD. The writer refuses such a name with InvalidOperationException and names the bone,
+    // the position and the code of the char.
 
     [Theory]
     [InlineData(@"bone\uDC00", 4, "DC00")]

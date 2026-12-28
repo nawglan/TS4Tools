@@ -57,10 +57,16 @@ internal static class LegacyChars
     /// </summary>
     /// <remarks>
     /// Planned difference from legacy: the s4pi writers (legacy_references/Sims4Tools/s4pi
-    /// Wrappers/RigResource/RigResource.cs lines 142-143 and 230-231, and
-    /// legacy_references/Sims4Tools/s4pi Wrappers/NameMapResource/NameMapResource.cs lines 75-77) write the chars with <c>BinaryWriter.Write(char[])</c>, whose UTF-8 encoding
-    /// stores the replacement bytes EF BF BD for a lone surrogate. The name then reads back with U+FFFD in its place,
-    /// and the user is not told. The writers of RIG and NameMap call this check, so that a save never changes a name.
+    /// Wrappers/RigResource/RigResource.cs lines 131, 142-143, 222, 230-231 and 394, and
+    /// legacy_references/Sims4Tools/s4pi Wrappers/NameMapResource/NameMapResource.cs lines 70 and 75-77) write the
+    /// chars with <c>BinaryWriter.Write(char[])</c> on a <c>new BinaryWriter(stream)</c>. s4pi targets .NET Framework 4.0.
+    /// There that constructor uses <c>new UTF8Encoding(false, true)</c>, which throws <c>EncoderFallbackException</c> for
+    /// a lone surrogate, so s4pi does not save such a name either. This check agrees with s4pi in that the name is not
+    /// saved. The difference is the exception: this check throws <see cref="InvalidOperationException"/> with the name,
+    /// the position and the code of the char, and s4pi throws <c>EncoderFallbackException</c> with no context. The
+    /// modern .NET <c>BinaryWriter</c> would store the replacement bytes EF BF BD instead, as TS4Tools 0.7.0 did, and
+    /// the name would read back with U+FFFD without notice.
+    /// The writers of RIG and NameMap call this check, so that a save never changes a name.
     /// <see cref="ReadUtf8Chars"/> never gives a lone surrogate: it replaces bytes that are not valid UTF-8 with
     /// U+FFFD, and it refuses data that ends inside a surrogate pair. So no name that was read is refused.
     /// </remarks>

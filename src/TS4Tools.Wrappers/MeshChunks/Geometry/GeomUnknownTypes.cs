@@ -221,8 +221,9 @@ public sealed class GeomUnknownThing2
     /// Unknown field 18 (byte; GEOM versions up to 0x0D). The setter takes any value: the slot ray does not know the
     /// version of its GEOM. From version 0x0E the writer refuses a value other than 0 when the data of the GEOM is
     /// written (for example when <c>Data</c> of the resource is read by <c>package.ReplaceResource</c>), with
-    /// <see cref="InvalidOperationException"/>. The message names the step: set <see cref="Unknown18Wide"/>, and set
-    /// Unknown18 to 0.
+    /// <see cref="InvalidOperationException"/>. The GEOM version cannot be changed. The message says that this version does
+    /// not store the field, and that the way out is to set Unknown18 to 0. The field that this version stores is
+    /// <see cref="Unknown18Wide"/>, a 32-bit bone hash, which is a different kind of value from this one-byte index.
     /// </summary>
     public byte Unknown18 { get; set; }
 
@@ -231,7 +232,9 @@ public sealed class GeomUnknownThing2
     /// <see cref="Unknown18"/>. TS4 MorphMaker reads it as the pivot bone hash (see the class remarks). Not
     /// verified in the game. It is preserved as read. The setter takes any value. Before version 0x0E the writer
     /// refuses a value other than 0 when the data of the GEOM is written, with <see cref="InvalidOperationException"/>.
-    /// The message names the step: set <see cref="Unknown18"/>, and set Unknown18Wide to 0.
+    /// The GEOM version cannot be changed. The message says that this version does not store the field, and that the way
+    /// out is to set Unknown18Wide to 0. The field that this version stores is <see cref="Unknown18"/>, a one-byte index,
+    /// which is a different kind of value from this 32-bit bone hash.
     /// </summary>
     public uint Unknown18Wide { get; set; }
 
@@ -371,10 +374,10 @@ public sealed class GeomUnknownThing2
     {
         if (version >= WideTrailingFieldVersion && Unknown18 != 0)
             throw new InvalidOperationException(
-                $"{entry}: Unknown18 is {Unknown18}, but GEOM version 0x{version:X2} stores only Unknown18Wide, so the value would be lost. Set Unknown18Wide, and set Unknown18 to 0.");
+                $"{entry}: Unknown18 is {Unknown18}, but GEOM version 0x{version:X2} does not store Unknown18 and the version cannot be changed, so the value would be lost. Set Unknown18 to 0. The field that this version stores is Unknown18Wide, a 32-bit bone hash, which is a different value from the one-byte index of Unknown18.");
         if (version < WideTrailingFieldVersion && Unknown18Wide != 0)
             throw new InvalidOperationException(
-                $"{entry}: Unknown18Wide is {Unknown18Wide}, but GEOM version 0x{version:X2} stores only the one-byte Unknown18, so the value would be lost. Set Unknown18, and set Unknown18Wide to 0.");
+                $"{entry}: Unknown18Wide is {Unknown18Wide}, but GEOM version 0x{version:X2} does not store Unknown18Wide and the version cannot be changed, so the value would be lost. Set Unknown18Wide to 0. The field that this version stores is Unknown18, a one-byte index, which is a different value from the 32-bit bone hash of Unknown18Wide.");
     }
 }
 
