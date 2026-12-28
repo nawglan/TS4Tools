@@ -2,12 +2,18 @@ using TS4Tools.Resources;
 
 namespace TS4Tools.Wrappers.CasPartResource;
 
+// Source: legacy_references/TS4MorphMaker/src/CPRE.cs lines 66-123 (reader), with lines 232-240 (sculpt), 269-278
+// (modifier) and 305-317 (tag). Lines 148-205 (writer), with lines 252-259, 288-296 and 326-337. Lines 207-223
+// (ReplaceSculptInstance and ReplaceSmodInstance). Lines 125-146 (the defaults of a new preset).
+// Source: ArchetypeFlags in legacy_references/TS4MorphMaker/src/Enums.cs lines 198-209.
+// Legacy s4pi has no parser for this type (see the remarks of CasPresetResource).
+
 /// <summary>One entry of <see cref="CasPresetResource.Sculpts"/> (Sims4Studio <c>Sculpts</c>).</summary>
 /// <param name="Instance">Sims4Studio <c>Instance</c>: instance id of a sculpt (0x9D1AB874) resource.</param>
 /// <param name="Region">
-/// Version 7 only (null in version 12): the same kind of value as <see cref="CasPresetResource.Region"/>; it equals the
-/// preset's region in nearly all game data. Sims4Studio shows a <c>Region</c> for each sculpt of a version 12 preset
-/// too, where the data has none.
+/// Versions 7 and 8 only (null from version 9): the same kind of value as <see cref="CasPresetResource.Region"/>. It
+/// equals the preset's region in nearly all game data. TS4 MorphMaker marks the field as deprecated. Sims4Studio shows
+/// a <c>Region</c> for each sculpt of a version 12 preset too, where the data has none.
 /// </param>
 public readonly record struct CasPresetSculpt(ulong Instance, SimRegion? Region);
 
@@ -15,60 +21,97 @@ public readonly record struct CasPresetSculpt(ulong Instance, SimRegion? Region)
 /// <param name="Instance">Sims4Studio <c>Instance</c>: instance id of a sim modifier (0xC5F6763E) resource.</param>
 /// <param name="Weight">Sims4Studio <c>Weight</c>: how strongly the modifier is applied (0 to 1 in game data).</param>
 /// <param name="Region">
-/// Version 7 only (null in version 12): the region of the face or body that the modifier changes (a full-face preset
-/// lists modifiers of regions 0 to 10, a body preset modifiers of regions 14 to 27). Sims4Studio shows a <c>Region</c>
-/// for each modifier of a version 12 preset too, where the data has none.
+/// Versions 7 and 8 only (null from version 9): the region of the face or body that the modifier changes (a full-face
+/// preset lists modifiers of regions 0 to 10, a body preset modifiers of regions 14 to 27). TS4 MorphMaker marks the
+/// field as deprecated. Sims4Studio shows a <c>Region</c> for each modifier of a version 12 preset too, where the data
+/// has none.
 /// </param>
 public readonly record struct CasPresetModifier(ulong Instance, float Weight, SimRegion? Region);
 
 /// <summary>
-/// CAS preset (Sims4Studio <c>CASPreset</c>): a face or body preset of Create a Sim, made of sculpts and weighted sim
-/// modifiers.
+/// The archetypes that a CAS preset is for (TS4 MorphMaker <c>ArchetypeFlags</c>, Sims4Studio <c>Archetype</c>).
+/// </summary>
+/// <remarks>
+/// The game scripts do not define this field, so the names are those of TS4 MorphMaker. The Sims4Studio exports agree
+/// where they show a value: "NONE" 0, "CAUCASIAN" 1 and "ASIAN" 4. Game data holds one of the five bits, or 0x1F (all
+/// five). TS4 MorphMaker also has <c>All</c> with the value 0xFFFFFFFF. It is not a member here, because no game
+/// resource holds that value, and 0x1F shows as the five names.
+/// </remarks>
+[Flags]
+public enum Archetypes : uint
+{
+    /// <summary>No archetype.</summary>
+    None = 0,
+    /// <summary>Caucasian.</summary>
+    Caucasian = 0x01,
+    /// <summary>African.</summary>
+    African = 0x02,
+    /// <summary>Asian.</summary>
+    Asian = 0x04,
+    /// <summary>Middle Eastern.</summary>
+    MiddleEastern = 0x08,
+    /// <summary>Native American.</summary>
+    NativeAmerican = 0x10,
+}
+
+/// <summary>
+/// CAS preset (Sims4Studio <c>CASPreset</c>, TS4 MorphMaker <c>CPRE</c>): a face or body preset of Create a Sim, made
+/// of sculpts and weighted sim modifiers.
 /// Type ID: 0xEAA32ADD
 /// </summary>
 /// <remarks>
 /// <para>Source: legacy s4pi has no wrapper for this type. legacy_references/Sims4Tools/s4pi Extras/Extensions/
 /// Extensions.txt line 257 lists it only as <c>UNKN .bnry</c>. The content lists sculpt (0x9D1AB874) and sim modifier
 /// (0xC5F6763E) instance ids, each modifier with a weight, plus CAS tags in the format of CAS parts (legacy
-/// CASPartResource/Handlers/Flag.cs, see <see cref="CaspFlag"/>).</para>
-/// <para>The layout was verified against every resource of this type in the game install (7,115 resources, 2,720
-/// distinct contents, none empty). Two versions exist:</para>
+/// CASPartResource/Handlers/Flag.cs, see <see cref="CaspFlag"/>). TS4 MorphMaker reads and writes the type
+/// (legacy_references/TS4MorphMaker/src/CPRE.cs lines 66-123 and 148-205). The reader and the writer port it.</para>
+/// <para>The layout of versions 7 and 12 was verified against every resource of this type in the game install (7,115
+/// resources, 2,720 distinct contents, none empty). The TS4 MorphMaker reader gives the same layout for both, and it
+/// reads all 937 distinct version 7 and all 1,783 distinct version 12 contents to the exact end. The fields that a
+/// version holds:</para>
 /// <code>
-/// uint32 version (7 or 12), uint32 ageGenderFlags,
-/// version 12 only: uint32 bodyFrameGender, uint32 species,
+/// uint32 version, uint32 ageGenderFlags,
+/// version 11 and later: uint32 bodyFrameGender,
+/// version 8 and later: uint32 species,
 /// uint32 region,
-/// version 12 only: uint32 bodySubType,
+/// version 9 and later: uint32 subRegion,
 /// uint32 archetype, float displayIndex, uint32 presetNameKey, uint32 presetDescKey,
-/// uint32 sculptCount,   sculptCount times:   uint64 instance, (version 7: uint32 region)
-/// uint32 modifierCount, modifierCount times: uint64 instance, float weight, (version 7: uint32 region)
+/// uint32 sculptCount,   sculptCount times:   uint64 instance, (before version 9: uint32 region)
+/// uint32 modifierCount, modifierCount times: uint64 instance, float weight, (before version 9: uint32 region)
 /// uint8 isPhysiqueSet (0 or 1), if 1: float heavyValue, fitValue, leanValue, bonyValue,
-/// version 12 only: uint8 isPartSet (0 or 1), if 1: uint64 casPartInstance, uint32 partBodyType,
+/// version 12: uint8 isPartSet (0 or 1), if 1: uint64 casPartInstance, uint32 partBodyType,
 /// float chanceForRandom,
-/// uint32 tagCount, tagCount times: uint16 category, uint16 value (version 7) or uint32 value (version 12)
+/// uint32 tagCount, tagCount times: uint16 category, uint16 value (before version 10) or uint32 value (version 10 and
+/// later)
 /// </code>
+/// <para>Versions 8 to 11: the layout of these versions comes from the version checks of the TS4 MorphMaker reader
+/// alone (CPRE.cs lines 70-121, 236-239, 274-277 and 309-316). No game or mod resource of these versions was found, so
+/// no resource confirmed it. They are read and written so that an older custom content preset can be opened, and the
+/// check for the exact end refuses data that does not have this layout. TS4 MorphMaker would read a version below 7
+/// or above 12 with the same checks. This wrapper refuses those versions, because nothing shows their layout.</para>
 /// <para>The names come from the Sims4Studio exports of 4 version 12 resources (<c>EAA32ADD:00000000:</c>
 /// <c>0000000000001FFC</c>, <c>0000000000001FFD</c>, <c>00000000000063B4</c> and <c>0000000000027B28</c>), whose values
 /// match the data: <c>AgeGenderFlags</c>, <c>BodyFrameGender</c> (0x2000, 0x3000), <c>Species</c> ("Human" 1,
-/// "LargeDog" 2, the game's <c>DOG</c>), <c>Region</c> ("EYES" 0, "BODY" 28, "FUR" 32), <c>BodySubType</c> 0, <c>Archetype</c> ("NONE" 0,
-/// "CAUCASIAN" 1, "ASIAN" 4), <c>DisplayIndex</c> (0, 10, 30), <c>PresetNameKey</c> and <c>PresetDescKey</c>
-/// 0x811C9DC5 (the FNV-32 hash of an empty string, in all game data), the sculpts, the modifiers with their weights,
-/// <c>IsPhisyiqueSet</c> (Sims4Studio's spelling; the property is <see cref="IsPhysiqueSet"/>), <c>IsPartSet</c>,
-/// <c>ChanceForRandom</c> 1 and the tags. The physique preset 63B4 has <c>HeavyValue</c> 0.41, <c>FitValue</c> 0,
-/// <c>LeanValue</c> 0 and <c>BonyValue</c> 0.26, and the data holds 0.41, 0, 0, 0.26: Heavy is first and Bony last,
-/// while the order of Fit and Lean (both 0) follows the Sims4Studio order. The fur preset 27B28 has
-/// <c>CASPartInstance</c> 0x26475 and <c>PartBodyType</c> "FurBody", and the data holds the instance and then the
-/// uint32 59. In 27B28 the uint32 after <see cref="BodyFrameGender"/> is 2 ("LargeDog"), which places
-/// <see cref="Species"/>. Two places come from the data, not from the exports, because the values there are equal or 0
-/// in every export: <see cref="BodySubType"/> is the uint32 that version 12 adds after <see cref="Region"/> (0, 1 or 2
-/// in game data), and <see cref="PresetNameKey"/> comes before <see cref="PresetDescKey"/> as in the Sims4Studio order.
-/// Sims4Studio also shows a <c>Region</c> text for each sculpt and modifier of a version 12 preset, where the data has
-/// none; that text is "EYES" even for the body modifiers of 63B4, so it is not used. <see cref="Archetype"/> holds the
-/// bits 0x01 to 0x10, or 0x1F, in game data; <see cref="DisplayIndex"/> 0 to 1200.</para>
-/// <para>Other versions have no verified layout and are refused. The original bytes are kept and written back
-/// unchanged. A resource of length 0 is valid and stays empty.</para>
+/// "LargeDog" 2, the game's <c>DOG</c>), <c>Region</c> ("EYES" 0, "BODY" 28, "FUR" 32), <c>BodySubType</c> 0 (TS4
+/// MorphMaker <c>subRegion</c>, the property <see cref="SubRegion"/>), <c>Archetype</c> ("NONE" 0, "CAUCASIAN" 1,
+/// "ASIAN" 4), <c>DisplayIndex</c> (0, 10, 30), <c>PresetNameKey</c> and <c>PresetDescKey</c> 0x811C9DC5 (the FNV-32
+/// hash of an empty string, in all game data), the sculpts, the modifiers with their weights, <c>IsPhisyiqueSet</c>
+/// (Sims4Studio's spelling. The property is <see cref="IsPhysiqueSet"/>), <c>IsPartSet</c>, <c>ChanceForRandom</c> 1
+/// and the tags. The physique preset 63B4 has <c>HeavyValue</c> 0.41, <c>FitValue</c> 0, <c>LeanValue</c> 0 and
+/// <c>BonyValue</c> 0.26, and the data holds 0.41, 0, 0, 0.26. TS4 MorphMaker reads and writes the four floats in the
+/// order heavy, fit, lean, bony (CPRE.cs lines 102-105 and 184-187). The fur preset 27B28 has <c>CASPartInstance</c>
+/// 0x26475 and <c>PartBodyType</c> "FurBody", and the data holds the instance and then the uint32 59. In 27B28 the
+/// uint32 after <see cref="BodyFrameGender"/> is 2 ("LargeDog"), which places <see cref="Species"/>. Sims4Studio also
+/// shows a <c>Region</c> text for each sculpt and modifier of a version 12 preset, where the data has none. That text
+/// is "EYES" even for the body modifiers of 63B4, so it is not used. <see cref="Archetype"/> holds the bits 0x01 to
+/// 0x10, or 0x1F, in game data. <see cref="DisplayIndex"/> holds 0 to 1200.</para>
+/// <para>The tag values are kept as numbers. Version 12 presets of the game use values that the catalog tag name table
+/// does not know (for example 0xCE9 and 0xBBD in category 0x6D). Such a value reads, shows and writes like any
+/// other.</para>
+/// <para>The writer builds the data from the properties at each read of <see cref="IResource.Data"/>. A resource of
+/// length 0 is valid and stays empty until <see cref="Version"/> is set. The writer refuses a state that the version
+/// cannot hold (see <see cref="Version"/>).</para>
 /// </remarks>
-// The writer returns the stored bytes (Serialize), so a property grid edit would never be saved.
-[ReadOnly(true)]
 public sealed class CasPresetResource : TypedResource
 {
     /// <summary>Type ID for CAS presets.</summary>
@@ -77,159 +120,570 @@ public sealed class CasPresetResource : TypedResource
     /// <summary>The older version found in game data.</summary>
     public const uint Version7 = 7;
 
-    /// <summary>The newer version found in game data.</summary>
+    /// <summary>The version that adds <see cref="Species"/>. No resource of this version was found.</summary>
+    public const uint Version8 = 8;
+
+    /// <summary>
+    /// The version that adds <see cref="SubRegion"/> and drops the region of each sculpt and modifier. No resource of
+    /// this version was found.
+    /// </summary>
+    public const uint Version9 = 9;
+
+    /// <summary>The version that stores tag values in 32 bits. No resource of this version was found.</summary>
+    public const uint Version10 = 10;
+
+    /// <summary>The version that adds <see cref="BodyFrameGender"/>. No resource of this version was found.</summary>
+    public const uint Version11 = 11;
+
+    /// <summary>The newer version found in game data. It adds the CAS part (<see cref="IsPartSet"/>).</summary>
     public const uint Version12 = 12;
 
     /// <summary>The highest version found in game data.</summary>
     public const uint MaxSupportedVersion = Version12;
 
     /// <summary>
-    /// The versions the wrapper reads, in ascending order. A version below <see cref="MaxSupportedVersion"/> that is
-    /// not in this list has no verified layout and is refused.
+    /// The versions the wrapper reads and writes, in ascending order. Any other version has no known layout and is
+    /// refused.
     /// </summary>
-    public static IReadOnlyList<uint> SupportedVersions { get; } = [Version7, Version12];
+    public static IReadOnlyList<uint> SupportedVersions { get; } =
+        [Version7, Version8, Version9, Version10, Version11, Version12];
+
+    // The FNV-32 hash of an empty string: the name and description key of every game preset, and the default of TS4
+    // MorphMaker (CPRE.cs lines 135-136).
+    private const uint EmptyStringKey = 0x811C9DC5;
 
     private const string Name = "CAS preset";
 
-    private byte[] _raw = [];
+    private uint _version;
+    private AgeGenderFlags _ageGenderFlags;
+    private AgeGenderFlags? _bodyFrameGender;
+    private Species? _species;
+    private SimRegion _region;
+    private SimSubRegion? _subRegion;
+    private Archetypes _archetype;
+    private float _displayIndex;
+    private uint _presetNameKey;
+    private uint _presetDescKey;
+    private List<CasPresetSculpt> _sculpts = [];
+    private List<CasPresetModifier> _modifiers = [];
+    private bool _isPhysiqueSet;
+    private float? _heavyValue;
+    private float? _fitValue;
+    private float? _leanValue;
+    private float? _bonyValue;
+    private bool? _isPartSet;
+    private ulong? _casPartInstance;
+    private BodyType? _partBodyType;
+    private float _chanceForRandom;
+    private List<CaspFlag> _tags = [];
 
-    /// <summary>True when the resource holds no data.</summary>
-    public bool IsEmpty => _raw.Length == 0;
+    /// <summary>True when the resource holds no data (<see cref="Version"/> is 0).</summary>
+    public bool IsEmpty => _version == 0;
 
-    /// <summary>Format version (7 or 12); 0 when empty.</summary>
-    public uint Version { get; private set; }
+    /// <summary>
+    /// Format version (7 to 12), or 0 when empty. Set it to start a preset in an empty resource, or to change the version.
+    /// </summary>
+    /// <remarks>
+    /// <para>A set gives an empty resource the defaults of a new TS4 MorphMaker preset (CPRE.cs lines 125-146): every
+    /// value 0, <see cref="Species"/> <see cref="Species.Human"/>, and <see cref="PresetNameKey"/> and
+    /// <see cref="PresetDescKey"/> 0x811C9DC5. A field that the new version adds gets the same default. A field that
+    /// the new version does not hold becomes null. From version 9, the region of each sculpt and modifier becomes
+    /// null.</para>
+    /// <para>A set refuses a version that is not in <see cref="SupportedVersions"/>, including 0. It also refuses a
+    /// version below 9 when a sculpt or modifier has no region, and a version below 10 when a tag value does not fit
+    /// in 16 bits, because the version cannot hold them. Before a set, the other setters and the list methods of an
+    /// empty resource refuse.</para>
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">The version is not supported.</exception>
+    /// <exception cref="InvalidOperationException">The version cannot hold the current sculpts, modifiers or tags.</exception>
+    public uint Version
+    {
+        get => _version;
+        set
+        {
+            if (value == _version) return;
+            if (!SupportedVersions.Contains(value))
+                throw new ArgumentOutOfRangeException(nameof(value), value,
+                    $"{Name} version {value} is not supported. The supported versions are {string.Join(", ", SupportedVersions)}.");
+            if (value < Version9)
+            {
+                int sculpt = _sculpts.FindIndex(s => s.Region is null);
+                if (sculpt >= 0)
+                    throw new InvalidOperationException(
+                        $"{Name} version {value} needs a region for each sculpt, and sculpt {sculpt} has none. Set the regions first.");
+                int modifier = _modifiers.FindIndex(m => m.Region is null);
+                if (modifier >= 0)
+                    throw new InvalidOperationException(
+                        $"{Name} version {value} needs a region for each modifier, and modifier {modifier} has none. Set the regions first.");
+            }
+            if (value < Version10)
+            {
+                int tag = _tags.FindIndex(t => t.Value > ushort.MaxValue);
+                if (tag >= 0)
+                    throw new InvalidOperationException(
+                        $"{Name} version {value} stores tag values in 16 bits, and tag {tag} has the value 0x{_tags[tag].Value:X}.");
+            }
+
+            if (_version == 0)
+            {
+                _presetNameKey = EmptyStringKey;
+                _presetDescKey = EmptyStringKey;
+            }
+            _version = value;
+            _bodyFrameGender = value >= Version11 ? _bodyFrameGender ?? 0 : null;
+            _species = value >= Version8 ? _species ?? global::TS4Tools.Wrappers.CasPartResource.Species.Human : null;
+            _subRegion = value >= Version9 ? _subRegion ?? SimSubRegion.None : null;
+            if (value >= Version9)
+            {
+                for (int i = 0; i < _sculpts.Count; i++)
+                    _sculpts[i] = _sculpts[i] with { Region = null };
+                for (int i = 0; i < _modifiers.Count; i++)
+                    _modifiers[i] = _modifiers[i] with { Region = null };
+            }
+            if (value >= Version12)
+            {
+                _isPartSet ??= false;
+            }
+            else
+            {
+                _isPartSet = null;
+                _casPartInstance = null;
+                _partBodyType = null;
+            }
+            OnChanged();
+        }
+    }
 
     /// <summary>Sims4Studio <c>AgeGenderFlags</c>: the ages and genders the preset is for.</summary>
-    public AgeGenderFlags AgeGenderFlags { get; private set; }
+    public AgeGenderFlags AgeGenderFlags
+    {
+        get => _ageGenderFlags;
+        set => Set(ref _ageGenderFlags, value);
+    }
 
     /// <summary>
-    /// Sims4Studio <c>BodyFrameGender</c>, version 12 only: the gender bits of <see cref="AgeGenderFlags"/>
+    /// Sims4Studio <c>BodyFrameGender</c>, version 11 and later: the gender bits of <see cref="AgeGenderFlags"/>
     /// (<see cref="AgeGenderFlags.Male"/> 0x1000, <see cref="AgeGenderFlags.Female"/> 0x2000, both 0x3000, or 0 in
-    /// three game resources); null in version 7.
+    /// three game resources). Null before version 11.
     /// </summary>
-    public AgeGenderFlags? BodyFrameGender { get; private set; }
+    /// <exception cref="ArgumentNullException">The version holds the field, and the value is null.</exception>
+    /// <exception cref="InvalidOperationException">The version does not hold the field, and the value is not null.</exception>
+    public AgeGenderFlags? BodyFrameGender
+    {
+        get => _bodyFrameGender;
+        set => SetGated(ref _bodyFrameGender, value, Version11, nameof(BodyFrameGender));
+    }
 
     /// <summary>
-    /// Sims4Studio <c>Species</c>, version 12 only: 1 is <see cref="Species.Human"/> and 2 <see cref="Species.Dog"/>
-    /// (Sims4Studio shows "LargeDog"; 1 to 6 in game data); null in version 7.
+    /// Sims4Studio <c>Species</c>, version 8 and later: 1 is <see cref="Species.Human"/> and 2
+    /// <see cref="Species.Dog"/> (Sims4Studio shows "LargeDog", 1 to 6 in game data). Null before
+    /// version 8.
     /// </summary>
-    public Species? Species { get; private set; }
+    /// <exception cref="ArgumentNullException">The version holds the field, and the value is null.</exception>
+    /// <exception cref="InvalidOperationException">The version does not hold the field, and the value is not null.</exception>
+    public Species? Species
+    {
+        get => _species;
+        set => SetGated(ref _species, value, Version8, nameof(Species));
+    }
 
     /// <summary>
-    /// Sims4Studio <c>Region</c>, the face or body region (game <c>SimRegion</c>): 0 is <see cref="SimRegion.Eyes"/>, 28
-    /// <see cref="SimRegion.Body"/> and 32 <see cref="SimRegion.Fur"/> (0 to 12, 28 and 32 in game data; for example 12
-    /// for a full-face preset).
+    /// Sims4Studio <c>Region</c>, the face or body region (game <c>SimRegion</c>, TS4 MorphMaker
+    /// <c>SimRegionPreset</c>): 0 is <see cref="SimRegion.Eyes"/>, 28 <see cref="SimRegion.Body"/> and 32
+    /// <see cref="SimRegion.Fur"/> (0 to 12, 28 and 32 in game data, for example 12 for a full-face preset).
     /// </summary>
-    public SimRegion Region { get; private set; }
-
-    /// <summary>Sims4Studio <c>BodySubType</c>, version 12 only: 0, 1 or 2 in game data; null in version 7.</summary>
-    public uint? BodySubType { get; private set; }
+    public SimRegion Region
+    {
+        get => _region;
+        set => Set(ref _region, value);
+    }
 
     /// <summary>
-    /// Sims4Studio <c>Archetype</c>, which Sims4Studio shows as text: 0 is "NONE", 1 "CAUCASIAN" and 4 "ASIAN" (bits
-    /// 0x01 to 0x10, 0x1F or 0 in game data).
+    /// Sims4Studio <c>BodySubType</c>, TS4 MorphMaker <c>subRegion</c>, version 9 and later: the ear or tail variant of
+    /// a pet region. Game data holds 0, or 1 and 2 (the two ear forms) in the ear presets of dogs, small dogs and cats.
+    /// Null before version 9.
     /// </summary>
-    public uint Archetype { get; private set; }
+    /// <exception cref="ArgumentNullException">The version holds the field, and the value is null.</exception>
+    /// <exception cref="InvalidOperationException">The version does not hold the field, and the value is not null.</exception>
+    public SimSubRegion? SubRegion
+    {
+        get => _subRegion;
+        set => SetGated(ref _subRegion, value, Version9, nameof(SubRegion));
+    }
+
+    /// <summary>
+    /// Sims4Studio <c>Archetype</c>, TS4 MorphMaker <c>archetype</c>: the archetypes the preset is for (one bit, 0x1F
+    /// or 0 in game data).
+    /// </summary>
+    public Archetypes Archetype
+    {
+        get => _archetype;
+        set => Set(ref _archetype, value);
+    }
 
     /// <summary>Sims4Studio <c>DisplayIndex</c> (0 to 1200 in game data, for example 10, 30, 999).</summary>
-    public float DisplayIndex { get; private set; }
+    public float DisplayIndex
+    {
+        get => _displayIndex;
+        set => SetFloat(ref _displayIndex, value);
+    }
 
     /// <summary>Sims4Studio <c>PresetNameKey</c>: a string table key (0x811C9DC5, the hash of an empty string, in all game data).</summary>
-    public uint PresetNameKey { get; private set; }
+    public uint PresetNameKey
+    {
+        get => _presetNameKey;
+        set => Set(ref _presetNameKey, value);
+    }
 
     /// <summary>Sims4Studio <c>PresetDescKey</c>: a string table key (0x811C9DC5, the hash of an empty string, in all game data).</summary>
-    public uint PresetDescKey { get; private set; }
-
-    /// <summary>Sims4Studio <c>Sculpts</c>, in file order.</summary>
-    public IReadOnlyList<CasPresetSculpt> Sculpts { get; private set; } = [];
-
-    /// <summary>Sims4Studio <c>Modifiers</c>: the weighted sim modifiers, in file order.</summary>
-    public IReadOnlyList<CasPresetModifier> Modifiers { get; private set; } = [];
+    public uint PresetDescKey
+    {
+        get => _presetDescKey;
+        set => Set(ref _presetDescKey, value);
+    }
 
     /// <summary>
-    /// Sims4Studio <c>IsPhisyiqueSet</c> (spelled so by Sims4Studio): true when the flag byte after the modifiers is 1, and
-    /// the four physique values follow.
+    /// Sims4Studio <c>Sculpts</c>, in file order. Change the list with <see cref="AddSculpt"/>, <see cref="SetSculpt"/>,
+    /// <see cref="RemoveSculpt"/>, <see cref="ClearSculpts"/> and <see cref="ReplaceSculptInstance"/>.
     /// </summary>
-    public bool IsPhysiqueSet { get; private set; }
-
-    /// <summary>Sims4Studio <c>HeavyValue</c>, the first float (0 to 1 in game data); null when <see cref="IsPhysiqueSet"/> is false.</summary>
-    public float? HeavyValue { get; private set; }
-
-    /// <summary>Sims4Studio <c>FitValue</c> (0 to 1 in game data; place among the middle two inferred, see remarks); null when <see cref="IsPhysiqueSet"/> is false.</summary>
-    public float? FitValue { get; private set; }
-
-    /// <summary>Sims4Studio <c>LeanValue</c> (0 to 1 in game data; place among the middle two inferred, see remarks); null when <see cref="IsPhysiqueSet"/> is false.</summary>
-    public float? LeanValue { get; private set; }
-
-    /// <summary>Sims4Studio <c>BonyValue</c>, the last float (0 to 1 in game data); null when <see cref="IsPhysiqueSet"/> is false.</summary>
-    public float? BonyValue { get; private set; }
+    public IReadOnlyList<CasPresetSculpt> Sculpts => _sculpts;
 
     /// <summary>
-    /// Sims4Studio <c>IsPartSet</c>, version 12 only: true when the flag byte is 1, and a CAS part follows; null in
-    /// version 7.
+    /// Sims4Studio <c>Modifiers</c>: the weighted sim modifiers, in file order. Change the list with
+    /// <see cref="AddModifier"/>, <see cref="SetModifier"/>, <see cref="RemoveModifier"/>, <see cref="ClearModifiers"/>
+    /// and <see cref="ReplaceModifierInstance"/>.
     /// </summary>
-    public bool? IsPartSet { get; private set; }
+    public IReadOnlyList<CasPresetModifier> Modifiers => _modifiers;
 
     /// <summary>
-    /// Sims4Studio <c>CASPartInstance</c>: instance id of a CAS part (0x034AEECB) resource; null when
+    /// Sims4Studio <c>IsPhisyiqueSet</c> (spelled so by Sims4Studio): true when the flag byte after the modifiers is 1,
+    /// and the four physique values follow. Set to true, it gives each physique value that is null the value 0. Set to
+    /// false, it makes the four values null.
+    /// </summary>
+    public bool IsPhysiqueSet
+    {
+        get => _isPhysiqueSet;
+        set
+        {
+            if (value == _isPhysiqueSet) return;
+            RequireNotEmpty();
+            _isPhysiqueSet = value;
+            _heavyValue = value ? _heavyValue ?? 0 : null;
+            _fitValue = value ? _fitValue ?? 0 : null;
+            _leanValue = value ? _leanValue ?? 0 : null;
+            _bonyValue = value ? _bonyValue ?? 0 : null;
+            OnChanged();
+        }
+    }
+
+    /// <summary>
+    /// Sims4Studio <c>HeavyValue</c>, TS4 MorphMaker <c>heavyValue</c>, the first float (0 to 1 in game data). Null when
+    /// <see cref="IsPhysiqueSet"/> is false.
+    /// </summary>
+    /// <exception cref="ArgumentNullException"><see cref="IsPhysiqueSet"/> is true, and the value is null.</exception>
+    /// <exception cref="InvalidOperationException"><see cref="IsPhysiqueSet"/> is false, and the value is not null.</exception>
+    public float? HeavyValue
+    {
+        get => _heavyValue;
+        set => SetPhysique(ref _heavyValue, value, nameof(HeavyValue));
+    }
+
+    /// <summary>
+    /// Sims4Studio <c>FitValue</c>, TS4 MorphMaker <c>fitValue</c>, the second float (0 to 1 in game data). Null when
+    /// <see cref="IsPhysiqueSet"/> is false.
+    /// </summary>
+    /// <exception cref="ArgumentNullException"><see cref="IsPhysiqueSet"/> is true, and the value is null.</exception>
+    /// <exception cref="InvalidOperationException"><see cref="IsPhysiqueSet"/> is false, and the value is not null.</exception>
+    public float? FitValue
+    {
+        get => _fitValue;
+        set => SetPhysique(ref _fitValue, value, nameof(FitValue));
+    }
+
+    /// <summary>
+    /// Sims4Studio <c>LeanValue</c>, TS4 MorphMaker <c>leanValue</c>, the third float (0 to 1 in game data). Null when
+    /// <see cref="IsPhysiqueSet"/> is false.
+    /// </summary>
+    /// <exception cref="ArgumentNullException"><see cref="IsPhysiqueSet"/> is true, and the value is null.</exception>
+    /// <exception cref="InvalidOperationException"><see cref="IsPhysiqueSet"/> is false, and the value is not null.</exception>
+    public float? LeanValue
+    {
+        get => _leanValue;
+        set => SetPhysique(ref _leanValue, value, nameof(LeanValue));
+    }
+
+    /// <summary>
+    /// Sims4Studio <c>BonyValue</c>, TS4 MorphMaker <c>bonyValue</c>, the last float (0 to 1 in game data). Null when
+    /// <see cref="IsPhysiqueSet"/> is false.
+    /// </summary>
+    /// <exception cref="ArgumentNullException"><see cref="IsPhysiqueSet"/> is true, and the value is null.</exception>
+    /// <exception cref="InvalidOperationException"><see cref="IsPhysiqueSet"/> is false, and the value is not null.</exception>
+    public float? BonyValue
+    {
+        get => _bonyValue;
+        set => SetPhysique(ref _bonyValue, value, nameof(BonyValue));
+    }
+
+    /// <summary>
+    /// Sims4Studio <c>IsPartSet</c>, version 12 only: true when the flag byte is 1, and a CAS part follows, null before
+    /// version 12. Set to true, it gives <see cref="CasPartInstance"/> and <see cref="PartBodyType"/> the value 0 when
+    /// they are null. Set to false, it makes them null.
+    /// </summary>
+    /// <exception cref="ArgumentNullException">The version is 12, and the value is null.</exception>
+    /// <exception cref="InvalidOperationException">The version is below 12, and the value is not null.</exception>
+    public bool? IsPartSet
+    {
+        get => _isPartSet;
+        set
+        {
+            if (value == _isPartSet) return;
+            RequireGate(value.HasValue, Version12, nameof(IsPartSet));
+            _isPartSet = value;
+            _casPartInstance = value == true ? _casPartInstance ?? 0 : null;
+            _partBodyType = value == true ? _partBodyType ?? 0 : null;
+            OnChanged();
+        }
+    }
+
+    /// <summary>
+    /// Sims4Studio <c>CASPartInstance</c>: instance id of a CAS part (0x034AEECB) resource, null when
     /// <see cref="IsPartSet"/> is not true.
     /// </summary>
-    public ulong? CasPartInstance { get; private set; }
+    /// <exception cref="ArgumentNullException"><see cref="IsPartSet"/> is true, and the value is null.</exception>
+    /// <exception cref="InvalidOperationException"><see cref="IsPartSet"/> is not true, and the value is not null.</exception>
+    public ulong? CasPartInstance
+    {
+        get => _casPartInstance;
+        set => SetPart(ref _casPartInstance, value, nameof(CasPartInstance));
+    }
 
     /// <summary>
     /// Sims4Studio <c>PartBodyType</c>: the uint32 after <see cref="CasPartInstance"/>, a body type that Sims4Studio
-    /// shows as text: 59 (the only value in game data) is "FurBody" (<see cref="BodyType.FurBody"/>), and "None" is shown when there is no part; null
-    /// when <see cref="IsPartSet"/> is not true.
+    /// shows as text: 59 (the only value in game data) is "FurBody" (<see cref="BodyType.FurBody"/>), and "None" is
+    /// shown when there is no part, null when <see cref="IsPartSet"/> is not true.
     /// </summary>
-    public BodyType? PartBodyType { get; private set; }
+    /// <exception cref="ArgumentNullException"><see cref="IsPartSet"/> is true, and the value is null.</exception>
+    /// <exception cref="InvalidOperationException"><see cref="IsPartSet"/> is not true, and the value is not null.</exception>
+    public BodyType? PartBodyType
+    {
+        get => _partBodyType;
+        set => SetPart(ref _partBodyType, value, nameof(PartBodyType));
+    }
 
     /// <summary>Sims4Studio <c>ChanceForRandom</c> (1 in most game data, otherwise 0 to 0.8).</summary>
-    public float ChanceForRandom { get; private set; }
+    public float ChanceForRandom
+    {
+        get => _chanceForRandom;
+        set => SetFloat(ref _chanceForRandom, value);
+    }
 
     /// <summary>
-    /// Sims4Studio <c>Tags</c>, in file order. Version 7 stores each value in 16 bits, version 12 in 32 bits, like CAS
-    /// parts before and from version 37.
+    /// Sims4Studio <c>Tags</c>, in file order. Before version 10 each value is stored in 16 bits, from version 10 in 32
+    /// bits, like CAS parts before and from version 37. Change the list with <see cref="AddTag"/>,
+    /// <see cref="SetTag"/>, <see cref="RemoveTag"/> and <see cref="ClearTags"/>.
     /// </summary>
-    public IReadOnlyList<CaspFlag> Tags { get; private set; } = [];
+    public IReadOnlyList<CaspFlag> Tags => _tags;
 
     /// <inheritdoc/>
     public CasPresetResource(ResourceKey key, ReadOnlyMemory<byte> data) : base(key, data) { }
 
+    #region Sculpts, modifiers and tags
+
+    /// <summary>Adds a sculpt at the end of <see cref="Sculpts"/>.</summary>
+    /// <exception cref="ArgumentException">The region of the sculpt does not match the version (see <see cref="CasPresetSculpt.Region"/>).</exception>
+    /// <exception cref="InvalidOperationException">The resource is empty.</exception>
+    public void AddSculpt(CasPresetSculpt sculpt)
+    {
+        RequireEntryRegion(sculpt.Region, "sculpt");
+        _sculpts.Add(sculpt);
+        OnChanged();
+    }
+
+    /// <summary>Replaces the sculpt at <paramref name="index"/>.</summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="index"/> is not an index of <see cref="Sculpts"/>.</exception>
+    /// <exception cref="ArgumentException">The region of the sculpt does not match the version.</exception>
+    public void SetSculpt(int index, CasPresetSculpt sculpt)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(index);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, _sculpts.Count);
+        RequireEntryRegion(sculpt.Region, "sculpt");
+        _sculpts[index] = sculpt;
+        OnChanged();
+    }
+
+    /// <summary>Removes the first sculpt that equals <paramref name="sculpt"/>.</summary>
+    /// <returns>True when a sculpt was removed.</returns>
+    public bool RemoveSculpt(CasPresetSculpt sculpt)
+    {
+        if (!_sculpts.Remove(sculpt)) return false;
+        OnChanged();
+        return true;
+    }
+
+    /// <summary>Removes all sculpts.</summary>
+    public void ClearSculpts()
+    {
+        if (_sculpts.Count == 0) return;
+        _sculpts.Clear();
+        OnChanged();
+    }
+
+    /// <summary>
+    /// Gives each sculpt whose instance is <paramref name="oldInstance"/> the instance <paramref name="newInstance"/>
+    /// (TS4 MorphMaker <c>ReplaceSculptInstance</c>, CPRE.cs lines 207-214). As there, a sculpt with the instance 0 is
+    /// never changed.
+    /// </summary>
+    /// <returns>The number of sculpts changed.</returns>
+    public int ReplaceSculptInstance(ulong oldInstance, ulong newInstance)
+    {
+        if (oldInstance == 0 || oldInstance == newInstance) return 0;
+        int count = 0;
+        for (int i = 0; i < _sculpts.Count; i++)
+        {
+            if (_sculpts[i].Instance != oldInstance) continue;
+            _sculpts[i] = _sculpts[i] with { Instance = newInstance };
+            count++;
+        }
+        if (count > 0) OnChanged();
+        return count;
+    }
+
+    /// <summary>Adds a modifier at the end of <see cref="Modifiers"/>.</summary>
+    /// <exception cref="ArgumentException">The region of the modifier does not match the version (see <see cref="CasPresetModifier.Region"/>).</exception>
+    /// <exception cref="InvalidOperationException">The resource is empty.</exception>
+    public void AddModifier(CasPresetModifier modifier)
+    {
+        RequireEntryRegion(modifier.Region, "modifier");
+        _modifiers.Add(modifier);
+        OnChanged();
+    }
+
+    /// <summary>Replaces the modifier at <paramref name="index"/>.</summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="index"/> is not an index of <see cref="Modifiers"/>.</exception>
+    /// <exception cref="ArgumentException">The region of the modifier does not match the version.</exception>
+    public void SetModifier(int index, CasPresetModifier modifier)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(index);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, _modifiers.Count);
+        RequireEntryRegion(modifier.Region, "modifier");
+        _modifiers[index] = modifier;
+        OnChanged();
+    }
+
+    /// <summary>Removes the first modifier that equals <paramref name="modifier"/>.</summary>
+    /// <returns>True when a modifier was removed.</returns>
+    public bool RemoveModifier(CasPresetModifier modifier)
+    {
+        if (!_modifiers.Remove(modifier)) return false;
+        OnChanged();
+        return true;
+    }
+
+    /// <summary>Removes all modifiers.</summary>
+    public void ClearModifiers()
+    {
+        if (_modifiers.Count == 0) return;
+        _modifiers.Clear();
+        OnChanged();
+    }
+
+    /// <summary>
+    /// Gives each modifier whose instance is <paramref name="oldInstance"/> the instance <paramref name="newInstance"/>
+    /// and keeps its weight (TS4 MorphMaker <c>ReplaceSmodInstance</c>, CPRE.cs lines 216-223). As there, a modifier
+    /// with the instance 0 is never changed.
+    /// </summary>
+    /// <returns>The number of modifiers changed.</returns>
+    public int ReplaceModifierInstance(ulong oldInstance, ulong newInstance)
+    {
+        if (oldInstance == 0 || oldInstance == newInstance) return 0;
+        int count = 0;
+        for (int i = 0; i < _modifiers.Count; i++)
+        {
+            if (_modifiers[i].Instance != oldInstance) continue;
+            _modifiers[i] = _modifiers[i] with { Instance = newInstance };
+            count++;
+        }
+        if (count > 0) OnChanged();
+        return count;
+    }
+
+    /// <summary>Adds a tag at the end of <see cref="Tags"/>.</summary>
+    /// <exception cref="ArgumentOutOfRangeException">The version is below 10, and the value does not fit in 16 bits.</exception>
+    /// <exception cref="InvalidOperationException">The resource is empty.</exception>
+    public void AddTag(CaspFlag tag)
+    {
+        RequireTagValue(tag);
+        _tags.Add(tag);
+        OnChanged();
+    }
+
+    /// <summary>Replaces the tag at <paramref name="index"/>.</summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="index"/> is not an index of <see cref="Tags"/>, or
+    /// the version is below 10 and the value does not fit in 16 bits.</exception>
+    public void SetTag(int index, CaspFlag tag)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(index);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, _tags.Count);
+        RequireTagValue(tag);
+        _tags[index] = tag;
+        OnChanged();
+    }
+
+    /// <summary>Removes the first tag that equals <paramref name="tag"/>.</summary>
+    /// <returns>True when a tag was removed.</returns>
+    public bool RemoveTag(CaspFlag tag)
+    {
+        if (!_tags.Remove(tag)) return false;
+        OnChanged();
+        return true;
+    }
+
+    /// <summary>Removes all tags.</summary>
+    public void ClearTags()
+    {
+        if (_tags.Count == 0) return;
+        _tags.Clear();
+        OnChanged();
+    }
+
+    #endregion
+
     /// <inheritdoc/>
     protected override void Parse(ReadOnlySpan<byte> data)
     {
-        // Layout verified against game data (see class remarks); no legacy parser exists.
+        // Source: legacy_references/TS4MorphMaker/src/CPRE.cs lines 66-123, 232-240, 269-278 and 305-317. The field
+        // checks of each version are those of TS4 MorphMaker. Versions 7 and 12 were verified against game data.
         var reader = new BoundedSpanReader(data, Name);
         uint version = reader.ReadUInt32();
         if (!SupportedVersions.Contains(version))
             throw new UnsupportedResourceVersionException(Name, version, MaxSupportedVersion);
-        bool v12 = version == Version12;
+        bool entryRegions = version < Version9;
 
         var ageGenderFlags = (AgeGenderFlags)reader.ReadUInt32();
-        uint? bodyFrameGender = v12 ? reader.ReadUInt32() : null;
-        Species? species = v12 ? (Species)reader.ReadUInt32() : null;
+        AgeGenderFlags? bodyFrameGender = version >= Version11 ? (AgeGenderFlags)reader.ReadUInt32() : null;
+        Species? species = version >= Version8 ? (Species)reader.ReadUInt32() : null;
         var region = (SimRegion)reader.ReadUInt32();
-        uint? bodySubType = v12 ? reader.ReadUInt32() : null;
-        uint archetype = reader.ReadUInt32();
+        SimSubRegion? subRegion = version >= Version9 ? (SimSubRegion)reader.ReadUInt32() : null;
+        var archetype = (Archetypes)reader.ReadUInt32();
         float displayIndex = reader.ReadSingle();
         uint presetNameKey = reader.ReadUInt32();
         uint presetDescKey = reader.ReadUInt32();
 
-        int sculptCount = reader.CheckCount(reader.ReadUInt32(), v12 ? 8 : 12, "sculpts");
-        var sculpts = new CasPresetSculpt[sculptCount];
+        int sculptCount = reader.CheckCount(reader.ReadUInt32(), entryRegions ? 12 : 8, "sculpts");
+        var sculpts = new List<CasPresetSculpt>(sculptCount);
         for (int i = 0; i < sculptCount; i++)
         {
             ulong instance = reader.ReadUInt64();
-            sculpts[i] = new CasPresetSculpt(instance, v12 ? null : (SimRegion)reader.ReadUInt32());
+            sculpts.Add(new CasPresetSculpt(instance, entryRegions ? (SimRegion)reader.ReadUInt32() : null));
         }
 
-        int modifierCount = reader.CheckCount(reader.ReadUInt32(), v12 ? 12 : 16, "modifiers");
-        var modifiers = new CasPresetModifier[modifierCount];
+        int modifierCount = reader.CheckCount(reader.ReadUInt32(), entryRegions ? 16 : 12, "modifiers");
+        var modifiers = new List<CasPresetModifier>(modifierCount);
         for (int i = 0; i < modifierCount; i++)
         {
             ulong instance = reader.ReadUInt64();
             float weight = reader.ReadSingle();
-            modifiers[i] = new CasPresetModifier(instance, weight, v12 ? null : (SimRegion)reader.ReadUInt32());
+            modifiers.Add(new CasPresetModifier(instance, weight, entryRegions ? (SimRegion)reader.ReadUInt32() : null));
         }
 
         bool isPhysiqueSet = ReadFlag(ref reader, "physique");
@@ -242,7 +696,7 @@ public sealed class CasPresetResource : TypedResource
             bony = reader.ReadSingle();
         }
 
-        bool? isPartSet = v12 ? ReadFlag(ref reader, "CAS part") : null;
+        bool? isPartSet = version >= Version12 ? ReadFlag(ref reader, "CAS part") : null;
         ulong? casPartInstance = null;
         BodyType? partBodyType = null;
         if (isPartSet == true)
@@ -253,35 +707,36 @@ public sealed class CasPresetResource : TypedResource
 
         float chanceForRandom = reader.ReadSingle();
 
-        var tags = CaspFlagList.ReadTags(ref reader, use32BitValue: v12);
+        var tags = CaspFlagList.ReadTags(ref reader, use32BitValue: version >= Version10);
         reader.ExpectEnd();
 
-        _raw = data.ToArray();
-        Version = version;
-        AgeGenderFlags = ageGenderFlags;
-        BodyFrameGender = (AgeGenderFlags?)bodyFrameGender;
-        Species = species;
-        Region = region;
-        BodySubType = bodySubType;
-        Archetype = archetype;
-        DisplayIndex = displayIndex;
-        PresetNameKey = presetNameKey;
-        PresetDescKey = presetDescKey;
-        Sculpts = sculpts;
-        Modifiers = modifiers;
-        IsPhysiqueSet = isPhysiqueSet;
-        HeavyValue = heavy;
-        FitValue = fit;
-        LeanValue = lean;
-        BonyValue = bony;
-        IsPartSet = isPartSet;
-        CasPartInstance = casPartInstance;
-        PartBodyType = partBodyType;
-        ChanceForRandom = chanceForRandom;
-        Tags = tags;
+        _version = version;
+        _ageGenderFlags = ageGenderFlags;
+        _bodyFrameGender = bodyFrameGender;
+        _species = species;
+        _region = region;
+        _subRegion = subRegion;
+        _archetype = archetype;
+        _displayIndex = displayIndex;
+        _presetNameKey = presetNameKey;
+        _presetDescKey = presetDescKey;
+        _sculpts = sculpts;
+        _modifiers = modifiers;
+        _isPhysiqueSet = isPhysiqueSet;
+        _heavyValue = heavy;
+        _fitValue = fit;
+        _leanValue = lean;
+        _bonyValue = bony;
+        _isPartSet = isPartSet;
+        _casPartInstance = casPartInstance;
+        _partBodyType = partBodyType;
+        _chanceForRandom = chanceForRandom;
+        _tags = [.. tags];
     }
 
-    // A flag byte is 0 or 1 in all game data; any other value means the layout is not understood.
+    // A flag byte is 0 or 1 in all game data. Any other value means the layout is not understood. Planned difference
+    // from TS4 MorphMaker: its reader (BinaryReader.ReadBoolean, CPRE.cs lines 99 and 109) takes any byte that is not 0
+    // as true, and its writer then writes 1, so the data would change.
     private static bool ReadFlag(ref BoundedSpanReader reader, string what)
     {
         int offset = reader.Position;
@@ -292,5 +747,172 @@ public sealed class CasPresetResource : TypedResource
     }
 
     /// <inheritdoc/>
-    protected override ReadOnlyMemory<byte> Serialize() => _raw;
+    /// <exception cref="InvalidOperationException">A sculpt, modifier or tag that was changed in the list itself (not
+    /// through the methods of this class) does not fit the version: a region that the version does not hold, a missing
+    /// region, or a tag value that does not fit in 16 bits.</exception>
+    protected override ReadOnlyMemory<byte> Serialize()
+    {
+        if (_version == 0) return ReadOnlyMemory<byte>.Empty;
+
+        // The setters and the list methods keep each field in line with the version. A property grid replaces list
+        // items in place, without those methods, so the items are checked here.
+        bool entryRegions = _version < Version9;
+        int badSculpt = _sculpts.FindIndex(s => s.Region.HasValue != entryRegions);
+        if (badSculpt >= 0)
+            throw new InvalidOperationException(EntryRegionMessage("sculpt", badSculpt));
+        int badModifier = _modifiers.FindIndex(m => m.Region.HasValue != entryRegions);
+        if (badModifier >= 0)
+            throw new InvalidOperationException(EntryRegionMessage("modifier", badModifier));
+        bool wideTags = _version >= Version10;
+        int badTag = wideTags ? -1 : _tags.FindIndex(t => t.Value > ushort.MaxValue);
+        if (badTag >= 0)
+            throw new InvalidOperationException(
+                $"{Name} version {_version} stores tag values in 16 bits, and tag {badTag} has the value 0x{_tags[badTag].Value:X}.");
+
+        // Source: legacy_references/TS4MorphMaker/src/CPRE.cs lines 148-205, 252-259, 288-296 and 326-337.
+        using var ms = new MemoryStream();
+        using var w = new BinaryWriter(ms);
+        w.Write(_version);
+        w.Write((uint)_ageGenderFlags);
+        if (_version >= Version11) w.Write((uint)_bodyFrameGender!.Value);
+        if (_version >= Version8) w.Write((uint)_species!.Value);
+        w.Write((uint)_region);
+        if (_version >= Version9) w.Write((uint)_subRegion!.Value);
+        w.Write((uint)_archetype);
+        w.Write(_displayIndex);
+        w.Write(_presetNameKey);
+        w.Write(_presetDescKey);
+        w.Write(_sculpts.Count);
+        foreach (var sculpt in _sculpts)
+        {
+            w.Write(sculpt.Instance);
+            if (entryRegions) w.Write((uint)sculpt.Region!.Value);
+        }
+        w.Write(_modifiers.Count);
+        foreach (var modifier in _modifiers)
+        {
+            w.Write(modifier.Instance);
+            w.Write(modifier.Weight);
+            if (entryRegions) w.Write((uint)modifier.Region!.Value);
+        }
+        w.Write((byte)(_isPhysiqueSet ? 1 : 0));
+        if (_isPhysiqueSet)
+        {
+            w.Write(_heavyValue!.Value);
+            w.Write(_fitValue!.Value);
+            w.Write(_leanValue!.Value);
+            w.Write(_bonyValue!.Value);
+        }
+        if (_version >= Version12)
+        {
+            w.Write((byte)(_isPartSet == true ? 1 : 0));
+            if (_isPartSet == true)
+            {
+                w.Write(_casPartInstance!.Value);
+                w.Write((uint)_partBodyType!.Value);
+            }
+        }
+        w.Write(_chanceForRandom);
+        w.Write(_tags.Count);
+        // Planned difference from TS4 MorphMaker: its tag writer (CPRE.cs line 335) cuts a value to 16 bits before
+        // version 10. This writer refuses such a value above, so that no tag changes without notice.
+        foreach (var tag in _tags)
+        {
+            w.Write(tag.Category);
+            if (wideTags) w.Write(tag.Value);
+            else w.Write((ushort)tag.Value);
+        }
+        w.Flush();
+        return ms.ToArray();
+    }
+
+    private string EntryRegionMessage(string what, int index) => _version < Version9
+        ? $"{Name} version {_version} needs a region for each {what}, and {what} {index} has none."
+        : $"{Name} version {_version} has no region for each {what}, and {what} {index} has one.";
+
+    private void RequireNotEmpty()
+    {
+        if (_version == 0)
+            throw new InvalidOperationException($"The {Name} is empty. Set {nameof(Version)} first.");
+    }
+
+    private void RequireGate(bool hasValue, uint firstVersion, string property)
+    {
+        RequireNotEmpty();
+        bool held = _version >= firstVersion;
+        if (held && !hasValue)
+            throw new ArgumentNullException(property, $"{Name} version {_version} holds {property}, so it cannot be null.");
+        if (!held && hasValue)
+            throw new InvalidOperationException(
+                $"{Name} version {_version} has no {property}. The field starts at version {firstVersion}.");
+    }
+
+    private void RequireEntryRegion(SimRegion? region, string what)
+    {
+        RequireNotEmpty();
+        bool entryRegions = _version < Version9;
+        if (region.HasValue != entryRegions)
+            throw new ArgumentException(entryRegions
+                ? $"{Name} version {_version} needs a region for each {what}."
+                : $"{Name} version {_version} has no region for each {what}: the region must be null.", what);
+    }
+
+    private void RequireTagValue(CaspFlag tag)
+    {
+        RequireNotEmpty();
+        if (_version < Version10 && tag.Value > ushort.MaxValue)
+            throw new ArgumentOutOfRangeException(nameof(tag), tag.Value,
+                $"{Name} version {_version} stores tag values in 16 bits.");
+    }
+
+    private void Set<T>(ref T field, T value) where T : struct
+    {
+        if (EqualityComparer<T>.Default.Equals(field, value)) return;
+        RequireNotEmpty();
+        field = value;
+        OnChanged();
+    }
+
+    // A float compares by its bits, so that a set of -0 over 0, or of another NaN, is written.
+    private void SetFloat(ref float field, float value)
+    {
+        if (BitConverter.SingleToInt32Bits(field) == BitConverter.SingleToInt32Bits(value)) return;
+        RequireNotEmpty();
+        field = value;
+        OnChanged();
+    }
+
+    private void SetGated<T>(ref T? field, T? value, uint firstVersion, string property) where T : struct
+    {
+        if (EqualityComparer<T?>.Default.Equals(field, value)) return;
+        RequireGate(value.HasValue, firstVersion, property);
+        field = value;
+        OnChanged();
+    }
+
+    private void SetPhysique(ref float? field, float? value, string property)
+    {
+        if (field.HasValue == value.HasValue
+            && (!value.HasValue || BitConverter.SingleToInt32Bits(field!.Value) == BitConverter.SingleToInt32Bits(value.Value)))
+            return;
+        RequireNotEmpty();
+        if (_isPhysiqueSet && !value.HasValue)
+            throw new ArgumentNullException(property, $"{property} cannot be null while {nameof(IsPhysiqueSet)} is true.");
+        if (!_isPhysiqueSet && value.HasValue)
+            throw new InvalidOperationException($"{property} needs {nameof(IsPhysiqueSet)} to be true. Set it first.");
+        field = value;
+        OnChanged();
+    }
+
+    private void SetPart<T>(ref T? field, T? value, string property) where T : struct
+    {
+        if (EqualityComparer<T?>.Default.Equals(field, value)) return;
+        RequireNotEmpty();
+        if (_isPartSet == true && !value.HasValue)
+            throw new ArgumentNullException(property, $"{property} cannot be null while {nameof(IsPartSet)} is true.");
+        if (_isPartSet != true && value.HasValue)
+            throw new InvalidOperationException($"{property} needs {nameof(IsPartSet)} to be true. Set it first.");
+        field = value;
+        OnChanged();
+    }
 }
