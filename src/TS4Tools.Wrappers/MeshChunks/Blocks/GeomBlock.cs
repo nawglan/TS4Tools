@@ -65,11 +65,22 @@ public sealed class GeomBlock : RcolBlock
     private MtnfModel? _mtnf;
     private bool _mtnfStructuredIsFaithful;
 
-    // Version 0x0D+ only: the chunk was stored with TGI size 0 and no TGI list at all (not even the count). Legacy
-    // (DependentList.cs line 692 and lines 714-727) reads such a list as empty and always writes the count back; for
-    // the newer versions the absent list is preserved so that the game's resources round-trip byte-identically
-    // (102 of the 177,409 0x0D-0x0F GEOMs in the game data of December 2026: 19 at 0x0D, 16 at 0x0E, 67 at 0x0F).
+    // The chunk was stored with TGI size 0 and no TGI list at all (not even the count). Legacy (DependentList.cs
+    // line 692 and lines 714-727) reads such a list as empty and always writes the count back. The absent list is
+    // preserved so that the resource round-trips byte-identically (102 of the 177,409 0x0D-0x0F GEOMs in the game data
+    // of December 2026: 19 at 0x0D, 16 at 0x0E, 67 at 0x0F; no 0x05 or 0x0C GEOM of the game has it).
+    // Planned difference from legacy for versions 0x05 and 0x0C: this was kept for 0x0D+ only, and an 0x05 or 0x0C
+    // chunk got the count on save, as s4pi writes it. TS4 MorphMaker reads a chunk of every version that ends after the
+    // bone hashes (legacy_references/TS4MorphMaker/src/GEOM.cs line 1371), and only a reading that keeps the absent
+    // list gives the bytes back, so it is kept for every version.
     private bool _tgiListOmitted;
+
+    // Version 0x0F only: the chunk ends right after the bone hashes, with no geometry state count and no TGI list (TGI
+    // size 0). TS4 MorphMaker reads such a chunk (legacy_references/TS4MorphMaker/src/GEOM.cs line 1371 returns before
+    // the state list when the stream ends). No game or sample mod GEOM has this form (December 2026), and the writer of
+    // MorphMaker always writes the state count (lines 1518-1525). The absent list is kept so that a save gives the
+    // bytes back.
+    private bool _geometryStatesOmitted;
 
     /// <summary>
     /// Structured MTNF (material) data when Shader != 0.
@@ -105,6 +116,18 @@ public sealed class GeomBlock : RcolBlock
 
     /// <summary>List of triangle faces.</summary>
     public GeomFaceList? Faces { get; private set; }
+
+    /// <summary>
+    /// Number of bytes of each face index: 1, 2 or 4. Every game and sample mod GEOM uses 2 (December 2026), the
+    /// value of a new block.
+    /// </summary>
+    /// <remarks>
+    /// Source: legacy_references/TS4MorphMaker/src/GEOM.cs lines 1330 and 1484 (bytesperfacepnt, read and written
+    /// back as read). Planned difference from legacy: s4pi (MeshChunks/GEOM.cs lines 158-160) refuses every size but
+    /// 2. TS4 MorphMaker reads 1-, 2- and 4-byte indices, and it wins where the references disagree and no game data
+    /// decides. The size is kept, so the bytes come back on save.
+    /// </remarks>
+    public byte FaceIndexSize { get; private set; } = 2;
 
     /// <summary>Skin index (version 0x05 only).</summary>
     public int SkinIndex { get; private set; }
@@ -254,24 +277,35 @@ public sealed class GeomBlock : RcolBlock
         GeomReadGuard.CheckCount(numVertices, data.Length - pos, Math.Max(1, VertexFormats.CalculateVertexSize()), "vertex");
         Vertices = GeomVertexList.Read(data, ref pos, numVertices, VertexFormats);
 
-        // Read face point sizes validation
-        // Source: GEOM.cs lines 154-160
+        // Read the face point size count and the face index size
+        // Source: GEOM.cs lines 154-160; legacy_references/TS4MorphMaker/src/GEOM.cs lines 1329-1330
         GeomReadGuard.Require(data, pos, 5, "the face point size");
         int numFacePointSizes = BinaryPrimitives.ReadInt32LittleEndian(data[pos..]);
         pos += 4;
 
+        // s4pi refuses a count other than 1. TS4 MorphMaker reads the field as a sub-mesh count (numSubMeshes), but
+        // it does not use it: it reads one index size and one face list for any value and writes the value back
+        // (GEOM.cs lines 1329-1336 and 1483-1489). A count of 2 or more would describe data that MorphMaker does not
+        // read, so its reading of such a chunk is no reading of that data, and this reader keeps the refusal of s4pi.
+        // Every game and sample mod GEOM stores 1 (December 2026), and MorphMaker writes 1 for a new GEOM (line 1121).
         if (numFacePointSizes != 1)
             throw new InvalidDataException(
                 $"Invalid GEOM numFacePointSizes: expected 1, got {numFacePointSizes}");
 
+        // Planned difference from legacy: s4pi (GEOM.cs lines 158-160) refuses every face index size but 2. TS4
+        // MorphMaker reads 1-, 2- and 4-byte indices (GEOM.cs lines 2736-2756) and writes the size back, and it wins
+        // where the references disagree: every game and sample mod GEOM uses 2 (December 2026), so the game data does
+        // not decide. Another size is refused: MorphMaker reads no index byte for it, so the count would describe
+        // faces that the data does not hold.
         byte facePointSize = data[pos++];
-        if (facePointSize != 2)
+        if (!GeomFaceIndexSize.IsValid(facePointSize))
             throw new InvalidDataException(
-                $"Invalid GEOM facePointSize: expected 2, got {facePointSize}");
+                $"Invalid GEOM facePointSize: expected 1, 2 or 4, got {facePointSize}");
+        FaceIndexSize = facePointSize;
 
-        // Read faces
-        // Source: GEOM.cs line 162
-        Faces = GeomFaceList.Read(data, ref pos);
+        // Read faces: the index count is checked against the bytes that remain, at this index size
+        // Source: GEOM.cs line 162; legacy_references/TS4MorphMaker/src/GEOM.cs lines 1331-1336
+        Faces = GeomFaceList.Read(data, ref pos, FaceIndexSize);
 
         // Read version-specific data
         // Source: GEOM.cs lines 163-171
@@ -301,10 +335,17 @@ public sealed class GeomBlock : RcolBlock
         BoneHashes = GeomBoneHashList.Read(data, ref pos);
 
         // 0x0F+: geometry state list before the TGI list (no legacy equivalent; see the class remarks).
-        // TS4 MorphMaker also accepts a stream that ends right after the bone hashes
-        // (legacy_references/TS4MorphMaker/src/GEOM.cs line 1371). No game GEOM has that form and the writer of
-        // MorphMaker never makes it, so this code does not read it.
-        GeometryStates = Version >= Version15 ? GeomGeometryStateList.Read(data, ref pos) : null;
+        // TS4 MorphMaker also reads a stream that ends right after the bone hashes, with no state list and no TGI list
+        // (legacy_references/TS4MorphMaker/src/GEOM.cs line 1371). This reader takes that form too when the TGI size
+        // is 0, the size of an absent list. The TGI offset must still point at the end of the fields (the check
+        // below). See _geometryStatesOmitted.
+        _geometryStatesOmitted = Version >= Version15 && pos == data.Length && tgiSize == 0;
+        if (Version < Version15)
+            GeometryStates = null;
+        else if (_geometryStatesOmitted)
+            GeometryStates = new GeomGeometryStateList();
+        else
+            GeometryStates = GeomGeometryStateList.Read(data, ref pos);
 
         // Read TGI blocks
         // Source: GEOM.cs line 174; DependentList.cs lines 677-685 - the list must start where the
@@ -342,7 +383,7 @@ public sealed class GeomBlock : RcolBlock
             }
         }
         int end = ParseTgiBlocks(data, pos, tgiSize);
-        _tgiListOmitted = tgiSize == 0 && Version >= Version13;
+        _tgiListOmitted = tgiSize == 0;
 
         // Planned difference from legacy: s4pi (GEOM.cs line 174, DependentList.cs lines 677-700) reads the TGI list
         // and stops. It does not check that the chunk ends there, so bytes after the list are read past, and the
@@ -366,7 +407,8 @@ public sealed class GeomBlock : RcolBlock
     /// The constant 37 counts the fields after the offset that every version has: the TGI size, the shader, the
     /// merge group, the sort order, the vertex count, the format count, the face point size count (4 bytes each),
     /// the face point size (1 byte), the face index count and the bone hash count (4 bytes each). 9 bytes is one
-    /// vertex format. A face index has 2 bytes (the reader accepts no other size). The size of the MTNF data and its
+    /// vertex format. A face index has <see cref="FaceIndexSize"/> bytes (line 1405 multiplies the index count by
+    /// bytesperfacepnt). The size of the MTNF data and its
     /// size field come from the chunk: MorphMaker writes the size that it counts into that field (lines 1398 and
     /// 1433). For versions 0x05, 0x0C and 0x0D the formula gives the real offset. For version 0x0E it is 3 bytes too
     /// small for each slot ray (a slot ray has 66 bytes from that version, see <see cref="GeomUnknownThing2.SizeV14"/>),
@@ -379,7 +421,7 @@ public sealed class GeomBlock : RcolBlock
             + (9L * (VertexFormats?.Count ?? 0))
             + (Shader != 0 ? (MtnfData?.Length ?? 0) + 4L : 0)
             + ((long)numVertices * (VertexFormats?.CalculateVertexSize() ?? 0))
-            + (3L * FaceCount * 2)
+            + (3L * FaceCount * FaceIndexSize)
             + (4L * (BoneHashes?.Count ?? 0));
         if (Version == Version5)
         {
@@ -494,20 +536,20 @@ public sealed class GeomBlock : RcolBlock
         // Source: GEOM.cs lines 207-208
         Vertices?.Write(writer);
 
-        // Write face point size validation values
-        // Source: GEOM.cs lines 209-210
-        writer.Write(1); // numFacePointSizes
-        writer.Write((byte)2); // facePointSize
+        // Write the face point size count and the face index size as read
+        // Source: GEOM.cs lines 209-210; legacy_references/TS4MorphMaker/src/GEOM.cs lines 1483-1484
+        writer.Write(1); // numFacePointSizes (the reader takes no other value)
+        writer.Write(FaceIndexSize);
 
-        // Write faces
-        // Source: GEOM.cs lines 211-212
+        // Write faces; an index that does not fit FaceIndexSize is refused
+        // Source: GEOM.cs lines 211-212; legacy_references/TS4MorphMaker/src/GEOM.cs lines 1485-1489
         if (Faces == null)
         {
             writer.Write(0); // count = 0
         }
         else
         {
-            Faces.Write(writer);
+            Faces.Write(writer, FaceIndexSize);
         }
 
         // Write version-specific data
@@ -557,8 +599,13 @@ public sealed class GeomBlock : RcolBlock
             BoneHashes.Write(writer);
         }
 
-        // 0x0F+: geometry state list (see the class remarks)
-        if (Version >= Version15)
+        // A chunk read with no TGI list (see _tgiListOmitted) is written without one while the list stays empty
+        bool omitTgiList = _tgiListOmitted && TgiBlocks.Count == 0;
+
+        // 0x0F+: geometry state list (see the class remarks). A chunk read with no state list and no TGI list (see
+        // _geometryStatesOmitted) is written without either while both stay empty: with a TGI list after it, the
+        // reader would read the TGI count as the state count, so the state count is written then.
+        if (Version >= Version15 && !(_geometryStatesOmitted && omitTgiList && (GeometryStates?.Count ?? 0) == 0))
         {
             if (GeometryStates == null)
                 writer.Write(0); // count = 0
@@ -571,9 +618,7 @@ public sealed class GeomBlock : RcolBlock
 
         // Write TGI blocks: count + entries in TGI order
         // Source: GEOM.cs line 233; DependentList.cs lines 710-723 (TGIBlockList.UnParse(s, ptgiO))
-        // Version 0x0D+ chunks read without a TGI list are written without one while the list stays empty
-        // (see _tgiListOmitted)
-        if (!(_tgiListOmitted && TgiBlocks.Count == 0 && Version >= Version13))
+        if (!omitTgiList)
         {
             writer.Write(TgiBlocks.Count);
             var tgiBuffer = new byte[RcolTgiBlock.Size];

@@ -1,5 +1,6 @@
 // Source: legacy_references/Sims4Tools/s4pi Wrappers/MeshChunks/GeomResource.cs lines 25-75
 // (GeometryResource and GeometryResourceHandler, registered for 0x015A1849)
+// Source: legacy_references/TS4MorphMaker/src/GEOM.cs lines 1079-1085 (the RCOL header of a new GEOM)
 
 using TS4Tools.Resources;
 using TS4Tools.Wrappers.MeshChunks;
@@ -43,14 +44,20 @@ public sealed class GeomResourceFactory : IResourceFactory
 
     /// <inheritdoc/>
     /// <remarks>
-    /// Source: GeomResource.cs lines 32-47 - a new resource gets version 0, no public chunks, no external
-    /// resources and a single empty GEOM chunk keyed 0x015A1849:0:0.
+    /// Source: GeomResource.cs lines 32-47 (s4pi: RCOL version 0, no public chunks, no external resources and a single
+    /// empty GEOM chunk keyed 0x015A1849:0:0); legacy_references/TS4MorphMaker/src/GEOM.cs lines 1079-1085 (a new
+    /// GEOM: RCOL version 3, no public chunks, unused 0, no external resources, one chunk keyed 0:0:0).
+    /// Planned difference from legacy: the new resource follows TS4 MorphMaker and the game, not s4pi. All 192,006
+    /// non-empty GEOM resources of the game data (December 2026) store RCOL version 3 and the chunk key 0:0:0, and so
+    /// does TS4 MorphMaker for a GEOM that it makes. The chunk type is the GEOM type in memory and is written as 0, as
+    /// for a loaded GEOM that stores 0 (see <see cref="RcolResource"/>), so the new resource reads back with the same
+    /// values.
     /// </remarks>
     public IResource CreateEmpty(ResourceKey key)
     {
         var resource = new RcolResource(key, ReadOnlyMemory<byte>.Empty);
-        resource.SetHeaderSilently(0, 0, 0);
-        resource.AddChunkSilently(new RcolTgiBlock(0, RcolConstants.Geom, 0), new GeomBlock());
+        resource.SetHeaderSilently(3, 0, 0);
+        resource.AddChunkSilently(new RcolTgiBlock(0, RcolConstants.Geom, 0), new GeomBlock(), storedTypeWasZero: true);
         return resource;
     }
 }

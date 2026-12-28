@@ -546,9 +546,15 @@ public sealed class RcolResource : TypedResource, IWriterCheck
     /// <summary>
     /// Adds a chunk without marking the resource dirty, for wrappers that build a default resource.
     /// </summary>
-    internal void AddChunkSilently(RcolTgiBlock tgi, RcolBlock block)
+    /// <param name="tgi">The key of the chunk in memory.</param>
+    /// <param name="block">The chunk.</param>
+    /// <param name="storedTypeWasZero">
+    /// Whether the chunk is written with type 0, as a loaded single chunk whose stored type was 0 and whose type was
+    /// taken from its tag.
+    /// </param>
+    internal void AddChunkSilently(RcolTgiBlock tgi, RcolBlock block, bool storedTypeWasZero = false)
     {
-        _chunks.Add(new RcolChunkEntry(tgi, block));
+        _chunks.Add(new RcolChunkEntry(tgi, block) { StoredTypeWasZero = storedTypeWasZero });
         _edited = true;
     }
 

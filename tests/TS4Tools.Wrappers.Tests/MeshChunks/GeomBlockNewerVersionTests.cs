@@ -226,18 +226,21 @@ public class GeomBlockNewerVersionTests
     }
 
     /// <summary>
-    /// Version 0x0C keeps legacy behaviour: TGIBlockList.UnParse (DependentList.cs lines 714-727) always writes
-    /// the count, so a list read with size 0 comes back with a 4-byte count.
+    /// Version 0x0C keeps the absent list too. s4pi (TGIBlockList.UnParse, DependentList.cs lines 714-727) always
+    /// writes the count, so a list read with size 0 came back with a 4-byte count. TS4 MorphMaker reads a chunk of every
+    /// version that ends after the bone hashes (GEOM.cs line 1371), and only the reading that keeps the list absent
+    /// gives the bytes back, so it wins.
     /// </summary>
     [Fact]
-    public void GeomBlock_V12_AbsentTgiList_WritesCountLikeLegacy()
+    public void GeomBlock_V12_AbsentTgiList_RoundTrips()
     {
         var data = Build(new Fixture(GeomBlock.Version12, WriteTgiList: false));
+        BitConverter.ToUInt32(data, 12).Should().Be(0u);
 
-        var written = new GeomBlock(data).Serialize().ToArray();
+        var block = new GeomBlock(data);
 
-        written.Length.Should().Be(data.Length + 4);
-        BitConverter.ToUInt32(written, 12).Should().Be(4u);
+        block.TgiBlocks.Should().BeEmpty();
+        block.Serialize().ToArray().Should().Equal(data);
     }
 
     [Fact]

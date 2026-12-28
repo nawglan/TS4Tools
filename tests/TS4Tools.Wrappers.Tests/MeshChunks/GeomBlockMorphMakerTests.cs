@@ -29,8 +29,11 @@ public class GeomBlockMorphMakerTests
     /// and three coordinates), two seam stitches (the first with vertex id 0x3005), the slot rays, three bone
     /// hashes, the geometry states (version 15) and a TGI list with two entries.
     /// </summary>
-    private static Built Build(uint version, int slotRays = 2, bool shader = false, int tgiOffsetShortBy = 0, int states = 2)
+    private static Built Build(
+        uint version, int slotRays = 2, bool shader = false, int tgiOffsetShortBy = 0, int states = 2,
+        byte faceIndexSize = 2, uint[]? faceIndices = null)
     {
+        faceIndices ??= [0, 0, 0];
         using var ms = new MemoryStream();
         using var writer = new BinaryWriter(ms);
         var counts = new Dictionary<string, int>();
@@ -60,10 +63,19 @@ public class GeomBlockMorphMakerTests
         writer.Write(1u); writer.Write(1u); writer.Write((byte)12);
         writer.Write(1.0f); writer.Write(2.0f); writer.Write(3.0f);
 
-        writer.Write(1); writer.Write((byte)2);
+        counts["faceIndexSize"] = (int)ms.Position + 4;
+        writer.Write(1); writer.Write(faceIndexSize);
         counts["faces"] = (int)ms.Position;
-        writer.Write(3);
-        writer.Write((ushort)0); writer.Write((ushort)0); writer.Write((ushort)0);
+        writer.Write(faceIndices.Length);
+        foreach (uint index in faceIndices)
+        {
+            switch (faceIndexSize)
+            {
+                case 1: writer.Write((byte)index); break;
+                case 2: writer.Write((ushort)index); break;
+                default: writer.Write(index); break;
+            }
+        }
 
         counts["uvStitches"] = (int)ms.Position;
         writer.Write(2);
@@ -462,5 +474,205 @@ public class GeomBlockMorphMakerTests
         block.GeometryStates!.Count.Should().Be(2);
         parsed.IsDirty.Should().BeFalse();
         parsed.Data.ToArray().Should().Equal(data);
+    }
+    // Face index size. TS4 MorphMaker reads and writes 1-, 2- and 4-byte face indices (GEOM.cs lines 1330-1336,
+    // 1484-1489 and 2736-2777). s4pi refuses every size but 2 (MeshChunks/GEOM.cs lines 158-160). Every game and
+    // sample mod GEOM uses 2 (December 2026), so MorphMaker wins.
+
+    [Theory]
+    [InlineData((byte)1, new uint[] { 0x7F, 0x01, 0xFE }, 303)]
+    [InlineData((byte)2, new uint[] { 0x7FFF, 0x0001, 0xFFFE }, 306)]
+    [InlineData((byte)4, new uint[] { 0x00012345, 0xFFFFFFFE, 7 }, 312)]
+    public void FaceIndexSize_MorphMakerSizes_ReadTheIndices_AndRoundTrip(byte size, uint[] indices, int length)
+    {
+        // One face of three indices: 3, 6 or 12 bytes in a chunk of 300 bytes without them
+        var data = Build(GeomBlock.Version12, faceIndexSize: size, faceIndices: indices).Data;
+        data.Length.Should().Be(length);
+
+        var block = new GeomBlock(data);
+
+        block.FaceIndexSize.Should().Be(size);
+        block.Faces!.Count.Should().Be(1);
+        block.Faces[0].Should().Be(new GeomFace(indices[0], indices[1], indices[2]));
+        block.Serialize().ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void FaceIndexSize_FourBytes_ReadsEveryByteOfTheIndex()
+    {
+        var built = Build(GeomBlock.Version12, faceIndexSize: 4, faceIndices: [0x00012345, 0xFFFFFFFE, 7]);
+        built.Data.AsSpan(built.Counts["faces"] + 4, 12).ToArray().Should().Equal(
+            0x45, 0x23, 0x01, 0x00, 0xFE, 0xFF, 0xFF, 0xFF, 0x07, 0x00, 0x00, 0x00);
+
+        var face = new GeomBlock(built.Data).Faces![0];
+
+        face.VertexIndex0.Should().Be(74_565u);
+        face.VertexIndex1.Should().Be(4_294_967_294u);
+        face.VertexIndex2.Should().Be(7u);
+    }
+
+    [Theory]
+    [InlineData((byte)0)]
+    [InlineData((byte)3)]
+    [InlineData((byte)8)]
+    public void FaceIndexSize_OtherThanOneTwoOrFour_IsRefused(byte size)
+    {
+        // MorphMaker reads no index byte for such a size (GEOM.cs lines 2740-2753)
+        var built = Build(GeomBlock.Version15);
+        built.Data[built.Counts["faceIndexSize"]] = size;
+
+        var action = () => new GeomBlock(built.Data);
+
+        action.Should().Throw<InvalidDataException>()
+            .WithMessage($"Invalid GEOM facePointSize: expected 1, 2 or 4, got {size}");
+    }
+
+    [Fact]
+    public void SubMeshCountOtherThanOne_IsRefused()
+    {
+        // MorphMaker reads one index size and one face list for any value of this count, so a count of 2 describes
+        // data that it does not read
+        var built = Build(GeomBlock.Version15);
+        BitConverter.GetBytes(2).CopyTo(built.Data, built.Counts["faceIndexSize"] - 4);
+
+        var action = () => new GeomBlock(built.Data);
+
+        action.Should().Throw<InvalidDataException>().WithMessage("Invalid GEOM numFacePointSizes: expected 1, got 2");
+    }
+
+    [Fact]
+    public void FaceIndexCount_IsCheckedAgainstTheBytesAtTheStoredSize()
+    {
+        var built = Build(GeomBlock.Version12, faceIndexSize: 4, faceIndices: [1, 2, 3]);
+        int rest = built.Data.Length - (built.Counts["faces"] + 4);
+        // A multiple of 3 that 2-byte indices would fit in the rest, but 4-byte indices do not
+        int count = (rest / 4) + 3 - ((rest / 4) % 3);
+        (count * 2).Should().BeLessThanOrEqualTo(rest);
+        BitConverter.GetBytes(count).CopyTo(built.Data, built.Counts["faces"]);
+
+        var action = () => new GeomBlock(built.Data);
+
+        action.Should().Throw<InvalidDataException>().WithMessage($"Invalid GEOM face index count {count}*needs at least 4*");
+    }
+
+    /// <summary>
+    /// The TGI offset of MorphMaker counts the face indices at their size (GEOM.cs line 1405: numfacepoints x
+    /// bytesperfacepnt). The values come from <see cref="TgiOffsetAsMorphMakerWritesIt_ParsesToTheSameValues_AndTheWriteHasTheRealOffset"/>
+    /// (version 15, two slot rays, two states: real 324, MorphMaker 274 with 2-byte indices), with 3 bytes less for
+    /// 1-byte and 6 bytes more for 4-byte indices.
+    /// </summary>
+    [Theory]
+    [InlineData((byte)1, 321u, 271u)]
+    [InlineData((byte)4, 330u, 280u)]
+    public void TgiOffsetAsMorphMakerWritesIt_CountsTheFaceIndexSize(byte size, uint realOffset, uint morphMakerOffset)
+    {
+        var real = Build(GeomBlock.Version15, faceIndexSize: size).Data;
+        TgiOffset(real).Should().Be(realOffset);
+
+        var block = new GeomBlock(WithTgiOffset(real, morphMakerOffset));
+
+        block.StoredTgiOffsetIsMorphMakerValue.Should().BeTrue();
+        block.Serialize().ToArray().Should().Equal(real);
+    }
+
+    [Theory]
+    [InlineData((byte)1, 0x100u, "255")]
+    [InlineData((byte)2, 0x10000u, "65535")]
+    public void Write_FaceIndexThatTheSizeDoesNotStore_IsRefused(byte size, uint index, string max)
+    {
+        var block = new GeomBlock(Build(GeomBlock.Version12, faceIndexSize: size).Data);
+        block.Faces!.Add(new GeomFace(0, index, 0));
+
+        var action = () => block.Serialize();
+
+        action.Should().Throw<InvalidOperationException>()
+            .WithMessage($"GEOM face Face(0, {index}, 0) has an index above {max}*Faces*FaceIndexSize*");
+    }
+
+    [Fact]
+    public void Write_FaceIndexThatTheSizeStores_IsWrittenAtThatSize()
+    {
+        var block = new GeomBlock(Build(GeomBlock.Version12, faceIndexSize: 1, faceIndices: [1, 2, 3]).Data);
+        block.Faces!.Add(new GeomFace(0xFF, 0, 0x10));
+
+        var written = block.Serialize().ToArray();
+
+        var again = new GeomBlock(written);
+        again.FaceIndexSize.Should().Be(1);
+        again.Faces!.Faces.Should().Equal(new GeomFace(1, 2, 3), new GeomFace(0xFF, 0, 0x10));
+    }
+
+    // TS4 MorphMaker reads a chunk that ends after the bone hashes (GEOM.cs line 1371), in every version.
+
+    [Fact]
+    public void Version5_AbsentTgiList_RoundTrips()
+    {
+        // s4pi writes the count of the absent list back (DependentList.cs lines 714-727); the MorphMaker reading keeps
+        // it absent, so the bytes come back
+        var data = Version5Chunk();
+
+        var block = new GeomBlock(data);
+
+        block.TgiBlocks.Should().BeEmpty();
+        block.Serialize().ToArray().Should().Equal(data);
+    }
+
+    private static byte[] Version15EndingAfterTheBoneHashes()
+    {
+        var built = Build(GeomBlock.Version15, slotRays: 0, states: 0);
+        // Cut the state count and the TGI list, and store offset and size of an absent list
+        var data = built.Data[..built.Counts["states"]];
+        BitConverter.GetBytes(data.Length - 12).CopyTo(data, 8);
+        BitConverter.GetBytes(0).CopyTo(data, 12);
+        return data;
+    }
+
+    [Fact]
+    public void Version15_EndingAfterTheBoneHashes_IsRead_AndRoundTrips()
+    {
+        var data = Version15EndingAfterTheBoneHashes();
+        // 16 header + 4 shader + 12 + 13 formats + 12 vertex + 5 + 10 faces + 4 + 48 UV stitches + 4 + 12 seam
+        // stitches + 4 slot rays + 16 bone hashes
+        data.Length.Should().Be(160);
+
+        var block = new GeomBlock(data);
+
+        block.GeometryStates!.Count.Should().Be(0);
+        block.TgiBlocks.Should().BeEmpty();
+        block.BoneHashes!.Hashes.Should().Equal(0x6FAF7238u, 0xBC81D5B8u, 1u);
+        block.StoredTgiOffsetIsMorphMakerValue.Should().BeFalse();
+        block.Serialize().ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void Version15_EndingAfterTheBoneHashes_WithATgiEntryAdded_WritesTheStateCount()
+    {
+        var data = Version15EndingAfterTheBoneHashes();
+        var block = new GeomBlock(data);
+        block.TgiBlocks.Add(new RcolTgiBlock(2, 0x00B2D882, 1));
+
+        var written = block.Serialize().ToArray();
+
+        // The state count 0, then the TGI count 1 and the entry in the order type, group, instance
+        written[160..].Should().Equal(
+            0, 0, 0, 0,
+            1, 0, 0, 0,
+            0x82, 0xD8, 0xB2, 0x00, 1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0);
+        BitConverter.ToUInt32(written, 8).Should().Be(152u);
+        BitConverter.ToUInt32(written, 12).Should().Be(20u);
+        var again = new GeomBlock(written);
+        again.GeometryStates!.Count.Should().Be(0);
+        again.TgiBlocks.Should().Equal(new RcolTgiBlock(2, 0x00B2D882, 1));
+    }
+
+    [Fact]
+    public void Version15_EndingAfterTheBoneHashes_WithATgiSize_IsRefused()
+    {
+        var data = Version15EndingAfterTheBoneHashes();
+        BitConverter.GetBytes(4).CopyTo(data, 12);
+
+        var action = () => new GeomBlock(data);
+
+        action.Should().Throw<InvalidDataException>();
     }
 }

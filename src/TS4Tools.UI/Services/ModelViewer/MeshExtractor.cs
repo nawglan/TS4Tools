@@ -193,11 +193,13 @@ public static class MeshExtractor
         var indices = new List<int>((geom.Faces?.Count ?? 0) * 3);
         if (geom.Faces != null)
         {
+            // A face index is a uint (a GEOM can store 4-byte indices). An index above int.MaxValue becomes negative
+            // here, and ValidTriangles drops its triangle, as it drops every index outside the vertex list.
             foreach (var face in geom.Faces.Faces)
             {
-                indices.Add(face.VertexIndex0);
-                indices.Add(face.VertexIndex1);
-                indices.Add(face.VertexIndex2);
+                indices.Add(unchecked((int)face.VertexIndex0));
+                indices.Add(unchecked((int)face.VertexIndex1));
+                indices.Add(unchecked((int)face.VertexIndex2));
             }
         }
 

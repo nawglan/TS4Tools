@@ -129,21 +129,40 @@ public class GeomResourceFactoryTests
         action.Should().Throw<InvalidDataException>().WithMessage("*Invalid GEOM tag*");
     }
 
+    /// <summary>
+    /// A new GEOM follows TS4 MorphMaker (GEOM.cs lines 1079-1085: RCOL version 3, chunk key 0:0:0) and the game (all
+    /// 192,006 game GEOMs of December 2026 store both), not s4pi (GeomResource.cs lines 32-47: version 0, chunk key
+    /// 0x015A1849:0:0).
+    /// </summary>
     [Fact]
-    public void CreateEmpty_BuildsSingleGeomChunkLikeLegacy()
+    public void CreateEmpty_BuildsSingleGeomChunkLikeMorphMakerAndTheGame()
     {
         var resource = new GeomResourceFactory().CreateEmpty(Key);
 
         var rcol = resource.Should().BeOfType<RcolResource>().Subject;
-        rcol.Version.Should().Be(0);
+        rcol.Version.Should().Be(3);
         rcol.PublicChunksCount.Should().Be(0);
+        rcol.Unused.Should().Be(0);
         rcol.ExternalResourceCount.Should().Be(0);
         rcol.ChunkCount.Should().Be(1);
+        // In memory the chunk has the GEOM type, as a loaded GEOM whose stored type is 0
         rcol.Chunks[0].TgiBlock.Should().Be(new RcolTgiBlock(0, 0x015A1849, 0));
         rcol.IsDirty.Should().BeFalse();
 
-        var reparsed = (RcolResource)new GeomResourceFactory().Create(Key, rcol.Data);
+        var data = rcol.Data.ToArray();
+        // Version 3, no public chunk, unused 0, no external resource, one chunk, the chunk key 0:0:0, then the index
+        // entry at 0x2C
+        data[..0x24].Should().Equal(
+            3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+        BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(0x24)).Should().Be(0x2Cu);
+        data.AsSpan(0x2C, 4).ToArray().Should().Equal("GEOM"u8.ToArray());
+
+        var reparsed = (RcolResource)new GeomResourceFactory().Create(Key, data);
+        reparsed.Version.Should().Be(3);
+        reparsed.Chunks[0].TgiBlock.Should().Be(new RcolTgiBlock(0, 0x015A1849, 0));
         reparsed.Chunks[0].Block.Should().BeOfType<GeomBlock>();
+        reparsed.Data.ToArray().Should().Equal(data);
     }
 
     [Fact]

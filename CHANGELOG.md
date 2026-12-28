@@ -498,6 +498,26 @@ The files of external edits and the commands that open a folder or a page (#377)
     gives the offset that the reader expects and the offset that MorphMaker writes. All 192,006 GEOM of the game and
     the 1,007 of the sample mods store the real offset.
 
+    GEOM follows TS4 MorphMaker where it and s4pi disagree and no game data decides:
+    - A GEOM with 1-byte or 4-byte face indices now reads, and it saves with the same size. Before, also in 0.7.0,
+      the reader refused every size but 2, as s4pi does. The new property `GeomBlock.FaceIndexSize` (1, 2 or 4) holds
+      the size. Another size is still refused, and so is a face point size count other than 1. `GeomFace.VertexIndex0`,
+      `VertexIndex1` and `VertexIndex2` are now `uint` (they were `ushort`), so that a 4-byte index keeps its value,
+      and the constructor takes `uint`. Code that puts an index into a `ushort` or an `int` needs a cast now.
+      `GeomFace.Read` and `GeomFaceList.Read` and `Write` have an overload with the index size; the overloads without
+      it use 2 bytes, as before. The writer throws `InvalidOperationException` for a face with an index that the size
+      does not store (above 255 for 1 byte, above 65,535 for 2 bytes). Before, an index could not be above 65,535.
+      Every GEOM of the game and of the sample mods has 2-byte indices.
+    - A GEOM of version 0x05 or 0x0C with TGI size 0 and no TGI list saves without the list. Before, the save added the
+      count of the list (4 bytes), as s4pi does. Versions 0x0D to 0x0F already kept the absent list. No game GEOM of
+      those versions has this form.
+    - A GEOM of version 0x0F that ends right after the bone hashes, with TGI size 0, now reads: it has no geometry
+      state and no TGI entry. Before, the reader refused it. It saves with the same bytes. When a TGI entry is added,
+      the save writes the state count 0 before the list. No game or sample mod GEOM has this form.
+    - `GeomResourceFactory.CreateEmpty` makes an RCOL of version 3 whose chunk key is stored as 0:0:0, as every game
+      GEOM and TS4 MorphMaker have it. Before, it made version 0 with the key 0x015A1849:0:0, as s4pi does. In memory
+      the chunk key still has the type 0x015A1849, as for a game GEOM.
+
 ### Additions
 
 - New API for #140. `SculptResource` has `Version` (`ShortVersion` 96 or `FullVersion` 176), `AgeGender`, `Region`,
