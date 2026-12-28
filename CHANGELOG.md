@@ -490,9 +490,9 @@ The files of external edits and the commands that open a folder or a page (#377)
     the first entry, and `Remove` removes every entry with the hash. `Keys` and `Values` are read-only views that
     throw `NotSupportedException` for an edit, as those of a `Dictionary` do, and `Add` of a hash that the map holds
     throws `ArgumentException`, as before. The entries keep the order of the edits: an entry added after a `Remove`
-    goes to the end, where the `Dictionary` of 0.7.0 could write it in the place of the removed entry. An edit of the
-    map while it is enumerated now stops the enumeration with `InvalidOperationException`, also after `Remove` or
-    `Clear`.
+    goes to the end, where the `Dictionary` of 0.7.0 could write it in the place of the removed entry. A loop over
+    the map behaves as with the `Dictionary` of 0.7.0: a new name for a hash of the map, `Remove` and `Clear` inside
+    the loop are allowed, and an entry with a new hash stops the loop with `InvalidOperationException`.
   - `LrleResource.ImportRgba` stores a pixel with alpha 0 as `00000000`, in mip 0 and in each lower mip. Before, the
     pixel kept its color. A lower-mip pixel whose filtered alpha is 0 is cleared too. A texture that has transparent
     pixels with a color gets other bytes than with 0.7.0. TS4 MorphMaker does the same, and no game palette holds a
@@ -532,7 +532,8 @@ The files of external edits and the commands that open a folder or a page (#377)
       and the constructor takes `uint`. Code that puts an index into a `ushort` or an `int` needs a cast now.
       `GeomFace.Read` and `GeomFaceList.Read` and `Write` have an overload with the index size; the overloads without
       it use 2 bytes, as before. The writer throws `InvalidOperationException` for a face with an index that the size
-      does not store (above 255 for 1 byte, above 65,535 for 2 bytes). Before, an index could not be above 65,535.
+      does not store (above 255 for 1 byte, above 65,535 for 2 bytes): set `FaceIndexSize` to a larger size first.
+      Before, an index could not be above 65,535.
       Every GEOM of the game and of the sample mods has 2-byte indices.
     - A GEOM of version 0x05 or 0x0C with TGI size 0 and no TGI list saves without the list. Before, the save added the
       count of the list (4 bytes), as s4pi does. Versions 0x0D to 0x0F already kept the absent list. No game GEOM of

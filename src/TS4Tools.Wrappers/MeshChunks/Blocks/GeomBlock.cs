@@ -125,9 +125,19 @@ public sealed class GeomBlock : RcolBlock
     /// Source: legacy_references/TS4MorphMaker/src/GEOM.cs lines 1330 and 1484 (bytesperfacepnt, read and written
     /// back as read). Planned difference from legacy: s4pi (MeshChunks/GEOM.cs lines 158-160) refuses every size but
     /// 2. TS4 MorphMaker reads 1-, 2- and 4-byte indices, and it wins where the references disagree and no game data
-    /// decides. The size is kept, so the bytes come back on save.
+    /// decides. The size is kept, so the bytes come back on save. Set a larger size before you add a face with an
+    /// index that the current size does not store: the writer refuses such a face.
     /// </remarks>
-    public byte FaceIndexSize { get; private set; } = 2;
+    /// <exception cref="ArgumentOutOfRangeException">The value is not 1, 2 or 4.</exception>
+    public byte FaceIndexSize
+    {
+        get;
+        set
+        {
+            GeomFaceIndexSize.Check(value);
+            field = value;
+        }
+    } = 2;
 
     /// <summary>Skin index (version 0x05 only).</summary>
     public int SkinIndex { get; private set; }

@@ -203,8 +203,8 @@ public sealed class SculptResource : TypedResource
     /// delay-load keys. All 1,305 distinct sculpts of the game (3,542 resources) hold that value (a survey of
     /// December 2026). s4pi has no code for this type.</para>
     /// <para>A file whose stored link tag is not the derived value (no game sculpt has one) keeps its value, so that a
-    /// save of the unedited resource gives back its bytes: the reading that keeps the value is the only exact one for
-    /// such a file. The value is kept while the delay-load key list is empty or not empty as in the file. A change of
+    /// save of the unedited resource gives back its bytes, as every unedited resource must (<c>DECISIONS.md</c> D-0024
+    /// records the case). The value is kept while the delay-load key list is empty or not empty as in the file. A change of
     /// that gives the derived value, because the kept value then no longer describes the keys.</para>
     /// </remarks>
     public uint LinkTag =>

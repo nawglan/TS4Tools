@@ -586,7 +586,35 @@ public class GeomBlockMorphMakerTests
         var action = () => block.Serialize();
 
         action.Should().Throw<InvalidOperationException>()
-            .WithMessage($"GEOM face Face(0, {index}, 0) has an index above {max}*Faces*FaceIndexSize*");
+            .WithMessage($"GEOM face Face(0, {index}, 0) has an index above {max}, the largest that {size}-byte face indices store. Set GeomBlock.FaceIndexSize to a size that stores the index (1, 2 or 4 bytes).");
+    }
+
+    [Fact]
+    public void FaceIndexSize_SetToALargerSize_WritesTheFaceThatTheOldSizeRefused()
+    {
+        // The way out that the message of the writer names.
+        var block = new GeomBlock(Build(GeomBlock.Version12, faceIndexSize: 1, faceIndices: [1, 2, 3]).Data);
+        block.Faces!.Add(new GeomFace(0, 0x100, 0));
+
+        block.FaceIndexSize = 2;
+        var again = new GeomBlock(block.Serialize().ToArray());
+
+        again.FaceIndexSize.Should().Be(2);
+        again.Faces!.Faces.Should().Equal(new GeomFace(1, 2, 3), new GeomFace(0, 0x100, 0));
+    }
+
+    [Theory]
+    [InlineData((byte)0)]
+    [InlineData((byte)3)]
+    [InlineData((byte)8)]
+    public void FaceIndexSize_SetToASizeThatIsNotOneTwoOrFour_IsRefused(byte size)
+    {
+        var block = new GeomBlock(Build(GeomBlock.Version12, faceIndexSize: 2).Data);
+
+        var action = () => block.FaceIndexSize = size;
+
+        action.Should().Throw<ArgumentOutOfRangeException>();
+        block.FaceIndexSize.Should().Be(2);
     }
 
     [Fact]

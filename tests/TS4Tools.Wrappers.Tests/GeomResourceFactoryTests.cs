@@ -130,7 +130,7 @@ public class GeomResourceFactoryTests
     }
 
     /// <summary>
-    /// A new GEOM follows TS4 MorphMaker (GEOM.cs lines 1079-1085: RCOL version 3, chunk key 0:0:0) and the game (all
+    /// A new GEOM follows TS4 MorphMaker (GEOM.cs lines 1078-1085: RCOL version 3, chunk key 0:0:0) and the game (all
     /// 192,006 game GEOMs of December 2026 store both), not s4pi (GeomResource.cs lines 32-47: version 0, chunk key
     /// 0x015A1849:0:0).
     /// </summary>

@@ -620,8 +620,8 @@ public sealed class RigResource : TypedResource
                 $"RIG IK chain {index}: SlotInfoIndex is {chain.SlotInfoIndex}, but {RigWithNoLongFields()} does not store it, so the value would be lost. {KeepLongFields()}, or set SlotInfoIndex to 0.");
     }
 
-    // Names a rig that stores no skeleton name and only short IK chains. Below major 4 the version says it. At major 4
-    // the layout says it.
+    // Names a rig that stores no skeleton name and only short IK chains. Below major 4 the version says it. From
+    // major 4 the layout says it (the writer writes the compact layout for every version).
     private string RigWithNoLongFields() =>
         Major >= 4 ? $"RIG version {Major}.{Minor} with Layout Compact" : $"RIG version {Major}.{Minor}";
 

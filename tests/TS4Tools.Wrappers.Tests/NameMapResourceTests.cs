@@ -415,7 +415,7 @@ public class NameMapResourceTests
     }
 
     [Fact]
-    public void Enumeration_StopsAfterAnEdit()
+    public void Enumeration_StopsAfterAnEntryWithANewHashWasAdded()
     {
         var nameMap = new NameMapResource(TestKey, RepeatedHash);
 
@@ -425,7 +425,64 @@ public class NameMapResourceTests
                 nameMap[hash + 100] = "x";
         };
 
-        act.Should().Throw<InvalidOperationException>().WithMessage("The NameMap was changed while it was enumerated.");
+        act.Should().Throw<InvalidOperationException>().WithMessage(
+            "An entry with a new hash was added to the NameMap while it was enumerated. Add the entries after the loop, or loop over a copy (ToList()).");
+    }
+
+    // The three tests below: the map of 0.7.0 was a Dictionary, whose enumerator allows a new value for a key that it
+    // holds, Remove and Clear inside a loop. Code written for 0.7.0 renames or removes names in such a loop.
+    [Fact]
+    public void Enumeration_GoesOnAfterANewNameForAHashOfTheMap_AndGivesTheNewName()
+    {
+        var nameMap = new NameMapResource(TestKey, RepeatedHash);
+        var seen = new List<string>();
+
+        foreach (var (hash, name) in nameMap)
+        {
+            seen.Add(name);
+            nameMap[0x0A] = "TEN";
+            nameMap[hash] = name + "!";
+        }
+
+        seen.Should().Equal("one", "TEN");
+        nameMap.Entries.Select(e => e.Value).Should().Equal("one!", "TEN!", "two");
+    }
+
+    [Fact]
+    public void Enumeration_GoesOnAfterRemove_AndLeavesOutTheRemovedHash()
+    {
+        var nameMap = new NameMapResource(TestKey, ReadOnlyMemory<byte>.Empty);
+        nameMap.Add(1, "a");
+        nameMap.Add(2, "b");
+        nameMap.Add(3, "c");
+        var seen = new List<ulong>();
+
+        foreach (ulong hash in nameMap.Keys)
+        {
+            seen.Add(hash);
+            if (hash == 1)
+                nameMap.Remove(2);
+            nameMap.Remove(hash);
+        }
+
+        seen.Should().Equal(1UL, 3UL);
+        nameMap.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Enumeration_EndsAfterClear()
+    {
+        var nameMap = new NameMapResource(TestKey, RepeatedHash);
+        int rounds = 0;
+
+        foreach (var _ in nameMap)
+        {
+            rounds++;
+            nameMap.Clear();
+        }
+
+        rounds.Should().Be(1);
+        nameMap.Entries.Should().BeEmpty();
     }
 
     [Fact]

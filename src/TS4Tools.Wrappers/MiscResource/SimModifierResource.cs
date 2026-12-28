@@ -203,8 +203,8 @@ public sealed class SimModifierResource : TypedResource
     /// them. Game data fits both references, and for the formats of TS4 MorphMaker, MorphMaker wins where the two
     /// disagree and no game data decides (<c>DECISIONS.md</c> D-0024).</para>
     /// <para>A file whose stored link tag is not the derived value (no game or sample mod SMOD has one) keeps its
-    /// value, so that a save of the unedited resource gives back its bytes: for such a file only the s4pi reading is
-    /// exact. The value is kept while the delay-load key list is empty or not empty as in the file. A change of that
+    /// value, so that a save of the unedited resource gives back its bytes, as every unedited resource must
+    /// (<c>DECISIONS.md</c> D-0024 records the case). The value is kept while the delay-load key list is empty or not empty as in the file. A change of that
     /// gives the derived value, because the kept value then no longer describes the keys.</para>
     /// <para>The setter stays for code written against 0.7.0, where it stored any value. It accepts the value of the
     /// getter, which changes nothing, and the derived value, which drops a kept value. Any other value is refused:

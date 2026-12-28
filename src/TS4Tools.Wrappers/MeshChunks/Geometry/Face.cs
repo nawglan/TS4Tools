@@ -90,7 +90,7 @@ public readonly struct GeomFace : IEquatable<GeomFace>
         if (VertexIndex0 > max || VertexIndex1 > max || VertexIndex2 > max)
             throw new InvalidOperationException(
                 $"GEOM face {this} has an index above {max}, the largest that {indexSize}-byte face indices store. " +
-                "Change the index in Faces, or use a GEOM with larger face indices (FaceIndexSize).");
+                "Set GeomBlock.FaceIndexSize to a size that stores the index (1, 2 or 4 bytes).");
         WriteIndex(writer, VertexIndex0, indexSize);
         WriteIndex(writer, VertexIndex1, indexSize);
         WriteIndex(writer, VertexIndex2, indexSize);

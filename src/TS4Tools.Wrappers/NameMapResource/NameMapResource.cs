@@ -60,9 +60,10 @@ public sealed class NameMapResource : TypedResource, IDictionary<ulong, string>
     private readonly KeyView _keys;
     private readonly ValueView _values;
 
-    // Changes at each edit, so that an enumerator of the dictionary view stops after an edit, as the enumerator of a
-    // list does.
-    private int _editCount;
+    // Changes when an entry with a new hash is added, so that an enumerator of the dictionary view stops after such an
+    // edit, as the enumerator of the Dictionary of 0.7.0 does. A new name for a hash that the map holds, Remove and
+    // Clear do not stop it, as they do not stop the enumerator of a Dictionary.
+    private int _addCount;
 
     /// <summary>
     /// Format version. The reader takes any version with the layout of version 1, and the writer writes the version
@@ -207,11 +208,7 @@ public sealed class NameMapResource : TypedResource, IDictionary<ulong, string>
         _first.Clear();
     }
 
-    private void Edited()
-    {
-        _editCount++;
-        OnChanged();
-    }
+    private void Edited() => OnChanged();
 
     // Builds the index of the first entry of each hash again, after a removal moved the entries.
     private void IndexFirstEntries()
@@ -222,21 +219,36 @@ public sealed class NameMapResource : TypedResource, IDictionary<ulong, string>
     }
 
     // The entries of the dictionary view: the first entry of each hash, in file order.
+    //
+    // 0.7.0 held a Dictionary, and code written for it changes the map inside a loop over it: a new name for a hash
+    // of the map, or a Remove. The enumerator of a Dictionary allows both (and Clear), and stops only after an Add of
+    // a new key. This enumerator does the same. It goes through the hashes that the map held at its start, gives the
+    // name that a hash has now, and leaves out a hash that was removed.
     private IEnumerable<KeyValuePair<ulong, string>> FirstEntries()
     {
-        int editCount = _editCount;
+        int addCount = _addCount;
+        var hashes = new ulong[_first.Count];
+        int count = 0;
         for (int i = 0; i < _entries.Count; i++)
         {
-            if (editCount != _editCount)
-                throw new InvalidOperationException("The NameMap was changed while it was enumerated.");
-            var entry = _entries[i];
-            if (_first[entry.Key] == i)
-                yield return entry;
+            if (_first[_entries[i].Key] == i)
+                hashes[count++] = _entries[i].Key;
         }
 
-        if (editCount != _editCount)
-            throw new InvalidOperationException("The NameMap was changed while it was enumerated.");
+        foreach (ulong hash in hashes)
+        {
+            if (addCount != _addCount)
+                throw new InvalidOperationException(AddedWhileEnumerated);
+            if (_first.TryGetValue(hash, out int index))
+                yield return _entries[index];
+        }
+
+        if (addCount != _addCount)
+            throw new InvalidOperationException(AddedWhileEnumerated);
     }
+
+    private const string AddedWhileEnumerated =
+        "An entry with a new hash was added to the NameMap while it was enumerated. Add the entries after the loop, or loop over a copy (ToList()).";
 
     #region IDictionary<ulong, string> Implementation
 
@@ -273,6 +285,7 @@ public sealed class NameMapResource : TypedResource, IDictionary<ulong, string>
     {
         _first.Add(key, _entries.Count);
         _entries.Add(new(key, value));
+        _addCount++;
     }
 
     /// <inheritdoc/>

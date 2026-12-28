@@ -89,8 +89,8 @@ and SPRE wrappers of D-0023) follow five rules:
   one constant or one helper, so that the two sides cannot drift.
 - A writer also refuses a value that the version does not store, when that value is not the one that the reader
   gives for the version. Below major 4 the RIG writer refuses a skeleton name and an IK chain with an info node or a
-  slot info index other than 0. The same holds for a major 4 rig whose `Layout` is `Compact`, the TS4 MorphMaker
-  layout, which stores none of them (D-0024). Below version 6 the DMAP writer refuses a `Species` other than `Invalid`, below version 7 a
+  slot info index other than 0. The same holds for a rig of major 4 or above whose `Layout` is `Compact`, the TS4
+  MorphMaker layout, which stores none of them (D-0024). The layout `Extended` exists only for 4.1 and 4.2. Below version 6 the DMAP writer refuses a `Species` other than `Invalid`, below version 7 a
   skin-tight range other than 0, and below version 9 it refuses a `B1` other than 3 and a `B2` or `B3` other than 0.
   The GEOM writer refuses a value in the trailing field of a slot ray that the version does not store (`Unknown18`
   from version 0x0E, `Unknown18Wide` before it). The DMAP robe range and the fields that a kind of scan line does
@@ -284,8 +284,8 @@ Decision:
   - The TGI offset of a version 0x0E or 0x0F GEOM that MorphMaker wrote (issue
     [#398](https://github.com/nawglan/TS4Tools/issues/398)). s4pi checks the offset. MorphMaker computes it too small
     (63 bytes for each slot ray in every version, and no geometry state list) and ignores it. `GeomBlock` ports the
-    MorphMaker formula and accepts exactly its value, a planned difference from s4pi. That reading is exact: the two
-    fields that a save changes are fields that the s4pi writer always computes again. The MorphMaker tool ignores the
+    MorphMaker formula and accepts exactly its value, a planned difference from s4pi. A save changes only two
+    fields, and both are fields that the s4pi writer always computes again. The MorphMaker tool ignores the
     offset, but the reading keeps the offset check of the TS4Tools reader and accepts only the value that MorphMaker
     writes. Every other wrong offset is still
     refused. The writer writes the real offset and the real chunk length of the RCOL index, which MorphMaker stores too small
