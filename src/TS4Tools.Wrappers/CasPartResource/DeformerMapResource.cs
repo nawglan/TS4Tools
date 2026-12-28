@@ -21,7 +21,7 @@ namespace TS4Tools.Wrappers.CasPartResource;
 /// <see cref="RobeDelta"/> (float32) only when <see cref="HasRobeChannel"/> is <see cref="RobeChannel.Present"/>;
 /// scan lines may be empty (<see cref="ScanLine.IsEmpty"/>: 3 bytes, no robe-channel byte, no pixel data).</item>
 /// <item>9: <see cref="B1"/>, <see cref="B2"/>, <see cref="B3"/> (bytes) after <see cref="IsShapeOrNormals"/>.
-/// <see cref="B1"/> is the byte count of one pixel layer in uncompressed scan lines (3 or 4 in the game).</item>
+/// <see cref="B1"/> is the byte count of one pixel layer of a scan line, uncompressed or compressed (3 or 4 in the game).</item>
 /// </list>
 /// Versions 6 and 8 (not present in the game) and anything above 9 are refused. The refusal is an
 /// <see cref="UnsupportedResourceVersionException"/>, so <c>ts4tools scan</c> reports such a resource as
@@ -110,8 +110,9 @@ public sealed class DeformerMapResource : TypedResource
     public ShapeOrNormals IsShapeOrNormals { get; set; }
 
     /// <summary>
-    /// S4S "B1". Serialized from version 9. Byte count of one pixel layer in uncompressed scan lines
-    /// (verified on the game's version 9 maps, which hold 3 or 4). Earlier versions always use 3: the reader gives 3.
+    /// S4S "B1". Serialized from version 9. Byte count of one pixel layer, in an uncompressed scan line and in
+    /// the runs of a compressed one (verified on the game's version 9 maps, which hold 3 or 4: each uncompressed line
+    /// has that length, and each compressed line fits pixels of that size only). Earlier versions always use 3: the reader gives 3.
     /// The setter takes any value, and the writer refuses another value when <see cref="TypedResource.Data"/> is read
     /// (<see cref="InvalidOperationException"/>, see <see cref="Version"/>).
     /// </summary>
@@ -191,7 +192,7 @@ public sealed class DeformerMapResource : TypedResource
         set => _robeDelta = value;
     }
 
-    /// <summary>Byte count of one pixel layer in uncompressed scan lines: <see cref="B1"/> from version 9, otherwise 3.</summary>
+    /// <summary>Byte count of one pixel layer of a scan line, uncompressed or compressed: <see cref="B1"/> from version 9, otherwise 3.</summary>
     public int BytesPerLayer => Version >= VersionLayerBytes ? B1 : 3;
 
     /// <summary>Array of scan lines containing pixel data.</summary>
@@ -424,7 +425,7 @@ public sealed class DeformerMapResource : TypedResource
         // around. This writer refuses each such state with a message that names the property to change.
         if (Version >= VersionLayerBytes && B1 == 0)
             throw new InvalidOperationException(
-                "DMAP bytes per layer (B1) is zero and cannot be written. Set B1 to the bytes per layer of the uncompressed lines (3 or 4 in the game data).");
+                "DMAP bytes per layer (B1) is zero and cannot be written. Set B1 to the bytes per layer of the scan lines (3 or 4 in the game data).");
         // With no scan lines the writer stores 0 in the size field, and the reader then ignores the ranges.
         if (ScanLines.Count > 0)
         {
@@ -461,27 +462,45 @@ public sealed class DeformerMapResource : TypedResource
                 {
                     // DeformerMapImageConverter converts only 3-byte layers, and 0x80 means no delta in that layout.
                     string layers = robe ? "2 layers (RobeChannel Present)" : "1 layer";
+                    // A line of the length that the width, the layer count and B1 ask for must fit the 65,535 bytes
+                    // of the size field (4 bytes of header and the pixels). When it does not, no array can be right,
+                    // so the message names the values that give the length and not an array length.
+                    // It names RobeChannel only when the line with 1 layer fits.
+                    if (expected + 4 > ushort.MaxValue)
+                        throw new InvalidOperationException(
+                            $"DMAP scan line {i}: {width} pixels x {layers} x {bytesPerLayer} bytes per layer give a line of {expected + 4} bytes, larger than the 65535 bytes that the file can store. Lower the width (MaxCol - MinCol + 1){(Version >= VersionLayerBytes ? " or B1" : "")}{(robe && (width * bytesPerLayer) + 4 <= ushort.MaxValue ? ", or set RobeChannel of the line to Dropped or IsCopy" : "")}, and give UncompressedPixels the length that the line then needs.");
+
                     // Each way that the message names leads to a write. B1 and the layer count of a line are the two
                     // values that change the length that a line needs with no change of its bytes, so the message names
                     // one of them first when it fits:
                     // - B1, from version 9 only (below it B1 is not stored), and only when every uncompressed line of
                     //   the map holds that many bytes per layer. B1 applies to all lines, so a value taken from one
                     //   line alone can make the next line fail and send the user back and forth between two values.
+                    //   B1 is also the pixel size in the runs of a compressed line (in the game data every compressed
+                    //   line of a B1 = 3 map fits 3-byte pixels only, and of a B1 = 4 map 4-byte pixels only). The
+                    //   writer does not decode the runs, so with a compressed line in the map the message states that
+                    //   condition and does not say that no byte changes meaning.
                     // - RobeChannel, when the line holds the bytes of the other layer count at the current B1 (the
-                    //   usual cause is an edit of RobeChannel alone). When both fit, the message names both, because
-                    //   the lengths do not show which of the two values the user changed.
-                    // The array way is always true.
+                    //   usual cause is an edit of RobeChannel alone) and fits the size field. Dropped and IsCopy both
+                    //   store 1 layer, and the bytes do not show which of them the line had, so the message names both.
+                    //   When B1 and RobeChannel both fit, the message names both, because the lengths do not show
+                    //   which of the two values the user changed.
+                    // The array way is always true: the check above made sure that the length fits.
                     int heldByAllLines = Version >= VersionLayerBytes ? LayerBytesThatAllLinesHold(width) : 0;
                     long otherLayerCountLength = width * (robe ? 1 : 2) * bytesPerLayer;
                     string arrayWay = bytesPerLayer == 3
                         ? $"set UncompressedPixels to an array of {expected} bytes (0x80 in each byte is no delta), or build the scan lines again from an image with DeformerMapImageConverter.ImportFromImage"
                         : $"set UncompressedPixels to an array of {expected} bytes";
                     string robeWay = line.UncompressedPixels.Length == otherLayerCountLength
-                        ? $"set RobeChannel of the line to {(robe ? "Dropped (the line holds 1 layer)" : "Present (the line holds 2 layers)")}, which changes no byte, or "
+                        && otherLayerCountLength + 4 <= ushort.MaxValue
+                        ? $"set RobeChannel of the line to {(robe ? "Dropped or IsCopy (the line holds 1 layer, and IsCopy gives the robe the skin-tight layer)" : "Present (the line holds 2 layers)")}, which changes no byte, or "
                         : "";
-                    string ways = heldByAllLines != 0
-                        ? $"Set B1 to {heldByAllLines}, the bytes per layer that every uncompressed line of the map holds (no byte changes), or {robeWay}{arrayWay}."
-                        : $"{char.ToUpperInvariant(robeWay.Length > 0 ? robeWay[0] : arrayWay[0])}{(robeWay + arrayWay)[1..]}.";
+                    string otherWays = robeWay + arrayWay;
+                    string ways = heldByAllLines == 0
+                        ? $"{char.ToUpperInvariant(otherWays[0])}{otherWays[1..]}."
+                        : !ScanLines.Exists(l => l.IsCompressed && !l.IsEmpty)
+                            ? $"Set B1 to {heldByAllLines}, the bytes per layer that every uncompressed line of the map holds (no byte changes), or {otherWays}."
+                            : $"If the compressed lines of the map hold pixels of {heldByAllLines} bytes per layer too, set B1 to {heldByAllLines}, the bytes per layer that every uncompressed line of the map holds (B1 is the pixel size of every line, and the writer does not check the compressed lines). Otherwise, {otherWays}.";
                     throw new InvalidOperationException(
                         $"DMAP scan line {i}: UncompressedPixels holds {line.UncompressedPixels.Length} bytes but the line needs {expected}: {width} pixels x {layers} x {bytesPerLayer} bytes per layer (version 0x{Version:X}). {ways}");
                 }
