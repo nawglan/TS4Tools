@@ -79,12 +79,12 @@ and SPRE wrappers of D-0023) follow five rules:
   that its reader refuses or reads as another thing. The DMAP writer refuses a row range that does not give the number
   of scan lines, a reversed range, a width above 8,192, more than 8,192 lines and a null list or line. The RIG writer
   refuses a name above 1,024 chars, more than 10,000 bones, more than 1,000 IK chains, an IK chain with more than 1,000
-  bones, a null bone or chain, and a version that the reader does not take as the Clear format. The RIG and NameMap
+  bones, a null bone or chain, the extended layout for a version other than 4.1 and 4.2 (the reader reads that layout only
+  for those versions), and raw Granny data that would read back as a Clear rig or not at all (D-0024). The RIG and NameMap
   writers refuse a name with half of a surrogate pair (a lone surrogate), which UTF-8 cannot store. s4pi refuses it too, with
   `EncoderFallbackException`, and modern .NET would store U+FFFD in its place. The difference from s4pi is the exception:
   `InvalidOperationException` with the name, the position and the code. The DMAP and RIG readers and writers share their limits of counts, sizes and ranges through
-  one constant or one helper, so that the two sides cannot drift. The RIG writer repeats the version test of the
-  reader (Major 3 or 4, Minor 1 or 2).
+  one constant or one helper, so that the two sides cannot drift.
 - A writer also refuses a value that the version does not store, when that value is not the one that the reader
   gives for the version. Below major 4 the RIG writer refuses a skeleton name and an IK chain with an info node or a
   slot info index other than 0. The same holds for a major 4 rig whose `Layout` is `Compact`, the TS4 MorphMaker
@@ -234,6 +234,25 @@ Decision:
     image here keeps each row at its place.
   - A new DMAP has version 7 and the ranges -0.75 and 1.5, as MorphMaker makes it. It had version 1, which no map
     of the game has.
+  - The format of a RIG. s4pi takes a rig as the Clear format only for version 3 or 4 with minor 1 or 2, and passes
+    every other rig through as raw Granny data. MorphMaker reads every rig as Clear, in its own layout. The reader
+    reads data of another version in the MorphMaker layout first, and keeps it as raw data only when that layout does
+    not read it to the end. The s4pi layout stays the fallback for 4.1 and 4.2 alone. The writer writes the
+    MorphMaker layout for any version. All game and sample mod rigs are 3.1, and none is raw.
+  - The link tag of an SMOD and of a sculpt. s4pi stores the value that it read, and MorphMaker computes it from the
+    delay-load keys when it writes. Every game and sample mod SMOD and sculpt stores the computed value, so the data
+    fits both. The writer computes it. A file whose stored tag is another value keeps it while its delay-load keys
+    are present or absent as in the file, so that an unedited file gives back its bytes. The SMOD setter takes only
+    the current value or the computed one, and the sculpt property is read-only.
+  - A new SMOD is the SMOD that MorphMaker makes (version 0x90, one object entry). Its public key is the key of the
+    resource and not 0:0:0, because every game and sample mod SMOD holds its own key.
+  - The version of a name map. s4pi refuses a version other than 1, and MorphMaker reads any version with the same
+    layout. The reader does the same and keeps the version. All game and sample mod name maps have version 1.
+  - A name map with a repeated hash. s4pi refuses it, because it holds a dictionary, and MorphMaker keeps both
+    entries. The class keeps every entry in file order (`Entries`), so such a map gives back its bytes. The
+    dictionary view shows the first entry of a hash, as the lookups of MorphMaker do. `Remove` removes every entry
+    of the hash, a planned difference from MorphMaker, which removes the first one: the next name would then show as
+    the name of the hash. No game or sample mod name map repeats a hash.
   - The TGI offset of a version 0x0E or 0x0F GEOM that MorphMaker wrote (issue
     [#398](https://github.com/nawglan/TS4Tools/issues/398)). s4pi checks the offset. MorphMaker computes it too small
     (63 bytes for each slot ray in every version, and no geometry state list) and ignores it. `GeomBlock` ports the
