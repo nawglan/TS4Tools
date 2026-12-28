@@ -1,6 +1,7 @@
 // Source: SimRegion in simulation/cas/cas_enums.pyc, Species and SpeciesExtended in simulation/sims/sim_info_types.pyc and
 // OccultType in simulation/sims/occult/occult_enums.pyc and CASSkinToneType in simulation/cas/cas_enums.pyc, all in Data/Simulation/Gameplay/simulation.zip of the game install
 // (no legacy s4pi equivalent: legacy keeps these values as plain numbers).
+// Source: SimSubRegion in legacy_references/TS4MorphMaker/src/Enums.cs lines 163-172 (the game scripts have no such enum).
 
 namespace TS4Tools.Wrappers.CasPartResource;
 
@@ -126,6 +127,34 @@ public enum OccultType : uint
     Werewolf = 1 << 5,
     /// <summary>Fairy.</summary>
     Fairy = 1 << 6
+}
+
+/// <summary>
+/// The variant of a pet region that a modifier, a preset or a hotspot is for (TS4 MorphMaker <c>SimSubRegion</c>): the
+/// ear form for <see cref="SimRegion.Ears"/> and the tail form for <see cref="SimRegion.Tail"/>.
+/// </summary>
+/// <remarks>
+/// The game scripts have no enum for this field, so the names are those of TS4 MorphMaker. Game data confirms the
+/// grouping: 1 and 2 occur only with <see cref="SimRegion.Ears"/> on pet species, and 3 to 6 only with
+/// <see cref="SimRegion.Tail"/> (cats hold only 3 and 6, the fox only 3, dogs all four). Game data does not show
+/// which of 1 and 2 is the upright ear, nor which tail each of 3 to 6 is: those names are not verified.
+/// </remarks>
+public enum SimSubRegion : uint
+{
+    /// <summary>No sub-region (every human resource, and each pet region that has no variant).</summary>
+    None = 0,
+    /// <summary>Upright ears.</summary>
+    EarsUp = 1,
+    /// <summary>Hanging ears.</summary>
+    EarsDown = 2,
+    /// <summary>Long tail.</summary>
+    TailLong = 3,
+    /// <summary>Ring tail.</summary>
+    TailRing = 4,
+    /// <summary>Screw tail.</summary>
+    TailScrew = 5,
+    /// <summary>Stub tail.</summary>
+    TailStub = 6
 }
 
 /// <summary>

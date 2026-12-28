@@ -209,4 +209,13 @@ public class SimEnumsTests
         ((uint)AgeGenderFlags.Male).Should().Be(4096u);
         ((uint)AgeGenderFlags.Female).Should().Be(8192u);
     }
+
+    // Source: legacy_references/TS4MorphMaker/src/Enums.cs lines 163-172 (the game scripts have no such enum).
+    [Fact]
+    public void SimSubRegion_HasTheMorphMakerValues()
+    {
+        Enum.GetValues<SimSubRegion>().Select(v => (v.ToString(), (uint)v)).Should().Equal(
+            ("None", 0u), ("EarsUp", 1u), ("EarsDown", 2u), ("TailLong", 3u), ("TailRing", 4u), ("TailScrew", 5u),
+            ("TailStub", 6u));
+    }
 }
