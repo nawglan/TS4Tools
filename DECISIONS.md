@@ -88,7 +88,7 @@ and SPRE wrappers of D-0023) follow five rules:
 - A writer also refuses a value that the version does not store, when that value is not the one that the reader
   gives for the version. Below major 4 the RIG writer refuses a skeleton name and an IK chain with an info node or a
   slot info index other than 0. The same holds for a major 4 rig whose `Layout` is `Compact`, the TS4 MorphMaker
-  layout, which stores none of them (D-0024). Below version 7 the DMAP writer refuses a `Species` other than `Invalid` and a
+  layout, which stores none of them (D-0024). Below version 6 the DMAP writer refuses a `Species` other than `Invalid`, below version 7 a
   skin-tight range other than 0, and below version 9 it refuses a `B1` other than 3 and a `B2` or `B3` other than 0.
   The GEOM writer refuses a value in the trailing field of a slot ray that the version does not store (`Unknown18`
   from version 0x0E, `Unknown18Wide` before it). The DMAP robe range and the fields that a kind of scan line does
@@ -114,10 +114,11 @@ These rules do not mean that a save gives back every byte that a read took. The 
 writer then writes in another form, and the DMAP writer drops some values that the file cannot hold. The known
 cases, each stated in the code:
 
-- A DMAP before version 7 with a scan-line flag of 3 or more, or a flag of 2 with the size of a compressed line (5
-  bytes or more): the reader takes the line as compressed, as s4pi does (`ReadBoolean`), and the writer stores the
-  flag as 1. A flag 2 line of 3 bytes is an empty line, as TS4 MorphMaker reads it, and the writer stores an empty
-  line in every version, so that line gives back its bytes.
+- A DMAP before version 7 with a scan-line flag of 2 or more and the size of a compressed line (5 bytes or more):
+  the reader takes the line as compressed, as s4pi does (`ReadBoolean`), and the writer stores the flag as 1. The
+  MorphMaker reading does not read such a line (D-0024). A flag 2 line of 3 bytes is an empty line, and a line of 4
+  bytes with a flag of 3 or more is a line with a robe byte and no data, both as TS4 MorphMaker reads them. The
+  writer stores those two kinds as they were read, so they give back their bytes.
 - A GEOM with the TGI offset that TS4 MorphMaker writes: the reader accepts it, and the writer stores the real
   offset. MorphMaker also stores a chunk length in the RCOL index that is too small by the same amount, and the writer stores
   the real length. `ts4tools scan` counts the resource as `legacy-normalized` (`LegacyNormalization`, field `RCOL chunk
@@ -225,6 +226,14 @@ Decision:
     stores the flag as 1. The MorphMaker reading does not read such a map: it takes 3 bytes of the line and then reads
     the rest of the line as the next line. So this is the s4pi reading for data that the MorphMaker reading does not
     read. The 250 version 5 maps of the game hold only 0 and 1.
+  - A DMAP scan line with a flag of 3 or more before version 7. s4pi reads it as a compressed line. MorphMaker reads
+    the size, the flag and the robe byte and no data, 4 bytes, and writes them back. With the stored size 4 the
+    reader takes the MorphMaker reading and keeps the flag (`ScanLine.OtherFlag`). With the size of a compressed line
+    the MorphMaker reading does not read the map, so the s4pi reading stays, as for the flag 2. In an exported image
+    such a line is 0x80, the value for no delta. MorphMaker writes no pixels for it, so its later rows move up: the
+    image here keeps each row at its place.
+  - A new DMAP has version 7 and the ranges -0.75 and 1.5, as MorphMaker makes it. It had version 1, which no map
+    of the game has.
   - The TGI offset of a version 0x0E or 0x0F GEOM that MorphMaker wrote (issue
     [#398](https://github.com/nawglan/TS4Tools/issues/398)). s4pi checks the offset. MorphMaker computes it too small
     (63 bytes for each slot ray in every version, and no geometry state list) and ignores it. `GeomBlock` ports the
