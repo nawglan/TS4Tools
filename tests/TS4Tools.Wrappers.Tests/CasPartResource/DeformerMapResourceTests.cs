@@ -28,7 +28,15 @@ public class DeformerMapResourceTests
     {
         var resource = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty);
 
-        resource.Version.Should().Be(1);
+        // A new map has the version and the no-data range that TS4 MorphMaker gives a map that it makes
+        // (legacy_references/TS4MorphMaker/src/DMAP.cs lines 141 and 187-191).
+        resource.Version.Should().Be(7);
+        resource.Species.Should().Be(Species.Invalid);
+        resource.SkintightMinVal.Should().Be(-0.75f);
+        resource.SkintightDelta.Should().Be(1.5f);
+        resource.RobeMinVal.Should().Be(-0.75f);
+        resource.RobeDelta.Should().Be(1.5f);
+        resource.B1.Should().Be(3);
         resource.DoubledWidth.Should().Be(0);
         resource.Height.Should().Be(0);
         resource.AgeGender.Should().Be(AgeGenderFlags.None);
@@ -43,10 +51,31 @@ public class DeformerMapResourceTests
     }
 
     [Fact]
+    public void NewMap_IsWrittenAsVersion7WithTheRangeOfMorphMaker()
+    {
+        var map = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty);
+
+        map.Data.ToArray().Should().Equal(
+            0x07, 0x00, 0x00, 0x00, // version 7
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // doubled width, height, age/gender
+            0x00, 0x00, 0x00, 0x00, // species (Invalid)
+            0x00, 0x00,             // physique, shape or normals
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // ranges of rows and columns
+            0x00,                   // robe channel (Present)
+            0x00, 0x00, 0x40, 0xBF, // skin-tight min -0.75
+            0x00, 0x00, 0xC0, 0x3F, // skin-tight delta 1.5
+            0x00, 0x00, 0x40, 0xBF, // robe min: the skin-tight min
+            0x00, 0x00, 0xC0, 0x3F, // robe delta: the skin-tight delta
+            0x00, 0x00, 0x00, 0x00); // total bytes
+    }
+
+    [Fact]
     public void RoundTrip_BasicFields_PreservesData()
     {
         var original = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty);
         original.Version = 2;
+        original.SkintightMinVal = 0; // a new map has the range of version 7, which version 2 does not store
+        original.SkintightDelta = 0;
         original.DoubledWidth = 512;
         original.Height = 1024;
         original.AgeGender = AgeGenderFlags.Adult | AgeGenderFlags.Female;
@@ -79,6 +108,8 @@ public class DeformerMapResourceTests
     {
         var original = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty);
         original.Version = 1;
+        original.SkintightMinVal = 0; // a new map has the range of version 7, which version 1 does not store
+        original.SkintightDelta = 0;
         original.MinCol = 0;
         original.MaxCol = 2; // 3 pixels wide
         original.MinRow = 0;
@@ -110,6 +141,8 @@ public class DeformerMapResourceTests
     {
         var original = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty);
         original.Version = 1;
+        original.SkintightMinVal = 0; // a new map has the range of version 7, which version 1 does not store
+        original.SkintightDelta = 0;
         original.MinCol = 0;
         original.MaxCol = 1; // 2 pixels wide
         original.MinRow = 0;
@@ -140,6 +173,8 @@ public class DeformerMapResourceTests
     {
         var original = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty);
         original.Version = 1;
+        original.SkintightMinVal = 0; // a new map has the range of version 7, which version 1 does not store
+        original.SkintightDelta = 0;
         original.MinCol = 0;
         original.MaxCol = 9; // 10 pixels wide
         original.MinRow = 0;
@@ -178,6 +213,8 @@ public class DeformerMapResourceTests
     {
         var original = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty);
         original.Version = 1;
+        original.SkintightMinVal = 0; // a new map has the range of version 7, which version 1 does not store
+        original.SkintightDelta = 0;
         original.MinCol = 0;
         original.MaxCol = 1; // 2 pixels wide
         original.MinRow = 0;
@@ -211,6 +248,8 @@ public class DeformerMapResourceTests
     {
         var original = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty);
         original.Version = 1;
+        original.SkintightMinVal = 0; // a new map has the range of version 7, which version 1 does not store
+        original.SkintightDelta = 0;
         original.DoubledWidth = 256;
         original.Height = 512;
         original.AgeGender = AgeGenderFlags.Teen | AgeGenderFlags.Male;
@@ -258,7 +297,7 @@ public class DeformerMapResourceTests
         var resource = factory.CreateEmpty(TestKey) as DeformerMapResource;
 
         resource.Should().NotBeNull();
-        resource!.Version.Should().Be(1);
+        resource!.Version.Should().Be(7);
     }
 
     [Fact]
@@ -434,9 +473,8 @@ public class DeformerMapResourceTests
     }
 
     [Theory]
-    [InlineData(6u)]
-    [InlineData(8u)]
     [InlineData(10u)]
+    [InlineData(0xFFFFFFFFu)]
     public void UnverifiedVersion_IsRefused(uint version)
     {
         var data = BuildNewVersionMap(7, RobeChannel.Dropped);
@@ -451,11 +489,12 @@ public class DeformerMapResourceTests
     [Fact]
     public void UnverifiedVersion_CannotBeWritten()
     {
-        var resource = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty) { Version = 8 };
+        var resource = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty) { Version = 10 };
 
         var act = () => resource.Data.ToArray();
 
-        act.Should().Throw<InvalidOperationException>();
+        act.Should().Throw<InvalidOperationException>()
+            .WithMessage("DMAP version 0xA has no known layout and cannot be written. Set Version to 9 or lower.");
     }
 
     [Theory]
@@ -471,6 +510,8 @@ public class DeformerMapResourceTests
         var map = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty)
         {
             Version = 5,
+            SkintightMinVal = 0,
+            SkintightDelta = 0,
             MinCol = 0,
             MaxCol = 2,
             MinRow = 0,
@@ -511,7 +552,7 @@ public class DeformerMapResourceTests
     [Fact]
     public void LegacyVersion_EmptyScanLine_IsWrittenAsThreeBytes()
     {
-        var resource = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty) { Version = 5, MaxCol = 1 };
+        var resource = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty) { Version = 5, SkintightMinVal = 0, SkintightDelta = 0, MaxCol = 1 };
         resource.ScanLines.Add(new ScanLine { IsEmpty = true });
 
         resource.Data.ToArray()[^3..].Should().Equal(3, 0, 2);
@@ -1410,6 +1451,8 @@ public class DeformerMapResourceTests
         var resource = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty)
         {
             Version = 5,
+            SkintightMinVal = 0,
+            SkintightDelta = 0,
             DoubledWidth = 0x130,
             Height = 0x9E,
             AgeGender = (AgeGenderFlags)0x3078,
@@ -1434,7 +1477,7 @@ public class DeformerMapResourceTests
     {
         // A line made as new ScanLine { IsEmpty = true } has RobeChannel Present (0), so with IsEmpty false it is an
         // uncompressed line of 2 layers and no pixels. The message names the length and the two ways.
-        var resource = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty) { Version = 5, MaxCol = 1, MaxRow = 1 };
+        var resource = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty) { Version = 5, SkintightMinVal = 0, SkintightDelta = 0, MaxCol = 1, MaxRow = 1 };
         resource.ScanLines.Add(new ScanLine { UncompressedPixels = [1, 2, 3, 4, 5, 6], RobeChannel = RobeChannel.Dropped });
         resource.ScanLines.Add(new ScanLine { IsEmpty = true });
         var image = DeformerMapImageConverter.ToImage(resource, DeformerMapImageType.Skin)!;
@@ -1474,10 +1517,10 @@ public class DeformerMapResourceTests
         map.Version = 5;  // the empty line (line 2) stays: version 5 stores it too
 
         FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>()
-            .WithMessage("DMAP version 5 does not store Species, so the value Horse (6) would be lost. Set Version to 7 or 9, or set Species to Invalid (0).");
+            .WithMessage("DMAP version 5 does not store Species, so the value Horse (6) would be lost. Set Version to 6, 7, 8 or 9, or set Species to Invalid (0).");
         map.Species = Species.Invalid;
         FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>()
-            .WithMessage("DMAP version 5 does not store SkintightMinVal, so the value -0.25 would be lost. Set Version to 7 or 9, or set SkintightMinVal to 0.");
+            .WithMessage("DMAP version 5 does not store SkintightMinVal, so the value -0.25 would be lost. Set Version to 7, 8 or 9, or set SkintightMinVal to 0.");
         map.SkintightMinVal = 0;
         FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>()
             .WithMessage("DMAP version 5 does not store SkintightDelta, so the value 0.5 would be lost*");
@@ -1540,5 +1583,466 @@ public class DeformerMapResourceTests
         var reread = new DeformerMapResource(TestKey, map.Data);
         reread.Version.Should().Be(7);
         reread.B1.Should().Be(3);
+    }
+
+    // Versions 6 and 8: their layouts come from the version checks of the TS4 MorphMaker reader and writer alone
+    // (legacy_references/TS4MorphMaker/src/DMAP.cs lines 85, 93, 262 and 270): the species from version 6, the ranges
+    // from version 7. No game map has either version, so these fixtures are synthetic.
+
+    // Version 6, robe channel Present, no scan lines: the species but no ranges, 43 bytes.
+    private static readonly byte[] Version6WithoutScanLines =
+    [
+        0x06, 0x00, 0x00, 0x00, // version
+        0x30, 0x01, 0x00, 0x00, // doubled width
+        0x9E, 0x00, 0x00, 0x00, // height
+        0x78, 0x30, 0x00, 0x00, // age/gender
+        0x02, 0x00, 0x00, 0x00, // species (Dog)
+        0x01,                   // physique (Fit)
+        0x00,                   // shape or normals (Shape)
+        0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, // min/max col
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // min/max row
+        0x00,                   // robe channel (Present): no range follows in version 6
+        0x00, 0x00, 0x00, 0x00, // total bytes
+    ];
+
+    // Version 6, robe channel Present, width 2, two scan lines: an uncompressed line with 2 layers and an empty line.
+    private static readonly byte[] Version6WithScanLines =
+    [
+        0x06, 0x00, 0x00, 0x00, // version
+        0x30, 0x01, 0x00, 0x00, // doubled width
+        0x9E, 0x00, 0x00, 0x00, // height
+        0x78, 0x30, 0x00, 0x00, // age/gender
+        0x03, 0x00, 0x00, 0x00, // species (Cat)
+        0x00,                   // physique
+        0x01,                   // shape or normals (Normals)
+        0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, // min/max col: width 2
+        0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, // min/max row: 2 lines
+        0x00,                   // robe channel (Present)
+        0x13, 0x00, 0x00, 0x00, // total bytes: 16 + 3
+        0x10, 0x00, 0x00, 0x00, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, // uncompressed, robe Present
+        0x03, 0x00, 0x02,       // empty line
+    ];
+
+    // Version 8, robe channel Present, width 2, three scan lines: uncompressed, compressed and empty, as version 7.
+    private static readonly byte[] Version8WithScanLines =
+    [
+        0x08, 0x00, 0x00, 0x00, // version
+        0x30, 0x01, 0x00, 0x00, // doubled width
+        0x9E, 0x00, 0x00, 0x00, // height
+        0x78, 0x30, 0x00, 0x00, // age/gender
+        0x06, 0x00, 0x00, 0x00, // species (Horse)
+        0x00,                   // physique
+        0x00,                   // shape or normals (Shape)
+        0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, // min/max col: width 2
+        0x04, 0x00, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00, // min/max row: 3 lines
+        0x00,                   // robe channel (Present)
+        0x00, 0x00, 0x80, 0xBE, // skin-tight min -0.25
+        0x00, 0x00, 0x00, 0x3F, // skin-tight delta 0.5
+        0x00, 0x00, 0x00, 0xBE, // robe min -0.125
+        0x00, 0x00, 0x40, 0x3F, // robe delta 0.75
+        0x24, 0x00, 0x00, 0x00, // total bytes: 16 + 17 + 3
+        0x10, 0x00, 0x00, 0x00, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, // uncompressed, robe Present
+        0x11, 0x00, 0x01, 0x01, 0x02, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x01, 0x00, 2, 1, 2, 3, // compressed, Dropped
+        0x03, 0x00, 0x02,       // empty line
+    ];
+
+    // Version 8, robe channel Dropped, no scan lines: the species and the skin-tight range only, 51 bytes.
+    private static readonly byte[] Version8WithoutScanLines =
+    [
+        0x08, 0x00, 0x00, 0x00, // version
+        0x30, 0x01, 0x00, 0x00, // doubled width
+        0x9E, 0x00, 0x00, 0x00, // height
+        0x78, 0x30, 0x00, 0x00, // age/gender
+        0x01, 0x00, 0x00, 0x00, // species (Human)
+        0x00,                   // physique
+        0x01,                   // shape or normals (Normals)
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // min/max col
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // min/max row
+        0x01,                   // robe channel (Dropped): no robe range follows
+        0x00, 0x00, 0x40, 0xBF, // skin-tight min -0.75
+        0x00, 0x00, 0xC0, 0x3F, // skin-tight delta 1.5
+        0x00, 0x00, 0x00, 0x00, // total bytes
+    ];
+
+    [Fact]
+    public void Version6_WithoutScanLines_ReadsTheSpeciesAndNoRangesAndGivesBackItsBytes()
+    {
+        var map = new DeformerMapResource(TestKey, Version6WithoutScanLines);
+
+        map.Version.Should().Be(6);
+        map.Species.Should().Be(Species.Dog);
+        map.Physique.Should().Be(Physiques.Fit);
+        map.IsShapeOrNormals.Should().Be(ShapeOrNormals.Shape);
+        map.HasRobeChannel.Should().Be(RobeChannel.Present);
+        // A robe channel that is present still gives no range in version 6: the stored ranges are 0.
+        map.SkintightMinVal.Should().Be(0f);
+        map.SkintightDelta.Should().Be(0f);
+        map.RobeMinVal.Should().Be(0f);
+        map.RobeDelta.Should().Be(0f);
+        map.ScanLines.Should().BeEmpty();
+        map.Data.ToArray().Should().Equal(Version6WithoutScanLines);
+    }
+
+    [Fact]
+    public void Version6_WithScanLines_ReadsTheLinesAndGivesBackItsBytes()
+    {
+        var map = new DeformerMapResource(TestKey, Version6WithScanLines);
+
+        map.Version.Should().Be(6);
+        map.Species.Should().Be(Species.Cat);
+        map.IsShapeOrNormals.Should().Be(ShapeOrNormals.Normals);
+        map.SkintightMinVal.Should().Be(0f);
+        map.ScanLines.Should().HaveCount(2);
+        map.ScanLines[0].IsCompressed.Should().BeFalse();
+        map.ScanLines[0].RobeChannel.Should().Be(RobeChannel.Present);
+        map.ScanLines[0].UncompressedPixels.Should().Equal(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12);
+        map.ScanLines[1].IsEmpty.Should().BeTrue();
+        map.Data.ToArray().Should().Equal(Version6WithScanLines);
+    }
+
+    [Fact]
+    public void Version6_FlagTwoWithTheSizeOfACompressedLine_IsACompressedLine()
+    {
+        // Version 6 keeps the scan-line rules before version 7: the stored size tells an empty line from a compressed
+        // line with flag 2, and the compressed line is written back with the flag 1.
+        byte[] data =
+        [
+            0x06, 0x00, 0x00, 0x00, 0x30, 0x01, 0x00, 0x00, 0x9E, 0x00, 0x00, 0x00, 0x78, 0x30, 0x00, 0x00,
+            0x01, 0x00, 0x00, 0x00, // species (Human)
+            0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, // min/max col: width 10
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // one line
+            0x01,                   // robe channel (Dropped)
+            0x19, 0x00, 0x00, 0x00, // total bytes 25
+            0x19, 0x00, 0x02, 0x01, 0x03, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00,
+            4, 10, 20, 30, 6, 40, 50, 60,
+        ];
+
+        var map = new DeformerMapResource(TestKey, data);
+
+        map.ScanLines[0].IsCompressed.Should().BeTrue();
+        map.ScanLines[0].RleArrayOfPixels.Should().Equal(4, 10, 20, 30, 6, 40, 50, 60);
+        var expected = (byte[])data.Clone();
+        expected[43 + 2] = 1;
+        map.Data.ToArray().Should().Equal(expected);
+    }
+
+    [Fact]
+    public void Version8_WithScanLines_ReadsTheLayoutOfVersion7AndGivesBackItsBytes()
+    {
+        var map = new DeformerMapResource(TestKey, Version8WithScanLines);
+
+        map.Version.Should().Be(8);
+        map.Species.Should().Be(Species.Horse);
+        map.MinRow.Should().Be(4);
+        map.MaxRow.Should().Be(6);
+        map.SkintightMinVal.Should().Be(-0.25f);
+        map.SkintightDelta.Should().Be(0.5f);
+        map.RobeMinVal.Should().Be(-0.125f);
+        map.RobeDelta.Should().Be(0.75f);
+        map.B1.Should().Be(3);
+        map.ScanLines.Should().HaveCount(3);
+        map.ScanLines[0].UncompressedPixels.Should().Equal(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12);
+        map.ScanLines[1].IsCompressed.Should().BeTrue();
+        map.ScanLines[1].RleArrayOfPixels.Should().Equal(2, 1, 2, 3);
+        map.ScanLines[2].IsEmpty.Should().BeTrue();
+        map.Data.ToArray().Should().Equal(Version8WithScanLines);
+    }
+
+    [Fact]
+    public void Version8_WithoutScanLines_ReadsNoRobeRangeForADroppedRobeChannelAndGivesBackItsBytes()
+    {
+        var map = new DeformerMapResource(TestKey, Version8WithoutScanLines);
+
+        map.Version.Should().Be(8);
+        map.Species.Should().Be(Species.Human);
+        map.HasRobeChannel.Should().Be(RobeChannel.Dropped);
+        map.SkintightMinVal.Should().Be(-0.75f);
+        map.SkintightDelta.Should().Be(1.5f);
+        map.RobeMinVal.Should().Be(-0.75f);
+        map.RobeDelta.Should().Be(1.5f);
+        map.ScanLines.Should().BeEmpty();
+        map.Data.ToArray().Should().Equal(Version8WithoutScanLines);
+    }
+
+    [Fact]
+    public void Version8_FollowsTheScanLineRulesOfVersion7()
+    {
+        var data = (byte[])Version8WithScanLines.Clone();
+        data[59 + 16 + 2] = 3; // the flag of line 1
+
+        FluentActions.Invoking(() => new DeformerMapResource(TestKey, data)).Should().Throw<InvalidDataException>()
+            .WithMessage("DMAP scan line 1: Invalid scan line compression value: 3");
+
+        data[59 + 16 + 2] = 2;
+        FluentActions.Invoking(() => new DeformerMapResource(TestKey, data)).Should().Throw<InvalidDataException>()
+            .WithMessage("DMAP scan line 1: Empty scan line has data size 17, expected 3");
+    }
+
+    [Fact]
+    public void Version6_TruncatedHeader_IsRefused()
+    {
+        var act = () => new DeformerMapResource(TestKey, Version6WithoutScanLines.AsSpan(0, 42).ToArray());
+
+        act.Should().Throw<InvalidDataException>().WithMessage("DeformerMapResource version 6 data too short: 42 bytes");
+    }
+
+    [Fact]
+    public void Version8_TruncatedHeader_IsRefused()
+    {
+        var act = () => new DeformerMapResource(TestKey, Version8WithoutScanLines.AsSpan(0, 50).ToArray());
+
+        act.Should().Throw<InvalidDataException>().WithMessage("DeformerMapResource version 8 data too short: 50 bytes");
+    }
+
+    [Fact]
+    public void Version8_RobeChannelPresentWithoutTheRobeRange_IsRefused()
+    {
+        var data = (byte[])Version8WithoutScanLines.Clone();
+        data[38] = (byte)RobeChannel.Present; // the 51 bytes then miss the robe range
+
+        var act = () => new DeformerMapResource(TestKey, data);
+
+        act.Should().Throw<InvalidDataException>().WithMessage("Unexpected end of data while parsing the deformer map robe range");
+    }
+
+    [Fact]
+    public void Writer_Version6_StoresTheSpeciesAndRefusesARange()
+    {
+        // A new map has version 7 and the range -0.75 and 1.5. Version 6 stores the species but no range.
+        var map = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty)
+        {
+            Version = 6,
+            Species = Species.Dog,
+            DoubledWidth = 0x130,
+            Height = 0x9E,
+            AgeGender = (AgeGenderFlags)0x3078,
+            Physique = Physiques.Fit,
+            MaxCol = 1,
+        };
+
+        FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>()
+            .WithMessage("DMAP version 6 does not store SkintightMinVal, so the value -0.75 would be lost. Set Version to 7, 8 or 9, or set SkintightMinVal to 0.");
+        map.SkintightMinVal = 0;
+        FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>()
+            .WithMessage("DMAP version 6 does not store SkintightDelta, so the value 1.5 would be lost. Set Version to 7, 8 or 9, or set SkintightDelta to 0.");
+        map.SkintightDelta = 0;
+
+        map.Data.ToArray().Should().Equal(Version6WithoutScanLines);
+    }
+
+    [Fact]
+    public void Writer_Version5_RefusesTheSpeciesThatVersion6Stores()
+    {
+        var map = new DeformerMapResource(TestKey, Version6WithoutScanLines) { Version = 5 };
+
+        FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>()
+            .WithMessage("DMAP version 5 does not store Species, so the value Dog (2) would be lost. Set Version to 6, 7, 8 or 9, or set Species to Invalid (0).");
+
+        map.Species = Species.Invalid;
+        var written = map.Data.ToArray();
+        written.Should().HaveCount(39);
+        written[0].Should().Be(5);
+    }
+
+    [Fact]
+    public void Writer_Version8_WritesTheRangesThatVersion6DidNotStore()
+    {
+        var map = new DeformerMapResource(TestKey, Version6WithoutScanLines) { Version = 8 };
+        map.SkintightMinVal = -0.25f;
+        map.SkintightDelta = 0.5f;
+        map.RobeMinVal = -0.125f;
+        map.RobeDelta = 0.75f;
+
+        var reread = new DeformerMapResource(TestKey, map.Data);
+
+        reread.Version.Should().Be(8);
+        reread.Species.Should().Be(Species.Dog);
+        reread.SkintightMinVal.Should().Be(-0.25f);
+        reread.RobeDelta.Should().Be(0.75f);
+        map.Data.Length.Should().Be(43 + 16);
+    }
+
+    // The ranges that a pixel decodes with (MorphMaker DMAP.cs lines 57-60): the stored ranges from version 7, else
+    // -0.2 and 0.4 for a shape map (ShapeOrNormals 0) and -0.75 and 1.5 for any other value.
+
+    [Theory]
+    [InlineData(5u, ShapeOrNormals.Shape, -0.2f, 0.4f, -0.2f, 0.4f)]
+    [InlineData(5u, ShapeOrNormals.Normals, -0.75f, 1.5f, -0.75f, 1.5f)]
+    [InlineData(6u, ShapeOrNormals.Shape, -0.2f, 0.4f, -0.2f, 0.4f)]
+    [InlineData(6u, ShapeOrNormals.Normals, -0.75f, 1.5f, -0.75f, 1.5f)]
+    [InlineData(6u, (ShapeOrNormals)2, -0.75f, 1.5f, -0.75f, 1.5f)]
+    [InlineData(7u, ShapeOrNormals.Shape, -0.25f, 0.5f, -0.125f, 0.75f)]
+    [InlineData(7u, ShapeOrNormals.Normals, -0.25f, 0.5f, -0.125f, 0.75f)]
+    [InlineData(8u, ShapeOrNormals.Shape, -0.25f, 0.5f, -0.125f, 0.75f)]
+    [InlineData(9u, ShapeOrNormals.Normals, -0.25f, 0.5f, -0.125f, 0.75f)]
+    public void EffectiveRanges_AreThoseOfMorphMaker(
+        uint version, ShapeOrNormals kind, float skinMin, float skinDelta, float robeMin, float robeDelta)
+    {
+        var map = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty)
+        {
+            Version = version,
+            IsShapeOrNormals = kind,
+            HasRobeChannel = RobeChannel.Present,
+            SkintightMinVal = -0.25f,
+            SkintightDelta = 0.5f,
+            RobeMinVal = -0.125f,
+            RobeDelta = 0.75f,
+        };
+
+        map.EffectiveSkintightMinVal.Should().Be(skinMin);
+        map.EffectiveSkintightDelta.Should().Be(skinDelta);
+        map.EffectiveRobeMinVal.Should().Be(robeMin);
+        map.EffectiveRobeDelta.Should().Be(robeDelta);
+    }
+
+    [Theory]
+    [InlineData(RobeChannel.Dropped)]
+    [InlineData(RobeChannel.IsCopy)]
+    public void EffectiveRobeRange_WithoutAStoredRobeRange_IsTheSkintightRange(RobeChannel robe)
+    {
+        // MorphMaker reads no robe range then and sets it to the skin-tight range (DMAP.cs lines 102-106). A robe range
+        // that was set is not written, so it does not count.
+        var map = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty)
+        {
+            HasRobeChannel = robe,
+            SkintightMinVal = -0.25f,
+            SkintightDelta = 0.5f,
+            RobeMinVal = -0.125f,
+            RobeDelta = 0.75f,
+        };
+
+        map.EffectiveRobeMinVal.Should().Be(-0.25f);
+        map.EffectiveRobeDelta.Should().Be(0.5f);
+    }
+
+    [Fact]
+    public void EffectiveRanges_OfAVersion6MapReadFromAFile_AreTheAssumedRangesWhileTheStoredRangesAre0()
+    {
+        // Version6WithScanLines is a normals map.
+        var map = new DeformerMapResource(TestKey, Version6WithScanLines);
+
+        map.SkintightMinVal.Should().Be(0f);
+        map.SkintightDelta.Should().Be(0f);
+        map.EffectiveSkintightMinVal.Should().Be(-0.75f);
+        map.EffectiveSkintightDelta.Should().Be(1.5f);
+        map.EffectiveRobeMinVal.Should().Be(-0.75f);
+        map.EffectiveRobeDelta.Should().Be(1.5f);
+    }
+
+    [Fact]
+    public void EffectiveRanges_HaveNoSetter()
+    {
+        foreach (var name in new[] { "EffectiveSkintightMinVal", "EffectiveSkintightDelta", "EffectiveRobeMinVal", "EffectiveRobeDelta" })
+            typeof(DeformerMapResource).GetProperty(name)!.CanWrite.Should().BeFalse(name);
+    }
+
+    // A flag of 3 or more before version 7 (MorphMaker DMAP.cs lines 341-376 and 428-445): with the stored size 4 only
+    // the MorphMaker reading reads the line (the size, the flag and the robe byte, no data). With the size of a
+    // compressed line only the s4pi reading reads it.
+
+    private static readonly byte[] OtherFlagLine = [4, 0, 3, (byte)RobeChannel.IsCopy];
+
+    [Fact]
+    public void Version5_FlagThreeWithTheStoredSize4_IsALineWithNoDataAndGivesBackItsBytes()
+    {
+        var data = BuildVersion5Map(14, maxCol: 1, maxRow: 1, DroppedLineOfWidth2, OtherFlagLine);
+
+        var map = new DeformerMapResource(TestKey, data);
+
+        var line = map.ScanLines[1];
+        line.OtherFlag.Should().Be(3);
+        line.IsEmpty.Should().BeFalse();
+        line.IsCompressed.Should().BeFalse();
+        line.RobeChannel.Should().Be(RobeChannel.IsCopy);
+        line.UncompressedPixels.Should().BeEmpty();
+        line.ScanLineDataSize.Should().Be(4);
+        map.Data.ToArray().Should().Equal(data);
+        DeformerMapImageConverter.ToImage(map, DeformerMapImageType.Skin)!.Pixels
+            .Should().Equal(1, 2, 3, 4, 5, 6, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80);
+    }
+
+    [Fact]
+    public void Version6_FlagTwoHundredWithTheStoredSize4_IsALineWithNoData()
+    {
+        byte[] data =
+        [
+            0x06, 0x00, 0x00, 0x00, 0x30, 0x01, 0x00, 0x00, 0x9E, 0x00, 0x00, 0x00, 0x78, 0x30, 0x00, 0x00,
+            0x01, 0x00, 0x00, 0x00, // species (Human)
+            0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, // width 2
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // one line
+            0x01,                   // robe channel (Dropped)
+            0x04, 0x00, 0x00, 0x00, // total bytes 4
+            0x04, 0x00, 0xC8, 0x01, // size 4, flag 200, robe Dropped
+        ];
+
+        var map = new DeformerMapResource(TestKey, data);
+
+        map.ScanLines[0].OtherFlag.Should().Be(200);
+        map.Data.ToArray().Should().Equal(data);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public void Version5_FlagThreeWithASizeOfNeitherKind_IsRefused(ushort storedSize)
+    {
+        byte[] line = [(byte)storedSize, 0, 3, (byte)RobeChannel.Dropped, 0, 0, 0, 0, 0, 0];
+        var data = BuildVersion5Map(10, maxCol: 1, maxRow: 0, line);
+
+        var act = () => new DeformerMapResource(TestKey, data);
+
+        act.Should().Throw<InvalidDataException>().WithMessage(
+            $"DMAP scan line 0: Scan line with compression value 3 has data size {storedSize}: a line with no data has 4 and a compressed line at least 5");
+    }
+
+    [Fact]
+    public void Version5_FlagThreeWithTheSizeOfACompressedLine_IsCompressedAndWrittenBackAsOne()
+    {
+        var data = BuildVersion5Map(25, maxCol: 9, maxRow: 0, MorphMakerRleLine(flag: 3));
+
+        var map = new DeformerMapResource(TestKey, data);
+
+        map.ScanLines[0].IsCompressed.Should().BeTrue();
+        map.ScanLines[0].OtherFlag.Should().Be(0);
+        var expected = (byte[])data.Clone();
+        expected[39 + 2] = 1;
+        map.Data.ToArray().Should().Equal(expected);
+    }
+
+    [Fact]
+    public void Writer_LineWithOtherFlag_IsRefusedFromVersion7()
+    {
+        var map = new DeformerMapResource(TestKey, BuildVersion5Map(14, maxCol: 1, maxRow: 1, DroppedLineOfWidth2, OtherFlagLine));
+        map.Version = 7;
+
+        FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>()
+            .WithMessage("DMAP scan line 1: OtherFlag is 3, but from version 7 the flag of a line is 0, 1 or 2, and version 7 cannot store it. Set OtherFlag to 0 (and give the line the fields of its kind), or set Version to 6 or lower.");
+
+        map.Version = 6;
+        map.Data.Length.Should().Be(39 + 4 + 14);
+    }
+
+    [Theory]
+    [InlineData((byte)1, "DMAP scan line 0: OtherFlag is 1, which names a compressed line (1) or an empty line (2). Set OtherFlag to 0 and set IsCompressed to true, or set OtherFlag to a value from 3 to 255.")]
+    [InlineData((byte)2, "DMAP scan line 0: OtherFlag is 2, which names a compressed line (1) or an empty line (2). Set OtherFlag to 0 and set IsEmpty to true, or set OtherFlag to a value from 3 to 255.")]
+    public void Writer_OtherFlagOfAKnownKind_IsRefused(byte flag, string message)
+    {
+        var map = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty) { Version = 5, SkintightMinVal = 0, SkintightDelta = 0, MaxCol = 1 };
+        map.ScanLines.Add(new ScanLine { OtherFlag = flag });
+
+        FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>().WithMessage(message);
+    }
+
+    [Fact]
+    public void Writer_OtherFlagOnACompressedLine_IsRefused()
+    {
+        var line = new ScanLine { OtherFlag = 3, IsCompressed = true };
+
+        FluentActions.Invoking(line.ValidateForWrite).Should().Throw<InvalidOperationException>()
+            .WithMessage("DMAP scan line: OtherFlag is 3 and IsCompressed is true, but a line is of one kind only. Set OtherFlag to 0, or set IsCompressed to false.");
     }
 }

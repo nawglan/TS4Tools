@@ -334,11 +334,11 @@ The files of external edits and the commands that open a folder or a page (#377)
     null array gave `NullReferenceException` when the writer used it, and the writer ignored it when it did not.
 
     The writer throws `InvalidOperationException` for a value that the version does not store and that is not the
-    value that the reader gives for that version: below version 7 a `Species` other than `Invalid` (0) and a
-    `SkintightMinVal` or `SkintightDelta` other than 0 (also -0), and below version 9 a `B1` other than 3 and a `B2` or
+    value that the reader gives for that version: below version 6 a `Species` other than `Invalid` (0), below version
+    7 a `SkintightMinVal` or `SkintightDelta` other than 0 (also -0), and below version 9 a `B1` other than 3 and a `B2` or
     `B3` other than 0. The message names the field, the value, the version to set and the value that the version
     keeps. The setters still take any value, so the error comes when `Data` is read. Before, the writer dropped such a
-    value without notice, also in 0.7.0. So a map of version 7 or 9 whose `Version` is set lower now needs these fields
+    value without notice, also in 0.7.0. So a map of version 6 to 9 whose `Version` is set lower now needs these fields
     at those values before a save. A map that was read from a file
     saves with no edit. A robe range (`RobeMinVal`, `RobeDelta`) that the file does not hold, below version 7 or when
     `HasRobeChannel` is not `Present`, is still dropped without notice, because an image import with no robe data
@@ -361,6 +361,26 @@ The files of external edits and the commands that open a folder or a page (#377)
     line with the size of a compressed line (5 bytes or more) is still a compressed line, as s4pi reads it, and a save
     stores its flag as 1. The reader refuses a flag 2 line with a stored size of 0 to 2 or 4 (`InvalidDataException`),
     and the message names the size. No game map has a flag 2 line before version 7.
+
+    Versions 6 and 8 are read and written. Before, also in 0.7.0, they gave `UnsupportedResourceVersionException`,
+    and `ts4tools scan` counted them as `unsupported-version`. Their layout comes from the reader of TS4 MorphMaker
+    alone: no game or mod map of these versions was found to confirm it. Version 6 stores `Species` but no ranges, and
+    version 8 has the layout of version 7, so the refusal of a `Species` above starts below version 6. The message
+    for a version with no layout says `Set Version to 9 or lower`. A version above 9 is still refused.
+
+    A new map (made from empty data, also by `CreateEmpty`) has `Version` 7, `SkintightMinVal` -0.75 and
+    `SkintightDelta` 1.5, the values that TS4 MorphMaker gives a map that it makes. It had `Version` 1 and the range 0.
+    Code that makes a new map and sets a version below 7 now also sets `SkintightMinVal` and `SkintightDelta` to 0, or
+    the writer throws `InvalidOperationException` when `Data` is read.
+
+    Before version 7, a scan line with a flag of 3 or more and the stored size 4 is read as a line with no data, as
+    TS4 MorphMaker reads and writes it. The new `ScanLine.OtherFlag` keeps the flag, the line keeps its robe-channel
+    byte, and a save gives back its bytes. Before, also in 0.7.0, the reader took it for a compressed line and refused
+    it, because a compressed line has at least 5 bytes. The reader refuses such a flag with a stored size of 0 to 3
+    (`InvalidDataException`), and a flag of 3 or more with the size of a compressed line is still a compressed line.
+    The writer refuses an `OtherFlag` of 1 or 2, an `OtherFlag` on an empty or compressed line, and an `OtherFlag`
+    from version 7 (`InvalidOperationException`). `DeformerMapImageConverter.ToImage` gives such a line 0x80 (no
+    delta). No game map has such a line.
   - `BondBlock` (BOND): a new block has `Version` 1. It was 4. All 2,036 BOND resources of the game have version 1.
   - `RigResource`: a new rig has version 3.1, the only version of the game data. It was 4.2. Version 3.1 has no
     skeleton name, and its IK chains are short: they have no `InfoNodeIndices` and no `SlotInfoIndex`. The writer
@@ -459,8 +479,12 @@ The files of external edits and the commands that open a folder or a page (#377)
   rules that the five wrappers with version-dependent fields share. The new enums are `SimSubRegion` (the ear or
   tail variant of a pet region), `Archetypes`, `HotspotLevel`, `HotspotViewAngles`, `HotspotGenderRestriction` and
   `HotspotCursor`. `CasPresetResource` has the constants `Version8` to `Version11`. `SimModifierResource` has the constant
-  `BlendGeometryLinkTag` (0x30000001). The list methods, `MaxItemCount`, `MaxSwatchColors` and
-  `ScanLine.ValidateForWrite()` are in the entries above.
+  `BlendGeometryLinkTag` (0x30000001). `DeformerMapResource` has the read-only `EffectiveSkintightMinVal`,
+  `EffectiveSkintightDelta`, `EffectiveRobeMinVal` and `EffectiveRobeDelta`: the ranges that TS4 MorphMaker decodes a
+  pixel with. From version 7 they are the ranges of the file. Before version 7, where the file holds no ranges and the
+  stored properties are 0, they are -0.2 and 0.4 for a shape map and -0.75 and 1.5 for a normals map. The list
+  methods, `MaxItemCount`, `MaxSwatchColors`, `ScanLine.OtherFlag` and `ScanLine.ValidateForWrite()` are in the
+  entries above.
 
 - With `--json`, `simdata check` and `simdata update` write one finding with the new status `unread-module-tuning`
   for each module tuning file that cannot be read and that gives its error to a SimData (#365). It has `source` (the

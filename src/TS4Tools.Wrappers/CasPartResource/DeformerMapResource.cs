@@ -1,4 +1,5 @@
-// Source: legacy_references/TS4MorphMaker/src/DMAP.cs lines 78-123 (reader of the version 7 fields), 256-291 (writer)
+// Source: legacy_references/TS4MorphMaker/src/DMAP.cs lines 57-60 (ranges before version 7), 78-123 (reader of the
+// version 6 and 7 fields), 256-291 (writer)
 
 using TS4Tools.Resources;
 
@@ -11,49 +12,61 @@ namespace TS4Tools.Wrappers.CasPartResource;
 /// Type ID: 0xDB43E069
 /// </summary>
 /// <remarks>
-/// Versions 7 and 9 have no legacy code. Their layouts are derived from the Sims 4 Studio DeformerMapResource
-/// field names plus byte analysis, verified by walking every resource of that version in the installed game to
-/// its exact end, every scan line included (version 7: 1,292 resources, 50 of them without scan lines;
-/// version 9: 18 resources). Each version adds to the previous one:
+/// Versions 6 to 9 have no s4pi code. Each version adds to the previous one:
 /// <list type="bullet">
-/// <item>7: <see cref="Species"/> (uint32) after <see cref="AgeGender"/>; <see cref="SkintightMinVal"/> and
-/// <see cref="SkintightDelta"/> (float32) after the robe-channel byte, followed by <see cref="RobeMinVal"/> and
-/// <see cref="RobeDelta"/> (float32) only when <see cref="HasRobeChannel"/> is <see cref="RobeChannel.Present"/>;
-/// scan lines may be empty (<see cref="ScanLine.IsEmpty"/>: 3 bytes, no robe-channel byte, no pixel data). Before
-/// version 7 a line with flag 2 is empty only when its stored size is 3 (see the remarks of <see cref="ScanLine"/>).</item>
+/// <item>6: <see cref="Species"/> (uint32) after <see cref="AgeGender"/>.</item>
+/// <item>7: <see cref="SkintightMinVal"/> and <see cref="SkintightDelta"/> (float32) after the robe-channel byte,
+/// followed by <see cref="RobeMinVal"/> and <see cref="RobeDelta"/> (float32) only when <see cref="HasRobeChannel"/> is
+/// <see cref="RobeChannel.Present"/>; scan lines may be empty (<see cref="ScanLine.IsEmpty"/>: 3 bytes, no
+/// robe-channel byte, no pixel data), and the flag of a line is 0, 1 or 2. Before version 7 a line with flag 2 is
+/// empty only when its stored size is 3 (see the remarks of <see cref="ScanLine"/>).</item>
+/// <item>8: the layout of version 7.</item>
 /// <item>9: <see cref="B1"/>, <see cref="B2"/>, <see cref="B3"/> (bytes) after <see cref="IsShapeOrNormals"/>.
 /// <see cref="B1"/> is the byte count of one pixel layer of a scan line, uncompressed or compressed (3 or 4 in the game).</item>
 /// </list>
-/// Versions 6 and 8 (not present in the game) and anything above 9 are refused. The refusal is an
+/// The layouts of versions 7 and 9 are derived from the Sims 4 Studio DeformerMapResource field names plus byte
+/// analysis, verified by walking every resource of that version in the installed game to its exact end, every scan
+/// line included (version 7: 1,292 resources, 50 of them without scan lines; version 9: 18 resources). TS4 MorphMaker
+/// reads and writes the same version 7 layout (DMAP.cs lines 78-123 and 256-291).
+/// <para>
+/// Versions 6 and 8: the layout of these versions comes from the version checks of the TS4 MorphMaker reader and
+/// writer alone (DMAP.cs lines 85, 93, 262 and 270: the species when the version is above 5, the ranges when it is
+/// above 6). No game resource of these versions was found, so no resource confirmed it. They are read and written so
+/// that a map that MorphMaker or another tool wrote with such a version opens, and the check for the exact end refuses
+/// data that does not have this layout. Anything above 9 is refused with an
 /// <see cref="UnsupportedResourceVersionException"/>, so <c>ts4tools scan</c> reports such a resource as
 /// <c>unsupported-version</c>.
+/// </para>
 /// <para>
-/// Second reference: TS4 MorphMaker (legacy_references/TS4MorphMaker/src/DMAP.cs). Its version 7 reader and writer
-/// (lines 78-123 and 256-291) read the same layout that this class derived from Sims 4 Studio: the species, the
-/// skin-tight range, and the robe range only when the robe channel is present. The empty scan line (flag 2) is its
-/// <c>CompressionType.NoData</c> (lines 341-376 and 454-459). Planned difference from legacy (TS4 MorphMaker, the
-/// second reference), in five points:
+/// Second reference: TS4 MorphMaker (legacy_references/TS4MorphMaker/src/DMAP.cs). For the formats that it reads and
+/// writes, MorphMaker comes first where it and s4pi disagree and no game data decides. The empty scan line (flag 2) is
+/// its <c>CompressionType.NoData</c> (lines 341-376 and 454-459). Before version 7 the file holds no ranges, and
+/// <see cref="EffectiveSkintightMinVal"/>, <see cref="EffectiveSkintightDelta"/>, <see cref="EffectiveRobeMinVal"/>
+/// and <see cref="EffectiveRobeDelta"/> give the ranges that MorphMaker assumes then (lines 57-60). The field before
+/// the scan lines (s4pi "totalBytes") is used only as zero or non-zero on read, and the writer stores the byte count
+/// of the scan lines, as MorphMaker does (lines 108-109 and 281-286) and as the game stores it; the s4pi writer stores
+/// the number of scan lines (DeformerMapResource.cs line 115). Planned difference from legacy (TS4 MorphMaker, the
+/// second reference), in three points that remain:
 /// </para>
 /// <list type="bullet">
-/// <item>MorphMaker reads version 6 (species but no ranges) and version 8 (as version 7). No game resource has
-/// either, so this class refuses both.</item>
 /// <item>MorphMaker reads version 9 as version 7, which misreads the three extra bytes. The game has 18 version 9
-/// resources, and this class reads them.</item>
-/// <item>Flag 2 before version 7: MorphMaker reads 2 as NoData in every version and ignores the stored size of the
-/// line. This class lets the stored size decide. A line with flag 2 and the stored size 3 is empty, as MorphMaker reads
-/// it (s4pi cannot read it, because a compressed line has at least 5 bytes). A line with flag 2 and the size of a
-/// compressed line is a compressed line, as s4pi reads it (<c>ReadBoolean</c>), and is written back with the flag 1.
-/// MorphMaker would read only its first 3 bytes and then read the rest as the next line. The 250 version 5 resources
-/// of the game hold only the flags 0 and 1.</item>
-/// <item>The first field before the scan lines (s4pi "totalBytes") is not checked on read. MorphMaker and s4pi use it
-/// only as zero or non-zero, and the s4pi writer stores the number of scan lines (DeformerMapResource.cs line 115).
-/// The game stores the byte count, and this class writes that.</item>
-/// <item>Before version 7 the file holds no ranges. MorphMaker then assumes -0.2 and 0.4 for shape maps and -0.75 and
-/// 1.5 for normal maps (DMAP.cs lines 57-60). This class keeps <see cref="SkintightMinVal"/> and
-/// <see cref="SkintightDelta"/> at 0 for such a map, does not write them, and refuses another value on write. A
-/// change of <see cref="Version"/> from 5 to 7 therefore writes the ranges that the properties hold (0 for a map that
-/// was read from version 5), not the MorphMaker defaults. Set the ranges when you raise the version. A change from 7
-/// to 5 refuses to save until <see cref="Species"/> and the ranges are 0 again.</item>
+/// resources, and their bytes decide: this class reads <see cref="B1"/>, <see cref="B2"/> and <see cref="B3"/>.</item>
+/// <item>Flag 2 before version 7 with the stored size of a compressed line: MorphMaker reads 2 as NoData in every
+/// version and ignores the stored size of the line, so it reads only the first 3 bytes of such a line and then reads
+/// the rest as the next line. Its reading does not read such a file, and the s4pi reading does: the line is a
+/// compressed line, as s4pi reads it (<c>ReadBoolean</c>), and is written back with the flag 1. A line with flag 2 and
+/// the stored size 3 is empty, as MorphMaker reads it. The 250 version 5 resources of the game hold only the flags 0
+/// and 1.</item>
+/// <item>The names of the ranges. MorphMaker's public <c>SkinTightMinVal</c>, <c>SkinTightDelta</c>,
+/// <c>RobeMinVal</c> and <c>RobeDelta</c> give the assumed ranges before version 7, and its private fields hold the
+/// values of the file. Here <see cref="SkintightMinVal"/>, <see cref="SkintightDelta"/>, <see cref="RobeMinVal"/> and
+/// <see cref="RobeDelta"/> are the values of the file (0 before version 7), as they were in TS4Tools 0.7.0
+/// (DECISIONS.md D-0025), and the Effective properties port the MorphMaker getters. The data is the same: a change of
+/// <see cref="Version"/> from 6 to 7 writes the ranges that the stored properties hold (0 for a map that was read from
+/// version 6 or lower), as the MorphMaker writer writes its stored fields, not the assumed ranges. Set the ranges when
+/// you raise the version. Where the MorphMaker writer drops a species or a range that a lower version does not store,
+/// this writer refuses it (see <see cref="Version"/>): a change from 7 to 6 refuses to save until the ranges are 0
+/// again, and a change to 5 or lower also until <see cref="Species"/> is <see cref="Species.Invalid"/>.</item>
 /// </list>
 /// </remarks>
 public sealed class DeformerMapResource : TypedResource
@@ -67,16 +80,23 @@ public sealed class DeformerMapResource : TypedResource
     /// <summary>Highest version that has the legacy s4pi layout (DeformerMapResource.cs lines 67-97).</summary>
     public const uint LegacyMaxVersion = 5;
 
-    // First version that has each field (see the class remarks for how they were verified).
-    internal const uint VersionSpecies = 7;
+    // First version that has each field (see the class remarks for where each layout comes from). The species gate is
+    // the "version > 5" of the MorphMaker reader and writer (DMAP.cs lines 85 and 262), the ranges gate its
+    // "version > 6" (lines 93 and 270). From the ranges gate the scan lines also follow the rules of version 7 (the
+    // flag is 0, 1 or 2, and 2 is always an empty line).
+    internal const uint VersionSpecies = 6;
+    internal const uint VersionRanges = 7;
     internal const uint VersionLayerBytes = 9;
 
     private const int MaxScanLines = 8192;
     private const int MaxWidth = 8192;
     private const int LegacyHeaderSize = 39;
 
-    /// <summary>Whether a version has a verified layout: up to <see cref="LegacyMaxVersion"/>, 7 and 9.</summary>
-    public static bool IsSupportedVersion(uint version) => version <= LegacyMaxVersion || version is 7 or 9;
+    /// <summary>
+    /// Whether a version has a known layout: 0 to <see cref="MaxSupportedVersion"/>. Versions 6 and 8 come from the TS4
+    /// MorphMaker reader alone (see the class remarks).
+    /// </summary>
+    public static bool IsSupportedVersion(uint version) => version <= MaxSupportedVersion;
 
     /// <summary>Resource version.</summary>
     /// <remarks>
@@ -84,12 +104,25 @@ public sealed class DeformerMapResource : TypedResource
     /// caller sets the version and the fields that only some versions hold does not matter. When
     /// <see cref="TypedResource.Data"/> is read (for example by <c>package.ReplaceResource</c>), the writer refuses,
     /// with <see cref="InvalidOperationException"/>, a version with no known layout and a value that the version does
-    /// not store: <see cref="Species"/> and the skin-tight range below version 7, and <see cref="B1"/>,
+    /// not store: <see cref="Species"/> below version 6, the skin-tight range below version 7, and <see cref="B1"/>,
     /// <see cref="B2"/> and <see cref="B3"/> below version 9. The message names the property and both ways out: set
     /// Version, or set the property to the value that the reader gives for that version. DECISIONS.md D-0025 gives the
     /// reason.
+    /// <para>
+    /// A new map (made from empty data) has version 7, the version that TS4 MorphMaker gives every map that it makes
+    /// (legacy_references/TS4MorphMaker/src/DMAP.cs line 141), and the skin-tight range -0.75 and 1.5 that it gives a
+    /// map with no columns of data (lines 187-191). Planned difference from legacy: s4pi leaves the version of a new map
+    /// at 0 (DeformerMapResource.cs lines 40 and 63, no initial value), and TS4Tools 0.7.0 gave it 1; no game map has
+    /// either, and version 7 is the most common version of the game (1,292 maps, against 250 of version 5 and 18 of version 9). <see cref="Species"/> stays
+    /// <see cref="Species.Invalid"/>, because MorphMaker takes the species from its caller and gives no default.
+    /// </para>
     /// </remarks>
-    public uint Version { get; set; } = 1;
+    public uint Version { get; set; } = NewMapVersion;
+
+    // The version and the skin-tight range of a new map (see Version).
+    private const uint NewMapVersion = 7;
+    private const float NewMapSkintightMinVal = -0.75f;
+    private const float NewMapSkintightDelta = 1.5f;
 
     /// <summary>Doubled width of the deformer map.</summary>
     public uint DoubledWidth { get; set; }
@@ -101,7 +134,7 @@ public sealed class DeformerMapResource : TypedResource
     public AgeGenderFlags AgeGender { get; set; }
 
     /// <summary>
-    /// Species (S4S "Species", game data holds 1-6). Serialized from version 7. Below version 7 the reader gives
+    /// Species (S4S "Species", game data holds 1-6). Serialized from version 6. Below version 6 the reader gives
     /// <see cref="Species.Invalid"/>. The setter takes any value, and the writer refuses another value when
     /// <see cref="TypedResource.Data"/> is read (<see cref="InvalidOperationException"/>, see <see cref="Version"/>).
     /// </summary>
@@ -152,18 +185,20 @@ public sealed class DeformerMapResource : TypedResource
     public RobeChannel HasRobeChannel { get; set; }
 
     /// <summary>
-    /// S4S "SkintightMinVal". Serialized from version 7. Below version 7 the reader gives 0. The setter takes any
-    /// value, and the writer refuses another value (also -0) when <see cref="TypedResource.Data"/> is read (see
-    /// <see cref="Version"/>).
+    /// S4S "SkintightMinVal", the value that the file stores. Serialized from version 7. Below version 7 the reader
+    /// gives 0. A new map has -0.75 (see <see cref="Version"/>). The setter takes any value, and the writer refuses another value (also -0) when
+    /// <see cref="TypedResource.Data"/> is read (see <see cref="Version"/>). To turn a pixel into a delta, use
+    /// <see cref="EffectiveSkintightMinVal"/>, which also covers a map before version 7.
     /// </summary>
-    public float SkintightMinVal { get; set; }
+    public float SkintightMinVal { get; set; } = NewMapSkintightMinVal;
 
     /// <summary>
-    /// S4S "SkintightDelta". Serialized from version 7. Below version 7 the reader gives 0. The setter takes any
-    /// value, and the writer refuses another value (also -0) when <see cref="TypedResource.Data"/> is read (see
-    /// <see cref="Version"/>).
+    /// S4S "SkintightDelta", the value that the file stores. Serialized from version 7. Below version 7 the reader
+    /// gives 0. A new map has 1.5 (see <see cref="Version"/>). The setter takes any value, and the writer refuses another value (also -0) when
+    /// <see cref="TypedResource.Data"/> is read (see <see cref="Version"/>). To turn a pixel into a delta, use
+    /// <see cref="EffectiveSkintightDelta"/>, which also covers a map before version 7.
     /// </summary>
-    public float SkintightDelta { get; set; }
+    public float SkintightDelta { get; set; } = NewMapSkintightDelta;
 
     private float? _robeMinVal;
     private float? _robeDelta;
@@ -196,6 +231,64 @@ public sealed class DeformerMapResource : TypedResource
         set => _robeDelta = value;
     }
 
+    // The ranges that TS4 MorphMaker uses to turn a pixel into a delta (legacy_references/TS4MorphMaker/src/DMAP.cs
+    // lines 57-60, used by ToMorphMap at lines 925-930: delta = pixel * delta / 255 + min, with 0x80 for no delta).
+    // From version 7 they are the ranges of the file. Before version 7 the file holds no ranges, and MorphMaker
+    // assumes -0.2 and 0.4 for a shape map (ShapeOrNormals 0, its SHAPE_DEFORMER) and -0.75 and 1.5 for any other
+    // value (its NORMALS_DEFORMER is 1). s4pi has no counterpart: it neither reads the ranges nor decodes deltas.
+    private const float AssumedShapeMinVal = -0.2f;
+    private const float AssumedShapeDelta = 0.4f;
+    private const float AssumedNormalsMinVal = -0.75f;
+    private const float AssumedNormalsDelta = 1.5f;
+
+    /// <summary>
+    /// The skin-tight minimum that a pixel decodes with, as TS4 MorphMaker gives it (DMAP.cs line 57):
+    /// <see cref="SkintightMinVal"/> from version 7, else -0.2 for a shape map and -0.75 for a normals map.
+    /// </summary>
+    /// <remarks>
+    /// Read-only: it is computed from <see cref="Version"/>, <see cref="IsShapeOrNormals"/> and the stored range, and
+    /// the file does not store it before version 7. A pixel value p (other than 0x80, which is no delta) gives the
+    /// delta <c>p * EffectiveSkintightDelta / 255 + EffectiveSkintightMinVal</c> (DMAP.cs lines 925-927).
+    /// </remarks>
+    public float EffectiveSkintightMinVal => Version >= VersionRanges
+        ? SkintightMinVal
+        : IsShapeOrNormals == ShapeOrNormals.Shape ? AssumedShapeMinVal : AssumedNormalsMinVal;
+
+    /// <summary>
+    /// The skin-tight delta range that a pixel decodes with, as TS4 MorphMaker gives it (DMAP.cs line 58):
+    /// <see cref="SkintightDelta"/> from version 7, else 0.4 for a shape map and 1.5 for a normals map. Read-only, see
+    /// <see cref="EffectiveSkintightMinVal"/>.
+    /// </summary>
+    public float EffectiveSkintightDelta => Version >= VersionRanges
+        ? SkintightDelta
+        : IsShapeOrNormals == ShapeOrNormals.Shape ? AssumedShapeDelta : AssumedNormalsDelta;
+
+    /// <summary>
+    /// The robe minimum that a pixel of the robe layer decodes with, as TS4 MorphMaker gives it (DMAP.cs line 59):
+    /// from version 7 <see cref="RobeMinVal"/> when the file stores a robe range (<see cref="HasRobeChannel"/> is
+    /// <see cref="RobeChannel.Present"/>) and <see cref="SkintightMinVal"/> when it does not, else -0.2 for a shape map
+    /// and -0.75 for a normals map. Read-only, see <see cref="EffectiveSkintightMinVal"/>.
+    /// </summary>
+    /// <remarks>
+    /// Without a stored robe range MorphMaker's reader sets its robe range to the skin-tight range (DMAP.cs lines
+    /// 102-106), so this gives the value that MorphMaker reads from the data that this map writes. A
+    /// <see cref="RobeMinVal"/> that was set while the robe channel is not present is not written, so it does not
+    /// count here.
+    /// </remarks>
+    public float EffectiveRobeMinVal => Version >= VersionRanges
+        ? HasRobeRange ? RobeMinVal : SkintightMinVal
+        : IsShapeOrNormals == ShapeOrNormals.Shape ? AssumedShapeMinVal : AssumedNormalsMinVal;
+
+    /// <summary>
+    /// The robe delta range that a pixel of the robe layer decodes with, as TS4 MorphMaker gives it (DMAP.cs line
+    /// 60): from version 7 <see cref="RobeDelta"/> when the file stores a robe range and <see cref="SkintightDelta"/>
+    /// when it does not, else 0.4 for a shape map and 1.5 for a normals map. Read-only, see
+    /// <see cref="EffectiveRobeMinVal"/>.
+    /// </summary>
+    public float EffectiveRobeDelta => Version >= VersionRanges
+        ? HasRobeRange ? RobeDelta : SkintightDelta
+        : IsShapeOrNormals == ShapeOrNormals.Shape ? AssumedShapeDelta : AssumedNormalsDelta;
+
     /// <summary>Byte count of one pixel layer of a scan line, uncompressed or compressed: <see cref="B1"/> from version 9, otherwise 3.</summary>
     public int BytesPerLayer => Version >= VersionLayerBytes ? B1 : 3;
 
@@ -205,13 +298,14 @@ public sealed class DeformerMapResource : TypedResource
     /// <inheritdoc/>
     public DeformerMapResource(ResourceKey key, ReadOnlyMemory<byte> data) : base(key, data) { }
 
-    private bool HasRobeRange => Version >= VersionSpecies && HasRobeChannel == RobeChannel.Present;
+    private bool HasRobeRange => Version >= VersionRanges && HasRobeChannel == RobeChannel.Present;
 
-    // Legacy header (39 bytes) plus Species and the skin-tight range (v7), the robe range (v7, robe present)
+    // Legacy header (39 bytes) plus Species (v6), the skin-tight range (v7), the robe range (v7, robe present)
     // and B1-B3 (v9).
     private int HeaderSize =>
         LegacyHeaderSize
-        + (Version >= VersionSpecies ? 12 : 0)
+        + (Version >= VersionSpecies ? 4 : 0)
+        + (Version >= VersionRanges ? 8 : 0)
         + (HasRobeRange ? 8 : 0)
         + (Version >= VersionLayerBytes ? 3 : 0);
 
@@ -226,7 +320,8 @@ public sealed class DeformerMapResource : TypedResource
         if (data.Length < LegacyHeaderSize) // Minimum header size
             throw new InvalidDataException($"DeformerMapResource data too short: {data.Length} bytes");
 
-        // Source: DeformerMapResource.cs lines 71-82 (legacy fields); version 7/9 additions per the class remarks.
+        // Source: DeformerMapResource.cs lines 71-82 (legacy fields); version 6 to 9 additions per the class remarks
+        // (MorphMaker DMAP.cs lines 81-108 for versions 6 to 8).
         int offset = 0;
         Version = BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
         offset += 4;
@@ -234,7 +329,10 @@ public sealed class DeformerMapResource : TypedResource
             throw new UnsupportedResourceVersionException("DMAP", Version, MaxSupportedVersion);
 
         // Shortest header for this version (the robe range is checked once the robe byte is known).
-        int minHeader = LegacyHeaderSize + (Version >= VersionSpecies ? 12 : 0) + (Version >= VersionLayerBytes ? 3 : 0);
+        int minHeader = LegacyHeaderSize
+            + (Version >= VersionSpecies ? 4 : 0)
+            + (Version >= VersionRanges ? 8 : 0)
+            + (Version >= VersionLayerBytes ? 3 : 0);
         if (data.Length < minHeader)
             throw new InvalidDataException($"DeformerMapResource version {Version} data too short: {data.Length} bytes");
 
@@ -271,7 +369,7 @@ public sealed class DeformerMapResource : TypedResource
         offset += 4;
         HasRobeChannel = (RobeChannel)data[offset++];
 
-        if (Version >= VersionSpecies)
+        if (Version >= VersionRanges)
         {
             SkintightMinVal = BinaryPrimitives.ReadSingleLittleEndian(data[offset..]);
             offset += 4;
@@ -286,6 +384,12 @@ public sealed class DeformerMapResource : TypedResource
                 RobeDelta = BinaryPrimitives.ReadSingleLittleEndian(data[offset..]);
                 offset += 4;
             }
+        }
+        else
+        {
+            // The file holds no range: the stored properties are 0, not the range of a new map.
+            SkintightMinVal = 0;
+            SkintightDelta = 0;
         }
 
         int totalBytes = BinaryPrimitives.ReadInt32LittleEndian(data[offset..]);
@@ -326,7 +430,12 @@ public sealed class DeformerMapResource : TypedResource
                 throw new InvalidDataException($"Invalid width: {width}");
         }
 
-        bool allowEmpty = Version >= VersionSpecies;
+        // From version 7 the game decides the rules of a scan line (flag 0, 1 or 2, and 2 is always the empty line of
+        // 3 bytes). Version 8 follows them, because MorphMaker gives it the layout of version 7. Version 6 keeps the
+        // rules before version 7, where the stored size tells an empty line from a compressed line with flag 2 (see
+        // ScanLine.Parse): MorphMaker reads flag 2 as NoData in version 6 too (DMAP.cs lines 344-349), which is the
+        // empty line of 3 bytes, and its code holds no other rule for version 6.
+        bool allowEmpty = Version >= VersionRanges;
         int bytesPerLayer = BytesPerLayer;
         for (int i = 0; i < numScanLines; i++)
         {
@@ -383,7 +492,7 @@ public sealed class DeformerMapResource : TypedResource
     {
         if (!IsSupportedVersion(Version))
             throw new InvalidOperationException(
-                $"DMAP version 0x{Version:X} has no known layout and cannot be written. Set Version to 5 or lower, or to 7 or 9.");
+                $"DMAP version 0x{Version:X} has no known layout and cannot be written. Set Version to 9 or lower.");
 
         CheckFieldsThatTheVersionDoesNotStore();
 
@@ -393,11 +502,15 @@ public sealed class DeformerMapResource : TypedResource
         if (ScanLines is null)
             throw new InvalidOperationException("DMAP ScanLines is null. Set it to a list of scan lines.");
         // Every version stores an empty line (3 bytes, flag 2). Before version 7 the reader takes it from its stored
-        // size, so the writer refuses it in no version (see the remarks of ScanLine).
+        // size, so the writer refuses it in no version (see the remarks of ScanLine). A line with OtherFlag (a flag of
+        // 3 or more, 4 bytes) only versions before 7 store: from version 7 the reader refuses such a flag.
         for (int i = 0; i < ScanLines.Count; i++)
         {
             var line = ScanLines[i]
                 ?? throw new InvalidOperationException($"DMAP scan line {i} is null. Remove it or set a scan line.");
+            if (line.OtherFlag != 0 && Version >= VersionRanges)
+                throw new InvalidOperationException(
+                    $"DMAP scan line {i}: OtherFlag is {line.OtherFlag}, but from version 7 the flag of a line is 0, 1 or 2, and version {Version} cannot store it. Set OtherFlag to 0 (and give the line the fields of its kind), or set Version to 6 or lower.");
             string? nullArray = line.UncompressedPixels is null ? nameof(ScanLine.UncompressedPixels)
                 : line.PixelPosIndexes is null ? nameof(ScanLine.PixelPosIndexes)
                 : line.DataPosIndexes is null ? nameof(ScanLine.DataPosIndexes)
@@ -454,13 +567,13 @@ public sealed class DeformerMapResource : TypedResource
             // For the same reason the first pass takes a line with 2 layers before a line with 1 layer: a width or a
             // B1 that fits the line that needs the most bytes fits every line.
             bool twoLayerLineCannotFit = (width * 2 * bytesPerLayer) + 4 > ushort.MaxValue
-                && ScanLines.Exists(l => !l.IsEmpty && !l.IsCompressed && l.RobeChannel == RobeChannel.Present);
+                && ScanLines.Exists(l => !l.IsEmpty && !l.IsCompressed && l.OtherFlag == 0 && l.RobeChannel == RobeChannel.Present);
             for (int pass = 0; pass < 2; pass++)
             {
                 for (int i = 0; i < ScanLines.Count; i++)
                 {
                     var line = ScanLines[i];
-                    if (line.IsEmpty || line.IsCompressed)
+                    if (line.IsEmpty || line.IsCompressed || line.OtherFlag != 0)
                         continue;
                     bool robe = line.RobeChannel == RobeChannel.Present;
                     long expected = width * (robe ? 2 : 1) * bytesPerLayer;
@@ -553,7 +666,7 @@ public sealed class DeformerMapResource : TypedResource
         BinaryPrimitives.WriteUInt32LittleEndian(span[offset..], MaxRow);
         offset += 4;
         span[offset++] = (byte)HasRobeChannel;
-        if (Version >= VersionSpecies)
+        if (Version >= VersionRanges)
         {
             BinaryPrimitives.WriteSingleLittleEndian(span[offset..], SkintightMinVal);
             offset += 4;
@@ -572,7 +685,8 @@ public sealed class DeformerMapResource : TypedResource
         // data that follows: every real game deformer map (versions 5, 7 and 9) stores the remaining byte count
         // here. Legacy reads it only as a zero/non-zero flag (lines 83-96) but writes scanLines.Length (line 115),
         // so legacy does not round-trip game files. Writing the byte size is equally valid for the legacy reader
-        // (zero iff there are no scan lines) and reproduces the game data byte for byte.
+        // (zero iff there are no scan lines) and reproduces the game data byte for byte. TS4 MorphMaker writes the
+        // byte size too (DMAP.cs lines 281-286).
         BinaryPrimitives.WriteInt32LittleEndian(span[offset..], size - headerSize);
         offset += 4;
 
@@ -595,7 +709,7 @@ public sealed class DeformerMapResource : TypedResource
         long common = 0;
         foreach (var line in ScanLines)
         {
-            if (line.IsEmpty || line.IsCompressed)
+            if (line.IsEmpty || line.IsCompressed || line.OtherFlag != 0)
                 continue;
             long perLayer = width * (line.RobeChannel == RobeChannel.Present ? 2 : 1);
             long length = line.UncompressedPixels.Length;
@@ -612,8 +726,10 @@ public sealed class DeformerMapResource : TypedResource
     // Planned difference from legacy: s4pi has a single layout (DeformerMapResource.cs lines 67-121) with none of these
     // fields. TS4 MorphMaker writes the species from version 6 and the ranges from version 7 (DMAP.cs lines 262 and
     // 270-279) and drops them without notice for a lower version. This writer refuses a value that the version does not store and that
-    // is not the value that the reader gives for that version: Species and the skin-tight range below version 7 (the
-    // reader gives Species.Invalid and 0), and B1, B2 and B3 below version 9 (the reader gives 3, 0 and 0). So a
+    // is not the value that the reader gives for that version: Species below version 6 (the reader gives
+    // Species.Invalid), the skin-tight range below version 7 (the reader gives 0), and B1, B2 and B3 below version 9
+    // (the reader gives 3, 0 and 0). The ranges that MorphMaker assumes before version 7 are not stored, so the check
+    // compares the stored properties with 0 and not with those ranges (see EffectiveSkintightMinVal). So a
     // change of Version to a lower one cannot lose these values on save. A float is compared by its bits, because the
     // reader gives +0 and a -0 would also be lost. A map that was read from the file holds these values, so it saves
     // with no edit. The refusal comes here and not in a setter, because these were plain properties in 0.7.0
@@ -626,13 +742,14 @@ public sealed class DeformerMapResource : TypedResource
     // and in MorphMaker (DMAP.cs lines 274-278). DECISIONS.md D-0025 lists the case.
     private void CheckFieldsThatTheVersionDoesNotStore()
     {
-        if (Version < VersionSpecies)
+        if (Version < VersionSpecies && Species != Species.Invalid)
+            throw new InvalidOperationException(
+                $"DMAP version {Version} does not store Species, so the value {Species} ({(uint)Species}) would be lost. Set Version to 6, 7, 8 or 9, or set Species to Invalid (0).");
+
+        if (Version < VersionRanges)
         {
-            if (Species != Species.Invalid)
-                throw new InvalidOperationException(
-                    $"DMAP version {Version} does not store Species, so the value {Species} ({(uint)Species}) would be lost. Set Version to 7 or 9, or set Species to Invalid (0).");
-            CheckZero(SkintightMinVal, nameof(SkintightMinVal), "7 or 9");
-            CheckZero(SkintightDelta, nameof(SkintightDelta), "7 or 9");
+            CheckZero(SkintightMinVal, nameof(SkintightMinVal), "7, 8 or 9");
+            CheckZero(SkintightDelta, nameof(SkintightDelta), "7, 8 or 9");
         }
 
         if (Version < VersionLayerBytes)
@@ -756,11 +873,22 @@ public enum RobeChannel : byte
 /// in the installed game. Uncompressed lines hold <c>bytesPerLayer</c> bytes per pixel, doubled when the robe
 /// channel is present (legacy: 3 or 6, lines 225-235; version 9 maps take it from <see cref="DeformerMapResource.B1"/>).
 /// <para>
-/// Before version 7 the stored size decides what a flag of 2 is. With the stored size 3 the line is empty, as TS4
-/// MorphMaker reads it (legacy_references/TS4MorphMaker/src/DMAP.cs lines 344-349): s4pi cannot read such a line,
-/// because a compressed line has at least 5 bytes. With the size of a compressed line it is a compressed line, as
-/// s4pi reads it (<c>ReadBoolean</c>), and the writer stores its flag as 1. The writer stores an empty line in every
-/// version, so an unedited map gives back its bytes.
+/// Before version 7 (versions 0 to 6) the reading of TS4 MorphMaker comes first, and the s4pi reading is the fallback
+/// for a line that the MorphMaker reading does not read to its stored size. MorphMaker casts the flag to its
+/// <c>CompressionType</c> (legacy_references/TS4MorphMaker/src/DMAP.cs lines 341-376): 0 is uncompressed, 1 compressed,
+/// 2 a line with no data (the size and the flag, 3 bytes), and any other value a line of the size, the flag and the
+/// robe-channel byte (4 bytes) with no data. s4pi reads every flag other than 0 as a compressed line
+/// (<c>ReadBoolean</c>), and a compressed line has at least 5 bytes. So the stored size decides:
+/// <list type="bullet">
+/// <item>Flag 2 with the stored size 3 is an empty line (<see cref="IsEmpty"/>), as MorphMaker reads it.</item>
+/// <item>A flag of 3 or more with the stored size 4 is a line with no data that keeps its flag
+/// (<see cref="OtherFlag"/>) and its robe-channel byte, as MorphMaker reads and writes it (lines 428-445).</item>
+/// <item>Flag 2 or a flag of 3 or more with the size of a compressed line (5 bytes or more) is a compressed line, as
+/// s4pi reads it, and the writer stores its flag as 1. MorphMaker would read only 3 or 4 bytes of such a line and then
+/// read the rest as the next line, so its reading does not read a file with such a line.</item>
+/// </list>
+/// The writer stores an empty line in every version and a line with <see cref="OtherFlag"/> before version 7, so an
+/// unedited map gives back its bytes.
 /// </para>
 /// <para>
 /// Each kind of line stores only its own fields. An empty line stores no <see cref="IsCompressed"/>, no
@@ -779,6 +907,9 @@ public sealed class ScanLine
 
     /// <summary>Stored data size of an empty scan line: its 3 header bytes.</summary>
     private const ushort EmptyLineDataSize = 3;
+
+    /// <summary>Stored data size of a line with <see cref="OtherFlag"/>: the size, the flag and the robe byte.</summary>
+    private const int OtherFlagLineDataSize = 4;
 
     /// <summary>Smallest stored data size of a compressed scan line: 4 header bytes and numIndexes.</summary>
     private const int MinCompressedLineDataSize = 5;
@@ -810,6 +941,19 @@ public sealed class ScanLine
     /// its stored size (see the remarks of <see cref="ScanLine"/>).
     /// </summary>
     public bool IsEmpty { get; set; }
+
+    /// <summary>
+    /// The stored "is compressed" value of a line whose value names no kind of line (3 to 255), or 0 for every other
+    /// line. Such a line is 4 bytes: the stored size 4, this value and the <see cref="RobeChannel"/> byte, with no
+    /// pixel data. Only versions before 7 store it, as TS4 MorphMaker reads and writes it (see the remarks of
+    /// <see cref="ScanLine"/>). The image of such a line is 0x80 (no delta), as for an empty line.
+    /// </summary>
+    /// <remarks>
+    /// The writer refuses a value of 1 or 2 (set <see cref="IsCompressed"/> or <see cref="IsEmpty"/> instead), a value
+    /// other than 0 together with <see cref="IsEmpty"/> or <see cref="IsCompressed"/>, and a value other than 0 from
+    /// version 7, where the flag of a line is 0, 1 or 2 (<see cref="InvalidOperationException"/>).
+    /// </remarks>
+    public byte OtherFlag { get; set; }
 
     /// <summary>Robe channel status for this scan line.</summary>
     public RobeChannel RobeChannel { get; set; }
@@ -860,8 +1004,9 @@ public sealed class ScanLine
     /// <param name="bytesPerLayer">Bytes per pixel layer in uncompressed lines (3 before version 9).</param>
     /// <param name="allowEmpty">
     /// True for the rules of version 7 and later: the stored "is compressed" value is 0, 1 or 2, and 2 is always an
-    /// empty line. False for the rules before version 7: any value other than 0 is a compressed line, as s4pi reads it,
-    /// except a value of 2 with the stored size 3, which can only be an empty line.
+    /// empty line. False for the rules before version 7: a value of 2 with the stored size 3 is an empty line, a value
+    /// of 3 or more with the stored size 4 is a line with no data (<see cref="OtherFlag"/>), as TS4 MorphMaker reads
+    /// them, and any other value than 0 is a compressed line, as s4pi reads it.
     /// </param>
     public static ScanLine Parse(ReadOnlySpan<byte> data, ref int offset, int width, int bytesPerLayer, bool allowEmpty)
     {
@@ -876,19 +1021,40 @@ public sealed class ScanLine
         if (allowEmpty && flag > EmptyFlag)
             throw new InvalidDataException($"Invalid scan line compression value: {flag}");
 
-        // Before version 7 the stored size decides what a flag of 2 is. s4pi reads the flag with ReadBoolean, so it
-        // reads such a line as compressed: the robe byte, numIndexes, the index table, and then
+        // Before version 7 the reading of TS4 MorphMaker comes first, and the stored size decides which reading reads
+        // a line with a flag other than 0 and 1. MorphMaker casts the flag to CompressionType
+        // (legacy_references/TS4MorphMaker/src/DMAP.cs lines 341-376, written back at lines 428-445): for 2 (NoData)
+        // it reads no byte after the flag, and writes the stored size 3 for such a line (lines 727-732); for 3 or
+        // more (neither None, RLE nor NoData) it reads the robe byte and no data, and writes back the size, the flag
+        // and the robe byte. It ignores the stored size. s4pi reads the flag with ReadBoolean, so it reads every
+        // such line as compressed: the robe byte, numIndexes, the index table, and then
         // scanLineDataSize - (5 + 4 * numIndexes) bytes of runs, computed in 32 bits without a sign
         // (legacy_references/Sims4Tools/s4pi Wrappers/CASPartResource/DeformerMapResource.cs lines 220-245). A
         // compressed line therefore has at least 5 bytes, and with a smaller stored size the s4pi subtraction wraps
-        // and the allocation of the runs throws. TS4 MorphMaker reads a flag of 2 as a line with no data in every
-        // version: it reads no byte after the flag and writes the stored size 3 for such a line
-        // (legacy_references/TS4MorphMaker/src/DMAP.cs lines 344-349 and 727-732). So a line with flag 2 and the
-        // stored size 3 can only be an empty line, and a line with flag 2 and the size of a compressed line is a
-        // compressed line, as s4pi reads it. The sizes 0 to 2 and 4 fit neither kind (s4pi fails on them, and the
-        // version 7 reader refuses an empty line of another size), so they are refused.
-        // Planned difference from legacy: s4pi cannot read the empty line before version 7 (its reader throws), and
-        // this reader takes it, as MorphMaker does, so that a map that MorphMaker wrote opens and gives back its bytes.
+        // and the allocation of the runs throws.
+        // - Flag 2 with the stored size 3 and a flag of 3 or more with the stored size 4: the MorphMaker reading takes
+        //   exactly the stored size, and s4pi cannot read the line. This reader takes the MorphMaker reading.
+        // - Flag 2 or 3 or more with the stored size of a compressed line (5 or more): the MorphMaker reading takes 3
+        //   or 4 bytes and reads the rest of the line as the next line, so it does not read the file. The s4pi
+        //   reading does, and this reader takes it (a compressed line, written back with the flag 1).
+        // - Other sizes (0 to 2 and 4 for flag 2, 0 to 3 for a flag of 3 or more): the MorphMaker reading does not
+        //   take the stored size, which the writer computes again (ScanLineDataSize), so a save would change it, and
+        //   s4pi fails on them. They are refused, as the version 7 reader refuses an empty line of another size.
+        // Planned difference from legacy: s4pi cannot read these two lines with no data before version 7 (its reader
+        // throws), and this reader takes them, as MorphMaker does, so that such a map opens and gives back its bytes.
+        if (!allowEmpty && flag > EmptyFlag && storedSize < MinCompressedLineDataSize)
+        {
+            if (storedSize != OtherFlagLineDataSize)
+                throw new InvalidDataException(
+                    $"Scan line with compression value {flag} has data size {storedSize}: a line with no data has {OtherFlagLineDataSize} and a compressed line at least {MinCompressedLineDataSize}");
+            if (offset + OtherFlagLineDataSize > data.Length)
+                throw new InvalidDataException("Unexpected end of data while parsing scan line header");
+            scanLine.OtherFlag = flag;
+            scanLine.RobeChannel = (RobeChannel)data[offset + 3];
+            offset += OtherFlagLineDataSize;
+            return scanLine;
+        }
+
         if (flag == EmptyFlag)
         {
             if (storedSize == EmptyLineDataSize)
@@ -1001,8 +1167,12 @@ public sealed class ScanLine
         BinaryPrimitives.WriteUInt16LittleEndian(buffer[offset..], (ushort)ScanLineDataSize);
         offset += 2;
 
-        buffer[offset++] = IsCompressed ? (byte)1 : (byte)0;
+        // A line with OtherFlag keeps its flag and its robe byte, as TS4 MorphMaker writes it (DMAP.cs lines 428-445).
+        buffer[offset++] = OtherFlag != 0 ? OtherFlag : IsCompressed ? (byte)1 : (byte)0;
         buffer[offset++] = (byte)RobeChannel;
+
+        if (OtherFlag != 0)
+            return;
 
         if (!IsCompressed)
         {
@@ -1052,7 +1222,17 @@ public sealed class ScanLine
 
     private void ValidateForWrite(string line)
     {
-        if (IsEmpty)
+        // A line with OtherFlag is the line of a flag of 3 or more that only the TS4 MorphMaker reading reads (see the
+        // remarks of ScanLine). The flags 1 and 2 have their own kinds of line, so they cannot be stored here, and a
+        // line cannot be of two kinds.
+        if (OtherFlag is 1 or EmptyFlag)
+            throw new InvalidOperationException(
+                $"{line}: OtherFlag is {OtherFlag}, which names a compressed line (1) or an empty line (2). Set OtherFlag to 0 and set {(OtherFlag == 1 ? "IsCompressed" : "IsEmpty")} to true, or set OtherFlag to a value from 3 to 255.");
+        if (OtherFlag != 0 && (IsEmpty || IsCompressed))
+            throw new InvalidOperationException(
+                $"{line}: OtherFlag is {OtherFlag} and {(IsEmpty ? "IsEmpty" : "IsCompressed")} is true, but a line is of one kind only. Set OtherFlag to 0, or set {(IsEmpty ? "IsEmpty" : "IsCompressed")} to false.");
+
+        if (IsEmpty || OtherFlag != 0)
             return;
 
         if (IsCompressed && (PixelPosIndexes.Length != NumIndexes || DataPosIndexes.Length != NumIndexes))
@@ -1074,6 +1254,10 @@ public sealed class ScanLine
         // Empty line: size(2) + flag(1)
         if (IsEmpty)
             return 3;
+
+        // Line with OtherFlag: size(2) + flag(1) + robeChannel(1), no data
+        if (OtherFlag != 0)
+            return OtherFlagLineDataSize;
 
         // Header: size(2) + isCompressed(1) + robeChannel(1) = 4
         int size = 4;
