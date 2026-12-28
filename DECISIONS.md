@@ -144,10 +144,11 @@ cases, each stated in the code:
 - An SMOD with no object entry (object count 0), which is what s4pi and TS4Tools 0.7.0 write for an SMOD made from
   an empty resource: this is a repair and not a refusal. The reader takes it with the body after the header, and the
   writer gives it the one object entry that all game data has. So `ts4tools scan --roundtrip` reports such a file as
-  `roundtrip-mismatch`. It is not `legacy-normalized`: that class is for a field that the legacy writer always
-  computes again at its place (`LegacyNormalization`; the writer of s4pi, or the writer of TS4 MorphMaker for the
-  object entry of a BOND in its header layout, D-0024). The repair adds an object entry of 8 bytes and changes the
-  object count, so it is no such field. No game or sample mod SMOD has the count 0.
+  `roundtrip-mismatch`. It is not `legacy-normalized`: that class is for what the legacy writer always writes again
+  in place of a stored value (`LegacyNormalization`: a field, and for an RCOL with several chunks the padding
+  between them). The legacy writer of that class is the one of s4pi, or the one of TS4 MorphMaker for the object
+  entry of a BOND in its header layout (D-0024). For an SMOD it is the one of s4pi, which writes the stored object
+  entries, so it writes the count 0 again. No game or sample mod SMOD has the count 0.
 
 Options that were not taken:
 
