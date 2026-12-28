@@ -1,4 +1,5 @@
 // Source: legacy_references/Sims4Tools/s4pi Wrappers/s4piRCOLChunks/SlotAdjust.cs
+// Source: legacy_references/TS4MorphMaker/src/BOND.cs lines 30-36, 81-87, 112-118 and 145-211
 
 using TS4Tools.Wrappers.MeshChunks;
 
@@ -24,13 +25,23 @@ public sealed class SlotAdjustment : IEquatable<SlotAdjustment>
     public MeshVector4 Quaternion { get; set; }
 
     /// <summary>
-    /// Creates a new slot adjustment with identity transform.
+    /// Creates a new slot adjustment with every value 0: slot hash 0, offset (0, 0, 0), scale (0, 0, 0) and
+    /// quaternion (0, 0, 0, 0). This is the adjustment that changes nothing, as TS4 MorphMaker reads it.
     /// </summary>
+    /// <remarks>
+    /// Planned difference from legacy: s4pi (SlotAdjust.cs, the Adjustment constructor) and TS4Tools 0.7.0 start with
+    /// scale (1, 1, 1) and quaternion (0, 0, 0, 1). TS4 MorphMaker starts with all zeros (the default constructor of
+    /// BoneAdjust, legacy_references/TS4MorphMaker/src/BOND.cs line 174). It reads the scale as a delta that it adds
+    /// to 1, and an empty quaternion as the identity (legacy_references/TS4MorphMaker/src/MakeBoneDelta.cs lines
+    /// 314-320). Game data holds both forms (about 17,200 adjustments with scale 0 and quaternion 0, about 9,400 with
+    /// scale 1 and quaternion (0, 0, 0, 1)), so no game data decides, and MorphMaker wins (DECISIONS.md D-0024).
+    /// </remarks>
     public SlotAdjustment()
     {
+        // Source: BOND.cs line 174 (BoneAdjust(): every field keeps the default 0)
         Offset = MeshVector3.Zero;
-        Scale = MeshVector3.One;
-        Quaternion = new MeshVector4(0, 0, 0, 1); // Identity
+        Scale = MeshVector3.Zero;
+        Quaternion = new MeshVector4(0, 0, 0, 0);
     }
 
     /// <summary>
@@ -100,19 +111,20 @@ public sealed class SlotAdjustment : IEquatable<SlotAdjustment>
 /// 191-211 (writer).
 /// </para>
 /// <para>
-/// Names of the RCOL header fields. The s4pi RCOL reader reads version, publicChunks, unused, externalCount and
-/// chunkCount (legacy_references/Sims4Tools/s4pi Wrappers/GenericRCOLResource/GenericRCOLResource.cs lines 75-79).
-/// MorphMaker reads version, public, external, delayLoad and object counts (BOND.cs lines 68-72). All 2,036 BOND
-/// resources of the game hold 3, 1, 0, 0, 1, so both readings agree on game data. The s4pi reading is the rule here.
+/// The header of a BOND resource (the part before this block) is read by <see cref="RcolResource"/>. The two
+/// references read it in different ways, and TS4 MorphMaker wins: see <see cref="RcolResource.HeaderLayout"/> and
+/// <see cref="RcolHeaderLayout"/>.
 /// </para>
 /// <para>
-/// Two forms of the transform of an adjustment occur in game data. About 17.6 thousand adjustments store scale
+/// Two forms of the transform of an adjustment occur in game data. About 17.2 thousand adjustments store scale
 /// (0, 0, 0) and quaternion (0, 0, 0, 0). That is the default of the MorphMaker class BoneAdjust, which reads the scale
 /// as a delta (scale + 1, MakeBoneDelta.cs line 320) and an empty quaternion as the identity (MakeBoneDelta.cs lines
-/// 314-316). About 9.4 thousand store scale (1, 1, 1) and quaternion (0, 0, 0, 1), which is the default of
-/// <see cref="SlotAdjustment"/>. The meaning of the two forms is not verified, so this class keeps the values as stored.
+/// 314-316). About 9.4 thousand store scale (1, 1, 1) and quaternion (0, 0, 0, 1), which was the default of
+/// <see cref="SlotAdjustment"/> up to TS4Tools 0.7.0 (s4pi). A new <see cref="SlotAdjustment"/> now has the
+/// MorphMaker form. The meaning of the two forms is not verified, so this class keeps the values as stored.
 /// The MorphMaker writer stores W as 0 when none of X, Y and Z is above 0 (BOND.cs lines 203-210). This class writes W
-/// as stored.
+/// as stored, a planned difference from MorphMaker that game data decides: about 9,400 game adjustments store
+/// (0, 0, 0, 1), and the MorphMaker rule would change each of them on save.
 /// </para>
 /// </remarks>
 public sealed class BondBlock : RcolBlock
@@ -139,7 +151,16 @@ public sealed class BondBlock : RcolBlock
     /// </remarks>
     public uint Version { get; set; } = 1;
 
-    /// <summary>List of slot adjustments.</summary>
+    /// <summary>
+    /// The most adjustments that the reader takes and the writer writes (a check of TS4Tools: neither reference
+    /// limits the count).
+    /// </summary>
+    internal const int MaxAdjustmentCount = 10000;
+
+    /// <summary>
+    /// List of slot adjustments. The writer refuses a null item and more than 10,000 items, which the reader would
+    /// refuse.
+    /// </summary>
     public List<SlotAdjustment> Adjustments { get; } = [];
 
     /// <summary>
@@ -181,7 +202,7 @@ public sealed class BondBlock : RcolBlock
         int count = BinaryPrimitives.ReadInt32LittleEndian(data[pos..]);
         pos += 4;
 
-        if (count < 0 || count > 10000)
+        if (count < 0 || count > MaxAdjustmentCount)
             throw new InvalidDataException($"Invalid BOND adjustment count: {count}");
 
         // Read adjustments
@@ -199,8 +220,20 @@ public sealed class BondBlock : RcolBlock
     /// Serializes the BOND block back to bytes.
     /// Source: SlotAdjust.cs UnParse() lines 71-83
     /// </summary>
+    /// <remarks>
+    /// Planned difference from legacy: s4pi (SlotAdjust.cs lines 71-83) and TS4 MorphMaker (BOND.cs lines 112-118)
+    /// write any list. This writer refuses a list that its reader refuses (more than 10,000 items) and a null item,
+    /// so that a save never gives a block that cannot be opened again (DECISIONS.md D-0025).
+    /// </remarks>
     public override ReadOnlyMemory<byte> Serialize()
     {
+        if (Adjustments.Count > MaxAdjustmentCount)
+            throw new InvalidOperationException(
+                $"BOND has {Adjustments.Count} adjustments, and the reader takes at most {MaxAdjustmentCount}. Remove items from Adjustments.");
+        int nullIndex = Adjustments.IndexOf(null!);
+        if (nullIndex >= 0)
+            throw new InvalidOperationException($"BOND Adjustments[{nullIndex}] is null. Remove it or set an adjustment.");
+
         // Calculate size: version(4) + count(4) + adjustments(count * 44)
         int size = 8 + (Adjustments.Count * SlotAdjustment.Size);
         byte[] buffer = new byte[size];

@@ -1,3 +1,6 @@
+// Source: legacy_references/Sims4Tools/s4pi Wrappers/GenericRCOLResource/GenericRCOLResource.cs
+// Source: legacy_references/TS4MorphMaker/src/BOND.cs lines 66-119 (the header of a BOND resource)
+
 using TS4Tools.Resources;
 
 namespace TS4Tools.Wrappers;
@@ -7,6 +10,10 @@ namespace TS4Tools.Wrappers;
 /// RCOL resources contain one or more chunks, each identified by a TGI block.
 /// Source: GenericRCOLResource.cs from legacy s4pi Wrappers/GenericRCOLResource/
 /// </summary>
+/// <remarks>
+/// A BOND resource (type 0x0355E0A6) can have the header layout of TS4 MorphMaker, which the reader takes first. See
+/// <see cref="HeaderLayout"/>. Every other type is read and written as s4pi does.
+/// </remarks>
 public sealed class RcolResource : TypedResource, IWriterCheck
 {
     /// <summary>
@@ -30,6 +37,7 @@ public sealed class RcolResource : TypedResource, IWriterCheck
     private uint _version;
     private int _publicChunksCount;
     private uint _unused;
+    private RcolHeaderLayout _headerLayout;
     // Set by each edit of the header and of the lists (MarkEdited), and by AddChunkSilently, with which a wrapper
     // builds a default resource.
     private bool _edited;
@@ -77,8 +85,11 @@ public sealed class RcolResource : TypedResource, IWriterCheck
     }
 
     /// <summary>
-    /// Unknown/unused field, preserved for round-trip.
-    /// Source: GenericRCOLResource.cs lines 48-50
+    /// Unknown/unused field, preserved for round-trip. With <see cref="HeaderLayout"/>
+    /// <see cref="RcolHeaderLayout.ContextData"/> (a BOND only) it is the external key count of TS4 MorphMaker: the
+    /// number of keys at the start of <see cref="ExternalResources"/> that are external keys. The keys after them are
+    /// the delay-load keys.
+    /// Source: GenericRCOLResource.cs lines 48-50; legacy_references/TS4MorphMaker/src/BOND.cs lines 70 and 75-76
     /// </summary>
     public uint Unused
     {
@@ -93,9 +104,59 @@ public sealed class RcolResource : TypedResource, IWriterCheck
     }
 
     /// <summary>
-    /// External resources referenced by this RCOL.
+    /// External resources referenced by this RCOL. With <see cref="HeaderLayout"/>
+    /// <see cref="RcolHeaderLayout.ContextData"/> (a BOND only) the list holds the external keys of TS4 MorphMaker
+    /// (the first <see cref="Unused"/> keys), then its delay-load keys.
     /// </summary>
     public IReadOnlyList<RcolTgiBlock> ExternalResources => _externalResources;
+
+    /// <summary>
+    /// The layout of the header: <see cref="RcolHeaderLayout.Rcol"/> (s4pi) or <see cref="RcolHeaderLayout.ContextData"/>
+    /// (TS4 MorphMaker, a BOND resource only).
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Planned difference from legacy: s4pi reads every RCOL with its own header (GenericRCOLResource.cs lines 75-85).
+    /// TS4 MorphMaker reads the header of a BOND as a ContexData header (legacy_references/TS4MorphMaker/src/BOND.cs
+    /// lines 66-80): version, public, external, delay-load and object counts, then the three key lists and the
+    /// object entries. All 2,036 BOND resources of the game and all sample mods hold the counts 3, 1, 0, 0, 1, which
+    /// both layouts read with the same bytes, so no game data decides. MorphMaker is the first reference for the
+    /// formats that it reads (DECISIONS.md D-0024), so the reader of a BOND takes
+    /// <see cref="RcolHeaderLayout.ContextData"/> when that layout reads the data to the end, and takes
+    /// <see cref="RcolHeaderLayout.Rcol"/> only for a BOND that it does not read, so that a BOND that s4pi or
+    /// TS4Tools 0.7.0 wrote still opens. The value keeps the layout that was read, so the writer writes it again.
+    /// </para>
+    /// <para>
+    /// The ContexData reading keeps the checks of the s4pi reading. It also needs one public key and one object:
+    /// MorphMaker writes one object (BOND.cs line 105) and reads one body after the object entries (lines 81-87), and
+    /// this class gives each chunk one key, so the one public key is the key of the one chunk. The chunk is always read
+    /// as a <see cref="BondBlock"/>, whatever the type of the public key, as MorphMaker reads it. As the s4pi reading of
+    /// one chunk, it ignores the stored position and length of the object (MorphMaker ignores them too), and the writer
+    /// writes the real values.
+    /// </para>
+    /// <para>
+    /// The writer refuses (<see cref="InvalidOperationException"/>, when <see cref="TypedResource.Data"/> is read)
+    /// <see cref="RcolHeaderLayout.ContextData"/> for a type other than BOND, for another number of chunks than one,
+    /// for a <see cref="PublicChunksCount"/> other than 1, for an <see cref="Unused"/> above the number of
+    /// <see cref="ExternalResources"/>, and for a chunk that is not a <see cref="BondBlock"/>. For a BOND with
+    /// <see cref="RcolHeaderLayout.Rcol"/> it refuses data that the ContexData layout also reads with other values
+    /// (an <see cref="Unused"/> other than 0, or a chunk that is not a <see cref="BondBlock"/>), because the reader
+    /// takes that layout first. Such data never comes from the reader of an unedited BOND, except a contrived file
+    /// whose BOND body in the s4pi reading has bytes after its last adjustment that the writer drops (as s4pi and
+    /// TS4Tools 0.7.0 do), and that the ContexData layout reads once they are gone.
+    /// </para>
+    /// </remarks>
+    public RcolHeaderLayout HeaderLayout
+    {
+        get => _headerLayout;
+        set
+        {
+            if (_headerLayout == value) return;
+            EnsureEditable();
+            _headerLayout = value;
+            MarkEdited();
+        }
+    }
 
     /// <summary>
     /// The chunks in this RCOL resource.
@@ -134,6 +195,7 @@ public sealed class RcolResource : TypedResource, IWriterCheck
         _externalResources.Clear();
         _chunks.Clear();
         IsValid = false;
+        _headerLayout = RcolHeaderLayout.Rcol;
 
         if (data.Length < MinHeaderSize)
         {
@@ -141,6 +203,115 @@ public sealed class RcolResource : TypedResource, IWriterCheck
             return;
         }
 
+        if (!IsBond)
+        {
+            ParseRcolLayout(data);
+            return;
+        }
+
+        // A BOND: the ContexData layout of TS4 MorphMaker first, the RCOL layout of s4pi only for data that the
+        // ContexData layout does not read (see HeaderLayout).
+        string? contextDataFailure = TryReadContextDataLayout(data, out var reading);
+        if (contextDataFailure is null)
+        {
+            _version = reading.Version;
+            _publicChunksCount = 1;
+            _unused = reading.ExternalKeyCount;
+            _externalResources.AddRange(reading.Keys);
+            _chunks.Add(new RcolChunkEntry(reading.ChunkKey, reading.Block, reading.BodyPosition, reading.BodyLength));
+            _headerLayout = RcolHeaderLayout.ContextData;
+            IsValid = true;
+            return;
+        }
+
+        try
+        {
+            ParseRcolLayout(data);
+        }
+        catch (ResourceFormatException rcolError)
+        {
+            throw new ResourceFormatException(
+                $"BOND data fits neither header layout. The ContexData layout of TS4 MorphMaker fails with \"{contextDataFailure}\". " +
+                $"The RCOL layout of s4pi fails with \"{rcolError.Message}\".",
+                rcolError);
+        }
+    }
+
+    private bool IsBond => Key.ResourceType == BondBlock.TypeId;
+
+    // What the ContexData reading of a BOND found. Keys holds the external keys, then the delay-load keys.
+    private readonly record struct ContextDataReading(
+        uint Version, uint ExternalKeyCount, RcolTgiBlock ChunkKey, List<RcolTgiBlock> Keys, BondBlock Block,
+        uint BodyPosition, int BodyLength);
+
+    /// <summary>
+    /// Reads a BOND in the ContexData layout of TS4 MorphMaker. Returns null when the layout reads the data to the end,
+    /// else the reason why it does not. It changes no field, so a failed reading leaves nothing behind.
+    /// </summary>
+    /// <remarks>
+    /// Source: legacy_references/TS4MorphMaker/src/BOND.cs lines 66-88. MorphMaker reads with a BinaryReader and has no
+    /// check of a count against the data. This reading checks each count as the s4pi reading does, and needs the body to
+    /// end at the end of the data (see <see cref="HeaderLayout"/>).
+    /// </remarks>
+    private static string? TryReadContextDataLayout(ReadOnlySpan<byte> data, out ContextDataReading reading)
+    {
+        reading = default;
+
+        // Source: BOND.cs lines 68-72
+        uint version = BinaryPrimitives.ReadUInt32LittleEndian(data);
+        uint publicCount = BinaryPrimitives.ReadUInt32LittleEndian(data[4..]);
+        uint externalCount = BinaryPrimitives.ReadUInt32LittleEndian(data[8..]);
+        uint delayLoadCount = BinaryPrimitives.ReadUInt32LittleEndian(data[12..]);
+        uint objectCount = BinaryPrimitives.ReadUInt32LittleEndian(data[16..]);
+
+        if (publicCount != 1 || objectCount != 1)
+            return $"it holds {publicCount} public keys and {objectCount} objects, and it reads only 1 of each";
+        if (externalCount > MaxExternalCount || delayLoadCount > MaxExternalCount - externalCount)
+            return $"Invalid key counts: {externalCount} external and {delayLoadCount} delay-load keys";
+
+        // Source: BOND.cs lines 73-80: the public, external and delay-load keys (ITG order), then the object entry
+        int keyCount = (int)(externalCount + delayLoadCount);
+        long bodyStart = MinHeaderSize + ((1L + keyCount) * RcolTgiBlock.Size) + 8;
+        if (bodyStart > data.Length)
+            return $"data too short: need {bodyStart} bytes, got {data.Length}";
+
+        int pos = MinHeaderSize;
+        var chunkKey = RcolTgiBlock.Read(data[pos..]);
+        pos += RcolTgiBlock.Size;
+        var keys = new List<RcolTgiBlock>(keyCount);
+        for (int i = 0; i < keyCount; i++)
+        {
+            keys.Add(RcolTgiBlock.Read(data[pos..]));
+            pos += RcolTgiBlock.Size;
+        }
+
+        // The object entry (position, length) is not used: MorphMaker reads the body right after it (lines 81-87), and
+        // the s4pi reading of one chunk takes the rest of the data (GenericRCOLResource.cs lines 86-89).
+        pos += 8;
+
+        // Source: BOND.cs lines 81-87: the body, always a BOND
+        var body = data[pos..];
+        BondBlock block;
+        try
+        {
+            block = new BondBlock(body);
+        }
+        catch (InvalidDataException ex)
+        {
+            return ex.Message;
+        }
+
+        long bodyEnd = (long)pos + 8 + ((long)block.Adjustments.Count * SlotAdjustment.Size);
+        if (bodyEnd != data.Length)
+            return $"the BOND body ends at offset 0x{bodyEnd:X}, before the end of the data at 0x{data.Length:X}";
+
+        reading = new ContextDataReading(version, externalCount, chunkKey, keys, block, (uint)pos, body.Length);
+        return null;
+    }
+
+    // The RCOL layout of s4pi, the only layout of every type but BOND.
+    private void ParseRcolLayout(ReadOnlySpan<byte> data)
+    {
         try
         {
             int pos = 0;
@@ -304,15 +475,24 @@ public sealed class RcolResource : TypedResource, IWriterCheck
 
     private ReadOnlyMemory<byte> WriteParsedState()
     {
+        bool contextData = _headerLayout == RcolHeaderLayout.ContextData;
+        if (contextData)
+            CheckContextDataLayout();
+        else if (_headerLayout != RcolHeaderLayout.Rcol)
+            throw new InvalidOperationException(
+                $"RCOL HeaderLayout {(int)_headerLayout} is not a member of RcolHeaderLayout. Set HeaderLayout to RcolHeaderLayout.Rcol or RcolHeaderLayout.ContextData.");
+
         using var ms = new MemoryStream();
         using var writer = new BinaryWriter(ms);
 
         // Write header
-        // Source: GenericRCOLResource.cs lines 111-117
+        // Source: GenericRCOLResource.cs lines 111-117. The ContexData layout (BOND.cs lines 98-105) stores the same
+        // fields, except that its fourth count holds only the delay-load keys: the external keys (the first Unused
+        // entries of the list) have the third count.
         writer.Write(Version);
         writer.Write(PublicChunksCount);
         writer.Write(Unused);
-        writer.Write(_externalResources.Count);
+        writer.Write(contextData ? _externalResources.Count - (int)Unused : _externalResources.Count);
         writer.Write(_chunks.Count);
 
         // Write chunk TGI blocks
@@ -379,7 +559,37 @@ public sealed class RcolResource : TypedResource, IWriterCheck
             writer.Write(entry.Length);
         }
 
-        return ms.ToArray();
+        byte[] result = ms.ToArray();
+
+        // The reader of a BOND takes the ContexData layout first (see HeaderLayout). RCOL layout data that the
+        // ContexData layout reads with other values would read back with those values, so the writer refuses it. With
+        // Unused 0 and a BondBlock both layouts give the same values from such data.
+        if (IsBond && !contextData && !(Unused == 0 && _chunks is [{ Block: BondBlock }])
+            && TryReadContextDataLayout(result, out _) is null)
+            throw new InvalidOperationException(
+                $"BOND with HeaderLayout Rcol gives data that the ContexData layout of TS4 MorphMaker also reads, and the reader takes that layout first, so the resource would read back with other values. Set HeaderLayout to RcolHeaderLayout.ContextData, or change Unused or the chunks.");
+
+        return result;
+    }
+
+    // Refuses every state that the ContexData layout cannot write or that would read back with other values.
+    private void CheckContextDataLayout()
+    {
+        if (!IsBond)
+            throw new InvalidOperationException(
+                $"RCOL HeaderLayout ContextData is only for a BOND resource (type 0x{BondBlock.TypeId:X8}), and this resource has type 0x{Key.ResourceType:X8}. Set HeaderLayout to RcolHeaderLayout.Rcol.");
+        if (_chunks.Count != 1)
+            throw new InvalidOperationException(
+                $"BOND with HeaderLayout ContextData holds exactly one chunk, and this resource has {_chunks.Count}. Add or remove chunks, or set HeaderLayout to RcolHeaderLayout.Rcol.");
+        if (PublicChunksCount != 1)
+            throw new InvalidOperationException(
+                $"BOND with HeaderLayout ContextData stores one public key (the key of its chunk), and PublicChunksCount is {PublicChunksCount}. Set PublicChunksCount to 1, or set HeaderLayout to RcolHeaderLayout.Rcol.");
+        if (Unused > (uint)_externalResources.Count)
+            throw new InvalidOperationException(
+                $"BOND with HeaderLayout ContextData: Unused is the number of external keys at the start of ExternalResources, and it is {Unused} with {_externalResources.Count} keys in the list. Set Unused to {_externalResources.Count} or less.");
+        if (_chunks[0].Block is not BondBlock)
+            throw new InvalidOperationException(
+                $"BOND with HeaderLayout ContextData reads its chunk as a BondBlock, and the chunk is a {_chunks[0].Block.GetType().Name}. Replace the chunk with a BondBlock, or set HeaderLayout to RcolHeaderLayout.Rcol.");
     }
 
     #region Mutation API
@@ -571,6 +781,15 @@ public sealed class RcolResource : TypedResource, IWriterCheck
     #endregion
 
     /// <inheritdoc/>
+    /// <remarks>
+    /// A new BOND resource is complete, as TS4 MorphMaker makes it (legacy_references/TS4MorphMaker/src/BOND.cs lines
+    /// 30-35 and 90-94): header layout <see cref="RcolHeaderLayout.ContextData"/>, version 3, one public key, no
+    /// external or delay-load key, and one <see cref="BondBlock"/> of body version 1 with no adjustment.
+    /// Planned difference from legacy: s4pi gives a new BOND, as every new RCOL, no chunk. MorphMaker makes the public
+    /// key 0:0:0 (BOND.cs line 92) and sets it to the BOND key of the resource when it saves
+    /// (legacy_references/TS4MorphMaker/src/MakeBoneDelta.cs line 290). This class uses the resource's own key at
+    /// once, because all 2,036 BOND resources of the game hold that key.
+    /// </remarks>
     protected override void InitializeDefaults()
     {
         _version = 3; // Common version
@@ -578,7 +797,16 @@ public sealed class RcolResource : TypedResource, IWriterCheck
         _unused = 0;
         _externalResources.Clear();
         _chunks.Clear();
+        _headerLayout = RcolHeaderLayout.Rcol;
         IsValid = true;
+
+        if (IsBond)
+        {
+            _publicChunksCount = 1;
+            _headerLayout = RcolHeaderLayout.ContextData;
+            _chunks.Add(new RcolChunkEntry(new RcolTgiBlock(Key.Instance, Key.ResourceType, Key.ResourceGroup), new BondBlock()));
+            _edited = true; // a new BOND writes its data, as AddChunkSilently does for a new GEOM
+        }
     }
 
     /// <summary>

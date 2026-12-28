@@ -394,6 +394,32 @@ The files of external edits and the commands that open a folder or a page (#377)
     from version 7 (`InvalidOperationException`). `DeformerMapImageConverter.ToImage` gives such a line 0x80 (no
     delta). No game map has such a line.
   - `BondBlock` (BOND): a new block has `Version` 1. It was 4. All 2,036 BOND resources of the game have version 1.
+    A new `SlotAdjustment` has every value 0, as a new `BoneAdjust` of TS4 MorphMaker: scale (0, 0, 0) and quaternion
+    (0, 0, 0, 0). It had scale (1, 1, 1) and quaternion (0, 0, 0, 1), the s4pi default. MorphMaker reads a scale of 0
+    as no change and an empty quaternion as the identity. Game data holds both forms, so code that needs the old form
+    must set `Scale` and `Quaternion`. The writer throws `InvalidOperationException` for more than 10,000 adjustments
+    (the most that the reader takes) and for a null item. Before, it wrote a block that the reader refused, or threw
+    `NullReferenceException`.
+
+    A BOND resource (type `0x0355E0A6`, still an `RcolResource`) is read in the header layout of TS4 MorphMaker first
+    (a ContexData header: version, public, external, delay-load and object counts), and in the RCOL layout of s4pi
+    only when that layout does not read the data to the end. The new property `RcolResource.HeaderLayout`
+    (`RcolHeaderLayout.ContextData` or `RcolHeaderLayout.Rcol`) keeps the layout that was read, so the resource gives
+    back its bytes. All BOND resources of the game and of the sample mods hold the counts 3, 1, 0, 0, 1, which both
+    layouts read in the same way, so for them only `HeaderLayout` is new. What changes for other data: a BOND with an
+    external key count (the third field, `Unused` in s4pi) other than 0 is read with those external keys at the start
+    of `ExternalResources`, and `Unused` is their number. 0.7.0 read such data in the s4pi layout, with other values or
+    an error. In the ContexData layout the chunk is always a `BondBlock`, also when its key has type 0. 0.7.0 gave an
+    `UnknownRcolBlock` then. A new BOND (`RcolResourceFactory.CreateEmpty` or an `RcolResource` with no data) holds
+    the ContexData layout, version 3, the resource's own key as its one public key, and one `BondBlock` with no
+    adjustment, as MorphMaker makes it (with the key that MorphMaker sets when it saves). Before, it had no chunk and
+    wrote no data. Each other RCOL type is read and written as before.
+    The writer throws `InvalidOperationException` for `ContextData` on a type other than BOND, and for a BOND in that
+    layout with another number of chunks than 1, a `PublicChunksCount` other than 1, an `Unused` above the number of
+    `ExternalResources`, or a chunk that is not a `BondBlock`. For a BOND in the `Rcol` layout it throws for data that
+    the ContexData layout reads with other values, because the reader takes that layout first: set `HeaderLayout` to
+    `ContextData`. s4pi and TS4Tools 0.7.0 read a BOND that holds external keys in the ContexData layout with other
+    values.
   - `RigResource`: a new rig has version 3.1, the only version of the game data. It was 4.2. Version 3.1 has no
     skeleton name, and its IK chains are short: they have no `InfoNodeIndices` and no `SlotInfoIndex`. The writer
     throws `InvalidOperationException` for a rig below major 4 with a `SkeletonName` that is not null or empty, or with
@@ -541,7 +567,7 @@ The files of external edits and the commands that open a folder or a page (#377)
   pixel with. From version 7 they are the ranges of the file. Before version 7, where the file holds no ranges and the
   stored properties are 0, they are -0.2 and 0.4 for a shape map and -0.75 and 1.5 for a normals map. The list
   methods, `MaxItemCount`, `MaxSwatchColors`, `ScanLine.OtherFlag` and `ScanLine.ValidateForWrite()` are in the
-  entries above.
+  entries above. `RcolResource.HeaderLayout` and the enum `RcolHeaderLayout` are in the BOND entry above.
 
 - With `--json`, `simdata check` and `simdata update` write one finding with the new status `unread-module-tuning`
   for each module tuning file that cannot be read and that gives its error to a SimData (#365). It has `source` (the

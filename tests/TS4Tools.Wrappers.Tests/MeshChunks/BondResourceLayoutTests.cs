@@ -1,0 +1,286 @@
+using AwesomeAssertions;
+using TS4Tools.Resources;
+using TS4Tools.Wrappers;
+using TS4Tools.Wrappers.MeshChunks;
+using Xunit;
+
+namespace TS4Tools.Wrappers.Tests.MeshChunks;
+
+/// <summary>
+/// The header layout of a BOND resource (type 0x0355E0A6): the ContexData layout of TS4 MorphMaker
+/// (legacy_references/TS4MorphMaker/src/BOND.cs lines 66-119) first, the RCOL layout of s4pi
+/// (GenericRCOLResource.cs lines 75-98) only for data that the first one does not read.
+/// </summary>
+public class BondResourceLayoutTests
+{
+    private static readonly ResourceKey BondKey = new(0x0355E0A6, 0, 0x0123456789ABCDEF);
+
+    // Bytes are written by hand from the two readers, never by the class under test.
+    private static byte[] Bytes(params object[] values)
+    {
+        using var ms = new MemoryStream();
+        using var w = new BinaryWriter(ms);
+        foreach (var v in values)
+        {
+            switch (v)
+            {
+                case uint u: w.Write(u); break;
+                case int i: w.Write(i); break;
+                case ulong l: w.Write(l); break;
+                case float f: w.Write(f); break;
+                case byte[] b: w.Write(b); break;
+                default: throw new ArgumentException(v.GetType().Name);
+            }
+        }
+        return ms.ToArray();
+    }
+
+    // One ITG key.
+    private static byte[] Key(ulong instance, uint type, uint group) => Bytes(instance, type, group);
+
+    // A BOND body (version 1) with one adjustment, 52 bytes.
+    private static byte[] OneAdjustmentBody() => Bytes(
+        1u, 1, 0xF46C89F8u, 0.1f, 0.2f, 0.3f, 0f, 0f, 0f, 0f, 0f, 0f, 0f);
+
+    [Fact]
+    public void GameShape_ReadsAsContextData_AndGivesBackItsBytes()
+    {
+        // The counts of all 2,036 game BONDs: 3, 1, 0, 0, 1, and the own key as the public key.
+        var data = Bytes(3u, 1u, 0u, 0u, 1u, Key(0x0123456789ABCDEF, 0x0355E0A6, 0), 0x2Cu, 52u, OneAdjustmentBody());
+
+        var resource = new RcolResource(BondKey, data);
+
+        resource.HeaderLayout.Should().Be(RcolHeaderLayout.ContextData);
+        resource.Version.Should().Be(3u);
+        resource.PublicChunksCount.Should().Be(1);
+        resource.Unused.Should().Be(0u);
+        resource.ExternalResources.Should().BeEmpty();
+        var chunk = resource.Chunks.Should().ContainSingle().Subject;
+        chunk.TgiBlock.Should().Be(new RcolTgiBlock(0x0123456789ABCDEF, 0x0355E0A6, 0));
+        chunk.Block.Should().BeOfType<BondBlock>().Which.Adjustments.Should().ContainSingle()
+            .Which.SlotNameHash.Should().Be(0xF46C89F8u);
+        resource.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void GameShape_WithAStoredLengthShortBy4_WritesTheRealLength()
+    {
+        // 24 BONDs of the sample mods store the object length 4 bytes short. Both readers ignore it; the writer
+        // writes the real length (the legacy-normalized RCOL chunk index).
+        var data = Bytes(3u, 1u, 0u, 0u, 1u, Key(0x0123456789ABCDEF, 0x0355E0A6, 0), 0x2Cu, 48u, OneAdjustmentBody());
+        var expected = Bytes(3u, 1u, 0u, 0u, 1u, Key(0x0123456789ABCDEF, 0x0355E0A6, 0), 0x2Cu, 52u, OneAdjustmentBody());
+
+        var resource = new RcolResource(BondKey, data);
+
+        resource.HeaderLayout.Should().Be(RcolHeaderLayout.ContextData);
+        resource.Data.ToArray().Should().Equal(expected);
+    }
+
+    [Fact]
+    public void ExternalKey_ReadsAsMorphMakerReadsIt()
+    {
+        // MorphMaker: 1 public key, 1 external key, 1 delay-load key, then the object. The s4pi reading takes the
+        // third count as an unused number and reads the external key bytes as the index and the body.
+        var external = Key(0x1111, 0xAAAAAAAA, 1);
+        var delayLoad = Key(0x2222, 0xBBBBBBBB, 2);
+        var data = Bytes(3u, 1u, 1u, 1u, 1u, Key(0x0123456789ABCDEF, 0x0355E0A6, 0), external, delayLoad,
+            0x4Cu, 52u, OneAdjustmentBody());
+
+        var resource = new RcolResource(BondKey, data);
+
+        resource.HeaderLayout.Should().Be(RcolHeaderLayout.ContextData);
+        resource.Unused.Should().Be(1u);
+        resource.ExternalResources.Should().Equal(
+            new RcolTgiBlock(0x1111, 0xAAAAAAAA, 1), new RcolTgiBlock(0x2222, 0xBBBBBBBB, 2));
+        resource.Chunks.Should().ContainSingle().Which.Block.Should().BeOfType<BondBlock>()
+            .Which.Adjustments.Should().ContainSingle();
+        resource.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void PublicKeyOfTypeZero_IsStillReadAsABond()
+    {
+        // MorphMaker reads the body as a BOND whatever the public key (a new MorphMaker BOND has the key 0:0:0,
+        // BOND.cs line 92). The s4pi reading gives a raw chunk for a key of type 0.
+        var data = Bytes(3u, 1u, 0u, 0u, 1u, Key(0, 0, 0), 0x2Cu, 52u, OneAdjustmentBody());
+
+        var resource = new RcolResource(BondKey, data);
+
+        resource.HeaderLayout.Should().Be(RcolHeaderLayout.ContextData);
+        resource.Chunks.Should().ContainSingle().Which.Block.Should().BeOfType<BondBlock>();
+        resource.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void NoPublicChunk_FallsBackToTheRcolLayout()
+    {
+        // MorphMaker writes one public key; with 0 the ContexData reading does not read it, s4pi does.
+        var data = Bytes(3u, 0u, 0u, 0u, 1u, Key(0x0123456789ABCDEF, 0x0355E0A6, 0), 0x2Cu, 52u, OneAdjustmentBody());
+
+        var resource = new RcolResource(BondKey, data);
+
+        resource.HeaderLayout.Should().Be(RcolHeaderLayout.Rcol);
+        resource.PublicChunksCount.Should().Be(0);
+        resource.Chunks.Should().ContainSingle().Which.Block.Should().BeOfType<BondBlock>();
+        resource.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void UnusedThatTheContextDataLayoutCannotRead_FallsBackToTheRcolLayout()
+    {
+        // The third count 5 would be 5 external keys (80 bytes) that the data does not hold.
+        var data = Bytes(3u, 1u, 5u, 0u, 1u, Key(0x0123456789ABCDEF, 0x0355E0A6, 0), 0x2Cu, 52u, OneAdjustmentBody());
+
+        var resource = new RcolResource(BondKey, data);
+
+        resource.HeaderLayout.Should().Be(RcolHeaderLayout.Rcol);
+        resource.Unused.Should().Be(5u);
+        resource.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void DataThatFitsNeitherLayout_IsRefusedWithBothReasons()
+    {
+        var data = Bytes(3u, 0u, 0u, 0u, 5u);
+
+        var act = () => new RcolResource(BondKey, data);
+
+        act.Should().Throw<ResourceFormatException>()
+            .WithMessage("BOND data fits neither header layout.*0 public keys and 5 objects*RCOL data too short*");
+    }
+
+    [Fact]
+    public void OtherTypes_AreReadWithTheRcolLayoutOnly()
+    {
+        // The same bytes as a game BOND, under the TREE type (no block class): read and written as s4pi does.
+        var data = Bytes(3u, 1u, 0u, 0u, 1u, Key(1, 0x021D7E8C, 0), 0x2Cu, 52u, OneAdjustmentBody());
+
+        var resource = new RcolResource(new ResourceKey(0x021D7E8C, 0, 1), data);
+
+        resource.HeaderLayout.Should().Be(RcolHeaderLayout.Rcol);
+        resource.Chunks.Should().ContainSingle().Which.Block.Should().BeOfType<UnknownRcolBlock>();
+        resource.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void NewBond_IsCompleteAsMorphMakerMakesIt_WithItsOwnKey()
+    {
+        var resource = (RcolResource)new RcolResourceFactory().CreateEmpty(BondKey);
+
+        resource.HeaderLayout.Should().Be(RcolHeaderLayout.ContextData);
+        resource.Data.ToArray().Should().Equal(Bytes(
+            3u, 1u, 0u, 0u, 1u, Key(0x0123456789ABCDEF, 0x0355E0A6, 0), 0x2Cu, 8u,
+            1u, 0)); // body version 1, no adjustment
+    }
+
+    [Fact]
+    public void NewRcolOfAnotherType_StillHasNoChunk()
+    {
+        var resource = new RcolResource(new ResourceKey(0x01661233, 0, 1), ReadOnlyMemory<byte>.Empty);
+
+        resource.HeaderLayout.Should().Be(RcolHeaderLayout.Rcol);
+        resource.Chunks.Should().BeEmpty();
+        resource.Data.Length.Should().Be(0);
+    }
+
+    [Fact]
+    public void ContextDataWriter_RefusesWhatTheLayoutCannotHold()
+    {
+        RcolResource New() => new(BondKey, ReadOnlyMemory<byte>.Empty);
+
+        var twoChunks = New();
+        twoChunks.AddChunk(new RcolTgiBlock(2, BondBlock.TypeId, 0), new BondBlock());
+        ((Action)(() => _ = twoChunks.Data)).Should().Throw<InvalidOperationException>().WithMessage("*exactly one chunk*");
+
+        var noPublic = New();
+        noPublic.PublicChunksCount = 0;
+        ((Action)(() => _ = noPublic.Data)).Should().Throw<InvalidOperationException>().WithMessage("*PublicChunksCount*");
+
+        var unused = New();
+        unused.Unused = 1;
+        ((Action)(() => _ = unused.Data)).Should().Throw<InvalidOperationException>().WithMessage("*Unused*");
+
+        var rawChunk = New();
+        rawChunk.ReplaceChunk(0, rawChunk.Chunks[0].TgiBlock, new UnknownRcolBlock(BondBlock.TypeId, new byte[8]));
+        ((Action)(() => _ = rawChunk.Data)).Should().Throw<InvalidOperationException>().WithMessage("*BondBlock*");
+
+        var otherType = new RcolResource(new ResourceKey(0x01661233, 0, 1), ReadOnlyMemory<byte>.Empty);
+        otherType.HeaderLayout = RcolHeaderLayout.ContextData;
+        ((Action)(() => _ = otherType.Data)).Should().Throw<InvalidOperationException>().WithMessage("*only for a BOND*");
+    }
+
+    // A BOND in the RCOL layout with Unused 11 and four adjustments. The ContexData layout reads 11 keys more, so its
+    // body starts 176 bytes later in the s4pi body: at the Z and W of the quaternion of the fourth adjustment.
+    private static RcolResource RcolLayoutWithUnused11(int adjustments, float fourthZ)
+    {
+        var resource = new RcolResource(BondKey, ReadOnlyMemory<byte>.Empty)
+        {
+            HeaderLayout = RcolHeaderLayout.Rcol,
+            Unused = 11,
+        };
+        var block = (BondBlock)resource.Chunks[0].Block;
+        for (int i = 0; i < adjustments; i++)
+            block.Adjustments.Add(new SlotAdjustment { SlotNameHash = (uint)(i + 1) });
+        if (adjustments >= 4)
+            block.Adjustments[3].Quaternion = new MeshVector4(0, 0, fourthZ, 0);
+        return resource;
+    }
+
+    [Fact]
+    public void RcolLayoutWriter_RefusesDataThatTheContextDataLayoutReadsWithOtherValues()
+    {
+        // Z holds the bits of 1 (the body version) and W 0 (no adjustment): the ContexData layout reads that to the end.
+        var resource = RcolLayoutWithUnused11(4, BitConverter.Int32BitsToSingle(1));
+
+        ((Action)(() => _ = resource.Data)).Should().Throw<InvalidOperationException>()
+            .WithMessage("BOND with HeaderLayout Rcol gives data that the ContexData layout*");
+    }
+
+    [Fact]
+    public void RcolLayoutWriter_WritesDataThatOnlyTheRcolLayoutReads_AndItReadsBackTheSame()
+    {
+        var resource = RcolLayoutWithUnused11(3, 0f);
+
+        var data = resource.Data.ToArray();
+
+        data.AsSpan(0, 20).ToArray().Should().Equal(Bytes(3u, 1u, 11u, 0u, 1u));
+        var back = new RcolResource(BondKey, data);
+        back.HeaderLayout.Should().Be(RcolHeaderLayout.Rcol);
+        back.Unused.Should().Be(11u);
+        back.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void RcolLayoutWriter_AcceptsDataThatBothLayoutsReadWithTheSameValues()
+    {
+        var resource = new RcolResource(BondKey, ReadOnlyMemory<byte>.Empty) { HeaderLayout = RcolHeaderLayout.Rcol };
+
+        var data = resource.Data.ToArray();
+
+        new RcolResource(BondKey, data).HeaderLayout.Should().Be(RcolHeaderLayout.ContextData);
+    }
+
+    [Fact]
+    public void NewSlotAdjustment_HasEveryValueZero_AsMorphMakerBoneAdjust()
+    {
+        // MorphMaker BoneAdjust() (BOND.cs line 174); s4pi and 0.7.0 gave scale 1 and quaternion (0, 0, 0, 1).
+        var adjustment = new SlotAdjustment();
+        var block = new BondBlock();
+        block.Adjustments.Add(adjustment);
+
+        block.Serialize().ToArray().Should().Equal(Bytes(1u, 1, 0u, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f));
+    }
+
+    [Fact]
+    public void BondBlockWriter_RefusesWhatItsReaderRefuses()
+    {
+        var tooMany = new BondBlock();
+        for (int i = 0; i < 10001; i++)
+            tooMany.Adjustments.Add(new SlotAdjustment());
+        ((Action)(() => tooMany.Serialize())).Should().Throw<InvalidOperationException>().WithMessage("*10001 adjustments*");
+
+        var withNull = new BondBlock();
+        withNull.Adjustments.Add(null!);
+        ((Action)(() => withNull.Serialize())).Should().Throw<InvalidOperationException>().WithMessage("*Adjustments[0] is null*");
+    }
+}
