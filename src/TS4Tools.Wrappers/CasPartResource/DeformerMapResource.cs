@@ -476,7 +476,7 @@ public sealed class ScanLine
     /// </summary>
     /// <remarks>
     /// Planned difference from legacy: s4pi keeps the size as a field that is read and written as stored
-    /// (DeformerMapResource.cs lines 160-222). A changed line then writes a size that does not match its data, and the
+    /// (DeformerMapResource.cs lines 158, 177, 221 and 252). A changed line then writes a size that does not match its data, and the
     /// file reads back wrong. MorphMaker computes the size from the content (legacy_references/TS4MorphMaker/src/DMAP.cs
     /// lines 406 and 797). In the game data the stored size equals the real size of every line. A value above 65,535
     /// cannot be stored: the writer refuses such a line.
