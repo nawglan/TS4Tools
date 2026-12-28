@@ -161,6 +161,7 @@ public class RigResourceTests
         // Assert
         resource.Format.Should().Be(RigFormat.Clear);
         resource.SkeletonName.Should().Be("IKTest");
+        resource.Layout.Should().Be(RigLayout.Extended, "the data fits the s4pi layout");
         resource.IkChains.Should().HaveCount(1);
         resource.IkChains[0].Bones.Should().HaveCount(2);
         resource.IkChains[0].Bones[0].Should().Be(0);
@@ -245,6 +246,7 @@ public class RigResourceTests
         resource.Format.Should().Be(RigFormat.Clear);
         resource.Major.Should().Be(3, "all 19,206 non-empty rigs of the game are 3.1");
         resource.Minor.Should().Be(1);
+        resource.Layout.Should().Be(RigLayout.Extended, "a rig raised to major 4 gets the s4pi layout, as in 0.7.0");
         resource.Bones.Should().BeEmpty();
         resource.IkChains.Should().BeEmpty();
     }
@@ -451,11 +453,11 @@ public class RigResourceTests
     // Layout of MorphMaker's reader (legacy_references/TS4MorphMaker/src/RIG.cs lines 169-186 for the rig, 310-334 for
     // a bone, 459-471 for an IK chain) for version 3.1. The expected values of the tests below come from it.
     // 2 bones, one IK chain of 3 bones.
-    private static byte[] Version31Rig(bool withIkChain = true)
+    private static byte[] Version31Rig(bool withIkChain = true, uint major = 3)
     {
         using var ms = new MemoryStream();
         using var w = new BinaryWriter(ms);
-        w.Write(3u);   // version
+        w.Write(major);   // version
         w.Write(1u);   // minor version
         w.Write(2);    // bone count
         // bone 0 "root": position (1, 2, 3), orientation (0, 0, 0, 1), scaling (1, 1, 1)
@@ -831,8 +833,10 @@ public class RigResourceTests
 
         var reread = ReadBack(rig);
 
+        rig.Layout.Should().Be(RigLayout.Extended, "the default layout of a new rig is the s4pi layout");
         reread.Major.Should().Be(4);
         reread.Minor.Should().Be(minor);
+        reread.Layout.Should().Be(RigLayout.Extended);
         reread.SkeletonName.Should().Be("auRig");
         reread.IkChains[0].SlotInfoIndex.Should().Be(7);
         reread.IkChains[0].InfoNodeIndices[0].Should().Be(5);
@@ -956,5 +960,191 @@ public class RigResourceTests
         reread.Bones[0].Name.Should().Be("\uFFFD\uFFFD\uFFFD");
         byte[] replacement = [0xEF, 0xBF, 0xBD, 0xEF, 0xBF, 0xBD, 0xEF, 0xBF, 0xBD];
         reread.Data.ToArray().Should().Equal([.. bytes[..at], .. replacement, .. bytes[(at + 3)..]]);
+    }
+
+    // Major 4: s4pi (RigResource.cs lines 93-96, 365-390) reads a skeleton name and long IK chains, TS4 MorphMaker
+    // (RIG.cs lines 169-186, 459-471) reads neither. The reader takes the layout that the data fits, s4pi first.
+
+    private static RigResource Read(byte[] data) => new(new ResourceKey(RigResource.TypeId, 0, 0), data);
+
+    // Version 4.2 with no bones, then the given ints.
+    private static byte[] Rig42WithTail(params int[] tail)
+    {
+        using var ms = new MemoryStream();
+        using var w = new BinaryWriter(ms);
+        w.Write(4u); w.Write(2u); w.Write(0);
+        foreach (int value in tail) w.Write(value);
+        return ms.ToArray();
+    }
+
+    [Fact]
+    public void Reader_Major4_MorphMakerLayout_IsRead_AndGivesBackItsBytes()
+    {
+        // The 3.1 layout of MorphMaker with the major version 4: after the bones the IK chain count 1 and a short chain
+        // of 3 bones. s4pi would read 1 as the length of the skeleton name and fails at the end of the data.
+        byte[] data = Version31Rig(major: 4);
+
+        var rig = Read(data);
+
+        rig.Major.Should().Be(4);
+        rig.Layout.Should().Be(RigLayout.Compact);
+        rig.SkeletonName.Should().BeNull();
+        rig.Bones.Select(b => b.Name).Should().Equal("root", "child");
+        rig.IkChains.Should().ContainSingle();
+        rig.IkChains[0].Bones.Should().Equal(0, 1, 0);
+        rig.IkChains[0].PoleVectorIndex.Should().Be(1);
+        rig.IkChains[0].SlotOffsetIndex.Should().Be(0);
+        rig.IkChains[0].RootIndex.Should().Be(0);
+        rig.IkChains[0].InfoNodeIndices.Should().AllBeEquivalentTo(0);
+        rig.IkChains[0].SlotInfoIndex.Should().Be(0);
+        rig.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void Reader_Major4_S4piLayout_IsRead_AndGivesBackItsBytes()
+    {
+        byte[] data = CreateClearFormatRigWithIkChains();
+
+        var rig = Read(data);
+
+        rig.Layout.Should().Be(RigLayout.Extended);
+        rig.IkChains[0].InfoNodeIndices.Should().Equal(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10);
+        rig.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void Reader_Major4_DataThatFitsBothLayouts_IsReadAsS4pi()
+    {
+        // s4pi: name length 4, 4 NUL chars, chain count 1, a long chain with no bones, InfoNodeIndices[9] = 2.
+        // MorphMaker: chain count 4, then (0 bones, pole 1, slot offset 0, root 0), two chains of zeros, and a chain of
+        // 2 bones (0, 0) with pole, slot offset and root 0. Both end at the last byte.
+        byte[] data = Rig42WithTail(4, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0);
+
+        var rig = Read(data);
+
+        rig.Layout.Should().Be(RigLayout.Extended, "s4pi wins when both layouts fit");
+        rig.SkeletonName.Should().Be("\0\0\0\0");
+        rig.IkChains.Should().ContainSingle();
+        rig.IkChains[0].Bones.Should().BeEmpty();
+        rig.IkChains[0].InfoNodeIndices.Should().Equal(0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0);
+        rig.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void Writer_Major4Compact_RefusesDataThatTheReaderWouldReadAsS4pi()
+    {
+        // The MorphMaker reading of the data of the test above. Written with Layout Compact it gives the same bytes,
+        // which the reader takes as the s4pi layout, so the writer refuses it.
+        var rig = Read(Rig42WithTail(0));
+        rig.Layout.Should().Be(RigLayout.Compact);
+        rig.AddIkChain(new IkChain { PoleVectorIndex = 1 });
+        rig.AddIkChain(new IkChain());
+        rig.AddIkChain(new IkChain());
+        var last = new IkChain();
+        last.Bones.AddRange([0, 0]);
+        rig.AddIkChain(last);
+
+        var act = () => rig.Data;
+
+        act.Should().Throw<InvalidOperationException>().WithMessage(
+            "RIG version 4.2 with Layout Compact gives data that also fits the extended layout, and the reader takes the extended layout first, so the rig would read back with other values. Set Layout to RigLayout.Extended, or change the IK chains.");
+        rig.Layout = RigLayout.Extended;
+        var reread = ReadBack(rig);
+        reread.Layout.Should().Be(RigLayout.Extended);
+        reread.IkChains.Should().Equal(rig.IkChains);
+    }
+
+    [Fact]
+    public void Reader_Major4_DataThatFitsNeitherLayout_IsRefused_WithBothReasons()
+    {
+        // After the bones: 0, 0, 0. s4pi reads an empty name and no chain, and 4 bytes remain. MorphMaker reads no
+        // chain, and 8 bytes remain.
+        byte[] data = Rig42WithTail(0, 0, 0);
+
+        var act = () => Read(data);
+
+        act.Should().Throw<ResourceFormatException>().WithMessage(
+            "RIG version 4.2: the data after the 0 bones fits neither layout of major 4. " +
+            "The extended layout of s4pi (skeleton name and long IK chains) fails: RIG: 4 unexpected bytes after the last field " +
+            "The compact layout of TS4 MorphMaker (no skeleton name, short IK chains) fails: RIG: 8 unexpected bytes after the last field");
+    }
+
+    [Fact]
+    public void Writer_NewMajor4CompactRig_WritesTheMorphMakerLayout_AndReadsBackCompact()
+    {
+        var rig = NewRigWithChain();
+        rig.Major = 4;
+        rig.Layout = RigLayout.Compact;
+
+        byte[] data = rig.Data.ToArray();
+
+        // header 12 + bone (60 + 1 name byte) + IK count 4 + short chain 16: no skeleton name, no info nodes
+        data.Length.Should().Be(12 + 61 + 4 + 16);
+        var reread = Read(data);
+        reread.Layout.Should().Be(RigLayout.Compact);
+        reread.IkChains[0].RootIndex.Should().Be(5);
+        reread.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void Writer_Major4Compact_RefusesASkeletonName()
+    {
+        var rig = Read(Version31Rig(major: 4));
+        rig.SkeletonName = "auRig";
+
+        var act = () => rig.Data;
+
+        act.Should().Throw<InvalidOperationException>().WithMessage(
+            "RIG version 4.1 with Layout Compact has no skeleton name, so the name \"auRig\" would be lost. Set Layout to RigLayout.Extended, or set SkeletonName to null.");
+        rig.Layout = RigLayout.Extended;
+        var reread = ReadBack(rig);
+        reread.Layout.Should().Be(RigLayout.Extended);
+        reread.SkeletonName.Should().Be("auRig");
+    }
+
+    [Fact]
+    public void Writer_Major4Compact_RefusesAnInfoNodeIndexOrSlotInfoIndexOtherThanZero()
+    {
+        var rig = Read(Version31Rig(major: 4));
+        rig.IkChains[0].InfoNodeIndices[10] = 3;
+
+        var infoNode = () => rig.Data;
+
+        infoNode.Should().Throw<InvalidOperationException>().WithMessage(
+            "RIG IK chain 0: InfoNodeIndices[10] is 3, but RIG version 4.1 with Layout Compact does not store the info nodes, so the value would be lost. Set Layout to RigLayout.Extended, or set InfoNodeIndices[10] to 0.");
+        rig.IkChains[0].InfoNodeIndices[10] = 0;
+        rig.IkChains[0].SlotInfoIndex = 9;
+
+        var slotInfo = () => rig.Data;
+
+        slotInfo.Should().Throw<InvalidOperationException>().WithMessage(
+            "RIG IK chain 0: SlotInfoIndex is 9, but RIG version 4.1 with Layout Compact does not store it, so the value would be lost. Set Layout to RigLayout.Extended, or set SlotInfoIndex to 0.");
+        rig.Layout = RigLayout.Extended;
+        ReadBack(rig).IkChains[0].SlotInfoIndex.Should().Be(9);
+    }
+
+    [Fact]
+    public void Writer_Major3Compact_NamesBothStepsThatKeepTheValue()
+    {
+        var rig = NewRigWithChain();
+        rig.Layout = RigLayout.Compact;
+        rig.SkeletonName = "auRig";
+
+        var act = () => rig.Data;
+
+        act.Should().Throw<InvalidOperationException>().WithMessage(
+            "RIG version 3.1 has no skeleton name, so the name \"auRig\" would be lost. Set Major to 4 (and Minor to 1 or 2) and Layout to RigLayout.Extended, or set SkeletonName to null.");
+    }
+
+    [Fact]
+    public void Writer_RefusesALayoutThatIsNotAMemberOfRigLayout()
+    {
+        var rig = Rig31();
+        rig.Layout = (RigLayout)7;
+
+        var act = () => rig.Data;
+
+        act.Should().Throw<InvalidOperationException>().WithMessage(
+            "RIG Layout 7 is not a member of RigLayout. Set Layout to RigLayout.Extended or RigLayout.Compact.");
     }
 }

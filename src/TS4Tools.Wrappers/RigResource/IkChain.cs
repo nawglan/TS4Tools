@@ -23,10 +23,12 @@ public sealed class IkChain : IEquatable<IkChain>
     /// Indices 0-10 are stored in legacy as infoNode0Index through infoNodeAIndex.
     /// </summary>
     /// <remarks>
-    /// A caller changes the array in place, so no setter sees a change. Below <see cref="RigResource.Major"/> 4 the
-    /// writer refuses a value other than 0 when <see cref="TS4Tools.Resources.TypedResource.Data"/> of the rig is read (for example by
+    /// A caller changes the array in place, so no setter sees a change. The data holds the info nodes only when
+    /// <see cref="RigResource.Major"/> is 4 and <see cref="RigResource.Layout"/> is <see cref="RigLayout.Extended"/>.
+    /// In any other case the writer refuses a value other than 0 when
+    /// <see cref="TS4Tools.Resources.TypedResource.Data"/> of the rig is read (for example by
     /// <c>package.ReplaceResource</c>), with <see cref="InvalidOperationException"/>. The message names the index and
-    /// both ways out: set Major to 4 (and Minor to 1 or 2), or set the value to 0.
+    /// both ways out: the version or layout that stores the value, or the value 0.
     /// </remarks>
     public int[] InfoNodeIndices { get; } = new int[InfoNodeCount];
 
@@ -34,10 +36,12 @@ public sealed class IkChain : IEquatable<IkChain>
     public int PoleVectorIndex { get; set; }
 
     /// <summary>
-    /// Slot info bone index (version 4+ only). The setter takes any value. Below <see cref="RigResource.Major"/> 4 the
-    /// writer refuses a value other than 0 when <see cref="TS4Tools.Resources.TypedResource.Data"/> of the rig is read, with
-    /// <see cref="InvalidOperationException"/>. The message names the property and both ways out: set Major to 4 (and
-    /// Minor to 1 or 2), or set SlotInfoIndex to 0.
+    /// Slot info bone index (version 4+ only). The setter takes any value. The data holds it only when
+    /// <see cref="RigResource.Major"/> is 4 and <see cref="RigResource.Layout"/> is <see cref="RigLayout.Extended"/>.
+    /// In any other case the writer refuses a value other than 0 when
+    /// <see cref="TS4Tools.Resources.TypedResource.Data"/> of the rig is read, with
+    /// <see cref="InvalidOperationException"/>. The message names the property and both ways out: the version or
+    /// layout that stores the value, or SlotInfoIndex 0.
     /// </summary>
     public int SlotInfoIndex { get; set; }
 
@@ -60,13 +64,21 @@ public sealed class IkChain : IEquatable<IkChain>
     /// </summary>
     /// <param name="data">The data span to read from.</param>
     /// <param name="position">Current position, updated after reading.</param>
-    /// <param name="majorVersion">The rig major version (affects field presence).</param>
-    public static IkChain Read(ReadOnlySpan<byte> data, ref int position, uint majorVersion)
+    /// <param name="majorVersion">The rig major version. From 4 the chain has the long form of the
+    /// <see cref="RigLayout.Extended"/> layout, as s4pi reads it.</param>
+    public static IkChain Read(ReadOnlySpan<byte> data, ref int position, uint majorVersion) =>
+        Read(data, ref position, longForm: majorVersion >= 4);
+
+    /// <summary>
+    /// Reads an IK chain in the long form (with the 11 info nodes and the slot info index) or the short form.
+    /// </summary>
+    internal static IkChain Read(ReadOnlySpan<byte> data, ref int position, bool longForm)
     {
         // Planned difference from legacy: s4pi (RigResource.cs lines 365-390) and MorphMaker (RIG.cs lines 459-471)
         // read with a BinaryReader. This code checks the bone count and each read against the bytes that remain and
         // throws ResourceFormatException.
-        // s4pi and MorphMaker disagree for major 4: MorphMaker always reads the short chain. See RigResource.
+        // s4pi reads the long form for major 4, and MorphMaker always reads the short form. RigResource.ParseClear
+        // chooses the form that the data fits.
         var chain = new IkChain();
         var reader = new BoundedSpanReader(data, "RIG IK chain") { Position = position };
 
@@ -80,8 +92,8 @@ public sealed class IkChain : IEquatable<IkChain>
         for (int i = 0; i < boneCount; i++)
             chain.Bones.Add(reader.ReadInt32());
 
-        // Read info node indices (version 4+ only)
-        if (majorVersion >= 4)
+        // Read info node indices (long form only)
+        if (longForm)
         {
             for (int i = 0; i < InfoNodeCount; i++)
                 chain.InfoNodeIndices[i] = reader.ReadInt32();
@@ -90,8 +102,8 @@ public sealed class IkChain : IEquatable<IkChain>
         // Read pole vector index (all versions)
         chain.PoleVectorIndex = reader.ReadInt32();
 
-        // Read slot info index (version 4+ only)
-        if (majorVersion >= 4)
+        // Read slot info index (long form only)
+        if (longForm)
             chain.SlotInfoIndex = reader.ReadInt32();
 
         // Read slot offset and root indices (all versions)
@@ -108,8 +120,15 @@ public sealed class IkChain : IEquatable<IkChain>
     /// </summary>
     /// <param name="buffer">The buffer to write to.</param>
     /// <param name="position">Current position, updated after writing.</param>
-    /// <param name="majorVersion">The rig major version (affects field presence).</param>
-    public void Write(Span<byte> buffer, ref int position, uint majorVersion)
+    /// <param name="majorVersion">The rig major version. From 4 the chain has the long form of the
+    /// <see cref="RigLayout.Extended"/> layout.</param>
+    public void Write(Span<byte> buffer, ref int position, uint majorVersion) =>
+        Write(buffer, ref position, longForm: majorVersion >= 4);
+
+    /// <summary>
+    /// Writes the IK chain in the long form (with the 11 info nodes and the slot info index) or the short form.
+    /// </summary>
+    internal void Write(Span<byte> buffer, ref int position, bool longForm)
     {
         // Write bone list
         BinaryPrimitives.WriteInt32LittleEndian(buffer[position..], Bones.Count);
@@ -121,8 +140,8 @@ public sealed class IkChain : IEquatable<IkChain>
             position += 4;
         }
 
-        // Write info node indices (version 4+ only)
-        if (majorVersion >= 4)
+        // Write info node indices (long form only)
+        if (longForm)
         {
             for (int i = 0; i < InfoNodeCount; i++)
             {
@@ -135,8 +154,8 @@ public sealed class IkChain : IEquatable<IkChain>
         BinaryPrimitives.WriteInt32LittleEndian(buffer[position..], PoleVectorIndex);
         position += 4;
 
-        // Write slot info index (version 4+ only)
-        if (majorVersion >= 4)
+        // Write slot info index (long form only)
+        if (longForm)
         {
             BinaryPrimitives.WriteInt32LittleEndian(buffer[position..], SlotInfoIndex);
             position += 4;
@@ -151,22 +170,28 @@ public sealed class IkChain : IEquatable<IkChain>
     }
 
     /// <summary>
-    /// The smallest size of a chain with no bones in bytes: 16 for major 3 (bone count, pole vector, slot offset,
-    /// root) and 64 for major 4 (plus 11 info nodes and the slot info index).
+    /// The smallest size of a chain with no bones in bytes: 16 for the short form (bone count, pole vector, slot
+    /// offset, root) and 64 for the long form (plus 11 info nodes and the slot info index).
     /// </summary>
-    internal static int GetMinSerializedSize(uint majorVersion) =>
-        majorVersion >= 4 ? 4 + (InfoNodeCount * 4) + 4 + 4 + 4 + 4 : 16;
+    internal static int GetMinSerializedSize(bool longForm) =>
+        longForm ? 4 + (InfoNodeCount * 4) + 4 + 4 + 4 + 4 : 16;
 
     /// <summary>
     /// Calculates the serialized size of this IK chain.
     /// </summary>
-    /// <param name="majorVersion">The rig major version.</param>
+    /// <param name="majorVersion">The rig major version. From 4 the chain has the long form of the
+    /// <see cref="RigLayout.Extended"/> layout.</param>
     /// <returns>The total size in bytes when serialized.</returns>
-    public int GetSerializedSize(uint majorVersion)
+    public int GetSerializedSize(uint majorVersion) => GetSerializedSize(longForm: majorVersion >= 4);
+
+    /// <summary>
+    /// Calculates the serialized size of this IK chain in the long form or the short form.
+    /// </summary>
+    internal int GetSerializedSize(bool longForm)
     {
         int size = 4 + (Bones.Count * 4); // Bone list
 
-        if (majorVersion >= 4)
+        if (longForm)
         {
             size += InfoNodeCount * 4; // Info node indices
             size += 4; // Slot info index
