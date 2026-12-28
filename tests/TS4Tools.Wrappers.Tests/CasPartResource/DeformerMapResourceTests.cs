@@ -466,7 +466,8 @@ public class DeformerMapResourceTests
     {
         // A version 5 map with one uncompressed line of 3 pixels: 4 header bytes and 9 pixel bytes, so the stored size
         // is 13 (legacy DeformerMapResource.cs lines 219-252). The writer computes the size, so another stored size
-        // would change on save. No game or sample mod map has such a line (scan of December 2026).
+        // would change on save. No game map has such a line (scan of December 2026). One damaged map of the sample mods
+        // has one, and TS4Tools 0.7.0 refused that map too, with another message.
         var map = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty)
         {
             Version = 5,
@@ -623,7 +624,8 @@ public class DeformerMapResourceTests
     public void DataAfterTheLastScanLine_IsRefused()
     {
         // Neither reference checks the end, so the bytes would be lost on save. The SMOD, RIG, NameMap and sculpt
-        // readers refuse the same case. No game or sample mod map has such bytes.
+        // readers refuse the same case. No game map has such bytes, and none of the sample mod maps that the reader
+        // accepts has them (scan of December 2026).
         byte[] line = [10, 0, 0, (byte)RobeChannel.Dropped, 1, 2, 3, 4, 5, 6];
         var data = BuildVersion5Map(totalBytes: 20, maxCol: 1, maxRow: 1, line, line).Concat(new byte[4]).ToArray();
 

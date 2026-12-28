@@ -12,8 +12,8 @@ namespace TS4Tools.Wrappers.CasPartResource;
 /// four sim modifiers and their settings.
 /// </summary>
 /// <remarks>
-/// The names <see cref="ViewAngles"/> and <see cref="Flip"/> come from TS4 MorphMaker (HOTC.cs lines 139-146). Game data
-/// confirms the value ranges (1 to 63, and 0 or 1), not each meaning.
+/// The names <see cref="ViewAngles"/> and <see cref="Flip"/> come from TS4 MorphMaker (HOTC.cs lines 139-146). Game
+/// data confirms the value ranges (1 to 63, and 0 or 1), not each meaning.
 /// </remarks>
 /// <param name="ViewAngles">
 /// TS4 MorphMaker <c>Angle</c>, Sims4Studio <c>U1</c>: the camera views in which the item applies (1 to 63 in game data).
@@ -148,7 +148,7 @@ public sealed class SimHotspotControlResource : TypedResource
     /// (version 15) 0. The fields that the new version does not have become null, and the setter refuses the change
     /// while one of them is not at that default, so that no value is lost without notice.</para>
     /// <para>Planned difference from legacy: s4pi has no code for this type, so TS4 MorphMaker is the reference. Its
-    /// version is a public field with no rule for a change, and its writer (HOTC.cs lines 101-121) writes the species,
+    /// version is a public field with no rule for a change, and its writer (HOTC.cs lines 102-122) writes the species,
     /// the sub-region and the gender restriction for every version, so a version 11 resource that it writes does not
     /// read again. This setter refuses a change that loses a value, and the other setters refuse a value that the
     /// version cannot hold at once. The default <see cref="Species.Human"/> follows game data: every version 14 and 15

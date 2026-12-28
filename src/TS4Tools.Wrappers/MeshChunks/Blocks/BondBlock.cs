@@ -96,7 +96,8 @@ public sealed class SlotAdjustment : IEquatable<SlotAdjustment>
 /// IMPORTANT: Unlike other RCOL blocks, this block has NO tag in the binary data.
 /// The tag "BOND" is used for registration only.
 /// <para>
-/// Second reference: legacy_references/TS4MorphMaker/src/BOND.cs lines 60-100 (reader) and 195-215 (writer).
+/// Second reference: legacy_references/TS4MorphMaker/src/BOND.cs lines 66-88 and 159-172 (reader) and 96-119 and
+/// 191-211 (writer).
 /// </para>
 /// <para>
 /// Names of the RCOL header fields. The s4pi RCOL reader reads version, publicChunks, unused, externalCount and

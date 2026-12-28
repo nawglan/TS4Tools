@@ -58,27 +58,43 @@ Links:
 Context: Issue [#140](https://github.com/nawglan/TS4Tools/issues/140) brings the wrappers of the formats of TS4
 MorphMaker in line with that second reference. The s4pi readers of SMOD, RIG, DMAP and GEOM read with a
 `BinaryReader`: they check no count against the data, and most of them stop after their last field and drop any byte
-after it on save. The s4pi writers write any state, also one that their own reader cannot read. The reviews of the
-branch of #140 found, round after round, a reader that took data that the writer then changed or dropped, and a
-writer that saved data that the reader then refused.
+after it on save. The s4pi writers write states that their own reader cannot read. The reviews of the branch of #140
+found, round after round, a reader that took data that the writer then changed or dropped, and a writer that saved
+data that the reader then refused.
 
-Decision: every reader and writer that the branch changed follows one rule: a save never gives a resource that
-cannot be opened again, and a read never takes data that a save changes without notice.
+Decision: the readers and writers that the branch changed (SMOD, RIG, NameMap, sculpt, DMAP, GEOM, and the CPRE, HOTC
+and SPRE wrappers of D-0023) follow four rules:
 
-- A reader refuses bytes after its last field: SMOD, RIG, NameMap (s4pi refuses them too), sculpt and DMAP. A reader
-  refuses a count that the data cannot hold before it reserves memory for it (`CountGuard`, and `GeomReadGuard` for
-  GEOM). A DMAP reader refuses an uncompressed scan line whose stored size is not its real size, and a row or column
+- A reader drops no byte after its last field. The readers of SMOD, RIG, NameMap (s4pi refuses such bytes too),
+  sculpt, DMAP, CPRE, HOTC and SPRE refuse such bytes.
+- A reader uses no count without a check: it refuses a count that the data cannot hold before it reserves memory for
+  it (`CountGuard`, `GeomReadGuard` for GEOM, and the count check of the readers of CPRE, HOTC, SPRE and the sculpt).
+  A DMAP reader also refuses an uncompressed scan line whose stored size is not its real size, and a row or column
   range whose maximum is below its minimum. A GEOM reader refuses a face index count that is not a multiple of 3.
 - A writer refuses, with `InvalidOperationException` and a message that names the property to change, every state
   that its reader refuses or reads as another thing. The DMAP writer refuses a row range that does not give the number
   of scan lines, a reversed range, a width above 8,192, more than 8,192 lines and a null list or line. The RIG writer
   refuses a name above 1,024 chars, more than 10,000 bones, more than 1,000 IK chains, an IK chain with more than 1,000
   bones, a null bone or chain, and a version that the reader does not take as the Clear format. The DMAP and RIG
-  readers and writers share their limits through one constant or one helper, so that the two sides cannot drift.
-- Each such place has a comment with the words "planned difference from legacy", the legacy file and lines, and the
-  reason, as `AGENTS.md` asks.
-- One case is a repair and not a refusal. An SMOD with no object entry (object count 0) is what s4pi and TS4Tools
-  0.7.0 write for an SMOD made from an empty resource. The reader takes it with the body after the header, and the
+  readers and writers share their limits of counts, sizes and ranges through one constant or one helper, so that the
+  two sides cannot drift. The RIG writer repeats the version test of the reader (Major 3 or 4, Minor 1 or 2).
+- A writer does not refuse a resource that its reader accepted, when no edit was made. A round trip of each game and
+  sample mod resource of these types that the reader accepts gives back its bytes (scan of December 2026).
+
+Where such a rule differs from legacy, the code has a comment with the words "planned difference from legacy", the
+legacy file and lines, and the reason, as `AGENTS.md` asks.
+
+These rules do not mean that a save gives back every byte that a read took. The readers accept some data that their
+writer then writes in another form. The known cases, each stated in the code:
+
+- A DMAP before version 7 with a scan-line flag of 2 or more: the reader takes the line as compressed, as s4pi does
+  (`ReadBoolean`), and the writer stores the flag as 1.
+- A DMAP whose size field of the scan lines (s4pi "totalBytes") holds a wrong value that is not 0: the reader does not
+  check it, as s4pi and MorphMaker do not, and the writer stores the real size.
+- A RIG or NameMap name with a byte that is not valid UTF-8: the reader gives U+FFFD, as the s4pi `ReadChars` does,
+  and the writer stores the bytes EF BF BD.
+- An SMOD with no object entry (object count 0), which is what s4pi and TS4Tools 0.7.0 write for an SMOD made from
+  an empty resource: this is a repair and not a refusal. The reader takes it with the body after the header, and the
   writer gives it the one object entry that all game data has. So `ts4tools scan --roundtrip` reports such a file as
   `roundtrip-mismatch`. It is not `legacy-normalized`: that class is for a field that the s4pi writer always computes
   again (`LegacyNormalization`), and the s4pi writer writes the stored object entries, so it writes the count 0 again.
@@ -87,7 +103,7 @@ cannot be opened again, and a read never takes data that a save changes without 
 Options that were not taken:
 
 - Keep the s4pi behavior: read past the end and write any state. A user then loses bytes without notice, or saves a
-  resource that no tool opens again. `AGENTS.md` says that "legacy does the same" is not enough reason to keep a
+  resource that the reader of the same class refuses. `AGENTS.md` says that "legacy does the same" is not enough reason to keep a
   behavior that is worse for the user.
 - Make the writer more tolerant than the reader, or the reader more tolerant than the writer. Round 3 of the review
   made the DMAP writer refuse a wrapped row range that the reader still read: the reader then gave a resource whose
@@ -96,11 +112,16 @@ Options that were not taken:
 - Count the SMOD repair as `legacy-normalized`. The rule of that class does not fit, and this decision does not
   change the classification.
 
-Consequences: no game or sample mod resource of the changed types is refused: a scan of both gives the same counts as
-before for these types, with `parse-error` and `roundtrip-mismatch` at 0 for the game data. A file that a third-party
-tool damaged in one of these ways no longer opens, and the error names the place. A new limit in a reader needs the
-same limit in its writer, in the same change. A file that is refused for a reason that a game file turns out to have
-is worth a new look.
+Consequences: no game resource of the changed types is refused. A scan of the game and of the sample mods gives the
+same counts for these types as TS4Tools 0.7.0 (December 2026), with `parse-error` and `roundtrip-mismatch` at 0 for the
+game data. One DMAP of the sample mods is a `parse-error` in both versions. It is damaged: its size field of the scan
+lines is 4 bytes larger than the data that follows, and the header of its first line is zero. The new reader refuses
+its first line, because the stored size is not the real size. 0.7.0 read that line and refused the second one, with
+the message "Invalid scan line compression value". A resource that a third-party tool damaged in one of these ways
+gets an error in place of its typed view, and the error says what is wrong. The package keeps the bytes of the
+resource: `ts4tools extract`, `unpack` and `pack`, and a save of the package keep them. A new limit in a reader needs
+the same limit in its writer, in the same change. A file that is refused for a reason that a game file turns out to
+have is worth a new look.
 
 Links:
 
@@ -119,8 +140,8 @@ Links:
 
 Context: Issue [#140](https://github.com/nawglan/TS4Tools/issues/140) asks for the formats that TS4 MorphMaker reads.
 s4pi has no code for the sculpt type `0x9D1AB874`, and TS4Tools read it as an `RcolResource` with one raw chunk. TS4
-MorphMaker reads CAS presets of versions 8 to 11, which TS4Tools refused. In three places s4pi and MorphMaker read or
-write the same data in different ways, and no game data decides.
+MorphMaker reads CAS presets of versions 8 to 11, which TS4Tools refused. The reviews of the branch found places where
+s4pi and MorphMaker read or write the same data in different ways, and no game data decides.
 
 Decision:
 
@@ -130,12 +151,18 @@ Decision:
 - `CasPresetResource` reads and writes versions 8 to 11 from the version gates of the MorphMaker reader alone. No
   game or mod resource of these versions was found, so nothing confirms their layout. `docs/agent-guide.md` and
   `CHANGELOG.md` say so.
-- Where s4pi and MorphMaker disagree and no game data decides, the s4pi behavior stays, as `AGENTS.md` says, and an
-  issue tracks each case: a RIG of major version 4 (s4pi reads a skeleton name and long IK chains, MorphMaker does
-  not, issue [#396](https://github.com/nawglan/TS4Tools/issues/396)), the image rows of a dropped DMAP robe channel
-  (s4pi gives 0, MorphMaker 0x80, issue [#397](https://github.com/nawglan/TS4Tools/issues/397)), and the TGI offset of
-  a version 14 or 15 GEOM that MorphMaker wrote (s4pi checks the offset, MorphMaker computes it wrong and ignores it,
-  issue [#398](https://github.com/nawglan/TS4Tools/issues/398)).
+- In three such cases the s4pi behavior stays, as `AGENTS.md` says, and an issue tracks each case: a RIG of major
+  version 4 (s4pi reads a skeleton name and long IK chains, MorphMaker does not, issue
+  [#396](https://github.com/nawglan/TS4Tools/issues/396)), the image rows of a dropped DMAP robe channel (s4pi gives
+  0, MorphMaker 0x80, issue [#397](https://github.com/nawglan/TS4Tools/issues/397)), and the TGI offset of a version
+  14 or 15 GEOM that MorphMaker wrote (s4pi checks the offset, MorphMaker computes it wrong and ignores it, issue
+  [#398](https://github.com/nawglan/TS4Tools/issues/398)).
+- In one more such case the s4pi behavior stays (issue [#400](https://github.com/nawglan/TS4Tools/issues/400)):
+  before version 7, a DMAP scan-line flag of 2 is a compressed line (s4pi), not an empty line (MorphMaker). TS4Tools 0.7.0 did the same, and the 250 version 5 maps of
+  the game hold only 0 and 1. The class remarks of `DeformerMapResource` list each planned difference of that class
+  from MorphMaker. In one of them the class follows neither reference: MorphMaker reads DMAP versions 6 and 8, s4pi
+  reads every version with the layout of version 5, and this class refuses both versions, as 0.7.0 did, because no
+  game resource has either.
 
 Options that were not taken:
 
@@ -143,13 +170,13 @@ Options that were not taken:
   list in the sense of s4pi: it is the ContexData header that the SMOD also has. The cost is a breaking change: code
   that casts a sculpt to `RcolResource` fails.
 - Refuse CPRE versions 8 to 11 as unsupported, as before. A preset of such a version from MorphMaker or another tool
-  would then not open, and the MorphMaker reader is the only description of these versions that exists.
-- Follow MorphMaker in the three disputed cases. No data shows that MorphMaker is right, and the project rule gives s4pi
+  would then not open, and the MorphMaker reader is the only description of these versions that the project knows.
+- Follow MorphMaker in the disputed cases. No data shows that MorphMaker is right, and the project rule gives s4pi
   the lead until game data decides.
 
 Consequences: a CPRE of version 8 to 11 that the game reads in another way would be read wrong without an error. A
 game or mod file of such a version is worth a check against this layout. A game file that shows which reference is
-right in one of the three disputed cases closes its issue, and the code then follows the game.
+right in one of the disputed cases closes its issue, if it has one, and the code then follows the game.
 
 Links:
 
@@ -183,15 +210,16 @@ Decision:
      while a field that it lacks holds a value other than that default.
   3. A setter or a list method refuses at once (`InvalidOperationException`) a value that the current version cannot
      hold, and the message names the `Version` to set.
-  4. `Data` refuses only what a setter cannot see: a list item that a property grid changed in place, and for the
-     sculpt a changed `ContextData.Version`.
+  4. `Data` refuses only what a setter cannot see: a list that a property grid changed in place (an item, or the
+     number of items), and for the sculpt a changed `ContextData.Version`.
   5. A float compares by its bits, so that a set of -0 over 0, or of another NaN, is saved.
-- The default of a raise follows game data where all game data holds one value: `Species.Human` for a hotspot raised
-  to version 14 or 15 (every version 14 and 15 hotspot of the game holds a species, none holds 0), and
+- Two raise defaults follow game data, because all game data holds one value there: `Species.Human` for a hotspot
+  raised to version 14 or 15 (every version 14 and 15 hotspot of the game holds a species, none holds 0), and
   `SculptResource.NoSpecularKey` and `NoBumpMapKey` for a sculpt raised to 176 (all 931 distinct version 176 sculpts
-  of the game hold the typed key, 888 of them with instance 0, and none holds 0:0:0). Where no single value fits, the
-  default is 0: the `PrototypeId` of a sim preset raised to version 5 is an id that the user sets. The defaults of
-  `CasPresetResource` are those of a new MorphMaker preset.
+  of the game hold the typed key, 888 of them with instance 0, and none holds 0:0:0). The defaults of
+  `CasPresetResource` are those of a new MorphMaker preset. The other raise defaults are 0 or the value that means
+  absent. For example, the `PrototypeId` of a sim preset raised to version 5 is 0, because it is an id that the user
+  sets.
 - Two styles for "this version has no such field" stay. CPRE, HOTC and SPRE use null: they had nullable members
   before this change (for example `BodySubType`, `Unknown4` and `Unknown1`), and their names follow Sims4Studio.
   `SculptResource` and `SimModifierResource` use a non-nullable property and a value that means absent

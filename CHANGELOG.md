@@ -266,8 +266,8 @@ The files of external edits and the commands that open a folder or a page (#377)
     `ArgumentOutOfRangeException`. `Version` takes 1, 2 or 5. A change to version 5 gives `CasPresetFlag`, `Unknown2`, `PrototypeId` and
     `VariantThumbnailInstance` the value 0. A change to 1 or 2 refuses (`InvalidOperationException`) while one of them is
     not 0. The color and tag lists change through `AddSwatchColor`, `SetSwatchColor`, `RemoveSwatchColorAt`,
-    `ClearSwatchColors`, `AddTag`, `SetTag`, `RemoveTag` and `ClearTags`, and `MaxSwatchColors` is 255. All 2,938 game
-    presets with data give back their bytes.
+    `ClearSwatchColors`, `AddTag`, `SetTag`, `RemoveTag` and `ClearTags`, and `MaxSwatchColors` is 255. All 2,964 game
+    presets with data give back their bytes, and 44 more are empty (a scan of December 2026).
   - `SimModifierResource` (SMOD): `SubRegion` has the type `SimSubRegion` and was a `uint`. Its setter refuses a value
     other than `None` while `Version` is below 144 (`InvalidOperationException`): a new SMOD has version 0, so set
     `Version` first. A change of `Version` to below 144 refuses while `SubRegion` is not `None`. Before, the value was
@@ -281,33 +281,62 @@ The files of external edits and the commands that open a folder or a page (#377)
     `ContextData.ObjectData` does not survive. Before, an added bone entry or a `Version` change across 144 left a wrong
     body length.
   - `DeformerMapResource` (DMAP): `ScanLine.ScanLineDataSize` is read-only, computed from the content, and has the type
-    `int`. It was a settable `ushort`, so a changed line wrote the old size and the file read back with lost bytes. The
-    writer throws `InvalidOperationException` for a line whose `NumIndexes` differs from its index arrays, and for a line
-    above 65,535 bytes. The new `ScanLine.ValidateForWrite()` makes the same checks. The reader refuses
-    (`InvalidDataException`) an uncompressed line whose stored size is not its real size (4 header bytes and the
-    pixels). Before, the stored size was read and written back, and the pixels were read from the real size. No game or
-    sample mod map has such a line. The reader also refuses (`InvalidDataException`) bytes after the last scan line,
-    and bytes after the header of a map with no scan lines. Before, it read past them, and a save dropped them without
-    notice. No game or sample mod map has such bytes. The writer throws `InvalidOperationException` for a map with
-    scan lines whose count differs from `MaxRow - MinRow + 1`, with `MaxRow` below `MinRow`, with `MaxCol` below
-    `MinCol`, with a width above 8,192 or more than 8,192 rows, and for `ScanLines` that is null or holds a null line.
-    Before, it saved bytes that the reader then refused. A map with no scan lines ignores the ranges. The reader
-    refuses (`InvalidDataException`) a map with scan lines whose `MaxRow` is below `MinRow` or whose `MaxCol` is below
-    `MinCol`. Before, it computed the row count and the width in 32 bits, so such a range wrapped around and was read,
-    and `Data` then threw. No game or sample mod map has such a range. In a map of version 7 or later with
-    no stored robe range, `RobeMinVal` and `RobeDelta` give the skin-tight range until a value is set. They gave 0
-    before, so a robe channel that an image import switched on wrote the range 0. `DeformerMapImageConverter.ToImage`
-    fills an empty scan line with 0x80, the value for "no delta". It filled it with 0 before.
+    `int`. It was a settable `ushort`, so a compressed line whose data changed wrote the old size, and the file read
+    back with lost or shifted bytes. The writer throws `InvalidOperationException` for a line whose `NumIndexes`
+    differs from its index arrays, and for a line above 65,535 bytes. The new `ScanLine.ValidateForWrite()` makes the
+    same checks. Before, the writer checked neither: a `NumIndexes` above the length of the index arrays gave
+    `IndexOutOfRangeException`, a lower one wrote only that many indexes, and the size of a line was written as it was
+    set.
+
+    The reader refuses (`InvalidDataException`) an uncompressed line whose stored size is not its real size (4 header
+    bytes and the pixels). Before, the stored size was read and written back, and the pixels were read from the real
+    size. No game map has such a line. One damaged map of the sample mods has one: its size field of the scan lines is
+    4 bytes larger than the data that follows, and the header of its first line is zero. 0.7.0 refused that map too,
+    with another message ("Invalid scan line compression value"). Such a resource stays in its package as raw bytes:
+    `ts4tools extract`, `unpack` and `pack`, and a save of the package keep its bytes. Only the typed view refuses it.
+
+    The reader also refuses (`InvalidDataException`) bytes after the last scan line, and bytes after the header of a
+    map with no scan lines. Before, it read past them, and a save dropped them without notice. No game map has such
+    bytes, and none of the 41 other maps of the sample mods has them.
+
+    The reader refuses (`InvalidDataException`) a map with scan lines whose `MaxRow` is below `MinRow` or whose `MaxCol`
+    is below `MinCol`. 0.7.0 computed the row count and the width in 32 bits, so such a range wrapped around. When the
+    wrapped row count and the wrapped width were each 1 to 8,192 (for example, `MinRow` 0xFFFFFFFF and `MaxRow` 0 gives
+    2 rows), 0.7.0 read the map, and `Data` gave back the same bytes. `Data` threw only for a reversed column range
+    with an uncompressed line. So a map that 0.7.0 read and saved unchanged can now be refused when it is read. A
+    wrapped row count of 0 (`MaxRow` one below `MinRow`) made 0.7.0 read no scan line, and a save then dropped all the
+    lines without notice. 0.7.0 refused the other reversed ranges, as now. No game or sample mod map has a reversed
+    range.
+
+    The writer throws `InvalidOperationException` for a map with scan lines whose count differs from
+    `MaxRow - MinRow + 1`, with `MaxRow` below `MinRow`, with `MaxCol` below `MinCol`, or with a width above 8,192 or
+    more than 8,192 rows. A map with no scan lines ignores the ranges. Before, the writer saved each such map, except a
+    reversed column range with an uncompressed line, which threw `InvalidOperationException`. The reader then refused
+    most of them. It read a map with more scan lines than its row range and dropped the extra lines without notice, and
+    it read a reversed range that wrapped around as described above. The writer also throws
+    `InvalidOperationException` for `ScanLines` that is null or holds a null line. Before, a null list gave
+    `ArgumentNullException` before version 7 and `NullReferenceException` in versions 7 and 9, and a null line gave
+    `NullReferenceException`. The writer also refuses a line with a null array (`InvalidOperationException`). Before, a
+    null array gave `NullReferenceException` when the writer used it, and the writer ignored it when it did not.
+
+    In a map of version 7 or later with no stored robe range, `RobeMinVal` and `RobeDelta` give the skin-tight range
+    until a value is set. They gave 0 before, so a robe channel that an image import switched on wrote the range 0.
+    `DeformerMapImageConverter.ToImage` fills an empty scan line with 0x80, the value for "no delta". It filled it with
+    0 before.
   - `BondBlock` (BOND): a new block has `Version` 1. It was 4. All 2,036 BOND resources of the game have version 1.
-  - `RigResource`: a new rig has version 3.1, the only version of the game data. It was 4.2. Truncated data, a count that
-    the data cannot hold and bytes after the last IK chain give `ResourceFormatException`. Before, a truncated rig gave
-    `ArgumentOutOfRangeException`, a bad count gave `InvalidDataException`, and the reader dropped the trailing bytes
-    without notice. `RigBone.Read` and `IkChain.Read` throw the same exception. A `catch` of `InvalidDataException` no
+  - `RigResource`: a new rig has version 3.1, the only version of the game data. It was 4.2. A damaged rig gives
+    `ResourceFormatException`: truncated data, a count or a name length outside the limits of the reader or larger
+    than the data can hold, and bytes after the last IK chain. Before, truncated data gave
+    `ArgumentOutOfRangeException` (`ResourceFormatException` when the data ended inside a name), a count or a name
+    length outside the limits gave `InvalidDataException`, a count inside the limits that the data cannot hold gave
+    `ArgumentOutOfRangeException`, and the reader dropped the trailing bytes without notice. `RigBone.Read` and
+    `IkChain.Read` throw the same exception. A `catch` of `InvalidDataException` no
     longer catches a damaged rig. The game data (19,206 non-empty rigs) and the sample mods hold no rig with trailing
     bytes. The writer throws `InvalidOperationException` for a state that the reader refuses or reads as another
     format: a bone or skeleton name longer than 1,024 chars, more than 10,000 bones, more than 1,000 IK chains, an IK
     chain with more than 1,000 bones, a null bone or IK chain, and a `Major` other than 3 or 4 or a `Minor` other than 1
-    or 2. Before, it saved such a rig, and the reader then refused it or read it as raw Granny data.
+    or 2. Before, it saved such a rig, and the reader then refused it or read it as raw Granny data. Only a null bone or IK
+    chain was not saved: it gave `NullReferenceException`.
   - `NameMapResource`: the reader refuses bytes after the last entry. Before, it dropped them on save. The writer
     throws `InvalidOperationException` for a null name. Before, it threw `ArgumentNullException`. A version other than
     1 gives `UnsupportedResourceVersionException`, a subclass of `ResourceFormatException`, so `ts4tools scan` reports
@@ -319,11 +348,12 @@ The files of external edits and the commands that open a folder or a page (#377)
   - GEOM: version 5 with weights of 16 bytes (usage 5, data type 1, element size 16) now reads and writes. Before, the
     reader refused it. Data type 2 for the weights of a version 5 GEOM is now refused. A damaged GEOM (a negative count,
     a count larger than the data, data that ends early, or a face index count that is not a multiple of 3) makes
-    `GeomBlock` throw `InvalidDataException`. Before, it gave `ArgumentOutOfRangeException` (a bad vertex count gave
-    `ResourceFormatException`) or was read. A caller of the resource (`RcolResource`, or the GEOM factory) gets a
+    `GeomBlock` throw `InvalidDataException`. Before, the exception depended on the place of the damage:
+    `ArgumentOutOfRangeException`, `IndexOutOfRangeException`, `ResourceFormatException` (for example for a bad vertex
+    count) or `InvalidDataException` (for example for a bad vertex stitch or geometry state count). Some such damage
+    was read: a face index count of 3n + 1 was read as n faces. A caller of the resource (`RcolResource`, or the GEOM factory) gets a
     `ResourceFormatException` that holds the message of the block, as before, because `RcolResource` wraps each
-    exception of a block. The game data holds no version 5
-    GEOM, and the sample mods hold none.
+    exception of a block. The game data holds no version 5 GEOM, and the sample mods hold none.
 
 ### Additions
 

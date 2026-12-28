@@ -626,8 +626,8 @@ public class RigResourceTests
     [Fact]
     public void Writer_CountsTheNameInUtf16Chars_AsTheReaderDoes()
     {
-        // The stored length is a count of UTF-16 chars (legacy RigResource.cs line 213). 1,024 chars of 3 UTF-8 bytes
-        // each are accepted by both sides, and one char more is refused.
+        // The stored length is a count of chars, not of bytes (legacy RigResource.cs line 213 reads it with ReadChars).
+        // U+00E9 is 1 UTF-16 char and 2 UTF-8 bytes: 1,024 of them are accepted by both sides, and one more is refused.
         var rig = Rig31();
         rig.Bones[0].Name = new string('\u00E9', 1024);
         ReadsBack(rig);
@@ -635,6 +635,24 @@ public class RigResourceTests
         rig.Bones[0].Name = new string('\u00E9', 1025);
         var act = () => rig.Data;
         act.Should().Throw<InvalidOperationException>().WithMessage("*bone 0 name*1025 chars*");
+    }
+
+    [Fact]
+    public void Writer_CountsASurrogatePairAsTwoChars_AsTheReaderDoes()
+    {
+        // U+1F600 is 1 code point, 2 UTF-16 chars (a surrogate pair) and 4 UTF-8 bytes. Legacy ReadChars counts UTF-16
+        // chars (RigResource.cs line 213), so the reader takes 512 of them (1,024 chars) as the longest name. A count
+        // of code points would also accept 513.
+        var rig = Rig31();
+        string longest = string.Concat(Enumerable.Repeat("\U0001F600", 512));
+        rig.Bones[0].Name = longest;
+        var reread = new RigResource(new ResourceKey(RigResource.TypeId, 0, 0), rig.Data.ToArray());
+        reread.Bones[0].Name.Should().Be(longest);
+        ReadsBack(rig);
+
+        rig.Bones[0].Name = string.Concat(Enumerable.Repeat("\U0001F600", 513));
+        var act = () => rig.Data;
+        act.Should().Throw<InvalidOperationException>().WithMessage("*bone 0 name*1026 chars*");
     }
 
     [Fact]

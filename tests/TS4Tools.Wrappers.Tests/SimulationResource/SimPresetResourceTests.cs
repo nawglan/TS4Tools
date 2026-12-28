@@ -11,7 +11,7 @@ namespace TS4Tools.Wrappers.Tests.SimulationResource;
 /// LEGACY ANALYSIS:
 /// - Legacy s4pi has no wrapper; Extensions.txt lists the type only as UNKN. The age and gender flags are CASPFlags.cs
 ///   AgeGenderFlags; the tag list is the CAS part flag list (16-bit values in version 2, 32-bit in version 5).
-/// - Layout verified against all 2,938 game resources with data (versions 1, 2 and 5; 44 more are empty):
+/// - Layout verified against all 2,964 game resources with data (versions 1, 2 and 5; 44 more are empty):
 ///   v1 uint32 version, uint32 AgeGenderFlags, uint32 Species, float SortOrder, uint64 SimInfoFileInstanceId; v2 adds a
 ///   tag list; v5 adds a uint32 (U1) after the species and, after the float, uint16 (U2), uint64 PrototypeId, a
 ///   byte-counted SwatchColors list and a uint64 DST image key (VariantThumbnailInstance). Names from the Sims4Studio

@@ -1,7 +1,8 @@
 // Source: SimRegion in simulation/cas/cas_enums.pyc, Species and SpeciesExtended in simulation/sims/sim_info_types.pyc and
 // OccultType in simulation/sims/occult/occult_enums.pyc and CASSkinToneType in simulation/cas/cas_enums.pyc, all in Data/Simulation/Gameplay/simulation.zip of the game install
 // (no legacy s4pi equivalent: legacy keeps these values as plain numbers).
-// Source: SimSubRegion in legacy_references/TS4MorphMaker/src/Enums.cs lines 163-172 (the game scripts have no such enum).
+// Source: SimSubRegion in legacy_references/TS4MorphMaker/src/Enums.cs lines 163-172 (the game scripts have no such
+// enum).
 
 namespace TS4Tools.Wrappers.CasPartResource;
 
@@ -14,8 +15,8 @@ namespace TS4Tools.Wrappers.CasPartResource;
 /// </summary>
 /// <remarks>
 /// TS4 MorphMaker also defines custom regions from 50 to 72 (<c>CUSTOM_MaleParts</c> to <c>CUSTOM_Misc5</c>,
-/// legacy_references/TS4MorphMaker/src/Enums.cs lines 138-160) for the sliders that it makes. The game scripts define no
-/// such value, so they are not members here. Some mods hold them (7 SMODs of the sample mods hold 52,
+/// legacy_references/TS4MorphMaker/src/Enums.cs lines 138-160) for the sliders that it makes. The game scripts define
+/// no such value, so they are not members here. Some mods hold them (7 SMODs of the sample mods hold 52,
 /// <c>CUSTOM_Breasts</c>), and a wrapper keeps such a value as it is.
 /// </remarks>
 public enum SimRegion : uint

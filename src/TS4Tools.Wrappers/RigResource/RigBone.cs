@@ -1,5 +1,5 @@
 // Source: legacy_references/Sims4Tools/s4pi Wrappers/RigResource/RigResource.cs lines 163-283
-// Source: legacy_references/TS4MorphMaker/src/RIG.cs lines 249-264, 310-334
+// Source: legacy_references/TS4MorphMaker/src/RIG.cs lines 254-264, 310-334
 
 using TS4Tools.Wrappers.MeshChunks;
 

@@ -30,7 +30,8 @@ namespace TS4Tools.Wrappers.CasPartResource;
 /// Second reference: TS4 MorphMaker (legacy_references/TS4MorphMaker/src/DMAP.cs). Its version 7 reader and writer
 /// (lines 78-123 and 256-291) read the same layout that this class derived from Sims 4 Studio: the species, the
 /// skin-tight range, and the robe range only when the robe channel is present. The empty scan line (flag 2) is its
-/// <c>CompressionType.NoData</c> (lines 341-376 and 454-459). Differences from MorphMaker:
+/// <c>CompressionType.NoData</c> (lines 341-376 and 454-459). Planned difference from legacy (TS4 MorphMaker, the
+/// second reference), in five points:
 /// </para>
 /// <list type="bullet">
 /// <item>MorphMaker reads version 6 (species but no ranges) and version 8 (as version 7). No game resource has
@@ -39,7 +40,7 @@ namespace TS4Tools.Wrappers.CasPartResource;
 /// resources, and this class reads them.</item>
 /// <item>Flag 2 before version 7: this class follows s4pi, which reads the flag with <c>ReadBoolean</c>, so any value
 /// other than 0 is a compressed line and is written back as 1. MorphMaker reads 2 as NoData for every version. The 250
-/// version 5 resources of the game hold only 0 and 1.</item>
+/// version 5 resources of the game hold only 0 and 1. Issue #400 tracks it.</item>
 /// <item>The first field before the scan lines (s4pi "totalBytes") is not checked on read. MorphMaker and s4pi use it
 /// only as zero or non-zero, and the s4pi writer stores the number of scan lines (DeformerMapResource.cs line 115).
 /// The game stores the byte count, and this class writes that.</item>
@@ -257,8 +258,9 @@ public sealed class DeformerMapResource : TypedResource
         // This reader refuses them in both paths, as the SMOD, RIG, NameMap and sculpt readers refuse bytes after their
         // last field, so that no byte is lost without notice. A map with no scan lines holds nothing after this field:
         // the s4pi writer stores 0 here only for an empty scan-line array and then writes nothing (lines 114-119), and
-        // the game maps with no scan lines (50 of version 7) end here. No game or sample mod map has bytes after its
-        // last scan line (a round trip of each one gives back all its bytes).
+        // the game maps with no scan lines (50 of version 7) end here. No game map has bytes after its last scan line,
+        // and none of the sample mod maps that this reader accepts has them (a scan of December 2026 reads them all
+        // with this check and gives back all their bytes).
         if (totalBytes == 0)
         {
             ExpectEnd(data, offset, "the header (the map has no scan lines)");
@@ -269,7 +271,8 @@ public sealed class DeformerMapResource : TypedResource
         // 115-116) compute the width and the row count in 32 bits, so a range whose maximum is below its minimum wraps
         // around (MinRow 0xFFFFFFFF and MaxRow 0 gives 2 rows). This reader computes in 64 bits and refuses a reversed
         // range, with the same rules as the writer (CheckRanges), so that every map that it reads can be written
-        // again. No game or sample mod map has a reversed range (a scan of both reads every map).
+        // again. No game or sample mod map has a reversed range: a scan of December 2026 reads every game map, and the
+        // one sample mod map that this reader refuses has a normal range (it is refused for a damaged scan line).
         var fault = CheckRanges(MinCol, MaxCol, MinRow, MaxRow, out long width, out long numScanLines);
         switch (fault)
         {
@@ -351,8 +354,9 @@ public sealed class DeformerMapResource : TypedResource
         //
         // Planned difference from legacy: the s4pi writer (DeformerMapResource.cs lines 99-121) writes the state as
         // it is: a row range that does not give the number of scan lines, a reversed range or a width that its own
-        // reader cannot read, and lines that do not fit the width. Such a file cannot be read again, by s4pi or by
-        // this class. This writer refuses each such state with a message that names the property to change.
+        // reader cannot read, and lines that do not fit the width. A reader then refuses such a file, or reads other
+        // content from it: s4pi drops the scan lines after the row range, and it reads a reversed range that wraps
+        // around. This writer refuses each such state with a message that names the property to change.
         if (Version >= VersionLayerBytes && B1 == 0)
             throw new InvalidOperationException("DMAP bytes per layer (B1) is zero and cannot be written.");
         // With no scan lines the writer stores 0 in the size field, and the reader then ignores the ranges.
@@ -577,8 +581,8 @@ public sealed class ScanLine
     /// </summary>
     /// <remarks>
     /// Planned difference from legacy: s4pi keeps the size as a field that is read and written as stored
-    /// (DeformerMapResource.cs lines 158, 177, 221 and 252). A changed line then writes a size that does not match its data, and the
-    /// file reads back wrong. MorphMaker computes the size from the content (legacy_references/TS4MorphMaker/src/DMAP.cs
+    /// (DeformerMapResource.cs lines 158, 177, 221 and 252). A changed line then writes a size that does not match its
+    /// data, and the file reads back wrong. MorphMaker computes the size from the content (legacy_references/TS4MorphMaker/src/DMAP.cs
     /// lines 406 and 797). In the game data the stored size equals the real size of every line. A value above 65,535
     /// cannot be stored: the writer refuses such a line.
     /// </remarks>
@@ -673,8 +677,12 @@ public sealed class ScanLine
             // Planned difference from legacy: legacy reads the stored size (DeformerMapResource.cs line 221), does not
             // use it for an uncompressed line, and writes it back as read (line 252). The stored size counts the 4
             // header bytes and the pixels. This writer computes it from the pixels (ScanLineDataSize), so a stored size
-            // that is not the real size would change on save without notice. No game or sample mod map has such a
-            // line, and a wrong size means that the layout is not understood, so it is refused, as for an empty line.
+            // that is not the real size would change on save without notice. A wrong size means that the layout is not
+            // understood, so it is refused, as for an empty line. No game map has such a line (scan of December 2026).
+            // One damaged map of the sample mods has one: its size field of the scan lines is 4 bytes larger than the
+            // data that follows, and the header of its first line is zero. TS4Tools 0.7.0 refused that map too, at its
+            // second line ("Invalid scan line compression value"). The refusal stops only the typed view: the package
+            // keeps the bytes of the resource, and extract, unpack, pack and a save keep them too.
             if (storedSize != 4 + dataSize)
                 throw new InvalidDataException(
                     $"Uncompressed scan line has data size {storedSize}, expected {4 + dataSize} (4 header bytes and {dataSize} pixel bytes)");

@@ -194,7 +194,7 @@ public sealed class SimModifierResource : TypedResource
     /// In every SMOD of the game install and of the sample mods, the link tag is <see cref="BlendGeometryLinkTag"/>
     /// exactly when <see cref="ContextData"/> has one delay-load key (a BGEO), and 0 otherwise. TS4 MorphMaker derives
     /// the value from the delay-load keys when it writes (legacy_references/TS4MorphMaker/src/SMOD.cs line 147).
-    /// Legacy stores it (SimModifierResource.cs lines 58 and 74), and so does this wrapper: it writes the value of this
+    /// Legacy stores it (SimModifierResource.cs lines 59 and 75), and so does this wrapper: it writes the value of this
     /// property, so a change of the delay-load keys needs a change of this property too.
     /// </remarks>
     public uint LinkTag
@@ -338,12 +338,12 @@ public sealed class SimModifierResource : TypedResource
         ContextData = ContextData.Read(data, ref offset, "SMOD", out uint objectCount);
 
         // Planned difference from legacy: legacy reads any number of object entries and writes them back as they are
-        // (SimModifierResource.cs lines 105-143). This wrapper reads 0 or 1 entries and refuses an entry that is not
+        // (SimModifierResource.cs lines 106-143). This wrapper reads 0 or 1 entries and refuses an entry that is not
         // the body, as the BGEO wrapper does, because it recomputes the entry on write (see Serialize). Every game and
         // mod SMOD has exactly this one entry, and TS4 MorphMaker writes it (legacy_references/TS4MorphMaker/src/SMOD.cs
         // lines 136 and 140-141).
         // A count of 0 is what legacy and TS4Tools 0.7.0 write for an SMOD made from an empty resource: the
-        // from-scratch ContexData has an empty object list (legacy SimModifierResource.cs lines 49, 103 and 135-141).
+        // from-scratch ContexData has an empty object list (legacy SimModifierResource.cs lines 49, 103 and 137-138).
         // Such an SMOD is read with the body right after the header, and the writer gives it the computed entry (a
         // repair: legacy would write the count 0 again). Two or more entries stay refused: no file is known to hold
         // them, and the writer would drop all but one.

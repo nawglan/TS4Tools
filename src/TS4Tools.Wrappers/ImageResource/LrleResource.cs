@@ -16,16 +16,16 @@ namespace TS4Tools.Wrappers;
 /// and the decoders of MorphMaker agree with it on every command of both versions.</para>
 /// <para>Source: legacy_references/TS4MorphMaker/src/LRLE.cs lines 39-91 (header reader), 118-304 (version 0
 /// decoder, with the planar sub-commands in lines 249-304), 312-490 (V002 decoder), 492-537 (varint writers),
-/// 646-716 (command emitter), 719-899 (encoder) and 901-927 (writer).</para>
-/// <para>Planned differences from legacy: s4pi has no LRLE code, so MorphMaker is the legacy reference for this format.
+/// 646-717 (command emitter), 719-899 (encoder) and 901-927 (writer).</para>
+/// <para>Planned difference from legacy: s4pi has no LRLE code, so MorphMaker is the legacy reference for this format.
 /// This class differs from MorphMaker in these points, on purpose:</para>
 /// <list type="bullet">
 /// <item>MorphMaker reads exactly 9 mips and always writes 9 (LRLE.cs lines 74-90, 728-735 and 908). The game has 10
 /// mips for 2048 x 4096 (32 resources). This class reads any mip count up to 32 and writes
 /// log2(min(width, height)) - 1 mips, as the game does.</item>
 /// <item>MorphMaker orders the palette by count, with equal counts in reverse order of first use (LRLE.cs lines
-/// 623-631 and 874-880). This class orders it by reference count, then by colour value, which is close to the game order (see
-/// <see cref="ImportRgba"/>).</item>
+/// 623-631 and 874-880). This class orders it by reference count, then by colour value, which is close to the game
+/// order (see <see cref="ImportRgba"/>).</item>
 /// <item>MorphMaker makes the lower mips with GDI+ scaling (LRLE.cs lines 842-871). This class uses an alpha-weighted
 /// 2 x 2 box filter (see <see cref="ImportRgba"/>).</item>
 /// </list>

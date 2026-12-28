@@ -45,7 +45,7 @@ namespace TS4Tools.Wrappers.CasPartResource;
 /// <para>This wrapper also refuses data that MorphMaker reads with no check (Sculpt.cs lines 67-95): a ContexData
 /// version other than 3, an object count other than 1, an object entry that does not cover the body, a body version
 /// other than 96 or 176, a bone entry count that the data cannot hold, and bytes after the last field. These refusals
-/// are planned differences from legacy too. The writer computes the header again and writes only the fields of the
+/// are a planned difference from legacy too. The writer computes the header again and writes only the fields of the
 /// two known layouts, so it would change or drop such data without notice. All 3,542 sculpts of the game pass these
 /// checks.</para>
 /// <para>MorphMaker has one layout, so it has no rule for a change of version. The rule of this wrapper (see

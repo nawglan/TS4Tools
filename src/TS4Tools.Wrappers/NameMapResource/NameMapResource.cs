@@ -1,5 +1,5 @@
 // Source: legacy_references/Sims4Tools/s4pi Wrappers/NameMapResource/NameMapResource.cs
-// Source: legacy_references/TS4MorphMaker/src/NameMap.cs lines 10-62
+// Source: legacy_references/TS4MorphMaker/src/NameMap.cs lines 11-56
 
 using TS4Tools.Resources;
 
@@ -59,7 +59,7 @@ public sealed class NameMapResource : TypedResource, IDictionary<ulong, string>
         Version = BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
         offset += 4;
 
-        // s4pi refuses a version other than 1 (NameMapResource.cs lines 54-56). MorphMaker reads any version
+        // s4pi refuses a version other than 1 (NameMapResource.cs lines 56-58). MorphMaker reads any version
         // (NameMap.cs line 34). This code follows s4pi. The exception type makes "ts4tools scan" report the resource
         // as unsupported-version and not as a parse error.
         if (Version != CurrentVersion)

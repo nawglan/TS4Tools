@@ -141,16 +141,16 @@ public sealed class BlendGeometryResource : TypedResource
         var result = new int[BlendMap.Count];
         long running = 0;
         int entry = 0;
-        // Planned difference from MorphMaker (BGEO.cs lines 129-137): MorphMaker tests for a LOD boundary once per
-        // vertex, and it caps its LOD counter at 3. After a LOD with 0 vertices that is not the first LOD, its test is
-        // never true again, so it takes no later LOD step. After the fourth LOD, it takes the vertex count and the
-        // vector count of the fourth LOD at each boundary. So it can give other indexes in two cases: a LOD with 0
-        // vertices that has vectors or that a LOD with vertices follows, and a LOD after the fourth whose counts differ
-        // from the fourth (five LODs of one size give the same indexes both ways). This loop steps over the vectors of
-        // each LOD before, also of a LOD with 0 vertices, because the vectors of each LOD follow the vectors of the LOD
-        // before it in the file. No game resource reaches either case: all 4,776 have 4 LODs, and in the 50 resources
-        // that have LODs with 0 vertices, those LODs have 0 vectors and come after the last LOD with vertices. So both
-        // ways give the same indexes.
+        // Planned difference from legacy (TS4 MorphMaker, the second reference; BGEO.cs lines 129-137): MorphMaker
+        // tests for a LOD boundary once per vertex, and it caps its LOD counter at 3. After a LOD with 0 vertices that
+        // is not the first LOD, its test is never true again, so it takes no later LOD step. After the fourth LOD, it
+        // takes the vertex count and the vector count of the fourth LOD at each boundary. So it can give other indexes
+        // in two cases: a LOD with 0 vertices that has vectors or that a LOD with vertices follows, and a LOD after the
+        // fourth whose counts differ from the fourth (five LODs of one size give the same indexes both ways). This loop
+        // steps over the vectors of each LOD before, also of a LOD with 0 vertices, because the vectors of each LOD
+        // follow the vectors of the LOD before it in the file. No game resource reaches either case: all 4,776 have 4
+        // LODs, and in the 50 resources that have LODs with 0 vertices, those LODs have 0 vectors and come after the
+        // last LOD with vertices. So both ways give the same indexes.
         for (int l = 0; l < Lods.Count; l++)
         {
             // MorphMaker BGEO.cs lines 131-137: at each LOD boundary the index steps over the vectors of the LOD before.
@@ -160,9 +160,10 @@ public sealed class BlendGeometryResource : TypedResource
             {
                 var b = BlendMap[entry];
                 running += b.IndexOffset;
-                // Planned difference from MorphMaker (BGEO.cs line 330): MorphMaker gives an index to an entry with
-                // no flag too. That index points at no vector, so this method returns -1, and a caller can tell such
-                // an entry from a valid index. In game data such an entry is always 0 (offset 0).
+                // Planned difference from legacy (TS4 MorphMaker, the second reference; BGEO.cs line 330): MorphMaker
+                // gives an index to an entry with no flag too. That index points at no vector, so this method returns
+                // -1, and a caller can tell such an entry from a valid index. In game data such an entry is always 0
+                // (offset 0).
                 int used = (b.HasPositionDelta ? 1 : 0) + (b.HasNormalDelta ? 1 : 0);
                 if (used == 0)
                 {
@@ -360,7 +361,7 @@ public sealed class BlendGeometryResource : TypedResource
 /// </summary>
 /// <param name="FirstVertexId">The lowest vertex ID of the GEOM group that the LOD belongs to (game data: 0 for LOD 0
 /// in almost every resource, increasing per LOD). MorphMaker writes it as the lowest vertex ID of the group and writes
-/// <c>VertexCount = highest ID - lowest ID + 1</c> (MakeBGEO.cs lines 230-231 and 295-298). Entry <c>k</c> of the
+/// <c>VertexCount = highest ID - lowest ID + 1</c> (MakeBGEO.cs lines 230-231 and 298). Entry <c>k</c> of the
 /// blend map of the LOD belongs to the vertex with ID <c>FirstVertexId + k</c> (MakeBGEO.cs line 295, PreviewControl.cs
 /// lines 293-305). MakeBGEO always writes 4 LODs (MakeBGEO.cs line 208) and writes a missing LOD as (0, 0, 0)
 /// (BGEO.cs line 184). That matches the 50 game resources with LODs at the end that have no vertices.</param>
@@ -437,7 +438,7 @@ public readonly record struct BlendMapEntry(ushort Value)
 /// In game data the components cluster tightly around 0x8000 (about 90% in 0x8000-0x8FFF, about 10% in
 /// 0x7000-0x7FFF). TS4 MorphMaker decodes each component as <c>((value ^ 0x8000) &lt;&lt; 16 &gt;&gt; 16) / 8000</c>, that
 /// is the value with the sign bit flipped, taken as a signed 16-bit number and divided by 8000
-/// (legacy_references/TS4MorphMaker/src/BGEO.cs lines 351-402). TS4Tools offers no decoded value yet,
+/// (legacy_references/TS4MorphMaker/src/BGEO.cs lines 351-365). TS4Tools offers no decoded value yet,
 /// because the factor is not checked against game meshes.
 /// </remarks>
 /// <param name="X">Raw X component.</param>

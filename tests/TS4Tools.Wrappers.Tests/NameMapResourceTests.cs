@@ -350,8 +350,9 @@ public class NameMapResourceTests
     [Fact]
     public void Serialize_NullName_IsRefusedAndNamesTheHash()
     {
-        // The reader never gives a null name (it reads a count of chars). The s4pi writer (NameMapResource.cs lines
-        // 67-80) would throw a NullReferenceException. This writer refuses the state and names the hash.
+        // The reader never gives a null name (it reads a count of chars). The s4pi writer would throw a
+        // NullReferenceException at kvp.Value.Length (NameMapResource.cs line 76), and TS4Tools 0.7.0 threw an
+        // ArgumentNullException. This writer refuses the state and names the hash.
         var nameMap = new NameMapResource(TestKey, OneEntry());
         nameMap[0x0102] = null!;
 

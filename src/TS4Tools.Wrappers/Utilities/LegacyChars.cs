@@ -12,6 +12,10 @@ internal static class LegacyChars
     /// <summary>
     /// Reads <paramref name="charCount"/> UTF-8 encoded chars starting at <paramref name="offset"/>.
     /// </summary>
+    /// <remarks>
+    /// A byte that is not valid UTF-8 gives U+FFFD, as the legacy <c>ReadChars</c> with its default UTF-8 encoding does.
+    /// A writer that encodes the string again (for example RIG and NameMap) then stores the bytes EF BF BD in its place.
+    /// </remarks>
     /// <param name="data">The data.</param>
     /// <param name="offset">Position of the first byte; advanced past the bytes read.</param>
     /// <param name="charCount">Number of UTF-16 chars to read (a surrogate pair counts as two).</param>

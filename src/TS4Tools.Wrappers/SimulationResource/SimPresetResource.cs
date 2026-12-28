@@ -13,13 +13,15 @@ namespace TS4Tools.Wrappers;
 /// Type ID: 0x105205BA
 /// </summary>
 /// <remarks>
-/// <para>Source: legacy s4pi has no wrapper for this type. legacy_references/Sims4Tools/s4pi Extras/Extensions/Extensions.txt
-/// line 49 lists the type id only as "UNKN .bnry". The age and gender field uses the flags of
+/// <para>Source: legacy s4pi has no wrapper for this type.
+/// legacy_references/Sims4Tools/s4pi Extras/Extensions/Extensions.txt line 49 lists the type id only as
+/// "UNKN .bnry". The age and gender field uses the flags of
 /// legacy_references/Sims4Tools/s4pi Wrappers/CASPartResource/CASPFlags.cs lines 42-54, and the tag list the CAS part
-/// flag layout of Handlers/Flag.cs lines 36-42 (16-bit value in version 2, 32-bit value in version 5). TS4 MorphMaker
+/// flag layout of Handlers/Flag.cs lines 39-46 (a 16-bit category and a 32-bit value; this type stores the value in
+/// 16 bits in version 2 and in 32 bits in version 5). TS4 MorphMaker
 /// reads and writes version 5 only (legacy_references/TS4MorphMaker/src/SPRE.cs lines 41-89), and it never makes a new
 /// sim preset.</para>
-/// <para>The layout was verified against every resource of this type in the game install (2,938 resources with data,
+/// <para>The layout was verified against every resource of this type in the game install (2,964 resources with data,
 /// 44 more are empty). Three versions exist:</para>
 /// <code>
 /// version 1: uint32 version, uint32 ageGenderFlags, uint32 species, float sortOrder, uint64 simInfoFileInstanceId

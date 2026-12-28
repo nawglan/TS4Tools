@@ -276,7 +276,7 @@ public sealed class CasPresetResource : TypedResource
             {
                 // TS4 MorphMaker gives each new sculpt and modifier the region of the preset: the editor passes the
                 // preset's region to the constructors (EditControls.cs lines 793-794, 841-842, 877-878 and 910-911,
-                // constructors CPRE.cs lines 242-251 and 280-287). An entry that has no region yet gets it here.
+                // constructors CPRE.cs lines 242-250 and 280-286). An entry that has no region yet gets it here.
                 for (int i = 0; i < _sculpts.Count; i++)
                     _sculpts[i] = _sculpts[i] with { Region = _sculpts[i].Region ?? _region };
                 for (int i = 0; i < _modifiers.Count; i++)
@@ -780,8 +780,8 @@ public sealed class CasPresetResource : TypedResource
     }
 
     // A flag byte is 0 or 1 in all game data. Any other value means the layout is not understood. Planned difference
-    // from legacy (TS4 MorphMaker, the reference for this format): its reader (BinaryReader.ReadBoolean, CPRE.cs lines 99 and 109) takes any byte that is not 0
-    // as true, and its writer then writes 1, so the data would change.
+    // from legacy (TS4 MorphMaker, the reference for this format): its reader (BinaryReader.ReadBoolean, CPRE.cs lines
+    // 99 and 109) takes any byte that is not 0 as true, and its writer then writes 1, so the data would change.
     private static bool ReadFlag(ref BoundedSpanReader reader, string what)
     {
         int offset = reader.Position;
