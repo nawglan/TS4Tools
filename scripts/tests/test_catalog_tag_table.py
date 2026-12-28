@@ -156,7 +156,7 @@ class MainTests(unittest.TestCase):
             with unittest.mock.patch("os.replace", side_effect=OSError("disk full")):
                 code, messages = self.run_main(["--xml", str(xml), "--output", str(output), "--game-version", "1.2"])
             self.assertEqual(code, 1)
-            self.assertEqual(messages, "error: disk full\n")
+            self.assertEqual(messages, "error: cannot write the table {}: disk full\n".format(output))
             self.assertEqual(output.read_text(encoding="utf-8"), EXISTING)
             self.assertEqual(sorted(p.name for p in pathlib.Path(folder).iterdir()), ["CatalogTagData.cs", "tag.xml"])
 
@@ -164,10 +164,55 @@ class MainTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             xml = pathlib.Path(folder) / "tag.xml"
             xml.write_text(GAME, encoding="utf-8")
-            code, messages = self.run_main(["--xml", str(xml), "--output", str(pathlib.Path(folder) / "no" / "x.cs")])
+            existing = pathlib.Path(folder) / "CatalogTagData.cs"
+            existing.write_text(EXISTING, encoding="utf-8")
+            output = pathlib.Path(folder) / "no" / "x.cs"
+            code, messages = self.run_main(["--xml", str(xml), "--output", str(output), "--existing", str(existing),
+                                            "--game-version", "1.2"])
             self.assertEqual(code, 1)
-            self.assertTrue(messages.startswith("error: "), messages)
-            self.assertNotIn("Traceback", messages)
+            self.assertTrue(messages.startswith("error: cannot write the table {}: ".format(output)), messages)
+
+    def test_without_an_existing_table_it_stops_and_names_the_option(self) -> None:
+        # A table that is made from the game alone loses the legacy-only entries, so a wrong --output is an error.
+        with tempfile.TemporaryDirectory() as folder:
+            xml = pathlib.Path(folder) / "tag.xml"
+            xml.write_text(GAME, encoding="utf-8")
+            output = pathlib.Path(folder) / "typo.cs"
+            code, messages = self.run_main(["--xml", str(xml), "--output", str(output), "--game-version", "1.2"])
+            self.assertEqual(code, 1)
+            self.assertEqual(messages, "error: the existing table {} is not a file: the script keeps its legacy-only "
+                             "entries, so give --existing <file> with the current CatalogTagData.cs\n".format(output))
+            self.assertFalse(output.exists())
+
+    def test_existing_option_keeps_the_legacy_only_entries_in_a_new_output(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            xml = pathlib.Path(folder) / "tag.xml"
+            xml.write_text(GAME, encoding="utf-8")
+            existing = pathlib.Path(folder) / "CatalogTagData.cs"
+            existing.write_text(EXISTING, encoding="utf-8")
+            output = pathlib.Path(folder) / "new.cs"
+            code, messages = self.run_main(["--xml", str(xml), "--output", str(output), "--existing", str(existing),
+                                            "--game-version", "1.2"])
+            self.assertEqual(code, 0, messages)
+            text = output.read_text(encoding="utf-8")
+            self.assertIn('(0x301F, "Occult_Alien"), // legacy only', text)
+            self.assertIn('(0x43, "Theme"), // legacy only', text)
+            self.assertEqual(existing.read_text(encoding="utf-8"), EXISTING)
+
+    def test_xml_without_a_game_version_stops_and_names_the_option(self) -> None:
+        import os
+        with tempfile.TemporaryDirectory() as folder:
+            xml = pathlib.Path(folder) / "tag.xml"
+            xml.write_text(GAME, encoding="utf-8")
+            output = pathlib.Path(folder) / "CatalogTagData.cs"
+            output.write_text(EXISTING, encoding="utf-8")
+            with unittest.mock.patch.dict("os.environ", {}, clear=False):
+                os.environ.pop("TS4TOOLS_GAME_DIR", None)
+                code, messages = self.run_main(["--xml", str(xml), "--output", str(output)])
+            self.assertEqual(code, 1)
+            self.assertEqual(messages, "error: the game version is not known (--xml with no game folder): give "
+                             "--game-version <text>\n")
+            self.assertEqual(output.read_text(encoding="utf-8"), EXISTING)
 
     def test_xml_that_is_not_utf8_gives_a_message(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
@@ -183,7 +228,7 @@ class MainTests(unittest.TestCase):
             xml.write_text(GAME, encoding="utf-8")
             output = pathlib.Path(folder) / "CatalogTagData.cs"
             output.write_bytes(b"\xff\xfe\x00bad")
-            code, messages = self.run_main(["--xml", str(xml), "--output", str(output)])
+            code, messages = self.run_main(["--xml", str(xml), "--output", str(output), "--game-version", "1.2"])
             self.assertEqual(code, 1)
             self.assertTrue(
                 messages.startswith("error: the existing table {} is not UTF-8 text: ".format(output)), messages)
@@ -221,7 +266,10 @@ class MainTests(unittest.TestCase):
             package.write_bytes(b"")
             seen = []
 
-            def fake_run(command, cwd, **_):
+            def fake_run(command, cwd, **options):
+                # ts4tools writes UTF-8 on every system, so the script must not decode with the locale encoding.
+                self.assertEqual((options.get("encoding"), options.get("errors")), ("utf-8", "replace"))
+                self.assertNotIn("universal_newlines", options)
                 seen.append(command[2])
                 (pathlib.Path(cwd) / "x.SimData.xml").write_text(GAME, encoding="utf-8")
                 return subprocess.CompletedProcess(command, 0, "", "")
@@ -236,6 +284,31 @@ class MainTests(unittest.TestCase):
             self.assertEqual(text, GAME)
             self.assertTrue(os.path.isabs(seen[0]), seen[0])
             self.assertEqual(os.path.realpath(seen[0]), os.path.realpath(str(package)))
+
+    def test_the_newest_build_of_the_checkout_comes_before_path(self) -> None:
+        import os
+        with tempfile.TemporaryDirectory() as folder:
+            builds = pathlib.Path(folder) / "src" / "TS4Tools.Cli" / "bin"
+            release = builds / "Release" / "net10.0" / "ts4tools"
+            debug = builds / "Debug" / "net10.0" / "ts4tools"
+            for build in (release, debug):
+                build.parent.mkdir(parents=True)
+                build.write_bytes(b"")
+            os.utime(str(release), (1000, 1000))
+            os.utime(str(debug), (2000, 2000))
+            on_path = pathlib.Path(folder) / "old" / "ts4tools"
+            on_path.parent.mkdir()
+            on_path.write_bytes(b"")
+            with unittest.mock.patch.object(catalog_tag_table, "REPO", pathlib.Path(folder)), \
+                    unittest.mock.patch("shutil.which", return_value=str(on_path)), \
+                    unittest.mock.patch.dict("os.environ", {}, clear=False):
+                os.environ.pop("TS4TOOLS", None)
+                self.assertEqual(catalog_tag_table.find_ts4tools(None), str(debug))
+                os.utime(str(release), (3000, 3000))
+                self.assertEqual(catalog_tag_table.find_ts4tools(None), str(release))
+                release.unlink()
+                debug.unlink()
+                self.assertEqual(catalog_tag_table.find_ts4tools(None), str(on_path))
 
     def test_the_build_of_windows_is_found(self) -> None:
         import os

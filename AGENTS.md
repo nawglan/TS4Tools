@@ -553,8 +553,11 @@ reference, next to s4pi.
 - When s4pi and MorphMaker disagree about how to read or write a package resource, the current game decides what is
   correct, as "Legacy code is the starting point" says. When no game data decides, resolve the case in the same work,
   and do not leave an open issue for it:
-  - A reading of a file is exact when it passes every check of the reader, ends at the end of the data, and a save
-    gives back the bytes. One change of the bytes is allowed: a field that the s4pi writer always computes again (the
+  - A reading is the TS4Tools reader with the layout of one reference. It keeps every check of the TS4Tools reader
+    (`DECISIONS.md` D-0025), also a check that the tool of that reference does not make. Where that tool writes a
+    value that such a check refuses, the reading accepts exactly the value that the tool writes, and no other.
+  - A reading of a file is exact when it passes those checks, ends at the end of the data, and a save gives back the
+    bytes. The only bytes that can change are those of fields that the s4pi writer always computes again (the
     `legacy-normalized` class of `ts4tools scan`).
   - Where only one reading of a file is exact, take that reading. For example, s4pi cannot read a file that MorphMaker
     writes: then the reader takes the MorphMaker reading, so that the file opens.

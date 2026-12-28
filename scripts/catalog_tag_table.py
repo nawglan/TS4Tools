@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Write src/TS4Tools.Wrappers/CatalogResource/Common/CatalogTagData.cs from the tag tuning of the game.
 
-Usage: catalog_tag_table.py [--game-dir <dir> | --xml <file>] [--output <file>] [--ts4tools <path>] [--game-version <text>]
+Usage: catalog_tag_table.py [--game-dir <dir> | --xml <file>] [--output <file>] [--existing <file>]
+                            [--ts4tools <path>] [--game-version <text>]
 
 The game builds its `Tag` and `TagCategory` enums from one SimData: type 0x545AC67A, group 0x006CA304, instance
 0xD89CB9186B79ACB7, in Data/Simulation/SimulationPreload.package. Its two instances (`tag.TagCategory` and `tag.Tag`) hold
@@ -14,21 +15,28 @@ list (or from an earlier run of this script). Presets and catalog resources that
 values, for example 0x301F `Occult_Alien`, which 461 CAS presets of the game hold while the game lists Occult_Alien as
 0xBBD. Such a line ends with `// legacy only`. When the game and the table give two names for one value, the game wins.
 Two values can have the same name (a legacy-only value and a game value): the table keeps both, because it is a table
-from value to name.
+from value to name. --existing gives the table whose entries are kept (default: the --output file). The script stops
+when that file does not exist, because a table that is made from the game alone loses the legacy-only entries.
 
 --game-dir is the folder that holds Data/ and Delta/ (default: the environment variable TS4TOOLS_GAME_DIR). The script
-runs `ts4tools extract <package> <key> --use-s4s-filenames` in a temporary folder to get the SimData as XML. --ts4tools
-gives the command (default: $TS4TOOLS, `ts4tools` on PATH, then a build of this checkout). --xml gives that XML file
-yourself and needs no game folder. --game-version gives the version for the header (default: `gameversion` in
-Game/Bin/Default.ini of the game folder).
+runs `ts4tools extract <package> <key> --use-s4s-filenames` in a temporary folder to get the SimData as XML, and it
+writes the path of the ts4tools that it runs on stderr. --ts4tools gives the command. Without it the script takes
+$TS4TOOLS, then the newest build of this checkout (src/TS4Tools.Cli/bin/Release or Debug), then `ts4tools` on PATH. A
+build of the checkout comes before PATH, because a released ts4tools on PATH can be older than the checkout. --xml
+gives that XML file yourself and needs no game folder. --game-version gives the version for the header (default:
+`gameversion` in Game/Bin/Default.ini of the game folder). The script stops when it has no version, for example with
+--xml and no game folder: then give --game-version.
 
 After a game patch:
   1. Build the tool:        dotnet build src/TS4Tools.Cli -c Release
   2. Make the table:        python3 scripts/catalog_tag_table.py --game-dir "<game folder>"
-  3. Check the result:      git diff --stat; dotnet test tests/TS4Tools.Wrappers.Tests --filter "FullyQualifiedName~CatalogTag"
+  3. Check the result:      git diff --stat
+                            TS4TOOLS_GAME_DIR="<game folder>" dotnet test tests/TS4Tools.Wrappers.Tests --filter "FullyQualifiedName~CatalogTag"
   4. Commit the file with the game version in the message.
-CatalogTagRealDataTests fails when the table lacks a tag of the game or gives another name for a value. It prints this
-command. The script writes the file in the format that scripts/check-format.sh wants, so no manual fix is needed.
+CatalogTagRealDataTests fails when the table lacks a tag of the game or gives another name for a value. It prints the
+command of step 2. The test finds the game through TS4TOOLS_GAME_DIR and is skipped when it does not find the game: a
+skipped test in step 3 means that the table was not checked. The script writes the file in the format that
+scripts/check-format.sh wants, so no manual fix is needed.
 """
 
 # The annotations below use `list[...]` and `X | None`. This import keeps them as text, so that the script also runs on
@@ -212,13 +220,16 @@ def find_ts4tools(explicit: str | None) -> str:
             if not os.path.isfile(given):
                 raise TableError("{} names {}, which is not a file".format(source, given))
             return os.path.abspath(given)
-    candidates = [shutil.which("ts4tools")]
-    # A build on Windows writes ts4tools.exe.
-    candidates += [str(REPO / "src" / "TS4Tools.Cli" / "bin" / c / "net10.0" / n)
-                   for c in ("Release", "Debug") for n in ("ts4tools", "ts4tools.exe")]
-    for candidate in candidates:
-        if candidate and os.path.isfile(candidate):
-            return os.path.abspath(candidate)
+    # A build on Windows writes ts4tools.exe. The newest build of the checkout comes before PATH: the steps of the help
+    # build it, and a released ts4tools on PATH can be too old for `extract --use-s4s-filenames`.
+    builds = [REPO / "src" / "TS4Tools.Cli" / "bin" / c / "net10.0" / n
+              for c in ("Release", "Debug") for n in ("ts4tools", "ts4tools.exe")]
+    builds = [b for b in builds if b.is_file()]
+    if builds:
+        return os.path.abspath(str(max(builds, key=lambda b: b.stat().st_mtime)))
+    on_path = shutil.which("ts4tools")
+    if on_path:
+        return os.path.abspath(on_path)
     raise TableError("ts4tools not found: give --ts4tools <path>, set TS4TOOLS, or build src/TS4Tools.Cli -c Release")
 
 
@@ -228,17 +239,20 @@ def extract_xml(game_dir: pathlib.Path, ts4tools: str) -> str:
     if not package.is_file():
         raise TableError("{} not found: --game-dir must be the folder that holds Data/ and Delta/".format(package))
     with tempfile.TemporaryDirectory() as work:
+        sys.stderr.write("note: ts4tools is {}\n".format(ts4tools))
         try:
+            # ts4tools writes UTF-8 on every system. The locale encoding of Python (cp1252 on Windows) cannot decode
+            # every UTF-8 byte, so the encoding is given, and a byte that is not UTF-8 becomes U+FFFD.
             run = subprocess.run([ts4tools, "extract", str(package), KEY, "--use-s4s-filenames"], cwd=work,
-                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", errors="replace")
         except OSError as error:
             raise TableError("cannot run the ts4tools command {}: {}".format(ts4tools, error))
         if run.returncode != 0:
-            raise TableError("ts4tools extract failed (exit {}): {}".format(run.returncode, run.stderr.strip()))
+            raise TableError("{} extract failed (exit {}): {}".format(ts4tools, run.returncode, run.stderr.strip()))
         files = sorted(pathlib.Path(work).glob("*.SimData.xml"))
         if len(files) != 1:
-            raise TableError("ts4tools extract did not write one .SimData.xml file (the SimData would not give XML "
-                             "that gives back its bytes): {}".format(run.stderr.strip()))
+            raise TableError("{} extract did not write one .SimData.xml file (the SimData would not give XML "
+                             "that gives back its bytes): {}".format(ts4tools, run.stderr.strip()))
         return read_utf8(files[0], "the SimData XML that ts4tools wrote,")
 
 
@@ -249,10 +263,10 @@ def write_atomic(output: pathlib.Path, text: str) -> None:
         with open(str(temporary), "w", encoding="utf-8", newline="\n") as handle:
             handle.write(text)
         os.replace(str(temporary), str(output))
-    except OSError:
-        if temporary.exists():
+    except OSError as error:
+        if temporary.is_file():
             temporary.unlink()
-        raise
+        raise TableError("cannot write the table {}: {}".format(output, error))
 
 
 def report(merged: dict, legacy_only: dict, changed: dict, stream) -> None:
@@ -270,6 +284,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--game-dir", help="the game folder (default: $TS4TOOLS_GAME_DIR)")
     parser.add_argument("--xml", help="the SimData as XML, instead of --game-dir")
     parser.add_argument("--output", default=str(DEFAULT_OUTPUT), help="the file to write (default: CatalogTagData.cs)")
+    parser.add_argument("--existing", help="the table whose legacy-only entries are kept (default: the --output file)")
     parser.add_argument("--ts4tools", help="the ts4tools command")
     parser.add_argument("--game-version", help="the game version for the header")
     args = parser.parse_args(argv)
@@ -282,11 +297,18 @@ def main(argv: list[str]) -> int:
         else:
             raise TableError("give --game-dir (or set TS4TOOLS_GAME_DIR) or --xml")
         version = args.game_version or (installs_table.game_version(pathlib.Path(game_dir)) if game_dir else "unknown")
+        if version == "unknown":
+            # The header is the only record of the game version that the table came from.
+            raise TableError("the game version is not known ({}): give --game-version <text>".format(
+                "no gameversion line in Default.ini of {}".format(game_dir) if game_dir else "--xml with no game folder"))
         output = pathlib.Path(args.output)
-        existing = read_table(read_utf8(output, "the existing table")) if output.is_file() else None
+        existing_path = pathlib.Path(args.existing) if args.existing else output
+        if not existing_path.is_file():
+            raise TableError(
+                "the existing table {} is not a file: the script keeps its legacy-only entries, so give --existing "
+                "<file> with the current CatalogTagData.cs".format(existing_path))
+        existing = read_table(read_utf8(existing_path, "the existing table"))
         game = read_pairs(xml_text)
-        if existing is None:
-            existing = {array: [] for _, array in INSTANCES}
         merged, legacy_only, changed = merge(game, existing)
         text = render(merged, version)
         write_atomic(output, text)

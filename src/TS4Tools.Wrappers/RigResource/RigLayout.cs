@@ -10,8 +10,10 @@ namespace TS4Tools.Wrappers;
 /// <remarks>
 /// The two references disagree about major 4, and no rig of major 4 is known (all 19,206 non-empty game rigs are 3.1).
 /// s4pi reads <see cref="Extended"/>, and TS4 MorphMaker reads <see cref="Compact"/> for every version. The reader
-/// takes the layout that reads the data exactly to the end, <see cref="Extended"/> first, so that the rig gives back
-/// its bytes. <see cref="RigResource"/> states the one exception (a skeleton name with bytes that are not UTF-8).
+/// takes the layout that reads the data exactly: the reading ends at the end of the data, and a save gives back the
+/// bytes. <see cref="Extended"/> comes first. An extended reading that gives a skeleton name with bytes that are not
+/// UTF-8 is not exact, and the reader takes it only when the compact layout does not read the data (see
+/// <see cref="RigResource.Layout"/>).
 /// </remarks>
 public enum RigLayout
 {

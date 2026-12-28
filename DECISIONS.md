@@ -207,9 +207,9 @@ Decision:
   game or mod resource of these versions was found, so nothing confirms their layout. `docs/agent-guide.md` and
   `CHANGELOG.md` say so.
 - Where s4pi and MorphMaker disagree and no game data decides, the data of the file decides where it can, so that a
-  file of either tool opens. The rule, as `AGENTS.md` states it: a reading is exact when it passes every check of the
-  reader, ends at the end of the data, and a save gives back the bytes, apart from a field that the s4pi writer always
-  computes again. The reader takes the reading that is exact. s4pi wins where both readings are exact or neither
+  file of either tool opens. The rule, as `AGENTS.md` states it: a reading is the TS4Tools reader with the layout of
+  one reference, and it keeps every check of that reader. It is exact when it passes those checks, ends at the end of
+  the data, and a save gives back the bytes, apart from fields that the s4pi writer always computes again. The reader takes the reading that is exact. s4pi wins where both readings are exact or neither
   is. MorphMaker wins where the s4pi result shows a value that the data does not hold. Four cases:
   - A RIG of major version 4 (issue [#396](https://github.com/nawglan/TS4Tools/issues/396)). s4pi reads a skeleton
     name and long IK chains, MorphMaker does not. The reader tries the s4pi layout, then the MorphMaker layout, and
@@ -228,7 +228,9 @@ Decision:
     [#398](https://github.com/nawglan/TS4Tools/issues/398)). s4pi checks the offset. MorphMaker computes it too small
     (63 bytes for each slot ray in every version, and no geometry state list) and ignores it. `GeomBlock` ports the
     MorphMaker formula and accepts exactly its value, a planned difference from s4pi. That reading is exact: the two
-    fields that a save changes are fields that the s4pi writer always computes again. Every other wrong offset is still
+    fields that a save changes are fields that the s4pi writer always computes again. The MorphMaker tool ignores the
+    offset, but the reading keeps the offset check of the TS4Tools reader and accepts only the value that MorphMaker
+    writes. Every other wrong offset is still
     refused. The writer writes the real offset and the real chunk length of the RCOL index, which MorphMaker stores too small
     by the same amount. The scan counts the change as `legacy-normalized`, because the s4pi writer always computes
     both fields again. All 192,006 GEOM of the game store the real offset.

@@ -398,8 +398,12 @@ The files of external edits and the commands that open a folder or a page (#377)
     so a rig that is raised to major 4 writes the layout that 0.7.0 wrote. With `Compact` the writer refuses a skeleton
     name and the long IK chain fields, as below major 4, and the message names `Layout`. The writer also refuses
     `Compact` data that the reader would read as the s4pi layout, and a `Layout` value that the enum does not define.
-    s4pi and TS4Tools 0.7.0 read every major 4 rig with the s4pi layout, so they cannot read a rig that is saved with
-    `Compact`. TS4 MorphMaker reads it.
+    s4pi and TS4Tools 0.7.0 read every major 4 rig with the s4pi layout, and they do not check for bytes after the last
+    IK chain. So they read a rig that is saved with `Compact` wrong: some such rigs give a read error, and others give
+    wrong values with no error (a skeleton name made from the bytes of the IK chains, and lost IK chains), which a save
+    in those tools then writes. For example, 0.7.0 reads a `Compact` rig with no bones and one empty IK chain (32 bytes)
+    as a rig with a skeleton name of one NUL char and no IK chain, and saves it with 21 bytes. TS4 MorphMaker reads a
+    `Compact` rig.
   - `NameMapResource`: the reader refuses bytes after the last entry. Before, it dropped them on save. The writer
     throws `InvalidOperationException` for a null name. Before, it threw `ArgumentNullException`. The writer also throws
     `InvalidOperationException` for a name that holds half of a surrogate pair (a lone surrogate), which UTF-8 cannot
