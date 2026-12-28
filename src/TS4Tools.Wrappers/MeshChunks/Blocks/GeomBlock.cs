@@ -78,7 +78,7 @@ public sealed class GeomBlock : RcolBlock
     // Version 0x0F only: the chunk ends right after the bone hashes, with no geometry state count and no TGI list (TGI
     // size 0). TS4 MorphMaker reads such a chunk (legacy_references/TS4MorphMaker/src/GEOM.cs line 1371 returns before
     // the state list when the stream ends). No game or sample mod GEOM has this form (December 2026), and the writer of
-    // MorphMaker always writes the state count (lines 1518-1525). The absent list is kept so that a save gives the
+    // MorphMaker always writes the state count (lines 1520-1527). The absent list is kept so that a save gives the
     // bytes back.
     private bool _geometryStatesOmitted;
 
@@ -348,8 +348,9 @@ public sealed class GeomBlock : RcolBlock
         // 0x0F+: geometry state list before the TGI list (no legacy equivalent; see the class remarks).
         // TS4 MorphMaker also reads a stream that ends right after the bone hashes, with no state list and no TGI list
         // (legacy_references/TS4MorphMaker/src/GEOM.cs line 1371). This reader takes that form too when the TGI size
-        // is 0, the size of an absent list. The TGI offset must still point at the end of the fields (the check
-        // below). See _geometryStatesOmitted.
+        // is 0, the size of an absent list. The TGI offset must then point at the end of the fields: the check
+        // below does not accept the too small offset of the MorphMaker writer for this form, because that writer
+        // always writes the state count, so no file of MorphMaker has both. See _geometryStatesOmitted.
         _geometryStatesOmitted = Version >= Version15 && pos == data.Length && tgiSize == 0;
         if (Version < Version15)
             GeometryStates = null;
@@ -378,13 +379,15 @@ public sealed class GeomBlock : RcolBlock
         if (tgiAbsolutePos != pos)
         {
             long morphMakerOffset = MorphMakerTgiOffset(numVertices);
-            if (morphMakerOffset != expectedOffset && tgiOffset == morphMakerOffset)
+            if (morphMakerOffset != expectedOffset && tgiOffset == morphMakerOffset && !_geometryStatesOmitted)
             {
                 StoredTgiOffsetIsMorphMakerValue = true;
             }
             else
             {
-                string accepted = morphMakerOffset == expectedOffset
+                string accepted = _geometryStatesOmitted
+                    ? "A chunk with no geometry state list must store that offset."
+                    : morphMakerOffset == expectedOffset
                     ? "TS4 MorphMaker writes the same offset for this chunk."
                     : $"The offset 0x{morphMakerOffset:X8}, which TS4 MorphMaker writes for this chunk, is accepted too.";
                 throw new InvalidDataException(

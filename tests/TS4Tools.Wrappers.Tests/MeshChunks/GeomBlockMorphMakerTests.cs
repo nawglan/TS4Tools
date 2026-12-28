@@ -694,6 +694,27 @@ public class GeomBlockMorphMakerTests
     }
 
     [Fact]
+    public void Version15_EndingAfterTheBoneHashes_WithTheOffsetOfTheMorphMakerWriter_IsRefused()
+    {
+        // The MorphMaker writer counts 63 bytes for a slot ray of 66, so its offset is 3 too small here. It always
+        // writes the state count, so no file of MorphMaker has that offset in a chunk without the count, and a save
+        // would not give back the bytes.
+        var built = Build(GeomBlock.Version15, slotRays: 1, states: 0);
+        var data = built.Data[..built.Counts["states"]];
+        BitConverter.GetBytes(data.Length - 12 - 3).CopyTo(data, 8);
+        BitConverter.GetBytes(0).CopyTo(data, 12);
+
+        var action = () => new GeomBlock(data);
+
+        action.Should().Throw<InvalidDataException>()
+            .WithMessage($"*The reader expects the offset 0x{data.Length - 12:X8}. A chunk with no geometry state list must store that offset.*");
+
+        // With the real offset the same chunk reads and gives back its bytes
+        BitConverter.GetBytes(data.Length - 12).CopyTo(data, 8);
+        new GeomBlock(data).Serialize().ToArray().Should().Equal(data);
+    }
+
+    [Fact]
     public void Version15_EndingAfterTheBoneHashes_WithATgiSize_IsRefused()
     {
         var data = Version15EndingAfterTheBoneHashes();

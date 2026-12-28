@@ -408,8 +408,10 @@ The files of external edits and the commands that open a folder or a page (#377)
     back its bytes. All BOND resources of the game and of the sample mods hold the counts 3, 1, 0, 0, 1, which both
     layouts read in the same way, so for them only `HeaderLayout` is new. What changes for other data: a BOND with an
     external key count (the third field, `Unused` in s4pi) other than 0 is read with those external keys at the start
-    of `ExternalResources`, and `Unused` is their number. 0.7.0 read such data in the s4pi layout, with other values or
-    an error. In the ContexData layout the chunk is always a `BondBlock`, also when its key has type 0. 0.7.0 gave an
+    of `ExternalResources`, and `Unused` is their number. `InsertExternalResource` and `RemoveExternalResourceAt` keep
+    that number right in this layout: a key inserted before the last external key is an external key, a key inserted at
+    or after index `Unused` (also with `AddExternalResource`) is a delay-load key, and the removal of an external key
+    makes `Unused` one smaller. 0.7.0 read such data in the s4pi layout, with other values or an error. In the ContexData layout the chunk is always a `BondBlock`, also when its key has type 0. 0.7.0 gave an
     `UnknownRcolBlock` then. A new BOND (`RcolResourceFactory.CreateEmpty` or an `RcolResource` with no data) holds
     the ContexData layout, version 3, the resource's own key as its one public key, and one `BondBlock` with no
     adjustment, as MorphMaker makes it (with the key that MorphMaker sets when it saves). Before, it had no chunk and
@@ -444,13 +446,13 @@ The files of external edits and the commands that open a folder or a page (#377)
     the bone or the skeleton name, the position and the code of the char. Before, also in 0.7.0, the writer saved U+FFFD (the bytes EF BF BD)
     in its place without notice.
 
-    A rig of major version 4 is read in the layout of TS4 MorphMaker when that layout reads its data. s4pi and TS4
+    A rig of version 4.1 or 4.2 is read in the layout of TS4 MorphMaker when that layout reads its data. s4pi and TS4
     MorphMaker give two layouts for major 4, and no rig of that version is known: all game rigs are 3.1, where the two
     agree. MorphMaker is the first reference for the formats that it reads. So the reader tries the layout of TS4
     MorphMaker first (no skeleton name, short IK chains), then the s4pi layout (a skeleton name, and 11 info nodes and
-    a slot info index in each IK chain), so that a rig that s4pi wrote still opens. Data that fits neither is refused
-    (`ResourceFormatException`) with both reasons. Data that both layouts read to the end is read as MorphMaker. 0.7.0
-    read every major 4 rig with the s4pi layout, so it gives other values for such data. The new property
+    a slot info index in each IK chain), so that a rig that s4pi wrote still opens. Data of a 4.1 or 4.2 rig that fits neither is
+    refused (`ResourceFormatException`) with both reasons. Data that both layouts read to the end is read as
+    MorphMaker. 0.7.0 read every 4.1 and 4.2 rig with the s4pi layout, so it gives other values for such data. The new property
     `RigResource.Layout` (`RigLayout.Compact` for MorphMaker, `RigLayout.Extended` for s4pi) holds the layout, so the
     rig gives back its bytes. Set it to choose the layout of a major 4 rig that you write. The default is `Compact`.
     So a rig that is raised to major 4 writes the MorphMaker layout, and 0.7.0 wrote the s4pi layout. With `Compact`
@@ -541,7 +543,8 @@ The files of external edits and the commands that open a folder or a page (#377)
       count of the list (4 bytes), as s4pi does. Versions 0x0D to 0x0F already kept the absent list. No game GEOM of
       those versions has this form.
     - A GEOM of version 0x0F that ends right after the bone hashes, with TGI size 0, now reads: it has no geometry
-      state and no TGI entry. Before, the reader refused it. It saves with the same bytes. When a TGI entry is added,
+      state and no TGI entry. Before, the reader refused it. Its TGI offset must point at its end, and it saves with
+      the same bytes. When a TGI entry is added,
       the save writes the state count 0 before the list. No game or sample mod GEOM has this form.
     - `GeomResourceFactory.CreateEmpty` makes an RCOL of version 3 whose chunk key is stored as 0:0:0, as every game
       GEOM and TS4 MorphMaker have it. Before, it made version 0 with the key 0x015A1849:0:0, as s4pi does. In memory

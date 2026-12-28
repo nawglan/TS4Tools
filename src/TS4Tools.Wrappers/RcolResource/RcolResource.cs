@@ -690,6 +690,13 @@ public sealed class RcolResource : TypedResource, IWriterCheck
     /// Inserts an external resource reference at the given index. Delayed chunk references that point at
     /// later entries are not rewritten.
     /// </summary>
+    /// <remarks>
+    /// With <see cref="HeaderLayout"/> <see cref="RcolHeaderLayout.ContextData"/> the first <see cref="Unused"/> keys
+    /// are the external keys and the others the delay-load keys. A key inserted before the last external key is an
+    /// external key, and <see cref="Unused"/> grows by one. A key inserted at or after index <see cref="Unused"/>
+    /// (so also a key from <see cref="AddExternalResource"/>) is a delay-load key. To add an external key after the
+    /// last one, insert it at index <see cref="Unused"/> and then add one to <see cref="Unused"/>.
+    /// </remarks>
     public void InsertExternalResource(int index, RcolTgiBlock tgi)
     {
         EnsureEditable();
@@ -699,12 +706,19 @@ public sealed class RcolResource : TypedResource, IWriterCheck
             throw new InvalidOperationException($"An RCOL resource can reference at most {MaxExternalCount} external resources");
 
         _externalResources.Insert(index, tgi);
+        if (_headerLayout == RcolHeaderLayout.ContextData && index < _unused)
+            _unused++;
         MarkEdited();
     }
 
     /// <summary>
     /// Removes the external resource reference at the given index.
     /// </summary>
+    /// <remarks>
+    /// With <see cref="HeaderLayout"/> <see cref="RcolHeaderLayout.ContextData"/>, the removal of one of the first
+    /// <see cref="Unused"/> keys (an external key) makes <see cref="Unused"/> one smaller, so that each other key
+    /// stays what it was.
+    /// </remarks>
     public void RemoveExternalResourceAt(int index)
     {
         EnsureEditable();
@@ -712,6 +726,8 @@ public sealed class RcolResource : TypedResource, IWriterCheck
             throw new ArgumentOutOfRangeException(nameof(index));
 
         _externalResources.RemoveAt(index);
+        if (_headerLayout == RcolHeaderLayout.ContextData && index < _unused)
+            _unused--;
         MarkEdited();
     }
 

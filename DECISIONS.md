@@ -255,8 +255,11 @@ Decision:
     list whatever it holds, so its reading does not read the data of a second sub-mesh.
   - A GEOM chunk that ends after the bone hashes. MorphMaker stops there for any version and reads no state list and
     no TGI list. The reader accepts such a chunk only when its TGI size is 0 and its TGI offset points at that end,
-    and a save gives back the bytes. No game or sample mod GEOM has this form, and the MorphMaker writer does not
-    write it.
+    and a save gives back the bytes. 35 game GEOMs of the versions 0x0D and 0x0E, which have no state list, end
+    there, and they gave back their bytes before this decision too. Two forms are new: a version 0x0F chunk with no
+    state list, and a version 0x05 or 0x0C chunk with no TGI list. No game or sample mod GEOM has one of them, and
+    the MorphMaker writer does not write them. For the version 0x0F form the reader does not accept the too small
+    TGI offset of the MorphMaker writer (the case below), because that writer always writes the state count.
   - A new GEOM has RCOL version 3 and the chunk key 0:0:0, where s4pi gives version 0 and the GEOM type in the key.
     Here the game decides: every game GEOM stores those values, and MorphMaker writes the same.
   - Not a case of the rule: for a version 5 GEOM the MorphMaker writer changes the bone index of a bone with the
@@ -311,7 +314,8 @@ Options that were not taken:
   that casts a sculpt to `RcolResource` fails.
 - Refuse CPRE versions 8 to 11 as unsupported, as before. A preset of such a version from MorphMaker or another tool
   would then not open, and the MorphMaker reader is the only description of these versions that the project knows.
-- Follow s4pi alone in the four disputed cases and track each one in an issue until a game file decides. The first
+- Follow s4pi alone in the four cases of the issues #396, #397, #398 and #400 (the major 4 rig, the two DMAP flag
+  cases and the GEOM TGI offset) and track each one in an issue until a game file decides. The first
   form of this branch did that. No such game file exists, so the issues would stay open with no end, and a file that
   MorphMaker wrote (a version 0x0F GEOM, a version 5 DMAP with an empty line) would not open.
 - Follow MorphMaker alone in those cases, with no s4pi reading at all. A file that s4pi or TS4Tools 0.7.0 wrote in a
@@ -323,16 +327,22 @@ Options that were not taken:
 
 Consequences: a CPRE of version 8 to 11 that the game reads in another way would be read wrong without an error. A
 game or mod file of such a version is worth a check against this layout. A game file that shows how the
-game reads one of the disputed cases decides that case, and the code then follows the game. Until then it is not known
-whether the game loads a major 4 rig in either layout, a version 5 map with an empty line, or a GEOM with the offset
-of MorphMaker.
+game reads one of the cases above decides that case, and the code then follows the game. Until then it is not known
+whether the game loads any form of the list above for which the list names no game data: a major 4 rig in either
+layout, a rig of another version, a deformer map of version 6 or 8 or with a line flag of 2 or more before version 7,
+a GEOM with the offset of MorphMaker or with face indices of 1 or 4 bytes, a version 0x0F GEOM with no state list, a
+BOND with external or delay-load keys, a name map of another version than 1 or with a repeated hash, and a link tag
+that is not the derived value.
 
 Links:
 
 - Issue [#140](https://github.com/nawglan/TS4Tools/issues/140), issues
   [#396](https://github.com/nawglan/TS4Tools/issues/396), [#397](https://github.com/nawglan/TS4Tools/issues/397),
   [#398](https://github.com/nawglan/TS4Tools/issues/398) and [#400](https://github.com/nawglan/TS4Tools/issues/400)
-- [`CHANGELOG.md`](CHANGELOG.md), the #140 items of the sculpt and of `CasPresetResource`
+- [`CHANGELOG.md`](CHANGELOG.md), the #140 items of the sculpt and of `CasPresetResource`, and the items of the rig,
+  the deformer map, the SMOD, the name map, the GEOM and the BOND
+- The class remarks of `RigResource`, `DeformerMapResource`, `SimModifierResource`, `SculptResource`,
+  `NameMapResource`, `GeomBlock` and `RcolResource` (`HeaderLayout`) in `src/TS4Tools.Wrappers`
 - [`docs/agent-guide.md`](docs/agent-guide.md), "Sculpt" and "CAS presets and sim hotspot controls"
 - [`SculptResource.cs`](src/TS4Tools.Wrappers/CasPartResource/SculptResource.cs)
 

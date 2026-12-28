@@ -76,6 +76,49 @@ public class BondResourceLayoutTests
         resource.Data.ToArray().Should().Equal(expected);
     }
 
+    // One external key (0x1111) and one delay-load key (0x2222), as in ExternalKey_ReadsAsMorphMakerReadsIt.
+    private static RcolResource WithAnExternalAndADelayLoadKey() => new(BondKey,
+        Bytes(3u, 1u, 1u, 1u, 1u, Key(0x0123456789ABCDEF, 0x0355E0A6, 0), Key(0x1111, 0xAAAAAAAA, 1),
+            Key(0x2222, 0xBBBBBBBB, 2), 0x4Cu, 52u, OneAdjustmentBody()));
+
+    [Fact]
+    public void ExternalKey_Removed_LeavesTheDelayLoadKeyADelayLoadKey()
+    {
+        var resource = WithAnExternalAndADelayLoadKey();
+
+        resource.RemoveExternalResourceAt(0);
+
+        resource.Unused.Should().Be(0u);
+        resource.Data.ToArray().Should().Equal(Bytes(3u, 1u, 0u, 1u, 1u, Key(0x0123456789ABCDEF, 0x0355E0A6, 0),
+            Key(0x2222, 0xBBBBBBBB, 2), 0x3Cu, 52u, OneAdjustmentBody()));
+    }
+
+    [Fact]
+    public void DelayLoadKey_Removed_LeavesTheExternalKeyCount()
+    {
+        var resource = WithAnExternalAndADelayLoadKey();
+
+        resource.RemoveExternalResourceAt(1);
+
+        resource.Unused.Should().Be(1u);
+        resource.Data.ToArray().Should().Equal(Bytes(3u, 1u, 1u, 0u, 1u, Key(0x0123456789ABCDEF, 0x0355E0A6, 0),
+            Key(0x1111, 0xAAAAAAAA, 1), 0x3Cu, 52u, OneAdjustmentBody()));
+    }
+
+    [Fact]
+    public void KeyInsertedBeforeAnExternalKey_IsAnExternalKey_AndAnAddedKeyIsADelayLoadKey()
+    {
+        var resource = WithAnExternalAndADelayLoadKey();
+
+        resource.InsertExternalResource(0, new RcolTgiBlock(0x3333, 0xCCCCCCCC, 3));
+        resource.AddExternalResource(new RcolTgiBlock(0x4444, 0xDDDDDDDD, 4));
+
+        resource.Unused.Should().Be(2u);
+        resource.Data.ToArray().Should().Equal(Bytes(3u, 1u, 2u, 2u, 1u, Key(0x0123456789ABCDEF, 0x0355E0A6, 0),
+            Key(0x3333, 0xCCCCCCCC, 3), Key(0x1111, 0xAAAAAAAA, 1), Key(0x2222, 0xBBBBBBBB, 2),
+            Key(0x4444, 0xDDDDDDDD, 4), 0x6Cu, 52u, OneAdjustmentBody()));
+    }
+
     [Fact]
     public void ExternalKey_ReadsAsMorphMakerReadsIt()
     {
