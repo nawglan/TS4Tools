@@ -422,20 +422,85 @@ public class SimPresetResourceTests
     }
 
     [Fact]
-    public void Version_Change_FillsOrDropsTheVersion5Fields()
+    public void Version_Raise2To5_FillsTheVersion5FieldsWithZero()
     {
         var preset = new SimPresetResource(Key, Version2());
 
         preset.Version = 5;
+
         preset.CasPresetFlag.Should().Be(0u);
+        preset.Unknown2.Should().Be((ushort)0);
         preset.PrototypeId.Should().Be(0ul);
+        preset.VariantThumbnailInstance.Should().Be(0ul);
         var v5 = new SimPresetResource(Key, preset.Data);
         v5.Tags.Should().Equal(new CaspFlag(0x6D, 0x301F));
         v5.SimInfoFileInstanceId.Should().Be(0x363B2AB5601B4289ul);
+    }
+
+    [Fact]
+    public void Version_Lower5To2_WithANonZeroVersion5Field_IsRefused()
+    {
+        // 324A of the Sims4Studio export holds PrototypeId 0x31CF. Version 2 has no such field, and 0 is the value that
+        // a raise to version 5 gives it, so any other value would be lost.
+        var preset = new SimPresetResource(Key, Version2());
+        preset.Version = 5;
+        preset.PrototypeId = 0x31CF;
+
+        var act = () => preset.Version = 2;
+
+        act.Should().Throw<InvalidOperationException>()
+            .WithMessage("*version 2 has no PrototypeId: set PrototypeId to 0 first (it is 12751)*");
+        preset.Version.Should().Be(5u);
+        preset.PrototypeId.Should().Be(0x31CFul);
+    }
+
+    [Fact]
+    public void Version_Lower5To2_RefusesEachVersion5FieldUntilItIsZero()
+    {
+        var preset = new SimPresetResource(Key, Version2());
+        preset.Version = 5;
+        preset.CasPresetFlag = 1;
+        preset.Unknown2 = 5;
+        preset.VariantThumbnailInstance = 0x25DA27F3CE209BBA;
+
+        AssertRefused("*no CasPresetFlag*");
+        preset.CasPresetFlag = 0;
+        AssertRefused("*no Unknown2*");
+        preset.Unknown2 = 0;
+        AssertRefused("*no VariantThumbnailInstance*");
+        preset.VariantThumbnailInstance = 0;
 
         preset.Version = 2;
+
         preset.CasPresetFlag.Should().BeNull();
         preset.Data.ToArray().Should().Equal(Version2());
+
+        void AssertRefused(string message)
+        {
+            var act = () => preset.Version = 2;
+            act.Should().Throw<InvalidOperationException>().WithMessage(message);
+            preset.Version.Should().Be(5u);
+        }
+    }
+
+    [Theory]
+    [InlineData(1u)]
+    [InlineData(2u)]
+    public void Version_LowerThenRaise_WithZeroVersion5Fields_GivesTheSameBytes(uint lower)
+    {
+        // The game resource 2525F with the version 5 fields at 0, and with no colors and tags, which versions 1 and 2
+        // cannot hold.
+        var preset = new SimPresetResource(Key, Version5());
+        preset.ClearSwatchColors();
+        preset.ClearTags();
+        preset.VariantThumbnailInstance = 0;
+        preset.PrototypeId = 0;
+        byte[] before = preset.Data.ToArray();
+
+        preset.Version = lower;
+        preset.Version = 5;
+
+        preset.Data.ToArray().Should().Equal(before);
     }
 
     [Fact]
@@ -526,4 +591,20 @@ public class SimPresetResourceTests
 
         act.Should().Throw<InvalidOperationException>().WithMessage("*tag 0 has the value 0x10000*");
     }
+
+    [Fact]
+    public void SortOrder_ComparesByItsBits()
+    {
+        // Version5() (2525F) holds SortOrder 50. A set of 0, then -0, writes -0: float equality takes them as equal.
+        var preset = new SimPresetResource(Key, Version5());
+        preset.SortOrder = 0f;
+        var reread = new SimPresetResource(Key, preset.Data);
+
+        reread.SortOrder = -0f;
+
+        reread.IsDirty.Should().BeTrue();
+        BitConverter.SingleToInt32Bits(new SimPresetResource(Key, reread.Data).SortOrder)
+            .Should().Be(BitConverter.SingleToInt32Bits(-0f));
+    }
 }
+

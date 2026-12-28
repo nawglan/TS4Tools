@@ -154,6 +154,10 @@ public sealed class CasPresetResource : TypedResource
 
     private const string Name = "CAS preset";
 
+    // The species of a new TS4 MorphMaker preset (CPRE.cs line 130), and the value that a raise to version 8 gives.
+    // TS4 MorphMaker gives a new preset the body frame gender Male & Female, which is 0 (CPRE.cs line 129).
+    private const Species DefaultSpecies = global::TS4Tools.Wrappers.CasPartResource.Species.Human;
+
     private uint _version;
     private AgeGenderFlags _ageGenderFlags;
     private AgeGenderFlags? _bodyFrameGender;
@@ -186,16 +190,24 @@ public sealed class CasPresetResource : TypedResource
     /// <remarks>
     /// <para>A set gives an empty resource the defaults of a new TS4 MorphMaker preset (CPRE.cs lines 125-146): every
     /// value 0, <see cref="Species"/> <see cref="Species.Human"/>, and <see cref="PresetNameKey"/> and
-    /// <see cref="PresetDescKey"/> 0x811C9DC5. A field that the new version adds gets the same default. A field that
-    /// the new version does not hold becomes null. From version 9, the region of each sculpt and modifier becomes
-    /// null.</para>
-    /// <para>A set refuses a version that is not in <see cref="SupportedVersions"/>, including 0. It also refuses a
-    /// version below 9 when a sculpt or modifier has no region, and a version below 10 when a tag value does not fit
-    /// in 16 bits, because the version cannot hold them. Before a set, the other setters and the list methods of an
-    /// empty resource refuse.</para>
+    /// <see cref="PresetDescKey"/> 0x811C9DC5. A field that the new version adds gets the same default:
+    /// <see cref="BodyFrameGender"/> 0, <see cref="Species"/> <see cref="Species.Human"/>, <see cref="SubRegion"/>
+    /// <see cref="SimSubRegion.None"/> and <see cref="IsPartSet"/> false. A field that the new version does not hold
+    /// becomes null.</para>
+    /// <para>A set to a lower version refuses while a field that the new version does not hold is not at that
+    /// default, so that no value is lost without notice. Set the field to its default first. The same applies to a tag
+    /// value that does not fit in 16 bits (below version 10).</para>
+    /// <para>Versions 7 and 8 hold a region for each sculpt and modifier. A set from version 9 or later to version 7 or
+    /// 8 gives each of them the preset's <see cref="Region"/>, as TS4 MorphMaker does for a new entry. A set from
+    /// version 7 or 8 to version 9 or later makes those regions null, and refuses while an entry has a region other
+    /// than the preset's <see cref="Region"/>: give it that region first with <see cref="SetSculpt"/> or
+    /// <see cref="SetModifier"/>.</para>
+    /// <para>A set refuses a version that is not in <see cref="SupportedVersions"/>, including 0. Before a set, the
+    /// other setters and the list methods of an empty resource refuse.</para>
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">The version is not supported.</exception>
-    /// <exception cref="InvalidOperationException">The version cannot hold the current sculpts, modifiers or tags.</exception>
+    /// <exception cref="InvalidOperationException">A field, a sculpt, a modifier or a tag holds a value that the new
+    /// version cannot hold.</exception>
     public uint Version
     {
         get => _version;
@@ -205,23 +217,35 @@ public sealed class CasPresetResource : TypedResource
             if (!SupportedVersions.Contains(value))
                 throw new ArgumentOutOfRangeException(nameof(value), value,
                     $"{Name} version {value} is not supported. The supported versions are {string.Join(", ", SupportedVersions)}.");
+            // A field that the new version does not hold must have the default that a raise of the version gives it,
+            // so that no value is lost without notice.
+            if (value < Version11)
+                RequireDefault(_bodyFrameGender, default, nameof(BodyFrameGender), value);
+            if (value < Version8)
+                RequireDefault(_species, DefaultSpecies, nameof(Species), value);
             if (value < Version9)
-            {
-                int sculpt = _sculpts.FindIndex(s => s.Region is null);
-                if (sculpt >= 0)
-                    throw new InvalidOperationException(
-                        $"{Name} version {value} needs a region for each sculpt, and sculpt {sculpt} has none. Set the regions first.");
-                int modifier = _modifiers.FindIndex(m => m.Region is null);
-                if (modifier >= 0)
-                    throw new InvalidOperationException(
-                        $"{Name} version {value} needs a region for each modifier, and modifier {modifier} has none. Set the regions first.");
-            }
+                RequireDefault(_subRegion, SimSubRegion.None, nameof(SubRegion), value);
+            if (value < Version12 && _isPartSet == true)
+                throw new InvalidOperationException(
+                    $"{Name} version {value} has no {nameof(IsPartSet)}: set {nameof(IsPartSet)} to false first (it is true).");
             if (value < Version10)
             {
                 int tag = _tags.FindIndex(t => t.Value > ushort.MaxValue);
                 if (tag >= 0)
                     throw new InvalidOperationException(
-                        $"{Name} version {value} stores tag values in 16 bits, and tag {tag} has the value 0x{_tags[tag].Value:X}.");
+                        $"{Name} version {value} stores tag values in 16 bits, and tag {tag} has the value 0x{_tags[tag].Value:X}. Change or remove the tag first.");
+            }
+            bool entryRegionsBefore = _version != 0 && _version < Version9;
+            if (value >= Version9 && entryRegionsBefore)
+            {
+                // Version 9 and later hold no region for each entry. A region that equals the preset's region is what
+                // a lower version gets back (see below), so only another region is lost.
+                int sculpt = _sculpts.FindIndex(s => s.Region != _region);
+                if (sculpt >= 0)
+                    throw new InvalidOperationException(EntryRegionLossMessage("sculpt", sculpt, _sculpts[sculpt].Region, value));
+                int modifier = _modifiers.FindIndex(m => m.Region != _region);
+                if (modifier >= 0)
+                    throw new InvalidOperationException(EntryRegionLossMessage("modifier", modifier, _modifiers[modifier].Region, value));
             }
 
             if (_version == 0)
@@ -231,7 +255,7 @@ public sealed class CasPresetResource : TypedResource
             }
             _version = value;
             _bodyFrameGender = value >= Version11 ? _bodyFrameGender ?? 0 : null;
-            _species = value >= Version8 ? _species ?? global::TS4Tools.Wrappers.CasPartResource.Species.Human : null;
+            _species = value >= Version8 ? _species ?? DefaultSpecies : null;
             _subRegion = value >= Version9 ? _subRegion ?? SimSubRegion.None : null;
             if (value >= Version9)
             {
@@ -239,6 +263,16 @@ public sealed class CasPresetResource : TypedResource
                     _sculpts[i] = _sculpts[i] with { Region = null };
                 for (int i = 0; i < _modifiers.Count; i++)
                     _modifiers[i] = _modifiers[i] with { Region = null };
+            }
+            else
+            {
+                // TS4 MorphMaker gives each new sculpt and modifier the region of the preset: the editor passes the
+                // preset's region to the constructors (EditControls.cs lines 793-794, 841-842, 877-878 and 910-911,
+                // constructors CPRE.cs lines 242-251 and 280-287). An entry that has no region yet gets it here.
+                for (int i = 0; i < _sculpts.Count; i++)
+                    _sculpts[i] = _sculpts[i] with { Region = _sculpts[i].Region ?? _region };
+                for (int i = 0; i < _modifiers.Count; i++)
+                    _modifiers[i] = _modifiers[i] with { Region = _modifiers[i].Region ?? _region };
             }
             if (value >= Version12)
             {
@@ -824,6 +858,17 @@ public sealed class CasPresetResource : TypedResource
         }
         w.Flush();
         return ms.ToArray();
+    }
+
+    private string EntryRegionLossMessage(string what, int index, SimRegion? region, uint newVersion) =>
+        $"{Name} version {newVersion} has no region for each {what}, and {what} {index} has the region {region}, not the "
+        + $"preset's {nameof(Region)} {_region}. Give the {what} the region {_region} first (Set{char.ToUpperInvariant(what[0])}{what[1..]}).";
+
+    private static void RequireDefault<T>(T? field, T defaultValue, string property, uint newVersion) where T : struct
+    {
+        if (field is { } value && !EqualityComparer<T>.Default.Equals(value, defaultValue))
+            throw new InvalidOperationException(
+                $"{Name} version {newVersion} has no {property}: set {property} to {defaultValue} first (it is {value}).");
     }
 
     private string EntryRegionMessage(string what, int index) => _version < Version9

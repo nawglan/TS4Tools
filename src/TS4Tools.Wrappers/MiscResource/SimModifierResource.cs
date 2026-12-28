@@ -35,7 +35,9 @@ namespace TS4Tools.Wrappers;
 ///
 /// The object data holds exactly one entry: the position and the length of the body (from the version to the end).
 /// Every SMOD of the game install (2,032 distinct contents) and of the sample mods (57) has that one entry, and TS4
-/// MorphMaker writes it (legacy_references/TS4MorphMaker/src/SMOD.cs lines 136 and 140-141).
+/// MorphMaker writes it (legacy_references/TS4MorphMaker/src/SMOD.cs lines 136 and 140-141). An SMOD that legacy or
+/// TS4Tools 0.7.0 made from an empty resource has no entry (object count 0). It is read, and the writer gives it the
+/// entry, so its data changes in the object count and the added entry.
 ///
 /// TS4 MorphMaker makes a new SMOD with ContexData version 3, one public key, the object entry (44, 72) and version
 /// 0x90 (legacy_references/TS4MorphMaker/src/SMOD.cs lines 89-105). This wrapper does not use those values for an
@@ -94,8 +96,16 @@ public sealed class SimModifierResource : TypedResource
     public ContextData ContextData { get; private set; }
 
     /// <summary>
-    /// The format version.
+    /// The format version. Any value is accepted, as the reader accepts any version. From
+    /// <see cref="SubRegionVersion"/> (144) the body holds <see cref="SubRegion"/>.
     /// </summary>
+    /// <remarks>
+    /// A set to a version below 144 refuses while <see cref="SubRegion"/> is not <see cref="SimSubRegion.None"/>, the
+    /// value that such a version reads as, so that no value is lost without notice. A set to 144 or later gives the
+    /// field the value <see cref="SimSubRegion.None"/> when it comes from a lower version.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">The value is below 144, and <see cref="SubRegion"/> is not
+    /// <see cref="SimSubRegion.None"/>.</exception>
     public uint Version
     {
         get => _version;
@@ -103,6 +113,9 @@ public sealed class SimModifierResource : TypedResource
         {
             if (_version != value)
             {
+                if (value < SubRegionVersion && _subRegion != SimSubRegion.None)
+                    throw new InvalidOperationException(
+                        $"SMOD version {value} has no SubRegion field (version {SubRegionVersion} and later): set SubRegion to None first (it is {_subRegion})");
                 _version = value;
                 OnChanged();
             }
@@ -145,8 +158,12 @@ public sealed class SimModifierResource : TypedResource
 
     /// <summary>
     /// The variant of a pet region (present only when <see cref="Version"/> &gt;= <see cref="SubRegionVersion"/>).
-    /// A value that is not a member of <see cref="SimSubRegion"/> is kept as it is.
+    /// A value that is not a member of <see cref="SimSubRegion"/> is kept as it is. A version below 144 has no such
+    /// field: it reads as <see cref="SimSubRegion.None"/>, and the setter refuses another value. On a new SMOD
+    /// (version 0), set <see cref="Version"/> to 144 or later first.
     /// </summary>
+    /// <exception cref="InvalidOperationException"><see cref="Version"/> is below 144, and the value is not
+    /// <see cref="SimSubRegion.None"/>.</exception>
     public SimSubRegion SubRegion
     {
         get => _subRegion;
@@ -154,6 +171,9 @@ public sealed class SimModifierResource : TypedResource
         {
             if (_subRegion != value)
             {
+                if (_version < SubRegionVersion && value != SimSubRegion.None)
+                    throw new InvalidOperationException(
+                        $"SMOD version {_version} has no SubRegion field: set Version to {SubRegionVersion} or later first");
                 _subRegion = value;
                 OnChanged();
             }
@@ -284,13 +304,16 @@ public sealed class SimModifierResource : TypedResource
     }
 
     /// <summary>
-    /// Sets the bone entry at the specified index.
+    /// Sets the bone entry at the specified index. The multiplier compares by its bits, so that a set of -0 over 0, or
+    /// of another NaN, is written.
     /// </summary>
     public void SetBoneEntry(int index, SimModifierBoneEntry entry)
     {
         if (index < 0 || index >= _boneEntries.Count)
             throw new ArgumentOutOfRangeException(nameof(index));
 
+        if (SimModifierBoneEntry.SameBits(_boneEntries[index], entry))
+            return;
         _boneEntries[index] = entry;
         OnChanged();
     }
@@ -308,16 +331,24 @@ public sealed class SimModifierResource : TypedResource
         ContextData = ContextData.Read(data, ref offset, "SMOD", out uint objectCount);
 
         // Planned difference from legacy: legacy reads any number of object entries and writes them back as they are
-        // (SimModifierResource.cs lines 105-143). This wrapper refuses any other count, and an entry that is not the
-        // body, as the BGEO wrapper does, because it recomputes the entry on write (see Serialize). Every game and mod
-        // SMOD has exactly this one entry, and TS4 MorphMaker writes it (legacy_references/TS4MorphMaker/src/SMOD.cs
+        // (SimModifierResource.cs lines 105-143). This wrapper reads 0 or 1 entries and refuses an entry that is not
+        // the body, as the BGEO wrapper does, because it recomputes the entry on write (see Serialize). Every game and
+        // mod SMOD has exactly this one entry, and TS4 MorphMaker writes it (legacy_references/TS4MorphMaker/src/SMOD.cs
         // lines 136 and 140-141).
-        if (objectCount != 1)
-            throw new ResourceFormatException($"SMOD ContexData object count {objectCount} is not supported (expected 1)");
-        var (position, length) = ContextData.ObjectData[0];
-        if (position != offset || (long)position + length != data.Length)
-            throw new ResourceFormatException(
-                $"SMOD body at 0x{position:X} (+{length}) does not follow the {offset}-byte header to the end of the {data.Length}-byte resource");
+        // A count of 0 is what legacy and TS4Tools 0.7.0 write for an SMOD made from an empty resource: the
+        // from-scratch ContexData has an empty object list (legacy SimModifierResource.cs lines 49, 103 and 135-141).
+        // Such an SMOD is read with the body right after the header, and the writer gives it the computed entry (a
+        // repair: legacy would write the count 0 again). Two or more entries stay refused: no file is known to hold
+        // them, and the writer would drop all but one.
+        if (objectCount > 1)
+            throw new ResourceFormatException($"SMOD ContexData object count {objectCount} is not supported (expected 0 or 1)");
+        if (objectCount == 1)
+        {
+            var (position, length) = ContextData.ObjectData[0];
+            if (position != offset || (long)position + length != data.Length)
+                throw new ResourceFormatException(
+                    $"SMOD body at 0x{position:X} (+{length}) does not follow the {offset}-byte header to the end of the {data.Length}-byte resource");
+        }
 
         // Parse main resource fields
         // Source: SimModifierResource.cs lines 56-63
@@ -497,4 +528,14 @@ public sealed class SimModifierResource : TypedResource
 /// </summary>
 /// <param name="BoneHash">The bone name hash.</param>
 /// <param name="Multiplier">The modifier multiplier value.</param>
-public readonly record struct SimModifierBoneEntry(uint BoneHash, float Multiplier);
+public readonly record struct SimModifierBoneEntry(uint BoneHash, float Multiplier)
+{
+    /// <summary>
+    /// True when both entries write the same bytes: the multipliers compare by their bits, so -0 differs from 0 and
+    /// two NaN values with other bits differ. The record equality takes 0 and -0 as equal, and all NaN values as
+    /// equal, so a setter that used it would drop such an edit.
+    /// </summary>
+    internal static bool SameBits(SimModifierBoneEntry a, SimModifierBoneEntry b) =>
+        a.BoneHash == b.BoneHash
+        && BitConverter.SingleToInt32Bits(a.Multiplier) == BitConverter.SingleToInt32Bits(b.Multiplier);
+}

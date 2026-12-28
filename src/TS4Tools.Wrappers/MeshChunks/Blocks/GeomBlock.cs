@@ -234,8 +234,9 @@ public sealed class GeomBlock : RcolBlock
         // Source: GEOM.cs line 152
         // The count comes from the data: a vertex takes the sum of its element sizes, so a count larger than the
         // remaining data allows is invalid. With no formats a vertex reads nothing; bound the count by the data
-        // length anyway so a huge count cannot spin allocating empty vertices.
-        CountGuard.Check(numVertices, data.Length - pos, Math.Max(1, VertexFormats.CalculateVertexSize()), "GEOM vertex");
+        // length anyway so a huge count cannot spin allocating empty vertices. The check throws InvalidDataException,
+        // as every other count check of the GEOM block does.
+        GeomReadGuard.CheckCount(numVertices, data.Length - pos, Math.Max(1, VertexFormats.CalculateVertexSize()), "vertex");
         Vertices = GeomVertexList.Read(data, ref pos, numVertices, VertexFormats);
 
         // Read face point sizes validation

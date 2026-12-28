@@ -108,15 +108,18 @@ public sealed class SimPresetResource : TypedResource
     /// </summary>
     /// <remarks>
     /// <para>A set gives an empty resource the value 0 in every field (TS4 MorphMaker has no defaults, because it never
-    /// makes a new sim preset). A field that version 5 adds gets the value 0. A field that the new version does not hold
-    /// becomes null.</para>
-    /// <para>A set refuses a version that is not in <see cref="SupportedVersions"/>, including 0. It also refuses a
-    /// version below 5 while <see cref="SwatchColors"/> is not empty, version 1 while <see cref="Tags"/> is not empty,
-    /// and version 2 when a tag value does not fit in 16 bits, because the version cannot hold them. Before a set, the
-    /// other setters and the list methods of an empty resource refuse.</para>
+    /// makes a new sim preset). A field that version 5 adds (<see cref="CasPresetFlag"/>, <see cref="Unknown2"/>,
+    /// <see cref="PrototypeId"/> and <see cref="VariantThumbnailInstance"/>) gets the value 0. A field that the new
+    /// version does not hold becomes null.</para>
+    /// <para>A set refuses a version that is not in <see cref="SupportedVersions"/>, including 0. A set to version 1 or
+    /// 2 refuses while one of the four version 5 fields is not 0, so that no value is lost without notice: set it to 0
+    /// first. It also refuses a version below 5 while <see cref="SwatchColors"/> is not empty, version 1 while
+    /// <see cref="Tags"/> is not empty, and version 2 when a tag value does not fit in 16 bits, because the version
+    /// cannot hold them. Before a set, the other setters and the list methods of an empty resource refuse.</para>
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">The version is not supported.</exception>
-    /// <exception cref="InvalidOperationException">The version cannot hold the current colors or tags.</exception>
+    /// <exception cref="InvalidOperationException">A field, the colors or the tags hold a value that the new version
+    /// cannot hold.</exception>
     public uint Version
     {
         get => _version;
@@ -137,7 +140,13 @@ public sealed class SimPresetResource : TypedResource
                 int tag = _tags.FindIndex(t => t.Value > ushort.MaxValue);
                 if (tag >= 0)
                     throw new InvalidOperationException(
-                        $"{Name} version {value} stores tag values in 16 bits, and tag {tag} has the value 0x{_tags[tag].Value:X}.");
+                        $"{Name} version {value} stores tag values in 16 bits, and tag {tag} has the value 0x{_tags[tag].Value:X}. Change or remove the tag first.");
+                // A field that the new version does not hold must be 0, the value that a raise to version 5 gives it,
+                // so that no value is lost without notice.
+                RequireZero(_casPresetFlag, nameof(CasPresetFlag), value);
+                RequireZero(_unknown2, nameof(Unknown2), value);
+                RequireZero(_prototypeId, nameof(PrototypeId), value);
+                RequireZero(_variantThumbnailInstance, nameof(VariantThumbnailInstance), value);
             }
 
             _version = value;
@@ -466,6 +475,13 @@ public sealed class SimPresetResource : TypedResource
             throw new InvalidOperationException($"{Name} version {_version} has no tags. They start at version {Version2}.");
         if (_version < Version5 && tag.Value > ushort.MaxValue)
             throw new ArgumentOutOfRangeException(nameof(tag), tag.Value, $"{Name} version {_version} stores tag values in 16 bits.");
+    }
+
+    private static void RequireZero<T>(T? field, string property, uint newVersion) where T : struct
+    {
+        if (field is { } value && !EqualityComparer<T>.Default.Equals(value, default))
+            throw new InvalidOperationException(
+                $"{Name} version {newVersion} has no {property}: set {property} to 0 first (it is {value}).");
     }
 
     private void Set<T>(ref T field, T value) where T : struct

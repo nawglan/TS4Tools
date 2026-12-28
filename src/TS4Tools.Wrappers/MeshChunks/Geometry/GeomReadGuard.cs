@@ -22,6 +22,17 @@ internal static class GeomReadGuard
     }
 
     /// <summary>
+    /// Checks a count that was already read: this many entries of at least <paramref name="minEntrySize"/> bytes must
+    /// fit in the <paramref name="remaining"/> bytes.
+    /// </summary>
+    /// <exception cref="InvalidDataException">The count is negative or too large.</exception>
+    public static void CheckCount(int count, int remaining, int minEntrySize, string what)
+    {
+        if (count < 0 || count > Math.Max(remaining, 0) / minEntrySize)
+            throw new InvalidDataException($"Invalid GEOM {what} count: {count}");
+    }
+
+    /// <summary>
     /// Reads an int32 count and checks that this many entries of at least <paramref name="minEntrySize"/> bytes
     /// fit in the rest of the data.
     /// </summary>
@@ -31,8 +42,7 @@ internal static class GeomReadGuard
         Require(data, position, 4, $"the {what} count");
         int count = BinaryPrimitives.ReadInt32LittleEndian(data[position..]);
         position += 4;
-        if (count < 0 || count > (data.Length - position) / minEntrySize)
-            throw new InvalidDataException($"Invalid GEOM {what} count: {count}");
+        CheckCount(count, data.Length - position, minEntrySize, what);
         return count;
     }
 }

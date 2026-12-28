@@ -315,13 +315,17 @@ public sealed class SimHotspotControlResource : TypedResource
         OnChanged();
     }
 
-    /// <summary>Replaces the item at <paramref name="index"/>.</summary>
+    /// <summary>
+    /// Replaces the item at <paramref name="index"/>. The floats compare by their bits, so that a set of -0 over 0, or
+    /// of another NaN, is written.
+    /// </summary>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="index"/> is not an index of <see cref="Items"/>.</exception>
     public void SetItem(int index, SimHotspotControlItem item)
     {
         if (index < 0 || index >= _items.Count)
             throw new ArgumentOutOfRangeException(nameof(index));
-        if (_items[index] == item)
+        // The record equality takes 0 and -0 as equal, and all NaN values as equal, so it would drop such an edit.
+        if (SameBits(_items[index], item))
             return;
         _items[index] = item;
         OnChanged();
@@ -496,6 +500,11 @@ public sealed class SimHotspotControlResource : TypedResource
 
         return buffer;
     }
+
+    private static bool SameBits(SimHotspotControlItem a, SimHotspotControlItem b) =>
+        a with { Unknown3 = 0, Unknown4 = 0 } == b with { Unknown3 = 0, Unknown4 = 0 }
+        && BitConverter.SingleToInt32Bits(a.Unknown3) == BitConverter.SingleToInt32Bits(b.Unknown3)
+        && BitConverter.SingleToInt32Bits(a.Unknown4) == BitConverter.SingleToInt32Bits(b.Unknown4);
 
     private static void WriteUInt32(Span<byte> span, ref int offset, uint value)
     {

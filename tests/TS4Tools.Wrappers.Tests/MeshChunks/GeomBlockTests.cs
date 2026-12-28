@@ -754,6 +754,8 @@ public class GeomBlockTests
 
         var action = () => new GeomBlock(ms.ToArray());
 
-        action.Should().Throw<ResourceFormatException>().WithMessage("*GEOM vertex count 1000000*");
+        // Every count check of the GEOM block throws InvalidDataException (GeomReadGuard). RcolResource wraps it in a
+        // ResourceFormatException for a caller of the resource.
+        action.Should().Throw<InvalidDataException>().WithMessage("Invalid GEOM vertex count: 1000000");
     }
 }

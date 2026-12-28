@@ -77,6 +77,7 @@ public sealed class SculptResource : TypedResource
     private ResourceKey _deformerMapShapeKey;
     private ResourceKey _deformerMapNormalKey;
     private ResourceKey _boneDeltaKey;
+    private readonly List<SimModifierBoneEntry> _boneEntries = [];
 
     /// <summary>
     /// The ContexData header. Game data: version 3, one public key (the resource's own key), no external key, no
@@ -90,13 +91,42 @@ public sealed class SculptResource : TypedResource
     public ContextData ContextData { get; private set; } = new() { Version = SupportedContextVersion };
 
     /// <summary>
-    /// The body version: <see cref="FullVersion"/> (176) or <see cref="ShortVersion"/> (96). The writer refuses any
-    /// other value.
+    /// The body version: <see cref="FullVersion"/> (176) or <see cref="ShortVersion"/> (96).
     /// </summary>
+    /// <remarks>
+    /// <para>The setter takes 96 or 176 only. A set to 176 gives the fields that version 96 does not have the values
+    /// that a version 96 resource reads as: <see cref="SubRegion"/> <see cref="SimSubRegion.None"/>, the key 0:0:0 for
+    /// <see cref="SpecularKey"/>, <see cref="BumpMapKey"/> and <see cref="BoneDeltaKey"/>, and no bone entries.</para>
+    /// <para>A set to 96 refuses while one of those fields has another value, or while <see cref="BoneEntries"/> is not
+    /// empty, so that no value is lost without notice. Set the field to its default, or remove the bone entries, first.
+    /// A new sculpt has the specular and bump map keys of TS4 MorphMaker (their types with instance 0, see
+    /// <see cref="InitializeDefaults"/>), so set those two keys to 0:0:0 before a set to 96.</para>
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">The value is not 96 or 176.</exception>
+    /// <exception cref="InvalidOperationException">A field that version 96 does not have is not at its default.</exception>
     public uint Version
     {
         get => _version;
-        set => Set(ref _version, value);
+        set
+        {
+            if (value == _version)
+                return;
+            if (value is not (ShortVersion or FullVersion))
+                throw new ArgumentOutOfRangeException(nameof(value), value,
+                    $"{Name} version {value} has no verified layout (only {ShortVersion} and {FullVersion} are supported)");
+            if (value == ShortVersion)
+            {
+                RequireShortDefault(_subRegion, nameof(SubRegion), "None");
+                RequireShortDefault(_specularKey, nameof(SpecularKey), "0:0:0");
+                RequireShortDefault(_bumpMapKey, nameof(BumpMapKey), "0:0:0");
+                RequireShortDefault(_boneDeltaKey, nameof(BoneDeltaKey), "0:0:0");
+                if (_boneEntries.Count != 0)
+                    throw new InvalidOperationException(
+                        $"{Name} version {ShortVersion} has no bone entries, and the sculpt has {_boneEntries.Count}. Remove them first.");
+            }
+            _version = value;
+            OnChanged();
+        }
     }
 
     /// <summary>The ages and genders the sculpt is for (the same type as <see cref="SimModifierResource.Gender"/>).</summary>
@@ -113,11 +143,15 @@ public sealed class SculptResource : TypedResource
         set => Set(ref _region, value);
     }
 
-    /// <summary>The variant of a pet region. Version 96 has no such field: there it must stay <see cref="SimSubRegion.None"/>.</summary>
+    /// <summary>
+    /// The variant of a pet region. Version 96 has no such field: it reads as <see cref="SimSubRegion.None"/>, and the
+    /// setter refuses another value.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The version is 96, and the value is not <see cref="SimSubRegion.None"/>.</exception>
     public SimSubRegion SubRegion
     {
         get => _subRegion;
-        set => Set(ref _subRegion, value);
+        set => SetFull(ref _subRegion, value, nameof(SubRegion));
     }
 
     /// <summary>
@@ -137,18 +171,26 @@ public sealed class SculptResource : TypedResource
         set => Set(ref _textureKey, value);
     }
 
-    /// <summary>The specular key (type 0xBA856C78, RLES, in game data). Version 96 has no such field.</summary>
+    /// <summary>
+    /// The specular key (type 0xBA856C78, RLES, in game data). Version 96 has no such field: it reads as the key 0:0:0,
+    /// and the setter refuses another value.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The version is 96, and the value is not the key 0:0:0.</exception>
     public ResourceKey SpecularKey
     {
         get => _specularKey;
-        set => Set(ref _specularKey, value);
+        set => SetFull(ref _specularKey, value, nameof(SpecularKey));
     }
 
-    /// <summary>The bump map key (type 0x00B2D882, DDS, in game data). Version 96 has no such field.</summary>
+    /// <summary>
+    /// The bump map key (type 0x00B2D882, DDS, in game data). Version 96 has no such field: it reads as the key 0:0:0,
+    /// and the setter refuses another value.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The version is 96, and the value is not the key 0:0:0.</exception>
     public ResourceKey BumpMapKey
     {
         get => _bumpMapKey;
-        set => Set(ref _bumpMapKey, value);
+        set => SetFull(ref _bumpMapKey, value, nameof(BumpMapKey));
     }
 
     /// <summary>
@@ -175,21 +217,76 @@ public sealed class SculptResource : TypedResource
         set => Set(ref _deformerMapNormalKey, value);
     }
 
-    /// <summary>The bone delta key (type 0x0355E0A6 or 0 in game data). Version 96 has no such field.</summary>
+    /// <summary>
+    /// The bone delta key (type 0x0355E0A6 or 0 in game data). Version 96 has no such field: it reads as the key 0:0:0,
+    /// and the setter refuses another value.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The version is 96, and the value is not the key 0:0:0.</exception>
     public ResourceKey BoneDeltaKey
     {
         get => _boneDeltaKey;
-        set => Set(ref _boneDeltaKey, value);
+        set => SetFull(ref _boneDeltaKey, value, nameof(BoneDeltaKey));
     }
 
     /// <summary>
-    /// The bone entries (the entry type of SMOD). Version 96 has none. In game data a version 176 resource has 0 or 2
-    /// entries, with the bone hashes 0x30DAC3D0 and 0xF7374DFC. The bone names of the hashes are not verified.
+    /// The bone entries (the entry type of SMOD), in file order. Version 96 has none. In game data a version 176
+    /// resource has 0 or 2 entries, with the bone hashes 0x30DAC3D0 and 0xF7374DFC. The bone names of the hashes are
+    /// not verified. Change the list with <see cref="AddBoneEntry"/>, <see cref="SetBoneEntry"/>,
+    /// <see cref="RemoveBoneEntry"/> and <see cref="ClearBoneEntries"/>, as for <see cref="SimModifierResource.BoneEntries"/>.
     /// </summary>
-    public List<SimModifierBoneEntry> BoneEntries { get; } = [];
+    public IReadOnlyList<SimModifierBoneEntry> BoneEntries => _boneEntries;
 
     /// <inheritdoc/>
     public SculptResource(ResourceKey key, ReadOnlyMemory<byte> data) : base(key, data) { }
+
+    #region Bone entries
+
+    /// <summary>Adds a bone entry at the end of <see cref="BoneEntries"/>.</summary>
+    /// <exception cref="InvalidOperationException">The version is 96, which has no bone entries.</exception>
+    public void AddBoneEntry(SimModifierBoneEntry entry)
+    {
+        if (_version == ShortVersion)
+            throw new InvalidOperationException(
+                $"{Name} version {ShortVersion} has no bone entries: set Version to {FullVersion} first");
+        _boneEntries.Add(entry);
+        OnChanged();
+    }
+
+    /// <summary>
+    /// Replaces the bone entry at <paramref name="index"/>. The multiplier compares by its bits, so that a set of -0
+    /// over 0, or of another NaN, is written.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="index"/> is not an index of <see cref="BoneEntries"/>.</exception>
+    public void SetBoneEntry(int index, SimModifierBoneEntry entry)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(index);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, _boneEntries.Count);
+        if (SimModifierBoneEntry.SameBits(_boneEntries[index], entry))
+            return;
+        _boneEntries[index] = entry;
+        OnChanged();
+    }
+
+    /// <summary>Removes the first bone entry that equals <paramref name="entry"/>.</summary>
+    /// <returns>True when an entry was removed.</returns>
+    public bool RemoveBoneEntry(SimModifierBoneEntry entry)
+    {
+        if (!_boneEntries.Remove(entry))
+            return false;
+        OnChanged();
+        return true;
+    }
+
+    /// <summary>Removes all bone entries.</summary>
+    public void ClearBoneEntries()
+    {
+        if (_boneEntries.Count == 0)
+            return;
+        _boneEntries.Clear();
+        OnChanged();
+    }
+
+    #endregion
 
     private void Set<T>(ref T field, T value)
     {
@@ -197,6 +294,26 @@ public sealed class SculptResource : TypedResource
             return;
         field = value;
         OnChanged();
+    }
+
+    // A field that version 96 does not have: on version 96 only its default is accepted (the value that the reader
+    // gives it), so that the writer never drops a value.
+    private void SetFull<T>(ref T field, T value, string property) where T : struct
+    {
+        if (EqualityComparer<T>.Default.Equals(field, value))
+            return;
+        if (_version == ShortVersion && !EqualityComparer<T>.Default.Equals(value, default))
+            throw new InvalidOperationException(
+                $"{Name} version {ShortVersion} has no {property} field: set Version to {FullVersion} first");
+        field = value;
+        OnChanged();
+    }
+
+    private static void RequireShortDefault<T>(T value, string property, string defaultText) where T : struct
+    {
+        if (!EqualityComparer<T>.Default.Equals(value, default))
+            throw new InvalidOperationException(
+                $"{Name} version {ShortVersion} has no {property} field: set {property} to {defaultText} first (it is {value})");
     }
 
     /// <inheritdoc/>
@@ -255,14 +372,14 @@ public sealed class SculptResource : TypedResource
         _deformerMapNormalKey = ReadKey(ref reader);
         _boneDeltaKey = full ? ReadKey(ref reader) : default;
 
-        BoneEntries.Clear();
+        _boneEntries.Clear();
         if (full)
         {
             // The count comes from the file: check it against the bytes that remain before anything is allocated.
             int count = reader.CheckCount(reader.ReadUInt32(), BoneEntrySize, "bone entries");
-            BoneEntries.Capacity = count;
+            _boneEntries.Capacity = count;
             for (int i = 0; i < count; i++)
-                BoneEntries.Add(new SimModifierBoneEntry(reader.ReadUInt32(), reader.ReadSingle()));
+                _boneEntries.Add(new SimModifierBoneEntry(reader.ReadUInt32(), reader.ReadSingle()));
         }
 
         reader.ExpectEnd();
@@ -278,23 +395,22 @@ public sealed class SculptResource : TypedResource
     }
 
     /// <inheritdoc/>
-    /// <exception cref="InvalidOperationException">A version was set that this wrapper cannot write, or the version
-    /// is 96 and a field that version 96 cannot hold is not at its default.</exception>
+    /// <exception cref="InvalidOperationException"><see cref="ContextData"/> has a version that this wrapper cannot
+    /// write.</exception>
     protected override ReadOnlyMemory<byte> Serialize()
     {
-        // Only these layouts are known. Writing one under another version number would give data that Parse refuses
-        // and that the game would read as a layout it is not.
-        if (ContextData.Version != SupportedContextVersion || Version is not (ShortVersion or FullVersion))
+        // Only this header layout is known. ContextData is a mutable object that no setter of this class sees, so its
+        // version is checked here. The setters keep the body in line with Version: a version 96 sculpt has every field
+        // of version 176 at its default and no bone entries, and the property grid cannot add a bone entry to the
+        // read-only list.
+        if (ContextData.Version != SupportedContextVersion)
             throw new InvalidOperationException(
-                $"{Name} can only be written as ContexData version 0x{SupportedContextVersion:X} and body version " +
-                $"0x{ShortVersion:X} or 0x{FullVersion:X} (got 0x{ContextData.Version:X} and 0x{Version:X})");
+                $"{Name} can only be written as ContexData version 0x{SupportedContextVersion:X} (got 0x{ContextData.Version:X})");
 
         bool full = Version == FullVersion;
-        if (!full)
-            RefuseFieldsOfFullVersion();
 
         int headerSize = ContextData.HeaderAndKeysSize + ContextData.ObjectEntrySize;
-        int bodySize = full ? FullBodyFixedSize + BoneEntries.Count * BoneEntrySize : ShortBodySize;
+        int bodySize = full ? FullBodyFixedSize + _boneEntries.Count * BoneEntrySize : ShortBodySize;
         var buffer = new byte[headerSize + bodySize];
         var span = buffer.AsSpan();
 
@@ -328,8 +444,8 @@ public sealed class SculptResource : TypedResource
         if (full)
         {
             WriteKey(span, ref offset, BoneDeltaKey);
-            WriteUInt32(span, ref offset, (uint)BoneEntries.Count);
-            foreach (var entry in BoneEntries)
+            WriteUInt32(span, ref offset, (uint)_boneEntries.Count);
+            foreach (var entry in _boneEntries)
             {
                 WriteUInt32(span, ref offset, entry.BoneHash);
                 BinaryPrimitives.WriteSingleLittleEndian(span[offset..], entry.Multiplier);
@@ -338,25 +454,6 @@ public sealed class SculptResource : TypedResource
         }
 
         return buffer;
-    }
-
-    /// <summary>
-    /// Refuses a version 96 write that would drop a value: version 96 has no sub-region, no specular, bump map or
-    /// bone delta key, and no bone entries.
-    /// </summary>
-    private void RefuseFieldsOfFullVersion()
-    {
-        string? field =
-            SubRegion != SimSubRegion.None ? nameof(SubRegion) :
-            SpecularKey != default ? nameof(SpecularKey) :
-            BumpMapKey != default ? nameof(BumpMapKey) :
-            BoneDeltaKey != default ? nameof(BoneDeltaKey) :
-            BoneEntries.Count != 0 ? nameof(BoneEntries) :
-            null;
-        if (field is not null)
-            throw new InvalidOperationException(
-                $"{Name} version 0x{ShortVersion:X} has no {field} field: set it to its default, or set the version " +
-                $"to 0x{FullVersion:X}");
     }
 
     private static void WriteUInt32(Span<byte> span, ref int offset, uint value)

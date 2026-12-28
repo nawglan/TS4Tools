@@ -416,7 +416,7 @@ public class SculptResourceTests
     {
         var r = new SculptResource(TestKey, FixtureFullTwoBones());
 
-        r.BoneEntries.Add(new SimModifierBoneEntry(0x12345678, 0.5f));
+        r.AddBoneEntry(new SimModifierBoneEntry(0x12345678, 0.5f));
         var data = r.Data.ToArray();
 
         // 121 fixed bytes plus 3 entries of 8 bytes, after the 60-byte header.
@@ -449,33 +449,101 @@ public class SculptResourceTests
         [nameof(SculptResource.SubRegion), nameof(SculptResource.SpecularKey), nameof(SculptResource.BumpMapKey),
          nameof(SculptResource.BoneDeltaKey), nameof(SculptResource.BoneEntries)];
 
-    [Theory]
-    [MemberData(nameof(FieldsOfFullVersion))]
-    public void Write_Version96WithAFieldOfVersion176_Throws(string field)
+    private static void SetFieldOfFullVersion(SculptResource r, string field)
     {
-        var r = new SculptResource(TestKey, FixtureShort());
         switch (field)
         {
             case nameof(SculptResource.SubRegion): r.SubRegion = SimSubRegion.TailLong; break;
             case nameof(SculptResource.SpecularKey): r.SpecularKey = Specular; break;
             case nameof(SculptResource.BumpMapKey): r.BumpMapKey = Bump; break;
             case nameof(SculptResource.BoneDeltaKey): r.BoneDeltaKey = Delta; break;
-            case nameof(SculptResource.BoneEntries): r.BoneEntries.Add(new SimModifierBoneEntry(BoneHashA, 1f)); break;
+            case nameof(SculptResource.BoneEntries): r.AddBoneEntry(new SimModifierBoneEntry(BoneHashA, 1f)); break;
         }
-
-        var act = () => r.Data;
-
-        act.Should().Throw<InvalidOperationException>().WithMessage($"*{field}*");
     }
 
     [Theory]
-    [InlineData(0x61u, 3u)]
-    [InlineData(0xB0u, 4u)]
-    public void Write_VersionWithoutALayout_Throws(uint version, uint contextVersion)
+    [MemberData(nameof(FieldsOfFullVersion))]
+    public void Setter_OnVersion96_RefusesAFieldOfVersion176(string field)
+    {
+        // Version 96 has no such field (game data, see the class remarks), so the setter refuses it at once and the
+        // resource does not change.
+        var r = new SculptResource(TestKey, FixtureShort());
+
+        var act = () => SetFieldOfFullVersion(r, field);
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*version 96 has no*set Version to 176 first*");
+        r.IsDirty.Should().BeFalse();
+        r.Data.ToArray().Should().Equal(FixtureShort());
+    }
+
+    [Fact]
+    public void Setter_OnVersion96_AcceptsTheDefault()
+    {
+        var r = new SculptResource(TestKey, FixtureShort());
+
+        r.SubRegion = SimSubRegion.None;
+        r.SpecularKey = default;
+        r.BumpMapKey = default;
+        r.BoneDeltaKey = default;
+
+        r.IsDirty.Should().BeFalse();
+        r.Data.ToArray().Should().Equal(FixtureShort());
+    }
+
+    [Theory]
+    [MemberData(nameof(FieldsOfFullVersion))]
+    public void Version_ParsedVersion96_RaisedEditedAndLowered_IsRefused(string field)
+    {
+        // Parse -> set Version 176 -> set a field that version 96 does not have -> back to 96: refused, so that the
+        // value is not lost without notice. The message names the field and the way out.
+        var r = new SculptResource(TestKey, FixtureShort());
+        r.Version = SculptResource.FullVersion;
+        SetFieldOfFullVersion(r, field);
+
+        var act = () => r.Version = SculptResource.ShortVersion;
+
+        act.Should().Throw<InvalidOperationException>().WithMessage(field == nameof(SculptResource.BoneEntries)
+            ? "*version 96 has no bone entries*Remove them first*"
+            : $"*version 96 has no {field} field: set {field} to * first*");
+        r.Version.Should().Be(SculptResource.FullVersion);
+    }
+
+    [Fact]
+    public void Version_96To176To96_GivesTheSameBytes()
+    {
+        // Version 176 gives the fields that version 96 does not have the values that version 96 reads as, so the way
+        // back is open and loses nothing.
+        var r = new SculptResource(TestKey, FixtureShort());
+
+        r.Version = SculptResource.FullVersion;
+        var full = new SculptResource(TestKey, r.Data);
+        full.SpecularKey.Should().Be(default(ResourceKey));
+        full.BoneEntries.Should().BeEmpty();
+        r.Version = SculptResource.ShortVersion;
+
+        r.Data.ToArray().Should().Equal(FixtureShort());
+    }
+
+    [Theory]
+    [InlineData(0u)]
+    [InlineData(0x61u)]
+    [InlineData(0xAFu)]
+    public void Version_WithoutALayout_IsRefused(uint version)
     {
         var r = new SculptResource(TestKey, FixtureFullNoBones());
-        r.Version = version;
-        r.ContextData.Version = contextVersion;
+
+        var act = () => r.Version = version;
+
+        act.Should().Throw<ArgumentOutOfRangeException>().WithMessage("*only 96 and 176*");
+        r.Version.Should().Be(SculptResource.FullVersion);
+    }
+
+    [Fact]
+    public void Write_ContextVersionWithoutALayout_Throws()
+    {
+        // ContextData is a mutable object that no setter of the sculpt sees, so the writer checks its version.
+        var r = new SculptResource(TestKey, FixtureFullNoBones());
+        r.ContextData.Version = 4;
 
         var act = () => r.Data;
 
@@ -487,12 +555,12 @@ public class SculptResourceTests
     {
         // 176 to 96: once the fields that version 96 cannot hold are cleared, the body is 65 bytes.
         var r = new SculptResource(TestKey, FixtureFullTwoBones());
-        r.Version = SculptResource.ShortVersion;
         r.SubRegion = SimSubRegion.None;
         r.SpecularKey = default;
         r.BumpMapKey = default;
         r.BoneDeltaKey = default;
-        r.BoneEntries.Clear();
+        r.ClearBoneEntries();
+        r.Version = SculptResource.ShortVersion;
 
         var shortData = r.Data.ToArray();
 
@@ -507,6 +575,26 @@ public class SculptResourceTests
         var fullData = reread.Data.ToArray();
         reread.ContextData.ObjectData.Should().Equal(new ContextObjectEntry(60, 121));
         new SculptResource(TestKey, fullData).DeformerMapShapeKey.Should().Be(Shape);
+    }
+
+    [Fact]
+    public void BoneEntryMethods_EditTheListAndSetBoneEntryComparesTheMultiplierByItsBits()
+    {
+        // FixtureFullTwoBones holds the game bone hashes 0x30DAC3D0 (multiplier 1) and 0xF7374DFC (multiplier -0.25).
+        var zero = new SimModifierBoneEntry(BoneHashA, 0f);
+        var edited = new SculptResource(TestKey, FixtureFullTwoBones());
+        edited.SetBoneEntry(0, zero);
+        var r = new SculptResource(TestKey, edited.Data);
+
+        // -0 equals 0 by record equality, but it writes other bytes.
+        r.SetBoneEntry(0, zero with { Multiplier = -0f });
+
+        r.IsDirty.Should().BeTrue();
+        BitConverter.SingleToInt32Bits(new SculptResource(TestKey, r.Data).BoneEntries[0].Multiplier)
+            .Should().Be(BitConverter.SingleToInt32Bits(-0f));
+        r.RemoveBoneEntry(r.BoneEntries[1]).Should().BeTrue();
+        r.BoneEntries.Should().HaveCount(1);
+        ((Action)(() => r.SetBoneEntry(1, zero))).Should().Throw<ArgumentOutOfRangeException>();
     }
 
     [Fact]

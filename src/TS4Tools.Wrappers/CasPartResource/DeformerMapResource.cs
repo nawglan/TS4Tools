@@ -569,6 +569,15 @@ public sealed class ScanLine
             int pixelSize = scanLine.RobeChannel == RobeChannel.Present ? 2 * bytesPerLayer : bytesPerLayer;
             int dataSize = width * pixelSize;
 
+            // Planned difference from legacy: legacy reads the stored size (DeformerMapResource.cs line 221), does not
+            // use it for an uncompressed line, and writes it back as read (line 252). The stored size counts the 4
+            // header bytes and the pixels. This writer computes it from the pixels (ScanLineDataSize), so a stored size
+            // that is not the real size would change on save without notice. No game or sample mod map has such a
+            // line, and a wrong size means that the layout is not understood, so it is refused, as for an empty line.
+            if (storedSize != 4 + dataSize)
+                throw new InvalidDataException(
+                    $"Uncompressed scan line has data size {storedSize}, expected {4 + dataSize} (4 header bytes and {dataSize} pixel bytes)");
+
             if (offset + dataSize > data.Length)
                 throw new InvalidDataException("Unexpected end of data while parsing uncompressed pixels");
 

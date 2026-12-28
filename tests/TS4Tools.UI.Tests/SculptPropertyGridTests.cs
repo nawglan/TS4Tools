@@ -56,7 +56,11 @@ public sealed class SculptPropertyGridTests
     [Fact]
     public async Task GridEdits_OfTypedFieldsAndBoneList_AreCommitted()
     {
-        var stored = new SculptResource(Key, ReadOnlyMemory<byte>.Empty).Data.ToArray();
+        // The bone list is resized through the methods of the wrapper only (as for the SMOD and the presets), so the
+        // grid edits a bone entry that the resource already holds.
+        var sculpt = new SculptResource(Key, ReadOnlyMemory<byte>.Empty);
+        sculpt.AddBoneEntry(new SimModifierBoneEntry(0xF7374DFC, 1f));
+        var stored = sculpt.Data.ToArray();
         await using var package = DbpfPackage.CreateNew();
         package.AddResource(Key, stored);
         await using var vm = await OpenAsync(package);
@@ -67,7 +71,7 @@ public sealed class SculptPropertyGridTests
         Row(grid, nameof(SculptResource.SubRegion)).Value = nameof(SimSubRegion.EarsUp);
         Row(grid, nameof(SculptResource.BoneDeltaKey)).Value = "0x0355E0A6-0x00000000-0x0000000000000007";
         var bones = Row(grid, nameof(SculptResource.BoneEntries));
-        bones.AddItem();
+        bones.CanAddItem.Should().BeFalse("the list is resized through the methods of the wrapper only");
         Row(grid, nameof(SculptResource.BoneEntries), "[0]", nameof(SimModifierBoneEntry.BoneHash)).Value = "0x30DAC3D0";
 
         vm.IsResourceDirty.Should().BeTrue();
@@ -77,19 +81,19 @@ public sealed class SculptPropertyGridTests
         saved.Region.Should().Be(SimRegion.Ears);
         saved.SubRegion.Should().Be(SimSubRegion.EarsUp);
         saved.BoneDeltaKey.Should().Be(new ResourceKey(0x0355E0A6, 0, 7));
-        saved.BoneEntries.Should().Equal(new SimModifierBoneEntry(0x30DAC3D0, 0f));
-        // The object entry follows the new body length: 121 fixed bytes and one bone entry.
+        saved.BoneEntries.Should().Equal(new SimModifierBoneEntry(0x30DAC3D0, 1f));
+        // The object entry follows the body length: 121 fixed bytes and one bone entry.
         saved.ContextData.ObjectData.Should().Equal(new ContextObjectEntry(44, 129));
     }
 
     [Fact]
-    public async Task GridEdit_ThatVersion96CannotHold_GivesACommitErrorAndChangesNothing()
+    public async Task GridEdit_ThatVersion96CannotHold_IsRefusedWithTheReasonAndChangesNothing()
     {
         var sculpt = new SculptResource(Key, ReadOnlyMemory<byte>.Empty)
         {
-            Version = SculptResource.ShortVersion,
             SpecularKey = default,
             BumpMapKey = default,
+            Version = SculptResource.ShortVersion,
         };
         var stored = sculpt.Data.ToArray();
         await using var package = DbpfPackage.CreateNew();
@@ -98,9 +102,11 @@ public sealed class SculptPropertyGridTests
         var grid = vm.CurrentPropertyGrid!;
 
         Row(grid, nameof(SculptResource.SubRegion)).Value = nameof(SimSubRegion.TailLong);
-        vm.CommitCommand.Execute(null);
 
-        vm.StatusMessage.Should().StartWith("Commit error").And.Contain(nameof(SculptResource.SubRegion));
+        // The setter refuses the value at once (version 96 has no sub-region), so the grid names the reason and the
+        // resource stays as it was.
+        grid.StatusMessage.Should().StartWith("Not changed: SubRegion:").And.Contain("set Version to 176 first");
+        vm.CommitCommand.Execute(null);
         var data = await package.GetResourceDataAsync(package.Find(Key)!);
         data.ToArray().Should().Equal(stored);
     }

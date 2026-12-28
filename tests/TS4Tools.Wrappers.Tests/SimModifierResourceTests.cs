@@ -222,18 +222,128 @@ public class SimModifierResourceTests
     }
 
     [Theory]
-    [InlineData(0)]
     [InlineData(2)]
-    public void Parse_ObjectCountNotOne_ThrowsResourceFormatException(int count)
+    [InlineData(3)]
+    public void Parse_ObjectCountAboveOne_ThrowsResourceFormatException(int count)
     {
-        // Every game and mod SMOD has exactly one object entry (see the class summary). The BGEO wrapper refuses
-        // other counts in the same way.
+        // Every game and mod SMOD has exactly one object entry (see the class summary). No file with more is known,
+        // and the writer would keep only one, so such a count is refused.
         var objectData = Enumerable.Repeat(new ContextObjectEntry((uint)(20 + count * 8), 68), count).ToArray();
         var data = CreateValidData(objectData: objectData);
 
         Action act = () => _ = new SimModifierResource(TestKey, data);
 
         act.Should().Throw<ResourceFormatException>().WithMessage($"*object count {count}*");
+    }
+
+    [Fact]
+    public void Parse_LegacySmodFromAnEmptyResource_IsReadAndWrittenWithTheBodyEntry()
+    {
+        // Legacy s4pi makes an SMOD from an empty resource with UnParse (SimModifierResource.cs line 49): a ContexData
+        // with version 0, no keys and no object entry (lines 103 and 127-143), the version, gender, region and link
+        // tag 0, three empty TGI blocks and an empty bone list (lines 66-85). That is 88 zero bytes. TS4Tools 0.7.0
+        // wrote the same object count 0 for a new SMOD.
+        var data = new byte[20 + 16 + 3 * TgiBlockSize + 4];
+
+        var resource = new SimModifierResource(TestKey, data);
+        resource.Version.Should().Be(0u);
+        resource.ContextData.ObjectData.Should().BeEmpty();
+        var written = resource.Data.ToArray();
+
+        // The writer gives it the one object entry of game data (a repair): the body of 68 bytes after the 28-byte
+        // header. Every other byte stays 0.
+        written.Should().HaveCount(data.Length + ObjectDataSize);
+        BitConverter.ToUInt32(written, 16).Should().Be(1u);
+        BitConverter.ToUInt32(written, 20).Should().Be(28u);
+        BitConverter.ToUInt32(written, 24).Should().Be(68u);
+        written.AsSpan(28).ToArray().Should().OnlyContain(b => b == 0);
+        new SimModifierResource(TestKey, written).Data.ToArray().Should().Equal(written);
+    }
+
+    [Fact]
+    public void Parse_ObjectCountZeroWithContent_ReadsTheBodyAfterTheHeader()
+    {
+        var data = CreateValidData(publicKeys: [TestKey], objectData: [], version: 112, region: 5,
+            boneEntries: [new SimModifierBoneEntry(0x30DAC3D0, 0.5f)]);
+
+        var resource = new SimModifierResource(TestKey, data);
+
+        resource.Version.Should().Be(112u);
+        resource.Region.Should().Be((SimRegion)5);
+        resource.BoneEntries.Should().Equal(new SimModifierBoneEntry(0x30DAC3D0, 0.5f));
+        var reloaded = new SimModifierResource(TestKey, resource.Data);
+        reloaded.ContextData.ObjectData.Should().Equal(new ContextObjectEntry(44, 68 + 8));
+        reloaded.BoneEntries.Should().Equal(resource.BoneEntries);
+    }
+
+    [Fact]
+    public void SubRegion_BelowVersion144_IsRefusedUntilTheVersionIsSet()
+    {
+        // A new SMOD has version 0 (legacy defaults). Version 144 adds the sub-region (TS4 MorphMaker SMOD.cs lines 76
+        // and 146), so the order "SubRegion, then Version" is refused with the way out, and "Version, then SubRegion"
+        // works.
+        var resource = new SimModifierResource(TestKey, ReadOnlyMemory<byte>.Empty);
+
+        Action subRegionFirst = () => resource.SubRegion = SimSubRegion.EarsUp;
+
+        subRegionFirst.Should().Throw<InvalidOperationException>()
+            .WithMessage("*version 0 has no SubRegion field: set Version to 144 or later first*");
+        resource.SubRegion.Should().Be(SimSubRegion.None);
+        resource.SubRegion = SimSubRegion.None;
+        resource.IsDirty.Should().BeFalse();
+
+        resource.Version = SimModifierResource.SubRegionVersion;
+        resource.SubRegion = SimSubRegion.EarsUp;
+
+        new SimModifierResource(TestKey, resource.Data).SubRegion.Should().Be(SimSubRegion.EarsUp);
+    }
+
+    [Fact]
+    public void Version_LowerThan144_WithASubRegion_IsRefused()
+    {
+        var resource = new SimModifierResource(TestKey, ReadOnlyMemory<byte>.Empty);
+        resource.Version = 144;
+        resource.SubRegion = SimSubRegion.TailRing;
+
+        Action act = () => resource.Version = 143;
+
+        act.Should().Throw<InvalidOperationException>()
+            .WithMessage("*version 143 has no SubRegion field*set SubRegion to None first (it is TailRing)*");
+        resource.Version.Should().Be(144u);
+        resource.SubRegion = SimSubRegion.None;
+        resource.Version = 143;
+        resource.Version.Should().Be(143u);
+    }
+
+    [Fact]
+    public void Version_144To112To144_WithoutASubRegion_GivesTheSameBytes()
+    {
+        var resource = new SimModifierResource(TestKey, ReadOnlyMemory<byte>.Empty);
+        resource.Version = 144;
+        resource.AddBoneEntry(new SimModifierBoneEntry(1, 1f));
+        byte[] before = resource.Data.ToArray();
+
+        resource.Version = 112;
+        resource.Version = 144;
+
+        resource.Data.ToArray().Should().Equal(before);
+    }
+
+    [Fact]
+    public void SetBoneEntry_ComparesTheMultiplierByItsBits()
+    {
+        // -0 equals 0 by record equality, and all NaN values are equal by it, but each writes other bytes.
+        var data = CreateValidData(boneEntries: [new SimModifierBoneEntry(1, 0f), new SimModifierBoneEntry(2, float.NaN)]);
+        var resource = new SimModifierResource(TestKey, data);
+        float otherNaN = BitConverter.Int32BitsToSingle(0x7FC00001);
+
+        resource.SetBoneEntry(0, new SimModifierBoneEntry(1, -0f));
+        resource.SetBoneEntry(1, new SimModifierBoneEntry(2, otherNaN));
+
+        resource.IsDirty.Should().BeTrue();
+        var reloaded = new SimModifierResource(TestKey, resource.Data);
+        BitConverter.SingleToInt32Bits(reloaded.BoneEntries[0].Multiplier).Should().Be(BitConverter.SingleToInt32Bits(-0f));
+        BitConverter.SingleToInt32Bits(reloaded.BoneEntries[1].Multiplier).Should().Be(0x7FC00001);
     }
 
     [Theory]

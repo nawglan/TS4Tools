@@ -458,6 +458,43 @@ public class DeformerMapResourceTests
         act.Should().Throw<InvalidOperationException>();
     }
 
+    [Theory]
+    [InlineData(99)]
+    [InlineData(12)]
+    [InlineData(0)]
+    public void UncompressedScanLine_WithAStoredSizeThatIsNotItsSize_IsRefused(int storedSize)
+    {
+        // A version 5 map with one uncompressed line of 3 pixels: 4 header bytes and 9 pixel bytes, so the stored size
+        // is 13 (legacy DeformerMapResource.cs lines 219-252). The writer computes the size, so another stored size
+        // would change on save. No game or sample mod map has such a line (scan of December 2026).
+        var map = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty)
+        {
+            Version = 5,
+            MinCol = 0,
+            MaxCol = 2,
+            MinRow = 0,
+            MaxRow = 0,
+            HasRobeChannel = RobeChannel.Dropped,
+        };
+        map.ScanLines.Add(new ScanLine
+        {
+            IsCompressed = false,
+            RobeChannel = RobeChannel.Dropped,
+            UncompressedPixels = [1, 2, 3, 4, 5, 6, 7, 8, 9],
+            Width = 3,
+        });
+        var data = map.Data.ToArray();
+        int line = data.Length - 13;
+        BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(line)).Should().Be(13);
+        new DeformerMapResource(TestKey, data).Data.ToArray().Should().Equal(data);
+        BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(line), (ushort)storedSize);
+
+        var act = () => new DeformerMapResource(TestKey, data);
+
+        act.Should().Throw<InvalidDataException>()
+            .WithMessage($"Uncompressed scan line has data size {storedSize}, expected 13 (4 header bytes and 9 pixel bytes)");
+    }
+
     [Fact]
     public void Version7_InvalidScanLineFlag_Throws()
     {

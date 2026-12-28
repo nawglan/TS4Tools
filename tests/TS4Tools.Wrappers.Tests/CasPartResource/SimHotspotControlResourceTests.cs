@@ -561,4 +561,32 @@ public class SimHotspotControlResourceTests
 
         act.Should().Throw<ArgumentOutOfRangeException>();
     }
+
+    [Fact]
+    public void SetItem_ComparesTheFloatsByTheirBits()
+    {
+        // -0 equals 0 by record equality, and all NaN values are equal by it, but each writes other bytes.
+        var zero = Item1 with { Unknown3 = 0f, Unknown4 = float.NaN };
+        var edited = new SimHotspotControlResource(Key, Hotspot(15, Item1));
+        edited.SetItem(0, zero);
+        var hotspot = new SimHotspotControlResource(Key, edited.Data);
+        float otherNaN = BitConverter.Int32BitsToSingle(0x7FC00001);
+
+        hotspot.SetItem(0, zero with { Unknown3 = -0f, Unknown4 = otherNaN });
+
+        hotspot.IsDirty.Should().BeTrue();
+        var reloaded = new SimHotspotControlResource(Key, hotspot.Data);
+        BitConverter.SingleToInt32Bits(reloaded.Items[0].Unknown3).Should().Be(BitConverter.SingleToInt32Bits(-0f));
+        BitConverter.SingleToInt32Bits(reloaded.Items[0].Unknown4).Should().Be(0x7FC00001);
+    }
+
+    [Fact]
+    public void SetItem_OfTheSameItem_IsNoChange()
+    {
+        var hotspot = new SimHotspotControlResource(Key, Hotspot(15, Item1));
+
+        hotspot.SetItem(0, Item1);
+
+        hotspot.IsDirty.Should().BeFalse();
+    }
 }

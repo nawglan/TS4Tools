@@ -238,7 +238,9 @@ internal static class BlenderCommand
         {
             animation = animate(new RigResource(rig.Key, rigData));
         }
-        catch (Exception ex) when (ex is NotSupportedException or InvalidDataException)
+        // The RIG reader throws ResourceFormatException for damaged data; ClipAnimation throws InvalidDataException
+        // and NotSupportedException.
+        catch (Exception ex) when (ex is NotSupportedException or InvalidDataException or ResourceFormatException)
         {
             throw new CliException($"{what}: {context.Redactor.Redact(ex.Message)}");
         }
