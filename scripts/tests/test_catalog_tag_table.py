@@ -306,6 +306,14 @@ class MainTests(unittest.TestCase):
                 self.assertEqual(catalog_tag_table.find_ts4tools(None), str(debug))
                 os.utime(str(release), (3000, 3000))
                 self.assertEqual(catalog_tag_table.find_ts4tools(None), str(release))
+                # A build that changes only a library does not write the tool file again: the Release tool file is
+                # older than the Debug one here, but the Release build is the newer build.
+                os.utime(str(release), (1000, 1000))
+                library = release.parent / "TS4Tools.Wrappers.dll"
+                library.write_bytes(b"")
+                os.utime(str(library), (4000, 4000))
+                self.assertEqual(catalog_tag_table.find_ts4tools(None), str(release))
+                library.unlink()
                 release.unlink()
                 debug.unlink()
                 self.assertEqual(catalog_tag_table.find_ts4tools(None), str(on_path))

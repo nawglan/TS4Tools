@@ -21,8 +21,8 @@ when that file does not exist, because a table that is made from the game alone 
 --game-dir is the folder that holds Data/ and Delta/ (default: the environment variable TS4TOOLS_GAME_DIR). The script
 runs `ts4tools extract <package> <key> --use-s4s-filenames` in a temporary folder to get the SimData as XML, and it
 writes the path of the ts4tools that it runs on stderr. --ts4tools gives the command. Without it the script takes
-$TS4TOOLS, then the newest build of this checkout (src/TS4Tools.Cli/bin/Release or Debug), then `ts4tools` on PATH. A
-build of the checkout comes before PATH, because a released ts4tools on PATH can be older than the checkout. --xml
+$TS4TOOLS, then the newest build of this checkout (src/TS4Tools.Cli/bin/Release or Debug, by the newest file among the
+tool and the libraries beside it), then `ts4tools` on PATH. A build of the checkout comes before PATH, because a released ts4tools on PATH can be older than the checkout. --xml
 gives that XML file yourself and needs no game folder. --game-version gives the version for the header (default:
 `gameversion` in Game/Bin/Default.ini of the game folder). The script stops when it has no version, for example with
 --xml and no game folder: then give --game-version.
@@ -212,6 +212,21 @@ def read_utf8(path: pathlib.Path, what: str) -> str:
         raise TableError("cannot read {} {}: {}".format(what, path, error))
 
 
+def build_time(tool: pathlib.Path) -> float:
+    """The time of the newest file of a build: the tool or a library beside it.
+
+    A build that changes only a library (TS4Tools.Wrappers.dll) does not write the tool file again, so the time of the
+    tool file alone can make an older build look like the newer one.
+    """
+    times = [tool.stat().st_mtime]
+    for library in tool.parent.glob("*.dll"):
+        try:
+            times.append(library.stat().st_mtime)
+        except OSError:
+            pass
+    return max(times)
+
+
 def find_ts4tools(explicit: str | None) -> str:
     # A path that the user gave must be right: a silent fall back to another ts4tools could make the table with an
     # older build.
@@ -226,7 +241,7 @@ def find_ts4tools(explicit: str | None) -> str:
               for c in ("Release", "Debug") for n in ("ts4tools", "ts4tools.exe")]
     builds = [b for b in builds if b.is_file()]
     if builds:
-        return os.path.abspath(str(max(builds, key=lambda b: b.stat().st_mtime)))
+        return os.path.abspath(str(max(builds, key=build_time)))
     on_path = shutil.which("ts4tools")
     if on_path:
         return os.path.abspath(on_path)
