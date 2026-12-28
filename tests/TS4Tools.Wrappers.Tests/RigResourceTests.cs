@@ -841,15 +841,27 @@ public class RigResourceTests
     {
         var rig = new RigResource(new ResourceKey(RigResource.TypeId, 0, 0), CreateRawGrannyRig());
 
-        rig.SetRawGrannyData([0x05, 0, 0, 0, .. Version31Rig().AsSpan(4)]);
+        byte[] readAsClear = [0x05, 0, 0, 0, .. Version31Rig().AsSpan(4)];
+        rig.SetRawGrannyData(readAsClear);
         var clear = () => rig.Data;
         clear.Should().Throw<InvalidOperationException>().WithMessage(
-            "RIG raw Granny data of 173 bytes cannot be written: the reader reads it as a Clear rig, so it would read back with other values. Set other raw data, or read the rig as the Clear format.");
+            "RIG raw Granny data of 173 bytes cannot be written: the reader reads it as a Clear rig, so it would read back with other values. To store it as a Clear rig, make a new RigResource from these bytes (SetRawGrannyData always keeps the data as raw Granny data). To store raw Granny data, set data that the reader does not read as a Clear rig.");
+
+        // The first way of the message: a new resource from the same bytes is a Clear rig, and it writes them
+        var asClear = new RigResource(new ResourceKey(RigResource.TypeId, 0, 0), readAsClear);
+        asClear.Format.Should().Be(RigFormat.Clear);
+        asClear.Data.ToArray().Should().Equal(readAsClear);
 
         rig.SetRawGrannyData(Version31Rig().AsSpan(0, 20));
         var refused = () => rig.Data;
         refused.Should().Throw<InvalidOperationException>().WithMessage(
-            "RIG raw Granny data of 20 bytes cannot be written: it starts with the Clear version 3.1, and the reader refuses it as a Clear rig*");
+            "RIG raw Granny data of 20 bytes cannot be written: it starts with the Clear version 3.1, and the reader refuses it as a Clear rig (*). To store a Clear rig, correct the data and make a new RigResource from it (SetRawGrannyData always keeps the data as raw Granny data). To store raw Granny data, set data that the reader does not read as a Clear rig: data that starts with the version 3.1, 3.2, 4.1 or 4.2 is always read as one.");
+
+        // The first way of that message, on the same object, gives the other refusal: a new resource is needed
+        rig.SetRawGrannyData(Version31Rig());
+        var corrected = () => rig.Data;
+        corrected.Should().Throw<InvalidOperationException>().WithMessage("*make a new RigResource from these bytes*");
+        new RigResource(new ResourceKey(RigResource.TypeId, 0, 0), Version31Rig()).Data.ToArray().Should().Equal(Version31Rig());
 
         rig.SetRawGrannyData([]);
         var empty = () => rig.Data;

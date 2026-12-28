@@ -425,7 +425,7 @@ public sealed class RigResource : TypedResource
         catch (ResourceFormatException ex)
         {
             throw new InvalidOperationException(
-                $"RIG raw Granny data of {_rawGrannyData.Length} bytes cannot be written: it starts with the Clear version {ClearVersionOf(_rawGrannyData)}, and the reader refuses it as a Clear rig ({ex.Message}). Correct the data so that the Clear reading reads it, or set raw data that does not start with the version 3.1, 3.2, 4.1 or 4.2.",
+                $"RIG raw Granny data of {_rawGrannyData.Length} bytes cannot be written: it starts with the Clear version {ClearVersionOf(_rawGrannyData)}, and the reader refuses it as a Clear rig ({ex.Message}). To store a Clear rig, correct the data and make a new RigResource from it (SetRawGrannyData always keeps the data as raw Granny data). To store raw Granny data, set data that the reader does not read as a Clear rig: data that starts with the version 3.1, 3.2, 4.1 or 4.2 is always read as one.",
                 ex);
         }
 
@@ -433,7 +433,7 @@ public sealed class RigResource : TypedResource
             throw new InvalidOperationException(
                 _rawGrannyData.Length == 0
                     ? "RIG raw Granny data is empty, and the reader reads empty data as a new Clear rig. Set raw data that is not empty."
-                    : $"RIG raw Granny data of {_rawGrannyData.Length} bytes cannot be written: the reader reads it as a Clear rig, so it would read back with other values. Set other raw data, or read the rig as the Clear format.");
+                    : $"RIG raw Granny data of {_rawGrannyData.Length} bytes cannot be written: the reader reads it as a Clear rig, so it would read back with other values. To store it as a Clear rig, make a new RigResource from these bytes (SetRawGrannyData always keeps the data as raw Granny data). To store raw Granny data, set data that the reader does not read as a Clear rig.");
         return _rawGrannyData;
     }
 

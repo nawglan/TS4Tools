@@ -1772,7 +1772,8 @@ public class DeformerMapResourceTests
         data[59 + 16 + 2] = 3; // the flag of line 1, a line of 17 bytes
 
         // A flag of 3 or more is the line of 4 bytes that TS4 MorphMaker reads (see the Version8_LineWithAFlagOf3
-        // tests). s4pi reads no map of version 8, so a line of another size has no other reading.
+        // tests). MorphMaker does not take the stored size, and the writer computes it again, so a save would change a
+        // line of another size. s4pi reads no map of version 8, so the line is no compressed line either.
         FluentActions.Invoking(() => new DeformerMapResource(TestKey, data)).Should().Throw<InvalidDataException>()
             .WithMessage("DMAP scan line 1: Scan line with compression value 3 has data size 17: a line with no data has 4");
 
@@ -2095,7 +2096,7 @@ public class DeformerMapResourceTests
         FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>().WithMessage(message);
     }
 
-    // A new map is version 7. The refusal of a flag of 3 or more from version 7 says that the flag of a line is 0, 1
+    // A new map is version 7. The refusal of a flag of 3 or more in version 7 and 9 says that the flag of a line is 0, 1
     // or 2 there, so it must not answer OtherFlag 1 or 2.
     [Theory]
     [InlineData((byte)1, "DMAP scan line 0: OtherFlag is 1, which names a compressed line (1) or an empty line (2). Set OtherFlag to 0 and set IsCompressed to true, or set OtherFlag to a value from 3 to 255.")]

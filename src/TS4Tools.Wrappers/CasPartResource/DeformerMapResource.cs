@@ -92,8 +92,8 @@ public sealed class DeformerMapResource : TypedResource
 
     // First version that has each field (see the class remarks for where each layout comes from). The species gate is
     // the "version > 5" of the MorphMaker reader and writer (DMAP.cs lines 85 and 262), the ranges gate its
-    // "version > 6" (lines 93 and 270). From the ranges gate the scan lines also follow the rules of version 7 (the
-    // flag is 0, 1 or 2, and 2 is always an empty line).
+    // "version > 6" (lines 93 and 270). From the ranges gate the flag 2 of a scan line is always an empty
+    // line, as in version 7. Versions 7 and 9 also limit the flag to 0, 1 or 2 (RefusesOtherFlag).
     internal const uint VersionSpecies = 6;
     internal const uint VersionRanges = 7;
     internal const uint VersionLayerBytes = 9;
@@ -443,7 +443,9 @@ public sealed class DeformerMapResource : TypedResource
         // From version 7 the flag 2 is always the empty line of 3 bytes. In version 7 and 9 a scan line has the flag
         // 0, 1 or 2: the game data of these versions shows only these flags, and the reader refuses another flag, as
         // in TS4Tools 0.7.0 (the class remarks state this planned difference from MorphMaker). Version 8 has the
-        // header and the empty line of version 7, as MorphMaker gives them. No map of version 8 is known and
+        // header of version 7, as MorphMaker gives it, and the empty line of version 7. MorphMaker does not take
+        // the stored size of an empty line, which the writer computes again, so a version 8 line with flag 2 and a
+        // size other than 3 is refused: a save would change it. No map of version 8 is known and
         // TS4Tools 0.7.0 did not read the version, so no game data and no earlier check decides a flag of 3 or
         // more there: it is read as MorphMaker reads it in every version (ScanLine.OtherFlag). Version 6 keeps the
         // rules before version 7, where the stored size tells an empty line from a compressed line with flag 2 (see
@@ -907,11 +909,13 @@ public enum RobeChannel : byte
 /// s4pi reads it, and the writer stores its flag as 1. MorphMaker would read only 3 or 4 bytes of such a line and then
 /// read the rest as the next line, so its reading does not read a file with such a line.</item>
 /// </list>
-/// The writer stores an empty line in every version and a line with <see cref="OtherFlag"/> before version 7, so an
-/// unedited map gives back its bytes. Version 8 has the rules of version 7 for the flags 0, 1 and 2, and a flag of 3
-/// or more with the stored size 4 is the same line with no data (<see cref="OtherFlag"/>). With another stored size
-/// such a line is refused in version 8: s4pi reads no map of that version, so there is no other reading. Versions 7
-/// and 9 refuse a flag of 3 or more (see the remarks of <see cref="DeformerMapResource"/>).
+/// The writer stores an empty line in every version and a line with <see cref="OtherFlag"/> in every version but 7
+/// and 9, so an unedited map gives back its bytes. Version 8 has the rules of version 7 for the flags 0, 1 and 2, and
+/// a flag of 3 or more with the stored size 4 is the same line with no data (<see cref="OtherFlag"/>). With another
+/// stored size a line with flag 2 or with a flag of 3 or more is refused in version 8: MorphMaker does not take the
+/// stored size of such a line, and the writer computes it again, so a save would change it. s4pi reads no map of
+/// version 8, so there is no compressed line to fall back on. Versions 7 and 9 refuse a flag of 3 or more (see the
+/// remarks of <see cref="DeformerMapResource"/>).
 /// </para>
 /// <para>
 /// Each kind of line stores only its own fields. An empty line stores no <see cref="IsCompressed"/>, no
@@ -1040,7 +1044,7 @@ public sealed class ScanLine
 
     // refuseOtherFlag: a value of 3 or more is refused (version 7 and 9). With allowEmpty true and refuseOtherFlag
     // false (version 8) such a value with the stored size 4 is a line with OtherFlag, and with another size it is
-    // refused.
+    // refused, because the writer computes the size again and a save would change it.
     internal static ScanLine Parse(
         ReadOnlySpan<byte> data, ref int offset, int width, int bytesPerLayer, bool allowEmpty, bool refuseOtherFlag)
     {
@@ -1076,8 +1080,10 @@ public sealed class ScanLine
         //   s4pi fails on them. They are refused, as the version 7 reader refuses an empty line of another size.
         // Planned difference from legacy: s4pi cannot read these two lines with no data before version 7 (its reader
         // throws), and this reader takes them, as MorphMaker does, so that such a map opens and gives back its bytes.
-        // Version 8 (allowEmpty with a flag of 3 or more that is not refused): the same line of 4 bytes. s4pi reads no
-        // map of version 8, so a line of another size has no other reading and is refused.
+        // Version 8 (allowEmpty with a flag of 3 or more that is not refused): the same line of 4 bytes. A line of
+        // another size is refused for the reason above: MorphMaker does not take the stored size, the writer computes
+        // it again, and a save would change it. s4pi reads no map of version 8, so here no compressed line is the
+        // fallback for a size of 5 or more.
         if (flag > EmptyFlag && (allowEmpty || storedSize < MinCompressedLineDataSize))
         {
             if (storedSize != OtherFlagLineDataSize)

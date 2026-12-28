@@ -238,8 +238,10 @@ Decision:
     0.7.0 did, although MorphMaker reads such a line in every version: a reading keeps every check of the TS4Tools
     reader (D-0025), and the game maps of version 7 and 9 hold only the flags 0, 1 and 2. Version 8 has no such
     check to keep, because 0.7.0 did not read the version, and no map of version 8 is known. So a version 8 line
-    of 4 bytes with such a flag is read as MorphMaker reads it, and with another stored size it is refused, because
-    s4pi reads no map of version 8.
+    of 4 bytes with such a flag is read as MorphMaker reads it. With another stored size it is refused: MorphMaker
+    does not take the stored size of such a line, and the writer computes it again, so a save would change the
+    file (D-0025). s4pi reads no map of version 8, so the line is no compressed line either. The same holds for a
+    version 8 line with flag 2 and a stored size other than 3.
   - A new DMAP has version 7 and the ranges -0.75 and 1.5, as MorphMaker makes it. It had version 1, which no map
     of the game has.
   - The format of a RIG. s4pi takes a rig as the Clear format only for version 3 or 4 with minor 1 or 2, and passes
