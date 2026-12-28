@@ -107,10 +107,16 @@ public sealed class NameMapResource : TypedResource, IDictionary<ulong, string>
     /// <inheritdoc/>
     protected override ReadOnlyMemory<byte> Serialize()
     {
+        // Planned difference from legacy: the s4pi writer (NameMapResource.cs lines 67-80) throws a
+        // NullReferenceException for a null name. The reader never gives a null name, so this writer refuses one with
+        // InvalidOperationException and names the hash, as the other writers of this project refuse a state that they
+        // cannot write.
         // Calculate total size
         int totalCharBytes = 0;
-        foreach (var value in _entries.Values)
+        foreach (var (hash, value) in _entries)
         {
+            if (value is null)
+                throw new InvalidOperationException($"NameMap name of hash 0x{hash:X16} is null. Set a name or remove the entry.");
             totalCharBytes += Encoding.UTF8.GetByteCount(value);
         }
 

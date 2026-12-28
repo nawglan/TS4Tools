@@ -594,4 +594,139 @@ public class RigResourceTests
 
         act.Should().Throw<ResourceFormatException>().WithMessage("*unexpected bytes*");
     }
+
+    // The writer refuses every state that the reader refuses (the save must give a rig that opens again). The limits
+    // come from the reader (RigResource.ParseClear, RigBone.Read, IkChain.Read): 10,000 bones, 1,000 IK chains,
+    // 1,000 bones in a chain, 1,024 chars in a name, and Clear format only for major 3 or 4 and minor 1 or 2.
+
+    private static RigResource Rig31() => new(new ResourceKey(RigResource.TypeId, 0, 0), Version31Rig());
+
+    private static void ReadsBack(RigResource rig)
+    {
+        var bytes = rig.Data.ToArray();
+        var reread = new RigResource(new ResourceKey(RigResource.TypeId, 0, 0), bytes);
+        reread.Format.Should().Be(RigFormat.Clear);
+        reread.Data.ToArray().Should().Equal(bytes);
+    }
+
+    [Fact]
+    public void Writer_RefusesABoneNameLongerThanTheReaderAccepts()
+    {
+        var rig = Rig31();
+        rig.Bones[1].Name = new string('x', 1025);
+
+        var act = () => rig.Data;
+
+        act.Should().Throw<InvalidOperationException>()
+            .WithMessage("RIG bone 1 name \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx...\" has 1025 chars but the reader accepts at most 1024*");
+        rig.Bones[1].Name = new string('x', 1024);
+        ReadsBack(rig);
+    }
+
+    [Fact]
+    public void Writer_CountsTheNameInUtf16Chars_AsTheReaderDoes()
+    {
+        // The stored length is a count of UTF-16 chars (legacy RigResource.cs line 213). 1,024 chars of 3 UTF-8 bytes
+        // each are accepted by both sides, and one char more is refused.
+        var rig = Rig31();
+        rig.Bones[0].Name = new string('\u00E9', 1024);
+        ReadsBack(rig);
+
+        rig.Bones[0].Name = new string('\u00E9', 1025);
+        var act = () => rig.Data;
+        act.Should().Throw<InvalidOperationException>().WithMessage("*bone 0 name*1025 chars*");
+    }
+
+    [Fact]
+    public void Writer_RefusesASkeletonNameLongerThanTheReaderAccepts()
+    {
+        var rig = Rig31();
+        rig.Major = 4;
+        rig.Minor = 2;
+        rig.SkeletonName = new string('s', 1025);
+
+        var act = () => rig.Data;
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("RIG skeleton name \"sss*\" has 1025 chars*at most 1024*");
+        rig.SkeletonName = new string('s', 1024);
+        ReadsBack(rig);
+    }
+
+    [Fact]
+    public void Writer_RefusesMoreBonesThanTheReaderAccepts()
+    {
+        var rig = Rig31();
+        while (rig.Bones.Count < 10001)
+            rig.Bones.Add(new RigBone());
+
+        var act = () => rig.Data;
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("RIG has 10001 bones but the reader accepts at most 10000. Remove bones.");
+        rig.Bones.RemoveAt(rig.Bones.Count - 1);
+        ReadsBack(rig);
+    }
+
+    [Fact]
+    public void Writer_RefusesMoreIkChainsThanTheReaderAccepts()
+    {
+        var rig = Rig31();
+        while (rig.IkChains.Count < 1001)
+            rig.IkChains.Add(new IkChain());
+
+        var act = () => rig.Data;
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("RIG has 1001 IK chains but the reader accepts at most 1000. Remove IK chains.");
+        rig.IkChains.RemoveAt(rig.IkChains.Count - 1);
+        ReadsBack(rig);
+    }
+
+    [Fact]
+    public void Writer_RefusesAnIkChainWithMoreBonesThanTheReaderAccepts()
+    {
+        var rig = Rig31();
+        rig.IkChains[0].Bones.AddRange(Enumerable.Repeat(0, 1001 - rig.IkChains[0].Bones.Count));
+
+        var act = () => rig.Data;
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("RIG IK chain 0 has 1001 bones but the reader accepts at most 1000*");
+        rig.IkChains[0].Bones.RemoveAt(0);
+        ReadsBack(rig);
+    }
+
+    [Theory]
+    [InlineData(5u, 1u)]
+    [InlineData(2u, 1u)]
+    [InlineData(3u, 3u)]
+    [InlineData(4u, 0u)]
+    public void Writer_RefusesAVersionThatTheReaderDoesNotTakeAsClear(uint major, uint minor)
+    {
+        // The reader takes the first two values as the Clear format only for 3 or 4 and 1 or 2 (legacy
+        // RigResource.cs lines 58-72). Any other version would read back as raw Granny data.
+        var rig = Rig31();
+        rig.Major = major;
+        rig.Minor = minor;
+
+        var act = () => rig.Data;
+
+        act.Should().Throw<InvalidOperationException>().WithMessage($"RIG version {major}.{minor} cannot be written*Set Major and Minor.");
+        rig.Major = 3;
+        rig.Minor = 1;
+        ReadsBack(rig);
+    }
+
+    [Fact]
+    public void Writer_RefusesANullBoneOrIkChain()
+    {
+        var rig = Rig31();
+        rig.Bones.Add(null!);
+        var nullBone = () => rig.Data;
+        nullBone.Should().Throw<InvalidOperationException>().WithMessage("RIG bone 2 is null*");
+        rig.Bones.RemoveAt(2);
+
+        rig.IkChains.Add(null!);
+        var nullChain = () => rig.Data;
+        nullChain.Should().Throw<InvalidOperationException>().WithMessage("RIG IK chain 1 is null*");
+        rig.IkChains.RemoveAt(1);
+        ReadsBack(rig);
+    }
 }

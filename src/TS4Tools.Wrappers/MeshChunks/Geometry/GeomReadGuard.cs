@@ -2,6 +2,10 @@
 // count and field with a BinaryReader, which fails with EndOfStreamException when the data ends. This code reads
 // from spans, where a short read throws ArgumentOutOfRangeException, so each read is checked first and a bad
 // count or a short chunk gives an InvalidDataException, the exception that the GEOM block throws for bad data.
+// Planned difference from legacy: legacy checks no count before it reads the entries, so a count larger than the
+// data makes it allocate and read until the stream ends. This code refuses such a count before it reads any entry,
+// so that a damaged file cannot reserve memory for entries that the data cannot hold. The result for a file that
+// legacy reads is the same.
 
 namespace TS4Tools.Wrappers.MeshChunks;
 

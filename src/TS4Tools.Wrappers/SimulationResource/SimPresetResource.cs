@@ -116,6 +116,12 @@ public sealed class SimPresetResource : TypedResource
     /// first. It also refuses a version below 5 while <see cref="SwatchColors"/> is not empty, version 1 while
     /// <see cref="Tags"/> is not empty, and version 2 when a tag value does not fit in 16 bits, because the version
     /// cannot hold them. Before a set, the other setters and the list methods of an empty resource refuse.</para>
+    /// <para>Planned difference from legacy: s4pi has no code for this type, so TS4 MorphMaker is the reference. Its
+    /// version is private (SPRE.cs line 28) and it reads and writes only version 5 (lines 41-89), so it has no rule for
+    /// a change of version. The refusals above make sure that a value that the user set is not lost. The default of a
+    /// raise is 0 for each version 5 field. No game preset holds 0 in <see cref="PrototypeId"/>, but that value is an
+    /// id that the user sets, so no other default fits. <c>docs/agent-guide.md</c>, "Fields that only some versions
+    /// hold", states the rule that the five wrappers with such fields share.</para>
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">The version is not supported.</exception>
     /// <exception cref="InvalidOperationException">A field, the colors or the tags hold a value that the new version

@@ -346,4 +346,19 @@ public class NameMapResourceTests
         ex.Version.Should().Be(2u);
         ex.MaxSupportedVersion.Should().Be(NameMapResource.CurrentVersion);
     }
+
+    [Fact]
+    public void Serialize_NullName_IsRefusedAndNamesTheHash()
+    {
+        // The reader never gives a null name (it reads a count of chars). The s4pi writer (NameMapResource.cs lines
+        // 67-80) would throw a NullReferenceException. This writer refuses the state and names the hash.
+        var nameMap = new NameMapResource(TestKey, OneEntry());
+        nameMap[0x0102] = null!;
+
+        var act = () => nameMap.Data;
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*hash 0x0000000000000102 is null*");
+        nameMap[0x0102] = "x";
+        new NameMapResource(TestKey, nameMap.Data).Data.ToArray().Should().Equal(nameMap.Data.ToArray());
+    }
 }

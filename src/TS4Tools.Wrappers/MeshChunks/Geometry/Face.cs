@@ -129,6 +129,11 @@ public sealed class GeomFaceList
     {
         // Read the index count (number of face indices, which is faces * 3). Each index is 2 bytes.
         int indexCount = GeomReadGuard.ReadCount(data, ref position, sizeof(ushort), "face index");
+        // Planned difference from legacy: s4pi (GEOM.cs line 1004) reads count / 3 faces with no check, so one or two
+        // indices that do not make a face stay in the stream and are read as the next field, and the writer then stores
+        // count * 3 (line 1006), which drops them. This reader refuses such a count, because no read of it is right
+        // and a save would change the data. No game or sample mod GEOM has such a count (a scan of both reads every
+        // GEOM).
         if (indexCount % 3 != 0)
             throw new InvalidDataException($"Invalid GEOM face index count: {indexCount} is not a multiple of 3");
 

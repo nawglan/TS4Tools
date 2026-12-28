@@ -17,7 +17,8 @@ namespace TS4Tools.Wrappers;
 /// <para>Source: legacy_references/TS4MorphMaker/src/LRLE.cs lines 39-91 (header reader), 118-304 (version 0
 /// decoder, with the planar sub-commands in lines 249-304), 312-490 (V002 decoder), 492-537 (varint writers),
 /// 646-716 (command emitter), 719-899 (encoder) and 901-927 (writer).</para>
-/// <para>Differences from MorphMaker, on purpose:</para>
+/// <para>Planned differences from legacy: s4pi has no LRLE code, so MorphMaker is the legacy reference for this format.
+/// This class differs from MorphMaker in these points, on purpose:</para>
 /// <list type="bullet">
 /// <item>MorphMaker reads exactly 9 mips and always writes 9 (LRLE.cs lines 74-90, 728-735 and 908). The game has 10
 /// mips for 2048 x 4096 (32 resources). This class reads any mip count up to 32 and writes
@@ -378,7 +379,9 @@ public sealed class LrleResource : TypedResource
     /// TS4 MorphMaker does the same (LRLE.cs lines 577-582, 591-596 and 613-618 set the colour to 0 when the alpha is
     /// 0), and none of the 6,205 V002 palettes of the game holds a colour with alpha 0 and a colour other than 0. How
     /// the game draws a transparent pixel that has a colour is not verified. A filtered pixel can get alpha 0 with a
-    /// colour in the sum (alphas 1, 0, 0, 0 give alpha 0), and it is cleared too.</item>
+    /// colour in the sum (alphas 1, 0, 0, 0 give alpha 0), and it is cleared too. This is no planned difference from
+    /// legacy: s4pi has no encoder, and MorphMaker clears the colour too. It is a change from TS4Tools 0.7.0, which kept
+    /// the colour.</item>
     /// <item>Mip count log2(min(width, height)) - 1 (at least 1), as in all 8,974 game resources. Every mip side must be
     /// a multiple of 4, because <see cref="DecodeMipRgba"/> refuses anything else.</item>
     /// <item>Mips: each is made from the one above with a 2 x 2 box filter, alpha = (sum + 2) / 4 and each colour

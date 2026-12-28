@@ -32,12 +32,26 @@ public sealed class RigResource : TypedResource
     /// <summary>Resource type identifier.</summary>
     public const uint TypeId = 0x8EAF13DE;
 
-    // Limits that no game rig comes near. The counts are also checked against the bytes that remain.
     private const uint DefaultMajor = 3;
     private const uint DefaultMinor = 1;
+
+    // Planned difference from legacy: s4pi (RigResource.cs lines 87-97, 207-218 and 365-390) reads every count and
+    // name length with no limit. This class refuses a bone count above 10,000, an IK chain count above 1,000, an IK
+    // chain bone count above 1,000 (IkChain.MaxBoneCount) and a name longer than 1,024 chars, so that a damaged
+    // file cannot make the reader reserve memory for a count that no rig needs. No game rig comes near the limits.
+    // The counts are also checked against the bytes that remain. The writer refuses the same states (see
+    // ValidateClear), so that a save never gives a rig that cannot be opened again.
     private const int MaxBoneCount = 10000;
     private const int MaxIkChainCount = 1000;
-    private const int MaxNameLength = 1024;
+
+    /// <summary>
+    /// The longest skeleton or bone name that the reader accepts, in UTF-16 chars (the unit of the stored length,
+    /// legacy RigResource.cs lines 94 and 213).
+    /// </summary>
+    internal const int MaxNameLength = 1024;
+
+    // The chars of a name that a writer message shows.
+    private const int NamePreviewLength = 32;
 
     private byte[] _rawGrannyData = [];
 
@@ -229,6 +243,8 @@ public sealed class RigResource : TypedResource
     /// </summary>
     private byte[] SerializeClear()
     {
+        ValidateClear();
+
         // Calculate total size
         int size = 8; // Major + Minor
         size += 4; // Bone count
@@ -301,6 +317,54 @@ public sealed class RigResource : TypedResource
         }
 
         return buffer;
+    }
+
+    /// <summary>
+    /// Refuses every state that <see cref="ParseClear"/> refuses or reads as another format, so that a save never
+    /// gives a rig that cannot be opened again.
+    /// </summary>
+    /// <remarks>
+    /// Planned difference from legacy: the s4pi writer (RigResource.cs lines 128-152, 220-236 and 392-418) writes any
+    /// state. A name or a count above the limits of the reader, or a version that the reader does not take as the
+    /// Clear format (RigResource.cs lines 58-72: major 3 or 4, minor 1 or 2), then gives a file that this reader
+    /// refuses or reads as raw Granny data. This writer refuses such a state with
+    /// <see cref="InvalidOperationException"/> and names the property to change.
+    /// </remarks>
+    private void ValidateClear()
+    {
+        if (Major is not (3 or 4) || Minor is not (1 or 2))
+            throw new InvalidOperationException(
+                $"RIG version {Major}.{Minor} cannot be written: the reader takes a rig as the Clear format only for Major 3 or 4 and Minor 1 or 2. Set Major and Minor.");
+        if (Bones.Count > MaxBoneCount)
+            throw new InvalidOperationException(
+                $"RIG has {Bones.Count} bones but the reader accepts at most {MaxBoneCount}. Remove bones.");
+        for (int i = 0; i < Bones.Count; i++)
+        {
+            var bone = Bones[i] ?? throw new InvalidOperationException($"RIG bone {i} is null. Remove it or set a bone.");
+            CheckNameLength(bone.Name, $"bone {i} name");
+        }
+
+        if (Major >= 4)
+            CheckNameLength(SkeletonName, "skeleton name");
+
+        if (IkChains.Count > MaxIkChainCount)
+            throw new InvalidOperationException(
+                $"RIG has {IkChains.Count} IK chains but the reader accepts at most {MaxIkChainCount}. Remove IK chains.");
+        for (int i = 0; i < IkChains.Count; i++)
+        {
+            var chain = IkChains[i] ?? throw new InvalidOperationException($"RIG IK chain {i} is null. Remove it or set a chain.");
+            if (chain.Bones.Count > IkChain.MaxBoneCount)
+                throw new InvalidOperationException(
+                    $"RIG IK chain {i} has {chain.Bones.Count} bones but the reader accepts at most {IkChain.MaxBoneCount}. Remove bones from the chain.");
+        }
+    }
+
+    private static void CheckNameLength(string? name, string what)
+    {
+        if (name is null || name.Length <= MaxNameLength)
+            return;
+        throw new InvalidOperationException(
+            $"RIG {what} \"{name[..NamePreviewLength]}...\" has {name.Length} chars but the reader accepts at most {MaxNameLength}. Shorten the name.");
     }
 
     /// <inheritdoc/>

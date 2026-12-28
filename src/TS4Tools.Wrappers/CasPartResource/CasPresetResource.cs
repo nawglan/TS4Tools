@@ -204,6 +204,13 @@ public sealed class CasPresetResource : TypedResource
     /// <see cref="SetModifier"/>.</para>
     /// <para>A set refuses a version that is not in <see cref="SupportedVersions"/>, including 0. Before a set, the
     /// other setters and the list methods of an empty resource refuse.</para>
+    /// <para>Planned difference from legacy: s4pi has no code for this type, so TS4 MorphMaker is the reference. Its
+    /// version is a public field with no rule for a change, and its writer (CPRE.cs lines 148-205) writes only the
+    /// fields of the version, so a lower version drops the values of the other fields without notice. This setter
+    /// refuses such a change, and the other setters refuse a value that the version cannot hold at once, because a
+    /// value that the user set must not be lost. <c>docs/agent-guide.md</c>, "Fields that only some versions hold",
+    /// states the rule that the five wrappers with such fields share. The defaults of a raise are those of a new
+    /// MorphMaker preset (CPRE.cs lines 40 and 125-146).</para>
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">The version is not supported.</exception>
     /// <exception cref="InvalidOperationException">A field, a sculpt, a modifier or a tag holds a value that the new
@@ -773,7 +780,7 @@ public sealed class CasPresetResource : TypedResource
     }
 
     // A flag byte is 0 or 1 in all game data. Any other value means the layout is not understood. Planned difference
-    // from TS4 MorphMaker: its reader (BinaryReader.ReadBoolean, CPRE.cs lines 99 and 109) takes any byte that is not 0
+    // from legacy (TS4 MorphMaker, the reference for this format): its reader (BinaryReader.ReadBoolean, CPRE.cs lines 99 and 109) takes any byte that is not 0
     // as true, and its writer then writes 1, so the data would change.
     private static bool ReadFlag(ref BoundedSpanReader reader, string what)
     {
@@ -851,8 +858,9 @@ public sealed class CasPresetResource : TypedResource
         }
         w.Write(_chanceForRandom);
         w.Write(_tags.Count);
-        // Planned difference from TS4 MorphMaker: its tag writer (CPRE.cs line 335) cuts a value to 16 bits before
-        // version 10. This writer refuses such a value above, so that no tag changes without notice.
+        // Planned difference from legacy (TS4 MorphMaker, the reference for this format): its tag writer (CPRE.cs line
+        // 335) cuts a value to 16 bits before version 10. This writer refuses such a value above, so that no tag
+        // changes without notice.
         foreach (var tag in _tags)
         {
             w.Write(tag.Category);

@@ -12,6 +12,9 @@ public sealed class IkChain : IEquatable<IkChain>
     /// <summary>Number of info node indices (version 4+).</summary>
     public const int InfoNodeCount = 11;
 
+    /// <summary>The largest bone count of a chain that the reader accepts.</summary>
+    internal const int MaxBoneCount = 1000;
+
     /// <summary>List of bone indices in this IK chain.</summary>
     public List<int> Bones { get; } = [];
 
@@ -59,7 +62,8 @@ public sealed class IkChain : IEquatable<IkChain>
         // Read bone list (count-prefixed int list)
         int boneCount = reader.ReadInt32();
         CountGuard.Check(boneCount, reader.Remaining, 4, "RIG IK chain bone");
-        if (boneCount > 1000)
+        // The limit is a planned difference from legacy. RigResource explains it.
+        if (boneCount > MaxBoneCount)
             throw new ResourceFormatException($"Invalid RIG IK chain bone count: {boneCount}");
 
         for (int i = 0; i < boneCount; i++)

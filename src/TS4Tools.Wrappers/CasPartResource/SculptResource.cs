@@ -42,6 +42,16 @@ namespace TS4Tools.Wrappers.CasPartResource;
 /// <see cref="LinkTag"/> as it was read, as the SMOD wrapper does. In game data the link tag is 0x30000001 exactly
 /// when there is one delay-load key, and 0 otherwise.</item>
 /// </list>
+/// <para>This wrapper also refuses data that MorphMaker reads with no check (Sculpt.cs lines 67-95): a ContexData
+/// version other than 3, an object count other than 1, an object entry that does not cover the body, a body version
+/// other than 96 or 176, a bone entry count that the data cannot hold, and bytes after the last field. These refusals
+/// are planned differences from legacy too. The writer computes the header again and writes only the fields of the
+/// two known layouts, so it would change or drop such data without notice. All 3,542 sculpts of the game pass these
+/// checks.</para>
+/// <para>MorphMaker has one layout, so it has no rule for a change of version. The rule of this wrapper (see
+/// <see cref="Version"/>) is a planned difference from legacy: a set to 96 refuses while a field that version 96 lacks
+/// holds a value other than its absent value, so that no value is lost, and a set to 176 gives those fields the forms
+/// that game data uses for "no texture" (<see cref="NoSpecularKey"/> and <see cref="NoBumpMapKey"/>).</para>
 /// <para>The object entry is derived from the content: on write it is computed again, as for
 /// <see cref="BlendGeometryResource"/>.</para>
 /// </remarks>

@@ -49,6 +49,179 @@ Links:
 - The issue, the pull request, the design document.
 ```
 
+## D-0025: a reader refuses what its writer cannot give back, and a writer refuses what its reader refuses
+
+- Date: 2026-12-27
+- Written: 2026-12-28
+- Status: accepted
+
+Context: Issue [#140](https://github.com/nawglan/TS4Tools/issues/140) brings the wrappers of the formats of TS4
+MorphMaker in line with that second reference. The s4pi readers of SMOD, RIG, DMAP and GEOM read with a
+`BinaryReader`: they check no count against the data, and most of them stop after their last field and drop any byte
+after it on save. The s4pi writers write any state, also one that their own reader cannot read. The reviews of the
+branch of #140 found, round after round, a reader that took data that the writer then changed or dropped, and a
+writer that saved data that the reader then refused.
+
+Decision: every reader and writer that the branch changed follows one rule: a save never gives a resource that
+cannot be opened again, and a read never takes data that a save changes without notice.
+
+- A reader refuses bytes after its last field: SMOD, RIG, NameMap (s4pi refuses them too), sculpt and DMAP. A reader
+  refuses a count that the data cannot hold before it reserves memory for it (`CountGuard`, and `GeomReadGuard` for
+  GEOM). A DMAP reader refuses an uncompressed scan line whose stored size is not its real size, and a row or column
+  range whose maximum is below its minimum. A GEOM reader refuses a face index count that is not a multiple of 3.
+- A writer refuses, with `InvalidOperationException` and a message that names the property to change, every state
+  that its reader refuses or reads as another thing. The DMAP writer refuses a row range that does not give the number
+  of scan lines, a reversed range, a width above 8,192, more than 8,192 lines and a null list or line. The RIG writer
+  refuses a name above 1,024 chars, more than 10,000 bones, more than 1,000 IK chains, an IK chain with more than 1,000
+  bones, a null bone or chain, and a version that the reader does not take as the Clear format. The DMAP and RIG
+  readers and writers share their limits through one constant or one helper, so that the two sides cannot drift.
+- Each such place has a comment with the words "planned difference from legacy", the legacy file and lines, and the
+  reason, as `AGENTS.md` asks.
+- One case is a repair and not a refusal. An SMOD with no object entry (object count 0) is what s4pi and TS4Tools
+  0.7.0 write for an SMOD made from an empty resource. The reader takes it with the body after the header, and the
+  writer gives it the one object entry that all game data has. So `ts4tools scan --roundtrip` reports such a file as
+  `roundtrip-mismatch`. It is not `legacy-normalized`: that class is for a field that the s4pi writer always computes
+  again (`LegacyNormalization`), and the s4pi writer writes the stored object entries, so it writes the count 0 again.
+  No game or sample mod SMOD has the count 0.
+
+Options that were not taken:
+
+- Keep the s4pi behavior: read past the end and write any state. A user then loses bytes without notice, or saves a
+  resource that no tool opens again. `AGENTS.md` says that "legacy does the same" is not enough reason to keep a
+  behavior that is worse for the user.
+- Make the writer more tolerant than the reader, or the reader more tolerant than the writer. Round 3 of the review
+  made the DMAP writer refuse a wrapped row range that the reader still read: the reader then gave a resource whose
+  `Data` threw. Round 4 made both sides use the same rules.
+- Refuse an SMOD with the object count 0. Files that s4pi and TS4Tools 0.7.0 wrote would then not open.
+- Count the SMOD repair as `legacy-normalized`. The rule of that class does not fit, and this decision does not
+  change the classification.
+
+Consequences: no game or sample mod resource of the changed types is refused: a scan of both gives the same counts as
+before for these types, with `parse-error` and `roundtrip-mismatch` at 0 for the game data. A file that a third-party
+tool damaged in one of these ways no longer opens, and the error names the place. A new limit in a reader needs the
+same limit in its writer, in the same change. A file that is refused for a reason that a game file turns out to have
+is worth a new look.
+
+Links:
+
+- Issue [#140](https://github.com/nawglan/TS4Tools/issues/140)
+- [`CHANGELOG.md`](CHANGELOG.md), the #140 items of the SMOD, DMAP, RIG, NameMap and GEOM
+- [`DeformerMapResource.cs`](src/TS4Tools.Wrappers/CasPartResource/DeformerMapResource.cs),
+  [`RigResource.cs`](src/TS4Tools.Wrappers/RigResource/RigResource.cs),
+  [`SimModifierResource.cs`](src/TS4Tools.Wrappers/MiscResource/SimModifierResource.cs),
+  [`ScanEngine.cs`](src/TS4Tools.Cli/Scan/ScanEngine.cs)
+
+## D-0024: the sculpt gets a typed wrapper, CPRE versions 8 to 11 come from MorphMaker alone, and s4pi stays where the references disagree
+
+- Date: 2026-12-27
+- Written: 2026-12-28
+- Status: accepted
+
+Context: Issue [#140](https://github.com/nawglan/TS4Tools/issues/140) asks for the formats that TS4 MorphMaker reads.
+s4pi has no code for the sculpt type `0x9D1AB874`, and TS4Tools read it as an `RcolResource` with one raw chunk. TS4
+MorphMaker reads CAS presets of versions 8 to 11, which TS4Tools refused. In three places s4pi and MorphMaker read or
+write the same data in different ways, and no game data decides.
+
+Decision:
+
+- Type `0x9D1AB874` is read by the typed `SculptResource`, which reads and writes body versions 96 and 176 only. The
+  `RcolResource` for the type and `RcolConstants.Untagged9D1AB874` are gone. All 3,542 sculpts of the game give back
+  their bytes.
+- `CasPresetResource` reads and writes versions 8 to 11 from the version gates of the MorphMaker reader alone. No
+  game or mod resource of these versions was found, so nothing confirms their layout. `docs/agent-guide.md` and
+  `CHANGELOG.md` say so.
+- Where s4pi and MorphMaker disagree and no game data decides, the s4pi behavior stays, as `AGENTS.md` says, and an
+  issue tracks each case: a RIG of major version 4 (s4pi reads a skeleton name and long IK chains, MorphMaker does
+  not, issue [#396](https://github.com/nawglan/TS4Tools/issues/396)), the image rows of a dropped DMAP robe channel
+  (s4pi gives 0, MorphMaker 0x80, issue [#397](https://github.com/nawglan/TS4Tools/issues/397)), and the TGI offset of
+  a version 14 or 15 GEOM that MorphMaker wrote (s4pi checks the offset, MorphMaker computes it wrong and ignores it,
+  issue [#398](https://github.com/nawglan/TS4Tools/issues/398)).
+
+Options that were not taken:
+
+- Keep the sculpt as an RCOL with a raw block. The user could not see or edit a field, and the body is no RCOL chunk
+  list in the sense of s4pi: it is the ContexData header that the SMOD also has. The cost is a breaking change: code
+  that casts a sculpt to `RcolResource` fails.
+- Refuse CPRE versions 8 to 11 as unsupported, as before. A preset of such a version from MorphMaker or another tool
+  would then not open, and the MorphMaker reader is the only description of these versions that exists.
+- Follow MorphMaker in the three disputed cases. No data shows that MorphMaker is right, and the project rule gives s4pi
+  the lead until game data decides.
+
+Consequences: a CPRE of version 8 to 11 that the game reads in another way would be read wrong without an error. A
+game or mod file of such a version is worth a check against this layout. A game file that shows which reference is
+right in one of the three disputed cases closes its issue, and the code then follows the game.
+
+Links:
+
+- Issue [#140](https://github.com/nawglan/TS4Tools/issues/140), issues
+  [#396](https://github.com/nawglan/TS4Tools/issues/396), [#397](https://github.com/nawglan/TS4Tools/issues/397) and
+  [#398](https://github.com/nawglan/TS4Tools/issues/398)
+- [`CHANGELOG.md`](CHANGELOG.md), the #140 items of the sculpt and of `CasPresetResource`
+- [`docs/agent-guide.md`](docs/agent-guide.md), "Sculpt" and "CAS presets and sim hotspot controls"
+- [`SculptResource.cs`](src/TS4Tools.Wrappers/CasPartResource/SculptResource.cs)
+
+## D-0023: three preset and hotspot wrappers become editable, with one contract for fields that only some versions hold
+
+- Date: 2026-12-27
+- Written: 2026-12-28
+- Status: accepted
+
+Context: Issue [#140](https://github.com/nawglan/TS4Tools/issues/140) brings the formats of TS4 MorphMaker into
+TS4Tools. `CasPresetResource`, `SimHotspotControlResource` and `SimPresetResource` were read-only and wrote back the
+bytes that they read. Each of them, and `SculptResource` and the `SubRegion` of `SimModifierResource`, has fields that
+only some versions hold. MorphMaker has no rule for a change of version. Its CPRE writer writes only the fields of
+the version and drops the others without notice, and its HOTC writer writes the version 14 fields for every version.
+
+Decision:
+
+- The three wrappers can be edited. They build their data from their properties at each read of `Data`.
+- All five wrappers follow one contract, the five rules of `docs/agent-guide.md`, "Fields that only some versions
+  hold":
+  1. `Version` refuses a version that has no known layout (`ArgumentOutOfRangeException`). `SimModifierResource`
+     takes any version, as its reader does.
+  2. A higher version gives each field that it adds a default. A lower version refuses (`InvalidOperationException`)
+     while a field that it lacks holds a value other than that default.
+  3. A setter or a list method refuses at once (`InvalidOperationException`) a value that the current version cannot
+     hold, and the message names the `Version` to set.
+  4. `Data` refuses only what a setter cannot see: a list item that a property grid changed in place, and for the
+     sculpt a changed `ContextData.Version`.
+  5. A float compares by its bits, so that a set of -0 over 0, or of another NaN, is saved.
+- The default of a raise follows game data where all game data holds one value: `Species.Human` for a hotspot raised
+  to version 14 or 15 (every version 14 and 15 hotspot of the game holds a species, none holds 0), and
+  `SculptResource.NoSpecularKey` and `NoBumpMapKey` for a sculpt raised to 176 (all 931 distinct version 176 sculpts
+  of the game hold the typed key, 888 of them with instance 0, and none holds 0:0:0). Where no single value fits, the
+  default is 0: the `PrototypeId` of a sim preset raised to version 5 is an id that the user sets. The defaults of
+  `CasPresetResource` are those of a new MorphMaker preset.
+- Two styles for "this version has no such field" stay. CPRE, HOTC and SPRE use null: they had nullable members
+  before this change (for example `BodySubType`, `Unknown4` and `Unknown1`), and their names follow Sims4Studio.
+  `SculptResource` and `SimModifierResource` use a non-nullable property and a value that means absent
+  (`SimSubRegion.None`, `NoSpecularKey`, `NoBumpMapKey`, the key 0:0:0). The sculpt keys have a real "no texture" form
+  in game data, and a version 96 sculpt reads as that form.
+
+Options that were not taken:
+
+- Drop the value of a field that a lower version lacks, as MorphMaker does. Round 1 of the review found this as a loss
+  of user data.
+- Keep such a value hidden and write it again after a raise. The data that the user sees would then differ from the
+  data that the wrapper holds, and a save at the lower version would still lose it.
+- Accept a value that the version cannot hold and refuse it when `Data` is read. The error then comes far from the
+  edit that caused it.
+- Refuse such a value with an argument exception. A caller could not tell it from a bad index or a null, which are
+  argument errors.
+- One style for absent fields. A change of the nullable members of CPRE, HOTC and SPRE, or a nullable
+  `SimModifierResource.SubRegion`, is a breaking change with no gain for the user.
+
+Consequences: a new field that only some versions hold, in these or in other wrappers, follows the five rules and the
+style of its wrapper. A raise default that is not 0 needs a survey of the game data, written next to the default. A
+version that adds a field to one of these formats needs a layout, a default and a test of the raise and the lower.
+
+Links:
+
+- Issue [#140](https://github.com/nawglan/TS4Tools/issues/140)
+- [`docs/agent-guide.md`](docs/agent-guide.md), "Fields that only some versions hold"
+- [`CHANGELOG.md`](CHANGELOG.md), the #140 items of `SimHotspotControlResource`, `CasPresetResource`,
+  `SimPresetResource` and `SimModifierResource`, and the additions of `SculptResource`
+
 ## D-0022: the redactor hides the forms of the profile folder that the file system proves, and no bare account name
 
 - Date: 2026-12-27

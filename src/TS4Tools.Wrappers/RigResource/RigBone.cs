@@ -79,7 +79,8 @@ public sealed class RigBone : IEquatable<RigBone>
         // Read length-prefixed string
         int nameLength = reader.ReadInt32();
 
-        if (nameLength < 0 || nameLength > 1024)
+        // The limit is a planned difference from legacy. RigResource explains it.
+        if (nameLength < 0 || nameLength > RigResource.MaxNameLength)
             throw new ResourceFormatException($"Invalid RIG bone name length: {nameLength}");
 
         // Legacy RigResource.cs line 213: new String(r.ReadChars(r.ReadInt32())) - a char count, UTF-8 chars

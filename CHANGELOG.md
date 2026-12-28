@@ -220,6 +220,7 @@ The files of external edits and the commands that open a folder or a page (#377)
   failed.
 - The wrappers of the formats of TS4 MorphMaker (the second reference, see AGENTS.md) read more data, write more types
   and refuse more damaged data (#140). Each item below says what changed, what it was before, and who is affected.
+  `DECISIONS.md` D-0023 to D-0025 give the reasons of the contract changes.
   - Sculpt (`0x9D1AB874`, `SCLP`): `TS4Tools.Wrappers.CasPartResource.SculptResource` and `SculptResourceFactory` read
     the type as typed fields. Before, `RcolResourceFactory` gave an `RcolResource` with one raw chunk. Code that casts a
     sculpt to `RcolResource` now fails. `RcolConstants.Untagged9D1AB874` is removed, and `RcolConstants.StandaloneTypes`
@@ -290,7 +291,10 @@ The files of external edits and the commands that open a folder or a page (#377)
     notice. No game or sample mod map has such bytes. The writer throws `InvalidOperationException` for a map with
     scan lines whose count differs from `MaxRow - MinRow + 1`, with `MaxRow` below `MinRow`, with `MaxCol` below
     `MinCol`, with a width above 8,192 or more than 8,192 rows, and for `ScanLines` that is null or holds a null line.
-    Before, it saved bytes that the reader then refused. A map with no scan lines ignores the ranges. In a map of version 7 or later with
+    Before, it saved bytes that the reader then refused. A map with no scan lines ignores the ranges. The reader
+    refuses (`InvalidDataException`) a map with scan lines whose `MaxRow` is below `MinRow` or whose `MaxCol` is below
+    `MinCol`. Before, it computed the row count and the width in 32 bits, so such a range wrapped around and was read,
+    and `Data` then threw. No game or sample mod map has such a range. In a map of version 7 or later with
     no stored robe range, `RobeMinVal` and `RobeDelta` give the skin-tight range until a value is set. They gave 0
     before, so a robe channel that an image import switched on wrote the range 0. `DeformerMapImageConverter.ToImage`
     fills an empty scan line with 0x80, the value for "no delta". It filled it with 0 before.
@@ -300,8 +304,12 @@ The files of external edits and the commands that open a folder or a page (#377)
     `ArgumentOutOfRangeException`, a bad count gave `InvalidDataException`, and the reader dropped the trailing bytes
     without notice. `RigBone.Read` and `IkChain.Read` throw the same exception. A `catch` of `InvalidDataException` no
     longer catches a damaged rig. The game data (19,206 non-empty rigs) and the sample mods hold no rig with trailing
-    bytes.
-  - `NameMapResource`: the reader refuses bytes after the last entry. Before, it dropped them on save. A version other than
+    bytes. The writer throws `InvalidOperationException` for a state that the reader refuses or reads as another
+    format: a bone or skeleton name longer than 1,024 chars, more than 10,000 bones, more than 1,000 IK chains, an IK
+    chain with more than 1,000 bones, a null bone or IK chain, and a `Major` other than 3 or 4 or a `Minor` other than 1
+    or 2. Before, it saved such a rig, and the reader then refused it or read it as raw Granny data.
+  - `NameMapResource`: the reader refuses bytes after the last entry. Before, it dropped them on save. The writer
+    throws `InvalidOperationException` for a null name. Before, it threw `ArgumentNullException`. A version other than
     1 gives `UnsupportedResourceVersionException`, a subclass of `ResourceFormatException`, so `ts4tools scan` reports
     `unsupported-version`. Before, it gave a plain `ResourceFormatException` and `scan` reported a parse error.
   - `LrleResource.ImportRgba` stores a pixel with alpha 0 as `00000000`, in mip 0 and in each lower mip. Before, the
@@ -325,7 +333,7 @@ The files of external edits and the commands that open a folder or a page (#377)
   through `AddBoneEntry`, `SetBoneEntry`, `RemoveBoneEntry` and `ClearBoneEntries`. `Version` takes 96 or 176 only.
   Version 96 has no sub-region, specular, bump map or bone delta key and no bone entries: their setters refuse another
   value than the absent value on version 96, and a change to 96 refuses while one of them has another value or a bone
-  entry exists. A change to 176 gives them those values. The absent values are `SubRegion.None`, the key 0:0:0 for
+  entry exists. A change to 176 gives them those values. The absent values are `SimSubRegion.None`, the key 0:0:0 for
   `BoneDeltaKey`, and the constants `SculptResource.NoSpecularKey` (type 0xBA856C78, instance 0) and
   `SculptResource.NoBumpMapKey` (type 0x00B2D882, instance 0) for the two texture keys: all 931 distinct version 176
   sculpts of the game hold their typed keys, 888 of them with instance 0, and none holds 0:0:0. A new sculpt holds

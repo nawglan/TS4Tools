@@ -705,6 +705,92 @@ public class DeformerMapResourceTests
     }
 
     [Fact]
+    public void MinRowAtTheTopOfTheRange_WithOneLine_ReadsBack()
+    {
+        // MinRow 0xFFFFFFFF and MaxRow 0xFFFFFFFF give one row in 64 bits. The reader and the writer agree on it.
+        var map = TwoLineMap();
+        map.ScanLines.RemoveAt(1);
+        map.MinRow = uint.MaxValue;
+        map.MaxRow = uint.MaxValue;
+
+        ReadsBack(map);
+        new DeformerMapResource(TestKey, map.Data).ScanLines.Should().HaveCount(1);
+    }
+
+    [Fact]
+    public void Writer_WithMinRowAtTheTopOfTheRangeAndTwoLines_NamesMinRow_AndTheStepWorks()
+    {
+        // MinRow + 2 - 1 does not fit in the 32-bit MaxRow, so the message must name MinRow. With MaxRow 0 a lower
+        // MinRow cannot give 2 rows, so the step starts the range at row 0.
+        var map = TwoLineMap();
+        map.MinRow = uint.MaxValue;
+        map.MaxRow = 0;
+
+        var reversed = () => map.Data;
+
+        reversed.Should().Throw<InvalidOperationException>()
+            .WithMessage("*2 scan lines but MaxRow 0 is below MinRow 4294967295*Set MinRow to 0 and MaxRow to 1*");
+        map.MinRow = 0;
+        map.MaxRow = 1;
+        ReadsBack(map);
+
+        // With MaxRow 0xFFFFFFFF the range gives 1 row, and a lower MinRow gives 2.
+        map.MinRow = uint.MaxValue;
+        map.MaxRow = uint.MaxValue;
+        var oneRow = () => map.Data;
+
+        oneRow.Should().Throw<InvalidOperationException>()
+            .WithMessage("*2 scan lines but MinRow 4294967295 to MaxRow 4294967295 gives 1 row*Set MinRow to 4294967294*");
+        map.MinRow = uint.MaxValue - 1;
+        ReadsBack(map);
+    }
+
+    [Fact]
+    public void Writer_WithMoreLinesThanTheFileCanHold_GivesTheLineLimitFirst()
+    {
+        // The reader refuses more than 8,192 rows (MaxScanLines). No MaxRow makes 8,193 lines readable, so the
+        // message must say to remove lines and not to change MaxRow.
+        var map = TwoLineMap();
+        var line = map.ScanLines[0];
+        map.ScanLines = Enumerable.Repeat(line, 8193).ToList();
+
+        var act = () => map.Data;
+
+        act.Should().Throw<InvalidOperationException>()
+            .WithMessage("DMAP has 8193 scan lines but the file can hold at most 8192. Remove scan lines.");
+        map.ScanLines.RemoveAt(0);
+        map.MaxRow = 8191;
+        ReadsBack(map);
+    }
+
+    [Fact]
+    public void Reader_RefusesAReversedRowRange()
+    {
+        // s4pi and MorphMaker compute MaxRow - MinRow + 1 in 32 bits, which gives 2 rows here. This reader refuses
+        // the range, because the writer cannot write it.
+        byte[] line = [10, 0, 0, (byte)RobeChannel.Dropped, 1, 2, 3, 4, 5, 6];
+        var data = BuildVersion5Map(totalBytes: 20, maxCol: 1, maxRow: 0, line, line);
+        BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(26), uint.MaxValue); // MinRow
+
+        var act = () => new DeformerMapResource(TestKey, data);
+
+        act.Should().Throw<InvalidDataException>().WithMessage("*MaxRow 0 is below MinRow 4294967295*");
+    }
+
+    [Fact]
+    public void Reader_RefusesAReversedColumnRange()
+    {
+        // MinCol 0xFFFFFFFF and MaxCol 0 give a width of 2 in 32 bits. This reader refuses the range.
+        byte[] line = [10, 0, 0, (byte)RobeChannel.Dropped, 1, 2, 3, 4, 5, 6];
+        var data = BuildVersion5Map(totalBytes: 10, maxCol: 0, maxRow: 0, line);
+        BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(18), uint.MaxValue); // MinCol
+
+        var act = () => new DeformerMapResource(TestKey, data);
+
+        act.Should().Throw<InvalidDataException>().WithMessage("*MaxCol 0 is below MinCol 4294967295*");
+    }
+
+    [Fact]
     public void Writer_RefusesAWidthOutOfRange()
     {
         var map = TwoLineMap();

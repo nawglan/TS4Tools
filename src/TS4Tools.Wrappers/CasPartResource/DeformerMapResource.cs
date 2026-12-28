@@ -265,22 +265,58 @@ public sealed class DeformerMapResource : TypedResource
             return;
         }
 
-        int width = (int)(MaxCol - MinCol + 1);
-        if (width <= 0 || width > MaxWidth)
-            throw new InvalidDataException($"Invalid width: {width}");
-
-        uint numScanLines = MaxRow - MinRow + 1;
-        if (numScanLines > MaxScanLines)
-            throw new InvalidDataException($"Too many scan lines: {numScanLines}");
+        // Planned difference from legacy: s4pi (DeformerMapResource.cs lines 89-90) and TS4 MorphMaker (DMAP.cs lines
+        // 115-116) compute the width and the row count in 32 bits, so a range whose maximum is below its minimum wraps
+        // around (MinRow 0xFFFFFFFF and MaxRow 0 gives 2 rows). This reader computes in 64 bits and refuses a reversed
+        // range, with the same rules as the writer (CheckRanges), so that every map that it reads can be written
+        // again. No game or sample mod map has a reversed range (a scan of both reads every map).
+        var fault = CheckRanges(MinCol, MaxCol, MinRow, MaxRow, out long width, out long numScanLines);
+        switch (fault)
+        {
+            case RangeFault.ReversedRows:
+                throw new InvalidDataException($"DeformerMapResource MaxRow {MaxRow} is below MinRow {MinRow}");
+            case RangeFault.TooManyRows:
+                throw new InvalidDataException($"Too many scan lines: {numScanLines}");
+            case RangeFault.ReversedColumns:
+                throw new InvalidDataException($"DeformerMapResource MaxCol {MaxCol} is below MinCol {MinCol}");
+            case RangeFault.TooWide:
+                throw new InvalidDataException($"Invalid width: {width}");
+        }
 
         bool allowEmpty = Version >= VersionSpecies;
         int bytesPerLayer = BytesPerLayer;
         for (int i = 0; i < numScanLines; i++)
         {
-            var scanLine = ScanLine.Parse(data, ref offset, width, bytesPerLayer, allowEmpty);
+            var scanLine = ScanLine.Parse(data, ref offset, (int)width, bytesPerLayer, allowEmpty);
             ScanLines.Add(scanLine);
         }
         ExpectEnd(data, offset, "the last scan line");
+    }
+
+    private enum RangeFault
+    {
+        None,
+        ReversedRows,
+        TooManyRows,
+        ReversedColumns,
+        TooWide,
+    }
+
+    // The range rules that the reader and the writer share. The row count and the width are computed in 64 bits, so
+    // no range wraps around. The reader and the writer each turn a fault into their own exception and message.
+    private static RangeFault CheckRanges(uint minCol, uint maxCol, uint minRow, uint maxRow, out long width, out long rows)
+    {
+        width = (long)maxCol - minCol + 1;
+        rows = (long)maxRow - minRow + 1;
+        if (maxRow < minRow)
+            return RangeFault.ReversedRows;
+        if (rows > MaxScanLines)
+            return RangeFault.TooManyRows;
+        if (maxCol < minCol)
+            return RangeFault.ReversedColumns;
+        if (width > MaxWidth)
+            return RangeFault.TooWide;
+        return RangeFault.None;
     }
 
     private static void ExpectEnd(ReadOnlySpan<byte> data, int offset, string after)
@@ -296,6 +332,9 @@ public sealed class DeformerMapResource : TypedResource
         if (!IsSupportedVersion(Version))
             throw new InvalidOperationException($"DMAP version 0x{Version:X} has no known layout and cannot be written.");
 
+        // Planned difference from legacy: the s4pi writer (DeformerMapResource.cs line 114) replaces a null scan-line
+        // array with an empty one and writes a map with no scan lines, so a property that was cleared by mistake drops
+        // every line without notice. This writer refuses a null list or a null line and names the property to set.
         if (ScanLines is null || ScanLines.Contains(null!))
             throw new InvalidOperationException("DMAP ScanLines is null or holds a null line. Set it to a list of scan lines.");
         if (ScanLines.Any(l => l.UncompressedPixels is null || l.PixelPosIndexes is null || l.DataPosIndexes is null || l.RleArrayOfPixels is null))
@@ -305,31 +344,38 @@ public sealed class DeformerMapResource : TypedResource
         if (!allowEmpty && ScanLines.Any(l => l.IsEmpty))
             throw new InvalidOperationException($"DMAP version {Version} cannot store empty scan lines (version 7 or later required).");
 
-        // The checks below refuse every input that the reader refuses, so what is written can be read back. The
-        // reader is more tolerant in one place: it accepts a row or column range that wraps around in 32 bits. The
-        // writer refuses such a range, because the wrap is never intended. B1 is the bytes per pixel layer from
-        // version 9, and every uncompressed line must hold exactly width * layers * BytesPerLayer bytes (a line
-        // encoded for another B1 or version would shift every line after it).
+        // The checks below refuse every input that the reader refuses, so what is written can be read back. The range
+        // rules are the ones of the reader (CheckRanges). B1 is the bytes per pixel layer from version 9, and every
+        // uncompressed line must hold exactly width * layers * BytesPerLayer bytes (a line encoded for another B1 or
+        // version would shift every line after it).
+        //
+        // Planned difference from legacy: the s4pi writer (DeformerMapResource.cs lines 99-121) writes the state as
+        // it is: a row range that does not give the number of scan lines, a reversed range or a width that its own
+        // reader cannot read, and lines that do not fit the width. Such a file cannot be read again, by s4pi or by
+        // this class. This writer refuses each such state with a message that names the property to change.
         if (Version >= VersionLayerBytes && B1 == 0)
             throw new InvalidOperationException("DMAP bytes per layer (B1) is zero and cannot be written.");
         // With no scan lines the writer stores 0 in the size field, and the reader then ignores the ranges.
         if (ScanLines.Count > 0)
         {
-            if (MaxRow < MinRow)
+            // The line count comes first, because no row range can make more lines than this readable.
+            if (ScanLines.Count > MaxScanLines)
                 throw new InvalidOperationException(
-                    $"DMAP has {ScanLines.Count} scan lines but MaxRow {MaxRow} is below MinRow {MinRow}. Set MaxRow to {(long)MinRow + ScanLines.Count - 1}, or remove the ScanLines.");
-            long rows = (long)MaxRow - MinRow + 1;
+                    $"DMAP has {ScanLines.Count} scan lines but the file can hold at most {MaxScanLines}. Remove scan lines.");
+            var fault = CheckRanges(MinCol, MaxCol, MinRow, MaxRow, out long width, out long rows);
+            // A reversed row range gives 0 or fewer rows, so this also catches it.
             if (rows != ScanLines.Count)
+            {
+                string problem = fault is RangeFault.ReversedRows
+                    ? $"MaxRow {MaxRow} is below MinRow {MinRow}"
+                    : $"MinRow {MinRow} to MaxRow {MaxRow} gives {rows} {(rows == 1 ? "row" : "rows")}";
                 throw new InvalidOperationException(
-                    $"DMAP has {ScanLines.Count} scan lines but MinRow {MinRow} to MaxRow {MaxRow} gives {rows} {(rows == 1 ? "row" : "rows")}. Set MaxRow to {(long)MinRow + ScanLines.Count - 1}, or change ScanLines.");
-            if (rows > MaxScanLines)
-                throw new InvalidOperationException(
-                    $"DMAP has {rows} scan lines but the file can hold at most {MaxScanLines}. Remove scan lines.");
-            if (MaxCol < MinCol)
+                    $"DMAP has {ScanLines.Count} scan lines but {problem}. {RowRemedy(ScanLines.Count)}");
+            }
+            if (fault is RangeFault.ReversedColumns)
                 throw new InvalidOperationException(
                     $"DMAP MaxCol {MaxCol} is below MinCol {MinCol}. Set MaxCol to MinCol or higher.");
-            long width = (long)MaxCol - MinCol + 1;
-            if (width > MaxWidth)
+            if (fault is RangeFault.TooWide)
                 throw new InvalidOperationException(
                     $"DMAP MinCol {MinCol} to MaxCol {MaxCol} gives a width of {width} but the file can hold at most {MaxWidth}. Lower MaxCol.");
 
@@ -341,7 +387,7 @@ public sealed class DeformerMapResource : TypedResource
                 long expected = width * (line.RobeChannel == RobeChannel.Present ? 2 : 1) * bytesPerLayer;
                 if (line.UncompressedPixels.Length != expected)
                     throw new InvalidOperationException(
-                        $"DMAP uncompressed scan line holds {line.UncompressedPixels.Length} bytes but version 0x{Version:X} with {bytesPerLayer} bytes per layer needs {expected}; re-encode the line before writing.");
+                        $"DMAP uncompressed scan line holds {line.UncompressedPixels.Length} bytes but version 0x{Version:X} with {bytesPerLayer} bytes per layer needs {expected}. Re-encode the line before writing.");
             }
         }
 
@@ -415,6 +461,19 @@ public sealed class DeformerMapResource : TypedResource
         }
 
         return buffer;
+    }
+
+    // A step that makes the row range give lineCount rows: raise or lower MaxRow when the new value fits in 32 bits,
+    // else lower MinRow below MaxRow, else start the range at row 0.
+    private string RowRemedy(int lineCount)
+    {
+        long maxRow = (long)MinRow + lineCount - 1;
+        if (maxRow <= uint.MaxValue)
+            return $"Set MaxRow to {maxRow}, or change ScanLines.";
+        long minRow = (long)MaxRow - lineCount + 1;
+        if (minRow >= 0)
+            return $"Set MinRow to {minRow}, or change ScanLines.";
+        return $"Set MinRow to 0 and MaxRow to {lineCount - 1}, or change ScanLines.";
     }
 
     private int GetSerializedSize(int headerSize)
@@ -723,6 +782,13 @@ public sealed class ScanLine
     /// length of both index arrays, and the size of the line is at most 65,535 bytes.
     /// </summary>
     /// <exception cref="InvalidOperationException">The line cannot be stored.</exception>
+    /// <remarks>
+    /// Planned difference from legacy: the s4pi writer (DeformerMapResource.cs lines 249-267) writes
+    /// <c>numIndexes</c> and then that many entries of each index array, and stores the size as a 16-bit value. With
+    /// arrays of another length it throws or writes a line that its reader misreads, and a size above 65,535 wraps.
+    /// This check refuses both states before any byte is written, so that a save never gives a line that cannot be
+    /// read again.
+    /// </remarks>
     public void ValidateForWrite()
     {
         if (IsEmpty)

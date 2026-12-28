@@ -70,10 +70,10 @@ public readonly record struct SimHotspotControlItem(
 /// <para>The layout of TS4 MorphMaker splits the bytes in the same way, and it reads all 503 distinct version 15 and
 /// all 161 distinct version 14 resources of the game to the exact end. Game data confirms the value ranges of the
 /// fields that TS4 MorphMaker names (each property gives them), not each meaning.</para>
-/// <para>Planned difference from TS4 MorphMaker: TS4 MorphMaker reads the species, the sub-region and the gender
-/// restriction with no version check (HOTC.cs lines 63, 69 and 70), so it fails on 173 of the 175 distinct version 11
-/// resources of the game. This wrapper reads version 11 without those fields, which reads all of them to the exact
-/// end.</para>
+/// <para>Planned difference from legacy (TS4 MorphMaker, the reference for this format): TS4 MorphMaker reads the
+/// species, the sub-region and the gender restriction with no version check (HOTC.cs lines 63, 69 and 70), so it fails
+/// on 173 of the 175 distinct version 11 resources of the game. This wrapper reads version 11 without those fields,
+/// which reads all of them to the exact end.</para>
 /// <para>The names <see cref="AgeGenderFlags"/>, <see cref="Species"/>, <see cref="OccultTypes"/> and
 /// <see cref="CasHotSpotAtlasKey"/> come from the Sims4Studio exports of 2 version 15 resources
 /// (<c>8B18FF6E:00000000:0000000000001FFB</c>, "ChinHotspotControl", and <c>8B18FF6E:00000000:0000000000002029</c>,
@@ -147,6 +147,13 @@ public sealed class SimHotspotControlResource : TypedResource
     /// and <see cref="SubRegion"/> and <see cref="RestrictToGender"/> (from version 14) and <see cref="OccultTypes"/>
     /// (version 15) 0. The fields that the new version does not have become null, and the setter refuses the change
     /// while one of them is not at that default, so that no value is lost without notice.</para>
+    /// <para>Planned difference from legacy: s4pi has no code for this type, so TS4 MorphMaker is the reference. Its
+    /// version is a public field with no rule for a change, and its writer (HOTC.cs lines 101-121) writes the species,
+    /// the sub-region and the gender restriction for every version, so a version 11 resource that it writes does not
+    /// read again. This setter refuses a change that loses a value, and the other setters refuse a value that the
+    /// version cannot hold at once. The default <see cref="Species.Human"/> follows game data: every version 14 and 15
+    /// hotspot of the game holds a species, none holds 0. <c>docs/agent-guide.md</c>, "Fields that only some versions
+    /// hold", states the rule that the five wrappers with such fields share.</para>
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">The value is not 11, 14 or 15.</exception>
     /// <exception cref="InvalidOperationException">A field that the new version does not have is not at its
@@ -399,7 +406,7 @@ public sealed class SimHotspotControlResource : TypedResource
     protected override void Parse(ReadOnlySpan<byte> data)
     {
         // Layout verified against game data (see class remarks). Field order: TS4 MorphMaker HOTC.cs lines 59-79, with
-        // the version checks of game data for version 11 (planned difference from TS4 MorphMaker, see class remarks).
+        // the version checks of game data for version 11 (planned difference from legacy, see class remarks).
         var reader = new BoundedSpanReader(data, "Sim hotspot control");
         uint version = reader.ReadUInt32();
         if (!SupportedVersions.Contains(version))

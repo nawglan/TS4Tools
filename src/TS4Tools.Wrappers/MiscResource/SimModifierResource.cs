@@ -103,6 +103,13 @@ public sealed class SimModifierResource : TypedResource
     /// A set to a version below 144 refuses while <see cref="SubRegion"/> is not <see cref="SimSubRegion.None"/>, the
     /// value that such a version reads as, so that no value is lost without notice. A set to 144 or later gives the
     /// field the value <see cref="SimSubRegion.None"/> when it comes from a lower version.
+    /// <para>
+    /// Planned difference from legacy: the s4pi setter (SimModifierResource.cs line 300) takes any value, and s4pi has
+    /// no sub-region field. TS4 MorphMaker writes the sub-region only from version 144 (SMOD.cs line 146), so a lower
+    /// version drops its value without notice. This setter refuses that change, because the loss of a value that the
+    /// user set is a defect, and <c>docs/agent-guide.md</c>, "Fields that only some versions hold", states the rule
+    /// that the five wrappers with such fields share.
+    /// </para>
     /// </remarks>
     /// <exception cref="InvalidOperationException">The value is below 144, and <see cref="SubRegion"/> is not
     /// <see cref="SimSubRegion.None"/>.</exception>
@@ -389,7 +396,9 @@ public sealed class SimModifierResource : TypedResource
         // Source: SimModifierResource.cs line 63 - BoneEntryLIst constructor
         // Source: BoneEntryLIst.Parse lines 238-243
         // The count comes from the file: check it against the bytes that remain (the length check above covers
-        // the count itself).
+        // the count itself). Planned difference from legacy: s4pi (SimModifierResource.cs lines 238-243) reads the
+        // entries until the stream ends, with no check of the count. This check refuses a count that the data cannot
+        // hold before it reserves memory for it. A file that s4pi reads gives the same result.
         int boneCount = BinaryPrimitives.ReadInt32LittleEndian(data[offset..]);
         offset += 4;
         CountGuard.Check(boneCount, data.Length - offset, BoneEntrySize, "SMOD bone entry");
