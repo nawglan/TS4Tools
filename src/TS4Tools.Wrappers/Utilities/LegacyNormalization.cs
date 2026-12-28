@@ -21,8 +21,8 @@ internal enum LegacyNormalizationFamily
 }
 
 /// <summary>
-/// Predicts what the TS4Tools writer produces for bytes that store a value the legacy s4pi writer always
-/// recomputes.
+/// Predicts what the TS4Tools writer produces for bytes that store a value the legacy writer always recomputes:
+/// the s4pi writer, or the writer of TS4 MorphMaker for a BOND in its ContexData layout.
 /// </summary>
 /// <remarks>
 /// Some mod files store a wrong value in a field that legacy never copies (it rewrites the field on every
@@ -30,8 +30,12 @@ internal enum LegacyNormalizationFamily
 /// This class applies only the documented rewrite to the original bytes, so a caller can tell "only a field
 /// that legacy recomputes differs" from a real difference. The predicted value is the port's: it is legacy's
 /// value except where the port differs on purpose (the STBL length counts UTF-8 bytes where legacy counts
-/// chars, which is the same for ASCII text; a stored RCOL chunk type of 0 is kept). It reads raw bytes only and never calls a wrapper's own
-/// Parse or Serialize: otherwise the prediction would prove nothing. Every count and offset is validated;
+/// chars, which is the same for ASCII text; a stored RCOL chunk type of 0 is kept; the object entry of a BOND in the ContexData layout is the one that the
+/// MorphMaker writer computes again, at a place where s4pi has no index). It reads raw bytes only and never calls a
+/// wrapper's own Parse or Serialize: otherwise the prediction would prove nothing. There is one exception: the RCOL
+/// rule asks the BOND reader whether it reads the data in the ContexData layout, and with how many keys, to find the
+/// place of the 8-byte object entry. The prediction still proves what it must, because only that entry is computed
+/// and every other byte comes from the original, so the writer must give back all of them. Every count and offset is validated;
 /// on anything out of range the original is returned unchanged and nothing throws.
 /// Only <see cref="TryPredict(Type, ReadOnlySpan{byte}, out byte[], out string)"/> is public (the
 /// <c>ts4tools scan</c> command uses it). The rules themselves stay internal.
@@ -157,9 +161,13 @@ public static class LegacyNormalization
         if (data.Length < RcolHeaderSize)
             return null;
 
+        // Source: legacy_references/TS4MorphMaker/src/BOND.cs lines 106-111 (the writer computes the entry of its one
+        // object again: the position after the header, the three key lists and the entry, and the length of the body).
         // A BOND in the ContexData layout of TS4 MorphMaker (RcolResource.HeaderLayout): the external keys (count at
-        // 0x08) lie before the delay-load keys (count at 0x0C), so the object entry is after both lists. The writer
-        // of that layout computes the entry of its one object again, as the RCOL writer does for a single chunk. The
+        // 0x08) lie before the delay-load keys (count at 0x0C), so the object entry is after both lists.
+        // Planned difference from legacy: s4pi reads such data as RCOL with the count at 0x0C as its external count,
+        // and has its index at another place when the BOND has an external key. This rule follows the layout that
+        // the reader takes. The
         // rule has no resource type, so it takes this layout for data that the BOND reader reads in it. For a BOND
         // with no external key (every game BOND) both layouts give the same place.
         if (RcolResource.TryReadContextDataKeyCount(data, out int contextKeyCount))

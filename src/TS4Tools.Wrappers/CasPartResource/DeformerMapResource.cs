@@ -121,8 +121,8 @@ public sealed class DeformerMapResource : TypedResource
     /// <para>
     /// A new map (made from empty data) has version 7, the version that TS4 MorphMaker gives every map that it makes
     /// (legacy_references/TS4MorphMaker/src/DMAP.cs line 141), and the skin-tight range -0.75 and 1.5 that it gives a
-    /// map with no columns of data (lines 187-191). Planned difference from legacy: s4pi leaves the version of a new map
-    /// at 0 (DeformerMapResource.cs lines 40 and 63, no initial value), and TS4Tools 0.7.0 gave it 1; no game map has
+    /// map whose MinCol is not below MaxCol (lines 187-191). Planned difference from legacy: s4pi leaves the version of a new map
+    /// at 0 (DeformerMapResource.cs lines 40 and 64, no initial value), and TS4Tools 0.7.0 gave it 1; no game map has
     /// either, and version 7 is the most common version of the game (1,292 maps, against 250 of version 5 and 18 of version 9). <see cref="Species"/> stays
     /// <see cref="Species.Invalid"/>, because MorphMaker takes the species from its caller and gives no default.
     /// </para>
@@ -1062,7 +1062,8 @@ public sealed class ScanLine
         // Before version 7 the reading of TS4 MorphMaker comes first, and the stored size decides which reading reads
         // a line with a flag other than 0 and 1. MorphMaker casts the flag to CompressionType
         // (legacy_references/TS4MorphMaker/src/DMAP.cs lines 341-376, written back at lines 428-445): for 2 (NoData)
-        // it reads no byte after the flag, and writes the stored size 3 for such a line (lines 727-732); for 3 or
+        // it reads no byte after the flag, and writes back the stored size that it read (lines 344 and 430; only
+        // Compress makes a new NoData line, with the size 3, lines 727-732); for 3 or
         // more (neither None, RLE nor NoData) it reads the robe byte and no data, and writes back the size, the flag
         // and the robe byte. It ignores the stored size. s4pi reads the flag with ReadBoolean, so it reads every
         // such line as compressed: the robe byte, numIndexes, the index table, and then

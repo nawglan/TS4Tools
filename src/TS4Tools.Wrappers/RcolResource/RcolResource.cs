@@ -246,16 +246,9 @@ public sealed class RcolResource : TypedResource, IWriterCheck
         uint BodyPosition, int BodyLength);
 
     /// <summary>
-    /// Reads a BOND in the ContexData layout of TS4 MorphMaker. Returns null when the layout reads the data to the end,
-    /// else the reason why it does not. It changes no field, so a failed reading leaves nothing behind.
+    /// Whether the ContexData reading of a BOND reads the data to the end, and the number of its external and
+    /// delay-load keys. For <see cref="LegacyNormalization"/>, which needs the place of the object entry.
     /// </summary>
-    /// <remarks>
-    /// Source: legacy_references/TS4MorphMaker/src/BOND.cs lines 66-88. MorphMaker reads with a BinaryReader and has no
-    /// check of a count against the data. This reading checks each count as the s4pi reading does, and needs the body to
-    /// end at the end of the data (see <see cref="HeaderLayout"/>).
-    /// </remarks>
-    // For LegacyNormalization: whether the ContexData reading reads the data (at least the 20 header bytes), and the
-    // number of its external and delay-load keys.
     internal static bool TryReadContextDataKeyCount(ReadOnlySpan<byte> data, out int keyCount)
     {
         keyCount = 0;
@@ -265,6 +258,15 @@ public sealed class RcolResource : TypedResource, IWriterCheck
         return true;
     }
 
+    /// <summary>
+    /// Reads a BOND in the ContexData layout of TS4 MorphMaker. Returns null when the layout reads the data to the end,
+    /// else the reason why it does not. It changes no field, so a failed reading leaves nothing behind.
+    /// </summary>
+    /// <remarks>
+    /// Source: legacy_references/TS4MorphMaker/src/BOND.cs lines 66-88. MorphMaker reads with a BinaryReader and has no
+    /// check of a count against the data. This reading checks each count as the s4pi reading does, and needs the body to
+    /// end at the end of the data (see <see cref="HeaderLayout"/>).
+    /// </remarks>
     private static string? TryReadContextDataLayout(ReadOnlySpan<byte> data, out ContextDataReading reading)
     {
         reading = default;
