@@ -1,4 +1,5 @@
 // Source: legacy_references/Sims4Tools/s4pi Wrappers/RigResource/RigResource.cs lines 295-520
+// Source: legacy_references/TS4MorphMaker/src/RIG.cs lines 450-471
 
 namespace TS4Tools.Wrappers;
 
@@ -48,49 +49,41 @@ public sealed class IkChain : IEquatable<IkChain>
     /// <param name="majorVersion">The rig major version (affects field presence).</param>
     public static IkChain Read(ReadOnlySpan<byte> data, ref int position, uint majorVersion)
     {
+        // Planned difference from legacy: s4pi (RigResource.cs lines 365-390) and MorphMaker (RIG.cs lines 459-471)
+        // read with a BinaryReader. This code checks the bone count and each read against the bytes that remain and
+        // throws ResourceFormatException.
+        // s4pi and MorphMaker disagree for major 4: MorphMaker always reads the short chain. See RigResource.
         var chain = new IkChain();
+        var reader = new BoundedSpanReader(data, "RIG IK chain") { Position = position };
 
         // Read bone list (count-prefixed int list)
-        int boneCount = BinaryPrimitives.ReadInt32LittleEndian(data[position..]);
-        position += 4;
-
-        if (boneCount < 0 || boneCount > 1000)
-            throw new InvalidDataException($"Invalid IK chain bone count: {boneCount}");
+        int boneCount = reader.ReadInt32();
+        CountGuard.Check(boneCount, reader.Remaining, 4, "RIG IK chain bone");
+        if (boneCount > 1000)
+            throw new ResourceFormatException($"Invalid RIG IK chain bone count: {boneCount}");
 
         for (int i = 0; i < boneCount; i++)
-        {
-            chain.Bones.Add(BinaryPrimitives.ReadInt32LittleEndian(data[position..]));
-            position += 4;
-        }
+            chain.Bones.Add(reader.ReadInt32());
 
         // Read info node indices (version 4+ only)
         if (majorVersion >= 4)
         {
             for (int i = 0; i < InfoNodeCount; i++)
-            {
-                chain.InfoNodeIndices[i] = BinaryPrimitives.ReadInt32LittleEndian(data[position..]);
-                position += 4;
-            }
+                chain.InfoNodeIndices[i] = reader.ReadInt32();
         }
 
         // Read pole vector index (all versions)
-        chain.PoleVectorIndex = BinaryPrimitives.ReadInt32LittleEndian(data[position..]);
-        position += 4;
+        chain.PoleVectorIndex = reader.ReadInt32();
 
         // Read slot info index (version 4+ only)
         if (majorVersion >= 4)
-        {
-            chain.SlotInfoIndex = BinaryPrimitives.ReadInt32LittleEndian(data[position..]);
-            position += 4;
-        }
+            chain.SlotInfoIndex = reader.ReadInt32();
 
         // Read slot offset and root indices (all versions)
-        chain.SlotOffsetIndex = BinaryPrimitives.ReadInt32LittleEndian(data[position..]);
-        position += 4;
+        chain.SlotOffsetIndex = reader.ReadInt32();
+        chain.RootIndex = reader.ReadInt32();
 
-        chain.RootIndex = BinaryPrimitives.ReadInt32LittleEndian(data[position..]);
-        position += 4;
-
+        position = reader.Position;
         return chain;
     }
 
@@ -141,6 +134,13 @@ public sealed class IkChain : IEquatable<IkChain>
         BinaryPrimitives.WriteInt32LittleEndian(buffer[position..], RootIndex);
         position += 4;
     }
+
+    /// <summary>
+    /// The smallest size of a chain with no bones in bytes: 16 for major 3 (bone count, pole vector, slot offset,
+    /// root) and 64 for major 4 (plus 11 info nodes and the slot info index).
+    /// </summary>
+    internal static int GetMinSerializedSize(uint majorVersion) =>
+        majorVersion >= 4 ? 4 + (InfoNodeCount * 4) + 4 + 4 + 4 + 4 : 16;
 
     /// <summary>
     /// Calculates the serialized size of this IK chain.

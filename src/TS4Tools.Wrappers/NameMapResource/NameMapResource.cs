@@ -1,4 +1,5 @@
 // Source: legacy_references/Sims4Tools/s4pi Wrappers/NameMapResource/NameMapResource.cs
+// Source: legacy_references/TS4MorphMaker/src/NameMap.cs lines 10-62
 
 using TS4Tools.Resources;
 
@@ -14,6 +15,10 @@ namespace TS4Tools.Wrappers;
 /// Names are BinaryReader/BinaryWriter chars, i.e. UTF-8 encoded with the length counted in chars
 /// (NameMapResource.cs lines 60-61 ReadChars, lines 75-76 Write(char[])).
 /// Handler TypeId: 0x0166038C
+/// <para>
+/// MorphMaker (NameMap.cs lines 12-13, 32-44) keeps the entries in two lists, so it keeps a repeated hash. s4pi
+/// (NameMapResource.cs line 61) and this class use a dictionary and refuse a repeated hash.
+/// </para>
 /// </remarks>
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Naming", "CA1710:Identifiers should have correct suffix", Justification = "Domain-specific resource type, not a generic collection")]
 public sealed class NameMapResource : TypedResource, IDictionary<ulong, string>
@@ -26,7 +31,7 @@ public sealed class NameMapResource : TypedResource, IDictionary<ulong, string>
     private readonly Dictionary<ulong, string> _entries = [];
 
     /// <summary>
-    /// Format version (should be 1).
+    /// Format version. The reader accepts only 1.
     /// </summary>
     public uint Version { get; private set; } = CurrentVersion;
 
@@ -54,8 +59,11 @@ public sealed class NameMapResource : TypedResource, IDictionary<ulong, string>
         Version = BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
         offset += 4;
 
+        // s4pi refuses a version other than 1 (NameMapResource.cs lines 54-56). MorphMaker reads any version
+        // (NameMap.cs line 34). This code follows s4pi. The exception type makes "ts4tools scan" report the resource
+        // as unsupported-version and not as a parse error.
         if (Version != CurrentVersion)
-            throw new ResourceFormatException($"Unsupported NameMap version: {Version}. Expected {CurrentVersion}.");
+            throw new UnsupportedResourceVersionException("NameMap", Version, CurrentVersion);
 
         int entryCount = BinaryPrimitives.ReadInt32LittleEndian(data[offset..]);
         offset += 4;
@@ -88,6 +96,12 @@ public sealed class NameMapResource : TypedResource, IDictionary<ulong, string>
             if (!_entries.TryAdd(hash, name))
                 throw new ResourceFormatException($"Duplicate NameMap hash 0x{hash:X16} at entry {i}");
         }
+
+        // Source: NameMapResource.cs lines 63-64 - legacy refuses data after the last entry. Serialize would drop
+        // such bytes without a word.
+        if (offset != data.Length)
+            throw new ResourceFormatException(
+                $"NameMap has {data.Length - offset} unexpected bytes after the last entry");
     }
 
     /// <inheritdoc/>

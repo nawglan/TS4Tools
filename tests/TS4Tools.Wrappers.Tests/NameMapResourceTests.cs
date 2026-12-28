@@ -301,4 +301,49 @@ public class NameMapResourceTests
 
         act.Should().Throw<ResourceFormatException>().WithMessage("*Duplicate NameMap hash*");
     }
+
+    private static byte[] OneEntry(uint version = 1)
+    {
+        // version, count 1, hash, name length 3, "abc"
+        var data = new byte[8 + 12 + 3];
+        BinaryPrimitives.WriteUInt32LittleEndian(data, version);
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(4), 1);
+        BinaryPrimitives.WriteUInt64LittleEndian(data.AsSpan(8), 0x1122334455667788);
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(16), 3);
+        "abc"u8.CopyTo(data.AsSpan(20));
+        return data;
+    }
+
+    [Fact]
+    public void Parse_BytesAfterTheLastEntry_AreRefused()
+    {
+        // s4pi NameMapResource.cs lines 63-64 throws when the position is not the length.
+        byte[] data = [.. OneEntry(), 0x00];
+
+        var act = () => new NameMapResource(TestKey, data);
+
+        act.Should().Throw<ResourceFormatException>().WithMessage("*unexpected bytes*");
+    }
+
+    [Fact]
+    public void Parse_OneEntryWithNoTrailingBytes_RoundTrips()
+    {
+        byte[] data = OneEntry();
+
+        var nameMap = new NameMapResource(TestKey, data);
+
+        nameMap[0x1122334455667788].Should().Be("abc");
+        nameMap.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void Parse_Version2_IsAnUnsupportedVersion()
+    {
+        // s4pi refuses a version other than 1 (NameMapResource.cs lines 54-56). MorphMaker reads any version.
+        var act = () => new NameMapResource(TestKey, OneEntry(version: 2));
+
+        var ex = act.Should().Throw<UnsupportedResourceVersionException>().Which;
+        ex.Version.Should().Be(2u);
+        ex.MaxSupportedVersion.Should().Be(NameMapResource.CurrentVersion);
+    }
 }

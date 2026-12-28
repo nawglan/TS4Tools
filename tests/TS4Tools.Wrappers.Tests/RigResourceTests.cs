@@ -243,10 +243,27 @@ public class RigResourceTests
 
         // Assert
         resource.Format.Should().Be(RigFormat.Clear);
-        resource.Major.Should().Be(4);
-        resource.Minor.Should().Be(2);
+        resource.Major.Should().Be(3, "all 19,206 non-empty rigs of the game are 3.1");
+        resource.Minor.Should().Be(1);
         resource.Bones.Should().BeEmpty();
         resource.IkChains.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void RigResource_NewRig_WritesTheGameLayoutWithNoSkeletonNameAndShortIkChains()
+    {
+        // Version 3.1 is the only version of the game data. Its layout has no skeleton name and the short IK chain.
+        var resource = new RigResource(new ResourceKey(RigResource.TypeId, 0, 0), ReadOnlyMemory<byte>.Empty);
+        resource.AddBone(new RigBone { Name = "b", Hash = 1 });
+        resource.AddIkChain(new IkChain { RootIndex = 5 });
+
+        byte[] data = resource.Data.ToArray();
+
+        // header 12 + bone (60 + 1 name byte) + IK count 4 + chain (bone count 4 + pole, slot offset, root 12)
+        data.Length.Should().Be(12 + 61 + 4 + 16);
+        BinaryPrimitives.ReadUInt32LittleEndian(data).Should().Be(3);
+        BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(4)).Should().Be(1);
+        new RigResource(new ResourceKey(RigResource.TypeId, 0, 0), data).IkChains[0].RootIndex.Should().Be(5);
     }
 
     [Fact]
@@ -415,6 +432,7 @@ public class RigResourceTests
     public void RigResource_NewNonAsciiNames_SerializeCharCount()
     {
         var resource = new RigResource(new ResourceKey(RigResource.TypeId, 0, 0), ReadOnlyMemory<byte>.Empty);
+        resource.Major = 4;   // the skeleton name exists only from major version 4 on
         resource.SkeletonName = "é";
         resource.AddBone(new RigBone { Name = "é", Hash = 1 });
 
@@ -428,5 +446,152 @@ public class RigResourceTests
         var parsed = new RigResource(new ResourceKey(RigResource.TypeId, 0, 0), serialized);
         parsed.Bones[0].Name.Should().Be("é");
         parsed.SkeletonName.Should().Be("é");
+    }
+
+    // Layout of MorphMaker's reader (legacy_references/TS4MorphMaker/src/RIG.cs lines 169-186 for the rig, 310-334 for
+    // a bone, 459-471 for an IK chain) for version 3.1. The expected values of the tests below come from it.
+    // 2 bones, one IK chain of 3 bones.
+    private static byte[] Version31Rig(bool withIkChain = true)
+    {
+        using var ms = new MemoryStream();
+        using var w = new BinaryWriter(ms);
+        w.Write(3u);   // version
+        w.Write(1u);   // minor version
+        w.Write(2);    // bone count
+        // bone 0 "root": position (1, 2, 3), orientation (0, 0, 0, 1), scaling (1, 1, 1)
+        foreach (float f in new[] { 1f, 2f, 3f, 0f, 0f, 0f, 1f, 1f, 1f, 1f }) w.Write(f);
+        w.Write(4); w.Write("root"u8.ToArray());
+        w.Write(0);              // opposing bone: its own index
+        w.Write(-1);             // parent
+        w.Write(0xAABBCCDDu);    // hash
+        w.Write(0x913Cu);        // flags
+        // bone 1 "child": position (4, 5, 6), orientation (0.5, 0.5, 0.5, 0.5), scaling (2, 2, 2)
+        foreach (float f in new[] { 4f, 5f, 6f, 0.5f, 0.5f, 0.5f, 0.5f, 2f, 2f, 2f }) w.Write(f);
+        w.Write(5); w.Write("child"u8.ToArray());
+        w.Write(1);              // opposing bone: its own index
+        w.Write(0);              // parent
+        w.Write(0x11223344u);    // hash
+        w.Write(0u);             // flags
+        if (withIkChain)
+        {
+            w.Write(1);          // IK chain count
+            w.Write(3); w.Write(0); w.Write(1); w.Write(0);   // 3 bones
+            w.Write(1);          // pole vector
+            w.Write(0);          // slot offset
+            w.Write(0);          // root
+        }
+        else
+        {
+            w.Write(0);
+        }
+        return ms.ToArray();
+    }
+
+    [Fact]
+    public void RigResource_Version31_ReadsEveryFieldAsMorphMakerDoes()
+    {
+        byte[] data = Version31Rig();
+
+        var rig = new RigResource(new ResourceKey(RigResource.TypeId, 0, 0), data);
+
+        data.Length.Should().Be(12 + 64 + 65 + 4 + 28);
+        rig.Format.Should().Be(RigFormat.Clear);
+        rig.Major.Should().Be(3);
+        rig.Minor.Should().Be(1);
+        rig.SkeletonName.Should().BeNull("a version 3 rig has no skeleton name");
+        rig.Bones.Should().HaveCount(2);
+        var b0 = rig.Bones[0];
+        (b0.Position.X, b0.Position.Y, b0.Position.Z).Should().Be((1f, 2f, 3f));
+        (b0.Orientation.X, b0.Orientation.Y, b0.Orientation.Z, b0.Orientation.W).Should().Be((0f, 0f, 0f, 1f));
+        (b0.Scaling.X, b0.Scaling.Y, b0.Scaling.Z).Should().Be((1f, 1f, 1f));
+        b0.Name.Should().Be("root");
+        b0.OpposingBoneIndex.Should().Be(0);
+        b0.ParentBoneIndex.Should().Be(-1);
+        b0.Hash.Should().Be(0xAABBCCDDu);
+        b0.Unknown2.Should().Be(0x913Cu);
+        var b1 = rig.Bones[1];
+        (b1.Position.X, b1.Position.Y, b1.Position.Z).Should().Be((4f, 5f, 6f));
+        (b1.Orientation.X, b1.Orientation.Y, b1.Orientation.Z, b1.Orientation.W).Should().Be((0.5f, 0.5f, 0.5f, 0.5f));
+        (b1.Scaling.X, b1.Scaling.Y, b1.Scaling.Z).Should().Be((2f, 2f, 2f));
+        b1.Name.Should().Be("child");
+        b1.OpposingBoneIndex.Should().Be(1);
+        b1.ParentBoneIndex.Should().Be(0);
+        b1.Hash.Should().Be(0x11223344u);
+        b1.Unknown2.Should().Be(0u);
+        rig.IkChains.Should().ContainSingle();
+        var chain = rig.IkChains[0];
+        chain.Bones.Should().Equal(0, 1, 0);
+        chain.PoleVectorIndex.Should().Be(1);
+        chain.SlotOffsetIndex.Should().Be(0);
+        chain.RootIndex.Should().Be(0);
+        chain.InfoNodeIndices.Should().AllBeEquivalentTo(0, "a version 3 chain has no info nodes");
+        chain.SlotInfoIndex.Should().Be(0);
+        rig.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void RigResource_Version31WithNoIkChains_RoundTripsByteIdentical()
+    {
+        byte[] data = Version31Rig(withIkChain: false);
+
+        var rig = new RigResource(new ResourceKey(RigResource.TypeId, 0, 0), data);
+
+        rig.IkChains.Should().BeEmpty();
+        rig.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void RigResource_TruncatedAtAnyLength_IsAResourceFormatError()
+    {
+        byte[] data = Version31Rig();
+
+        // Below 8 bytes the data is not a Clear rig and is kept as raw data, so the cut starts at 8.
+        for (int length = 8; length < data.Length; length++)
+        {
+            var act = () => new RigResource(new ResourceKey(RigResource.TypeId, 0, 0), data.AsMemory(0, length));
+            act.Should().Throw<ResourceFormatException>($"the rig is cut to {length} of {data.Length} bytes");
+        }
+    }
+
+    [Theory]
+    [InlineData(int.MaxValue)]
+    [InlineData(1000)]
+    [InlineData(-1)]
+    public void RigResource_BoneCountLargerThanTheData_IsAResourceFormatError(int boneCount)
+    {
+        byte[] data = Version31Rig();
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(8), boneCount);
+
+        var act = () => new RigResource(new ResourceKey(RigResource.TypeId, 0, 0), data);
+
+        act.Should().Throw<ResourceFormatException>();
+    }
+
+    [Theory]
+    [InlineData(3u)]
+    [InlineData(4u)]
+    public void RigResource_IkChainCountLargerThanTheData_IsAResourceFormatError(uint major)
+    {
+        // Version 4.2 with no bones and an empty skeleton name, then an IK chain count that the data cannot hold.
+        using var ms = new MemoryStream();
+        using var w = new BinaryWriter(ms);
+        w.Write(major); w.Write(major == 4 ? 2u : 1u); w.Write(0);
+        if (major == 4) w.Write(0);
+        w.Write(int.MaxValue);
+
+        var act = () => new RigResource(new ResourceKey(RigResource.TypeId, 0, 0), ms.ToArray());
+
+        act.Should().Throw<ResourceFormatException>();
+    }
+
+    [Fact]
+    public void RigResource_BytesAfterTheLastIkChain_AreRefused()
+    {
+        // Planned difference from legacy: s4pi does not check. Serialize would drop the bytes without a word.
+        byte[] data = [.. Version31Rig(), 0x00];
+
+        var act = () => new RigResource(new ResourceKey(RigResource.TypeId, 0, 0), data);
+
+        act.Should().Throw<ResourceFormatException>().WithMessage("*unexpected bytes*");
     }
 }
