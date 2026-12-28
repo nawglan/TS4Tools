@@ -172,9 +172,11 @@ The files of external edits and the commands that open a folder or a page (#377)
 - Tools > Open Kept Edits Folder says how many files of external edits the folder holds, also when it holds none:
   `Opened the folder of kept edits: <folder>. It holds 2 files of external edits`. The application offers no cleanup
   of the folder (DECISIONS.md, D-0021), so the count shows every file that stays there: the kept edits, the files
-  that a crash or a run that did not end left, and the files that the application could not delete. When the folder exists and its files cannot be listed, the status says `The application could not list its
-  files`, and for the temporary folder `The application could not list the temporary folder <folder>`. 0.7.0 counted
-  such a temporary folder as one with no file.
+  that a crash or a run that did not end left, and the files that the application could not delete. When the files
+  of a folder cannot be listed (the folder exists and the list fails, or the system does not let the application
+  look at its path), the status says `The application could not list its files`, and for the temporary folder `The
+  application could not list the temporary folder <folder>`. 0.7.0 counted such a temporary folder as one with no
+  file.
 - When no folder is opened, the status gives the exact reason. 0.7.0 said `(it does not exist)` in each case. Now a
   file with the path of the folder gives `<folder> is a file, not a folder`, and a folder that the system does not
   let the application look at gives `The application could not look at <folder>`.

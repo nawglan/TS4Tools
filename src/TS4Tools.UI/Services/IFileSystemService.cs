@@ -129,7 +129,8 @@ public interface IFileSystemService
     /// <paramref name="searchPattern"/>, off the calling thread (see the remarks of the interface). The pattern takes
     /// <c>*</c> and <c>?</c> and no other wildcard. The list is empty when no folder has that path (it is missing, or
     /// a file has the path). The answer is null when the folder exists and its files cannot be listed (no permission,
-    /// an IO error): the caller then does not know what the folder holds, and must not say that it holds nothing. The
+    /// an IO error), and when the system does not let the application look at the path (for example below a folder
+    /// that the user cannot search), because a folder with files can be there: the caller then does not know what the folder holds, and must not say that it holds nothing. The
     /// call never throws for a missing folder, an IO error or a missing permission.
     /// </summary>
     /// <param name="folder">The folder.</param>

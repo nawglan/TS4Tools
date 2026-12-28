@@ -217,12 +217,13 @@ public sealed class ExternalEditFileCleanupTests : IDisposable
     }
 
     [Fact]
-    public async Task DeleteIfNotWrittenSince_TheFileIsGone_NothingIsCalledOnIt()
+    public async Task DeleteIfNotWrittenSince_TheFileIsGone_OnlyTheLookForTheFileIsCalled()
     {
         await _cleanup.DeleteIfNotWrittenSinceAsync(_fileSystem, EditFile, DateTime.UtcNow);
         _cleanup.DeleteLeftovers();
 
-        Deletes().Should().Be(0);
+        _fileSystem.OperationLog.Should().Equal([$"FileExists: {EditFile}"],
+            "a file that is gone needs no read of its time and no delete, now or at the close");
     }
 
     [Fact]

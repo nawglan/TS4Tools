@@ -996,6 +996,38 @@ public class FileSystemServiceTests
         }
     }
 
+    /// <summary>
+    /// A folder below a folder that the user cannot search gives null too: the system does not say if it exists, and
+    /// it can hold files. Directory.Exists answers false for such a path, so an empty list would say "no file" for a
+    /// folder that could not be listed.
+    /// </summary>
+    [Fact]
+    public async Task FileSystemService_GetFileNamesAsync_AFolderBelowAFolderThatCannotBeSearched_GivesNull()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Skip("the test takes the permission away with a Unix file mode");
+            return;
+        }
+        Assert.SkipWhen(Environment.IsPrivilegedProcess, "a privileged process can search any folder");
+        var root = NewTempFolder();
+        var locked = Path.Combine(root, "locked");
+        try
+        {
+            WriteFile(root, "locked", "inner", "S4_b.txt");
+            File.SetUnixFileMode(locked, UnixFileMode.None);
+
+            (await FileSystemService.Instance.GetFileNamesAsync(Path.Combine(locked, "inner"), "S4_*")).Should().BeNull();
+            (await FileSystemService.Instance.GetFileNamesAsync(Path.Combine(locked, "none"), "S4_*")).Should().BeNull(
+                "the system does not say that no folder has this path");
+        }
+        finally
+        {
+            File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     [Fact]
     public async Task FileSystemService_GetFilesRecursiveAsync_AFolderThatCannotBeListed_FailsTheWalk()
     {
