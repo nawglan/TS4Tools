@@ -49,6 +49,67 @@ Links:
 - The issue, the pull request, the design document.
 ```
 
+## D-0022: the redactor hides the forms of the profile folder that the file system proves, and no bare account name
+
+- Date: 2026-12-27
+- Written: 2026-12-27
+- Status: accepted
+
+Context: `PathRedactor` hides the profile folder in error text, so that a user can paste the text into an issue
+(issue [#176](https://github.com/nawglan/TS4Tools/issues/176)). It compares text. Issue
+[#189](https://github.com/nawglan/TS4Tools/issues/189) lists the forms of a path that still show the account name:
+a path through a symbolic link, another Unicode form, a percent-encoded file URI, a relative path, the account name
+outside the profile and the folder of another account. `scan` already resolves its roots and the hidden folders
+through the file system, but the other commands and the application did not.
+
+Decision:
+
+- `PathRedactor.ForCurrentUser` also hides the path that the profile folder and the Documents folder lead to through
+  symbolic links or junctions (`PathCanonicalizer`, in the mode that follows links and lists no folder), on every
+  system, with the token of the folder. The file system proves that this path is the folder, so the entry is not a
+  second name without proof (`IsProfileAlias`, issue [#221](https://github.com/nawglan/TS4Tools/issues/221)). The
+  redactor does not read the file system for a path that is not fully qualified, or for a network or device path,
+  so that a share that is offline does not delay the start of each command. A failure of that read adds nothing and
+  does not make `Default` fall back.
+- A combining mark (Unicode categories Mn, Mc and Me) after a hidden folder is part of the name, on every system.
+  `/home/jose` followed by U+0301 is the folder `josé` of another account, not the profile `/home/jose`.
+- These forms stay not hidden, and the code and the documents say so:
+  - a path that reaches the profile through a link that is not in the path of the profile itself, in commands
+    other than `scan`: the redactor cannot know such links from the text;
+  - a percent-encoded file URI: no code path of the tools writes such text;
+  - a relative path that the user typed: the text holds no full path to compare;
+  - the folder of another account: only the profile of the current user is known;
+  - the macOS form `/System/Volumes/Data/Users/<name>`: no code path of the tools writes it, and it could not be
+    tested on a Mac.
+
+Options that were not taken:
+
+- Hide the account name as a folder name outside the profile and the Documents folders (`D:\<name>\Mods`), or hide
+  the last name of the profile folder as a whole path segment anywhere. A short or common account name (`sims`,
+  `mods`, `data`, `user`) would replace unrelated folder names in every path, and the token `~` would then stand for
+  a folder that is not the profile. A report with a wrong path is worse for the person who reads an issue than a
+  rare leak that the user can see and edit before they paste the text.
+- Hide the other Unicode form (NFC or NFD) of each hidden folder on macOS, where both forms name one folder. The
+  `ts4tools` tool is built with `InvariantGlobalization`. A test with the runtime configuration of the tool showed
+  that `string.Normalize` then returns its input as it is and that `IsNormalized` is always true. So the code would
+  work in the application and in the tests, and do nothing in the tool. The ways around it were a call into
+  CoreFoundation on macOS only, which no test on Linux can run, a build of the tool for macOS without
+  `InvariantGlobalization`, which changes how the tool formats and sorts text, and normalization tables of our own.
+  No report shows this form in a real error line, so none of them was taken.
+- Resolve the Windows short forms of the profile from the temp variables too. They are names without proof (issue
+  #221): the file system expands the short form of the folder of another account too, so that folder would get the
+  profile token.
+
+Consequences: The redactor of every command reads the file system at its first use, for two folders, one link test
+for each name of their paths. A path through another link, another Unicode form of a name on macOS and the other
+forms above still show the account name. A report of one of these forms in a real error line would make it worth a
+new look.
+
+Links:
+
+- Issue [#189](https://github.com/nawglan/TS4Tools/issues/189)
+- [`PathRedactor.cs`](src/TS4Tools.Core/Privacy/PathRedactor.cs)
+
 ## D-0021: the application offers no cleanup of the folder of kept edits
 
 - Date: 2026-12-27

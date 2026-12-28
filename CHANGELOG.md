@@ -7,6 +7,14 @@ pull request of a release.
 
 ### Changes in behavior
 
+- Every command of `ts4tools`, the application and `PathRedactor.Default` (`PathRedactor.ForCurrentUser`) also hide
+  the path that the profile folder or the Documents folder leads to through a symbolic link or a junction, with the
+  same token (#189). For example, with `/home` a link to `/var/home` (Fedora Silverblue), an error line of `info`
+  shows `/var/home/<name>/x.package` as `~/x.package`. Before, only `scan` hid that form, for its roots and the paths below them. A Documents folder below
+  that form of the profile gets no `{Documents}` token. A combining mark after a hidden folder is now part of the
+  name, on every system: `/home/jose` followed by U+0301 (the folder `josé` of another account, in decomposed form)
+  stays as it is, where before the text became `~` with the accent after it. The redactor reads the file system
+  for the two folders at its first use. It does not read a network or device path.
 - `ts4tools simdata check`, `simdata update` and the SimData check of the application read a plain tuning in UTF-16,
   and one whose first element (`<I>` or `<M>`) starts after the first 4 KiB, for example after a long comment (#372).
   0.7.0 left such a tuning out with no message, and its SimData counted as a SimData with no tuning. The scripts of

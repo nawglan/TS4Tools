@@ -405,13 +405,11 @@ internal static class PackCommand
         }
         else
         {
-            // An unpack directory can come from another person. A network path (\\server\share, //server/share)
-            // makes the tool contact a server that the manifest chose, and on Windows that can send the credentials of
-            // the user; a device path (\\.\, \\?\) opens a device. The check is on the text, before any file system
-            // call, and on every system, because a manifest can move between systems.
+            // An unpack directory can come from another person, so the tool must not contact a server or open a device
+            // that the manifest chose. The check is on the text, before any file system call, and on every system,
+            // because a manifest can move between systems.
             path = filter.SourceFullPath;
-            // Windows also reads \??\ (the NT object path, for example \??\UNC\server\share) as fully qualified.
-            if (path.Length >= 2 && path[0] is '\\' or '/' && path[1] is '\\' or '/' or '?')
+            if (FileIdentity.IsNetworkOrDevicePath(path))
                 throw new CliException(
                     $"{manifestPath} names the source package {path}, a network or device path, which 'pack' does not open from a manifest. " +
                     "If that is the right package, give it with --source <package>.");

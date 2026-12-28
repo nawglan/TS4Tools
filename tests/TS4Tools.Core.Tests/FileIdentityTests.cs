@@ -27,6 +27,22 @@ public sealed class FileIdentityTests : IDisposable
         return path;
     }
 
+    [Theory]
+    [InlineData(@"\\server\share\x", true)]
+    [InlineData("//server/share/x", true)]
+    [InlineData(@"\\.\PhysicalDrive0", true)]
+    [InlineData(@"\\?\C:\x", true)]
+    [InlineData(@"\??\UNC\server\share", true)]
+    [InlineData("/?/x", true)]
+    [InlineData("/home/al", false)]
+    [InlineData(@"C:\Users\al", false)]
+    [InlineData(@"\Users\al", false)]
+    [InlineData("al", false)]
+    [InlineData("/", false)]
+    [InlineData("", false)]
+    public void IsNetworkOrDevicePath_JudgesTheText(string path, bool expected) =>
+        FileIdentity.IsNetworkOrDevicePath(path).Should().Be(expected);
+
     [Fact]
     public void IdenticalPaths_AreSame()
     {

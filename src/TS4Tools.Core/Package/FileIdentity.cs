@@ -198,6 +198,21 @@ public static class FileIdentity
     /// <exception cref="ArgumentException"><paramref name="path"/> is not a valid path, for example an empty string or
     /// a string with a null character.</exception>
     public static string CanonicalPath(string path) => new PathCanonicalizer().Resolve(path);
+
+    /// <summary>
+    /// True when <paramref name="path"/> starts with two separators, or with a separator and <c>?</c>: a network path
+    /// (<c>\\server\share</c>, <c>//server/share</c>), a device path (<c>\\.\</c>, <c>\\?\</c>) or an NT object path
+    /// (<c>\??\UNC\server\share</c>, which Windows also reads as fully qualified). The test is on the text only, the
+    /// same on every system, so a caller can make it before any file system call. A tool must not open such a path
+    /// that it did not get from the user: a network path makes it contact a server, which on Windows can send the
+    /// credentials of the user and can wait for a share that is offline, and a device path opens a device.
+    /// </summary>
+    /// <param name="path">The path text.</param>
+    internal static bool IsNetworkOrDevicePath(string path)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        return path.Length >= 2 && path[0] is '\\' or '/' && path[1] is '\\' or '/' or '?';
+    }
 }
 
 /// <summary>

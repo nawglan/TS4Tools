@@ -357,6 +357,42 @@ public class ScanNestedRootsTests
         aliased.Replacements.Should().HaveCount(redactor.Replacements.Count + 1);
     }
 
+    /// <summary>
+    /// GitHub issue 189: the redactor of the current user also hides the form of the profile that the file system
+    /// gives (the profile text goes through the link <c>h</c>). The scan resolves both entries to one folder.
+    /// </summary>
+    [Fact]
+    public async Task ForUser_ProfileTextThroughALink_ScanSeesOneHiddenFolderAndNoSecondName()
+    {
+        using var scratch = new Scratch();
+        var (_, _, _, link) = await ProfileBelowALinkAsync(scratch);
+        string token = PathRules.Current.ProfileToken;
+        string resolvedProfile = new PathCanonicalizer().Resolve(scratch.PathOf("top", "home", "MARKER_ACCOUNT"));
+        var canonicalizer = new PathCanonicalizer(decideCase: false);
+        var redactor = PathRedactor.ForUser(Path.Combine(link, "MARKER_ACCOUNT"), Path.Combine(resolvedProfile, "Documents"),
+            null, [], PathRules.Current, path => PathRedactor.ResolvedFolder(canonicalizer, path));
+
+        // The resolved form is an entry of its own, and the Documents folder below it gets no token of its own.
+        redactor.Replacements.Should().HaveCount(2).And.OnlyContain(r => r.Replacement == token && !r.IsProfileAlias);
+        ScanPaths.HiddenFolders(redactor, new PathCanonicalizer(), CancellationToken.None)
+            .Should().ContainSingle().Which.Should().Be(new HiddenFolder(resolvedProfile, token));
+
+        // A root that is the resolved form is the profile: it takes the token, with no number.
+        var root = Root(redactor, resolvedProfile);
+        root.Name.Should().Be(token);
+        root.GeneratedName.Should().BeFalse();
+
+        // A root above the resolved form needs no alias, and its packages in the profile start with the token.
+        string home = Path.GetDirectoryName(resolvedProfile)!, top = Path.GetDirectoryName(home)!;
+        foreach (string above in new[] { home, top })
+        {
+            var scan = Scan(redactor, above);
+            scan.Redactor.Replacements.Should().Equal(redactor.Replacements, above);
+            ScanPaths.PackageDisplayPath(scan.Redactor, above, Path.Combine(resolvedProfile, "Mods", "x.package"), "r/")
+                .Should().Be(token + "/Mods/x.package", above);
+        }
+    }
+
     [Fact]
     public void HiddenFolders_Cancelled_Throws()
     {

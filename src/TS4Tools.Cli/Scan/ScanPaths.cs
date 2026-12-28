@@ -78,7 +78,11 @@ internal static class ScanPaths
     /// <remarks>
     /// The method resolves every hidden folder, also when the text of each root is its identity. The text of a hidden
     /// folder can go through a link too: a profile <c>/home/al</c> where <c>/home</c> is a link to <c>/var/home</c>
-    /// (as on Fedora Silverblue) is the root <c>/var/home/al</c>. The method skips a hidden folder that is not a full
+    /// (as on Fedora Silverblue) is the root <c>/var/home/al</c>. The redactor of
+    /// <see cref="PathRedactor.ForCurrentUser"/> also holds <c>/var/home/al</c> as an entry with the same token, so a
+    /// root with that text takes the token by its text, and the two entries give one item of the list. The method
+    /// still resolves each entry, because a redactor can come from elsewhere (a test, or a redactor with the text of
+    /// the folder only). The method skips a hidden folder that is not a full
     /// path on this system, or whose text the canonicalizer rejects.
     /// The method reads the file system for each hidden folder in every scan, also for a scan that names no path near
     /// them. A hidden folder on a network share that is offline can delay the start of the scan.

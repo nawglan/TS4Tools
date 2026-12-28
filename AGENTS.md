@@ -225,7 +225,10 @@ which is normal for game data: read its per-class counts (`parse-error` and `rou
 them with a scan of the original.
 Every line on stderr (errors, warnings and progress) of every command, and the output and reports of `scan`, show the
 user profile folder as `~` (on Windows `%USERPROFILE%`, also for the short form `C:\Users\JOHNSM~1`), so you can paste
-them into an issue. Other output on stdout shows paths as they are, because scripts read it. The application does the
+them into an issue. The path that the profile or the Documents folder leads to through a link gets the same token
+(`/var/home/<name>` when `/home` is a link to `/var/home`). A path through another link, another Unicode form of a
+name on macOS, a relative path and the account name outside the profile stay as they are (`docs/agent-guide.md`,
+"scan"). Other output on stdout shows paths as they are, because scripts read it. The application does the
 same for its error text, and for a path in a status line or dialog that reports a failure. When the tool cannot build
 its full list of folders to hide, it writes one `warning:` line on stderr at the start of the run. The line says if that
 run hides only the plain form of the profile folder, or no folder. The application shows no such warning. In `scan`
