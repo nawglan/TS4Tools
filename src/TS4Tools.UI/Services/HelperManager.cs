@@ -696,7 +696,8 @@ public sealed class HelperInstance
     /// <param name="fileCleanup">
     /// Deletes the file of the run when it holds nothing to keep, with <see cref="FileSystem"/>, and deletes it again
     /// when the owner of the cleanup ends (the window closes), if the delete failed (a sync client holds the file) or
-    /// has not ended then (issue #377). Null deletes the file with <see cref="FileSystem"/> alone: a failed delete then
+    /// has not ended then (issue #377). A file whose delete failed is not deleted again when the program wrote to it
+    /// since, or when its write time cannot be read. Null deletes the file with <see cref="FileSystem"/> alone: a failed delete then
     /// leaves the file. The file of a run that returns changed data does not go to the cleanup here: the caller has
     /// not applied that data yet, so the file is deleted one time, and a failed delete leaves it. The result names
     /// that file (<see cref="HelperExecutionResult.RunFile"/>), so that the caller can give it to the cleanup when the

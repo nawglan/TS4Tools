@@ -15,6 +15,11 @@ namespace TS4Tools.UI.Services;
 /// <see cref="DeleteLeftovers"/> deletes the file only if its write time did not change.
 /// </para>
 /// <para>
+/// <see cref="DeleteIfNotWrittenSinceAsync"/> is for a file whose data was read some time ago: a program can have
+/// written to it since. It records the file with the write time of that read before its first look at the file, and
+/// both it and <see cref="DeleteLeftovers"/> delete the file only while it still has that time.
+/// </para>
+/// <para>
 /// Each call of <see cref="DeleteAsync"/> on the file runs off the calling thread: the file is below the Documents
 /// folder, which can be a network share that does not answer (issue #374). The window can close during the delete, and
 /// the process can end before the delete ran, so the path is recorded while the delete has not returned, and
@@ -162,7 +167,10 @@ public sealed class ExternalEditFileCleanup
     /// <summary>
     /// Deletes the files whose delete failed earlier, and those whose delete has not returned. The main window view
     /// model calls it when it is disposed. A file whose write time changed since its delete failed is not deleted: the
-    /// program wrote to it after the run was found to hold no edit, so it can hold one now. A file whose write time
+    /// program wrote to it after the run was found to hold no edit, so it can hold one now. A file of
+    /// <see cref="DeleteIfNotWrittenSinceAsync"/> is compared with the write time of the read of its data, also when
+    /// its delete has not run or has not returned: it is deleted only while it still has that time. Only a delete of
+    /// <see cref="DeleteAsync"/> that has not returned is repeated with no look at the time. A file whose write time
     /// cannot be read is not deleted either. Nothing can tell the user at this point, so such a file stays in its
     /// folder (the folder of kept edits, see <see cref="ExternalEditFolder"/>), as the file of a run that did not end.
     /// </summary>
@@ -201,8 +209,9 @@ public sealed class ExternalEditFileCleanup
             if (TryGetWriteTime(fileSystem, path) == writeTime) fileSystem.DeleteFile(path);
         }
 
-        // No time to compare: the delete of these files has not returned, so this is the same delete, done now. A
-        // file whose delete returned and can have failed is not in the list.
+        // No time to compare: the delete of these files (DeleteAsync) has not returned, so this is the same delete,
+        // done now. A file whose delete returned and can have failed is not in the list, and neither is a file of
+        // DeleteIfNotWrittenSinceAsync, which is deleted above by the time of the read.
         foreach (var (path, fileSystem) in deletes) fileSystem.DeleteFile(path);
     }
 }

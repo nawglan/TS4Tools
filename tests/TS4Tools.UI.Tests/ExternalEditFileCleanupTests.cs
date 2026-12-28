@@ -184,7 +184,11 @@ public sealed class ExternalEditFileCleanupTests : IDisposable
             _fileSystem.SetupFile(EditFile, [4, 2]);
             _fileSystem.SetupLastWriteTime(EditFile, readTime.AddSeconds(5));
 
+            // A delete of the close would work here, so the file itself shows that the close did not delete it.
+            _fileSystem.FailDelete = null;
             _cleanup.DeleteLeftovers();
+            _fileSystem.SingleFileWith([4, 2]).Should().Be(EditFile);
+            _fileSystem.FailDelete = _ => true;
         }
         finally
         {
