@@ -734,6 +734,27 @@ public class DeformerMapResourceTests
     }
 
     [Fact]
+    public void Serialize_Version9_OneLayerLineAndTwoLayerLineBothCannotFit_NamesTheLineThatNeedsTheMostBytes()
+    {
+        // With B1 = 8 and 8192 pixels, line 0 (1 layer) needs 65,536 bytes and line 1 (2 layers) needs 131,072. A
+        // width or a B1 that fits line 0 can still be too large for line 1, and the array that the user then gave to
+        // line 0 would be wrong again. So the message is for line 1: what fits it fits every line.
+        var map = new DeformerMapResource(TestKey, BuildNewVersionMap(9, RobeChannel.Dropped, bytesPerLayer: 3));
+        map.MaxCol = 8191;
+        map.ScanLines[1] = new ScanLine { RobeChannel = RobeChannel.Present, UncompressedPixels = new byte[6] };
+        map.B1 = 8;
+
+        FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>()
+            .WithMessage("DMAP scan line 1: 8192 pixels x 2 layers (RobeChannel Present) x 8 bytes per layer give a line of 131076 bytes, larger than the 65535 bytes that the file can store (UncompressedPixels holds 6 bytes). Lower the width (MaxCol - MinCol + 1) or B1, and give UncompressedPixels the length that the line then needs.");
+
+        // A B1 that fits line 1 fits line 0 too: the two arrays for it are the last edits.
+        map.B1 = 3;
+        map.ScanLines[1].UncompressedPixels = new byte[8192 * 2 * 3];
+        map.ScanLines[0].UncompressedPixels = new byte[8192 * 3];
+        new DeformerMapResource(TestKey, map.Data).ScanLines[1].UncompressedPixels.Should().HaveCount(8192 * 2 * 3);
+    }
+
+    [Fact]
     public void Serialize_Version9_LineOfTheNeededLengthAboveTheLineLimit_NamesTheWidthAndB1()
     {
         // The line holds exactly the 65,536 bytes that 8192 pixels x 2 layers x 4 bytes need. No array can fit.

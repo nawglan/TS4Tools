@@ -452,10 +452,14 @@ public sealed class DeformerMapResource : TypedResource
 
             int bytesPerLayer = BytesPerLayer;
             // Two passes over the lines. The first refuses a line whose needed length is above the 65,535 bytes of the
-            // size field, wherever it is in the map: its ways out change the width or B1, which changes the length
-            // that every line needs. The second refuses a line of the wrong length, and it names an array length. In
-            // one pass, the user would give arrays to the lines before a line that cannot fit, and then learn that B1
-            // must change and that each of those arrays is wrong again.
+            // size field, wherever it is in the map: apart from the RobeChannel of that line, its ways out change the
+            // width or B1, which changes the length that every line needs. The second refuses a line of the wrong
+            // length, and it names an array length. In one pass, the user would give arrays to the lines before a
+            // line that cannot fit, and then learn that B1 must change and that each of those arrays is wrong again.
+            // For the same reason the first pass takes a line with 2 layers before a line with 1 layer: a width or a
+            // B1 that fits the line that needs the most bytes fits every line.
+            bool twoLayerLineCannotFit = (width * 2 * bytesPerLayer) + 4 > ushort.MaxValue
+                && ScanLines.Exists(l => !l.IsEmpty && !l.IsCompressed && l.RobeChannel == RobeChannel.Present);
             for (int pass = 0; pass < 2; pass++)
             {
                 for (int i = 0; i < ScanLines.Count; i++)
@@ -466,7 +470,7 @@ public sealed class DeformerMapResource : TypedResource
                     bool robe = line.RobeChannel == RobeChannel.Present;
                     long expected = width * (robe ? 2 : 1) * bytesPerLayer;
                     bool tooLarge = expected + 4 > ushort.MaxValue;
-                    if (pass == 0 ? !tooLarge : line.UncompressedPixels.Length == expected)
+                    if (pass == 0 ? !tooLarge || (!robe && twoLayerLineCannotFit) : line.UncompressedPixels.Length == expected)
                         continue;
 
                     // DeformerMapImageConverter converts only 3-byte layers, and 0x80 means no delta in that layout.
