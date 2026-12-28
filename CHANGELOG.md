@@ -218,8 +218,81 @@ The files of external edits and the commands that open a folder or a page (#377)
   A file that can hold an edit that was not applied is never deleted, as before. For example, the file of a helper
   whose changed data was neither applied nor declined and could not be written to a copy stays when its delete
   failed.
+- The wrappers of the formats of TS4 MorphMaker (the second reference, see AGENTS.md) read more data, write more types
+  and refuse more damaged data (#140). Each item below says what changed, what it was before, and who is affected.
+  - Sculpt (`0x9D1AB874`, `SCLP`): `TS4Tools.Wrappers.CasPartResource.SculptResource` and `SculptResourceFactory` read
+    the type as typed fields. Before, `RcolResourceFactory` gave an `RcolResource` with one raw chunk. Code that casts a
+    sculpt to `RcolResource` now fails. `RcolConstants.Untagged9D1AB874` is removed, and `RcolConstants.StandaloneTypes`
+    no longer lists the type. The reader refuses a body version other than 96 or 176, a ContexData version other than 3,
+    and an object entry that does not cover the body. No game resource is affected: all 3,542 sculpts of the game parse
+    and write back the same bytes.
+  - `SimHotspotControlResource` and `SimHotspotControlItem` can be edited. Before, the wrapper was read-only and wrote
+    back the bytes that it read. Six members have new names and types: `Unknown1` is `Level` (`HotspotLevel`), `Unknown2`
+    is `ColorId` (`byte`), `Unknown3` is `Cursor` (`HotspotCursor`), `Unknown4` is `SubRegion` (`SimSubRegion?`) and
+    `Unknown5` is `RestrictToGender` (`HotspotGenderRestriction?`). In the item, `Unknown1` is `ViewAngles`
+    (`HotspotViewAngles`) and `Unknown2` is `Flip` (`byte`). The constructor of `SimHotspotControlItem` takes these types
+    in the same places. Each property now has a setter. A setter refuses an empty resource (`Version` 0). A property that
+    only some versions hold refuses null in a version that has it (`ArgumentNullException`) and refuses a value in a
+    version that lacks it (`InvalidOperationException`). `Version` takes 11, 14 or 15 and refuses a change that drops a
+    value that is not 0. The list of `Items` changes through `AddItem`, `SetItem`, `RemoveItem`, `ClearItems` and
+    `ReplaceModifierInstance`, and `MaxItemCount` is 255. Every game and mod hotspot gives back its bytes.
+  - `CasPresetResource` can be edited. Before, the wrapper was read-only. `BodySubType` (`uint?`) is now `SubRegion`
+    (`SimSubRegion?`). `Archetype` was a `uint` and is now the flags enum `Archetypes`. Versions 8 to 11 are read and
+    written. Before, they gave `UnsupportedResourceVersionException`. Their layout comes from the reader of TS4 MorphMaker
+    alone: no game or mod resource of these versions was found to confirm it. The setters refuse a value that the
+    version cannot hold, as for the hotspot control, and `Version` takes 7 to 12. A list item that a property grid
+    changed in place and that the version cannot hold makes `Data` throw `InvalidOperationException`. `IsEmpty` is now
+    true when `Version` is 0. The lists change through `AddSculpt`, `SetSculpt`, `RemoveSculpt`, `ClearSculpts`,
+    `ReplaceSculptInstance`, `AddModifier`, `SetModifier`, `RemoveModifier`, `ClearModifiers`,
+    `ReplaceModifierInstance`, `AddTag`, `SetTag`, `RemoveTag` and `ClearTags`. All 7,115 game presets give back their
+    bytes.
+  - `SimPresetResource` can be edited. Before, the wrapper was read-only. `Unknown1` is now `CasPresetFlag`. Each
+    property has a setter that refuses an edit of an empty resource and a value that the version cannot hold. `Version`
+    takes 1, 2 or 5. The color and tag lists change through `AddSwatchColor`, `SetSwatchColor`, `RemoveSwatchColorAt`,
+    `ClearSwatchColors`, `AddTag`, `SetTag`, `RemoveTag` and `ClearTags`, and `MaxSwatchColors` is 255. All 2,938 game
+    presets with data give back their bytes.
+  - `SimModifierResource` (SMOD): `SubRegion` has the type `SimSubRegion` and was a `uint`. The reader refuses a
+    ContexData that does not hold exactly one object entry that covers the body, and it refuses bytes after the bone
+    list. Before, it kept any entries and dropped such bytes on save. All 2,032 distinct SMODs of the game and the 57 SMODs
+    of the sample mods have one such entry and no such bytes. The writer computes the object entry again, so an edit of
+    `ContextData.ObjectData` does not survive. Before, an added bone entry or a `Version` change across 144 left a wrong
+    body length.
+  - `DeformerMapResource` (DMAP): `ScanLine.ScanLineDataSize` is read-only, computed from the content, and has the type
+    `int`. It was a settable `ushort`, so a changed line wrote the old size and the file read back with lost bytes. The
+    writer throws `InvalidOperationException` for a line whose `NumIndexes` differs from its index arrays, and for a line
+    above 65,535 bytes. The new `ScanLine.ValidateForWrite()` makes the same checks. In a map of version 7 or later with
+    no stored robe range, `RobeMinVal` and `RobeDelta` give the skin-tight range until a value is set. They gave 0
+    before, so a robe channel that an image import switched on wrote the range 0. `DeformerMapImageConverter.ToImage`
+    fills an empty scan line with 0x80, the value for "no delta". It filled it with 0 before.
+  - `BondBlock` (BOND): a new block has `Version` 1. It was 4. All 2,036 BOND resources of the game have version 1.
+  - `RigResource`: a new rig has version 3.1, the only version of the game data. It was 4.2. Truncated data, a count that
+    the data cannot hold and bytes after the last IK chain give `ResourceFormatException`. Before, a truncated rig gave
+    `ArgumentOutOfRangeException`, a bad count gave `InvalidDataException`, and the reader dropped the trailing bytes
+    without notice. `RigBone.Read` and `IkChain.Read` throw the same exception. A `catch` of `InvalidDataException` no
+    longer catches a damaged rig. The game data (19,206 non-empty rigs) and the sample mods hold no rig with trailing
+    bytes.
+  - `NameMapResource`: the reader refuses bytes after the last entry. Before, it dropped them on save. A version other than
+    1 gives `UnsupportedResourceVersionException`, a subclass of `ResourceFormatException`, so `ts4tools scan` reports
+    `unsupported-version`. Before, it gave a plain `ResourceFormatException` and `scan` reported a parse error.
+  - `LrleResource.ImportRgba` stores a pixel with alpha 0 as `00000000`, in mip 0 and in each lower mip. Before, the
+    pixel kept its color. A lower-mip pixel whose filtered alpha is 0 is cleared too. A texture that has transparent
+    pixels with a color gets other bytes than with 0.7.0. TS4 MorphMaker does the same, and no game palette holds a
+    color with alpha 0 and a color other than 0.
+  - GEOM: version 5 with weights of 16 bytes (usage 5, data type 1, element size 16) now reads and writes. Before, the
+    reader refused it. Data type 2 for the weights of a version 5 GEOM is now refused. A damaged GEOM (a negative count,
+    a count larger than the data, data that ends early, or a face index count that is not a multiple of 3) gives
+    `InvalidDataException`. Before, it gave `ArgumentOutOfRangeException` or was read. The game data holds no version 5
+    GEOM, and the sample mods hold none.
 
 ### Additions
+
+- New API for #140. `SculptResource` has `Version` (`ShortVersion` 96 or `FullVersion` 176), `AgeGender`, `Region`,
+  `SubRegion`, `LinkTag`, `TextureKey`, `SpecularKey`, `BumpMapKey`, `Unknown`, `DeformerMapShapeKey`,
+  `DeformerMapNormalKey`, `BoneDeltaKey`, `BoneEntries` and `ContextData`. The new enums are `SimSubRegion` (the ear or
+  tail variant of a pet region), `Archetypes`, `HotspotLevel`, `HotspotViewAngles`, `HotspotGenderRestriction` and
+  `HotspotCursor`. `CasPresetResource` has the constants `Version8` to `Version11`. `SimModifierResource` has the constant
+  `BlendGeometryLinkTag` (0x30000001). The list methods, `MaxItemCount`, `MaxSwatchColors` and
+  `DeformerMapResource.ScanLine.ValidateForWrite()` are in the entries above.
 
 - With `--json`, `simdata check` and `simdata update` write one finding with the new status `unread-module-tuning`
   for each module tuning file that cannot be read and that gives its error to a SimData (#365). It has `source` (the
