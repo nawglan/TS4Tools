@@ -74,8 +74,8 @@ Decision:
   row of the property grid. When the window closes, it deletes these files again. A file whose write time changed
   since the failed delete, or cannot be read, stays: a program wrote to it, so it can hold an edit. The file of a
   helper run that returned changed data goes to the cleanup only after that data was applied, declined or written
-  to a copy, and only when its write time is still the one of the read of its data. When the copy cannot be written, that file can be the only copy of the edit, so a failed delete leaves
-  it.
+  to a copy, and only when its write time is still the one of the read of its data. When the copy cannot be
+  written, that file can be the only copy of the edit, so a failed delete leaves it.
 
 Options that were not taken:
 

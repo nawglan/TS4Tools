@@ -192,9 +192,10 @@ public partial class MainWindowViewModel
     /// <item>The folder of kept edits exists: the command opens it. The status says how many files of external edits
     /// it holds, also when it holds none, and adds the count of such files in the temporary folder when there are
     /// some. The application deletes a file of the folder only when the file holds nothing to keep, after its run
-    /// and again when the window closes (<see cref="ExternalEditFileCleanup"/>). It never deletes a file that stays:
-    /// a kept edit, or the file of a run that did not end (DECISIONS.md, D-0013 and D-0021: it offers no cleanup).
-    /// So the count shows the user the files that a kept edit, a crash or a run that did not end left there. For a
+    /// and again when the window closes (<see cref="ExternalEditFileCleanup"/>). It never deletes a file that stays,
+    /// for example a kept edit or the file of a run that did not end (DECISIONS.md, D-0013 and D-0021: it offers no
+    /// cleanup). The summary of <see cref="ExternalEditFolder"/> lists the files that stay, and the count shows the
+    /// user all of them. For a
     /// folder that exists and cannot be listed, the status says that the application could not list its files, and
     /// the same for the temporary folder (<see cref="CountExternalEditFilesAsync"/>).</item>
     /// <item>No folder of kept edits (or no Documents folder), and such files in the temporary folder: the command

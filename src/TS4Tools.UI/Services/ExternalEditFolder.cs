@@ -5,9 +5,11 @@ namespace TS4Tools.UI.Services;
 /// the copy of data that a helper returned and that was not applied (<see cref="ExternalEditFile"/>), and the file of
 /// the hex editor of a row of the property grid (<c>BinaryPropertyEditorControl.RunHexEditAsync</c>). The folder
 /// is <c>&lt;Documents&gt;/TS4Tools/Edits</c>. A file that holds no edit that was not applied is deleted after the
-/// run. When that delete fails (a sync client holds the file) or has not ended when the window closes, the
-/// application deletes the file again when the window closes, unless the program wrote to it since or its write
-/// time cannot be read (<see cref="ExternalEditFileCleanup"/>). Other files stay in the folder: a kept edit, the file of a run that did
+/// run. When that delete fails (a sync client holds the file), the application deletes the file again when the
+/// window closes, unless the program wrote to it since or its write time cannot be read. When that delete has not
+/// ended when the window closes, the application does the same delete again then, with no look at the write time.
+/// The file of a helper run that returned changed data is the exception: it is deleted, in each of these cases, only
+/// while it has the write time of the read of its data (<see cref="ExternalEditFileCleanup"/>). Other files stay in the folder: a kept edit, the file of a run that did
 /// not end (the window closed while the program was open, or the application or the computer stopped), the file of
 /// the hex editor of a row when the hex editor gave the file to a program that the application could not wait for
 /// (that program can still have the file open), the file of a helper run whose changed data was neither applied nor

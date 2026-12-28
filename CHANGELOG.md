@@ -171,8 +171,8 @@ The files of external edits and the commands that open a folder or a page (#377)
   ...`).
 - Tools > Open Kept Edits Folder says how many files of external edits the folder holds, also when it holds none:
   `Opened the folder of kept edits: <folder>. It holds 2 files of external edits`. The application offers no cleanup
-  of the folder (DECISIONS.md, D-0021), so the count shows the files that a crash or a run that did not end left
-  there. When the folder exists and its files cannot be listed, the status says `The application could not list its
+  of the folder (DECISIONS.md, D-0021), so the count shows every file that stays there: the kept edits, the files
+  that a crash or a run that did not end left, and the files that the application could not delete. When the folder exists and its files cannot be listed, the status says `The application could not list its
   files`, and for the temporary folder `The application could not list the temporary folder <folder>`. 0.7.0 counted
   such a temporary folder as one with no file.
 - When no folder is opened, the status gives the exact reason. 0.7.0 said `(it does not exist)` in each case. Now a
@@ -198,7 +198,10 @@ The files of external edits and the commands that open a folder or a page (#377)
     or network Documents folder when the window closed (0.7.0 could leave it, #374);
   - the part of a file that a failed write left in the folder.
 
-  A file that the program wrote to after the run, or whose write time cannot be read, stays: it can hold an edit.
+  After a delete that failed, a file that the program wrote to since, or whose write time cannot be read, stays: it
+  can hold an edit. A delete that still waited when the window closed is done again with no look at the write time.
+  The one exception is the file of a helper that returned changed data: it is deleted, also then, only while it
+  has the write time that it had when its data was read.
   A file that can hold an edit that was not applied is never deleted, as before. For example, the file of a helper
   whose changed data was neither applied nor declined and could not be written to a copy stays when its delete
   failed.
