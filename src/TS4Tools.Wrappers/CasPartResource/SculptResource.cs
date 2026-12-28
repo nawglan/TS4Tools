@@ -30,7 +30,7 @@ namespace TS4Tools.Wrappers.CasPartResource;
 /// 0xDB43E069 or 0, and the bone delta key 0x0355E0A6 or 0. The unknown byte is 0 in all of them. The field names of
 /// version 96 come from the types of its keys. Each version 176 resource has 0 or 2 bone entries.</para>
 /// <para>Planned difference from legacy: s4pi has no counterpart, so the reference is TS4 MorphMaker, and game data
-/// disagrees with it in three points. The game decides each of them:</para>
+/// disagrees with it in two points. The game decides each of them:</para>
 /// <list type="bullet">
 /// <item>MorphMaker reads one layout for every version (Sculpt.cs lines 82-94). Version 96 is shorter, so MorphMaker
 /// reads past its end. This wrapper reads the version 96 layout above.</item>
@@ -38,10 +38,9 @@ namespace TS4Tools.Wrappers.CasPartResource;
 /// unread. On write it keeps that value and writes no entries (line 170), with an object length of 121 (line 156).
 /// For a resource with 2 bone entries that gives a count of 2 with no entries: damaged output. This wrapper reads the
 /// value as the count of the bone entries that follow, and writes the entries that it holds.</item>
-/// <item>MorphMaker computes the link tag on write from the delay-load keys (Sculpt.cs line 162). This wrapper keeps
-/// <see cref="LinkTag"/> as it was read, as the SMOD wrapper does. In game data the link tag is 0x30000001 exactly
-/// when there is one delay-load key, and 0 otherwise.</item>
 /// </list>
+/// <para>The link tag follows MorphMaker: the writer derives it from the delay-load keys (Sculpt.cs line 162), as the
+/// SMOD wrapper does. Every sculpt of the game holds the derived value. See <see cref="LinkTag"/>.</para>
 /// <para>This wrapper also refuses data that MorphMaker reads with no check (Sculpt.cs lines 67-95): a ContexData
 /// version other than 3, an object count other than 1, an object entry that does not cover the body, a body version
 /// other than 96 or 176, a bone entry count that the data cannot hold, and bytes after the last field. These refusals
@@ -102,7 +101,10 @@ public sealed class SculptResource : TypedResource
     private AgeGenderFlags _ageGender;
     private SimRegion _region;
     private SimSubRegion _subRegion;
-    private uint _linkTag;
+    // The link tag of the file, kept only when it is not the value that the writer derives for the delay-load keys
+    // of the file, and only while those keys are present or absent as in the file (see LinkTag).
+    private uint? _keptLinkTag;
+    private bool _keptLinkTagHasDelayLoad;
     private ResourceKey _textureKey;
     private ResourceKey _specularKey;
     private ResourceKey _bumpMapKey;
@@ -191,14 +193,27 @@ public sealed class SculptResource : TypedResource
     }
 
     /// <summary>
-    /// The link tag, kept as it was read. In game data it is 0x30000001 when <see cref="ContextData.DelayLoadKeys"/>
-    /// holds one BGEO key and 0 when it holds none (TS4 MorphMaker <c>BgeoLinkTag</c>, Enums.cs lines 252-256).
+    /// The link tag: <see cref="SimModifierResource.BlendGeometryLinkTag"/> (0x30000001) when
+    /// <see cref="ContextData.DelayLoadKeys"/> holds a key (a BGEO), else 0 (TS4 MorphMaker <c>BgeoLinkTag</c>,
+    /// Enums.cs lines 252-256). It is derived from the delay-load keys and has no setter: add or remove the BGEO key to
+    /// change it.
     /// </summary>
-    public uint LinkTag
-    {
-        get => _linkTag;
-        set => Set(ref _linkTag, value);
-    }
+    /// <remarks>
+    /// <para>Source: legacy_references/TS4MorphMaker/src/Sculpt.cs line 162, which writes the value from the
+    /// delay-load keys. All 1,305 distinct sculpts of the game (3,542 resources) hold that value (a survey of
+    /// December 2026). s4pi has no code for this type.</para>
+    /// <para>A file whose stored link tag is not the derived value (no game sculpt has one) keeps its value, so that a
+    /// save of the unedited resource gives back its bytes: the reading that keeps the value is the only exact one for
+    /// such a file. The value is kept while the delay-load key list is empty or not empty as in the file. A change of
+    /// that gives the derived value, because the kept value then no longer describes the keys.</para>
+    /// </remarks>
+    public uint LinkTag =>
+        _keptLinkTag is { } kept && HasDelayLoadKeys == _keptLinkTagHasDelayLoad ? kept : DerivedLinkTag;
+
+    private bool HasDelayLoadKeys => ContextData.DelayLoadKeys.Count > 0;
+
+    // Source: legacy_references/TS4MorphMaker/src/Sculpt.cs line 162.
+    private uint DerivedLinkTag => HasDelayLoadKeys ? SimModifierResource.BlendGeometryLinkTag : 0;
 
     /// <summary>The texture key (type 0x3453CF95, RLE2, in game data).</summary>
     public ResourceKey TextureKey
@@ -361,11 +376,14 @@ public sealed class SculptResource : TypedResource
     /// (<see cref="NoSpecularKey"/> and <see cref="NoBumpMapKey"/> for the last two).
     /// Planned difference from legacy: s4pi has no counterpart, and MorphMaker uses the key 0:0:0 as the public key
     /// (Sculpt.cs line 100). This wrapper uses the resource's own key, because every game resource holds that.
-    /// A new resource writes data that this wrapper reads back.
+    /// A new resource writes data that this wrapper reads back. Its link tag is 0, as it has no delay-load key.
     /// </remarks>
     protected override void InitializeDefaults()
     {
         ContextData.PublicKeys.Add(Key);
+        // The writer computes the entry again; this is the value that it writes for the defaults and that MorphMaker
+        // gives a new sculpt (Sculpt.cs line 104): the body at 20 + 16 + 8 = 44, with 121 bytes.
+        ContextData.ObjectData.Add(new ContextObjectEntry(44, FullBodyFixedSize));
         // Source: Sculpt.cs lines 109-111 (RLE2, RLES and DDS types; Enums.cs lines 238-240).
         _textureKey = new ResourceKey(0x3453CF95, 0, 0);
         _specularKey = NoSpecularKey;
@@ -401,7 +419,10 @@ public sealed class SculptResource : TypedResource
         _ageGender = (AgeGenderFlags)reader.ReadUInt32();
         _region = (SimRegion)reader.ReadUInt32();
         _subRegion = full ? (SimSubRegion)reader.ReadUInt32() : SimSubRegion.None;
-        _linkTag = reader.ReadUInt32();
+        // Keep the stored link tag only when it is not the value that the writer derives (see LinkTag).
+        uint linkTag = reader.ReadUInt32();
+        _keptLinkTag = linkTag != DerivedLinkTag ? linkTag : null;
+        _keptLinkTagHasDelayLoad = HasDelayLoadKeys;
         _textureKey = ReadKey(ref reader);
         _specularKey = full ? ReadKey(ref reader) : NoSpecularKey;
         _bumpMapKey = full ? ReadKey(ref reader) : NoBumpMapKey;
@@ -469,7 +490,7 @@ public sealed class SculptResource : TypedResource
         WriteUInt32(span, ref offset, (uint)Region);
         if (full)
             WriteUInt32(span, ref offset, (uint)SubRegion);
-        WriteUInt32(span, ref offset, LinkTag);
+        WriteUInt32(span, ref offset, LinkTag); // derived from the delay-load keys (Sculpt.cs line 162), see LinkTag
         WriteKey(span, ref offset, TextureKey);
         if (full)
         {

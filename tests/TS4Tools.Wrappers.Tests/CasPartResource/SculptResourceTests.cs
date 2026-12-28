@@ -430,20 +430,58 @@ public class SculptResourceTests
     }
 
     [Fact]
-    public void Write_LinkTagWithDelayLoadKey_KeepsItsValue()
+    public void LinkTag_IsDerivedFromTheDelayLoadKeys()
     {
-        // TS4 MorphMaker computes the link tag from the delay-load keys on write (Sculpt.cs line 162). This wrapper
-        // keeps the value as read, also when it does not follow that rule.
+        // TS4 MorphMaker writes the link tag from the delay-load keys: 0x30000001 (UseBGEO) when the list is not
+        // empty, else 0 (Sculpt.cs line 162). All sculpts of the game hold that value.
         var r = new SculptResource(TestKey, FixtureFullTwoBones());
         r.LinkTag.Should().Be(LinkTagWithBgeo);
+
+        r.ContextData.DelayLoadKeys.Clear();
+
+        r.LinkTag.Should().Be(0u);
+        var removed = r.Data.ToArray();
+        // header 20 + one key 16 + one object entry 8 = 44; the link tag follows version, age/gender, region, sub-region
+        BitConverter.ToUInt32(removed, 44 + 16).Should().Be(0u);
+        new SculptResource(TestKey, removed).LinkTag.Should().Be(0u);
+
+        r.ContextData.DelayLoadKeys.Add(BgeoKey);
+
+        r.LinkTag.Should().Be(LinkTagWithBgeo);
+        BitConverter.ToUInt32(r.Data.ToArray(), 60 + 16).Should().Be(LinkTagWithBgeo);
+    }
+
+    [Fact]
+    public void LinkTag_StoredValueThatIsNotDerived_IsKeptWhileTheDelayLoadKeysAreAsInTheFile()
+    {
+        // No game sculpt stores a link tag that is not the derived value. Such a file keeps its value, so that a save
+        // of the unedited resource gives back its bytes, until the delay-load keys stop being present or absent as in
+        // the file.
+        var data = Build(BuildBody(FullNoBones with { LinkTag = 5 }));
+        var r = new SculptResource(TestKey, data);
+
+        r.LinkTag.Should().Be(5u);
+        r.Data.ToArray().Should().Equal(data);
         r.Region = SimRegion.Nose;
+        BitConverter.ToUInt32(r.Data.ToArray(), 44 + 16).Should().Be(5u);
 
-        new SculptResource(TestKey, r.Data).LinkTag.Should().Be(LinkTagWithBgeo);
+        r.ContextData.DelayLoadKeys.Add(BgeoKey);
+        r.LinkTag.Should().Be(LinkTagWithBgeo);
+        BitConverter.ToUInt32(r.Data.ToArray(), 60 + 16).Should().Be(LinkTagWithBgeo);
 
-        r.LinkTag = 0;
-        var reread = new SculptResource(TestKey, r.Data);
-        reread.LinkTag.Should().Be(0u);
-        reread.ContextData.DelayLoadKeys.Should().Equal(BgeoKey);
+        r.ContextData.DelayLoadKeys.Clear();
+        r.LinkTag.Should().Be(5u);
+    }
+
+    [Fact]
+    public void LinkTag_DelayLoadKeyWithAStoredZero_RoundTrips()
+    {
+        var data = Build(BuildBody(FullTwoBones with { LinkTag = 0 }), withBgeo: true);
+
+        var r = new SculptResource(TestKey, data);
+
+        r.LinkTag.Should().Be(0u);
+        r.Data.ToArray().Should().Equal(data);
     }
 
     public static TheoryData<string> FieldsOfFullVersion =>
@@ -733,6 +771,7 @@ public class SculptResourceTests
 
         r.ContextData.Version.Should().Be(3u);
         r.ContextData.PublicKeys.Should().Equal(TestKey);
+        r.ContextData.ObjectData.Should().Equal(new ContextObjectEntry(44, 121)); // Sculpt.cs line 104
         r.Version.Should().Be(SculptResource.FullVersion);
         r.Region.Should().Be(SimRegion.Eyes);
         r.SubRegion.Should().Be(SimSubRegion.None);

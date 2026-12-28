@@ -279,15 +279,14 @@ public class SimModifierResourceTests
     [Fact]
     public void SubRegion_BelowVersion144_IsRefusedUntilTheVersionIsSet()
     {
-        // A new SMOD has version 0 (legacy defaults). Version 144 adds the sub-region (TS4 MorphMaker SMOD.cs lines 76
-        // and 146), so the order "SubRegion, then Version" is refused with the way out, and "Version, then SubRegion"
-        // works.
-        var resource = new SimModifierResource(TestKey, ReadOnlyMemory<byte>.Empty);
+        // Version 144 adds the sub-region (TS4 MorphMaker SMOD.cs lines 76 and 146), so on version 112 the order
+        // "SubRegion, then Version" is refused with the way out, and "Version, then SubRegion" works.
+        var resource = new SimModifierResource(TestKey, CreateValidData(version: 112));
 
         Action subRegionFirst = () => resource.SubRegion = SimSubRegion.EarsUp;
 
         subRegionFirst.Should().Throw<InvalidOperationException>()
-            .WithMessage("*version 0 has no SubRegion field: set Version to 144 or later first*");
+            .WithMessage("*version 112 has no SubRegion field: set Version to 144 or later first*");
         resource.SubRegion.Should().Be(SimSubRegion.None);
         resource.SubRegion = SimSubRegion.None;
         resource.IsDirty.Should().BeFalse();
@@ -651,25 +650,137 @@ public class SimModifierResourceTests
         resource.Version.Should().Be(5);
     }
 
+    /// <summary>
+    /// A new SMOD is the one of TS4 MorphMaker (SMOD.cs lines 89-105, written by lines 127-157), with the resource's
+    /// own key as the public key where MorphMaker writes 0:0:0 (SMOD.cs line 92): every SMOD of the game install and
+    /// of the sample mods holds its own key there. The expected bytes are built by hand in the order of SMOD.Write.
+    /// </summary>
     [Fact]
-    public void EmptyData_InitializesDefaults()
+    public void EmptyData_InitializesTheMorphMakerDefaults()
     {
-        // Arrange & Act
-        var resource = new SimModifierResource(TestKey, ReadOnlyMemory<byte>.Empty);
+        var key = new ResourceKey(0xC5F6763E, 0x80000000, 0x421760CDF81556E4);
 
-        // Assert
-        resource.Version.Should().Be(0);
-        resource.Gender.Should().Be((AgeGenderFlags)0);
-        resource.Region.Should().Be(0);
-        resource.LinkTag.Should().Be(0);
+        var resource = new SimModifierResource(key, ReadOnlyMemory<byte>.Empty);
+
+        resource.ContextData.Version.Should().Be(3u);
+        resource.ContextData.PublicKeys.Should().Equal(key);
+        resource.ContextData.ExternalKeys.Should().BeEmpty();
+        resource.ContextData.DelayLoadKeys.Should().BeEmpty();
+        resource.ContextData.ObjectData.Should().Equal(new ContextObjectEntry(44, 72));
+        resource.Version.Should().Be(0x90u);
+        resource.Gender.Should().Be(AgeGenderFlags.None);
+        resource.Region.Should().Be(SimRegion.Eyes);
+        resource.SubRegion.Should().Be(SimSubRegion.None);
+        resource.LinkTag.Should().Be(0u);
         resource.BonePoseKey.Should().Be(default(ResourceKey));
         resource.DeformerMapShapeKey.Should().Be(default(ResourceKey));
         resource.DeformerMapNormalKey.Should().Be(default(ResourceKey));
         resource.BoneEntries.Should().BeEmpty();
-        resource.ContextData.PublicKeys.Should().BeEmpty();
-        resource.ContextData.ExternalKeys.Should().BeEmpty();
-        resource.ContextData.DelayLoadKeys.Should().BeEmpty();
-        resource.ContextData.ObjectData.Should().BeEmpty();
+
+        using var ms = new MemoryStream();
+        using var w = new BinaryWriter(ms);
+        w.Write(3u);                                    // contextVersion
+        w.Write(1); w.Write(0); w.Write(0); w.Write(1); // public, external, BGEO key counts, object count 1
+        w.Write(0x421760CDF81556E4UL); w.Write(0xC5F6763Eu); w.Write(0x80000000u); // public key, ITG
+        w.Write(44u); w.Write(72u);                     // object entry
+        w.Write(0x90u);                                 // version
+        w.Write(0u);                                    // AgeGender.None
+        w.Write(0u);                                    // SimRegion.EYES
+        w.Write(0u);                                    // SimSubRegion.None
+        w.Write(0u);                                    // BgeoLinkTag.NoBGEO
+        for (int i = 0; i < 3; i++)
+        {
+            w.Write(0UL); w.Write(0u); w.Write(0u);     // bone pose, shape and normal keys 0:0:0
+        }
+        w.Write(0);                                     // no bone entries
+        resource.Data.ToArray().Should().Equal(ms.ToArray());
+    }
+
+    /// <summary>
+    /// TS4 MorphMaker writes the link tag from the delay-load keys: 0x30000001 (<c>UseBGEO</c>) when the list is not
+    /// empty, else 0 (SMOD.cs line 147). Every SMOD of the game and the sample mods holds that value.
+    /// </summary>
+    [Fact]
+    public void LinkTag_IsDerivedFromTheDelayLoadKeys()
+    {
+        var bgeo = new ResourceKey(0x067CAA11, 0, 0x1234567890ABCDEF);
+        var resource = new SimModifierResource(TestKey, CreateValidData(contextVersion: 3, version: 112));
+        resource.LinkTag.Should().Be(0u);
+
+        resource.ContextData.DelayLoadKeys.Add(bgeo);
+
+        resource.LinkTag.Should().Be(0x30000001u);
+        var added = resource.Data.ToArray();
+        // header 20 + one key 16 + one object entry 8 = 44; the link tag follows version, gender and region (v112)
+        BitConverter.ToUInt32(added, 44 + 12).Should().Be(0x30000001u);
+        new SimModifierResource(TestKey, added).LinkTag.Should().Be(0x30000001u);
+
+        resource.ContextData.DelayLoadKeys.Clear();
+
+        resource.LinkTag.Should().Be(0u);
+        BitConverter.ToUInt32(resource.Data.ToArray(), 28 + 12).Should().Be(0u);
+    }
+
+    /// <summary>
+    /// No game or sample mod SMOD stores a link tag that is not the derived value. Such a file keeps its value, so
+    /// that a save of the unedited resource gives back its bytes, until the delay-load keys stop being present or
+    /// absent as in the file.
+    /// </summary>
+    [Fact]
+    public void LinkTag_StoredValueThatIsNotDerived_IsKeptWhileTheDelayLoadKeysAreAsInTheFile()
+    {
+        var bgeo = new ResourceKey(0x067CAA11, 0, 0x1234567890ABCDEF);
+        var data = CreateValidData(contextVersion: 3, version: 112, linkTag: 5);
+        var resource = new SimModifierResource(TestKey, data);
+
+        resource.LinkTag.Should().Be(5u);
+        resource.Data.ToArray().Should().Equal(data);
+        resource.Gender = (AgeGenderFlags)0x3078;
+        BitConverter.ToUInt32(resource.Data.ToArray(), 28 + 12).Should().Be(5u);
+
+        resource.ContextData.DelayLoadKeys.Add(bgeo);
+        resource.LinkTag.Should().Be(0x30000001u);
+        BitConverter.ToUInt32(resource.Data.ToArray(), 44 + 12).Should().Be(0x30000001u);
+
+        // Back to no delay-load key, as in the file: the value of the file again.
+        resource.ContextData.DelayLoadKeys.Clear();
+        resource.LinkTag.Should().Be(5u);
+    }
+
+    [Fact]
+    public void LinkTag_DelayLoadKeyWithAStoredZero_RoundTrips()
+    {
+        var bgeo = new ResourceKey(0x067CAA11, 0, 0x1234567890ABCDEF);
+        var data = CreateValidData(contextVersion: 3, delayLoadKeys: [bgeo], version: 112, linkTag: 0);
+
+        var resource = new SimModifierResource(TestKey, data);
+
+        resource.LinkTag.Should().Be(0u);
+        resource.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void LinkTag_Setter_TakesOnlyTheCurrentOrTheDerivedValue()
+    {
+        var resource = new SimModifierResource(TestKey, CreateValidData(contextVersion: 3, version: 112, linkTag: 5));
+
+        resource.LinkTag = 5;
+        resource.IsDirty.Should().BeFalse();
+
+        Action other = () => resource.LinkTag = 999;
+        other.Should().Throw<InvalidOperationException>().WithMessage("*derived from ContextData.DelayLoadKeys*");
+        resource.LinkTag.Should().Be(5u);
+
+        // The derived value drops the value of the file.
+        resource.LinkTag = 0;
+        resource.IsDirty.Should().BeTrue();
+        BitConverter.ToUInt32(resource.Data.ToArray(), 28 + 12).Should().Be(0u);
+        resource.ContextData.DelayLoadKeys.Add(new ResourceKey(0x067CAA11, 0, 1));
+        resource.ContextData.DelayLoadKeys.Clear();
+        resource.LinkTag.Should().Be(0u);
+
+        Action bgeoTag = () => resource.LinkTag = SimModifierResource.BlendGeometryLinkTag;
+        bgeoTag.Should().Throw<InvalidOperationException>().WithMessage("*Add or remove the BGEO key*");
     }
 
     [Fact]
@@ -681,7 +792,6 @@ public class SimModifierResourceTests
         resource.Version = 10;
         resource.Gender = (AgeGenderFlags)1;
         resource.Region = (SimRegion)5;
-        resource.LinkTag = 999;
         resource.BonePoseKey = new ResourceKey(0x11111111, 0x22222222, 0x3333333344444444);
         resource.AddBoneEntry(new SimModifierBoneEntry(0xAAAA, 2.5f));
 
@@ -693,7 +803,6 @@ public class SimModifierResourceTests
         reloaded.Version.Should().Be(10);
         reloaded.Gender.Should().Be((AgeGenderFlags)1);
         reloaded.Region.Should().Be((SimRegion)5);
-        reloaded.LinkTag.Should().Be(999);
         reloaded.BonePoseKey.Should().Be(new ResourceKey(0x11111111, 0x22222222, 0x3333333344444444));
         reloaded.BoneEntries.Should().HaveCount(1);
         reloaded.BoneEntries[0].BoneHash.Should().Be(0xAAAA);
@@ -832,7 +941,8 @@ public class SimModifierResourceTests
         // Assert
         resource.Should().BeOfType<SimModifierResource>();
         var smod = (SimModifierResource)resource;
-        smod.Version.Should().Be(0);
+        smod.Version.Should().Be(SimModifierResource.SubRegionVersion);
+        smod.ContextData.PublicKeys.Should().Equal(TestKey);
         smod.BoneEntries.Should().BeEmpty();
     }
 
@@ -1038,10 +1148,10 @@ public class SimModifierResourceTests
 
     /// <summary>
     /// <see cref="SimModifierResource.BlendGeometryLinkTag"/> is TS4 MorphMaker <c>BgeoLinkTag.UseBGEO</c>
-    /// (Enums.cs line 255). With one delay-load key (a BGEO, 0x067CAA11), as in game data, the link tag is kept.
+    /// (Enums.cs line 255). With one delay-load key (a BGEO, 0x067CAA11), as in game data, it is the derived value.
     /// </summary>
     [Fact]
-    public void Parse_BlendGeometryLinkTagWithOneDelayLoadKey_KeepsTheValue()
+    public void Parse_BlendGeometryLinkTagWithOneDelayLoadKey_RoundTrips()
     {
         SimModifierResource.BlendGeometryLinkTag.Should().Be(0x30000001);
         var bgeo = new ResourceKey(0x067CAA11, 0, 0x1234567890ABCDEF);

@@ -39,9 +39,9 @@ namespace TS4Tools.Wrappers;
 /// TS4Tools 0.7.0 made from an empty resource has no entry (object count 0). It is read, and the writer gives it the
 /// entry, so its data changes in the object count and the added entry.
 ///
-/// TS4 MorphMaker makes a new SMOD with ContexData version 3, one public key, the object entry (44, 72) and version
-/// 0x90 (legacy_references/TS4MorphMaker/src/SMOD.cs lines 89-105). This wrapper does not use those values for an
-/// empty resource: its defaults are 0, as in legacy.
+/// Source for a new SMOD and for the link tag: legacy_references/TS4MorphMaker/src/SMOD.cs lines 89-105 (the
+/// constructor) and line 147 (the link tag). A new SMOD is what TS4 MorphMaker makes, with one difference that game
+/// data decides (see <see cref="InitializeDefaults"/>).
 /// </summary>
 public sealed class SimModifierResource : TypedResource
 {
@@ -75,7 +75,10 @@ public sealed class SimModifierResource : TypedResource
     private AgeGenderFlags _gender;
     private SimRegion _region;
     private SimSubRegion _subRegion;
-    private uint _linkTag;
+    // The link tag of the file, kept only when it is not the value that the writer derives for the delay-load keys
+    // of the file, and only while those keys are present or absent as in the file (see LinkTag).
+    private uint? _keptLinkTag;
+    private bool _keptLinkTagHasDelayLoad;
     private ResourceKey _bonePoseKey;
     private ResourceKey _deformerMapShapeKey;
     private ResourceKey _deformerMapNormalKey;
@@ -166,8 +169,8 @@ public sealed class SimModifierResource : TypedResource
     /// <summary>
     /// The variant of a pet region (present only when <see cref="Version"/> &gt;= <see cref="SubRegionVersion"/>).
     /// A value that is not a member of <see cref="SimSubRegion"/> is kept as it is. A version below 144 has no such
-    /// field: it reads as <see cref="SimSubRegion.None"/>, and the setter refuses another value. On a new SMOD
-    /// (version 0), set <see cref="Version"/> to 144 or later first.
+    /// field: it reads as <see cref="SimSubRegion.None"/>, and the setter refuses another value. A new SMOD has version
+    /// 144, so it takes a sub-region at once.
     /// </summary>
     /// <exception cref="InvalidOperationException"><see cref="Version"/> is below 144, and the value is not
     /// <see cref="SimSubRegion.None"/>.</exception>
@@ -188,27 +191,45 @@ public sealed class SimModifierResource : TypedResource
     }
 
     /// <summary>
-    /// The link tag: <see cref="BlendGeometryLinkTag"/> or 0.
+    /// The link tag: <see cref="BlendGeometryLinkTag"/> when <see cref="ContextData"/> has a delay-load key, else 0.
+    /// The writer derives it from the delay-load keys, as TS4 MorphMaker does.
     /// </summary>
     /// <remarks>
-    /// In every SMOD of the game install and of the sample mods, the link tag is <see cref="BlendGeometryLinkTag"/>
-    /// exactly when <see cref="ContextData"/> has one delay-load key (a BGEO), and 0 otherwise. TS4 MorphMaker derives
-    /// the value from the delay-load keys when it writes (legacy_references/TS4MorphMaker/src/SMOD.cs line 147).
-    /// Legacy stores it (SimModifierResource.cs lines 59 and 75), and so does this wrapper: it writes the value of this
-    /// property, so a change of the delay-load keys needs a change of this property too.
+    /// <para>Source: legacy_references/TS4MorphMaker/src/SMOD.cs line 147: <c>UseBGEO</c> (0x30000001) when the
+    /// delay-load key list is not empty, else <c>NoBGEO</c> (0). In every SMOD of the game install (2,032 distinct
+    /// contents) and of the sample mods (57), the stored link tag is that value (a survey of December 2026).</para>
+    /// <para>Planned difference from legacy: s4pi stores the link tag as it reads it and writes it back
+    /// (SimModifierResource.cs lines 59 and 75), so a change of the delay-load keys left a link tag that did not fit
+    /// them. Game data fits both references, and for the formats of TS4 MorphMaker, MorphMaker wins where the two
+    /// disagree and no game data decides (<c>DECISIONS.md</c> D-0024).</para>
+    /// <para>A file whose stored link tag is not the derived value (no game or sample mod SMOD has one) keeps its
+    /// value, so that a save of the unedited resource gives back its bytes: for such a file only the s4pi reading is
+    /// exact. The value is kept while the delay-load key list is empty or not empty as in the file. A change of that
+    /// gives the derived value, because the kept value then no longer describes the keys.</para>
+    /// <para>The setter stays for code written against 0.7.0, where it stored any value. It accepts the value of the
+    /// getter, which changes nothing, and the derived value, which drops a kept value. Any other value is refused:
+    /// add or remove the BGEO key in <see cref="ContextData.DelayLoadKeys"/> to change the link tag.</para>
     /// </remarks>
+    /// <exception cref="InvalidOperationException">The value is not the current or the derived link tag.</exception>
     public uint LinkTag
     {
-        get => _linkTag;
+        get => _keptLinkTag is { } kept && HasDelayLoadKeys == _keptLinkTagHasDelayLoad ? kept : DerivedLinkTag;
         set
         {
-            if (_linkTag != value)
-            {
-                _linkTag = value;
-                OnChanged();
-            }
+            if (value == LinkTag)
+                return;
+            if (value != DerivedLinkTag)
+                throw new InvalidOperationException(
+                    $"SMOD LinkTag is derived from ContextData.DelayLoadKeys: 0x{BlendGeometryLinkTag:X8} with a delay-load key, 0 without one, and it is 0x{DerivedLinkTag:X} now. Add or remove the BGEO key to change it (got 0x{value:X})");
+            _keptLinkTag = null;
+            OnChanged();
         }
     }
+
+    private bool HasDelayLoadKeys => ContextData.DelayLoadKeys.Count > 0;
+
+    // Source: legacy_references/TS4MorphMaker/src/SMOD.cs line 147.
+    private uint DerivedLinkTag => HasDelayLoadKeys ? BlendGeometryLinkTag : 0;
 
     /// <summary>
     /// Reference to the bone pose resource.
@@ -383,8 +404,11 @@ public sealed class SimModifierResource : TypedResource
             offset += 4;
         }
 
-        _linkTag = BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
+        // Keep the stored link tag only when it is not the value that the writer derives (see LinkTag).
+        uint linkTag = BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
         offset += 4;
+        _keptLinkTag = linkTag != DerivedLinkTag ? linkTag : null;
+        _keptLinkTagHasDelayLoad = HasDelayLoadKeys;
 
         // Read TGI blocks in ITG order (Instance, Type, Group)
         // Source: SimModifierResource.cs lines 60-62
@@ -479,6 +503,9 @@ public sealed class SimModifierResource : TypedResource
             BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(offset), (uint)SubRegion);
             offset += 4;
         }
+        // Planned difference from legacy: s4pi writes the stored value (SimModifierResource.cs line 75). This writer
+        // writes the value that TS4 MorphMaker derives from the delay-load keys (SMOD.cs line 147), or the value of
+        // the file while it is kept (see LinkTag).
         BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(offset), LinkTag);
         offset += 4;
 
@@ -516,14 +543,31 @@ public sealed class SimModifierResource : TypedResource
     }
 
     /// <inheritdoc/>
+    /// <remarks>
+    /// <para>A new SMOD is the one that TS4 MorphMaker makes (legacy_references/TS4MorphMaker/src/SMOD.cs lines
+    /// 89-105): ContexData version 3, one public key, no external or delay-load key, the object entry (44, 72),
+    /// version 0x90 (<see cref="SubRegionVersion"/>, so <see cref="SubRegion"/> can be set at once), gender none,
+    /// region <see cref="SimRegion.Eyes"/>, sub-region <see cref="SimSubRegion.None"/>, the link tag 0 (no BGEO), the
+    /// three keys 0:0:0 and no bone entries.</para>
+    /// <para>The public key is the resource's own key, where MorphMaker writes the key 0:0:0 (SMOD.cs line 92): every
+    /// SMOD of the game install (2,032 distinct contents) and of the sample mods (57) holds its own key there, so the
+    /// game decides. The sculpt wrapper does the same.</para>
+    /// <para>Planned difference from legacy: s4pi makes a new SMOD with every field 0, a ContexData with no key and
+    /// no object entry (SimModifierResource.cs lines 49, 103 and 137-138), and TS4Tools 0.7.0 did the same. The reader
+    /// still reads such a file (see <see cref="Parse"/>).</para>
+    /// </remarks>
     protected override void InitializeDefaults()
     {
-        ContextData = new ContextData();
-        _version = 0;
-        _gender = 0;
-        _region = 0;
-        _subRegion = 0;
-        _linkTag = 0;
+        ContextData = new ContextData { Version = 3 };
+        ContextData.PublicKeys.Add(Key);
+        // The writer computes the entry again; this is the value that it writes for the defaults: the body at
+        // 20 + 16 + 8 = 44, with 16 + 4 + 48 + 4 = 72 bytes (SMOD.cs lines 96 and 140-141).
+        ContextData.ObjectData.Add(new ContextObjectEntry(44, 72));
+        _version = SubRegionVersion;
+        _gender = AgeGenderFlags.None;
+        _region = SimRegion.Eyes;
+        _subRegion = SimSubRegion.None;
+        _keptLinkTag = null;
         _bonePoseKey = default;
         _deformerMapShapeKey = default;
         _deformerMapNormalKey = default;

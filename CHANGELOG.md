@@ -282,8 +282,8 @@ The files of external edits and the commands that open a folder or a page (#377)
     `ClearSwatchColors`, `AddTag`, `SetTag`, `RemoveTag` and `ClearTags`, and `MaxSwatchColors` is 255. All 2,964 game
     presets with data give back their bytes, and 44 more are empty (a scan of December 2026).
   - `SimModifierResource` (SMOD): `SubRegion` has the type `SimSubRegion` and was a `uint`. Its setter refuses a value
-    other than `None` while `Version` is below 144 (`InvalidOperationException`): a new SMOD has version 0, so set
-    `Version` first. A change of `Version` to below 144 refuses while `SubRegion` is not `None`. Before, the value was
+    other than `None` while `Version` is below 144 (`InvalidOperationException`): set `Version` first. A new SMOD has
+    version 144 (see below). A change of `Version` to below 144 refuses while `SubRegion` is not `None`. Before, the value was
     dropped on save. `SetBoneEntry` compares the multiplier by its bits. The reader refuses a ContexData with two or more
     object entries, or with an entry that does not cover the body, and it refuses bytes after the bone list. Before, it
     kept any entries and dropped such bytes on save. All 2,032 distinct SMODs of the game and the 57 SMODs of the sample
@@ -293,6 +293,18 @@ The files of external edits and the commands that open a folder or a page (#377)
     reports such a file as `roundtrip-mismatch`. The writer computes the object entry again, so an edit of
     `ContextData.ObjectData` does not survive. Before, an added bone entry or a `Version` change across 144 left a wrong
     body length.
+  - `SimModifierResource` (SMOD): a new SMOD (from an empty resource or `CreateEmpty`) is the one that TS4 MorphMaker
+    makes: ContexData version 3 with the resource's own key as the one public key and one object entry, `Version` 144
+    (0x90), the region `Eyes`. Before, every field was 0, the ContexData had no key and no object entry, and code had to
+    set `Version` to 144 before `SubRegion`. Code that relied on version 0 sets `Version` itself. The public key is the
+    resource's own key where MorphMaker writes 0:0:0, because every game and sample mod SMOD holds its own key.
+  - `SimModifierResource.LinkTag` is derived from `ContextData.DelayLoadKeys`, as TS4 MorphMaker writes it: 0x30000001
+    (`BlendGeometryLinkTag`) when the list holds a key, else 0. Before, the writer wrote the stored value, so a change of
+    the delay-load keys needed a change of `LinkTag` too. The setter now takes only the current or the derived value and
+    throws `InvalidOperationException` for any other: code that sets the link tag adds or removes the BGEO key instead.
+    A file whose stored link tag is not the derived value keeps it while the delay-load keys are present or absent as
+    in the file, so that the unedited resource gives back its bytes. Every SMOD of the game (2,032 distinct) and of the
+    sample mods (57) stores the derived value, so none of them changes.
   - `DeformerMapResource` (DMAP): `ScanLine.ScanLineDataSize` is read-only, computed from the content, and has the type
     `int`. It was a settable `ushort`, so a compressed line whose data changed wrote the old size, and the file read
     back with lost or shifted bytes. The writer throws `InvalidOperationException` for a line whose `NumIndexes`
@@ -467,7 +479,9 @@ The files of external edits and the commands that open a folder or a page (#377)
 
 - New API for #140. `SculptResource` has `Version` (`ShortVersion` 96 or `FullVersion` 176), `AgeGender`, `Region`,
   `SubRegion`, `LinkTag`, `TextureKey`, `SpecularKey`, `BumpMapKey`, `Unknown`, `DeformerMapShapeKey`,
-  `DeformerMapNormalKey`, `BoneDeltaKey`, `BoneEntries` and `ContextData`. `BoneEntries` is read-only and changes
+  `DeformerMapNormalKey`, `BoneDeltaKey`, `BoneEntries` and `ContextData`. `LinkTag` is read-only and derived from
+  `ContextData.DelayLoadKeys` (0x30000001 with a BGEO key, else 0), as TS4 MorphMaker writes it; a file with another
+  stored value keeps it while the delay-load keys are present or absent as in the file. `BoneEntries` is read-only and changes
   through `AddBoneEntry`, `SetBoneEntry`, `RemoveBoneEntry` and `ClearBoneEntries`. `Version` takes 96 or 176 only.
   Version 96 has no sub-region, specular, bump map or bone delta key and no bone entries: their setters refuse another
   value than the absent value on version 96, and a change to 96 refuses while one of them has another value or a bone
