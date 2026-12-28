@@ -77,7 +77,7 @@ public static class DeformerMapImageConverter
         for (int row = 0; row < height; row++)
         {
             var scan = map.ScanLines[row];
-            // A line with OtherFlag (a flag of 3 or more before version 7) holds no pixel data either. MorphMaker's
+            // A line with OtherFlag (a flag of 3 or more, before version 7 and in version 8) holds no pixel data either. MorphMaker's
             // ToBitMap writes no pixel for such a line (DMAP.cs lines 489-593 handle only None, RLE and NoData), so
             // the rows after it shift; s4pi reads such a line as compressed. Planned difference from legacy: this
             // code gives the row 0x80 (no delta), as for an empty line, so the image keeps its size and row order.

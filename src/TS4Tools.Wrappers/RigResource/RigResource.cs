@@ -425,7 +425,7 @@ public sealed class RigResource : TypedResource
         catch (ResourceFormatException ex)
         {
             throw new InvalidOperationException(
-                $"RIG raw Granny data of {_rawGrannyData.Length} bytes cannot be written: it starts with the Clear version {ClearVersionOf(_rawGrannyData)}, and the reader refuses it as a Clear rig ({ex.Message}). Set other raw data, or read the rig as the Clear format.",
+                $"RIG raw Granny data of {_rawGrannyData.Length} bytes cannot be written: it starts with the Clear version {ClearVersionOf(_rawGrannyData)}, and the reader refuses it as a Clear rig ({ex.Message}). Correct the data so that the Clear reading reads it, or set raw data that does not start with the version 3.1, 3.2, 4.1 or 4.2.",
                 ex);
         }
 
@@ -555,9 +555,9 @@ public sealed class RigResource : TypedResource
     /// state. A name or a count above the limits of the reader then gives a file that this reader refuses. This writer
     /// refuses such a state with <see cref="InvalidOperationException"/> and names the property to change. The writer
     /// takes any version for the compact layout, because the reader reads the compact layout of every version (see
-    /// <see cref="Parse"/>). It refuses the extended layout for a version other than 4.1 or 4.2: the reader reads the
-    /// extended layout only for those versions, as s4pi does, so such a rig would read back with other values or as
-    /// raw Granny data.
+    /// <see cref="Parse"/>). It refuses the extended layout for major 4 with a minor other than 1 or 2 and for a major
+    /// above 4: the reader reads the extended layout only for 4.1 and 4.2, as s4pi does, so such a rig would read back
+    /// with other values or as raw Granny data. Below major 4 the layout changes nothing.
     /// </remarks>
     private void ValidateClear()
     {

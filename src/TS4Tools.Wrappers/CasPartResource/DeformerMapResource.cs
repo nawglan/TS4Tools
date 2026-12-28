@@ -20,7 +20,8 @@ namespace TS4Tools.Wrappers.CasPartResource;
 /// <see cref="RobeChannel.Present"/>; scan lines may be empty (<see cref="ScanLine.IsEmpty"/>: 3 bytes, no
 /// robe-channel byte, no pixel data), and the flag of a line is 0, 1 or 2. Before version 7 a line with flag 2 is
 /// empty only when its stored size is 3 (see the remarks of <see cref="ScanLine"/>).</item>
-/// <item>8: the layout of version 7.</item>
+/// <item>8: the layout of version 7, and a line with a flag of 3 or more (<see cref="ScanLine.OtherFlag"/>), which
+/// versions 7 and 9 refuse.</item>
 /// <item>9: <see cref="B1"/>, <see cref="B2"/>, <see cref="B3"/> (bytes) after <see cref="IsShapeOrNormals"/>.
 /// <see cref="B1"/> is the byte count of one pixel layer of a scan line, uncompressed or compressed (3 or 4 in the game).</item>
 /// </list>
@@ -69,13 +70,13 @@ namespace TS4Tools.Wrappers.CasPartResource;
 /// you raise the version. Where the MorphMaker writer drops a species or a range that a lower version does not store,
 /// this writer refuses it (see <see cref="Version"/>): a change from 7 to 6 refuses to save until the ranges are 0
 /// again, and a change to 5 or lower also until <see cref="Species"/> is <see cref="Species.Invalid"/>.</item>
-/// <item>A flag of 3 or more from version 7. The scan line reader of MorphMaker is the same for every version (lines
-/// 341-376), so it reads such a line as 4 bytes in version 7, 8 and 9 too. This reader refuses the flag from version
-/// 7 (<see cref="InvalidDataException"/>), as it did in TS4Tools 0.7.0: a reading keeps every check of the TS4Tools
-/// reader (DECISIONS.md D-0025). The 1,292 version 7 and 18 version 9 resources of the game hold only the flags 0, 1
-/// and 2. No map of version 8 is known, so for version 8 the check is kept with no game data behind it. Before
-/// version 7 the reader had no such check (s4pi reads the flag as a Boolean), so there the line is read as MorphMaker
-/// reads it (<see cref="ScanLine.OtherFlag"/>).</item>
+/// <item>A flag of 3 or more in version 7 and 9. The scan line reader of MorphMaker is the same for every version
+/// (lines 341-376), so it reads such a line as 4 bytes in these versions too. This reader refuses the flag in version
+/// 7 and 9 (<see cref="InvalidDataException"/>), as it did in TS4Tools 0.7.0: a reading keeps every check of the
+/// TS4Tools reader (DECISIONS.md D-0025). The 1,292 version 7 and 18 version 9 resources of the game hold only the
+/// flags 0, 1 and 2. TS4Tools 0.7.0 read no map of version 6 or 8 and had no such check before version 7 (s4pi
+/// reads the flag as a Boolean), so in version 8 and before version 7 the line is read as MorphMaker reads it
+/// (<see cref="ScanLine.OtherFlag"/>).</item>
 /// </list>
 /// </remarks>
 public sealed class DeformerMapResource : TypedResource
@@ -439,22 +440,24 @@ public sealed class DeformerMapResource : TypedResource
                 throw new InvalidDataException($"Invalid width: {width}");
         }
 
-        // From version 7 a scan line has the flag 0, 1 or 2, and 2 is always the empty line of 3 bytes: the game data
-        // of version 7 and 9 shows these flags, and the reader refuses another flag, as in TS4Tools 0.7.0. Version 8
-        // takes the same rules, because MorphMaker gives it the header of version 7. No map of version 8 is known, so
-        // no game data stands behind that, and MorphMaker itself reads a flag of 3 or more in every version: the
-        // class remarks state this planned difference. Version 6 keeps the
+        // From version 7 the flag 2 is always the empty line of 3 bytes. In version 7 and 9 a scan line has the flag
+        // 0, 1 or 2: the game data of these versions shows only these flags, and the reader refuses another flag, as
+        // in TS4Tools 0.7.0 (the class remarks state this planned difference from MorphMaker). Version 8 has the
+        // header and the empty line of version 7, as MorphMaker gives them. No map of version 8 is known and
+        // TS4Tools 0.7.0 did not read the version, so no game data and no earlier check decides a flag of 3 or
+        // more there: it is read as MorphMaker reads it in every version (ScanLine.OtherFlag). Version 6 keeps the
         // rules before version 7, where the stored size tells an empty line from a compressed line with flag 2 (see
         // ScanLine.Parse): MorphMaker reads flag 2 as NoData in version 6 too (DMAP.cs lines 344-349), which is the
         // empty line of 3 bytes, and its code holds no other rule for version 6.
         bool allowEmpty = Version >= VersionRanges;
+        bool refuseOtherFlag = RefusesOtherFlag(Version);
         int bytesPerLayer = BytesPerLayer;
         for (int i = 0; i < numScanLines; i++)
         {
             ScanLine scanLine;
             try
             {
-                scanLine = ScanLine.Parse(data, ref offset, (int)width, bytesPerLayer, allowEmpty);
+                scanLine = ScanLine.Parse(data, ref offset, (int)width, bytesPerLayer, allowEmpty, refuseOtherFlag);
             }
             catch (InvalidDataException ex)
             {
@@ -515,15 +518,15 @@ public sealed class DeformerMapResource : TypedResource
             throw new InvalidOperationException("DMAP ScanLines is null. Set it to a list of scan lines.");
         // Every version stores an empty line (3 bytes, flag 2). Before version 7 the reader takes it from its stored
         // size, so the writer refuses it in no version (see the remarks of ScanLine). A line with OtherFlag (a flag of
-        // 3 or more, 4 bytes) only versions before 7 store: from version 7 the reader refuses such a flag.
+        // 3 or more, 4 bytes) is stored in every version but 7 and 9, where the reader refuses such a flag.
         for (int i = 0; i < ScanLines.Count; i++)
         {
             var line = ScanLines[i]
                 ?? throw new InvalidOperationException($"DMAP scan line {i} is null. Remove it or set a scan line.");
             // OtherFlag 1 and 2 are refused in every version by ValidateForWrite below, with their own way out.
-            if (line.OtherFlag >= 3 && Version >= VersionRanges)
+            if (line.OtherFlag >= 3 && RefusesOtherFlag(Version))
                 throw new InvalidOperationException(
-                    $"DMAP scan line {i}: OtherFlag is {line.OtherFlag}, but from version 7 the flag of a line is 0, 1 or 2, and version {Version} cannot store it. Set OtherFlag to 0 (and give the line the fields of its kind), or set Version to 6 or lower.");
+                    $"DMAP scan line {i}: OtherFlag is {line.OtherFlag}, but in version 7 and 9 the flag of a line is 0, 1 or 2, and version {Version} cannot store it. Set OtherFlag to 0 (and give the line the fields of its kind), or set Version to 8, or to 6 or lower.");
             string? nullArray = line.UncompressedPixels is null ? nameof(ScanLine.UncompressedPixels)
                 : line.PixelPosIndexes is null ? nameof(ScanLine.PixelPosIndexes)
                 : line.DataPosIndexes is null ? nameof(ScanLine.DataPosIndexes)
@@ -736,6 +739,10 @@ public sealed class DeformerMapResource : TypedResource
         return (int)common;
     }
 
+    // Versions 7 and 9 refuse a scan line with a flag of 3 or more (see the class remarks). Every other version
+    // stores it as a line with OtherFlag.
+    private static bool RefusesOtherFlag(uint version) => version is VersionRanges or VersionLayerBytes;
+
     // Planned difference from legacy: s4pi has a single layout (DeformerMapResource.cs lines 67-121) with none of these
     // fields. TS4 MorphMaker writes the species from version 6 and the ranges from version 7 (DMAP.cs lines 262 and
     // 270-279) and drops them without notice for a lower version. This writer refuses a value that the version does not store and that
@@ -901,7 +908,10 @@ public enum RobeChannel : byte
 /// read the rest as the next line, so its reading does not read a file with such a line.</item>
 /// </list>
 /// The writer stores an empty line in every version and a line with <see cref="OtherFlag"/> before version 7, so an
-/// unedited map gives back its bytes.
+/// unedited map gives back its bytes. Version 8 has the rules of version 7 for the flags 0, 1 and 2, and a flag of 3
+/// or more with the stored size 4 is the same line with no data (<see cref="OtherFlag"/>). With another stored size
+/// such a line is refused in version 8: s4pi reads no map of that version, so there is no other reading. Versions 7
+/// and 9 refuse a flag of 3 or more (see the remarks of <see cref="DeformerMapResource"/>).
 /// </para>
 /// <para>
 /// Each kind of line stores only its own fields. An empty line stores no <see cref="IsCompressed"/>, no
@@ -958,13 +968,13 @@ public sealed class ScanLine
     /// <summary>
     /// The stored "is compressed" value of a line whose value names no kind of line (3 to 255), or 0 for every other
     /// line. Such a line is 4 bytes: the stored size 4, this value and the <see cref="RobeChannel"/> byte, with no
-    /// pixel data. Only versions before 7 store it, as TS4 MorphMaker reads and writes it (see the remarks of
-    /// <see cref="ScanLine"/>). The image of such a line is 0x80 (no delta), as for an empty line.
+    /// pixel data. Version 8 and the versions before 7 store it, as TS4 MorphMaker reads and writes it (see the remarks
+    /// of <see cref="ScanLine"/>). The image of such a line is 0x80 (no delta), as for an empty line.
     /// </summary>
     /// <remarks>
     /// The writer refuses a value of 1 or 2 (set <see cref="IsCompressed"/> or <see cref="IsEmpty"/> instead), a value
-    /// other than 0 together with <see cref="IsEmpty"/> or <see cref="IsCompressed"/>, and a value other than 0 from
-    /// version 7, where the flag of a line is 0, 1 or 2 (<see cref="InvalidOperationException"/>).
+    /// other than 0 together with <see cref="IsEmpty"/> or <see cref="IsCompressed"/>, and a value other than 0 in
+    /// version 7 and 9, where the flag of a line is 0, 1 or 2 (<see cref="InvalidOperationException"/>).
     /// </remarks>
     public byte OtherFlag { get; set; }
 
@@ -1021,7 +1031,18 @@ public sealed class ScanLine
     /// of 3 or more with the stored size 4 is a line with no data (<see cref="OtherFlag"/>), as TS4 MorphMaker reads
     /// them, and any other value than 0 is a compressed line, as s4pi reads it.
     /// </param>
-    public static ScanLine Parse(ReadOnlySpan<byte> data, ref int offset, int width, int bytesPerLayer, bool allowEmpty)
+    /// <remarks>
+    /// With <paramref name="allowEmpty"/> true this overload refuses a value of 3 or more, the rule of version 7 and
+    /// 9. <see cref="DeformerMapResource"/> reads such a line of version 8 as a line with <see cref="OtherFlag"/>.
+    /// </remarks>
+    public static ScanLine Parse(ReadOnlySpan<byte> data, ref int offset, int width, int bytesPerLayer, bool allowEmpty) =>
+        Parse(data, ref offset, width, bytesPerLayer, allowEmpty, refuseOtherFlag: allowEmpty);
+
+    // refuseOtherFlag: a value of 3 or more is refused (version 7 and 9). With allowEmpty true and refuseOtherFlag
+    // false (version 8) such a value with the stored size 4 is a line with OtherFlag, and with another size it is
+    // refused.
+    internal static ScanLine Parse(
+        ReadOnlySpan<byte> data, ref int offset, int width, int bytesPerLayer, bool allowEmpty, bool refuseOtherFlag)
     {
         var scanLine = new ScanLine { Width = width };
 
@@ -1031,7 +1052,7 @@ public sealed class ScanLine
         int storedSize = BinaryPrimitives.ReadUInt16LittleEndian(data[offset..]);
         byte flag = data[offset + 2];
 
-        if (allowEmpty && flag > EmptyFlag)
+        if (refuseOtherFlag && flag > EmptyFlag)
             throw new InvalidDataException($"Invalid scan line compression value: {flag}");
 
         // Before version 7 the reading of TS4 MorphMaker comes first, and the stored size decides which reading reads
@@ -1055,11 +1076,14 @@ public sealed class ScanLine
         //   s4pi fails on them. They are refused, as the version 7 reader refuses an empty line of another size.
         // Planned difference from legacy: s4pi cannot read these two lines with no data before version 7 (its reader
         // throws), and this reader takes them, as MorphMaker does, so that such a map opens and gives back its bytes.
-        if (!allowEmpty && flag > EmptyFlag && storedSize < MinCompressedLineDataSize)
+        // Version 8 (allowEmpty with a flag of 3 or more that is not refused): the same line of 4 bytes. s4pi reads no
+        // map of version 8, so a line of another size has no other reading and is refused.
+        if (flag > EmptyFlag && (allowEmpty || storedSize < MinCompressedLineDataSize))
         {
             if (storedSize != OtherFlagLineDataSize)
-                throw new InvalidDataException(
-                    $"Scan line with compression value {flag} has data size {storedSize}: a line with no data has {OtherFlagLineDataSize} and a compressed line at least {MinCompressedLineDataSize}");
+                throw new InvalidDataException(allowEmpty
+                    ? $"Scan line with compression value {flag} has data size {storedSize}: a line with no data has {OtherFlagLineDataSize}"
+                    : $"Scan line with compression value {flag} has data size {storedSize}: a line with no data has {OtherFlagLineDataSize} and a compressed line at least {MinCompressedLineDataSize}");
             if (offset + OtherFlagLineDataSize > data.Length)
                 throw new InvalidDataException("Unexpected end of data while parsing scan line header");
             scanLine.OtherFlag = flag;

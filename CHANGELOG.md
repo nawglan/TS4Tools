@@ -390,8 +390,10 @@ The files of external edits and the commands that open a folder or a page (#377)
     byte, and a save gives back its bytes. Before, also in 0.7.0, the reader took it for a compressed line and refused
     it, because a compressed line has at least 5 bytes. The reader refuses such a flag with a stored size of 0 to 3
     (`InvalidDataException`), and a flag of 3 or more with the size of a compressed line is still a compressed line.
+    A map of version 8 reads such a line of 4 bytes in the same way, and refuses the flag with another stored size.
+    Versions 7 and 9 refuse a flag of 3 or more, as in 0.7.0.
     The writer refuses an `OtherFlag` of 1 or 2, an `OtherFlag` on an empty or compressed line, and an `OtherFlag`
-    from version 7 (`InvalidOperationException`). `DeformerMapImageConverter.ToImage` gives such a line 0x80 (no
+    in version 7 or 9 (`InvalidOperationException`). `DeformerMapImageConverter.ToImage` gives such a line 0x80 (no
     delta). No game map has such a line.
   - `BondBlock` (BOND): a new block has `Version` 1. It was 4. All 2,036 BOND resources of the game have version 1.
     A new `SlotAdjustment` has every value 0, as a new `BoneAdjust` of TS4 MorphMaker: scale (0, 0, 0) and quaternion

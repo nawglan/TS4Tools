@@ -119,7 +119,8 @@ cases, each stated in the code:
 - A DMAP before version 7 with a scan-line flag of 2 or more and the size of a compressed line (5 bytes or more):
   the reader takes the line as compressed, as s4pi does (`ReadBoolean`), and the writer stores the flag as 1. The
   MorphMaker reading does not read such a line (D-0024). A flag 2 line of 3 bytes is an empty line, and a line of 4
-  bytes with a flag of 3 or more is a line with a robe byte and no data, both as TS4 MorphMaker reads them. The
+  bytes with a flag of 3 or more is a line with a robe byte and no data, both as TS4 MorphMaker reads them (the
+  second one also in version 8, and not in version 7 and 9, where the reader refuses the flag as before). The
   writer stores those two kinds as they were read, so they give back their bytes.
 - A GEOM with the TGI offset that TS4 MorphMaker writes: the reader accepts it, and the writer stores the real
   offset. MorphMaker also stores a chunk length in the RCOL index that is too small by the same amount, and the writer stores
@@ -233,9 +234,12 @@ Decision:
     reader takes the MorphMaker reading and keeps the flag (`ScanLine.OtherFlag`). With the size of a compressed line
     the MorphMaker reading does not read the map, so the s4pi reading stays, as for the flag 2. In an exported image
     such a line is 0x80, the value for no delta. MorphMaker writes no pixels for it, so its later rows move up: the
-    image here keeps each row at its place. From version 7 the reader refuses a flag of 3 or more, as TS4Tools 0.7.0
-    did, although MorphMaker reads such a line in every version: a reading keeps every check of the TS4Tools reader
-    (D-0025). The game maps of version 7 and 9 hold only the flags 0, 1 and 2, and no map of version 8 is known.
+    image here keeps each row at its place. In version 7 and 9 the reader refuses a flag of 3 or more, as TS4Tools
+    0.7.0 did, although MorphMaker reads such a line in every version: a reading keeps every check of the TS4Tools
+    reader (D-0025), and the game maps of version 7 and 9 hold only the flags 0, 1 and 2. Version 8 has no such
+    check to keep, because 0.7.0 did not read the version, and no map of version 8 is known. So a version 8 line
+    of 4 bytes with such a flag is read as MorphMaker reads it, and with another stored size it is refused, because
+    s4pi reads no map of version 8.
   - A new DMAP has version 7 and the ranges -0.75 and 1.5, as MorphMaker makes it. It had version 1, which no map
     of the game has.
   - The format of a RIG. s4pi takes a rig as the Clear format only for version 3 or 4 with minor 1 or 2, and passes

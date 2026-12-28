@@ -1766,13 +1766,15 @@ public class DeformerMapResourceTests
     }
 
     [Fact]
-    public void Version8_FollowsTheScanLineRulesOfVersion7()
+    public void Version8_FollowsTheEmptyLineRuleOfVersion7_AndTakesAFlagOf3OnlyForALineOf4Bytes()
     {
         var data = (byte[])Version8WithScanLines.Clone();
-        data[59 + 16 + 2] = 3; // the flag of line 1
+        data[59 + 16 + 2] = 3; // the flag of line 1, a line of 17 bytes
 
+        // A flag of 3 or more is the line of 4 bytes that TS4 MorphMaker reads (see the Version8_LineWithAFlagOf3
+        // tests). s4pi reads no map of version 8, so a line of another size has no other reading.
         FluentActions.Invoking(() => new DeformerMapResource(TestKey, data)).Should().Throw<InvalidDataException>()
-            .WithMessage("DMAP scan line 1: Invalid scan line compression value: 3");
+            .WithMessage("DMAP scan line 1: Scan line with compression value 3 has data size 17: a line with no data has 4");
 
         data[59 + 16 + 2] = 2;
         FluentActions.Invoking(() => new DeformerMapResource(TestKey, data)).Should().Throw<InvalidDataException>()
@@ -2014,16 +2016,72 @@ public class DeformerMapResourceTests
     }
 
     [Fact]
-    public void Writer_LineWithOtherFlag_IsRefusedFromVersion7()
+    public void Writer_LineWithOtherFlag_IsRefusedInVersion7()
     {
         var map = new DeformerMapResource(TestKey, BuildVersion5Map(14, maxCol: 1, maxRow: 1, DroppedLineOfWidth2, OtherFlagLine));
         map.Version = 7;
 
         FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>()
-            .WithMessage("DMAP scan line 1: OtherFlag is 3, but from version 7 the flag of a line is 0, 1 or 2, and version 7 cannot store it. Set OtherFlag to 0 (and give the line the fields of its kind), or set Version to 6 or lower.");
+            .WithMessage("DMAP scan line 1: OtherFlag is 3, but in version 7 and 9 the flag of a line is 0, 1 or 2, and version 7 cannot store it. Set OtherFlag to 0 (and give the line the fields of its kind), or set Version to 8, or to 6 or lower.");
 
         map.Version = 6;
         map.Data.Length.Should().Be(39 + 4 + 14);
+    }
+
+    // Version 8: TS4Tools 0.7.0 did not read it and no game map has it, so a flag of 3 or more is read as TS4
+    // MorphMaker reads it in every version (DMAP.cs lines 341-376), as before version 7.
+    private static byte[] Version8MapWithAnOtherFlagLine()
+    {
+        var map = new DeformerMapResource(TestKey, BuildVersion5Map(14, maxCol: 1, maxRow: 1, DroppedLineOfWidth2, OtherFlagLine));
+        map.Version = 8;
+        return map.Data.ToArray();
+    }
+
+    [Fact]
+    public void Version8_LineWithAFlagOf3_IsALineWithOtherFlag_AndRoundTrips()
+    {
+        var data = Version8MapWithAnOtherFlagLine();
+        // The header of version 7 (species and two ranges: 4 + 8 bytes more than version 5), then the two lines
+        data.Length.Should().Be(39 + 12 + 14);
+        data[^4..].Should().Equal(OtherFlagLine);
+
+        var map = new DeformerMapResource(TestKey, data);
+
+        map.Version.Should().Be(8u);
+        map.ScanLines[1].OtherFlag.Should().Be(3);
+        map.ScanLines[1].RobeChannel.Should().Be(RobeChannel.IsCopy);
+        map.Data.ToArray().Should().Equal(data);
+    }
+
+    [Theory]
+    [InlineData((byte)3, "DMAP scan line 1: Scan line with compression value 3 has data size 3: a line with no data has 4")]
+    [InlineData((byte)5, "DMAP scan line 1: Scan line with compression value 3 has data size 5: a line with no data has 4")]
+    public void Version8_LineWithAFlagOf3AndAnotherSize_IsRefused(byte size, string message)
+    {
+        var data = Version8MapWithAnOtherFlagLine();
+        data[^4] = size;
+
+        FluentActions.Invoking(() => new DeformerMapResource(TestKey, data)).Should().Throw<InvalidDataException>()
+            .WithMessage(message);
+    }
+
+    [Theory]
+    [InlineData((byte)7)]
+    [InlineData((byte)9)]
+    public void Version7And9_LineWithAFlagOf3_IsRefused(byte version)
+    {
+        // The same bytes with the version of a map that the game has: the check of TS4Tools 0.7.0 stays.
+        var data = Version8MapWithAnOtherFlagLine();
+        if (version == 9)
+        {
+            // Version 9 has three more bytes after the shape-or-normals byte (B1 = 3 bytes for each layer). From
+            // version 6 the species comes before the physique byte, so they are at offset 22.
+            data = [.. data[..22], 3, 0, 0, .. data[22..]];
+        }
+        data[0] = version;
+
+        FluentActions.Invoking(() => new DeformerMapResource(TestKey, data)).Should().Throw<InvalidDataException>()
+            .WithMessage("DMAP scan line 1: Invalid scan line compression value: 3");
     }
 
     [Theory]
@@ -2052,9 +2110,13 @@ public class DeformerMapResourceTests
 
         // The way out that the message names
         map.ScanLines[0] = flag == 1
-            ? new ScanLine { IsCompressed = true, NumIndexes = 1, PixelPosIndexes = [0], DataPosIndexes = [0], RleArrayOfPixels = [1, 0x80] }
+            // One run of 2 pixels with one layer for the width 2, and the index table of 2 entries that a line has
+            ? new ScanLine { IsCompressed = true, RobeChannel = RobeChannel.Dropped, NumIndexes = 2, PixelPosIndexes = [0, 0], DataPosIndexes = [0, 0], RleArrayOfPixels = [2, 0x80, 0x80, 0x80] }
             : new ScanLine { IsEmpty = true };
-        new DeformerMapResource(TestKey, map.Data).ScanLines.Should().ContainSingle();
+        var written = new DeformerMapResource(TestKey, map.Data);
+        written.ScanLines.Should().ContainSingle();
+        // The image export reads the line, so the line is a valid one
+        DeformerMapImageConverter.ToImage(written, DeformerMapImageType.Skin).Should().NotBeNull();
     }
 
     [Fact]
