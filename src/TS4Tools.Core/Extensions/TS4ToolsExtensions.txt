@@ -140,8 +140,8 @@
 0x346CB93E  TDCH   .bnry
 ; 0x3A1E944E Path.
 0x3A1E944E  PATH   .bnry
-; 0x9D1AB874: RCOL with one chunk that has no tag. TS4 MorphMaker names the type Sculpt (enum ResourceTypes in
-; src/Enums.cs line 247, class src/Sculpt.cs).
+; 0x9D1AB874 Sculpt: a ContexData header (the same bytes as an RCOL with one chunk that has no tag), then the body.
+; TS4 MorphMaker names the type Sculpt (enum ResourceTypes in src/Enums.cs line 247, class src/Sculpt.cs).
 0x9D1AB874  SCLP   .bnry
 ; 0xA7815676 CasColorPalette, 0xFD57A8D7 ColorTimelineData.
 0xA7815676  CPAL   .bnry

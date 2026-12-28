@@ -1,0 +1,580 @@
+using AwesomeAssertions;
+using TS4Tools.Resources;
+using TS4Tools.Wrappers.CasPartResource;
+using Xunit;
+
+namespace TS4Tools.Wrappers.Tests.CasPartResource;
+
+/// <summary>
+/// Tests for <see cref="SculptResource"/>.
+///
+/// LEGACY ANALYSIS:
+/// - s4pi has no code for type 0x9D1AB874 (not in Extensions.txt, no handler).
+/// - TS4 MorphMaker: legacy_references/TS4MorphMaker/src/Sculpt.cs lines 67-95 (reader) and 142-171 (writer), type in
+///   legacy_references/TS4MorphMaker/src/Enums.cs line 247.
+/// - Outer header = ContexData (legacy_references/Sims4Tools/s4pi Wrappers/MiscellaneousResource/SimModifierResource.cs
+///   lines 89-143).
+/// - The two body layouts (version 176 with 0 or 2 bone entries, version 96) come from a walk over all 3,542 sculpt
+///   resources of the game install (see the class remarks). Fixtures are synthetic and built in code in that shape.
+///   The only values taken from game data are single field values: the key types (0x3453CF95 texture, 0xBA856C78
+///   specular, 0x00B2D882 bump map, 0xDB43E069 deformer maps, 0x0355E0A6 bone delta, 0x067CAA11 BGEO), the link tag
+///   0x30000001 and the two bone hashes 0x30DAC3D0 and 0xF7374DFC. All other values are made up.
+/// </summary>
+public class SculptResourceTests
+{
+    private static readonly ResourceKey TestKey = new(SculptResource.TypeId, 0, 0x2D5F0A1B3C4E5F60);
+
+    // Key types of game data (see the class comment).
+    private const uint Rle2 = 0x3453CF95;
+    private const uint Rles = 0xBA856C78;
+    private const uint Dds = 0x00B2D882;
+    private const uint Dmap = 0xDB43E069;
+    private const uint BoneDelta = 0x0355E0A6;
+    private const uint Bgeo = 0x067CAA11;
+    private const uint LinkTagWithBgeo = 0x30000001;
+    private const uint BoneHashA = 0x30DAC3D0;
+    private const uint BoneHashB = 0xF7374DFC;
+
+    private static readonly ResourceKey Texture = new(Rle2, 0, 0x1111111111111111);
+    private static readonly ResourceKey Specular = new(Rles, 0, 0x2222222222222222);
+    private static readonly ResourceKey Bump = new(Dds, 0, 0x3333333333333333);
+    private static readonly ResourceKey Shape = new(Dmap, 0, 0x4444444444444444);
+    private static readonly ResourceKey Normal = new(Dmap, 0, 0x5555555555555555);
+    private static readonly ResourceKey Delta = new(BoneDelta, 0, 0x6666666666666666);
+    private static readonly ResourceKey BgeoKey = new(Bgeo, 0, 0x7777777777777777);
+
+    /// <summary>The fields of one fixture, in the order of the version 176 layout.</summary>
+    private sealed record Body(
+        uint Version = SculptResource.FullVersion,
+        uint AgeGender = 0x307C,
+        uint Region = 9,
+        uint SubRegion = 2,
+        uint LinkTag = 0,
+        ResourceKey? TextureKey = null,
+        ResourceKey? SpecularKey = null,
+        ResourceKey? BumpKey = null,
+        byte Unknown = 0,
+        ResourceKey? ShapeKey = null,
+        ResourceKey? NormalKey = null,
+        ResourceKey? DeltaKey = null,
+        (uint Hash, float Multiplier)[]? Bones = null,
+        uint? BoneCountOverride = null);
+
+    private static void WriteKey(BinaryWriter w, ResourceKey key)
+    {
+        w.Write(key.Instance);
+        w.Write(key.ResourceType);
+        w.Write(key.ResourceGroup);
+    }
+
+    private static byte[] BuildBody(Body b)
+    {
+        var ms = new MemoryStream();
+        var w = new BinaryWriter(ms);
+        bool full = b.Version != SculptResource.ShortVersion;
+        w.Write(b.Version);
+        w.Write(b.AgeGender);
+        w.Write(b.Region);
+        if (full) w.Write(b.SubRegion);
+        w.Write(b.LinkTag);
+        WriteKey(w, b.TextureKey ?? default);
+        if (full)
+        {
+            WriteKey(w, b.SpecularKey ?? default);
+            WriteKey(w, b.BumpKey ?? default);
+        }
+        w.Write(b.Unknown);
+        WriteKey(w, b.ShapeKey ?? default);
+        WriteKey(w, b.NormalKey ?? default);
+        if (full)
+        {
+            WriteKey(w, b.DeltaKey ?? default);
+            var bones = b.Bones ?? [];
+            w.Write(b.BoneCountOverride ?? (uint)bones.Length);
+            foreach (var (hash, multiplier) in bones)
+            {
+                w.Write(hash);
+                w.Write(multiplier);
+            }
+        }
+        w.Flush();
+        return ms.ToArray();
+    }
+
+    /// <summary>Builds a resource the way game files are laid out: ContexData v3, the own key, 0 or 1 BGEO key, one object.</summary>
+    private static byte[] Build(
+        byte[] body,
+        bool withBgeo = false,
+        uint contextVersion = 3,
+        uint objectCount = 1,
+        int positionAdjust = 0,
+        int lengthAdjust = 0)
+    {
+        var ms = new MemoryStream();
+        var w = new BinaryWriter(ms);
+        w.Write(contextVersion);
+        w.Write(1u);                    // public keys
+        w.Write(0u);                    // external keys
+        w.Write(withBgeo ? 1u : 0u);    // delay-load keys
+        w.Write(objectCount);
+        WriteKey(w, TestKey);
+        if (withBgeo) WriteKey(w, BgeoKey);
+        int position = 20 + (withBgeo ? 32 : 16) + 8 * (int)objectCount;
+        for (uint i = 0; i < objectCount; i++)
+        {
+            w.Write((uint)(position + positionAdjust));
+            w.Write((uint)(body.Length + lengthAdjust));
+        }
+        w.Write(body);
+        w.Flush();
+        return ms.ToArray();
+    }
+
+    /// <summary>Version 176 with no bone entries and no BGEO key (2,416 game resources have this shape).</summary>
+    private static readonly Body FullNoBones = new(
+        TextureKey: Texture, SpecularKey: Specular, BumpKey: Bump, ShapeKey: Shape, NormalKey: Normal, DeltaKey: Delta);
+
+    /// <summary>Version 176 with the two bone entries and a BGEO key (378 game resources have this shape).</summary>
+    private static readonly Body FullTwoBones = FullNoBones with
+    {
+        LinkTag = LinkTagWithBgeo,
+        Bones = [(BoneHashA, 1.0f), (BoneHashB, -0.25f)],
+    };
+
+    /// <summary>Version 96 with a BGEO key (748 game resources have version 96).</summary>
+    private static readonly Body Short = new(
+        Version: SculptResource.ShortVersion, AgeGender: 0x2078, Region: 3, SubRegion: 0, LinkTag: LinkTagWithBgeo,
+        TextureKey: Texture, Unknown: 0, ShapeKey: Shape, NormalKey: Normal);
+
+    private static byte[] FixtureFullNoBones() => Build(BuildBody(FullNoBones));
+    private static byte[] FixtureFullTwoBones() => Build(BuildBody(FullTwoBones), withBgeo: true);
+    private static byte[] FixtureShort() => Build(BuildBody(Short), withBgeo: true);
+
+    public static TheoryData<string> Fixtures => ["full-no-bones", "full-two-bones", "short"];
+
+    private static byte[] Fixture(string name) => name switch
+    {
+        "full-no-bones" => FixtureFullNoBones(),
+        "full-two-bones" => FixtureFullTwoBones(),
+        "short" => FixtureShort(),
+        _ => throw new ArgumentException(name, nameof(name)),
+    };
+
+    [Fact]
+    public void Parse_Version176WithoutBones_ReadsEveryFieldAndRoundTrips()
+    {
+        var data = FixtureFullNoBones();
+
+        var r = new SculptResource(TestKey, data);
+
+        r.ContextData.Version.Should().Be(3u);
+        r.ContextData.PublicKeys.Should().Equal(TestKey);
+        r.ContextData.ExternalKeys.Should().BeEmpty();
+        r.ContextData.DelayLoadKeys.Should().BeEmpty();
+        r.ContextData.ObjectData.Should().Equal(new ContextObjectEntry(44, 121));
+        r.Version.Should().Be(SculptResource.FullVersion);
+        r.AgeGender.Should().Be((AgeGenderFlags)0x307C);
+        r.Region.Should().Be(SimRegion.Ears);
+        r.SubRegion.Should().Be(SimSubRegion.EarsDown);
+        r.LinkTag.Should().Be(0u);
+        r.TextureKey.Should().Be(Texture);
+        r.SpecularKey.Should().Be(Specular);
+        r.BumpMapKey.Should().Be(Bump);
+        r.Unknown.Should().Be(0);
+        r.DeformerMapShapeKey.Should().Be(Shape);
+        r.DeformerMapNormalKey.Should().Be(Normal);
+        r.BoneDeltaKey.Should().Be(Delta);
+        r.BoneEntries.Should().BeEmpty();
+        data.Length.Should().Be(44 + 121);
+        r.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void Parse_Version176WithTwoBones_ReadsEveryFieldAndRoundTrips()
+    {
+        var data = FixtureFullTwoBones();
+
+        var r = new SculptResource(TestKey, data);
+
+        r.ContextData.PublicKeys.Should().Equal(TestKey);
+        r.ContextData.ExternalKeys.Should().BeEmpty();
+        r.ContextData.DelayLoadKeys.Should().Equal(BgeoKey);
+        // The body starts after 20 bytes of counts, two keys and one object entry, and is 121 + 2 * 8 bytes long.
+        r.ContextData.ObjectData.Should().Equal(new ContextObjectEntry(60, 137));
+        r.Version.Should().Be(SculptResource.FullVersion);
+        r.AgeGender.Should().Be((AgeGenderFlags)0x307C);
+        r.Region.Should().Be(SimRegion.Ears);
+        r.SubRegion.Should().Be(SimSubRegion.EarsDown);
+        r.LinkTag.Should().Be(LinkTagWithBgeo);
+        r.TextureKey.Should().Be(Texture);
+        r.SpecularKey.Should().Be(Specular);
+        r.BumpMapKey.Should().Be(Bump);
+        r.Unknown.Should().Be(0);
+        r.DeformerMapShapeKey.Should().Be(Shape);
+        r.DeformerMapNormalKey.Should().Be(Normal);
+        r.BoneDeltaKey.Should().Be(Delta);
+        r.BoneEntries.Should().Equal(new SimModifierBoneEntry(BoneHashA, 1.0f), new SimModifierBoneEntry(BoneHashB, -0.25f));
+        r.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void Parse_Version96_ReadsEveryFieldAndRoundTrips()
+    {
+        var data = FixtureShort();
+
+        var r = new SculptResource(TestKey, data);
+
+        r.ContextData.PublicKeys.Should().Equal(TestKey);
+        r.ContextData.DelayLoadKeys.Should().Equal(BgeoKey);
+        r.ContextData.ObjectData.Should().Equal(new ContextObjectEntry(60, 65));
+        r.Version.Should().Be(SculptResource.ShortVersion);
+        r.AgeGender.Should().Be((AgeGenderFlags)0x2078);
+        r.Region.Should().Be(SimRegion.Cheeks);
+        r.LinkTag.Should().Be(LinkTagWithBgeo);
+        r.TextureKey.Should().Be(Texture);
+        r.Unknown.Should().Be(0);
+        r.DeformerMapShapeKey.Should().Be(Shape);
+        r.DeformerMapNormalKey.Should().Be(Normal);
+        // Version 96 has none of these fields: they keep their defaults.
+        r.SubRegion.Should().Be(SimSubRegion.None);
+        r.SpecularKey.Should().Be(default(ResourceKey));
+        r.BumpMapKey.Should().Be(default(ResourceKey));
+        r.BoneDeltaKey.Should().Be(default(ResourceKey));
+        r.BoneEntries.Should().BeEmpty();
+        r.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void Parse_NonZeroUnknownByte_IsKeptAndRoundTrips()
+    {
+        // The byte is 0 in all game data. The wrapper keeps it as read, as the neighbouring wrappers keep unknowns.
+        var data = Build(BuildBody(FullNoBones with { Unknown = 0x5A }));
+
+        var r = new SculptResource(TestKey, data);
+
+        r.Unknown.Should().Be(0x5A);
+        r.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void Parse_OutputOfMorphMakerWriter_ParsesAndRoundTrips()
+    {
+        // Hand-built in the order of legacy_references/TS4MorphMaker/src/Sculpt.cs lines 142-171 for a version 176 sculpt
+        // with no BGEO key: context version, counts 1/0/0/1 (line 151 writes the object count 1), the public key, the
+        // object entry (20 + 16 + 8 = 44, 121) of line 155-156, then the body with the link tag 0 of line 162 and the
+        // trailing uint32 0 of line 170 (here the bone count 0).
+        var ms = new MemoryStream();
+        var w = new BinaryWriter(ms);
+        w.Write(3u);
+        w.Write(1);
+        w.Write(0);
+        w.Write(0);
+        w.Write(1);
+        WriteKey(w, TestKey);
+        w.Write(44u);
+        w.Write(121u);
+        w.Write(0xB0u);
+        w.Write(0x2000u);   // age/gender
+        w.Write(0u);        // region (Eyes, the default of Sculpt.cs line 107)
+        w.Write(0u);        // sub-region
+        w.Write(0u);        // link tag: no BGEO key
+        WriteKey(w, new ResourceKey(Rle2, 0, 0));
+        WriteKey(w, new ResourceKey(Rles, 0, 0));
+        WriteKey(w, new ResourceKey(Dds, 0, 0));
+        w.Write((byte)0);
+        WriteKey(w, default);
+        WriteKey(w, default);
+        WriteKey(w, default);
+        w.Write(0u);
+        w.Flush();
+        var data = ms.ToArray();
+
+        var r = new SculptResource(TestKey, data);
+
+        r.Version.Should().Be(SculptResource.FullVersion);
+        r.AgeGender.Should().Be((AgeGenderFlags)0x2000);
+        r.TextureKey.Should().Be(new ResourceKey(Rle2, 0, 0));
+        r.BoneEntries.Should().BeEmpty();
+        r.Data.ToArray().Should().Equal(data);
+    }
+
+    [Theory]
+    [MemberData(nameof(Fixtures))]
+    public void Parse_EveryTruncation_IsRefused(string fixture)
+    {
+        // A plain truncation: the object entry no longer matches the data, or the header does not fit.
+        var data = Fixture(fixture);
+        for (int length = 1; length < data.Length; length++)
+        {
+            var cut = data[..length];
+            var act = () => new SculptResource(TestKey, cut);
+            act.Should().Throw<ResourceFormatException>($"a resource cut to {length} of {data.Length} bytes is damaged");
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Fixtures))]
+    public void Parse_EveryTruncatedBodyWithMatchingObjectEntry_IsRefusedByTheBoundedReads(string fixture)
+    {
+        // The object entry is made to match the cut body, so the reads of the body itself must find the end.
+        var r = new SculptResource(TestKey, Fixture(fixture));
+        var body = Fixture(fixture)[(int)r.ContextData.ObjectData[0].Position..];
+        bool withBgeo = r.ContextData.DelayLoadKeys.Count == 1;
+        for (int length = 1; length < body.Length; length++)
+        {
+            var data = Build(body[..length], withBgeo);
+            var act = () => new SculptResource(TestKey, data);
+            act.Should().Throw<ResourceFormatException>($"a body cut to {length} of {body.Length} bytes is damaged")
+                .Which.Should().NotBeOfType<UnsupportedResourceVersionException>();
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Fixtures))]
+    public void Parse_TrailingBytes_AreRefused(string fixture)
+    {
+        var r = new SculptResource(TestKey, Fixture(fixture));
+        var body = Fixture(fixture)[(int)r.ContextData.ObjectData[0].Position..];
+        bool withBgeo = r.ContextData.DelayLoadKeys.Count == 1;
+
+        // Inside the object entry: the body reads end before the data.
+        var inside = Build([.. body, 0, 0, 0, 0], withBgeo);
+        var insideAct = () => new SculptResource(TestKey, inside);
+        insideAct.Should().Throw<ResourceFormatException>().WithMessage("*unexpected bytes after the last field*");
+
+        // Outside the object entry: the entry no longer reaches the end of the data.
+        var outside = Build(body, withBgeo, lengthAdjust: -4).Concat(new byte[] { 0, 0, 0, 0 }).ToArray();
+        var outsideAct = () => new SculptResource(TestKey, outside);
+        outsideAct.Should().Throw<ResourceFormatException>().WithMessage("*does not follow*");
+    }
+
+    [Theory]
+    [InlineData(0u)]
+    [InlineData(0x5Fu)]
+    [InlineData(0x61u)]
+    [InlineData(0xAFu)]
+    [InlineData(0xB1u)]
+    public void Parse_OtherBodyVersion_IsRefusedAsUnsupported(uint version)
+    {
+        var data = Build(BuildBody(FullNoBones with { Version = version }));
+
+        var act = () => new SculptResource(TestKey, data);
+
+        act.Should().Throw<UnsupportedResourceVersionException>().Which.Version.Should().Be(version);
+    }
+
+    [Fact]
+    public void Parse_OtherContextVersion_IsRefusedAsUnsupported()
+    {
+        var data = Build(BuildBody(FullNoBones), contextVersion: 2);
+
+        var act = () => new SculptResource(TestKey, data);
+
+        act.Should().Throw<UnsupportedResourceVersionException>().Which.Version.Should().Be(2u);
+    }
+
+    [Theory]
+    [InlineData(3u)]
+    [InlineData(0xFFFFFFFFu)]
+    public void Parse_BoneCountLargerThanTheData_IsRefused(uint count)
+    {
+        // Two entries are present (16 bytes): a count of 3 or more does not fit.
+        var data = Build(BuildBody(FullTwoBones with { BoneCountOverride = count }), withBgeo: true);
+
+        var act = () => new SculptResource(TestKey, data);
+
+        act.Should().Throw<ResourceFormatException>();
+    }
+
+    [Theory]
+    [InlineData(0u)]
+    [InlineData(2u)]
+    public void Parse_ObjectCountOtherThanOne_IsRefused(uint objectCount)
+    {
+        var data = Build(BuildBody(FullNoBones), objectCount: objectCount);
+
+        var act = () => new SculptResource(TestKey, data);
+
+        act.Should().Throw<ResourceFormatException>().WithMessage("*object count*");
+    }
+
+    [Theory]
+    [InlineData(-1, 0)]
+    [InlineData(1, 0)]
+    [InlineData(0, 1)]
+    public void Parse_ObjectEntryThatDoesNotCoverTheBody_IsRefused(int positionAdjust, int lengthAdjust)
+    {
+        var data = Build(BuildBody(FullNoBones), positionAdjust: positionAdjust, lengthAdjust: lengthAdjust);
+
+        var act = () => new SculptResource(TestKey, data);
+
+        act.Should().Throw<ResourceFormatException>().WithMessage("*does not follow*");
+    }
+
+    [Fact]
+    public void Write_AfterBoneEdit_ComputesTheObjectEntryAgain()
+    {
+        var r = new SculptResource(TestKey, FixtureFullTwoBones());
+
+        r.BoneEntries.Add(new SimModifierBoneEntry(0x12345678, 0.5f));
+        var data = r.Data.ToArray();
+
+        // 121 fixed bytes plus 3 entries of 8 bytes, after the 60-byte header.
+        r.ContextData.ObjectData.Should().Equal(new ContextObjectEntry(60, 121 + 3 * 8));
+        data.Length.Should().Be(60 + 145);
+        var reread = new SculptResource(TestKey, data);
+        reread.BoneEntries.Should().HaveCount(3);
+        reread.BoneEntries[2].Should().Be(new SimModifierBoneEntry(0x12345678, 0.5f));
+        reread.ContextData.ObjectData.Should().Equal(new ContextObjectEntry(60, 145));
+    }
+
+    [Fact]
+    public void Write_LinkTagWithDelayLoadKey_KeepsItsValue()
+    {
+        // TS4 MorphMaker computes the link tag from the delay-load keys on write (Sculpt.cs line 162). This wrapper
+        // keeps the value as read, also when it does not follow that rule.
+        var r = new SculptResource(TestKey, FixtureFullTwoBones());
+        r.LinkTag.Should().Be(LinkTagWithBgeo);
+        r.Region = SimRegion.Nose;
+
+        new SculptResource(TestKey, r.Data).LinkTag.Should().Be(LinkTagWithBgeo);
+
+        r.LinkTag = 0;
+        var reread = new SculptResource(TestKey, r.Data);
+        reread.LinkTag.Should().Be(0u);
+        reread.ContextData.DelayLoadKeys.Should().Equal(BgeoKey);
+    }
+
+    public static TheoryData<string> FieldsOfFullVersion =>
+        [nameof(SculptResource.SubRegion), nameof(SculptResource.SpecularKey), nameof(SculptResource.BumpMapKey),
+         nameof(SculptResource.BoneDeltaKey), nameof(SculptResource.BoneEntries)];
+
+    [Theory]
+    [MemberData(nameof(FieldsOfFullVersion))]
+    public void Write_Version96WithAFieldOfVersion176_Throws(string field)
+    {
+        var r = new SculptResource(TestKey, FixtureShort());
+        switch (field)
+        {
+            case nameof(SculptResource.SubRegion): r.SubRegion = SimSubRegion.TailLong; break;
+            case nameof(SculptResource.SpecularKey): r.SpecularKey = Specular; break;
+            case nameof(SculptResource.BumpMapKey): r.BumpMapKey = Bump; break;
+            case nameof(SculptResource.BoneDeltaKey): r.BoneDeltaKey = Delta; break;
+            case nameof(SculptResource.BoneEntries): r.BoneEntries.Add(new SimModifierBoneEntry(BoneHashA, 1f)); break;
+        }
+
+        var act = () => r.Data;
+
+        act.Should().Throw<InvalidOperationException>().WithMessage($"*{field}*");
+    }
+
+    [Theory]
+    [InlineData(0x61u, 3u)]
+    [InlineData(0xB0u, 4u)]
+    public void Write_VersionWithoutALayout_Throws(uint version, uint contextVersion)
+    {
+        var r = new SculptResource(TestKey, FixtureFullNoBones());
+        r.Version = version;
+        r.ContextData.Version = contextVersion;
+
+        var act = () => r.Data;
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*can only be written*");
+    }
+
+    [Fact]
+    public void Write_ChangeOfVersion_WritesTheLayoutOfTheNewVersion()
+    {
+        // 176 to 96: once the fields that version 96 cannot hold are cleared, the body is 65 bytes.
+        var r = new SculptResource(TestKey, FixtureFullTwoBones());
+        r.Version = SculptResource.ShortVersion;
+        r.SubRegion = SimSubRegion.None;
+        r.SpecularKey = default;
+        r.BumpMapKey = default;
+        r.BoneDeltaKey = default;
+        r.BoneEntries.Clear();
+
+        var shortData = r.Data.ToArray();
+
+        r.ContextData.ObjectData.Should().Equal(new ContextObjectEntry(60, 65));
+        var reread = new SculptResource(TestKey, shortData);
+        reread.Version.Should().Be(SculptResource.ShortVersion);
+        reread.TextureKey.Should().Be(Texture);
+        reread.DeformerMapNormalKey.Should().Be(Normal);
+
+        // 96 to 176: the body gets the full layout with the default values.
+        reread.Version = SculptResource.FullVersion;
+        var fullData = reread.Data.ToArray();
+        reread.ContextData.ObjectData.Should().Equal(new ContextObjectEntry(60, 121));
+        new SculptResource(TestKey, fullData).DeformerMapShapeKey.Should().Be(Shape);
+    }
+
+    [Fact]
+    public void Setters_RaiseChangedOnlyWhenTheValueChanges()
+    {
+        var r = new SculptResource(TestKey, FixtureFullNoBones());
+        int changes = 0;
+        EventHandler handler = (_, _) => changes++;
+        r.Changed += handler;
+        try
+        {
+            r.Region = SimRegion.Ears;      // the same value
+            r.Region = SimRegion.Nose;
+            r.TextureKey = Texture;         // the same value
+            r.TextureKey = new ResourceKey(Rle2, 0, 1);
+        }
+        finally
+        {
+            r.Changed -= handler;
+        }
+
+        changes.Should().Be(2);
+        r.IsDirty.Should().BeTrue();
+    }
+
+    [Fact]
+    public void Factory_CreatesSculptResource()
+    {
+        var data = FixtureFullTwoBones();
+
+        var resource = new SculptResourceFactory().Create(TestKey, data);
+
+        resource.Should().BeOfType<SculptResource>();
+        resource.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void Registry_ResolvesTheTypeToTheSculptFactory()
+    {
+        var registry = ResourceHandlerRegistry.CreateDefault();
+
+        registry.GetWrapperType(SculptResource.TypeId).Should().Be<SculptResourceFactory>();
+        registry.CreateResource(TestKey, FixtureShort(), alwaysDefault: false).Should().BeOfType<SculptResource>();
+    }
+
+    [Fact]
+    public void EmptyData_InitializesDefaultsThatWriteAReadableResource()
+    {
+        // Defaults: the header of game data (version 3, the own key) and the body defaults of the TS4 MorphMaker
+        // constructor (Sculpt.cs lines 97-117: version 0xB0, region Eyes, RLE2/RLES/DDS key types with instance 0).
+        var r = (SculptResource)new SculptResourceFactory().CreateEmpty(TestKey);
+
+        r.ContextData.Version.Should().Be(3u);
+        r.ContextData.PublicKeys.Should().Equal(TestKey);
+        r.Version.Should().Be(SculptResource.FullVersion);
+        r.Region.Should().Be(SimRegion.Eyes);
+        r.SubRegion.Should().Be(SimSubRegion.None);
+        r.LinkTag.Should().Be(0u);
+        r.TextureKey.Should().Be(new ResourceKey(Rle2, 0, 0));
+        r.SpecularKey.Should().Be(new ResourceKey(Rles, 0, 0));
+        r.BumpMapKey.Should().Be(new ResourceKey(Dds, 0, 0));
+        r.BoneEntries.Should().BeEmpty();
+
+        var data = r.Data.ToArray();
+
+        data.Length.Should().Be(44 + 121);
+        r.ContextData.ObjectData.Should().Equal(new ContextObjectEntry(44, 121));
+        var reread = new SculptResource(TestKey, data);
+        reread.Data.ToArray().Should().Equal(data);
+    }
+}

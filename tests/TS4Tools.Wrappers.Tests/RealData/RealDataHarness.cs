@@ -359,7 +359,8 @@ internal static class RealDataHarness
         {
             "CasPartResourceFactory" or "BoneResourceFactory" or "DeformerMapResourceFactory" or
             "GeomListResourceFactory" or "SimOutfitResourceFactory" or "SkinToneResourceFactory" or
-            "StyleLookResourceFactory" or "UserCAStPresetResourceFactory" or "BlendGeometryResourceFactory" => "CAS",
+            "StyleLookResourceFactory" or "UserCAStPresetResourceFactory" or "BlendGeometryResourceFactory" or
+            "SculptResourceFactory" => "CAS",
             "RcolResourceFactory" or "GeomResourceFactory" or "ModularResourceFactory" => "Rcol",
             "ImageResourceFactory" or "RleResourceFactory" or "LrleResourceFactory" or "ThumbnailResourceFactory" or
             "ThumResourceFactory" or "TxtcResourceFactory" => "Image",

@@ -4,7 +4,7 @@ namespace TS4Tools.Wrappers;
 /// Constants for RCOL resource types.
 /// Source: RCOLResources.txt from legacy s4pi Wrappers/GenericRCOLResource/, plus game RCOL types with no
 /// RCOLResources.txt row (tags from legacy s4pi Extras/Extensions/Extensions.txt, or from the TS4Tools lists of
-/// TS4Tools.Core for 0x033B2B66 and 0x9D1AB874; layout verified on the game install).
+/// TS4Tools.Core for 0x033B2B66; layout verified on the game install).
 /// </summary>
 public static class RcolConstants
 {
@@ -181,12 +181,12 @@ public static class RcolConstants
     // Game types with no legacy RCOLResources.txt row.
     // Legacy has no wrapper for these ids, so s4pe shows them as raw data. Tags are from
     // legacy_references/Sims4Tools/s4pi Extras/Extensions/Extensions.txt for FTPT, WMAP and RNDP. 0x033B2B66 is
-    // UNKN there and KDTR in TS4ToolsExtensionCorrections.txt of TS4Tools.Core. 0x9D1AB874 is not listed there and
-    // is SCLP in TS4ToolsExtensions.txt of TS4Tools.Core. The RCOL layout
+    // UNKN there and KDTR in TS4ToolsExtensionCorrections.txt of TS4Tools.Core. The RCOL layout
     // was checked against the full game install with `ts4tools scan --roundtrip`. Every non-empty resource of
     // each type is a version 3 GenericRCOL with exactly one chunk. The chunk TGI type is the resource's own
     // type, the stored index is (0x2C + 16 * externals, rest of the data), and all resources re-serialise
-    // byte-identically. Per-type resource counts are in docs/unsupported-resources.md.
+    // byte-identically. Per-type resource counts are in docs/unsupported-resources.md. The sculpt type 0x9D1AB874
+    // has the same shape, but its body is read by CasPartResource.SculptResource, so it is not listed here.
     // ------------------------------------------------------------------------------------------------
 
     /// <summary>
@@ -222,14 +222,6 @@ public static class RcolConstants
     public const uint Untagged033B2B66 = 0x033B2B66;
 
     /// <summary>
-    /// Untagged RCOL that legacy does not know at all (not in Extensions.txt). Every game resource holds one untagged
-    /// chunk; most carry one external reference to a 0x067CAA11 (BGEO) key, the rest none. The chunk is an
-    /// <see cref="UnknownRcolBlock"/>. TS4ToolsExtensions.txt (TS4Tools.Core) gives the type the tag SCLP, because
-    /// TS4 MorphMaker names the type Sculpt (legacy_references/TS4MorphMaker/src/Enums.cs line 247).
-    /// </summary>
-    public const uint Untagged9D1AB874 = 0x9D1AB874;
-
-    /// <summary>
     /// All standalone RCOL resource type IDs (Y=yes in RCOLResources.txt, then the game types with no legacy
     /// row).
     /// </summary>
@@ -259,7 +251,6 @@ public static class RcolConstants
         Wmap,             // 0x1CC04273
         Rndp,             // 0x9917EACD
         Untagged033B2B66, // 0x033B2B66
-        Untagged9D1AB874, // 0x9D1AB874
     ];
 
     /// <summary>
@@ -290,8 +281,8 @@ public static class RcolConstants
         FtptB734E44F => "FTPT",
         Wmap => "WMAP",
         Rndp => "RNDP",
-        // The chunks of Untagged033B2B66 / Untagged9D1AB874 have no tag: the hex fallback below identifies them.
-        // (ExtList gives the two types the TS4Tools tags KDTR and SCLP, which no chunk carries.)
+        // The chunks of Untagged033B2B66 have no tag: the hex fallback below identifies them.
+        // (ExtList gives the type the TS4Tools tag KDTR, which no chunk carries.)
         Vbsi => "VBSI",
         // Jazz State Machine types
         JazzStateMachine => "S_SM (Jazz State Machine)",
