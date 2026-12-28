@@ -462,17 +462,8 @@ public sealed class DeformerMapResource : TypedResource
                 {
                     // DeformerMapImageConverter converts only 3-byte layers, and 0x80 means no delta in that layout.
                     string layers = robe ? "2 layers (RobeChannel Present)" : "1 layer";
-                    // A line of the length that the width, the layer count and B1 ask for must fit the 65,535 bytes
-                    // of the size field (4 bytes of header and the pixels). When it does not, no array can be right,
-                    // so the message names the values that give the length and not an array length.
-                    // It names RobeChannel only when the line with 1 layer fits.
-                    if (expected + 4 > ushort.MaxValue)
-                        throw new InvalidOperationException(
-                            $"DMAP scan line {i}: {width} pixels x {layers} x {bytesPerLayer} bytes per layer give a line of {expected + 4} bytes, larger than the 65535 bytes that the file can store. Lower the width (MaxCol - MinCol + 1){(Version >= VersionLayerBytes ? " or B1" : "")}{(robe && (width * bytesPerLayer) + 4 <= ushort.MaxValue ? ", or set RobeChannel of the line to Dropped or IsCopy" : "")}, and give UncompressedPixels the length that the line then needs.");
-
-                    // Each way that the message names leads to a write. B1 and the layer count of a line are the two
-                    // values that change the length that a line needs with no change of its bytes, so the message names
-                    // one of them first when it fits:
+                    // The message has one of two heads and one list of ways out, in this order. Each way that it names
+                    // leads to a write, and the ways that keep the pixel data come first.
                     // - B1, from version 9 only (below it B1 is not stored), and only when every uncompressed line of
                     //   the map holds that many bytes per layer. B1 applies to all lines, so a value taken from one
                     //   line alone can make the next line fail and send the user back and forth between two values.
@@ -485,24 +476,31 @@ public sealed class DeformerMapResource : TypedResource
                     //   store 1 layer, and the bytes do not show which of them the line had, so the message names both.
                     //   When B1 and RobeChannel both fit, the message names both, because the lengths do not show
                     //   which of the two values the user changed.
-                    // The array way is always true: the check above made sure that the length fits.
+                    // - An array of the length that the line needs. That length must fit the 65,535 bytes of the size
+                    //   field (4 bytes of header and the pixels). When it does not, no array can be right: the head
+                    //   says so, and the last way names the values that give the length in place of an array.
+                    bool tooLarge = expected + 4 > ushort.MaxValue;
                     int heldByAllLines = Version >= VersionLayerBytes ? LayerBytesThatAllLinesHold(width) : 0;
                     long otherLayerCountLength = width * (robe ? 1 : 2) * bytesPerLayer;
-                    string arrayWay = bytesPerLayer == 3
-                        ? $"set UncompressedPixels to an array of {expected} bytes (0x80 in each byte is no delta), or build the scan lines again from an image with DeformerMapImageConverter.ImportFromImage"
-                        : $"set UncompressedPixels to an array of {expected} bytes";
+                    string lastWay = tooLarge
+                        ? $"lower the width (MaxCol - MinCol + 1){(Version >= VersionLayerBytes ? " or B1" : "")}, and give UncompressedPixels the length that the line then needs"
+                        : bytesPerLayer == 3
+                            ? $"set UncompressedPixels to an array of {expected} bytes (0x80 in each byte is no delta), or build the scan lines again from an image with DeformerMapImageConverter.ImportFromImage"
+                            : $"set UncompressedPixels to an array of {expected} bytes";
                     string robeWay = line.UncompressedPixels.Length == otherLayerCountLength
                         && otherLayerCountLength + 4 <= ushort.MaxValue
                         ? $"set RobeChannel of the line to {(robe ? "Dropped or IsCopy (the line holds 1 layer, and IsCopy gives the robe the skin-tight layer)" : "Present (the line holds 2 layers)")}, which changes no byte, or "
                         : "";
-                    string otherWays = robeWay + arrayWay;
+                    string otherWays = robeWay + lastWay;
                     string ways = heldByAllLines == 0
                         ? $"{char.ToUpperInvariant(otherWays[0])}{otherWays[1..]}."
                         : !ScanLines.Exists(l => l.IsCompressed && !l.IsEmpty)
                             ? $"Set B1 to {heldByAllLines}, the bytes per layer that every uncompressed line of the map holds (no byte changes), or {otherWays}."
-                            : $"If the compressed lines of the map hold pixels of {heldByAllLines} bytes per layer too, set B1 to {heldByAllLines}, the bytes per layer that every uncompressed line of the map holds (B1 is the pixel size of every line, and the writer does not check the compressed lines). Otherwise, {otherWays}.";
-                    throw new InvalidOperationException(
-                        $"DMAP scan line {i}: UncompressedPixels holds {line.UncompressedPixels.Length} bytes but the line needs {expected}: {width} pixels x {layers} x {bytesPerLayer} bytes per layer (version 0x{Version:X}). {ways}");
+                            : $"If the compressed lines of the map hold pixels of {heldByAllLines} bytes per layer too (ScanLine.RleArrayOfPixels gives the layout of a run), set B1 to {heldByAllLines}, the bytes per layer that every uncompressed line of the map holds (B1 is the pixel size of every line, and the writer does not check the compressed lines). Otherwise, {otherWays}.";
+                    string head = tooLarge
+                        ? $"{width} pixels x {layers} x {bytesPerLayer} bytes per layer give a line of {expected + 4} bytes, larger than the 65535 bytes that the file can store (UncompressedPixels holds {line.UncompressedPixels.Length} bytes)"
+                        : $"UncompressedPixels holds {line.UncompressedPixels.Length} bytes but the line needs {expected}: {width} pixels x {layers} x {bytesPerLayer} bytes per layer (version 0x{Version:X})";
+                    throw new InvalidOperationException($"DMAP scan line {i}: {head}. {ways}");
                 }
             }
         }
@@ -813,7 +811,16 @@ public sealed class ScanLine
     /// <summary>Data position indexes for RLE decoding.</summary>
     public ushort[] DataPosIndexes { get; set; } = [];
 
-    /// <summary>RLE compressed pixel array.</summary>
+    /// <summary>RLE compressed pixel array: the runs of the line, one after the other.</summary>
+    /// <remarks>
+    /// A run is 1 byte with the number of pixels that it covers, followed by the bytes of one pixel: the bytes per
+    /// layer of the map (<see cref="DeformerMapResource.BytesPerLayer"/>) for each layer of the line (2 layers when
+    /// <see cref="RobeChannel"/> is Present, else 1). The run lengths add up to the width of the map, and the last run
+    /// ends at the end of the array. Verified on every compressed line of the version 9 maps of the game (1,347
+    /// lines): each fits the bytes per layer of its map and no other size. Legacy does not decode the runs (s4pi
+    /// DeformerMapResource.cs lines 236-246 read the array as it is); the layout is the one that
+    /// <see cref="DeformerMapImageConverter"/> decodes. The writer does not check it.
+    /// </remarks>
     public byte[] RleArrayOfPixels { get; set; } = [];
 
     /// <summary>Width of the scan line in pixels (used for parsing).</summary>

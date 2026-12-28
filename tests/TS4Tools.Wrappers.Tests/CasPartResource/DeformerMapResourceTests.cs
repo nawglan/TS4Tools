@@ -570,7 +570,7 @@ public class DeformerMapResourceTests
         map.B1 = 4;
 
         FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>()
-            .WithMessage("DMAP scan line 0: UncompressedPixels holds 6 bytes but the line needs 8: 2 pixels x 1 layer x 4 bytes per layer (version 0x9). If the compressed lines of the map hold pixels of 3 bytes per layer too, set B1 to 3, the bytes per layer that every uncompressed line of the map holds (B1 is the pixel size of every line, and the writer does not check the compressed lines). Otherwise, set UncompressedPixels to an array of 8 bytes.");
+            .WithMessage("DMAP scan line 0: UncompressedPixels holds 6 bytes but the line needs 8: 2 pixels x 1 layer x 4 bytes per layer (version 0x9). If the compressed lines of the map hold pixels of 3 bytes per layer too (ScanLine.RleArrayOfPixels gives the layout of a run), set B1 to 3, the bytes per layer that every uncompressed line of the map holds (B1 is the pixel size of every line, and the writer does not check the compressed lines). Otherwise, set UncompressedPixels to an array of 8 bytes.");
 
         map.B1 = 3;
         var reread = new DeformerMapResource(TestKey, map.Data);
@@ -587,7 +587,7 @@ public class DeformerMapResourceTests
         map.B1 = 3;
 
         FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>()
-            .WithMessage("DMAP scan line 0: UncompressedPixels holds 8 bytes but the line needs 6: 2 pixels x 1 layer x 3 bytes per layer (version 0x9). If the compressed lines of the map hold pixels of 4 bytes per layer too, set B1 to 4, the bytes per layer that every uncompressed line of the map holds (B1 is the pixel size of every line, and the writer does not check the compressed lines). Otherwise, set UncompressedPixels to an array of 6 bytes (0x80 in each byte is no delta), or build the scan lines again from an image with DeformerMapImageConverter.ImportFromImage.");
+            .WithMessage("DMAP scan line 0: UncompressedPixels holds 8 bytes but the line needs 6: 2 pixels x 1 layer x 3 bytes per layer (version 0x9). If the compressed lines of the map hold pixels of 4 bytes per layer too (ScanLine.RleArrayOfPixels gives the layout of a run), set B1 to 4, the bytes per layer that every uncompressed line of the map holds (B1 is the pixel size of every line, and the writer does not check the compressed lines). Otherwise, set UncompressedPixels to an array of 6 bytes (0x80 in each byte is no delta), or build the scan lines again from an image with DeformerMapImageConverter.ImportFromImage.");
 
         map.B1 = 4;
         map.Data.ToArray().Should().Equal(original);
@@ -651,7 +651,7 @@ public class DeformerMapResourceTests
         map.ScanLines[0].RobeChannel = RobeChannel.Dropped;
 
         FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>()
-            .WithMessage("DMAP scan line 0: UncompressedPixels holds 12 bytes but the line needs 6: 2 pixels x 1 layer x 3 bytes per layer (version 0x9). If the compressed lines of the map hold pixels of 6 bytes per layer too, set B1 to 6, the bytes per layer that every uncompressed line of the map holds (B1 is the pixel size of every line, and the writer does not check the compressed lines). Otherwise, set RobeChannel of the line to Present (the line holds 2 layers), which changes no byte, or set UncompressedPixels to an array of 6 bytes (0x80 in each byte is no delta), or build the scan lines again from an image with DeformerMapImageConverter.ImportFromImage.");
+            .WithMessage("DMAP scan line 0: UncompressedPixels holds 12 bytes but the line needs 6: 2 pixels x 1 layer x 3 bytes per layer (version 0x9). If the compressed lines of the map hold pixels of 6 bytes per layer too (ScanLine.RleArrayOfPixels gives the layout of a run), set B1 to 6, the bytes per layer that every uncompressed line of the map holds (B1 is the pixel size of every line, and the writer does not check the compressed lines). Otherwise, set RobeChannel of the line to Present (the line holds 2 layers), which changes no byte, or set UncompressedPixels to an array of 6 bytes (0x80 in each byte is no delta), or build the scan lines again from an image with DeformerMapImageConverter.ImportFromImage.");
 
         map.B1 = 6;
         new DeformerMapResource(TestKey, map.Data).B1.Should().Be(6);
@@ -671,7 +671,7 @@ public class DeformerMapResourceTests
         map.B1 = 3;
 
         FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>()
-            .Which.Message.Should().Contain("If the compressed lines of the map hold pixels of 4 bytes per layer too, set B1 to 4")
+            .Which.Message.Should().Contain("If the compressed lines of the map hold pixels of 4 bytes per layer too (ScanLine.RleArrayOfPixels gives the layout of a run), set B1 to 4")
             .And.NotContain("no byte changes");
     }
 
@@ -685,12 +685,50 @@ public class DeformerMapResourceTests
         map.ScanLines[0].RobeChannel = RobeChannel.Present;
 
         FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>()
-            .WithMessage("DMAP scan line 0: 8192 pixels x 2 layers (RobeChannel Present) x 4 bytes per layer give a line of 65540 bytes, larger than the 65535 bytes that the file can store. Lower the width (MaxCol - MinCol + 1) or B1, or set RobeChannel of the line to Dropped or IsCopy, and give UncompressedPixels the length that the line then needs.");
+            .WithMessage("DMAP scan line 0: 8192 pixels x 2 layers (RobeChannel Present) x 4 bytes per layer give a line of 65540 bytes, larger than the 65535 bytes that the file can store (UncompressedPixels holds 8 bytes). Lower the width (MaxCol - MinCol + 1) or B1, and give UncompressedPixels the length that the line then needs.");
 
-        // One of the named ways: 1 layer, and the length that the line then needs.
-        map.ScanLines[0].RobeChannel = RobeChannel.Dropped;
+        // The named way: a lower B1, and the length that the line then needs.
+        map.B1 = 3;
+        map.ScanLines[0].UncompressedPixels = new byte[8192 * 2 * 3];
+        new DeformerMapResource(TestKey, map.Data).ScanLines[0].UncompressedPixels.Should().HaveCount(8192 * 2 * 3);
+    }
+
+    [Fact]
+    public void Serialize_Version9_B1AloneSetAboveTheLineLimit_NamesTheB1ThatEveryLineHolds()
+    {
+        // 8192 pixels x 2 layers x 3 bytes fit the file. B1 = 4 alone then asks for 65,536 bytes, too many with the
+        // 4 bytes of header. The step that restores the map is the B1 that every line holds, so it comes first.
+        var map = new DeformerMapResource(TestKey, BuildNewVersionMap(9, RobeChannel.Present, bytesPerLayer: 3));
+        map.MaxCol = 8191;
+        map.ScanLines[0].UncompressedPixels = new byte[8192 * 2 * 3];
+        map.ScanLines[1] = new ScanLine { RobeChannel = RobeChannel.Dropped, UncompressedPixels = new byte[8192 * 3] };
+        byte[] before = map.Data.ToArray();
+        map.B1 = 4;
+
+        FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>()
+            .WithMessage("DMAP scan line 0: 8192 pixels x 2 layers (RobeChannel Present) x 4 bytes per layer give a line of 65540 bytes, larger than the 65535 bytes that the file can store (UncompressedPixels holds 49152 bytes). Set B1 to 3, the bytes per layer that every uncompressed line of the map holds (no byte changes), or lower the width (MaxCol - MinCol + 1) or B1, and give UncompressedPixels the length that the line then needs.");
+
+        map.B1 = 3;
+        map.Data.ToArray().Should().Equal(before);
+    }
+
+    [Fact]
+    public void Serialize_Version9_RobeChannelAloneSetAboveTheLineLimit_NamesTheRobeChannelThatTheLineHolds()
+    {
+        // 8192 pixels x 1 layer x 4 bytes fit. RobeChannel Present alone asks for 65,536 bytes, which do not.
+        var map = new DeformerMapResource(TestKey, BuildNewVersionMap(9, RobeChannel.Dropped, bytesPerLayer: 4));
+        map.MaxCol = 8191;
         map.ScanLines[0].UncompressedPixels = new byte[8192 * 4];
-        new DeformerMapResource(TestKey, map.Data).ScanLines[0].UncompressedPixels.Should().HaveCount(8192 * 4);
+        // A second uncompressed line with another bytes per layer, so that no B1 fits every line.
+        map.ScanLines[1] = new ScanLine { RobeChannel = RobeChannel.Dropped, UncompressedPixels = new byte[8192 * 4] };
+        byte[] before = map.Data.ToArray();
+        map.ScanLines[0].RobeChannel = RobeChannel.Present;
+
+        FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>()
+            .WithMessage("DMAP scan line 0: 8192 pixels x 2 layers (RobeChannel Present) x 4 bytes per layer give a line of 65540 bytes, larger than the 65535 bytes that the file can store (UncompressedPixels holds 32768 bytes). Set RobeChannel of the line to Dropped or IsCopy (the line holds 1 layer, and IsCopy gives the robe the skin-tight layer), which changes no byte, or lower the width (MaxCol - MinCol + 1) or B1, and give UncompressedPixels the length that the line then needs.");
+
+        map.ScanLines[0].RobeChannel = RobeChannel.Dropped;
+        map.Data.ToArray().Should().Equal(before);
     }
 
     [Fact]
@@ -702,7 +740,7 @@ public class DeformerMapResourceTests
         map.B1 = 255;
 
         FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>()
-            .WithMessage("DMAP scan line 0: 8192 pixels x 2 layers (RobeChannel Present) x 255 bytes per layer give a line of 4177924 bytes, larger than the 65535 bytes that the file can store. Lower the width (MaxCol - MinCol + 1) or B1, and give UncompressedPixels the length that the line then needs.");
+            .WithMessage("DMAP scan line 0: 8192 pixels x 2 layers (RobeChannel Present) x 255 bytes per layer give a line of 4177924 bytes, larger than the 65535 bytes that the file can store (UncompressedPixels holds 12 bytes). Lower the width (MaxCol - MinCol + 1) or B1, and give UncompressedPixels the length that the line then needs.");
     }
 
     [Fact]
