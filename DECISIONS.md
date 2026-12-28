@@ -68,9 +68,11 @@ and SPRE wrappers of D-0023) follow five rules:
 - A reader drops no byte after its last field. The readers of SMOD, RIG, NameMap (s4pi refuses such bytes too),
   sculpt, DMAP, GEOM (bytes after the TGI list), CPRE, HOTC and SPRE refuse such bytes. The branch also changed the
   BGEO and LRLE readers, and they read every byte: the BGEO reader refuses a body that its header does not describe
-  to the end, and the last LRLE mip runs to the end of the data. The BOND reader is outside these rules: the branch
-  changed only the version of a new block. It stops after the last adjustment, as s4pi does. Each game and sample
-  mod BOND gives back data of the same length (scan of December 2026), so none of them has bytes after that.
+  to the end, and the last LRLE mip runs to the end of the data. A BOND is read in the MorphMaker layout first (D-0024),
+  and that reading refuses a body that does not end at the end of the data. The s4pi reading, the fallback, still
+  stops after the last adjustment, as s4pi does. Each game and sample mod BOND gives back data of the same length
+  (scan of December 2026), so none of them has bytes after that. The BOND writer refuses what its reader refuses:
+  more than 10,000 adjustments and a null item.
 - A reader uses no count without a check: it refuses a count that the data cannot hold before it reserves memory for
   it (`CountGuard`, `GeomReadGuard` for GEOM, and the count check of the readers of CPRE, HOTC, SPRE and the sculpt).
   A DMAP reader also refuses an uncompressed scan line whose stored size is not its real size, and a row or column
@@ -259,6 +261,19 @@ Decision:
     Here the game decides: every game GEOM stores those values, and MorphMaker writes the same.
   - Not a case of the rule: for a version 5 GEOM the MorphMaker writer changes the bone index of a bone with the
     weight 0. That is a change at write time and no other way to read the file, so the bytes stay as they were read.
+  - The header of a BOND. s4pi reads it as an RCOL header (version, public chunks, unused, external count, chunk
+    count). MorphMaker reads the same five numbers as version, public keys, external keys, delay-load keys and
+    objects, with three key lists. All 2,036 game BOND hold 3, 1, 0, 0, 1 and read the same both ways. The reader
+    tries the MorphMaker layout first and needs one public key and one object for it, because MorphMaker writes one
+    object and reads one body. Other data gets the s4pi reading. `RcolResource.HeaderLayout` keeps the layout. In the
+    MorphMaker layout `Unused` is the count of external keys, `ExternalResources` holds the external keys and then
+    the delay-load keys, and the chunk is a `BondBlock` whatever its key says. The writer refuses s4pi layout data
+    that the MorphMaker layout would read with other values. The type of a BOND stays `RcolResource`.
+  - A new BOND is a complete resource, as MorphMaker makes it: version 3, one public key, one block of version 1
+    with no adjustments. The public key is the key of the resource, as all game BOND have it and as MorphMaker sets
+    it on save. A new adjustment is all zeros, as in MorphMaker, where s4pi gives the scale 1 and the quaternion
+    (0, 0, 0, 1). The game holds both forms. The MorphMaker writer sets W to 0 for some adjustments: that rule is not
+    ported, because it would change about 9,400 adjustments of the game.
   - The version of a name map. s4pi refuses a version other than 1, and MorphMaker reads any version with the same
     layout. The reader does the same and keeps the version. All game and sample mod name maps have version 1.
   - A name map with a repeated hash. s4pi refuses it, because it holds a dictionary, and MorphMaker keeps both
