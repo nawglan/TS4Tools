@@ -601,7 +601,9 @@ public sealed class RigResource : TypedResource
     {
         if (Layout is not (RigLayout.Extended or RigLayout.Compact))
             throw new InvalidOperationException(
-                $"RIG Layout {(int)Layout} is not a member of RigLayout. Set Layout to RigLayout.Extended or RigLayout.Compact.");
+                // The way out names Extended only where the writer takes it: below major 4, where the layout changes no
+                // byte, and for a rig that was loaded with the extended layout (DECISIONS.md D-0026).
+                $"RIG Layout {(int)Layout} is not a member of RigLayout. Set Layout to {(Major < 4 || _loadedExtended ? "RigLayout.Extended or RigLayout.Compact" : "RigLayout.Compact")}.");
         // Planned difference from legacy (see the remarks): kept-only forms. DECISIONS.md D-0026.
         if ((Major, Minor) != (DefaultMajor, DefaultMinor) && (Major, Minor) != _loadedVersion)
             throw new InvalidOperationException(

@@ -87,14 +87,15 @@ public readonly struct GeomFace : IEquatable<GeomFace>
     {
         GeomFaceIndexSize.Check(indexSize);
         uint max = GeomFaceIndexSize.MaxIndex(indexSize);
-        // The way out names only a size that the writer takes for every GEOM (2), because a larger size is kept only
-        // (DECISIONS.md D-0026). A 4-byte index always fits, so indexSize is 1 or 2 here.
+        // The way out names only a step that works. A larger size than 2 is kept only (DECISIONS.md D-0026), and
+        // GeomFaceList has no command that removes a face. A 4-byte index always fits, so indexSize is 1 or 2 here.
         if (VertexIndex0 > max || VertexIndex1 > max || VertexIndex2 > max)
             throw new InvalidOperationException(
                 $"GEOM face {this} has an index above {max}, the largest that {indexSize}-byte face indices store. " +
                 (indexSize == 1
-                    ? $"Remove the face, or set GeomBlock.FaceIndexSize to 2, which stores an index up to {ushort.MaxValue}."
-                    : "Remove the face. Only a GEOM that was loaded with 4-byte face indices stores a larger index."));
+                    ? $"Set GeomBlock.FaceIndexSize to 2, which stores an index up to {ushort.MaxValue}."
+                    : "Only a GEOM that was loaded with 4-byte face indices stores a larger index: set GeomBlock.FaceIndexSize back to 4 there. " +
+                      "For every other GEOM, load the resource again and do not add such a face, because a face cannot be removed."));
         WriteIndex(writer, VertexIndex0, indexSize);
         WriteIndex(writer, VertexIndex1, indexSize);
         WriteIndex(writer, VertexIndex2, indexSize);
@@ -279,12 +280,15 @@ internal static class GeomFaceIndexSize
 
     /// <summary>
     /// The message for a kept-only size (1 or 4) that a block or a GEOM was not loaded with (DECISIONS.md D-0026). The
-    /// setter of <see cref="GeomBlock.FaceIndexSize"/> and the writer of <see cref="RcolResource"/> both use it, so
-    /// that a search finds one text.
+    /// setter of <see cref="GeomBlock.FaceIndexSize"/> refuses by the size that the block was loaded with
+    /// (<paramref name="block"/> true), and the writer of <see cref="RcolResource"/> by the size that the GEOM was
+    /// loaded with. Both use this text, so that a search finds one text.
     /// </summary>
-    public static string KeptOnlyMessage(byte size) =>
+    public static string KeptOnlyMessage(byte size, bool block) =>
         $"GEOM: FaceIndexSize is {size}. All GEOM resources of the game have face index size 2, and TS4 MorphMaker makes size 2. " +
-        $"Size {size} is written only for a GEOM that was loaded with it" +
+        (block
+            ? $"A block takes size {size} only when it was loaded with it, and size {size} is written only for a GEOM that was loaded with it"
+            : $"Size {size} is written only for a GEOM that was loaded with it") +
         (size == 4 ? " (the game tore a mesh with 4-byte indices in a test, because it read them as 2 bytes)" : "") +
         ". Set FaceIndexSize to 2.";
 

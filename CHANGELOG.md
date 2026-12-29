@@ -620,9 +620,10 @@ The files of external edits and the commands that open a folder or a page (#377)
       and the constructor takes `uint`. Code that puts an index into a `ushort` or an `int` needs a cast now.
       `GeomFace.Read` and `GeomFaceList.Read` and `Write` have an overload with the index size; the overloads without
       it use 2 bytes, as before. The writer throws `InvalidOperationException` for a face with an index that the size
-      does not store (above 255 for 1 byte, above 65,535 for 2 bytes). For 1-byte indices, remove the face or set
-      `FaceIndexSize` to 2. For 2-byte indices, remove the face: only a GEOM that was loaded with 4-byte indices
-      stores a larger index. Before, an index could not be above
+      does not store (above 255 for 1 byte, above 65,535 for 2 bytes). For 1-byte indices, set `FaceIndexSize` to
+      2. For 2-byte indices, only a GEOM that was loaded with 4-byte indices stores a larger index: set
+      `FaceIndexSize` back to 4 there. Do not add such a face to another GEOM, because a face cannot be removed.
+      Before, an index could not be above
       65,535, and now it can be only in a block that was loaded with 4-byte indices.
       Every GEOM of the game and of the sample mods has 2-byte indices.
     - A GEOM of version 0x05 or 0x0C with TGI size 0 and no TGI list saves without the list. Before, the save added the

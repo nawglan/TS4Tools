@@ -1414,6 +1414,22 @@ public class RigResourceTests
             "RIG Layout 7 is not a member of RigLayout. Set Layout to RigLayout.Extended or RigLayout.Compact.");
     }
 
+    // The message names Extended only where the writer takes it. A rig that was loaded as 4.1 with the compact layout
+    // is refused with Extended (D-0026), so the message must not send the caller there.
+    [Fact]
+    public void Writer_RefusesALayoutThatIsNotAMember_AndNamesOnlyALayoutThatItTakes()
+    {
+        var compact = Read(Version31RigAs(4, 1));
+        compact.Layout.Should().Be(RigLayout.Compact);
+        compact.Layout = (RigLayout)7;
+
+        ((Action)(() => _ = compact.Data)).Should().Throw<InvalidOperationException>().WithMessage(
+            "RIG Layout 7 is not a member of RigLayout. Set Layout to RigLayout.Compact.");
+
+        compact.Layout = RigLayout.Compact;
+        compact.Data.ToArray().Should().Equal(Version31RigAs(4, 1));
+    }
+
     // Kept-only forms (DECISIONS.md D-0026): every game rig is a Clear rig of version 3.1 with the compact layout, and
     // TS4 MorphMaker writes no rig. Another version, the extended layout of major 4 and raw Granny data are written
     // only for a rig that was loaded with them.

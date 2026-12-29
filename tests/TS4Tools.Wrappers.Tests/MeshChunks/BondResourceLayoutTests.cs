@@ -635,12 +635,35 @@ public class BondResourceLayoutTests
     }
 
     [Fact]
-    public void BodyVersion_One_IsWrittenForEveryBlock()
+    public void BodyVersion_One_IsWrittenForABondLoadedWithAnotherVersion()
     {
-        new BondBlock().Serialize().ToArray().Should().Equal(Bytes(1u, 0));
+        var resource = new RcolResource(BondKey, Version4BondBytes());
+        ((BondBlock)resource.Chunks[0].Block).Version = 1;
+        resource.MarkChanged();
 
-        var loaded = new BondBlock(Version4Body()) { Version = 1 };
-        loaded.Serialize().ToArray().Should().Equal(Bytes(1u, 0));
+        resource.Data.ToArray().Should().Equal(
+            Bytes(3u, 1u, 0u, 0u, 1u, Key(0x0123456789ABCDEF, 0x0355E0A6, 0), 0x2Cu, 8u, 1u, 0));
+    }
+
+    // A BOND of the Rcol layout can hold more than one chunk. The writer takes each body version that a chunk had at
+    // load, in any chunk, and no other kept-only version.
+    [Fact]
+    public void BodyVersion_KeptOnly_RcolLayoutWithTwoChunks_TakesEachVersionThatAChunkHadAtLoad()
+    {
+        // Two public chunks, so the ContexData layout does not read it. The bodies have version 2 and 5.
+        var data = Bytes(3u, 2, 0u, 0, 2, Key(1, 0x0355E0A6, 0), Key(2, 0x0355E0A6, 0), 68u, 8, 76u, 8, 2u, 0, 5u, 0);
+        var resource = new RcolResource(BondKey, data);
+        resource.HeaderLayout.Should().Be(RcolHeaderLayout.Rcol);
+        resource.Data.ToArray().Should().Equal(data);
+
+        ((BondBlock)resource.Chunks[0].Block).Version = 5; // the version of the other chunk
+        resource.MarkChanged();
+        resource.Data.ToArray().Should().Equal(
+            Bytes(3u, 2, 0u, 0, 2, Key(1, 0x0355E0A6, 0), Key(2, 0x0355E0A6, 0), 68u, 8, 76u, 8, 5u, 0, 5u, 0));
+
+        ((BondBlock)resource.Chunks[0].Block).Version = 7;
+        resource.MarkChanged();
+        ((Action)(() => _ = resource.Data)).Should().Throw<InvalidOperationException>().WithMessage(BodyVersionMessage(7));
     }
 
     [Fact]

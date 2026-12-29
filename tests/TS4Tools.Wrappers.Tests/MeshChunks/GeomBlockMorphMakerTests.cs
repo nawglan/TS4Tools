@@ -576,8 +576,8 @@ public class GeomBlockMorphMakerTests
     }
 
     [Theory]
-    [InlineData((byte)1, 0x100u, "255", "Remove the face, or set GeomBlock.FaceIndexSize to 2, which stores an index up to 65535.")]
-    [InlineData((byte)2, 0x10000u, "65535", "Remove the face. Only a GEOM that was loaded with 4-byte face indices stores a larger index.")]
+    [InlineData((byte)1, 0x100u, "255", "Set GeomBlock.FaceIndexSize to 2, which stores an index up to 65535.")]
+    [InlineData((byte)2, 0x10000u, "65535", "Only a GEOM that was loaded with 4-byte face indices stores a larger index: set GeomBlock.FaceIndexSize back to 4 there. For every other GEOM, load the resource again and do not add such a face, because a face cannot be removed.")]
     public void Write_FaceIndexThatTheSizeDoesNotStore_IsRefused(byte size, uint index, string max, string wayOut)
     {
         var block = new GeomBlock(Build(GeomBlock.Version12, faceIndexSize: size).Data);
@@ -660,7 +660,7 @@ public class GeomBlockMorphMakerTests
         var action = () => block.FaceIndexSize = size;
 
         action.Should().Throw<ArgumentOutOfRangeException>()
-            .WithMessage($"GEOM: FaceIndexSize is {size}. All GEOM resources of the game have face index size 2, and TS4 MorphMaker makes size 2. Size {size} is written only for a GEOM that was loaded with it*. Set FaceIndexSize to 2.*");
+            .WithMessage($"GEOM: FaceIndexSize is {size}. All GEOM resources of the game have face index size 2, and TS4 MorphMaker makes size 2. A block takes size {size} only when it was loaded with it, and size {size} is written only for a GEOM that was loaded with it*. Set FaceIndexSize to 2.*");
         block.FaceIndexSize.Should().Be(2);
     }
 
@@ -676,7 +676,7 @@ public class GeomBlockMorphMakerTests
         var action = () => block.FaceIndexSize = size;
 
         action.Should().Throw<ArgumentOutOfRangeException>()
-            .WithMessage($"GEOM: FaceIndexSize is {size}.*Size {size} is written only for a GEOM that was loaded with it*Set FaceIndexSize to 2.*");
+            .WithMessage($"GEOM: FaceIndexSize is {size}.*A block takes size {size} only when it was loaded with it, and size {size} is written only for a GEOM that was loaded with it*Set FaceIndexSize to 2.*");
         block.FaceIndexSize.Should().Be(loaded);
     }
 

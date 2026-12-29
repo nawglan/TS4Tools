@@ -15,8 +15,12 @@ namespace TS4Tools.Wrappers;
 /// A BOND resource (type 0x0355E0A6) can have the header layout of TS4 MorphMaker, which the reader takes first. See
 /// <see cref="HeaderLayout"/>. For a GEOM (type 0x015A1849) and a BOND the writer refuses a form that neither the game
 /// nor TS4 MorphMaker gives to a new resource, unless the resource was loaded with it (DECISIONS.md D-0026): see
-/// <see cref="Version"/> and <see cref="HeaderLayout"/>. It also refuses a GEOM with another number of chunks than one,
-/// which the reader of a GEOM refuses (<see cref="AddChunk"/>). Every other type is read and written as s4pi does.
+/// <see cref="Version"/>, <see cref="HeaderLayout"/>, <see cref="GeomBlock.FaceIndexSize"/> and
+/// <see cref="BondBlock.Version"/>. The mark "loaded with" of the face index size and of the body version belongs to the
+/// resource, so a block that <see cref="ReplaceChunk"/>, <see cref="AddChunk"/> or <see cref="InsertChunk"/> brings
+/// from another resource does not carry it, and the writer refuses that block. The writer also refuses a GEOM with
+/// another number of chunks than one, which the reader of a GEOM refuses (<see cref="AddChunk"/>). Every other type is
+/// read and written as s4pi does.
 /// </remarks>
 public sealed class RcolResource : TypedResource, IWriterCheck
 {
@@ -671,7 +675,7 @@ public sealed class RcolResource : TypedResource, IWriterCheck
                 "The Rcol layout of s4pi is written only for a BOND that was loaded with it. Set HeaderLayout to RcolHeaderLayout.ContextData.");
         if (IsGeom && _chunks[0].Block is GeomBlock geom && geom.FaceIndexSize != GeomFaceIndexSize.Allowed
             && geom.FaceIndexSize != _loadedFaceIndexSize)
-            throw new InvalidOperationException(GeomFaceIndexSize.KeptOnlyMessage(geom.FaceIndexSize));
+            throw new InvalidOperationException(GeomFaceIndexSize.KeptOnlyMessage(geom.FaceIndexSize, block: false));
         if (IsBond)
         {
             foreach (var chunk in _chunks)

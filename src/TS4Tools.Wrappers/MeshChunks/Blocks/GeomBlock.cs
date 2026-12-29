@@ -158,7 +158,7 @@ public sealed class GeomBlock : RcolBlock
             // line 1122) and copies the size of a loaded mesh (lines 879 and 958). This setter refuses a size that
             // neither the game nor MorphMaker gives to a new GEOM, unless the block was loaded with it (D-0026).
             if (value != GeomFaceIndexSize.Allowed && value != _loadedFaceIndexSize)
-                throw new ArgumentOutOfRangeException(nameof(value), value, GeomFaceIndexSize.KeptOnlyMessage(value));
+                throw new ArgumentOutOfRangeException(nameof(value), value, GeomFaceIndexSize.KeptOnlyMessage(value, block: true));
             field = value;
         }
     } = GeomFaceIndexSize.Allowed;
