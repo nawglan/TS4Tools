@@ -299,6 +299,46 @@ public class GeomResourceFactoryTests
         read.Chunks[0].Block.Should().BeOfType<GeomBlock>();
     }
 
+    // A resource that RcolResource alone loaded with a chunk of another kind keeps it and gives back its bytes: the
+    // refusal is for an edit only.
+    [Fact]
+    public void Chunk_ThatIsNoGeomBlock_InAResourceLoadedSo_GivesBackItsBytes()
+    {
+        var source = new RcolResource(new ResourceKey(RcolConstants.Modl, 0, 1), ReadOnlyMemory<byte>.Empty);
+        source.SetHeaderSilently(3, 0, 0);
+        source.AddChunk(new RcolTgiBlock(1, 0x12345678, 0), new UnknownRcolBlock(0x12345678, "ABCD", "ABCDxxxx"u8));
+        byte[] bytes = source.Data.ToArray();
+
+        var loaded = new RcolResource(Key, bytes);
+
+        loaded.Chunks[0].Block.Should().BeOfType<UnknownRcolBlock>();
+        loaded.Data.ToArray().Should().Equal(bytes);
+        loaded.MarkChanged();
+        loaded.Data.ToArray().Should().Equal(bytes);
+    }
+
+    // The reader makes the block of a chunk by the type of its key first, so a GeomBlock under the type of another
+    // registered block does not open.
+    [Fact]
+    public void ChunkKey_WithTheTypeOfAnotherBlock_IsRefusedByTheWriter_AndTheGeomTypeIsWritten()
+    {
+        var rcol = (RcolResource)new GeomResourceFactory().Create(Key, HandBuiltGeom(3));
+        var block = (RcolBlock)rcol.Chunks[0].Block;
+
+        rcol.ReplaceChunk(0, new RcolTgiBlock(0, RcolConstants.Modl, 0), block);
+
+        ((Action)(() => _ = rcol.Data)).Should().Throw<InvalidOperationException>().WithMessage(
+            "GEOM: the key of its chunk has the type 0x01661233, which is the type of another block. The reader reads a chunk by the type of its key, so the resource would not open as a GEOM. Replace the chunk with the same block under a key of the type 0x015A1849.");
+
+        rcol.ReplaceChunk(0, new RcolTgiBlock(0, 0x015A1849, 0), block);
+        var read = (RcolResource)new GeomResourceFactory().Create(Key, rcol.Data);
+        read.Chunks[0].Block.Should().BeOfType<GeomBlock>();
+
+        // A type that no block has is read by the tag of the data, so it is written.
+        rcol.ReplaceChunk(0, new RcolTgiBlock(0, 0x12345678, 0), block);
+        ((RcolResource)new GeomResourceFactory().Create(Key, rcol.Data)).Chunks[0].Block.Should().BeOfType<GeomBlock>();
+    }
+
     [Fact]
     public void ChunkCount_BackToOne_IsWritten()
     {

@@ -110,9 +110,9 @@ scan of every package of the game install, each copy of a resource counted once:
   `ReplaceChunk`, `AddChunk` or `InsertChunk` moves into another GEOM does not carry its size there.
 - `RcolResource.Version` of a GEOM or a BOND: 3 (all game GEOM and BOND, and MorphMaker); every other version; the
   writer. Every other RCOL type writes any version, as before. The writer also refuses a GEOM with another number of
-  chunks than one, and a GEOM whose chunk is not a `GeomBlock` unless the resource was loaded so. That is not a
-  kept-only form: the GEOM reader refuses another number of chunks and reads the chunk as a `GeomBlock`, so the
-  refusal follows D-0025.
+  chunks than one, a GEOM whose chunk is not a `GeomBlock` unless the resource was loaded so, and a GEOM whose chunk
+  key has the type of another registered block. That is not a kept-only form: the GEOM reader refuses another number
+  of chunks, and reads the chunk by the type of its key and then as a `GeomBlock`, so the refusal follows D-0025.
 - `RcolResource.HeaderLayout` of a BOND: `ContextData` (all 2,036 game BOND, and MorphMaker); `Rcol`, the layout of
   s4pi; the writer.
 - `BondBlock.Version`: 1 (all game BOND, and MorphMaker); every other version; the writer of the BOND
