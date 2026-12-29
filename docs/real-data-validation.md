@@ -45,7 +45,7 @@ TS4TOOLS_REALDATA_WRITE_DOCS=1 dotnet test tests/TS4Tools.Wrappers.Tests --filte
 Sample cap: none (full run) resources per type per package 
 (`TS4TOOLS_REALDATA_CAP`, 0 = all).
 
-Game install: game version 1.130.60.1030 (`gameversion` in `Default.ini`).
+Game install: game version 1.130.87.1020 (`gameversion` in `Default.ini`).
 
 Columns: *present* = resources of the type in the scanned packages; *sampled* = parsed;
 *read* = decompression failures; *parse*/*write* = exceptions; *empty* = zero-length resources (not checked); *unsupp.* = versions with no known
@@ -55,11 +55,11 @@ original (*stable* = of those, how many re-parse to identical output); *fail* = 
 ## Installs checked
 
 Each row is the latest run of this report on one system. A run replaces the row of its own system and
-keeps the others. The sections below come from the latest run: Linux, 2026-12-28.
+keeps the others. The sections below come from the latest run: Linux, 2026-12-29.
 
 | System | Game version | Run (UTC) | Packages | Sample cap | Types | Resources sampled | Package errors | Failures |
 |---|---|---|---:|---:|---:|---:|---:|---:|
-| Linux | 1.130.60.1030 | 2026-12-28 | 16 | none | 155 | 243,655 | 0 | 0 |
+| Linux | 1.130.87.1020 | 2026-12-29 | 16 | none | 155 | 243,655 | 0 | 0 |
 | macOS | 1.130.60.1230 | 2026-12-02 | 16 | none | 145 | 228,244 | 0 | 0 |
 
 ## Packages

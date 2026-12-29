@@ -1341,8 +1341,8 @@ Limits:
   `unread-module-tuning`, before the first of those SimData: it has `source` (a path that a script opens), `key` and
   `text` (the reason). The error finding of each such SimData keeps the full text in `text`, and it has the number of
   the files in `unreadModuleTuning`. `errors` of the summary counts the findings with the status `error`.
-- On the game data of December 2026 (413 `Simulation*.package` files, each one input) it found no difference and no
-  error in 208,579 pairs. It compared 1,624,127 cells and did not judge 1,148,090. The real-data test
+- On the game data of December 2026 (game version 1.130.87.1020, 417 `Simulation*.package` files, each one input) it
+  found no difference and no error in 208,579 pairs. It compared 1,624,127 cells and did not judge 1,148,090. The real-data test
   `SimDataTuningCheckRealDataTests` runs this check. Nothing that the command reports was checked in the game.
 
 In the library, `SimDataCheckInput` (in `TS4Tools.Wrappers`) takes the resources of one input and gives one
@@ -1595,13 +1595,16 @@ Limits:
 - On the game data of December 2026, a test changed 4,771 cells of game SimData and ran the update on each. It gave
   back the bytes of all 4,771 exactly, also of the 329 cells whose tuning gives the reference as a name. The real-data test
   `SimDataTuningUpdateRealDataTests` runs this.
-- 2 SimData of the game do not pass the check that their XML form gives back the same bytes, so the update refuses
-  them with `not-exact`, and `unpack --use-s4s-filenames` keeps them binary. They are `rankedStatistic_Fame`
-  (`545AC67A:009BC58E:000000000002DF45`, in `SimulationFullBuild0` and `ClientFullBuild0` of EP06) and
-  `lifeMilestone_Life_AdoptedHorse` (`545AC67A:00224F51:00000000000528AD`, in `SimulationFullBuild0`,
+- 2 SimData of the game have copies that do not pass the check that their XML form gives back the same bytes, so
+  the update refuses those copies with `not-exact`, and `unpack --use-s4s-filenames` keeps them binary. They are
+  `rankedStatistic_Fame` (`545AC67A:009BC58E:000000000002DF45`, in `SimulationFullBuild0` and `ClientFullBuild0` of
+  EP06) and `lifeMilestone_Life_AdoptedHorse` (`545AC67A:00224F51:00000000000528AD`, in `SimulationFullBuild0`,
   `SimulationPreload` and `ClientFullBuild0` of EP14). These are 5 resources in all packages of the game, and 3 in
-  the `Simulation*.package` files that the test reads. The data of the game is at fault, not the
-  conversion. In both, the offset of the list `tests` (a list of lists) points one row too early, at the list of
+  the `Simulation*.package` files that the test reads. The Delta folders of the two packs (`Delta/EP06` and
+  `Delta/EP14`: `SimulationDeltaBuild0`, `SimulationPreload` and `ClientDeltaBuild0`) hold a newer copy of each,
+  which the game uses. The XML form of those copies gives back the same bytes (game version 1.130.87.1020), so the
+  update and `unpack` treat them as every other SimData. In the 5 older copies, the data of the game is at fault,
+  not the conversion. In both, the offset of the list `tests` (a list of lists) points one row too early, at the list of
   ages of its first test. The values that the game meant for `tests` are in rows that no value points at, and in
   the second SimData two values point at one row. The XML form is a tree of values: it holds no row that no value
   points at, and it holds a shared row two times. So no XML form of Sims 4 Studio can give back these bytes. The
@@ -1615,7 +1618,8 @@ Limits:
   the SimData that differ, a few times. A dry run, and a run that a refusal or an error stops, drop the data as soon
   as they know that they do not write.
 - The rule for a reference given as a name comes from the columns that the game data has. In the game data of
-  December 2026 (413 `Simulation*.package` files, 208,579 pairs), 20,564 cells give a name in the tuning (18,416 in
+  December 2026 (game version 1.130.60.1030, 413 `Simulation*.package` files, 208,579 pairs), 20,564 cells give a
+  name in the tuning (18,416 in
   `UInt64` columns, 2,148 in `TableSetReference` columns). Each one holds the plain FNV-64 hash of the lower-case
   name. In 10,780 of them the hash itself has the high bit set, and in none was the high bit added. No column holds
   both forms. Most of these cells are in `Modifiers[].ModifierName` (17,404) and `slot_types[]` (1,986). `simdata

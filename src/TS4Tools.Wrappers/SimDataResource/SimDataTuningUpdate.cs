@@ -693,10 +693,11 @@ public static class SimDataTuningUpdate
                     // SimDataTuningCheck.Fnv64Lower and takes the hash with or without the high bit as agreeing: it is
                     // wider than the game data on purpose, because it reads mods too. The update writes the one form
                     // that the game data holds, the plain hash, and never adds or clears the high bit. Measured on the
-                    // game data of December 2026 (413 Simulation*.package files, 208,579 pairs): 20,564 cells give a
-                    // name (18,416 UInt64, 2,148 TableSetReference), each holds the plain FNV-64 hash of the lower-case
-                    // name, 10,780 of those hashes have the high bit set by the hash itself, and no cell has the high
-                    // bit added. A written reference was not seen in the game (issue #341).
+                    // game data of December 2026 (game version 1.130.60.1030, 413 Simulation*.package files, 208,579
+                    // pairs): 20,564 cells give a name (18,416 UInt64, 2,148 TableSetReference), each holds the plain
+                    // FNV-64 hash of the lower-case name, 10,780 of those hashes have the high bit set by the hash
+                    // itself, and no cell has the high bit added. A written reference was not seen in the game (issue
+                    // #341).
                     ulong hash = SimDataTuningCheck.Fnv64Lower(raw.Trim());
                     return Integer(hash, bits, signed: false, type, raw.Trim(), out newText, hex: false);
                 }

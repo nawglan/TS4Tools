@@ -20,7 +20,7 @@ public class CatalogTagRegistryTests
     [Fact]
     public void Listings_HaveTheGameTablesAndTheLegacyOnlyEntries()
     {
-        // Game of December 2026 (1.130.60.1030): 73 categories and 5,611 tags without INVALID, plus the legacy
+        // Game of December 2026 (1.130.87.1020): 73 categories and 5,611 tags without INVALID, plus the legacy
         // entries that the game no longer lists (1 category, 19 tags).
         CatalogTagRegistry.Listings.Select(l => l.Name).Should().Equal("TagCategory", "Tag");
         CatalogTagRegistry.Listings[0].Elements.Should().HaveCount(74);
@@ -47,7 +47,8 @@ public class CatalogTagRegistryTests
     [Fact]
     public void FetchTag_KeepsALegacyValueThatTheGameNoLongerLists()
     {
-        // 461 CAS presets of the game still hold 0x301F, which the game now lists as 0xBBD.
+        // The older copies of 462 CAS presets of the game (the FullBuild packages of EP01) hold 0x301F. The game now
+        // lists Occult_Alien as 0xBBD, and the newer copies of those presets in Delta/EP01 hold that value.
         CatalogTagRegistry.GetTagName(0x301F).Should().Be("Occult_Alien");
         CatalogTagRegistry.GetTagName(0xBBD).Should().Be("Occult_Alien");
         CatalogTagRegistry.GetCategoryName(0x43).Should().Be("Theme");
