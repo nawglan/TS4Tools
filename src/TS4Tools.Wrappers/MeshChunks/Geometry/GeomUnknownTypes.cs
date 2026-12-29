@@ -7,10 +7,17 @@ namespace TS4Tools.Wrappers.MeshChunks;
 /// </summary>
 public sealed class GeomUnknownThing
 {
-    /// <summary>Unknown uint value.</summary>
+    /// <summary>
+    /// Unknown uint value. TS4 MorphMaker reads it as the vertex index of the stitch
+    /// (legacy_references/TS4MorphMaker/src/GEOM.cs lines 2797-2840). Game data fits this reading but does not
+    /// prove it: not verified in the game.
+    /// </summary>
     public uint Unknown1 { get; set; }
 
-    /// <summary>List of Vector2 values.</summary>
+    /// <summary>
+    /// List of Vector2 values. TS4 MorphMaker reads them as the UV1 coordinates of the stitch
+    /// (legacy_references/TS4MorphMaker/src/GEOM.cs lines 2797-2840). Not verified in the game.
+    /// </summary>
     public List<MeshVector2> Unknown2 { get; } = [];
 
     /// <summary>
@@ -35,6 +42,7 @@ public sealed class GeomUnknownThing
     /// </summary>
     public static GeomUnknownThing Read(ReadOnlySpan<byte> data, ref int position)
     {
+        GeomReadGuard.Require(data, position, 4, "a UV stitch");
         var thing = new GeomUnknownThing
         {
             Unknown1 = BinaryPrimitives.ReadUInt32LittleEndian(data[position..])
@@ -42,8 +50,7 @@ public sealed class GeomUnknownThing
         position += 4;
 
         // Read Vector2 list
-        int count = BinaryPrimitives.ReadInt32LittleEndian(data[position..]);
-        position += 4;
+        int count = GeomReadGuard.ReadCount(data, ref position, MeshVector2.Size, "UV stitch vector");
 
         for (int i = 0; i < count; i++)
         {
@@ -98,8 +105,8 @@ public sealed class GeomUnknownThingList
     /// </summary>
     public static GeomUnknownThingList Read(ReadOnlySpan<byte> data, ref int position)
     {
-        int count = BinaryPrimitives.ReadInt32LittleEndian(data[position..]);
-        position += 4;
+        // Each entry is at least 8 bytes: the uint and the vector count.
+        int count = GeomReadGuard.ReadCount(data, ref position, 8, "UV stitch");
 
         var list = new GeomUnknownThingList();
         for (int i = 0; i < count; i++)
@@ -132,7 +139,21 @@ public sealed class GeomUnknownThingList
 /// Version 0x0E widens the trailing field from one byte (<see cref="Unknown18"/>) to four bytes
 /// (<see cref="Unknown18Wide"/>); the other fields are unchanged. Derived from byte analysis verified against the
 /// installed game: with 63-byte entries all 6,919 version 0x0D GEOMs, and with 66-byte entries all 58,832
-/// version 0x0E and 104,628 version 0x0F GEOMs, reach the TGI list exactly (legacy has no 0x0D-0x0F code).
+/// version 0x0E and 111,658 version 0x0F GEOMs, reach the TGI list exactly (game data of December 2026; legacy has
+/// no 0x0D-0x0F code).
+/// <para>
+/// Field meanings come from TS4 MorphMaker, the <c>SlotrayIntersection</c> type
+/// (legacy_references/TS4MorphMaker/src/GEOM.cs lines 2933-2940), and s4pi does not name them.
+/// <see cref="Unknown1"/> is the slot bone. <see cref="Unknown2"/> to <see cref="Unknown4"/> are the vertex indices
+/// of the face. <see cref="Unknown5"/> and <see cref="Unknown6"/> are the barycentric coordinates.
+/// <see cref="Unknown7"/> is the distance. <see cref="Unknown8"/> to <see cref="Unknown10"/> are the offset from the
+/// intersection. <see cref="Unknown11"/> to <see cref="Unknown13"/> are the average position of the slot.
+/// <see cref="Unknown14"/> to <see cref="Unknown17"/> are the quaternion to local space.
+/// <see cref="Unknown18"/> and <see cref="Unknown18Wide"/> are the pivot bone: an index (0xFF for none) before
+/// version 0x0E and a bone hash from version 0x0E. Game data fits this reading but does not prove it. For example
+/// the narrow values are 0xFF in 116,325 entries, 0x39 in 5,481 and 0x54 in 5,401, and the wide value is 0 in
+/// 895,463 entries. The meanings are not verified in the game, so the members keep their names.
+/// </para>
 /// </remarks>
 public sealed class GeomUnknownThing2
 {
@@ -145,7 +166,7 @@ public sealed class GeomUnknownThing2
     /// <summary>First GEOM version whose trailing field is four bytes wide.</summary>
     internal const uint WideTrailingFieldVersion = 0x0000000E;
 
-    /// <summary>Unknown field 1 (uint).</summary>
+    /// <summary>Unknown field 1 (uint). The slot bone in TS4 MorphMaker.</summary>
     public uint Unknown1 { get; set; }
 
     /// <summary>Unknown field 2 (ushort).</summary>
@@ -196,12 +217,24 @@ public sealed class GeomUnknownThing2
     /// <summary>Unknown field 17 (float).</summary>
     public float Unknown17 { get; set; }
 
-    /// <summary>Unknown field 18 (byte; GEOM versions up to 0x0D).</summary>
+    /// <summary>
+    /// Unknown field 18 (byte; GEOM versions up to 0x0D). The setter takes any value: the slot ray does not know the
+    /// version of its GEOM. From version 0x0E the writer refuses a value other than 0 when the data of the GEOM is
+    /// written (for example when <c>Data</c> of the resource is read by <c>package.ReplaceResource</c>), with
+    /// <see cref="InvalidOperationException"/>. The GEOM version cannot be changed. The message says that this version does
+    /// not store the field, and that the way out is to set Unknown18 to 0. The field that this version stores is
+    /// <see cref="Unknown18Wide"/>, a 32-bit bone hash, which is a different kind of value from this one-byte index.
+    /// </summary>
     public byte Unknown18 { get; set; }
 
     /// <summary>
-    /// Unknown trailing field (uint32; GEOM version 0x0E and later), which takes the place of
-    /// <see cref="Unknown18"/>. Meaning unconfirmed; it is preserved as read.
+    /// Trailing field (uint32; GEOM version 0x0E and later), which takes the place of
+    /// <see cref="Unknown18"/>. TS4 MorphMaker reads it as the pivot bone hash (see the class remarks). Not
+    /// verified in the game. It is preserved as read. The setter takes any value. Before version 0x0E the writer
+    /// refuses a value other than 0 when the data of the GEOM is written, with <see cref="InvalidOperationException"/>.
+    /// The GEOM version cannot be changed. The message says that this version does not store the field, and that the way
+    /// out is to set Unknown18Wide to 0. The field that this version stores is <see cref="Unknown18"/>, a one-byte index,
+    /// which is a different kind of value from this 32-bit bone hash.
     /// </summary>
     public uint Unknown18Wide { get; set; }
 
@@ -225,6 +258,8 @@ public sealed class GeomUnknownThing2
     /// </summary>
     public static GeomUnknownThing2 Read(ReadOnlySpan<byte> data, ref int position, uint version)
     {
+        GeomReadGuard.Require(
+            data, position, version >= WideTrailingFieldVersion ? SizeV14 : Size, "a slot ray intersection");
         var thing = new GeomUnknownThing2
         {
             Unknown1 = BinaryPrimitives.ReadUInt32LittleEndian(data[position..])
@@ -302,8 +337,10 @@ public sealed class GeomUnknownThing2
     /// Writes the UnknownThing2 using the layout of the given GEOM version.
     /// Source: GEOM.cs UnknownThing2.UnParse lines 1183-1204; the 0x0E+ trailing field is described on the class.
     /// </summary>
+    /// <exception cref="InvalidOperationException">The trailing field that the version does not store is not 0.</exception>
     public void Write(BinaryWriter writer, uint version)
     {
+        CheckTrailingField(version, "GEOM slot ray");
         writer.Write(Unknown1);
         writer.Write(Unknown2);
         writer.Write(Unknown3);
@@ -325,6 +362,22 @@ public sealed class GeomUnknownThing2
             writer.Write(Unknown18Wide);
         else
             writer.Write(Unknown18);
+    }
+
+    // Planned difference from legacy: s4pi has only the one-byte field (GEOM.cs lines 1183-1204), and the layout of
+    // version 0x0E and later has no legacy code. Each version stores one of the two trailing fields, and the reader
+    // gives 0 for the other one. A writer that stored one and ignored the other would lose a value that a caller set
+    // in the field that the version does not store. This check refuses such a value before any byte is written, so
+    // that a save never loses it. A GEOM that was read holds 0 there, so it saves with no edit. The slot ray does not
+    // know the version of its GEOM, so no setter can make this check (DECISIONS.md D-0025).
+    internal void CheckTrailingField(uint version, string entry)
+    {
+        if (version >= WideTrailingFieldVersion && Unknown18 != 0)
+            throw new InvalidOperationException(
+                $"{entry}: Unknown18 is {Unknown18}, but GEOM version 0x{version:X2} does not store Unknown18 and the version cannot be changed, so the value would be lost. Set Unknown18 to 0. The field that this version stores is Unknown18Wide, a 32-bit bone hash, which is a different value from the one-byte index of Unknown18.");
+        if (version < WideTrailingFieldVersion && Unknown18Wide != 0)
+            throw new InvalidOperationException(
+                $"{entry}: Unknown18Wide is {Unknown18Wide}, but GEOM version 0x{version:X2} does not store Unknown18Wide and the version cannot be changed, so the value would be lost. Set Unknown18Wide to 0. The field that this version stores is Unknown18, a one-byte index, which is a different value from the 32-bit bone hash of Unknown18Wide.");
     }
 }
 
@@ -360,8 +413,9 @@ public sealed class GeomUnknownThing2List
     /// </summary>
     public static GeomUnknownThing2List Read(ReadOnlySpan<byte> data, ref int position, uint version)
     {
-        int count = BinaryPrimitives.ReadInt32LittleEndian(data[position..]);
-        position += 4;
+        int count = GeomReadGuard.ReadCount(
+            data, ref position, version >= GeomUnknownThing2.WideTrailingFieldVersion ? GeomUnknownThing2.SizeV14 : GeomUnknownThing2.Size,
+            "slot ray");
 
         var list = new GeomUnknownThing2List();
         for (int i = 0; i < count; i++)
@@ -380,8 +434,14 @@ public sealed class GeomUnknownThing2List
     /// <summary>
     /// Writes the list using the entry layout of the given GEOM version.
     /// </summary>
+    /// <exception cref="InvalidOperationException">An entry holds a value in the trailing field that the version
+    /// does not store (see <see cref="GeomUnknownThing2"/>).</exception>
     public void Write(BinaryWriter writer, uint version)
     {
+        // Check every entry before the first byte, so that a refusal leaves nothing half written in the stream.
+        for (int i = 0; i < _things.Count; i++)
+            _things[i].CheckTrailingField(version, $"GEOM slot ray {i}");
+
         writer.Write(_things.Count);
         foreach (var thing in _things)
         {
@@ -416,8 +476,7 @@ public sealed class GeomBoneHashList
     /// </summary>
     public static GeomBoneHashList Read(ReadOnlySpan<byte> data, ref int position)
     {
-        int count = BinaryPrimitives.ReadInt32LittleEndian(data[position..]);
-        position += 4;
+        int count = GeomReadGuard.ReadCount(data, ref position, sizeof(uint), "bone hash");
 
         var list = new GeomBoneHashList();
         for (int i = 0; i < count; i++)

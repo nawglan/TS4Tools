@@ -63,8 +63,8 @@
             <Border BorderBrush="{DynamicResource SystemControlForegroundBaseMediumLowBrush}" BorderThickness="1" CornerRadius="4" Padding="12">
                 <WrapPanel DataContext="{Binding Settings}" x:DataType="vm:ImportSettingsViewModel" ItemSpacing="16" LineSpacing="8">
                     <StackPanel>
-                        <RadioButton GroupName="Duplicates" Content="Replace duplicates" IsChecked="{Binding Replace}" IsEnabled="{Binding ReplaceEnabled}" />
-                        <RadioButton GroupName="Duplicates" Content="Reject duplicates" IsChecked="{Binding Reject}" IsEnabled="{Binding ReplaceEnabled}" />
+                        <RadioButton Content="Replace duplicates" IsChecked="{Binding Replace}" IsEnabled="{Binding ReplaceEnabled}" />
+                        <RadioButton Content="Reject duplicates" IsChecked="{Binding Reject}" IsEnabled="{Binding ReplaceEnabled}" />
                     </StackPanel>
                     <CheckBox Content="Compress" IsChecked="{Binding Compress}" IsEnabled="{Binding CompressEnabled}" />
                     <CheckBox Content="Use resource name" IsChecked="{Binding UseName}" IsEnabled="{Binding UseNameEnabled}" />

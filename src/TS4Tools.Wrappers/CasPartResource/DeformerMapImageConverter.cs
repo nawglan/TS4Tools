@@ -10,7 +10,7 @@ public enum DeformerMapImageType
     /// <summary>The skin-tight deformation (first three bytes of each pixel).</summary>
     Skin,
 
-    /// <summary>The robe deformation (bytes 3-5 when present, copy or zero otherwise).</summary>
+    /// <summary>The robe deformation (bytes 3-5 when present, a copy of the skin when IsCopy, 0x80 (no delta) when dropped).</summary>
     Robe,
 }
 
@@ -29,14 +29,18 @@ public sealed record DeformerMapImage(int Width, int Height, byte[] Pixels);
 /// Source: DeformerMapResource.ToBitMap (lines 296-488). Legacy decodes each scan line either from raw pixels
 /// (6 bytes per pixel when the robe channel is present, otherwise 3) or from an indexed RLE stream, and writes a 24-bit BMP whose
 /// rows follow scan-line order and whose bytes are the stored channel values (no RGB/BGR swap). That behaviour is kept.
-/// Differences: the BMP file-size and image-size fields are filled in (legacy writes zero), and every index/offset taken
-/// from the file is range-checked (legacy would throw IndexOutOfRange or divide by zero on bad data).
+/// Differences: the BMP file-size and image-size fields are filled in (legacy writes zero), every index/offset taken
+/// from the file is range-checked (legacy would throw IndexOutOfRange or divide by zero on bad data), and the robe
+/// pixels of a line whose robe channel is dropped are 0x80 (no delta), as in TS4 MorphMaker, where legacy writes 0.
 /// Legacy has no image import; <see cref="ImportFromImage"/> is the inverse of <see cref="ToImage"/> using uncompressed scan lines, which
 /// is the form the legacy parser reads when <c>IsCompressed</c> is false.
 /// </remarks>
 public static class DeformerMapImageConverter
 {
     private const int MaxImageDimension = 8192;
+
+    /// <summary>The pixel value that stands for "no delta" (see the empty scan line in <see cref="ToImage"/>).</summary>
+    private const byte NoDelta = 0x80;
 
     /// <summary>
     /// Extracts the skin or robe image.
@@ -73,10 +77,20 @@ public static class DeformerMapImageConverter
         for (int row = 0; row < height; row++)
         {
             var scan = map.ScanLines[row];
-            if (scan.IsEmpty)
+            // A line with OtherFlag (a flag of 3 or more, before version 7 and in version 8) holds no pixel data either. MorphMaker's
+            // ToBitMap writes no pixel for such a line (DMAP.cs lines 489-593 handle only None, RLE and NoData), so
+            // the rows after it shift; s4pi reads such a line as compressed. Planned difference from legacy: this
+            // code gives the row 0x80 (no delta), as for an empty line, so the image keeps its size and row order.
+            if (scan.IsEmpty || scan.OtherFlag != 0)
             {
-                // Empty scan line (version 7+): no pixel data is stored. The row is left as zero bytes in both
-                // images; this is a display choice of this converter, not a value read from the file.
+                // Empty scan line: no pixel data is stored. The row is filled with 0x80 in both images.
+                // 0x80 is the neutral value "no delta": the MorphMaker encoder writes it for a zero delta and its
+                // decoder reads it as 0 (legacy_references/TS4MorphMaker/src/DMAP.cs lines 205 and 925-930), and it fills
+                // the row of a NoData line with it (lines 582-593). A 0 pixel would decode to the largest negative
+                // delta, so the exported image would misrepresent the map. s4pi cannot read an empty line in any
+                // version, so MorphMaker is the only reference.
+                skin.AsSpan(destSkin, width * 3).Fill(NoDelta);
+                robe.AsSpan(destRobe, width * 3).Fill(NoDelta);
                 destSkin += width * 3;
                 destRobe += width * 3;
                 continue;
@@ -155,9 +169,17 @@ public static class DeformerMapImageConverter
                 robe[dest++] = src[o + 5];
                 break;
             case RobeChannel.Dropped:
-                robe[dest++] = 0;
-                robe[dest++] = 0;
-                robe[dest++] = 0;
+                // Planned difference from legacy: s4pi writes 0 for the robe pixels of a line whose robe channel is
+                // dropped (legacy_references/Sims4Tools/s4pi Wrappers/CASPartResource/DeformerMapResource.cs lines
+                // 340-344 and 405-409). A pixel of 0 decodes to the largest negative delta, so the s4pi image shows a
+                // strong deformation where the map holds none. This code writes 0x80, the value that means no delta,
+                // as TS4 MorphMaker does (legacy_references/TS4MorphMaker/src/DMAP.cs lines 504-508 and 569-573, and
+                // its decoder at lines 925-930). So every pixel with no data (a dropped robe and an empty line) has
+                // one value in the image, and an import of the robe image gives the robe layer no delta, not the
+                // largest negative delta.
+                robe[dest++] = NoDelta;
+                robe[dest++] = NoDelta;
+                robe[dest++] = NoDelta;
                 break;
             case RobeChannel.IsCopy:
                 robe[dest++] = src[o];
@@ -222,7 +244,14 @@ public static class DeformerMapImageConverter
     /// <remarks>
     /// Not in legacy (which only exports). Mirrors the layout the legacy parser reads for uncompressed scan lines
     /// (DeformerMapResource.cs lines 217-224): with a robe channel each pixel is 6 bytes (skin then robe), otherwise 3.
-    /// MinCol/MinRow become 0 and MaxCol/MaxRow become width-1/height-1.
+    /// MinCol/MinRow become 0 and MaxCol/MaxRow become width-1/height-1. An image never gives an empty scan line:
+    /// a row of 0x80 pixels is stored as an uncompressed line, so an export followed by an import does not give back
+    /// the bytes of a map that has empty lines or RLE lines.
+    /// When the image has a robe layer, a map of version 7 or later that had no robe range stores the robe range
+    /// that <see cref="DeformerMapResource.RobeMinVal"/> gives, which is the skin-tight range.
+    /// A robe image that <see cref="ToImage"/> gave for a map with a dropped robe channel holds 0x80 in those rows. An
+    /// import of it gives each line the robe channel <see cref="RobeChannel.Present"/> with 0x80 (no delta) in the robe
+    /// layer. Before TS4Tools 0.8.0 those rows were 0, and an import gave the robe layer the largest negative delta.
     /// </remarks>
     public static void ImportFromImage(DeformerMapResource map, ReadOnlySpan<byte> skinPixels, ReadOnlySpan<byte> robePixels, int width, int height)
     {
@@ -255,7 +284,6 @@ public static class DeformerMapImageConverter
 
             lines.Add(new ScanLine
             {
-                ScanLineDataSize = (ushort)Math.Min(ushort.MaxValue, 4 + data.Length),
                 IsCompressed = false,
                 RobeChannel = hasRobe ? RobeChannel.Present : RobeChannel.Dropped,
                 UncompressedPixels = data,

@@ -11,7 +11,24 @@ namespace TS4Tools.Wrappers;
 /// legacy_references/Sims4Tools/s4pi Extras/Extensions/Extensions.txt nor
 /// legacy_references/Sims4Tools/s4pi Wrappers/ImageResource/ImageResources.txt lists it, and the legacy RLE wrapper
 /// (legacy_references/Sims4Tools/s4pi Wrappers/ImageResource/RLEResource.cs) handles the unrelated DXT5-based
-/// RLE2/RLES formats. The layout below was worked out from game data.</para>
+/// RLE2/RLES formats. TS4 MorphMaker is the second reference (see "TS4 MorphMaker is the reference for morphs" in
+/// AGENTS.md). Its LRLE code gives the same layout as below. The layout below was first worked out from game data,
+/// and the decoders of MorphMaker agree with it on every command of both versions.</para>
+/// <para>Source: legacy_references/TS4MorphMaker/src/LRLE.cs lines 39-91 (header reader), 118-304 (version 0
+/// decoder, with the planar sub-commands in lines 249-304), 312-490 (V002 decoder), 492-537 (varint writers),
+/// 646-717 (command emitter), 719-899 (encoder) and 901-927 (writer).</para>
+/// <para>Planned difference from legacy: s4pi has no LRLE code, so MorphMaker is the legacy reference for this format.
+/// This class differs from MorphMaker in these points, on purpose:</para>
+/// <list type="bullet">
+/// <item>MorphMaker reads exactly 9 mips and always writes 9 (LRLE.cs lines 74-90, 728-735 and 908). The game has 10
+/// mips for 2048 x 4096 (32 resources). This class reads any mip count up to 32 and writes
+/// log2(min(width, height)) - 1 mips, as the game does.</item>
+/// <item>MorphMaker orders the palette by count, with equal counts in reverse order of first use (LRLE.cs lines
+/// 623-631 and 874-880). This class orders it by reference count, then by colour value, which is close to the game
+/// order (see <see cref="ImportRgba"/>).</item>
+/// <item>MorphMaker makes the lower mips with GDI+ scaling (LRLE.cs lines 842-871). This class uses an alpha-weighted
+/// 2 x 2 box filter (see <see cref="ImportRgba"/>).</item>
+/// </list>
 /// <code>
 /// char[4] "LRLE"
 /// uint32  version          0, or "V002" (0x32303056)
@@ -352,11 +369,19 @@ public sealed class LrleResource : TypedResource
     /// <param name="width">Image width in pixels.</param>
     /// <param name="height">Image height in pixels.</param>
     /// <remarks>
-    /// <para>Source: legacy s4pi has no LRLE encoder. The rules below follow a survey of all 6,205 V002 game resources
+    /// <para>Source: legacy s4pi has no LRLE encoder. The encoder of TS4 MorphMaker is the second reference (see the
+    /// class remarks). The rules below follow a survey of all 6,205 V002 game resources
     /// (111,874,628 run and 65,566,132 literal commands in their 55,849 mips), and the output stays inside what that
     /// data shows. <see cref="DecodeMipRgba"/> of every mip gives back the pixels encoded, so mip 0 is the input
-    /// exactly.</para>
+    /// except for pixels with alpha 0: each of them becomes 00 00 00 00 (first item below).</para>
     /// <list type="bullet">
+    /// <item>A pixel with alpha 0 is stored as 00 00 00 00, whatever its colour was, in mip 0 and in every lower mip.
+    /// TS4 MorphMaker does the same (LRLE.cs lines 577-582, 591-596 and 613-618 set the colour to 0 when the alpha is
+    /// 0), and none of the 6,205 V002 palettes of the game holds a colour with alpha 0 and a colour other than 0. How
+    /// the game draws a transparent pixel that has a colour is not verified. A filtered pixel can get alpha 0 with a
+    /// colour in the sum (alphas 1, 0, 0, 0 give alpha 0), and it is cleared too. This is no planned difference from
+    /// legacy: s4pi has no encoder, and MorphMaker clears the colour too. It is a change from TS4Tools 0.7.0, which kept
+    /// the colour.</item>
     /// <item>Mip count log2(min(width, height)) - 1 (at least 1), as in all 8,974 game resources. Every mip side must be
     /// a multiple of 4, because <see cref="DecodeMipRgba"/> refuses anything else.</item>
     /// <item>Mips: each is made from the one above with a 2 x 2 box filter, alpha = (sum + 2) / 4 and each colour
@@ -742,7 +767,7 @@ public sealed class LrleResource : TypedResource
     }
 
     // Raster-order R G B A to stream order (the inverse of Unswizzle), each pixel as the uint32 of its stored
-    // B G R A bytes (0xAARRGGBB). Width and height are multiples of 4 (ImportRgba checks).
+    // B G R A bytes (0xAARRGGBB), except that a pixel with alpha 0 becomes 0. Width and height are multiples of 4 (ImportRgba checks).
     private static uint[] Swizzle(ReadOnlySpan<byte> rgba, int width, int height)
     {
         var stream = new uint[width * height];
@@ -756,7 +781,10 @@ public sealed class LrleResource : TypedResource
                     for (int x = bx; x < bx + 4; x++, s++)
                     {
                         int d = (y * width + x) * 4;
-                        stream[s] = (uint)(rgba[d + 3] << 24 | rgba[d] << 16 | rgba[d + 1] << 8 | rgba[d + 2]);
+                        // A pixel with alpha 0 is stored as 00 00 00 00 (see the ImportRgba remarks).
+                        stream[s] = rgba[d + 3] == 0
+                            ? 0
+                            : (uint)(rgba[d + 3] << 24 | rgba[d] << 16 | rgba[d + 1] << 8 | rgba[d + 2]);
                     }
                 }
             }
@@ -765,7 +793,8 @@ public sealed class LrleResource : TypedResource
     }
 
     // 2 x 2 box filter of raster RGBA with even sides: alpha is the rounded mean, colour the alpha-weighted rounded
-    // mean (the plain mean when all four alphas are 0). See the ImportRgba remarks for why this filter.
+    // mean. A result pixel with alpha 0 is 00 00 00 00 (see the ImportRgba remarks). Alpha 0 comes from alphas whose sum
+    // is below 2, so the sum is not 0 for a pixel that keeps its colour. See the ImportRgba remarks for why this filter.
     private static byte[] Downsample(ReadOnlySpan<byte> src, int width, int height)
     {
         int nw = width / 2, nh = height / 2;
@@ -778,14 +807,13 @@ public sealed class LrleResource : TypedResource
                 int p0 = r0 + 8 * x, p1 = p0 + 4, p2 = r1 + 8 * x, p3 = p2 + 4;
                 int a0 = src[p0 + 3], a1 = src[p1 + 3], a2 = src[p2 + 3], a3 = src[p3 + 3];
                 int sa = a0 + a1 + a2 + a3;
+                int alpha = (sa + 2) / 4;
+                if (alpha == 0)
+                    continue;   // the pixel stays 00 00 00 00
                 int t = (y * nw + x) * 4;
                 for (int c = 0; c < 3; c++)
-                {
-                    dst[t + c] = sa == 0
-                        ? (byte)((src[p0 + c] + src[p1 + c] + src[p2 + c] + src[p3 + c] + 2) / 4)
-                        : (byte)((src[p0 + c] * a0 + src[p1 + c] * a1 + src[p2 + c] * a2 + src[p3 + c] * a3 + sa / 2) / sa);
-                }
-                dst[t + 3] = (byte)((sa + 2) / 4);
+                    dst[t + c] = (byte)((src[p0 + c] * a0 + src[p1 + c] * a1 + src[p2 + c] * a2 + src[p3 + c] * a3 + sa / 2) / sa);
+                dst[t + 3] = (byte)alpha;
             }
         }
         return dst;

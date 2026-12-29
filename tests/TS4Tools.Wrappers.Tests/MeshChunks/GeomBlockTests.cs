@@ -570,9 +570,10 @@ public class GeomBlockTests
         // Position format
         writer.Write(1u); writer.Write(1u); writer.Write((byte)12);
 
-        // Weights format (v5: usage=5, dataType=2, size=16 for floats)
-        // Note: Legacy uses same dataType table for both v5 and v12
-        writer.Write(5u); writer.Write(2u); writer.Write((byte)16);
+        // Weights format (v5: usage=5, dataType=1, size=16 for floats). The expected values come from s4pi's
+        // version 5 tables (GEOM.cs lines 256-282: expectedDataType05 and expectedElementSize05) and from TS4
+        // MorphMaker (GEOM.cs lines 2423-2447 read weights of subtype 1 as 4 floats).
+        writer.Write(5u); writer.Write(1u); writer.Write((byte)16);
 
         // Vertex data: Position (0,0,0) + Weights (0.5, 0.3, 0.2, 0.0)
         writer.Write(0.0f); writer.Write(0.0f); writer.Write(0.0f);
@@ -613,6 +614,43 @@ public class GeomBlockTests
         weights.W2.Should().Be(0.3f);
         weights.W3.Should().Be(0.2f);
         weights.W4.Should().Be(0.0f);
+
+        // The writer gives data type 1 for the weights of version 5 (the usage 5, data type 1, size 16 of the format)
+        byte[] weightsFormat = [5, 0, 0, 0, 1, 0, 0, 0, 16];
+        var written = block.Serialize().ToArray();
+        written.AsSpan().IndexOf(weightsFormat).Should().Be(data.AsSpan().IndexOf(weightsFormat))
+            .And.BeGreaterThan(0);
+        new GeomBlock(written).Vertices![0].Elements.Should().Contain(e => e is WeightsElement);
+    }
+
+    [Fact]
+    public void GeomBlock_Parse_WithWeightsV5_DataTypeOfByteWeights_Throws()
+    {
+        // Data type 2 is the byte weights code of version 12 and later. Version 5 weights are floats.
+        var data = GeomBlockWeightsV5(weightsDataType: 2);
+
+        var action = () => new GeomBlock(data);
+
+        action.Should().Throw<InvalidDataException>()
+            .WithMessage("*data type for Weights in GEOM version 0x05: expected 0x00000001, got 0x00000002*");
+    }
+
+    private static byte[] GeomBlockWeightsV5(uint weightsDataType)
+    {
+        using var ms = new MemoryStream();
+        using var writer = new BinaryWriter(ms);
+        writer.Write("GEOM"u8.ToArray());
+        writer.Write(5u);
+        writer.Write(0u); writer.Write(0u); // TGI offset and size
+        writer.Write(0u); writer.Write(0u); writer.Write(0u); // shader, merge group, sort order
+        writer.Write(1); // vertex count
+        writer.Write(1); // format count
+        writer.Write(5u); writer.Write(weightsDataType); writer.Write((byte)16);
+        writer.Write(0.5f); writer.Write(0.3f); writer.Write(0.2f); writer.Write(0.0f);
+        writer.Write(1); writer.Write((byte)2); writer.Write(0); // faces
+        writer.Write(0); // skin index
+        writer.Write(0); // bone hashes
+        return ms.ToArray();
     }
 
     [Fact]
@@ -716,6 +754,11 @@ public class GeomBlockTests
 
         var action = () => new GeomBlock(ms.ToArray());
 
-        action.Should().Throw<ResourceFormatException>().WithMessage("*GEOM vertex count 1000000*");
+        // Every count check of the GEOM block throws InvalidDataException (GeomReadGuard). RcolResource wraps it in a
+        // ResourceFormatException for a caller of the resource.
+        // The message gives the count, the bytes that remain after the format list and the smallest vertex size (1
+        // with no formats), as CountGuard does and as TS4Tools 0.7.0 did for this count.
+        action.Should().Throw<InvalidDataException>()
+            .WithMessage("Invalid GEOM vertex count 1000000: only 16 bytes remain (each entry needs at least 1).");
     }
 }

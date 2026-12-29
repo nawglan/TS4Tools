@@ -294,4 +294,79 @@ public class SimOutfitResourceVersionTests
 
         FluentActions.Invoking(() => r.Data).Should().Throw<InvalidOperationException>().WithMessage("*not valid Unicode*");
     }
+
+    // Kept-only versions (DECISIONS.md D-0026): the game has 0x12, 0x14 and the newer versions above. TS4 MorphMaker
+    // makes no sim outfit. The other legacy layout versions are written only for a resource that was loaded with them.
+
+    public static TheoryData<uint> KeptOnlyVersions => [0x00, 0x01, 0x11, 0x13];
+
+    // Offset of the age in every layout: version, TGI offset, eight physique floats.
+    private const int AgeOffset = 8 + 32;
+
+    [Theory]
+    [MemberData(nameof(KeptOnlyVersions))]
+    public void KeptOnlyVersion_LoadedWithIt_GivesBackItsBytes_AfterAnEditAndAfterAChangeAwayAndBack(uint version)
+    {
+        var data = BuildFixture(version);
+        var r = new SimOutfitResource(TestKey, data);
+
+        r.Data.ToArray().Should().Equal(data);
+
+        r.Age = AgeGenderFlags.Adult;
+        var edited = (byte[])data.Clone();
+        BitConverter.TryWriteBytes(edited.AsSpan(AgeOffset), (uint)AgeGenderFlags.Adult);
+        r.Data.ToArray().Should().Equal(edited);
+
+        r.Version = 0x14;
+        var as14 = (byte[])edited.Clone();
+        BitConverter.TryWriteBytes(as14.AsSpan(0), 0x14u);
+        r.Data.ToArray().Should().Equal(as14);
+        r.Version = version;
+        r.Data.ToArray().Should().Equal(edited);
+    }
+
+    [Theory]
+    [MemberData(nameof(KeptOnlyVersions))]
+    public void KeptOnlyVersion_NewOrLoadedWithAnotherVersion_IsRefusedByTheWriter(uint version)
+    {
+        var fresh = new SimOutfitResource(TestKey, ReadOnlyMemory<byte>.Empty);
+        var game = new SimOutfitResource(TestKey, BuildFixture(0x12));
+        var latest = new SimOutfitResource(TestKey, BuildFixture(0x26));
+        var otherKept = new SimOutfitResource(TestKey, BuildFixture(version == 0x13 ? 0x11u : 0x13u));
+
+        foreach (var r in new[] { fresh, game, latest, otherKept })
+        {
+            r.Version = version;
+            var act = () => r.Data;
+
+            act.Should().Throw<InvalidOperationException>().WithMessage(
+                $"SimOutfit: Version is 0x{version:X}. The game has sim outfits of version 0x12, 0x14, 0x15 to 0x18, 0x1B, 0x1C, 0x20, 0x21, 0x25 and 0x26, and TS4 MorphMaker makes no sim outfit. Version 0x{version:X} is written only for a sim outfit that was loaded with it. Set Version to one of the versions of the game, for example 0x14 (the same layout).");
+        }
+    }
+
+    [Theory]
+    [InlineData(0x12u)]
+    [InlineData(0x14u)]
+    public void GameVersionOfTheLegacyLayout_IsWrittenForANewResourceAndForAKeptOnlyResource(uint version)
+    {
+        var fresh = new SimOutfitResource(TestKey, ReadOnlyMemory<byte>.Empty) { Version = version };
+        new SimOutfitResource(TestKey, fresh.Data).Version.Should().Be(version);
+
+        var kept = new SimOutfitResource(TestKey, BuildFixture(0x13));
+        kept.Version = version;
+        kept.Data.ToArray().Should().Equal(BuildFixture(version));
+    }
+
+    [Theory]
+    [MemberData(nameof(VerifiedNewVersions))]
+    public void GameVersion_IsWrittenAfterAChangeFromAKeptOnlyVersion(uint version)
+    {
+        // The newer layouts add fields: a resource of a kept-only version that is set to one of them writes and reads
+        // back with that version (Unknown13 grows to 12 bytes from 0x20).
+        var r = new SimOutfitResource(TestKey, BuildFixture(0x01)) { Version = version };
+        if (version >= 0x20)
+            r.Unknown13 = [.. r.Unknown13, 0, 0, 0];
+
+        new SimOutfitResource(TestKey, r.Data).Version.Should().Be(version);
+    }
 }

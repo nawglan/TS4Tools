@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using TS4Tools.Resources;
 using TS4Tools.Wrappers;
 using TS4Tools.Wrappers.MeshChunks;
 using Xunit;
@@ -20,7 +21,7 @@ public class BondBlockTests
         using var writer = new BinaryWriter(ms);
 
         // NO tag - BOND starts directly with version
-        writer.Write(4u); // Version
+        writer.Write(1u); // Version
         writer.Write(0); // Adjustment count
 
         return ms.ToArray();
@@ -35,7 +36,7 @@ public class BondBlockTests
         using var writer = new BinaryWriter(ms);
 
         // NO tag
-        writer.Write(4u); // Version
+        writer.Write(1u); // Version
         writer.Write(1); // Adjustment count
 
         // Adjustment 1
@@ -63,7 +64,7 @@ public class BondBlockTests
         using var writer = new BinaryWriter(ms);
 
         // NO tag
-        writer.Write(4u); // Version
+        writer.Write(1u); // Version
         writer.Write(2); // Adjustment count
 
         // Adjustment 1
@@ -94,7 +95,7 @@ public class BondBlockTests
         block.Tag.Should().Be("BOND");
         block.ResourceType.Should().Be(BondBlock.TypeId);
         block.IsKnownType.Should().BeTrue();
-        block.Version.Should().Be(4);
+        block.Version.Should().Be(1);
         block.Adjustments.Should().BeEmpty();
     }
 
@@ -275,5 +276,56 @@ public class BondBlockTests
     {
         // The size should be: slotNameHash(4) + offset(12) + scale(12) + quaternion(16) = 44
         SlotAdjustment.Size.Should().Be(44);
+    }
+
+    /// <summary>
+    /// The shape of the game BOND resources: RCOL header 3, 1, 0, 0, 1 and body version 1 (all 2,036 resources of the
+    /// game). The quaternion is a value of a real game adjustment.
+    /// </summary>
+    private static byte[] CreateGameShapedRcol()
+    {
+        using var ms = new MemoryStream();
+        using var w = new BinaryWriter(ms);
+        w.Write(3u);   // version
+        w.Write(1);    // public chunks
+        w.Write(0u);   // unused
+        w.Write(0);    // external resources
+        w.Write(1);    // chunks
+        w.Write(0x9239ADCB049D13FEUL); // chunk instance
+        w.Write(0x0355E0A6u);
+        w.Write(0u);
+        w.Write(0x2Cu); // position
+        w.Write(8 + SlotAdjustment.Size);
+        w.Write(1u);    // BOND version
+        w.Write(1);     // one adjustment
+        w.Write(0xF46C89F8u);
+        w.Write(0.1f); w.Write(0.2f); w.Write(0.3f);          // offset
+        w.Write(0f); w.Write(0f); w.Write(0f);                // scale
+        w.Write(0f); w.Write(-0.2923717f); w.Write(0f); w.Write(-0.04369521f); // quaternion, W below zero
+        return ms.ToArray();
+    }
+
+    [Fact]
+    public void BondBlock_GameShape_RoundTripsByteForByteWithTheWKept()
+    {
+        var data = CreateGameShapedRcol();
+
+        var resource = new RcolResource(new ResourceKey(BondBlock.TypeId, 0, 0), data);
+
+        resource.Version.Should().Be(3u);
+        resource.PublicChunksCount.Should().Be(1);
+        var block = resource.Chunks.Should().ContainSingle().Subject.Block.Should().BeOfType<BondBlock>().Subject;
+        block.Version.Should().Be(1u);
+        var adjustment = block.Adjustments.Should().ContainSingle().Subject;
+        adjustment.Quaternion.Should().Be(new MeshVector4(0f, -0.2923717f, 0f, -0.04369521f));
+        // MorphMaker would write W as 0 here (BOND.cs lines 203-210); this class writes it as stored.
+        resource.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void BondBlock_NewBlock_HasVersionOne()
+    {
+        // MorphMaker BOND.cs line 35 and all game resources use 1; s4pi SlotAdjust.cs line 34 uses 4.
+        new BondBlock().Version.Should().Be(1u);
     }
 }

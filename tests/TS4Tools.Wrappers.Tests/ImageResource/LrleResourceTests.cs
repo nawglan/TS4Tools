@@ -748,7 +748,8 @@ public class LrleResourceTests
                         random.NextBytes(rgba.AsSpan(d, 4));
                         break;
                     case "transparent":
-                        // Fully transparent, with colour left in some pixels (the encoder must keep it).
+                        // Fully transparent, with colour left in some pixels (the encoder clears it: MorphMaker LRLE.cs
+                        // lines 577-582, 591-596, 613-618).
                         rgba[d] = (byte)(x < width / 2 ? 0 : 0x55); rgba[d + 3] = 0;
                         break;
                     case "manycolours":
@@ -761,8 +762,21 @@ public class LrleResourceTests
         return rgba;
     }
 
-    // The mip filter the survey found: a 2 x 2 box, colour weighted by alpha (straight mean when all four are 0),
-    // each channel rounded to nearest.
+    // What the encoder stores for mip 0: a pixel with alpha 0 becomes 00 00 00 00 (MorphMaker LRLE.cs lines 577-582,
+    // 591-596 and 613-618 set the colour to 0 when the alpha is 0).
+    private static byte[] ClearTransparent(byte[] rgba)
+    {
+        var copy = (byte[])rgba.Clone();
+        for (int d = 0; d < copy.Length; d += 4)
+        {
+            if (copy[d + 3] == 0)
+                copy.AsSpan(d, 4).Clear();
+        }
+        return copy;
+    }
+
+    // The mip filter the survey found: a 2 x 2 box, colour weighted by alpha, each channel rounded to nearest. A
+    // result with alpha 0 is 00 00 00 00.
     private static byte[] ExpectedDownsample(byte[] src, int width, int height)
     {
         int nw = width / 2, nh = height / 2;
@@ -775,12 +789,10 @@ public class LrleResourceTests
                     ((2 * y + 1) * width + 2 * x) * 4, ((2 * y + 1) * width + 2 * x + 1) * 4];
                 int sa = o.Sum(q => src[q + 3]);
                 int t = (y * nw + x) * 4;
+                if ((sa + 2) / 4 == 0)
+                    continue;
                 for (int c = 0; c < 3; c++)
-                {
-                    dst[t + c] = sa == 0
-                        ? (byte)((o.Sum(q => src[q + c]) + 2) / 4)
-                        : (byte)((o.Sum(q => src[q + c] * src[q + 3]) + sa / 2) / sa);
-                }
+                    dst[t + c] = (byte)((o.Sum(q => src[q + c] * src[q + 3]) + sa / 2) / sa);
                 dst[t + 3] = (byte)((sa + 2) / 4);
             }
         }
@@ -834,7 +846,7 @@ public class LrleResourceTests
     [InlineData("noise", 32, 64)]
     [InlineData("transparent", 16, 32)]
     [InlineData("manycolours", 512, 256)]
-    public void ImportRgba_Mip0DecodesToTheInputAndLowerMipsToTheFilter(string kind, int width, int height)
+    public void ImportRgba_Mip0DecodesToTheInputWithTransparentPixelsClearedAndLowerMipsToTheFilter(string kind, int width, int height)
     {
         var rgba = Image(kind, width, height);
         var resource = NewEmpty();
@@ -846,8 +858,8 @@ public class LrleResourceTests
         resource.Height.Should().Be((ushort)height);
         resource.Mips.Should().HaveCount(int.Log2(Math.Min(width, height)) - 1);
         resource.Palette.Count.Should().BeLessThanOrEqualTo(65536);
-        resource.DecodeMipRgba(0).Should().Equal(rgba);
-        var expected = rgba;
+        var expected = ClearTransparent(rgba);
+        resource.DecodeMipRgba(0).Should().Equal(expected);
         for (int level = 1; level < resource.Mips.Count; level++)
         {
             expected = ExpectedDownsample(expected, resource.MipWidth(level - 1), resource.MipHeight(level - 1));
@@ -872,7 +884,7 @@ public class LrleResourceTests
         parsed.Palette.Should().Equal(resource.Palette);
         for (int level = 0; level < 3; level++)
             parsed.DecodeMipRgba(level).Should().Equal(resource.DecodeMipRgba(level));
-        parsed.DecodeMipRgba(0).Should().Equal(rgba);
+        parsed.DecodeMipRgba(0).Should().Equal(ClearTransparent(rgba));   // the gradient has alpha 0 in its last column
     }
 
     [Fact]
@@ -1023,7 +1035,7 @@ public class LrleResourceTests
         resource.Mips.Should().HaveCount(2);
         resource.IsDirty.Should().BeTrue();
         changed.Should().Be(1);
-        new LrleResource(TestKey, resource.Data).DecodeMipRgba(0).Should().Equal(rgba);
+        new LrleResource(TestKey, resource.Data).DecodeMipRgba(0).Should().Equal(ClearTransparent(rgba));
     }
 
     [Fact]
@@ -1136,9 +1148,8 @@ public class LrleResourceTests
         //   sa = 255; R = (10 * 255 + 255 / 2) / 255 = (2550 + 127) / 255 = 2677 / 255 = 10 (10.498)
         //   G = (5100 + 127) / 255 = 20, B = (7650 + 127) / 255 = 30; A = (255 + 2) / 4 = 64 (64.25)
         //   (the straight box would give R = (10 + 200 + 7 + 99 + 2) / 4 = 79)
-        // Group (1, 0), all alphas 0: the plain mean, rounded.
-        //   R = (10 + 20 + 30 + 41 + 2) / 4 = 103 / 4 = 25 (mean 25.25), G = (140 + 2) / 4 = 35 (mean 35),
-        //   B = (30 + 40 + 50 + 61 + 2) / 4 = 183 / 4 = 45 (mean 45.25), A = 2 / 4 = 0
+        // Group (1, 0), all alphas 0: alpha = 2 / 4 = 0, so the whole pixel is 0 (MorphMaker clears the colour of a
+        //   pixel with alpha 0; the plain mean would have been 25, 35, 45).
         // Group (0, 1), alphas 1, 0, 0, 1: every channel lands on .5 and rounds up.
         //   sa = 2; R = (10 + 11 + 1) / 2 = 11 (10.5), G = (100 + 103 + 1) / 2 = 102 (101.5),
         //   B = (0 + 255 + 1) / 2 = 128 (127.5), A = (2 + 2) / 4 = 1 (0.5)
@@ -1157,7 +1168,7 @@ public class LrleResourceTests
 
         var mip1 = resource.DecodeMipRgba(1);
         mip1.AsSpan(0, 4).ToArray().Should().Equal(10, 20, 30, 64);
-        mip1.AsSpan(4, 4).ToArray().Should().Equal(25, 35, 45, 0);
+        mip1.AsSpan(4, 4).ToArray().Should().Equal(0, 0, 0, 0);
         mip1.AsSpan(16, 4).ToArray().Should().Equal(11, 102, 128, 1);
         mip1.AsSpan(8, 4).ToArray().Should().Equal(0, 0, 0, 0);   // an all-zero group stays zero
     }
@@ -1228,5 +1239,117 @@ public class LrleResourceTests
         var expected = references.OrderByDescending(p => p.Value).ThenBy(p => p.Key).Take(65536).Select(p => p.Key);
         resource.Palette.Should().Equal(expected);
         resource.DecodeMipRgba(0).Should().Equal(rgba);
+    }
+
+    [Fact]
+    public void ImportRgba_FullyTransparentPixels_AreStoredAs00000000InEveryMip()
+    {
+        // Expected values from MorphMaker LRLE.cs lines 577-582, 591-596 and 613-618 (AddColor, HasColor and
+        // GetColorIndex set the colour to 0 when the alpha is 0) and from the game data: none of the 6,205 V002
+        // palettes holds a colour with alpha 0 and a colour other than 0.
+        var rgba = new byte[16 * 16 * 4];
+        for (int p = 0; p < 16 * 16; p++)
+        {
+            bool transparent = p % 3 != 0;
+            (rgba[p * 4], rgba[p * 4 + 1], rgba[p * 4 + 2], rgba[p * 4 + 3]) =
+                ((byte)(p + 1), (byte)(p * 3), (byte)(p * 7), (byte)(transparent ? 0 : 200));
+        }
+        var resource = NewEmpty();
+
+        resource.ImportRgba(rgba, 16, 16);
+
+        for (int level = 0; level < resource.Mips.Count; level++)
+        {
+            var pixels = resource.DecodeMipRgba(level);
+            for (int d = 0; d < pixels.Length; d += 4)
+            {
+                if (pixels[d + 3] == 0)
+                    pixels.AsSpan(d, 3).ToArray().Should().Equal([0, 0, 0], $"mip {level} pixel {d / 4} has alpha 0");
+            }
+        }
+        resource.DecodeMipRgba(0).Should().Equal(ClearTransparent(rgba));
+        resource.Palette.Should().NotContain(c => (c >> 24) == 0 && c != 0);
+        resource.Palette.Should().Contain(0u, "the cleared pixels are one colour");
+    }
+
+    [Fact]
+    public void ImportRgba_GroupWithAlphasOneZeroZeroZero_GivesAPixelOf00000000InMip1()
+    {
+        // The filter gives alpha (1 + 0 + 0 + 0 + 2) / 4 = 0 for the group. The colour of the one pixel with alpha 1
+        // must not stay in the mip (MorphMaker clears the colour of a pixel with alpha 0, LRLE.cs lines 577-582).
+        var rgba = new byte[8 * 8 * 4];
+        (rgba[0], rgba[1], rgba[2], rgba[3]) = (200, 100, 50, 1);
+        for (int d = 4; d < 7; d++) rgba[d] = 0xFF;   // pixel (1, 0): colour with alpha 0
+        var resource = NewEmpty();
+
+        resource.ImportRgba(rgba, 8, 8);
+
+        resource.DecodeMipRgba(1).AsSpan(0, 4).ToArray().Should().Equal(0, 0, 0, 0);
+        resource.DecodeMipRgba(0).AsSpan(0, 4).ToArray().Should().Equal(200, 100, 50, 1);
+    }
+
+    [Theory]
+    [InlineData(2048, 4096, 10)]
+    [InlineData(1024, 2048, 9)]
+    [InlineData(2048, 1024, 9)]
+    public void ImportRgba_MipCountFollowsTheGame(int width, int height, int expectedMips)
+    {
+        // The game has 10 mips for 2048 x 4096 (32 resources) and 9 for 1024 x 2048 and 2048 x 1024. MorphMaker
+        // always writes 9 (LRLE.cs lines 728-735 and 908); this class follows the game.
+        var rgba = new byte[width * height * 4];
+        var resource = NewEmpty();
+
+        resource.ImportRgba(rgba, width, height);
+
+        resource.Mips.Should().HaveCount(expectedMips);
+        new LrleResource(TestKey, resource.Data.ToArray()).Mips.Should().HaveCount(expectedMips);
+    }
+
+    [Fact]
+    public void DecodeMipRgba_VersionZeroPlanarCommandWithTwoByteLengths_DecodesLikeMorphMaker()
+    {
+        // Built from MorphMaker's ReadMipV1 (LRLE.cs lines 118-247, op 3) and ReadEmbeddedRLE (lines 249-304):
+        // op 3 with count 63 reads 252 planar bytes as sub-commands. Sub-command 1 is a literal run of 130 bytes
+        // (low bit 1, count = (b0 & 0x7F) >> 1 + (b1 << 6) = 2 + 128): bytes 85 02. Sub-command 2 is a run of 122
+        // zero bytes (low bits 00, count = (b0 & 0x7F) >> 2 + (b1 << 5) = 26 + 96): bytes E8 03. The planar bytes
+        // are channel by channel: byte ch * 63 + p belongs to pixel p. Pixel 63 is op 0, count 1 (byte 04).
+        var literal = new byte[130];
+        for (int i = 0; i < literal.Length; i++) literal[i] = (byte)(i * 3 + 1);
+        var mip = new List<byte> { 0xFF, 0x85, 0x02 };
+        mip.AddRange(literal);
+        mip.AddRange([0xE8, 0x03, 0x04]);
+        var resource = new LrleResource(TestKey, Build(0, 8, 8, null, [.. mip]));
+
+        var rgba = resource.DecodeMipRgba(0);
+
+        var expected = new byte[8 * 8 * 4];
+        for (int y = 0; y < 8; y++)
+        {
+            for (int x = 0; x < 8; x++)
+            {
+                int s = StreamIndex(x, y, 8);
+                byte Stored(int ch) => s < 63 && ch * 63 + s < literal.Length ? literal[ch * 63 + s] : (byte)0;
+                int d = (y * 8 + x) * 4;
+                (expected[d], expected[d + 1], expected[d + 2], expected[d + 3]) =
+                    (Stored(2), Stored(1), Stored(0), Stored(3));   // stored B, G, R, A
+            }
+        }
+        rgba.Should().Equal(expected);
+        resource.Data.ToArray().Should().Equal(Build(0, 8, 8, null, [.. mip]));
+    }
+
+    [Fact]
+    public void DecodeMipRgba_V002RunWithAThreeByteLength_DecodesLikeMorphMaker()
+    {
+        // MorphMaker GetRepeatRunLength (LRLE.cs lines 466-477) reads a varint of up to 3 bytes. A run of 4096 pixels
+        // with a 1-byte palette index is v = (4096 << 3) | 2 = 32770, which is 82 80 02 as LEB128, then index 0.
+        var resource = new LrleResource(TestKey, Build(LrleResource.VersionV002, 64, 64, [0xFF336699u],
+            [0x82, 0x80, 0x02, 0x00]));
+
+        var rgba = resource.DecodeMipRgba(0);
+
+        rgba.Length.Should().Be(64 * 64 * 4);
+        for (int d = 0; d < rgba.Length; d += 4)
+            rgba.AsSpan(d, 4).ToArray().Should().Equal(0x33, 0x66, 0x99, 0xFF);   // stored bytes 99 66 33 FF: B, G, R, A
     }
 }

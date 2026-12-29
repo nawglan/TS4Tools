@@ -218,8 +218,455 @@ The files of external edits and the commands that open a folder or a page (#377)
   A file that can hold an edit that was not applied is never deleted, as before. For example, the file of a helper
   whose changed data was neither applied nor declined and could not be written to a copy stays when its delete
   failed.
+- The catalog tag names (`CatalogTagRegistry`) come from the tag tuning of the game, version 1.130.60.1030. The
+  table holds 5,630 tags and 74 categories: 5,611 tags and 73 categories of the game, and 19 tags and 1 category of
+  the legacy list that the game no longer has. 0.7.0 had the legacy list of 1,758 tags and 47 categories, so a tag such as `Occult_Fairy`
+  (`0xCE9`) showed as a number in the application. 29 values have another name now, the name of the game: for
+  example `0x4F` was `OutfitCategory_Unused` and is `OutfitCategory_SmallBusiness`. Code that compares
+  `CatalogTag.Value` with one of those 29 legacy names must use the new name. The 20 legacy entries keep their legacy
+  names, for example `0x301F` `Occult_Alien`, which 461 CAS presets of the game still hold. `scripts/catalog_tag_table.py` makes the table again after a game patch.
+- The wrappers of the formats of TS4 MorphMaker (the second reference, see AGENTS.md) read more data, write more types
+  and refuse more damaged data (#140). Each item below says what changed, what it was before, and who is affected.
+  `DECISIONS.md` D-0023 to D-0026 give the reasons of the contract changes. D-0026 makes a form that neither the game
+  nor TS4 MorphMaker makes (a version, a layout, the width of a field) kept only: a resource that was loaded with it
+  opens, saves and can be edited, but no setter or writer puts another resource into it. The items below name each
+  such form. A resource that a reader now refuses stays
+  in its package as raw bytes: `ts4tools extract`, `unpack` and `pack`, and a save of the package, keep its bytes,
+  because they do not read it through the wrapper. Only the typed view refuses it. The application shows "Error reading
+  resource" and the reason in place of the editor, and the `HexOnly` box shows the bytes. `ts4tools scan` counts it as
+  `unsupported-version` for a version with no known layout, else as `parse-error`.
+  - Sculpt (`0x9D1AB874`, `SCLP`): `TS4Tools.Wrappers.CasPartResource.SculptResource` and `SculptResourceFactory` read
+    the type as typed fields. Before, `RcolResourceFactory` gave an `RcolResource` with one raw chunk. Code that casts a
+    sculpt to `RcolResource` now fails. `RcolConstants.Untagged9D1AB874` is removed, and `RcolConstants.StandaloneTypes`
+    no longer lists the type. The reader refuses a body version other than 96 or 176, a ContexData version other than 3,
+    and an object entry that does not cover the body. 0.7.0 opened any sculpt as one raw RCOL chunk, so it opened such
+    a sculpt too. Now `ts4tools scan` reports a sculpt with another body or ContexData version as
+    `unsupported-version`, and one with a bad object entry as `parse-error`. No game resource is affected: all 3,542
+    sculpts of the game parse and write back the same bytes.
+  - `SimHotspotControlResource` and `SimHotspotControlItem` can be edited. Before, the wrapper was read-only and wrote
+    back the bytes that it read. Seven members have new names: `Unknown1` is `Level` (`HotspotLevel`), `Unknown2` is
+    `ColorId`, `Unknown3` is `Cursor` (`HotspotCursor`), `Unknown4` is `SubRegion` (`SimSubRegion?`) and `Unknown5` is
+    `RestrictToGender` (`HotspotGenderRestriction?`). In the item, `Unknown1` is `ViewAngles` (`HotspotViewAngles`) and
+    `Unknown2` is `Flip`. Five of them also have the new type in brackets. `ColorId` and `Flip` keep the type `byte`. The
+    constructor of `SimHotspotControlItem` takes these types in the same places. Each property now has a setter. A setter refuses an empty resource (`Version` 0). A property that
+    only some versions hold refuses null in a version that has it (`ArgumentNullException`) and refuses a value in a
+    version that lacks it (`InvalidOperationException`), and the message names the `Version` to set first. `Version`
+    takes 11, 14 or 15. It gives a field that a higher version adds a default: `Species` `Human` (every version 14 and 15
+    hotspot of the game holds a species), the other fields 0. It refuses a lower version (`InvalidOperationException`)
+    while a field that it lacks is not at that default. `SetItem` compares the floats of an item by their bits, so a set
+    of -0 over 0, or of another NaN, is saved. The list of `Items` changes through `AddItem`, `SetItem`, `RemoveItem`, `ClearItems` and
+    `ReplaceModifierInstance`, and `MaxItemCount` is 255. Every game and mod hotspot gives back its bytes.
+  - `CasPresetResource` can be edited. Before, the wrapper was read-only. `BodySubType` (`uint?`) is now `SubRegion`
+    (`SimSubRegion?`). `Archetype` was a `uint` and is now the flags enum `Archetypes`. Versions 8 to 11 are read,
+    and a preset that was loaded with one of them is written with it. Before, they gave
+    `UnsupportedResourceVersionException`. Their layout comes from the reader of TS4 MorphMaker alone: no game or mod
+    resource of these versions was found to confirm it. A property that only some versions hold refuses null in a version that
+    has it (`ArgumentNullException`) and a value in a version that lacks it (`InvalidOperationException`). `AddSculpt`,
+    `SetSculpt`, `AddModifier` and `SetModifier` refuse a region in version 9 or later and a missing region in version 7
+    or 8, and `AddTag` and `SetTag` refuse a tag value above 16 bits below version 10, all with
+    `InvalidOperationException`. A bad index gives `ArgumentOutOfRangeException`. Each message of such a refusal names
+    the step that works. `Version` takes 7 and 12, and a version from 8 to 11 only for a preset that was loaded with
+    exactly that version: for any other preset, a new one too, it throws `ArgumentOutOfRangeException`. The game has
+    versions 7 and 12, and TS4 MorphMaker makes 12 (`DECISIONS.md` D-0026). A higher version gives a field that it adds
+    a default (`BodyFrameGender` 0, `Species` `Human`, `SubRegion` `None`, `IsPartSet` false). A lower version refuses
+    (`InvalidOperationException`) while a field that it lacks is not at that default, or while a tag value does not fit
+    in 16 bits (below version 10). A change from version
+    9 or later to 7 or 8 gives each sculpt and modifier the preset's `Region`, as TS4 MorphMaker does for a new entry. A
+    change from 7 or 8 to 9 or later drops those regions, and refuses while an entry has a region other than the
+    preset's `Region` (an entry with no region does not stop it). A list item that a property grid
+    changed in place and that the version cannot hold makes `Data` throw `InvalidOperationException`. `IsEmpty` is now
+    true when `Version` is 0. The lists change through `AddSculpt`, `SetSculpt`, `RemoveSculpt`, `ClearSculpts`,
+    `ReplaceSculptInstance`, `AddModifier`, `SetModifier`, `RemoveModifier`, `ClearModifiers`,
+    `ReplaceModifierInstance`, `AddTag`, `SetTag`, `RemoveTag` and `ClearTags`. All 7,115 game presets give back their
+    bytes.
+  - `SimPresetResource` can be edited. Before, the wrapper was read-only. `Unknown1` is now `CasPresetFlag`. Each
+    property has a setter that refuses an edit of an empty resource and a value that the version cannot hold
+    (`InvalidOperationException`, and the message names the `Version` to set first). `AddTag` and `SetTag` refuse a tag in
+    version 1, and a tag value above 16 bits in version 2, with the same exception. A bad index gives
+    `ArgumentOutOfRangeException`. `Version` takes 1, 2 or 5. A change to version 5 gives `CasPresetFlag`, `Unknown2`, `PrototypeId` and
+    `VariantThumbnailInstance` the value 0. A change to 1 or 2 refuses (`InvalidOperationException`) while one of them is
+    not 0. The color and tag lists change through `AddSwatchColor`, `SetSwatchColor`, `RemoveSwatchColorAt`,
+    `ClearSwatchColors`, `AddTag`, `SetTag`, `RemoveTag` and `ClearTags`, and `MaxSwatchColors` is 255. All 2,964 game
+    presets with data give back their bytes, and 44 more are empty (a scan of December 2026).
+  - `SimModifierResource` (SMOD): `SubRegion` has the type `SimSubRegion` and was a `uint`. Its setter refuses a value
+    other than `None` while `Version` is below 144 (`InvalidOperationException`): set `Version` first. A new SMOD has
+    version 144 (see below). A change of `Version` to below 144 refuses while `SubRegion` is not `None`. Before, the value was
+    dropped on save. `SetBoneEntry` compares the multiplier by its bits. The reader refuses a ContexData with two or more
+    object entries, or with an entry that does not cover the body, and it refuses bytes after the bone list. Before, it
+    kept any entries and dropped such bytes on save. All 2,032 distinct SMODs of the game and the 57 SMODs of the sample
+    mods have one such entry and no such bytes. An SMOD with no object entry (legacy s4pi and TS4Tools 0.7.0 write one
+    for an SMOD made from an empty resource) is read with the body after the header, and the writer gives it the entry.
+    So its saved data differs from the file in the object count and the added entry, and `ts4tools scan --roundtrip`
+    reports such a file as `roundtrip-mismatch`. The writer computes the object entry again, so an edit of
+    `ContextData.ObjectData` does not survive. Before, an added bone entry or a `Version` change across 144 left a wrong
+    body length.
+
+    `Version` takes 112 and 144, and another version only for an SMOD that was loaded with exactly that version: for
+    any other SMOD, a new one too, it throws `ArgumentOutOfRangeException`. The writer throws
+    `InvalidOperationException`, when `Data` is read, for a `ContextData.Version` other than 3 that the SMOD was not
+    loaded with. 0.7.0 took and wrote any version. The game has SMODs of version 112 and 144, all with the ContexData
+    version 3, and TS4 MorphMaker makes 144 and 3 (`DECISIONS.md` D-0026). Code that set another version sets 112 or
+    144, and code that set another ContexData version sets 3. The reader still takes any version.
+  - `SimModifierResource` (SMOD): a new SMOD (from an empty resource or `CreateEmpty`) is the one that TS4 MorphMaker
+    makes: ContexData version 3 with the resource's own key as the one public key and one object entry, `Version` 144
+    (0x90), the region `Eyes`. Before, every field was 0, the ContexData had no key and no object entry, and code had to
+    set `Version` to 144 before `SubRegion`. `Version` no longer takes 0 for a new SMOD (see above), so code that
+    relied on version 0 uses 112 or 144. The public key is the
+    resource's own key where MorphMaker writes 0:0:0, because every game and sample mod SMOD holds its own key.
+  - `SimModifierResource.LinkTag` is derived from `ContextData.DelayLoadKeys`, as TS4 MorphMaker writes it: 0x30000001
+    (`BlendGeometryLinkTag`) when the list holds a key, else 0. Before, the writer wrote the stored value, so a change of
+    the delay-load keys needed a change of `LinkTag` too. The setter now takes only the current or the derived value and
+    throws `InvalidOperationException` for any other: code that sets the link tag adds or removes the BGEO key instead.
+    A file whose stored link tag is not the derived value keeps it while the delay-load keys are present or absent as
+    in the file, so that the unedited resource gives back its bytes. Every SMOD of the game (2,032 distinct) and of the
+    sample mods (57) stores the derived value, so none of them changes.
+  - `DeformerMapResource` (DMAP): `ScanLine.ScanLineDataSize` is read-only, computed from the content, and has the type
+    `int`. It was a settable `ushort`, so a compressed line whose data changed wrote the old size, and the file read
+    back with lost or shifted bytes. The writer throws `InvalidOperationException` for a line whose `NumIndexes`
+    differs from its index arrays, and for a line above 65,535 bytes. The new `ScanLine.ValidateForWrite()` makes the
+    same checks. Before, the writer checked neither: a `NumIndexes` above the length of the index arrays gave
+    `IndexOutOfRangeException`, a lower one wrote only that many indexes, and the size of a line was written as it was
+    set.
+
+    The reader refuses (`InvalidDataException`) an uncompressed line whose stored size is not its real size (4 header
+    bytes and the pixels). Before, the stored size was read and written back, and the pixels were read from the real
+    size. No game map has such a line. One damaged map of the sample mods has one: its size field of the scan lines is
+    4 bytes larger than the data that follows, and the header of its first line is zero. 0.7.0 refused that map too,
+    with another message ("Invalid scan line compression value"). The lead of this list says what happens to such a
+    resource. A message about one scan line, of the reader or of the writer, now starts with `DMAP scan line N: `, with
+    the 0-based index of the line, and the message about a null array names the array.
+
+    The reader also refuses (`InvalidDataException`) bytes after the last scan line, and bytes after the header of a
+    map with no scan lines. Before, it read past them, and a save dropped them without notice. No game map has such
+    bytes, and none of the 41 other maps of the sample mods has them.
+
+    The reader refuses (`InvalidDataException`) a map with scan lines whose `MaxRow` is below `MinRow` or whose `MaxCol`
+    is below `MinCol`. 0.7.0 computed the row count and the width in 32 bits, so such a range wrapped around. When the
+    wrapped row count and the wrapped width were each 1 to 8,192 (for example, `MinRow` 0xFFFFFFFF and `MaxRow` 0 gives
+    2 rows), 0.7.0 read the map, and `Data` gave back the same bytes. `Data` threw only for a reversed column range
+    with an uncompressed line. So a map that 0.7.0 read and saved unchanged can now be refused when it is read. A
+    wrapped row count of 0 (`MaxRow` one below `MinRow`) made 0.7.0 read no scan line, and a save then dropped all the
+    lines without notice. 0.7.0 refused the other reversed ranges, as now. No game or sample mod map has a reversed
+    range.
+
+    The writer throws `InvalidOperationException` for a map with scan lines whose count differs from
+    `MaxRow - MinRow + 1`, with `MaxRow` below `MinRow`, with `MaxCol` below `MinCol`, or with a width above 8,192 or
+    more than 8,192 rows. A map with no scan lines ignores the ranges. Before, the writer saved each such map, except a
+    reversed column range with an uncompressed line, which threw `InvalidOperationException`. The reader then refused
+    most of them. It read a map with more scan lines than its row range and dropped the extra lines without notice, and
+    it read a reversed range that wrapped around as described above. The writer also throws
+    `InvalidOperationException` for `ScanLines` that is null or holds a null line. Before, a null list gave
+    `ArgumentNullException` before version 7 and `NullReferenceException` in versions 7 and 9, and a null line gave
+    `NullReferenceException`. The writer also refuses a line with a null array (`InvalidOperationException`). Before, a
+    null array gave `NullReferenceException` when the writer used it, and the writer ignored it when it did not.
+
+    The writer throws `InvalidOperationException` for a value that the version does not store and that is not the
+    value that the reader gives for that version: below version 6 a `Species` other than `Invalid` (0), below version
+    7 a `SkintightMinVal` or `SkintightDelta` other than 0 (also -0), and below version 9 a `B1` other than 3 and a `B2` or
+    `B3` other than 0. The message names the field, the value, the version to set and the value that the version
+    keeps. The setters still take any value, so the error comes when `Data` is read. Before, the writer dropped such a
+    value without notice, also in 0.7.0. So a map of version 6 to 9 whose `Version` is set lower now needs these fields
+    at those values before a save. A map that was read from a file
+    saves with no edit. A robe range (`RobeMinVal`, `RobeDelta`) that the file does not hold, below version 7 or when
+    `HasRobeChannel` is not `Present`, is still dropped without notice, because an image import with no robe data
+    switches the robe channel off.
+
+    In a map of version 7 or later with no stored robe range, `RobeMinVal` and `RobeDelta` give the skin-tight range
+    until a value is set. They gave 0 before, so a robe channel that an image import switched on wrote the range 0.
+    `DeformerMapImageConverter.ToImage` fills an empty scan line with 0x80, the value for "no delta". It filled it with
+    0 before.
+
+    `DeformerMapImageConverter.ToImage` also gives 0x80 for the robe pixels of a line whose robe channel is `Dropped`,
+    as TS4 MorphMaker does. It gave 0 before, as s4pi does, and 0 decodes to the largest negative delta. So the robe
+    image of such a map changes (`ToImage`, `ToBitmap` and the robe export of the application). An import of that robe
+    image with `ImportFromImage` gives the robe layer 0x80 in place of 0.
+
+    Before version 7, a scan line with the flag 2 and the stored size 3 is read as an empty line (`ScanLine.IsEmpty`),
+    as TS4 MorphMaker reads and writes it, and such a map gives back its bytes. The writer stores an empty line below
+    version 7 only for a map that was loaded below version 7 with an empty line, and refuses it for any other map
+    (`InvalidOperationException`): the game has empty lines only in maps of version 7 and 9, and MorphMaker makes them
+    only in maps of version 7 (`DECISIONS.md` D-0026). Before, also in 0.7.0, the reader refused such a line, and the
+    writer refused every empty line below version 7 (`InvalidOperationException`). s4pi and TS4Tools 0.7.0 cannot read a
+    map that holds such a line. A flag 2 line with the size of a compressed line (5 bytes or more) is still a compressed
+    line, as s4pi reads it, and a save stores its flag as 1. The reader refuses a flag 2 line with a stored size of 0 to
+    2 or 4 (`InvalidDataException`), and the message names the size. No game map has a flag 2 line before version 7.
+
+    Versions 6 and 8 are read, and a map that was loaded with one of them is written with it. Before, also in 0.7.0,
+    they gave `UnsupportedResourceVersionException`, and `ts4tools scan` counted them as `unsupported-version`. Their
+    layout comes from the reader of TS4 MorphMaker alone: no game or mod map of these versions was found to confirm
+    it. Version 6 stores `Species` but no ranges, and version 8 has the layout of version 7, so the refusal of a
+    `Species` above starts below version 6. The message for a version with no layout names the versions that the
+    writer takes for the map: `Set Version to 5, 7 or 9`, with the kept-only version that the map was loaded with. A version above 9 is still refused.
+
+    The writer throws `InvalidOperationException`, when `Data` is read, for a `Version` of 0 to 4, 6 or 8, a
+    `HasRobeChannel` of 3 or more, and a `ScanLine.RobeChannel` of 3 or more in a line that is not empty, unless the
+    map was loaded with that value. The game has maps of version 5, 7 and 9 with the robe channels 0, 1 and 2 only,
+    TS4 MorphMaker makes version 7 with the same robe channels, and in a test the game crashed on maps of version 8
+    (`DECISIONS.md` D-0026). The setters still take any value. The message is for example `DMAP: Version is 8. The
+    game has maps of version 5, 7 and 9, and TS4 MorphMaker makes version 7. Version 8 is written only for a map that
+    was loaded with it (the game crashed on such maps in a test). Set Version to 5, 7 or 9.` 0.7.0 wrote the versions
+    0 to 5, 7 and 9 and any robe-channel byte, and a new map had version 1. Code that sets such a version or robe
+    channel on a map that was not loaded with it sets 5, 7 or 9, and `Present`, `Dropped` or `IsCopy`. The messages of
+    the other version checks name only the versions that the writer takes for the map.
+
+    A new map (made from empty data, also by `CreateEmpty`) has `Version` 7, `SkintightMinVal` -0.75 and
+    `SkintightDelta` 1.5, the values that TS4 MorphMaker gives a map that it makes. It had `Version` 1 and the range 0.
+    Code that makes a new map and sets version 5 now also sets `SkintightMinVal` and `SkintightDelta` to 0, or the
+    writer throws `InvalidOperationException` when `Data` is read. A new map cannot be written with a version of 0 to
+    4, 6 or 8 (see above).
+
+    Before version 7, a scan line with a flag of 3 or more and the stored size 4 is read as a line with no data, as
+    TS4 MorphMaker reads and writes it. The new `ScanLine.OtherFlag` keeps the flag, the line keeps its robe-channel
+    byte, and a save gives back its bytes. Before, also in 0.7.0, the reader took it for a compressed line and refused
+    it, because a compressed line has at least 5 bytes. The reader refuses such a flag with a stored size of 0 to 3
+    (`InvalidDataException`), and a flag of 3 or more with the size of a compressed line is still a compressed line.
+    A map of version 8 reads such a line of 4 bytes in the same way, and refuses the flag with another stored size.
+    Versions 7 and 9 refuse a flag of 3 or more, as in 0.7.0.
+    The writer refuses an `OtherFlag` of 1 or 2, an `OtherFlag` on an empty or compressed line, an `OtherFlag`
+    in version 7 or 9, and an `OtherFlag` of 3 or more that no line of the loaded map had (`InvalidOperationException`).
+    A map that was loaded with lines of the flags 3 and 200 can hold lines of those two flags in any place and number.
+    A new map can hold none, because no game map has such a line and TS4 MorphMaker only copies one (`DECISIONS.md`
+    D-0026). `DeformerMapImageConverter.ToImage` gives such a line 0x80 (no
+    delta). No game map has such a line.
+  - `BondBlock` (BOND): a new block has `Version` 1. It was 4. All 2,036 BOND resources of the game have version 1.
+    A new `SlotAdjustment` has every value 0, as a new `BoneAdjust` of TS4 MorphMaker: scale (0, 0, 0) and quaternion
+    (0, 0, 0, 0). It had scale (1, 1, 1) and quaternion (0, 0, 0, 1). A new adjustment of s4pi is all zeros too. MorphMaker reads a scale of 0
+    as no change and an empty quaternion as the identity. Game data holds both forms, so code that needs the old form
+    must set `Scale` and `Quaternion`. The writer throws `InvalidOperationException` for more than 10,000 adjustments
+    (the most that the reader takes) and for a null item. Before, it wrote a block that the reader refused, or threw
+    `NullReferenceException`.
+
+    A BOND resource (type `0x0355E0A6`, still an `RcolResource`) is read in the header layout of TS4 MorphMaker first
+    (a ContexData header: version, public, external, delay-load and object counts), and in the RCOL layout of s4pi
+    only when that layout does not read the data to the end. The new property `RcolResource.HeaderLayout`
+    (`RcolHeaderLayout.ContextData` or `RcolHeaderLayout.Rcol`) keeps the layout that was read, so the resource gives
+    back its bytes. All BOND resources of the game and of the sample mods hold the counts 3, 1, 0, 0, 1, which both
+    layouts read in the same way, so for them only `HeaderLayout` is new. What changes for other data: a BOND with an
+    external key count (the third field, `Unused` in s4pi) other than 0 is read with those external keys at the start
+    of `ExternalResources`, and `Unused` is their number. `InsertExternalResource` and `RemoveExternalResourceAt` keep
+    that number right in this layout: a key inserted before the last external key is an external key, a key inserted at
+    or after index `Unused` (also with `AddExternalResource`) is a delay-load key, and the removal of an external key
+    makes `Unused` one smaller. 0.7.0 read such data in the s4pi layout, with other values or an error. In the ContexData layout the chunk is always a `BondBlock`, also when its key has type 0. 0.7.0 gave an
+    `UnknownRcolBlock` then. A new BOND (`RcolResourceFactory.CreateEmpty` or an `RcolResource` with no data) holds
+    the ContexData layout, version 3, the resource's own key as its one public key, and one `BondBlock` with no
+    adjustment, as MorphMaker makes it (with the key that MorphMaker sets when it saves). Before, it had no chunk and
+    wrote no data. Each other RCOL type is read and written as before.
+    The writer throws `InvalidOperationException` for `ContextData` on a type other than BOND, and for a BOND in that
+    layout with another number of chunks than 1 (a new BOND already has its `BondBlock`: change it or use
+    `ReplaceChunk(0, ...)`, because `AddChunk` gives a second chunk), a `PublicChunksCount` other than 1, an `Unused` above the number of
+    `ExternalResources`, or a chunk that is not a `BondBlock`. For a BOND in the `Rcol` layout it throws for data that
+    the ContexData layout reads with other values, because the reader takes that layout first: set `HeaderLayout` to
+    `ContextData`. s4pi and TS4Tools 0.7.0 read a BOND that holds external keys in the ContexData layout with other
+    values.
+
+    The writer also throws `InvalidOperationException`, when `Data` is read, for three forms of a BOND that the
+    resource was not loaded with: the `Rcol` layout, an RCOL `Version` other than 3, and a `BondBlock.Version` other
+    than 1. All BOND resources of the game have the ContexData layout, RCOL version 3 and body version 1, and TS4
+    MorphMaker makes the same (`DECISIONS.md` D-0026). In a test the game read a BOND with one external key in the
+    ContexData layout. A BOND that was loaded with such a form keeps it, saves with it after an edit, and can be
+    changed to the allowed value and back. The body version counts for the resource: a BOND takes a `BondBlock` of
+    a version that one of its chunks had at load, also a new block, and a block that is moved from another BOND does
+    not carry its version. `BondBlock.Serialize` alone writes any version. 0.7.0 wrote any version, wrote every BOND
+    in the `Rcol` layout, and gave a new block version 4. Code that sets the block version 4 or another RCOL version on a BOND that was not loaded with
+    it sets 1 and 3, and code that sets `HeaderLayout` to `Rcol` leaves it at `ContextData`.
+  - `RigResource`: a new rig has version 3.1, the only version of the game data. It was 4.2. Version 3.1 has no
+    skeleton name, and its IK chains are short: they have no `InfoNodeIndices` and no `SlotInfoIndex`. The writer
+    throws `InvalidOperationException` for a rig below major 4 with a `SkeletonName` that is not null or empty, or with
+    an IK chain that holds an info node or a slot info index other than 0, because the version cannot store the value.
+    The message names the chain, the field and the value. The setters still take any value, so the error comes when
+    `Data` is read. Before, the writer dropped such a value without notice, and
+    0.7.0 kept it because a new rig was 4.2. Code that builds a rig with a skeleton name or long IK chains can no
+    longer write it: the writer takes a version other than 3.1 and `Layout` `RigLayout.Extended` only for a rig that
+    was loaded with them (see below). Such code leaves out the skeleton name and the long IK chain fields, or starts
+    from a rig that was loaded with the extended layout. A damaged rig gives
+    `ResourceFormatException`: truncated data, a count or a name length outside the limits of the reader or larger
+    than the data can hold, and bytes after the last IK chain. Before, truncated data gave
+    `ArgumentOutOfRangeException` (`ResourceFormatException` when the data ended inside a name), a count or a name
+    length outside the limits gave `InvalidDataException`, a count inside the limits that the data cannot hold gave
+    `ArgumentOutOfRangeException`, and the reader dropped the trailing bytes without notice. `RigBone.Read` and
+    `IkChain.Read` throw the same exception. A `catch` of `InvalidDataException` no
+    longer catches a damaged rig. The game data (19,206 non-empty rigs) and the sample mods hold no rig with trailing
+    bytes. The writer throws `InvalidOperationException` for a state that the reader refuses or reads as another
+    format: a bone or skeleton name longer than 1,024 chars, more than 10,000 bones, more than 1,000 IK chains, an IK
+    chain with more than 1,000 bones, a null bone or IK chain, and `Layout` `RigLayout.Extended` for major 4 with a
+    minor other than 1 or 2 and for a major above 4 (below major 4 the layout changes nothing). Before, it saved such a rig, and the reader then refused it or read it with other values. Only a null bone
+    or IK chain was not saved: it gave `NullReferenceException`. The writer also throws `InvalidOperationException` for a bone
+    or skeleton name that holds half of a surrogate pair (a lone surrogate), which UTF-8 cannot store. The message names
+    the bone or the skeleton name, the position and the code of the char. Before, also in 0.7.0, the writer saved U+FFFD (the bytes EF BF BD)
+    in its place without notice.
+
+    A rig of version 4.1 or 4.2 is read in the layout of TS4 MorphMaker when that layout reads its data. s4pi and TS4
+    MorphMaker give two layouts for major 4, and no rig of that version is known: all game rigs are 3.1, where the two
+    agree. MorphMaker is the first reference for the formats that it reads. So the reader tries the layout of TS4
+    MorphMaker first (no skeleton name, short IK chains), then the s4pi layout (a skeleton name, and 11 info nodes and
+    a slot info index in each IK chain), so that a rig that s4pi wrote still opens. Data of a 4.1 or 4.2 rig that fits neither is
+    refused (`ResourceFormatException`) with both reasons. Data that both layouts read to the end is read as
+    MorphMaker. 0.7.0 read every 4.1 and 4.2 rig with the s4pi layout, so it gives other values for such data. The new property
+    `RigResource.Layout` (`RigLayout.Compact` for MorphMaker, `RigLayout.Extended` for s4pi) holds the layout, so the
+    rig gives back its bytes. The default is `Compact`. At major 4 or above the writer takes `Extended` only for a rig
+    that the reader gave that layout (see the next paragraph). With `Compact` the writer refuses a skeleton name and
+    the long IK chain fields, as below major 4. The message names `Layout` for a rig that was loaded with `Extended`,
+    and says for any other rig that only a rig that was loaded with `Layout` `Extended` stores them. The writer also
+    refuses `Extended` data that the reader would read as the MorphMaker layout, and a `Layout` value that the enum
+    does not define.
+    s4pi and TS4Tools 0.7.0 read every major 4 rig with the s4pi layout, and they do not check for bytes after the last
+    IK chain. So they read a rig that is saved with `Compact` wrong: some such rigs give a read error, and others give
+    wrong values with no error (a skeleton name made from the bytes of the IK chains, and lost IK chains), which a save
+    in those tools then writes. For example, 0.7.0 reads a `Compact` rig with no bones and one empty IK chain (32 bytes)
+    as a rig with a skeleton name of one NUL char and no IK chain, and saves it with 21 bytes. TS4 MorphMaker reads a
+    `Compact` rig. Only a rig that was loaded at major 4 can be saved at major 4 (see the next paragraph).
+
+    The writer throws `InvalidOperationException`, when `Data` is read, for a version other than 3.1 and, at major 4
+    or above, for `Layout` `RigLayout.Extended`, unless the rig was loaded with exactly that `Major` and `Minor` or
+    with that layout. `SetRawGrannyData` throws `InvalidOperationException` for a rig that the reader did not give as
+    raw or wrapped Granny data, a new rig too. Every game rig is 3.1 with the compact layout and the Clear format, and
+    TS4 MorphMaker writes no rig (`DECISIONS.md` D-0026). The setters of `Major`, `Minor` and `Layout` still take any
+    value. 0.7.0 wrote any version, gave a new rig 4.2, and let `SetRawGrannyData` turn any rig into raw Granny data.
+    Code that sets another version on a rig that was not loaded with it keeps 3.1 (`Major` 3, `Minor` 1). Code that
+    turns a Clear rig into raw data makes a new `RigResource` from the raw bytes.
+
+    A rig of any version is read as the Clear format (`RigFormat.Clear`) when the layout of TS4 MorphMaker reads its
+    data to the end, as MorphMaker reads every rig. Before, only version 3 or 4 with minor version 1 or 2 was Clear, as
+    in s4pi, and data of any other version was raw Granny data (`RigFormat.RawGranny`, or `RigFormat.WrappedGranny` for
+    the first values 0x8EAF13DE and 0). Such data now has bones and IK chains, and `ClipAnimation.FromRig` and
+    `FromClip` read it. Data of another version that the Clear reading does not read stays raw Granny data with its bytes, as before.
+    Data with the version 3 or 4 and the minor version 1 or 2 that it does not read is a `ResourceFormatException`,
+    also as before. All
+    rigs of the game (19,206) and of the sample mods (639) are 3.1, so no known rig changes. The extended layout of
+    s4pi is read only for 4.1 and 4.2, the versions that s4pi reads it for. A rig of another version than 3.1 is
+    written only when it was loaded with that version, and it then reads back as the Clear format. In 0.7.0 a rig of
+    a version other than 3 or 4 with minor 1 or 2 read back as raw Granny data. On a rig that was loaded as raw
+    Granny data, the writer refuses raw Granny data (`SetRawGrannyData`) that would read back as a Clear rig or not at
+    all: empty data, data that the Clear reading reads, and data with the version 3 or 4 and 1 or 2
+    (`InvalidOperationException` when `Data` is read). Before, it saved such data, and the reader then gave a Clear rig
+    or refused it.
+  - `SimOutfitResource` (SIMO): a new resource (made from empty data) has `Version` 0x14, the newest version of the
+    legacy layout. It had 1. The writer throws `InvalidOperationException`, when `Data` is read, for a version of
+    the legacy layout that no game file has (0x00 to 0x11 and 0x13), unless the resource was loaded with exactly that
+    version. The game has the versions 0x12, 0x14, 0x15 to 0x18, 0x1B, 0x1C, 0x20, 0x21, 0x25 and 0x26, and TS4
+    MorphMaker makes no sim outfit (`DECISIONS.md` D-0026). The setter still takes any value. 0.7.0 wrote each of
+    those versions. So a new sim outfit that code writes with no change of `Version` now has 0x14 in place of 1, and
+    code that sets one of those versions on a resource that was not loaded with it sets 0x14 (the same layout) or
+    0x12. A resource that was loaded with such a version keeps it, saves with it after an edit, and can be changed to
+    a version of the game and back.
+  - `NameMapResource`: the reader refuses bytes after the last entry. Before, it dropped them on save. The writer
+    throws `InvalidOperationException` for a null name. Before, it threw `ArgumentNullException`. The writer also throws
+    `InvalidOperationException` for a name that holds half of a surrogate pair (a lone surrogate), which UTF-8 cannot
+    store, and the message names the hash. Before, also in 0.7.0, the writer saved U+FFFD (the bytes EF BF BD) in its
+    place without notice. The reader takes any version with the layout of version 1, as TS4 MorphMaker does, and the
+    writer writes it back. Before, a version other than 1 gave a `ResourceFormatException`, as in s4pi. All name maps
+    of the game and of the sample mods are version 1. The reader also takes a hash that the data holds more than once,
+    as MorphMaker does. Before, it gave `ResourceFormatException`, as in s4pi. No game or sample mod name map holds
+    one. The new property `Entries` lists every entry in file order, and the writer writes them all, so such a map
+    gives back its bytes. The dictionary view shows the first entry of each hash: `Count` is the number of hashes, and
+    `Keys`, `Values` and the enumerator leave out a later entry with the same hash. A set through the indexer changes
+    the first entry, and `Remove` removes every entry with the hash. `Keys` and `Values` are read-only views that
+    throw `NotSupportedException` for an edit, as those of a `Dictionary` do, and `Add` of a hash that the map holds
+    throws `ArgumentException`, as before. The entries keep the order of the edits: an entry added after a `Remove`
+    goes to the end, where the `Dictionary` of 0.7.0 could write it in the place of the removed entry. A loop over
+    the map behaves as with the `Dictionary` of 0.7.0: a new name for a hash of the map, `Remove` and `Clear` inside
+    the loop are allowed, and an entry with a new hash stops the loop with `InvalidOperationException`.
+  - `LrleResource.ImportRgba` stores a pixel with alpha 0 as `00000000`, in mip 0 and in each lower mip. Before, the
+    pixel kept its color. A lower-mip pixel whose filtered alpha is 0 is cleared too. A texture that has transparent
+    pixels with a color gets other bytes than with 0.7.0. TS4 MorphMaker does the same, and no game palette holds a
+    color with alpha 0 and a color other than 0.
+  - GEOM: version 5 with weights of 16 bytes (usage 5, data type 1, element size 16) now reads and writes. Before, the
+    reader refused it. Data type 2 for the weights of a version 5 GEOM is now refused. A damaged GEOM (a negative count,
+    a count larger than the data, data that ends early, a face index count that is not a multiple of 3, or bytes after
+    the TGI list) makes `GeomBlock` throw `InvalidDataException`. Before, the reader ignored bytes after the TGI list,
+    and a save dropped them without notice. No game GEOM (192,006) and no GEOM of the sample mods has such bytes. The
+    writer throws `InvalidOperationException` for a slot ray (`GeomUnknownThing2`) with a value in the trailing field
+    that the version does not store: `Unknown18` from version 0x0E, `Unknown18Wide` before it. The properties still take
+    any value, so the error comes when the GEOM is written. Before, it dropped that value without notice. `GeomUnknownThing2.Write(BinaryWriter)` and `GeomUnknownThing2List.Write(BinaryWriter)` use
+    the version 0x0C layout, so they refuse an `Unknown18Wide` other than 0. Before, the exception depended on the place of the damage:
+    `ArgumentOutOfRangeException`, `IndexOutOfRangeException`, `ResourceFormatException` (for example for a bad vertex
+    count) or `InvalidDataException` (for example for a bad vertex stitch or geometry state count). Some such damage
+    was read: a face index count of 3n + 1 was read as n faces. A caller of the resource (`RcolResource`, or the GEOM factory) gets a
+    `ResourceFormatException` that holds the message of the block, as before, because `RcolResource` wraps each
+    exception of a block. The game data holds no version 5 GEOM, and the sample mods hold none.
+
+    A GEOM of version 0x0E or 0x0F that TS4 MorphMaker saved now opens. MorphMaker writes a TGI offset that is too
+    small: by 3 bytes for each slot ray, and in version 0x0F also by 4 bytes and by 20 bytes for each geometry state.
+    The reader accepts exactly that value, reads the TGI list where the fields before it end, and sets the new
+    property `GeomBlock.StoredTgiOffsetIsMorphMakerValue`. MorphMaker computes the chunk length in the RCOL index from the
+    same offset, so that length is too small by the same amount. A save writes the real offset and the real chunk
+    length, and the saved GEOM differs from the file in those two fields only. `ts4tools scan --roundtrip` counts such
+    a resource as `legacy-normalized` with the field `RCOL chunk index, GEOM TGI offset` (`GEOM TGI offset` alone when
+    the index of the file is right). Before, also in 0.7.0, the reader refused such a GEOM. Every other wrong offset is
+    still refused. The message now starts with `GEOM TGI offset` (it started with `GEOM TGI list position`), and it
+    gives the offset that the reader expects and, for a chunk with a TGI list, the offset that MorphMaker writes. A
+    chunk with no TGI list (TGI size 0) must store the offset that the reader expects, because MorphMaker always
+    writes the list. All 192,006 GEOM of the game and
+    the 1,007 of the sample mods store the real offset.
+
+    For a GEOM (type `0x015A1849`) the writer throws `InvalidOperationException`, when `Data` is read, for an RCOL
+    `Version` other than 3 that the resource was not loaded with, for another number of chunks than 1, for a chunk
+    that is not a `GeomBlock` unless the resource was loaded with such a chunk, and for a chunk key of the type of
+    another registered block when the reader does not open the chunk under that type, because the reader of a GEOM
+    reads its chunk by the type of the key and then as a `GeomBlock`. All GEOM resources of the game have version 3
+    and one chunk, TS4 MorphMaker makes the same, and `GeomResourceFactory`
+    refuses to read another number of chunks (`DECISIONS.md` D-0026). 0.7.0 wrote any version and any number of
+    chunks, and its `CreateEmpty` gave version 0. Code that sets another RCOL version on a GEOM that was not loaded
+    with it sets 3. Every RCOL type other than GEOM and BOND writes any version and any number of chunks, as before (for a BOND, see
+    its item).
+
+    GEOM follows TS4 MorphMaker where it and s4pi disagree and no game data decides. For the face index size a test
+    in the game decided what is written (the first item):
+    - A GEOM with 1-byte or 4-byte face indices now reads, and it saves with the same size. Before, also in 0.7.0,
+      the reader refused every size but 2, as s4pi does. The new property `GeomBlock.FaceIndexSize` holds the size.
+      Its setter takes 2, and 1 or 4 only for a block that was loaded with that size: for any other block, a new one
+      too, it throws `ArgumentOutOfRangeException`. The writer of the GEOM throws `InvalidOperationException`, when
+      `Data` is read, for a block with 1 or 4 in a GEOM that was not loaded with that size, for example a block that
+      `ReplaceChunk` moved from another GEOM. All game GEOM have 2, TS4 MorphMaker makes 2, and in tests the
+      game tore a mesh with 4-byte indices, because it read them as 2 bytes, and stopped responding on a mesh with
+      1-byte indices (`DECISIONS.md` D-0026). Another size is
+      still refused by the reader, and so is a face point size count other than 1. `GeomFace.VertexIndex0`,
+      `VertexIndex1` and `VertexIndex2` are now `uint` (they were `ushort`), so that a 4-byte index keeps its value,
+      and the constructor takes `uint`. Code that puts an index into a `ushort` or an `int` needs a cast now.
+      `GeomFace.Read` and `GeomFaceList.Read` and `Write` have an overload with the index size; the overloads without
+      it use 2 bytes, as before. The writer throws `InvalidOperationException` for a face with an index that the size
+      does not store (above 255 for 1 byte, above 65,535 for 2 bytes). For 1-byte indices, set `FaceIndexSize` to
+      2. For 2-byte indices, only a block that was loaded with 4-byte indices, in a GEOM that was loaded with them,
+      stores a larger index: set `FaceIndexSize` back to 4 there. Do not add such a face to another block, and do not
+      put a block that holds one into a GEOM that was not loaded with 4-byte indices, because a face cannot be
+      removed. Before, an index could not be above 65,535, and now it can be only in a block that was loaded with
+      4-byte indices.
+      Every GEOM of the game and of the sample mods has 2-byte indices.
+    - A GEOM of version 0x05 or 0x0C with TGI size 0 and no TGI list saves without the list. Before, the save added the
+      count of the list (4 bytes), as s4pi does. Versions 0x0D to 0x0F already kept the absent list. No game GEOM of
+      those versions has this form.
+    - A GEOM of version 0x0F that ends right after the bone hashes, with TGI size 0, now reads: it has no geometry
+      state and no TGI entry. Before, the reader refused it. Its TGI offset must point at its end, and it saves with
+      the same bytes. When a TGI entry is added,
+      the save writes the state count 0 before the list. No game or sample mod GEOM has this form.
+    - `GeomResourceFactory.CreateEmpty` makes an RCOL of version 3 whose chunk key is stored as 0:0:0, as every game
+      GEOM and TS4 MorphMaker have it. Before, it made version 0 with the key 0x015A1849:0:0, as s4pi does. In memory
+      the chunk key still has the type 0x015A1849, as for a game GEOM.
 
 ### Additions
+
+- New API for #140. `SculptResource` has `Version` (`ShortVersion` 96 or `FullVersion` 176), `AgeGender`, `Region`,
+  `SubRegion`, `LinkTag`, `TextureKey`, `SpecularKey`, `BumpMapKey`, `Unknown`, `DeformerMapShapeKey`,
+  `DeformerMapNormalKey`, `BoneDeltaKey`, `BoneEntries` and `ContextData`. `LinkTag` is read-only and derived from
+  `ContextData.DelayLoadKeys` (0x30000001 with a BGEO key, else 0), as TS4 MorphMaker writes it; a file with another
+  stored value keeps it while the delay-load keys are present or absent as in the file. `BoneEntries` is read-only and changes
+  through `AddBoneEntry`, `SetBoneEntry`, `RemoveBoneEntry` and `ClearBoneEntries`. `Version` takes 96 or 176 only.
+  Version 96 has no sub-region, specular, bump map or bone delta key and no bone entries: their setters refuse another
+  value than the absent value on version 96, and a change to 96 refuses while one of them has another value or a bone
+  entry exists. A change to 176 gives them those values. The absent values are `SimSubRegion.None`, the key 0:0:0 for
+  `BoneDeltaKey`, and the constants `SculptResource.NoSpecularKey` (type 0xBA856C78, instance 0) and
+  `SculptResource.NoBumpMapKey` (type 0x00B2D882, instance 0) for the two texture keys: all 931 distinct version 176
+  sculpts of the game hold their typed keys, 888 of them with instance 0, and none holds 0:0:0. A new sculpt holds
+  these values too, so it needs no other step before a set to 96. `docs/agent-guide.md` states the
+  rules that the five wrappers with version-dependent fields share. The new enums are `SimSubRegion` (the ear or
+  tail variant of a pet region), `Archetypes`, `HotspotLevel`, `HotspotViewAngles`, `HotspotGenderRestriction` and
+  `HotspotCursor`. `CasPresetResource` has the constants `Version8` to `Version11`. `SimModifierResource` has the constant
+  `BlendGeometryLinkTag` (0x30000001). `DeformerMapResource` has the read-only `EffectiveSkintightMinVal`,
+  `EffectiveSkintightDelta`, `EffectiveRobeMinVal` and `EffectiveRobeDelta`: the ranges that TS4 MorphMaker decodes a
+  pixel with. From version 7 they are the ranges of the file. Before version 7, where the file holds no ranges and the
+  stored properties are 0, they are -0.2 and 0.4 for a shape map and -0.75 and 1.5 for a normals map. The list
+  methods, `MaxItemCount`, `MaxSwatchColors`, `ScanLine.OtherFlag` and `ScanLine.ValidateForWrite()` are in the
+  entries above. `RcolResource.HeaderLayout` and the enum `RcolHeaderLayout` are in the BOND entry above.
 
 - With `--json`, `simdata check` and `simdata update` write one finding with the new status `unread-module-tuning`
   for each module tuning file that cannot be read and that gives its error to a SimData (#365). It has `source` (the

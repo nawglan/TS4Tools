@@ -12,12 +12,23 @@ namespace TS4Tools.UI.Views.Controls;
 /// </remarks>
 public partial class ControlPanelToolbar : UserControl
 {
+    private readonly SettingsService _service;
     private readonly AppSettings _settings;
 
-    public ControlPanelToolbar()
+    public ControlPanelToolbar() : this(SettingsService.Instance)
+    {
+    }
+
+    /// <summary>
+    /// Makes a toolbar that reads, changes and saves the settings of <paramref name="service"/>. A test gives a
+    /// service of its own (<see cref="SettingsService.CreateForTesting"/>), so that a click on a check box or a radio
+    /// button does not change or save the settings that all tests of the process share.
+    /// </summary>
+    internal ControlPanelToolbar(SettingsService service)
     {
         InitializeComponent();
-        _settings = SettingsService.Instance.Settings;
+        _service = service;
+        _settings = service.Settings;
 
         LoadSettings();
 
@@ -68,7 +79,7 @@ public partial class ControlPanelToolbar : UserControl
     }
 
     /// <summary>
-    /// Saves settings to the settings service.
+    /// Stores the state of the controls in the settings of the service of this toolbar, and saves that service.
     /// </summary>
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pe/ControlPanel/ControlPanel.cs lines 55-62
@@ -81,7 +92,7 @@ public partial class ControlPanelToolbar : UserControl
         _settings.UseTags = UseTagsCheckBox.IsChecked == true;
         _settings.AutoDisplayMode = AutoHexRadio.IsChecked == true ? 1 : AutoPreviewRadio.IsChecked == true ? 2 : 0;
 
-        return SettingsService.Instance.SaveAsync();
+        return _service.SaveAsync();
     }
 
     /// <summary>

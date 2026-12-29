@@ -1,4 +1,5 @@
 // Source: legacy_references/Sims4Tools/s4pi Wrappers/RigResource/RigResource.cs lines 163-283
+// Source: legacy_references/TS4MorphMaker/src/RIG.cs lines 254-264, 310-334
 
 using TS4Tools.Wrappers.MeshChunks;
 
@@ -10,6 +11,9 @@ namespace TS4Tools.Wrappers;
 /// </summary>
 public sealed class RigBone : IEquatable<RigBone>
 {
+    /// <summary>The smallest size of a bone in bytes: 3 vectors (40), the name length (4) and 4 integers (16).</summary>
+    internal const int MinSerializedSize = 12 + 16 + 12 + 4 + 16;
+
     /// <summary>Position in local space (3 floats).</summary>
     public MeshVector3 Position { get; set; }
 
@@ -19,10 +23,18 @@ public sealed class RigBone : IEquatable<RigBone>
     /// <summary>Scaling factor (3 floats).</summary>
     public MeshVector3 Scaling { get; set; }
 
-    /// <summary>Bone name (length-prefixed string).</summary>
+    /// <summary>
+    /// Bone name (length-prefixed string). When <see cref="TS4Tools.Resources.TypedResource.Data"/> of the rig is
+    /// read, the writer refuses (<see cref="InvalidOperationException"/>) a name of more than 1,024 UTF-16 chars and a
+    /// name that holds half of a surrogate pair, because UTF-8 cannot store that char.
+    /// </summary>
     public string Name { get; set; } = "";
 
-    /// <summary>Index of the opposing bone (-1 if none).</summary>
+    /// <summary>
+    /// Index of the opposing bone. For a mirrored bone (left and right) it is the index of the other side. A bone
+    /// with no mirror bone holds its own index (MorphMaker RIG.cs line 260). In the game data this is so for
+    /// 197,157 of 218,530 bones.
+    /// </summary>
     public int OpposingBoneIndex { get; set; }
 
     /// <summary>Index of the parent bone (-1 for root).</summary>
@@ -31,7 +43,10 @@ public sealed class RigBone : IEquatable<RigBone>
     /// <summary>FNV32 hash of the bone name.</summary>
     public uint Hash { get; set; }
 
-    /// <summary>Unknown field (preserved for round-trip).</summary>
+    /// <summary>
+    /// The flags of the bone. MorphMaker calls this field <c>flags</c> (RIG.cs lines 263 and 332). The meaning of the
+    /// bits is not known. The value is kept as it is. The name stays for compatibility.
+    /// </summary>
     public uint Unknown2 { get; set; }
 
     /// <summary>
@@ -53,36 +68,39 @@ public sealed class RigBone : IEquatable<RigBone>
     /// <returns>The parsed bone.</returns>
     public static RigBone Read(ReadOnlySpan<byte> data, ref int position)
     {
+        // Planned difference from legacy: s4pi (RigResource.cs lines 207-218) and MorphMaker (RIG.cs lines 310-334)
+        // read with a BinaryReader. This code checks each read against the bytes that remain and throws
+        // ResourceFormatException for a truncated bone.
+        var reader = new BoundedSpanReader(data, "RIG bone") { Position = position };
         var bone = new RigBone
         {
-            Position = MeshVector3.Read(data, ref position),
-            Orientation = MeshVector4.Read(data, ref position),
-            Scaling = MeshVector3.Read(data, ref position)
+            Position = new MeshVector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle()),
+            Orientation = new MeshVector4(
+                reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle()),
+            Scaling = new MeshVector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle())
         };
 
         // Read length-prefixed string
-        int nameLength = BinaryPrimitives.ReadInt32LittleEndian(data[position..]);
-        position += 4;
+        int nameLength = reader.ReadInt32();
 
-        if (nameLength < 0 || nameLength > 1024)
-            throw new InvalidDataException($"Invalid bone name length: {nameLength}");
+        // The limit is a planned difference from legacy. RigResource explains it.
+        if (nameLength < 0 || nameLength > RigResource.MaxNameLength)
+            throw new ResourceFormatException($"Invalid RIG bone name length: {nameLength}");
 
         // Legacy RigResource.cs line 213: new String(r.ReadChars(r.ReadInt32())) - a char count, UTF-8 chars
         if (nameLength > 0)
-            bone.Name = LegacyChars.ReadUtf8Chars(data, ref position, nameLength, "RIG bone name");
+        {
+            int namePosition = reader.Position;
+            bone.Name = LegacyChars.ReadUtf8Chars(data, ref namePosition, nameLength, "RIG bone name");
+            reader.Position = namePosition;
+        }
 
-        bone.OpposingBoneIndex = BinaryPrimitives.ReadInt32LittleEndian(data[position..]);
-        position += 4;
+        bone.OpposingBoneIndex = reader.ReadInt32();
+        bone.ParentBoneIndex = reader.ReadInt32();
+        bone.Hash = reader.ReadUInt32();
+        bone.Unknown2 = reader.ReadUInt32();
 
-        bone.ParentBoneIndex = BinaryPrimitives.ReadInt32LittleEndian(data[position..]);
-        position += 4;
-
-        bone.Hash = BinaryPrimitives.ReadUInt32LittleEndian(data[position..]);
-        position += 4;
-
-        bone.Unknown2 = BinaryPrimitives.ReadUInt32LittleEndian(data[position..]);
-        position += 4;
-
+        position = reader.Position;
         return bone;
     }
 

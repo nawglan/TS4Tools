@@ -49,6 +49,579 @@ Links:
 - The issue, the pull request, the design document.
 ```
 
+## D-0026: a caller cannot set a form that neither the game nor TS4 MorphMaker makes
+
+- Date: 2026-12-29
+- Written: 2026-12-29
+- Status: accepted
+
+Context: D-0024 let TS4Tools write each form that TS4 MorphMaker reads, also a form that MorphMaker only copies from
+a file that it loaded. On 2026-12-29 the owner of the project tested five packages in the running game (game version
+1.130.87.1220, macOS). Each package replaced resources of the base game with a form that only TS4Tools writes. Two of
+the three tested forms had a control package:
+
+- The plain tank top of the base game, with 4-byte face indices in its 4 GEOM resources: the mesh was torn into
+  spikes that met in one point. The control package, with 2-byte indices and the same widened mesh, was whole. A
+  reader that takes 4-byte indices as 2-byte indices gives this result.
+- All 271 BOND resources of the `Data/Client` packages of the base game, with one external key in the ContexData
+  header and with doubled offsets: the faces were exaggerated exactly as with the control package. So the game reads
+  that form.
+- The 288 deformer maps of version 7 of the `Data/Client` packages of the base game, written as version 8 (each file
+  differed from the game file in the version number only): the game crashed after 35 seconds. That package had no
+  control package at the time of the test.
+
+MorphMaker never makes the two forms that failed. It copies the face index size of the mesh that it loaded or sets 2
+(`GEOM.cs` lines 879, 958 and 1122). It makes a new deformer map with version 7 (`DMAP.cs` line 141) and writes back
+the version that a loaded file had.
+
+Decision: the owner decided: "if it isn't possible to write it out in MorphMaker, then it should also not be possible
+to write it out in TS4Tools", for these two edits and for the other resource types. The code reads this as the rule
+of kept-only forms:
+
+- A form selector is a property that selects the form (the layout) of the written file and not its content: a
+  version, a layout, the width of a field, or a flag that changes which fields are stored.
+- A value of a form selector is allowed when game data has resources with it, or when MorphMaker gives it to a
+  resource that it makes itself.
+- Every other value is kept only. A resource that was loaded with it opens, gives back its bytes with no edit, can be
+  edited in its content and saved with that value, and can be changed to an allowed value and back. No edit puts a
+  resource into a kept-only value that the reader did not give it. A new resource was loaded with no value.
+- The refusal sits where the member checked its values before. A setter that refused values before refuses a
+  kept-only value too (`ArgumentOutOfRangeException`). Where D-0025 keeps the setter open, so that the order of the
+  assignments does not matter, the writer refuses when `Data` is read (`InvalidOperationException`). The mark "loaded
+  with" belongs to the resource. A block of an RCOL resource (`GeomBlock`, `BondBlock`) and a scan line of a deformer
+  map do not know their resource, so the writer of the resource makes the check for them. The message names
+  the property and the value, the values of the game, the value that MorphMaker makes, that the value is written only
+  for a resource that was loaded with it, and the value to set. For example: `DMAP: Version is 8. The game has maps of
+  version 5, 7 and 9, and TS4 MorphMaker makes version 7. Version 8 is written only for a map that was loaded with it
+  (the game crashed on such maps in a test). Set Version to 5, 7 or 9.`
+
+The literal sentence of the owner also forbids forms that the game has and that MorphMaker cannot write: deformer
+maps of version 9 (MorphMaker reads them as version 7), sim presets of version 1 and 2, hotspot controls of version 11,
+sculpts of version 96, LRLE version 0, and every rig and sim outfit, because MorphMaker has no writer for them. The
+implementation keeps a form that the game has as allowed, because the current game decides what is correct
+(`AGENTS.md`). This is the reading of the implementation, not a statement of the owner.
+
+The members, each with its allowed values, its kept-only values and the place of the refusal. The counts come from a
+scan of every package of the game install, each copy of a resource counted once:
+
+- `GeomBlock.FaceIndexSize`: 2 (all 192,010 game GEOM, and a new GEOM of MorphMaker); 1 and 4; the setter and the
+  writer. The setter takes 1 or 4 only for a block that the reader gave that size. The writer of the GEOM
+  (`RcolResource`) takes 1 or 4 only for a GEOM that was loaded with that size. So both must hold, and a block that
+  `ReplaceChunk`, `AddChunk` or `InsertChunk` moves into another GEOM does not carry its size there.
+- `RcolResource.Version` of a GEOM or a BOND: 3 (all game GEOM and BOND, and MorphMaker); every other version; the
+  writer. Every other RCOL type writes any version, as before. The writer also refuses a GEOM with another number of
+  chunks than one, a GEOM whose chunk is not a `GeomBlock` unless the resource was loaded so, and a GEOM whose chunk
+  key has the type of another registered block, when the reader does not open the chunk under that type. That is not
+  a kept-only form: the GEOM reader refuses another number of chunks, and reads the chunk by the type of its key and then as a `GeomBlock`, so the refusal follows D-0025.
+- `RcolResource.HeaderLayout` of a BOND: `ContextData` (all 2,036 game BOND, and MorphMaker); `Rcol`, the layout of
+  s4pi; the writer.
+- `BondBlock.Version`: 1 (all game BOND, and MorphMaker); every other version; the writer of the BOND
+  (`RcolResource`), for a version that no chunk of the BOND had at load. `BondBlock.Serialize` alone writes any
+  version. A block that is moved into another BOND does not carry its version there, and a new block of a version
+  that the BOND was loaded with is written.
+- `DeformerMapResource.Version`: 5, 7 and 9 (250, 1,292 and 18 game maps; MorphMaker makes 7); 0 to 4, 6 and 8; the
+  writer.
+- `DeformerMapResource.HasRobeChannel`: 0, 1 and 2; 3 to 255, only the value that the map was loaded with; the writer.
+- `ScanLine.RobeChannel`: 0, 1 and 2; 3 to 255, each value that a line of the loaded map had; the writer. An empty
+  line stores no robe byte, so its value is not checked.
+- `ScanLine.OtherFlag`: 0 (1 and 2 stay refused, as before); 3 to 255, each value that a line of the loaded map had,
+  in any place and number; the writer. No game map has such a line, and MorphMaker only copies one.
+- `ScanLine.IsEmpty` below version 7: the game has empty lines only in maps of version 7 and 9, and MorphMaker makes
+  them only in maps of version 7. An empty line in a map of version 0 to 6 is written only for a map that was loaded
+  below version 7 with an empty line; the writer.
+- `SimModifierResource.Version`: 112 and 144 (552 and 5,383 game SMOD; MorphMaker makes 144); every other version; the
+  setter.
+- `ContextData.Version` of an SMOD: 3 (all game SMOD, and MorphMaker); every other version; the writer, because
+  `ContextData` is a plain class whose version any code can set. The BGEO and sculpt writers refused another version
+  than 3 before this decision.
+- `CasPresetResource.Version`: 7 and 12 (1,882 and 5,233 game presets; MorphMaker makes 12); 8 to 11; the setter.
+- `SimOutfitResource.Version`: the versions of the game (0x12, 0x14, 0x15 to 0x18, 0x1B, 0x1C, 0x20, 0x21, 0x25 and
+  0x26); the other versions of the legacy layout (0x00 to 0x11 and 0x13); the writer. MorphMaker makes no sim outfit,
+  so the game alone decides.
+- `RigResource.Major` and `Minor`: 3.1 (every game rig); every other version, only the exact pair that the rig was
+  loaded with; the writer. MorphMaker writes no rig.
+- `RigResource.Layout`: `Compact` (every game rig); `Extended` at major 4 or above, where it changes the bytes; the
+  writer.
+- `RigResource.SetRawGrannyData`, which sets the format `RawGranny`: the method throws `InvalidOperationException` for
+  a rig that the reader did not give as raw or wrapped Granny data, a new rig too. Every game rig is a Clear rig, and
+  MorphMaker reads every rig as the Clear format.
+
+Not covered, on purpose:
+
+- Header fields that do not change the layout: `PublicChunksCount` and `Unused` of a GEOM. The game has 0 and 0, but
+  the bytes after them do not depend on them.
+- `B1`, `B2` and `B3` of a deformer map of version 9. Issue [#403](https://github.com/nawglan/TS4Tools/issues/403)
+  covers the full support of version 9.
+- The count of LRLE mip levels and of BGEO levels of detail.
+- The key counts of a ContexData header. They are references, so they are content.
+
+1-byte face indices were not tested in the game when this decision was made. The rule alone kept them only: MorphMaker
+does not make them, and no game file has them. `Later facts` gives the test that followed.
+
+Later facts: On 2026-12-29, after the decision, the owner tested three more packages in the running game, on the same
+Mac and with the same game version (1.130.87.1220).
+
+- The control package for the deformer maps: the same 288 maps with no change, in version 7. The game did not crash.
+  So the crash of the first test came from version 8 and not from a package that replaces these maps.
+- The round pearl earrings of the base game, with 1-byte face indices in their 3 GEOM resources (82, 52 and 36
+  vertices): when the earrings were selected in Create a Sim, the game showed the busy cursor, did not show the
+  earrings and no longer answered. The report that macOS wrote at the force quit shows an access to an invalid
+  address (`EXC_BAD_ACCESS`, `SIGSEGV`) on the main thread, in code of the game.
+- The control package for the earrings, with 2-byte indices and the same raised mesh: the game showed the earrings
+  in the raised place. So the game does not show a mesh with 1-byte indices, and the test agrees with the rule, which
+  kept that size only before.
+
+Options that were not taken:
+
+- Record the result of the test in the documents and keep the edits possible. A caller could then still write a
+  deformer map that crashes the game, or a mesh that the game tears, with no warning.
+- The literal reading of the sentence of the owner: forbid every form that MorphMaker cannot write. That forbids forms
+  that the game has, such as deformer maps of version 9, and every write of a rig and a sim outfit. The current game
+  decides what is correct, so a form of the game stays allowed.
+- Refuse to read files with such a form. A file that MorphMaker, s4pi or an older TS4Tools wrote would then not open,
+  and the user could not change it to an allowed form. D-0024 keeps those readings so that such a file opens.
+
+Consequences:
+
+- This decision narrows D-0024, which the same pull request added. "MorphMaker wins where no game data decides" stays
+  for reading and for the layout of what is written. A form that MorphMaker only copies is no longer a value that a
+  caller can set: deformer map versions 6 and 8, the face index sizes 1 and 4, CPRE versions 8 to 11, a rig of major
+  4 and the `Extended` layout, `OtherFlag` lines, and an empty line below version 7.
+- Against the earlier state of this pull request: the setters of `FaceIndexSize`, `SimModifierResource.Version` and
+  `CasPresetResource.Version` refuse values that they took, and the writers of GEOM and BOND (`RcolResource`), DMAP,
+  SMOD, SIMO and RIG refuse states that they wrote. `SetRawGrannyData` refuses a Clear rig.
+- Against TS4Tools 0.7.0: a new sim outfit has the version 0x14, where it had 1, and the writer refuses the versions
+  0x00 to 0x11 and 0x13 for a resource that was not loaded with them. 0.7.0 wrote them. Code that worked on 0.7.0 now
+  gets an exception when it writes a deformer map of version 0 to 4 (a new map had version 1 in 0.7.0), a robe channel
+  of 3 or more, a BOND block of version 4 (the default of 0.7.0), an RCOL version other than 3 for a GEOM or a BOND
+  (a new GEOM had version 0 in 0.7.0), an SMOD with a `ContextData.Version` other than 3, or a rig of another version
+  than 3.1 (a new rig had version 4.2 in 0.7.0). It gets the exception earlier, from the setter
+  (`ArgumentOutOfRangeException`), when it sets an SMOD to another version than 112 or 144, and from the method when
+  it calls `SetRawGrannyData` on a Clear rig. `CHANGELOG.md` gives
+  each case with the step that works.
+- A rig with a skeleton name or long IK chains can be written only from a rig that was loaded with the extended
+  layout. No game rig has that layout.
+- A test in the game that shows that the game reads a kept-only form is a reason to allow it.
+
+Links:
+
+- Issue [#140](https://github.com/nawglan/TS4Tools/issues/140), pull request
+  [#401](https://github.com/nawglan/TS4Tools/pull/401), issue [#403](https://github.com/nawglan/TS4Tools/issues/403)
+- [`CHANGELOG.md`](CHANGELOG.md), the #140 items of the GEOM, the BOND, the deformer map, the SMOD, `CasPresetResource`,
+  `SimOutfitResource` and the rig
+- The remarks of `GeomBlock.FaceIndexSize`, `RcolResource.Version` and `HeaderLayout`, `BondBlock.Version`,
+  `DeformerMapResource.Version`, `ScanLine`, `SimModifierResource.Version`, `CasPresetResource.Version`,
+  `SimOutfitResource.Version`, `RigResource.Major`, `Layout` and `SetRawGrannyData` in `src/TS4Tools.Wrappers`
+
+## D-0025: a reader refuses what its writer cannot give back, and a writer refuses what its reader refuses
+
+- Date: 2026-12-27
+- Written: 2026-12-28
+- Status: accepted
+
+Context: Issue [#140](https://github.com/nawglan/TS4Tools/issues/140) brings the wrappers of the formats of TS4
+MorphMaker in line with that second reference. The s4pi readers of SMOD, RIG, DMAP and GEOM read with a
+`BinaryReader`: they check no count against the data, and most of them stop after their last field and drop any byte
+after it on save. The s4pi writers write states that their own reader cannot read. The reviews of the branch of #140
+found, round after round, a reader that took data that the writer then changed or dropped, and a writer that saved
+data that the reader then refused.
+
+Decision: the readers and writers that the branch changed (SMOD, RIG, NameMap, sculpt, DMAP, GEOM, and the CPRE, HOTC
+and SPRE wrappers of D-0023) follow five rules:
+
+- A reader drops no byte after its last field. The readers of SMOD, RIG, NameMap (s4pi refuses such bytes too),
+  sculpt, DMAP, GEOM (bytes after the TGI list), CPRE, HOTC and SPRE refuse such bytes. The branch also changed the
+  BGEO and LRLE readers, and they read every byte: the BGEO reader refuses a body that its header does not describe
+  to the end, and the last LRLE mip runs to the end of the data. A BOND is read in the MorphMaker layout first (D-0024),
+  and that reading refuses a body that does not end at the end of the data. The s4pi reading, the fallback, still
+  stops after the last adjustment, as s4pi does. Each game and sample mod BOND gives back data of the same length
+  (scan of December 2026), so none of them has bytes after that. The BOND writer refuses what its reader refuses:
+  more than 10,000 adjustments and a null item.
+- A reader uses no count without a check: it refuses a count that the data cannot hold before it reserves memory for
+  it (`CountGuard`, `GeomReadGuard` for GEOM, and the count check of the readers of CPRE, HOTC, SPRE and the sculpt).
+  A DMAP reader also refuses an uncompressed scan line whose stored size is not its real size, and a row or column
+  range whose maximum is below its minimum. A GEOM reader refuses a face index count that is not a multiple of 3.
+- A writer refuses, with `InvalidOperationException` and a message that names the property to change, every state
+  that its reader refuses or reads as another thing. The DMAP writer refuses a row range that does not give the number
+  of scan lines, a reversed range, a width above 8,192, more than 8,192 lines and a null list or line. The RIG writer
+  refuses a name above 1,024 chars, more than 10,000 bones, more than 1,000 IK chains, an IK chain with more than 1,000
+  bones, a null bone or chain, the extended layout for major 4 with a minor other than 1 or 2 and for a major above 4 (the reader
+  reads that layout only for 4.1 and 4.2; below major 4 the layout changes nothing), and raw Granny data that would read
+  back as a Clear rig or not at all (D-0024). D-0026 adds the forms that neither the game nor TS4 MorphMaker makes,
+  which a writer refuses for a resource that was not loaded with them. The RIG and NameMap
+  writers refuse a name with half of a surrogate pair (a lone surrogate), which UTF-8 cannot store. s4pi refuses it too, with
+  `EncoderFallbackException`, and modern .NET would store U+FFFD in its place. The difference from s4pi is the exception:
+  `InvalidOperationException` with the name, the position and the code. The DMAP and RIG readers and writers share their limits of counts, sizes and ranges through
+  one constant or one helper, so that the two sides cannot drift.
+- A writer also refuses a value that the version does not store, when that value is not the one that the reader gives
+  for the version. Below major 4 the RIG writer refuses a skeleton name and an IK chain with an info node or a slot info
+  index other than 0. The same holds for a rig of major 4 or above whose `Layout` is `Compact`, the TS4 MorphMaker
+  layout, which stores none of them (D-0024). The layout `Extended` exists only for 4.1 and 4.2, and the writer takes it
+  only for a rig that was loaded with it (D-0026). Below version 6 the DMAP writer refuses a `Species` other than
+  `Invalid`, below version 7 a skin-tight range other than 0, and below version 9 it refuses a `B1` other than 3 and a
+  `B2` or `B3` other than 0. The GEOM writer refuses a value in the trailing field of a slot ray that the version does
+  not store (`Unknown18` from version 0x0E, `Unknown18Wide` before it). The DMAP robe range and the fields that a kind
+  of scan line does not store are not refused, see the list below.
+
+  This rule refuses at write time, when `Data` is read. D-0023 refuses such a value in the setter, and it rejects a
+  refusal at write time because the error then comes far from the edit. RIG, DMAP and the GEOM slot ray are a stated
+  exception to D-0023. Their fields (`Major`, `SkeletonName`, `IkChain.SlotInfoIndex`, the DMAP `Version`,
+  `Species`, `SkintightMinVal`, `SkintightDelta`, `B1`, `B2` and `B3`, and `Unknown18` and `Unknown18Wide`) are
+  plain auto-properties since TS4Tools 0.7.0, with no order between them. An object initializer or a caller can set
+  the fields before `Version` or `Major`. A check in the setter would refuse code that 0.7.0 accepted, and the result
+  would depend on the order of the assignments. `IkChain.InfoNodeIndices` is an array that a caller changes in place,
+  so no setter sees the change. A slot ray holds no version: the version belongs to its GEOM block, so a setter of the
+  slot ray cannot know which field the version stores. Each message names the property and the value. For RIG and
+  DMAP it also names the value that the reader gives for the current version, and the version to set when the writer
+  takes one that stores the field (for a rig that was not loaded with the `Extended` layout, none).
+  The version to set is one that the writer takes: D-0026 makes the writer refuse a RIG version other than 3.1, the
+  `Extended` layout and a DMAP version of 0 to 4, 6 or 8 for a resource that was not loaded with them. The setters
+  stay open for the reason above, so a caller can still assign such a value, and the writer refuses it.
+- A writer does not refuse a resource that its reader accepted, when no edit was made. A round trip of each game and
+  sample mod resource of these types that the reader accepts gives back its bytes (scan of December 2026).
+
+Where such a rule differs from legacy, the code has a comment with the words "planned difference from legacy", the
+legacy file and lines, and the reason, as `AGENTS.md` asks.
+
+These rules do not mean that a save gives back every byte that a read took. The readers accept some data that their
+writer then writes in another form, and the DMAP writer drops some values that the file cannot hold. The known
+cases, each stated in the code:
+
+- A DMAP before version 7 with a scan-line flag of 2 or more and the size of a compressed line (5 bytes or more):
+  the reader takes the line as compressed, as s4pi does (`ReadBoolean`), and the writer stores the flag as 1. The
+  MorphMaker reading does not read such a line (D-0024). A flag 2 line of 3 bytes is an empty line, and a line of 4
+  bytes with a flag of 3 or more is a line with a robe byte and no data, both as TS4 MorphMaker reads them (the
+  second one also in version 8, and not in version 7 and 9, where the reader refuses the flag as before). The
+  writer stores those two kinds as they were read, so they give back their bytes. Both kinds are kept only (D-0026):
+  the writer refuses them for a map that was not loaded with them.
+- A GEOM with the TGI offset that TS4 MorphMaker writes: the reader accepts it, and the writer stores the real
+  offset. MorphMaker also stores a chunk length in the RCOL index that is too small by the same amount, and the writer stores
+  the real length. `ts4tools scan` counts the resource as `legacy-normalized` (`LegacyNormalization`, field `RCOL chunk
+  index, GEOM TGI offset`).
+- A DMAP whose size field of the scan lines (s4pi "totalBytes") holds a wrong value that is not 0: the reader does not
+  check it, as s4pi and MorphMaker do not, and the writer stores the real size.
+- A DMAP robe range that the file does not hold (a version below 7, or a robe channel that is not present): the
+  reader gives the skin-tight range, and the writer drops a robe range that was set, without notice, as TS4Tools
+  0.7.0 and MorphMaker do. `DeformerMapImageConverter.ImportFromImage` switches the robe channel off for an image with
+  no robe data, and a user can switch it off in the property grid. A refusal would stop each such save of a map that
+  held a robe range.
+- A DMAP scan line with a value in a field that its kind of line does not store (for example the robe channel of an
+  empty line, or the pixels of a compressed line): the writer ignores the field, as s4pi does, and the reader gives
+  its default. A line made in code as `new ScanLine { IsEmpty = true }` has the robe channel `Present` (the value 0),
+  and a refusal would stop that save. So for DMAP the third and the fourth rule hold except for this case and the
+  robe range.
+- A RIG or NameMap name with a byte that is not valid UTF-8: the reader gives U+FFFD, as the s4pi `ReadChars` does,
+  and the writer stores the bytes EF BF BD. U+FFFD is a valid char, so the writer does not refuse such a name. A name
+  that a caller sets with a lone surrogate is refused (the third rule).
+- An SMOD with no object entry (object count 0), which is what s4pi and TS4Tools 0.7.0 write for an SMOD made from
+  an empty resource: this is a repair and not a refusal. The reader takes it with the body after the header, and the
+  writer gives it the one object entry that all game data has. So `ts4tools scan --roundtrip` reports such a file as
+  `roundtrip-mismatch`. It is not `legacy-normalized`: that class is for what the legacy writer always writes again
+  in place of a stored value (`LegacyNormalization`: a field, and for an RCOL with several chunks the padding
+  between them). The legacy writer of that class is the one of s4pi, or the one of TS4 MorphMaker for the object
+  entry of a BOND in its header layout (D-0024). For an SMOD it is the one of s4pi, which writes the stored object
+  entries, so it writes the count 0 again. No game or sample mod SMOD has the count 0.
+
+Options that were not taken:
+
+- Keep the s4pi behavior: read past the end and write any state. A user then loses bytes without notice, or saves a
+  resource that the reader of the same class refuses. `AGENTS.md` says that "legacy does the same" is not enough reason to keep a
+  behavior that is worse for the user.
+- Make the writer more tolerant than the reader, or the reader more tolerant than the writer. Round 3 of the review
+  made the DMAP writer refuse a wrapped row range that the reader still read: the reader then gave a resource whose
+  `Data` threw. Round 4 made both sides use the same rules.
+- Refuse an SMOD with the object count 0. Files that s4pi and TS4Tools 0.7.0 wrote would then not open.
+- Count the SMOD repair as `legacy-normalized`. The rule of that class does not fit, and this decision does not
+  change the classification.
+- Refuse at the setter, as D-0023 does, for RIG, DMAP and the GEOM slot ray. These properties were plain
+  auto-properties in 0.7.0: a check in the setter would refuse code that 0.7.0 accepted, and an object initializer
+  would then work in one order of assignments and fail in another. A setter cannot see a change in place of
+  `IkChain.InfoNodeIndices`, and a slot ray does not know the version of its GEOM. Of the five wrappers of D-0023,
+  CPRE, HOTC and SPRE were read-only before this change and the sculpt had no typed wrapper, so no caller set their
+  fields. The `SubRegion` of `SimModifierResource` was a plain `uint` in 0.7.0, and this change gives it the type
+  `SimSubRegion`, so each caller of it changes its code anyway.
+- Refuse a DMAP robe range that the file does not hold. Each image import with no robe data into a map that held a
+  robe range would then fail to save, until the user set the robe range to the skin-tight range by hand. The robe
+  range belongs to the robe channel: the file holds it only when that channel is present.
+
+Consequences: no game resource of the changed types is refused. A scan of the game and of the sample mods gives the
+same counts for these types as TS4Tools 0.7.0 (December 2026), with `parse-error` and `roundtrip-mismatch` at 0 for the
+game data. One DMAP of the sample mods is a `parse-error` in both versions. It is damaged: its size field of the scan
+lines is 4 bytes larger than the data that follows, and the header of its first line is zero. The new reader refuses
+its first line, because the stored size is not the real size. 0.7.0 read that line and refused the second one, with
+the message "Invalid scan line compression value". A resource that a third-party tool damaged in one of these ways
+gets an error in place of its typed view, and the error says what is wrong. The package keeps the bytes of the
+resource: `ts4tools extract`, `unpack` and `pack`, and a save of the package keep them. A new limit in a reader needs
+the same limit in its writer, in the same change. A file that is refused for a reason that a game file turns out to
+have is worth a new look.
+
+Links:
+
+- Issue [#140](https://github.com/nawglan/TS4Tools/issues/140)
+- [`CHANGELOG.md`](CHANGELOG.md), the #140 items of the SMOD, DMAP, RIG, NameMap and GEOM
+- [`DeformerMapResource.cs`](src/TS4Tools.Wrappers/CasPartResource/DeformerMapResource.cs),
+  [`RigResource.cs`](src/TS4Tools.Wrappers/RigResource/RigResource.cs),
+  [`SimModifierResource.cs`](src/TS4Tools.Wrappers/MiscResource/SimModifierResource.cs),
+  [`GeomBlock.cs`](src/TS4Tools.Wrappers/MeshChunks/Blocks/GeomBlock.cs),
+  [`ScanEngine.cs`](src/TS4Tools.Cli/Scan/ScanEngine.cs)
+
+## D-0024: the sculpt gets a typed wrapper, CPRE versions 8 to 11 come from MorphMaker alone, and MorphMaker wins where the references disagree
+
+- Date: 2026-12-27
+- Written: 2026-12-28
+- Status: accepted
+
+Context: Issue [#140](https://github.com/nawglan/TS4Tools/issues/140) asks for the formats that TS4 MorphMaker reads.
+s4pi has no code for the sculpt type `0x9D1AB874`, and TS4Tools read it as an `RcolResource` with one raw chunk. TS4
+MorphMaker reads CAS presets of versions 8 to 11, which TS4Tools refused. The reviews of the branch found places where
+s4pi and MorphMaker read or write the same data in different ways, and no game data decides.
+
+Decision:
+
+- Type `0x9D1AB874` is read by the typed `SculptResource`, which reads and writes body versions 96 and 176 only. The
+  `RcolResource` for the type and `RcolConstants.Untagged9D1AB874` are gone. All 3,542 sculpts of the game give back
+  their bytes.
+- `CasPresetResource` reads versions 8 to 11 from the version gates of the MorphMaker reader alone. No game or mod
+  resource of these versions was found, so nothing confirms their layout. `docs/agent-guide.md` and `CHANGELOG.md`
+  say so. The class writes such a version only for a preset that was loaded with it, and `Version` does not take it
+  for any other preset (D-0026).
+- Where s4pi and MorphMaker disagree about a format that MorphMaker reads or writes, and no game data decides,
+  MorphMaker wins. The owner of the project decided this on 2026-12-28. The rule, as `AGENTS.md` states it: a reading
+  is the TS4Tools reader with the layout of one reference, and it keeps every check of that reader. It reads a file
+  when it passes those checks and ends at the end of the data. The reader takes the MorphMaker reading. It takes the
+  s4pi reading only for a file that the MorphMaker reading does not read, so that a file of s4pi still opens. A new
+  resource and a written file follow MorphMaker too. D-0026 narrows this for writing: a form that MorphMaker only
+  copies from a loaded file, and that no game file has, is written only for a resource that was loaded with it. The
+  cases:
+  - A RIG of major version 4 (issue [#396](https://github.com/nawglan/TS4Tools/issues/396)). s4pi reads a skeleton
+    name and long IK chains, MorphMaker does not. The reader tries the MorphMaker layout, then the s4pi layout, and
+    `RigResource.Layout` keeps the result. Data that both layouts read is read as MorphMaker, and the writer refuses
+    s4pi layout data that would read back as MorphMaker. A new rig has the MorphMaker layout and version 3.1. The
+    writer writes another version than 3.1 and the s4pi layout only for a rig that was loaded with them (D-0026),
+    where 0.7.0 wrote any rig of major 4 in the s4pi layout. A s4pi reading that gives a skeleton name with bytes that
+    are not UTF-8 gets U+FFFD in the name, as every RIG name with such bytes does (D-0025). All game rigs are 3.1,
+    where the two agree.
+  - A DMAP scan line with the flag 2 before version 7 (issue
+    [#400](https://github.com/nawglan/TS4Tools/issues/400)). With the stored size 3 it is an empty line, as MorphMaker
+    reads and writes it. The writer writes an empty line before version 7 only for a map that was loaded before
+    version 7 with an empty line (D-0026). With the size of a compressed line it is a compressed line, as s4pi reads
+    it, and a save stores the flag as 1. The MorphMaker reading does not read such a map: it takes 3 bytes of the line
+    and then reads the rest of the line as the next line. So this is the s4pi reading for data that the MorphMaker
+    reading does not read. The 250 version 5 maps of the game hold only 0 and 1.
+  - A DMAP scan line with a flag of 3 or more before version 7. s4pi reads it as a compressed line. MorphMaker reads
+    the size, the flag and the robe byte and no data, 4 bytes, and writes them back. With the stored size 4 the
+    reader takes the MorphMaker reading and keeps the flag (`ScanLine.OtherFlag`). The writer writes such a flag only
+    for a map that was loaded with a line of that flag (D-0026). With the size of a compressed line the MorphMaker
+    reading does not read the map, so the s4pi reading stays, as for the flag 2. In an exported image such a line is
+    0x80, the value for no delta. MorphMaker writes no pixels for it, so its later rows move up: the image here keeps
+    each row at its place. In version 7 and 9 the reader refuses a flag of 3 or more, as TS4Tools
+    0.7.0 did, although MorphMaker reads such a line in every version: a reading keeps every check of the TS4Tools
+    reader (D-0025), and the game maps of version 7 and 9 hold only the flags 0, 1 and 2. Version 8 has no such
+    check to keep, because 0.7.0 did not read the version, and no map of version 8 is known. So a version 8 line
+    of 4 bytes with such a flag is read as MorphMaker reads it. With another stored size it is refused: MorphMaker
+    does not take the stored size of such a line, and the writer computes it again, so a save would change the
+    file (D-0025). s4pi reads no map of version 8, so the line is no compressed line either. The same holds for a
+    version 8 line with flag 2 and a stored size other than 3.
+  - A new DMAP has version 7 and the ranges -0.75 and 1.5, as MorphMaker makes it. It had version 1, which no map
+    of the game has.
+  - The format of a RIG. s4pi takes a rig as the Clear format only for version 3 or 4 with minor 1 or 2, and passes
+    every other rig through as raw Granny data. MorphMaker reads every rig as Clear, in its own layout. The reader
+    reads data of another version in the MorphMaker layout first, and keeps it as raw data only when that layout does
+    not read it to the end. The s4pi layout stays the fallback for 4.1 and 4.2 alone. The writer writes the
+    MorphMaker layout for any version that it takes: 3.1, and another version only for a rig that was loaded with it
+    (D-0026). All game and sample mod rigs are 3.1, and none is raw.
+  - The link tag of an SMOD and of a sculpt. s4pi stores the value that it read, and MorphMaker computes it from the
+    delay-load keys when it writes. Every game and sample mod SMOD and sculpt stores the computed value, so the data
+    fits both. The writer computes it. A file whose stored tag is another value keeps it while its delay-load keys
+    are present or absent as in the file, so that an unedited file gives back its bytes. The SMOD setter takes only
+    the current value or the computed one, and the sculpt property is read-only.
+  - A new SMOD is the SMOD that MorphMaker makes (version 0x90, one object entry). Its public key is the key of the
+    resource and not 0:0:0, because every game and sample mod SMOD holds its own key.
+  - The face index size of a GEOM. s4pi refuses a size other than 2 bytes. MorphMaker reads 1, 2 or 4 bytes and
+    writes the size back. All 192,006 game GEOM and the sample mod GEOM have 2 bytes. Tests in the game showed that
+    the game reads 4-byte indices as 2-byte indices and stops responding on 1-byte indices (D-0026). The reader takes 1, 2 and 4, `GeomBlock.FaceIndexSize`
+    keeps the size, and the indices of a face are 32-bit. The setter takes 1 and 4 only for a block that was loaded
+    with that size, and the writer only for a GEOM that was loaded with that size (D-0026). The sub-mesh count stays limited to 1: MorphMaker reads the field and then reads one face
+    list whatever it holds, so its reading does not read the data of a second sub-mesh.
+  - A GEOM chunk that ends after the bone hashes. MorphMaker stops there for any version and reads no state list and
+    no TGI list. The reader accepts such a chunk only when its TGI size is 0 and its TGI offset points at that end,
+    and a save gives back the bytes. 35 game GEOMs of the versions 0x0D and 0x0E, which have no state list, end
+    there, and they gave back their bytes before this decision too. Two forms are new: a version 0x0F chunk with no
+    state list, and a version 0x05 or 0x0C chunk with no TGI list. No game or sample mod GEOM has one of them, and
+    the MorphMaker writer does not write them. For a chunk of any version with no TGI list the reader does not accept
+    the too small TGI offset of the MorphMaker writer (the case below), because that writer always writes the list.
+  - A new GEOM has RCOL version 3 and the chunk key 0:0:0, where s4pi gives version 0 and the GEOM type in the key.
+    Here the game decides: every game GEOM stores those values, and MorphMaker writes the same.
+  - Not a case of the rule: for a version 5 GEOM the MorphMaker writer changes the bone index of a bone with the
+    weight 0. That is a change at write time and no other way to read the file, so the bytes stay as they were read.
+  - The header of a BOND. s4pi reads it as an RCOL header (version, public chunks, unused, external count, chunk
+    count). MorphMaker reads the same five numbers as version, public keys, external keys, delay-load keys and
+    objects, with three key lists. All 2,036 game BOND hold 3, 1, 0, 0, 1 and read the same both ways. The reader
+    tries the MorphMaker layout first and needs one public key and one object for it. MorphMaker writes one object
+    and reads one body. It reads any number of public keys, but `RcolResource` gives each chunk one key, so the one
+    public key is the key of the one chunk: a planned difference from MorphMaker. Other data gets the s4pi reading
+    (a BOND with two public keys too, or it is refused). `RcolResource.HeaderLayout` keeps the layout. In the
+    MorphMaker layout `Unused` is the count of external keys, `ExternalResources` holds the external keys and then
+    the delay-load keys, and the chunk is a `BondBlock` whatever its key says. The writer refuses s4pi layout data
+    that the MorphMaker layout would read with other values. The s4pi layout is kept only: the writer writes it only
+    for a BOND that was loaded with it (D-0026). A test in the game showed that the game reads a BOND with one
+    external key in the MorphMaker layout (D-0026). The type of a BOND stays `RcolResource`.
+  - The stored object entry of a BOND in `ts4tools scan --roundtrip`. The MorphMaker writer computes the position
+    and the length of its one object again, at the place after its three key lists. s4pi has its index at another
+    place when the BOND has an external key. The scan rule (`LegacyNormalization`) follows the layout that the
+    reader takes, so a BOND that differs only in that entry is `legacy-normalized`. This is the one place where
+    that class follows a writer other than the one of s4pi. The rule gets no resource type, so it takes the
+    MorphMaker layout for any data that the BOND reader reads in it. A survey of 509,383 RCOL resources of the game
+    and the sample mods found no resource of another type that the rule reads so with another result, and no BOND
+    with an external key.
+  - A new BOND is a complete resource, as MorphMaker makes it: version 3, one public key, one block of version 1
+    with no adjustments. The public key is the key of the resource, as all game BOND have it and as MorphMaker sets
+    it on save. A new adjustment is all zeros, as in MorphMaker and in s4pi. The two do not disagree here: only
+    TS4Tools 0.7.0 gave the scale 1 and the quaternion (0, 0, 0, 1). The game holds both forms. The MorphMaker writer sets W to 0 for some adjustments: that rule is not
+    ported, because it would change about 9,400 adjustments of the game.
+  - The version of a name map. s4pi refuses a version other than 1, and MorphMaker reads any version with the same
+    layout. The reader does the same and keeps the version. All game and sample mod name maps have version 1.
+  - A name map with a repeated hash. s4pi refuses it, because it holds a dictionary, and MorphMaker keeps both
+    entries. The class keeps every entry in file order (`Entries`), so such a map gives back its bytes. The
+    dictionary view shows the first entry of a hash, as the lookups of MorphMaker do. `Remove` removes every entry
+    of the hash, a planned difference from MorphMaker, which removes the first one: the next name would then show as
+    the name of the hash. No game or sample mod name map repeats a hash.
+  - The TGI offset of a version 0x0E or 0x0F GEOM that MorphMaker wrote (issue
+    [#398](https://github.com/nawglan/TS4Tools/issues/398)). s4pi checks the offset. MorphMaker computes it too small
+    (63 bytes for each slot ray in every version, and no geometry state list) and ignores it. `GeomBlock` ports the
+    MorphMaker formula and accepts exactly its value, a planned difference from s4pi. A save changes only two
+    fields, and both are fields that the s4pi writer always computes again. The MorphMaker tool ignores the
+    offset, but the reading keeps the offset check of the TS4Tools reader and accepts only the value that MorphMaker
+    writes. Every other wrong offset is still
+    refused. The writer writes the real offset and the real chunk length of the RCOL index, which MorphMaker stores too small
+    by the same amount. The scan counts the change as `legacy-normalized`, because the s4pi writer always computes
+    both fields again. All 192,006 GEOM of the game store the real offset.
+  - The image rows of a dropped DMAP robe channel (issue [#397](https://github.com/nawglan/TS4Tools/issues/397)).
+    This is no question of the file: it is the exported image. The rows are 0x80, the value for no delta, as
+    MorphMaker gives them. The 0 of s4pi decodes to the largest negative delta, so the s4pi image shows a value that
+    the map does not hold, and MorphMaker wins.
+  - DMAP versions 6 and 8. MorphMaker reads version 6 (the species, no ranges) and version 8 (as version 7), and
+    s4pi reads every version with the layout of version 5. The class reads both versions as MorphMaker does, and
+    writes them only for a map that was loaded with that version (D-0026). No game resource has either version, so
+    nothing confirms their layout. The game crashed on maps of version 8 in a test (D-0026).
+  - The ranges of a DMAP before version 7. The file holds none. MorphMaker gives fixed ranges for such a map (one
+    pair for a shape map, one for a normals map), and the class gives the same values in read-only properties. The
+    stored properties stay 0, as the fields of MorphMaker do.
+- The class remarks of `DeformerMapResource` list each planned difference of that class from MorphMaker that is
+  left, each with its reason.
+
+Options that were not taken:
+
+- Keep the sculpt as an RCOL with a raw block. The user could not see or edit a field, and the body is no RCOL chunk
+  list in the sense of s4pi: it is the ContexData header that the SMOD also has. The cost is a breaking change: code
+  that casts a sculpt to `RcolResource` fails.
+- Refuse CPRE versions 8 to 11 as unsupported, as before. A preset of such a version from MorphMaker or another tool
+  would then not open, and the MorphMaker reader is the only description of these versions that the project knows.
+- Follow s4pi alone in four cases and track each one in an issue until game data decides: the major 4 rig (#396),
+  the image rows of a dropped robe channel (#397), the GEOM TGI offset (#398) and the DMAP flag 2 case (#400). The
+  first form of this branch did that. No such game data exists, so the issues would stay open with no end, and a
+  file that MorphMaker wrote (a version 0x0F GEOM, a version 5 DMAP with an empty line) would not open.
+- Follow MorphMaker alone in those cases, with no s4pi reading at all. A file that s4pi or TS4Tools 0.7.0 wrote in a
+  layout that the MorphMaker reading does not read would then not open.
+- Let s4pi win where both readings fit a file or neither does. The branch did that until 2026-12-28. The owner of
+  the project then decided that MorphMaker wins for the objects that MorphMaker works with.
+- Refuse a RIG of major version 4 as a version with no known layout. That breaks code that writes the 0.7.0 layout.
+  D-0026 later made the writer refuse that layout for a rig that was not loaded with it, but such a rig still opens.
+- Keep the GEOM refusal with a better message. Every version 0x0F GEOM that MorphMaker saves would then not open.
+
+Consequences: a CPRE of version 8 to 11 that the game reads in another way would be read wrong without an error. A game
+or mod file of such a version is worth a check against this layout. A game file that shows how the game reads one of the
+cases above decides that case, and the code then follows the game. Until then it is not known whether the game loads any
+form of the list above for which the list names no game data: a major 4 rig in either layout, a rig of another version,
+a deformer map of version 6 or with a line flag of 2 or more before version 7, a GEOM with the offset of MorphMaker,
+a version 0x0F GEOM with no state list, a version 0x05 or 0x0C GEOM with no TGI list, a
+BOND with delay-load keys or with more than one external key, a name map of another version than 1 or with a repeated
+hash, and a link tag that is not the derived value. Tests in the game on 2026-12-29 (D-0026) decided four forms: the
+game crashed on deformer maps of version 8, it tore a GEOM with 4-byte face indices, it stopped responding on a GEOM
+with 1-byte face indices, and it read a BOND with one external key.
+
+Links:
+
+- Issue [#140](https://github.com/nawglan/TS4Tools/issues/140), issues
+  [#396](https://github.com/nawglan/TS4Tools/issues/396), [#397](https://github.com/nawglan/TS4Tools/issues/397),
+  [#398](https://github.com/nawglan/TS4Tools/issues/398) and [#400](https://github.com/nawglan/TS4Tools/issues/400)
+- [`CHANGELOG.md`](CHANGELOG.md), the #140 items of the sculpt and of `CasPresetResource`, and the items of the rig,
+  the deformer map, the SMOD, the name map, the GEOM and the BOND
+- The class remarks of `RigResource`, `DeformerMapResource`, `SimModifierResource`, `SculptResource`,
+  `NameMapResource`, `GeomBlock` and `RcolResource` (`HeaderLayout`) in `src/TS4Tools.Wrappers`
+- [`LegacyNormalization.cs`](src/TS4Tools.Wrappers/Utilities/LegacyNormalization.cs) and
+  [`ScanEngine.cs`](src/TS4Tools.Cli/Scan/ScanEngine.cs), for the scan rule of a BOND
+- [`docs/agent-guide.md`](docs/agent-guide.md), "Sculpt" and "CAS presets and sim hotspot controls"
+- [`SculptResource.cs`](src/TS4Tools.Wrappers/CasPartResource/SculptResource.cs)
+
+## D-0023: three preset and hotspot wrappers become editable, with one contract for fields that only some versions hold
+
+- Date: 2026-12-27
+- Written: 2026-12-28
+- Status: accepted
+
+Context: Issue [#140](https://github.com/nawglan/TS4Tools/issues/140) brings the formats of TS4 MorphMaker into
+TS4Tools. `CasPresetResource`, `SimHotspotControlResource` and `SimPresetResource` were read-only and wrote back the
+bytes that they read. Each of them, and `SculptResource` and the `SubRegion` of `SimModifierResource`, has fields that
+only some versions hold. MorphMaker has no rule for a change of version. Its CPRE writer writes only the fields of
+the version and drops the others without notice, and its HOTC writer writes the version 14 fields for every version.
+
+Decision:
+
+- The three wrappers can be edited. They build their data from their properties at each read of `Data`.
+- All five wrappers follow one contract, the five rules of `docs/agent-guide.md`, "Fields that only some versions
+  hold":
+  1. `Version` refuses a version that has no known layout (`ArgumentOutOfRangeException`). `SimModifierResource`
+     takes any version, as its reader does. D-0026 later limited both: `CasPresetResource` takes 8 to 11, and
+     `SimModifierResource` takes another version than 112 and 144, only for a resource that was loaded with it.
+  2. A higher version gives each field that it adds a default. A lower version refuses (`InvalidOperationException`)
+     while a field that it lacks holds a value other than that default.
+  3. A setter or a list method refuses at once (`InvalidOperationException`) a value that the current version cannot
+     hold, and the message names the `Version` to set.
+  4. `Data` refuses only what a setter cannot see: a list that a property grid changed in place (an item, or the
+     number of items), and for the sculpt a changed `ContextData.Version`. D-0026 adds the `ContextData.Version` of
+     an SMOD: the writer refuses another version than 3 that the SMOD was not loaded with.
+  5. A float compares by its bits, so that a set of -0 over 0, or of another NaN, is saved.
+- Two raise defaults follow game data, because all game data holds one value there: `Species.Human` for a hotspot
+  raised to version 14 or 15 (every version 14 and 15 hotspot of the game holds a species, none holds 0), and
+  `SculptResource.NoSpecularKey` and `NoBumpMapKey` for a sculpt raised to 176 (all 931 distinct version 176 sculpts
+  of the game hold the typed key, 888 of them with instance 0, and none holds 0:0:0). The defaults of
+  `CasPresetResource` are those of a new MorphMaker preset. The other raise defaults are 0 or the value that means
+  absent. For example, the `PrototypeId` of a sim preset raised to version 5 is 0, because it is an id that the user
+  sets.
+- Two styles for "this version has no such field" stay. CPRE, HOTC and SPRE use null: they had nullable members
+  before this change (for example `BodySubType`, `Unknown4` and `Unknown1`), and their names follow Sims4Studio.
+  `SculptResource` and `SimModifierResource` use a non-nullable property and a value that means absent
+  (`SimSubRegion.None`, `NoSpecularKey`, `NoBumpMapKey`, the key 0:0:0). The sculpt keys have a real "no texture" form
+  in game data, and a version 96 sculpt reads as that form.
+
+Options that were not taken:
+
+- Drop the value of a field that a lower version lacks, as MorphMaker does. Round 1 of the review found this as a loss
+  of user data.
+- Keep such a value hidden and write it again after a raise. The data that the user sees would then differ from the
+  data that the wrapper holds, and a save at the lower version would still lose it.
+- Accept a value that the version cannot hold and refuse it when `Data` is read. The error then comes far from the
+  edit that caused it. D-0025 keeps this behavior for RIG, DMAP and the GEOM slot ray, as a stated exception with its
+  reason.
+- Refuse such a value with an argument exception. A caller could not tell it from a bad index or a null, which are
+  argument errors.
+- One style for absent fields. A change of the nullable members of CPRE, HOTC and SPRE, or a nullable
+  `SimModifierResource.SubRegion`, is a breaking change with no gain for the user.
+
+Consequences: a new field that only some versions hold, in these five wrappers or in a wrapper that gets its setters
+in a later change, follows the five rules and the style of its wrapper. A wrapper whose fields were plain properties
+before this change (RIG, DMAP and the GEOM slot ray) follows the fourth rule of D-0025: the writer refuses such a value
+when `Data` is read. D-0025 gives the reason. A raise default that is not 0 needs a survey of the game data, written next to the default. A
+version that adds a field to one of these formats needs a layout, a default and a test of the raise and the lower.
+
+Links:
+
+- Issue [#140](https://github.com/nawglan/TS4Tools/issues/140)
+- [`docs/agent-guide.md`](docs/agent-guide.md), "Fields that only some versions hold"
+- [`CHANGELOG.md`](CHANGELOG.md), the #140 items of `SimHotspotControlResource`, `CasPresetResource`,
+  `SimPresetResource` and `SimModifierResource`, and the additions of `SculptResource`
+
 ## D-0022: the redactor hides the forms of the profile folder that the file system proves, and no bare account name
 
 - Date: 2026-12-27

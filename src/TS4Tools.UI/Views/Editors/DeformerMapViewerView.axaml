@@ -32,9 +32,9 @@
                 <!-- View toggle -->
                 <StackPanel Orientation="Horizontal" Spacing="12">
                     <RadioButton Content="Skin" IsChecked="{Binding ShowSkin}"
-                                 GroupName="ViewMode" ToolTip.Tip="Show Skin Tight Data" />
+                                 ToolTip.Tip="Show Skin Tight Data" />
                     <RadioButton Content="Robe" IsChecked="{Binding ShowRobe}"
-                                 GroupName="ViewMode" ToolTip.Tip="Show Robe Channel Data" />
+                                 ToolTip.Tip="Show Robe Channel Data" />
                 </StackPanel>
             </ctrl:HeaderBar>
         </Border>

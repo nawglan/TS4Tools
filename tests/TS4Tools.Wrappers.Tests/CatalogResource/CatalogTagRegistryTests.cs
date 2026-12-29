@@ -10,19 +10,57 @@ namespace TS4Tools.Wrappers.Tests.CatalogResource;
 /// LEGACY ANALYSIS:
 /// - Source: legacy_references/Sims4Tools/s4pi.Resource.Commons/CatalogTags (CatalogTagRegistry.cs, Tag.cs, CompoundTag.cs)
 ///   and the data file S4_03B33DDF_00000000_D89CB9186B79ACB7.xml (47 categories, 1758 tags).
+/// - The table is made from the game data by scripts/catalog_tag_table.py (planned difference from legacy: the legacy
+///   list lacks most tags of the current game). It keeps the legacy entries that the game no longer lists.
 /// - Unknown ids return a Tag with that index and the default value "unknown".
 /// - Category membership is by name prefix before the first '_'.
 /// </summary>
 public class CatalogTagRegistryTests
 {
     [Fact]
-    public void Listings_MatchLegacyDataFileCounts()
+    public void Listings_HaveTheGameTablesAndTheLegacyOnlyEntries()
     {
+        // Game of December 2026 (1.130.60.1030): 73 categories and 5,611 tags without INVALID, plus the legacy
+        // entries that the game no longer lists (1 category, 19 tags).
         CatalogTagRegistry.Listings.Select(l => l.Name).Should().Equal("TagCategory", "Tag");
-        CatalogTagRegistry.Listings[0].Elements.Should().HaveCount(47);
-        CatalogTagRegistry.Listings[1].Elements.Should().HaveCount(1758);
-        CatalogTagRegistry.AllCategories().Should().HaveCount(47);
-        CatalogTagRegistry.AllTags().Should().HaveCount(1758);
+        CatalogTagRegistry.Listings[0].Elements.Should().HaveCount(74);
+        CatalogTagRegistry.Listings[1].Elements.Should().HaveCount(5630);
+        CatalogTagRegistry.AllCategories().Should().HaveCount(74);
+        CatalogTagRegistry.AllTags().Should().HaveCount(5630);
+    }
+
+    [Theory]
+    [InlineData(0xCE9u, "Occult_Fairy")]
+    [InlineData(0xBBDu, "Occult_Alien")]
+    [InlineData(0x68Du, "Occult_Vampire")]
+    [InlineData(0x8A0u, "Occult_Mermaid")]
+    [InlineData(0x8E7u, "Occult_Witch")]
+    [InlineData(0xADBu, "Occult_Werewolf")]
+    [InlineData(0x89Eu, "Archetype_Island")]
+    [InlineData(0xBB4u, "Archetype_NativeAmerican")]
+    public void FetchTag_KnowsTheTagsOfTheCurrentGame(uint id, string name)
+    {
+        // The values come from the tag tuning of the game (issue #399). The legacy list lacks them.
+        CatalogTagRegistry.GetTagName(id).Should().Be(name);
+    }
+
+    [Fact]
+    public void FetchTag_KeepsALegacyValueThatTheGameNoLongerLists()
+    {
+        // 461 CAS presets of the game still hold 0x301F, which the game now lists as 0xBBD.
+        CatalogTagRegistry.GetTagName(0x301F).Should().Be("Occult_Alien");
+        CatalogTagRegistry.GetTagName(0xBBD).Should().Be("Occult_Alien");
+        CatalogTagRegistry.GetCategoryName(0x43).Should().Be("Theme");
+    }
+
+    [Theory]
+    [InlineData(0x4Fu, "OutfitCategory_SmallBusiness")]
+    [InlineData(0xACu, "BuyCatEE_Toddlers")]
+    [InlineData(0x59Cu, "Group_Photo_X_Actor")]
+    public void FetchTag_UsesTheNameOfTheGameWhereItDiffersFromLegacy(uint id, string name)
+    {
+        // Legacy has OutfitCategory_Unused, BuyCatEE_Videogame and Interaction_PhotoStudio_Left_Slot for these values.
+        CatalogTagRegistry.GetTagName(id).Should().Be(name);
     }
 
     [Theory]
@@ -136,10 +174,11 @@ public class CatalogTagRegistryTests
     {
         var all = CatalogTagRegistry.AllCategoriesWithDummiesForUnpairedTags().ToList();
 
-        all.Take(47).Select(c => c.Index).Should().NotContain(uint.MaxValue);
-        all.Skip(47).Should().OnlyContain(c => c.Index == uint.MaxValue);
-        all.Skip(47).Select(c => c.Value).Should().OnlyHaveUniqueItems();
-        foreach (var dummy in all.Skip(47))
+        int known = CatalogTagRegistry.AllCategories().Count();
+        all.Take(known).Select(c => c.Index).Should().NotContain(uint.MaxValue);
+        all.Skip(known).Should().OnlyContain(c => c.Index == uint.MaxValue);
+        all.Skip(known).Select(c => c.Value).Should().OnlyHaveUniqueItems();
+        foreach (var dummy in all.Skip(known))
             CatalogTagRegistry.AllCategories().Should().NotContain(c => c.Value.Equals(dummy.Value, StringComparison.OrdinalIgnoreCase));
     }
 

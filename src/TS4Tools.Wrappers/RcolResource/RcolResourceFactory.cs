@@ -19,17 +19,17 @@ namespace TS4Tools.Wrappers;
 [ResourceHandler(RcolConstants.Rslt)]        // 0xD3044521 - RSLT
 [ResourceHandler(RcolConstants.Ftpt)]        // 0xD382BF57 - FTPT
 // Game types with no legacy RCOLResources.txt row. Legacy has no wrapper for these ids; tags come from
-// legacy_references/Sims4Tools/s4pi Extras/Extensions/Extensions.txt (0x9D1AB874 is not listed there either), and for
-// 0x033B2B66 (legacy UNKN) and 0x9D1AB874 from the TS4Tools lists of TS4Tools.Core (KDTR and SCLP). They are
-// claimed because every non-empty resource of each type in the game install (`ts4tools scan --roundtrip`) is a
-// one-chunk GenericRCOL that re-serialises byte-identically. Resource counts: docs/unsupported-resources.md.
-// FTPT chunks are parsed by FtptBlock (legacy s4piRCOLChunks/FTPT.cs); the other chunks stay raw (UnknownRcolBlock).
+// legacy_references/Sims4Tools/s4pi Extras/Extensions/Extensions.txt, and for 0x033B2B66 (legacy UNKN) from the
+// TS4Tools lists of TS4Tools.Core (KDTR). They are claimed because every non-empty resource of each type in the game
+// install (`ts4tools scan --roundtrip`) is a one-chunk GenericRCOL that re-serialises byte-identically. Resource
+// counts: docs/unsupported-resources.md. FTPT chunks are parsed by FtptBlock (legacy s4piRCOLChunks/FTPT.cs); the
+// other chunks stay raw (UnknownRcolBlock). The sculpt type 0x9D1AB874 has the same shape, but its body is a
+// ContexData resource that SculptResourceFactory reads, so it is not claimed here.
 [ResourceHandler(RcolConstants.Ftpt4F726BBE)]     // 0x4F726BBE - FTPT
 [ResourceHandler(RcolConstants.FtptB734E44F)]     // 0xB734E44F - FTPT
 [ResourceHandler(RcolConstants.Wmap)]             // 0x1CC04273 - WMAP
 [ResourceHandler(RcolConstants.Rndp)]             // 0x9917EACD - RNDP
 [ResourceHandler(RcolConstants.Untagged033B2B66)] // 0x033B2B66 - untagged chunk, tag KDTR
-[ResourceHandler(RcolConstants.Untagged9D1AB874)] // 0x9D1AB874 - untagged chunk, unknown to legacy, tag SCLP
 public sealed class RcolResourceFactory : IResourceFactory
 {
     /// <inheritdoc/>

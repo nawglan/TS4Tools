@@ -45,7 +45,7 @@ TS4TOOLS_REALDATA_WRITE_DOCS=1 dotnet test tests/TS4Tools.Wrappers.Tests --filte
 Sample cap: none (full run) resources per type per package 
 (`TS4TOOLS_REALDATA_CAP`, 0 = all).
 
-Game install: game version 1.130.60.1230 (`gameversion` in `Default.ini`).
+Game install: game version 1.130.60.1030 (`gameversion` in `Default.ini`).
 
 Columns: *present* = resources of the type in the scanned packages; *sampled* = parsed;
 *read* = decompression failures; *parse*/*write* = exceptions; *empty* = zero-length resources (not checked); *unsupp.* = versions with no known
@@ -55,11 +55,11 @@ original (*stable* = of those, how many re-parse to identical output); *fail* = 
 ## Installs checked
 
 Each row is the latest run of this report on one system. A run replaces the row of its own system and
-keeps the others. The sections below come from the latest run: macOS, 2026-12-02.
+keeps the others. The sections below come from the latest run: Linux, 2026-12-28.
 
 | System | Game version | Run (UTC) | Packages | Sample cap | Types | Resources sampled | Package errors | Failures |
 |---|---|---|---:|---:|---:|---:|---:|---:|
-| Linux | 1.130.60.1030 | 2026-12-01 | 16 | none | 109 | 239,407 | 0 | 0 |
+| Linux | 1.130.60.1030 | 2026-12-28 | 16 | none | 155 | 243,655 | 0 | 0 |
 | macOS | 1.130.60.1230 | 2026-12-02 | 16 | none | 145 | 228,244 | 0 | 0 |
 
 ## Packages
@@ -74,16 +74,16 @@ keeps the others. The sections below come from the latest run: macOS, 2026-12-02
 - `game:Delta/GP01/ClientDeltaBuild0.package`
 - `game:Delta/GP01/SimulationPreload.package`
 - `game:Delta/SP01/ClientDeltaBuild0.package`
-- `mods:mod-1 (136 MB)`
-- `mods:mod-2 (90 MB)`
-- `mods:mod-3 (23 MB)`
-- `mods:mod-4 (20 MB)`
-- `mods:mod-5 (19 MB)`
-- `mods:mod-6 (15 MB)`
+- `mods:mod-1 (208 MB)`
+- `mods:mod-2 (199 MB)`
+- `mods:mod-3 (166 MB)`
+- `mods:mod-4 (153 MB)`
+- `mods:mod-5 (144 MB)`
+- `mods:mod-6 (143 MB)`
 
-Resources without a registered wrapper (not checked): 80.
+Resources without a registered wrapper (not checked): 0.
 
-Sampled resources read from a damaged zlib stream (wrong checksum, or shorter than the index size and filled with zeros; the results below are for the repaired data): 2 (`0x6B20C4F3`: 2).
+Sampled resources read from a damaged zlib stream (wrong checksum, or shorter than the index size and filled with zeros; the results below are for the repaired data): 0.
 
 ## Results per type
 
@@ -93,11 +93,11 @@ Sampled resources read from a damaged zlib stream (wrong checksum, or shorter th
 | `0x00B2D882` | Image | Image | 5 | 1352 | 1352 | 0 | 0 | 0 | 156 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x010FAF71` | AgeGenderMap | Animation/Misc | 3 | 3 | 3 | 0 | 0 | 0 | 2 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x0119B36D` | QueryableWorldMask | Animation/Misc | 3 | 45 | 45 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x015A1849` | Geom | Rcol | 6 | 11187 | 11187 | 0 | 0 | 0 | 67 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x0166038C` | NameMap | Data | 3 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x015A1849` | Geom | Rcol | 5 | 10959 | 10959 | 0 | 0 | 0 | 67 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x0166038C` | NameMap | Data | 6 | 6 | 6 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x01661233` | Rcol | Rcol | 5 | 7027 | 7027 | 0 | 0 | 0 | 310 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x01942E2C` | LotDescription | Animation/Misc | 6 | 93 | 93 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x01A527DB` | SoundHeader | Animation/Misc | 5 | 4469 | 4469 | 0 | 0 | 0 | 4401 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x01A527DB` | SoundHeader | Animation/Misc | 7 | 5071 | 5071 | 0 | 0 | 0 | 4401 | 2 | 0/0 | 0 (0) | 0 |  |
 | `0x01D0E75D` | Rcol | Rcol | 3 | 7141 | 7141 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x01D10F34` | Rcol | Rcol | 5 | 13845 | 13845 | 0 | 0 | 0 | 142 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x01EEF63A` | SoundStream | Animation/Misc | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
@@ -106,7 +106,7 @@ Sampled resources read from a damaged zlib stream (wrong checksum, or shorter th
 | `0x02D5DF13` | Text | Data | 8 | 1004 | 1004 | 0 | 0 | 0 | 44 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x033260E3` | TrackMask | Animation/Misc | 1 | 18 | 18 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x033B2B66` | Rcol | Rcol | 4 | 1256 | 1256 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x034AEECB` | CasPart | CAS | 9 | 18860 | 18860 | 0 | 0 | 0 | 8 | 24 | 0/0 | 0 (0) | 0 |  |
+| `0x034AEECB` | CasPart | CAS | 8 | 18773 | 18773 | 0 | 0 | 0 | 8 | 24 | 0/0 | 0 (0) | 0 |  |
 | `0x0354796A` | SkinTone | CAS | 5 | 47 | 47 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x0355E0A6` | Rcol | Rcol | 2 | 113 | 113 | 0 | 0 | 0 | 0 | 0 | 4/0 | 0 (0) | 0 |  |
 | `0x03B33DDF` | Text | Data | 1 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
@@ -116,6 +116,7 @@ Sampled resources read from a damaged zlib stream (wrong checksum, or shorter th
 | `0x067CAA11` | BlendGeometry | CAS | 1 | 537 | 537 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x07576A17` | CutoutPoly | Animation/Misc | 1 | 30 | 30 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x07936CE0` | Cblk | Catalog | 1 | 32 | 32 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x0904DF10` | Text | Data | 1 | 50 | 50 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x0C772E27` | Text | Data | 1 | 217 | 217 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x0D338A3A` | Thumbnail | Image | 1 | 25 | 25 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x0E4D15FB` | Text | Data | 1 | 23 | 23 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
@@ -126,27 +127,31 @@ Sampled resources read from a damaged zlib stream (wrong checksum, or shorter th
 | `0x1C99B344` | PythonPickle | Animation/Misc | 1 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x1CC04273` | Rcol | Rcol | 2 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x1D6DF1CF` | Ccol | Catalog | 6 | 171 | 171 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x220557DA` | Stbl | Data | 2 | 111 | 111 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x1F3413D9` | Text | Data | 1 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x220557DA` | Stbl | Data | 5 | 181 | 181 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x2553F435` | Text | Data | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x25796DCA` | Font | Animation/Misc | 1 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x26978421` | Cursor | Animation/Misc | 1 | 42 | 42 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x276CA4B9` | Font | Animation/Misc | 1 | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x28B64675` | Text | Data | 1 | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x2A8A5E22` | TrayItem | Animation/Misc | 1 | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x2BC04EDF` | Lrle | Image | 5 | 1796 | 1796 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x2BC04EDF` | Lrle | Image | 3 | 1613 | 1613 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x2C70ADF8` | Text | Data | 1 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x2E47A104` | Text | Data | 1 | 8 | 8 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x2F7D0004` | Image | Image | 1 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x2FAE983E` | Cfnd | Catalog | 3 | 101 | 101 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x319E4F1D` | Cobj | Catalog | 8 | 18501 | 18501 | 0 | 0 | 0 | 86 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x339BC5BD` | Text | Data | 1 | 562 | 562 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x3453CF95` | Rle | Image | 5 | 2331 | 2331 | 0 | 0 | 0 | 1187 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x3453CF95` | Rle | Image | 4 | 2244 | 2244 | 0 | 0 | 0 | 1187 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x346CB93E` | PythonPickle | Animation/Misc | 1 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x376840D7` | Video | Animation/Misc | 1 | 6 | 6 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x3C1AF1F2` | Thumbnail | Image | 2 | 1298 | 1298 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x3C1AF1F2` | Thumbnail | Image | 1 | 1221 | 1221 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x3C1D8799` | Text | Data | 1 | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x3C2A8647` | Thumbnail | Image | 2 | 17563 | 17563 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x3E753C39` | Text | Data | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x3EAAA87C` | Ldnb | Animation/Misc | 1 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x3F0C529A` | Cspn | Catalog | 1 | 33 | 33 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x3FCD2486` | Text | Data | 1 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x47FDDFBC` | WaterMask | Animation/Misc | 3 | 45 | 45 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x48C28979` | C48c28979Catalog | Catalog | 1 | 14 | 14 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x48C75CE3` | Text | Data | 1 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
@@ -160,7 +165,8 @@ Sampled resources read from a damaged zlib stream (wrong checksum, or shorter th
 | `0x6017E896` | Text | Data | 1 | 324 | 324 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x62E94D38` | CombinedTuning | Animation/Misc | 3 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x656322B7` | CameraManifest | Animation/Misc | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x6B20C4F3` | Clip | Animation/Misc | 7 | 13294 | 13294 | 0 | 0 | 0 | 403 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x6B20C4F3` | Clip | Animation/Misc | 10 | 20712 | 20712 | 0 | 0 | 0 | 403 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x6BF15BBE` | Text | Data | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x6DFF1A66` | MtxCatalog | Animation/Misc | 2 | 293 | 293 | 0 | 0 | 0 | 148 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x6E0DDA9F` | Text | Data | 1 | 20 | 20 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x6F40796A` | WorldRoadPolys | Animation/Misc | 4 | 1245 | 1245 | 0 | 0 | 0 | 50 | 0 | 0/0 | 0 (0) | 0 |  |
@@ -169,21 +175,23 @@ Sampled resources read from a damaged zlib stream (wrong checksum, or shorter th
 | `0x729F6C4F` | HouseholdDescription | Animation/Misc | 6 | 93 | 93 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x73996BEB` | Text | Data | 1 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x74050B1F` | Strm | Catalog | 7 | 263 | 263 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x75D807F3` | Text | Data | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x76BCF80C` | Trim | Animation/Misc | 2 | 35 | 35 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x78C8BCE4` | WorldManifest | Animation/Misc | 4 | 24 | 24 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x7DF2169C` | Text | Data | 4 | 60 | 60 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x7DF2169C` | Text | Data | 6 | 63 | 63 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x81CA1A10` | Mtbl | Animation/Misc | 8 | 2186 | 2186 | 0 | 0 | 0 | 2123 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x84C23219` | Cflt | Catalog | 1 | 53 | 53 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x8B18FF6E` | SimHotspotControl | Animation/Misc | 4 | 181 | 181 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x8EAF13DE` | Rig | Animation/Misc | 8 | 1246 | 1246 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x91EDBD3E` | RoofStyle | Catalog | 1 | 12 | 12 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x9902FA76` | Text | Data | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x9917EACD` | Rcol | Rcol | 1 | 6 | 6 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x99C07284` | PlatformTrim | Catalog | 2 | 8 | 8 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x9A20CD1C` | Cstr | Catalog | 4 | 87 | 87 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x9AFE47F5` | Text | Data | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x9C07855F` | Text | Data | 1 | 17 | 17 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x9C925813` | Image | Image | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x9D1AB874` | Rcol | Rcol | 1 | 374 | 374 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x9D1AB874` | Sculpt | CAS | 1 | 374 | 374 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x9F5CFF10` | Cstl | Catalog | 1 | 13 | 13 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xA0451CBD` | ModularPieceCatalog | Catalog | 1 | 6 | 6 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xA057811C` | Cfrz | Catalog | 1 | 46 | 46 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
@@ -191,7 +199,7 @@ Sampled resources read from a damaged zlib stream (wrong checksum, or shorter th
 | `0xA680EA4B` | WorldDescription | Animation/Misc | 6 | 44 | 44 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xA8F7B517` | A8f7b517Catalog | Catalog | 1 | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xAC03A936` | GenericMtx | Catalog | 2 | 11 | 11 | 0 | 0 | 0 | 5 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0xAC16FBEC` | GeomList | CAS | 7 | 831 | 831 | 0 | 0 | 0 | 12 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0xAC16FBEC` | GeomList | CAS | 6 | 774 | 774 | 0 | 0 | 0 | 12 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xAEE860E4` | CrossblendedTexture | Animation/Misc | 1 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xB0118C15` | Tmlt | Animation/Misc | 4 | 176 | 176 | 0 | 0 | 0 | 1 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xB0311D0F` | Crtr | Catalog | 1 | 50 | 50 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
@@ -200,10 +208,11 @@ Sampled resources read from a damaged zlib stream (wrong checksum, or shorter th
 | `0xB61DE6B4` | Text | Data | 1 | 60 | 60 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xB6C8B6A0` | Image | Image | 2 | 10 | 10 | 0 | 0 | 0 | 9 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xB734E44F` | Rcol | Rcol | 1 | 14 | 14 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0xB8BF1A63` | Text | Data | 1 | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xB93A9915` | ThumbnailIndex | Animation/Misc | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xBA7B60B8` | Text | Data | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xBA856C78` | Rle | Image | 4 | 129 | 129 | 0 | 0 | 0 | 6 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0xBC4A5044` | ClipHeader | Animation/Misc | 11 | 37160 | 37160 | 0 | 0 | 0 | 588 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0xBC4A5044` | ClipHeader | Animation/Misc | 14 | 44576 | 44576 | 0 | 0 | 0 | 588 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xBDD82221` | Auev | Animation/Misc | 2 | 599 | 599 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xC020FCAD` | Text | Data | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xC0DB5AE7` | ObjectDefinition | Catalog | 8 | 18686 | 18686 | 0 | 0 | 0 | 86 | 0 | 0/0 | 0 (0) | 0 |  |
@@ -230,27 +239,30 @@ Sampled resources read from a damaged zlib stream (wrong checksum, or shorter th
 | `0xEC6A8FC6` | Text | Data | 1 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xEE17C6AD` | Text | Data | 1 | 86 | 86 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xF1EDBD86` | Crpt | Catalog | 1 | 82 | 82 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0xF401205D` | Text | Data | 1 | 13 | 13 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xF958A092` | Text | Data | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xFA0FFA34` | Text | Data | 1 | 10 | 10 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xFBC3AEEB` | Text | Data | 1 | 15 | 15 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0xFD04E3BE` | AudioConfiguration | Animation/Misc | 4 | 7235 | 7235 | 0 | 0 | 0 | 1438 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0xFD04E3BE` | AudioConfiguration | Animation/Misc | 6 | 7774 | 7774 | 0 | 0 | 0 | 1438 | 0 | 0/0 | 0 (0) | 0 |  |
 
 ## Documented legacy limitations
 
 Inherited legacy behaviour (column *legacy*: resources equal to legacy's predicted rewrite / accepted
 legacy failures). Accepted mismatches must still be re-parse stable:
 
-- Fields legacy always recomputes (`LegacyNormalization`; some mod files store another value): RCOL chunk index entries - one chunk gets Position = 0x2C + externalCount * 16 and Length = rest of the stream (`GenericRCOLResource.cs` lines 84-89), several chunks are each padded to 4 bytes and re-indexed (UnParse, lines 125-137); STBL header string data length = sum of (string length + 1) (`StblResource.cs` lines 144-152, 168-171); RMAP object position and length (`GEOMListResource.cs` lines 112-117). The harness applies exactly this change to the original before comparing. Legacy also replaces a chunk TGI type of 0 with the type for the chunk's tag (lines 90-94) and writes it; TS4Tools infers the type in memory but writes the stored 0 back, so every standalone GEOM (all store 0) is byte-identical.
+- Fields legacy always recomputes (`LegacyNormalization`; some mod files store another value): RCOL chunk index entries - one chunk gets Position = 0x2C + externalCount * 16 and Length = rest of the stream (`GenericRCOLResource.cs` lines 84-89; for a BOND in the header layout of TS4 MorphMaker, which stores external keys before the delay-load keys, Position = 0x2C + (external keys + delay-load keys) * 16, as the MorphMaker writer computes it, `BOND.cs` lines 109-110), several chunks are each padded to 4 bytes and re-indexed (UnParse, lines 125-137); STBL header string data length = sum of (string length + 1) (`StblResource.cs` lines 144-152, 168-171); RMAP object position and length (`GEOMListResource.cs` lines 112-117); the TGI offset of a GEOM of version 0x0E or 0x0F, which TS4 MorphMaker writes too small (s4pi `GEOM.cs` lines 187-189 and 233, `DependentList.cs` lines 714-727 write it again). The harness applies exactly this change to the original before comparing. Legacy also replaces a chunk TGI type of 0 with the type for the chunk's tag (lines 90-94) and writes it; TS4Tools infers the type in memory but writes the stored 0 back, so every standalone GEOM (all store 0) is byte-identical.
 
 Versions refused as having no known layout (`UnsupportedResourceVersionException`; the
 wrapper cites the legacy code in each check):
 
+- `0x01A527DB` SoundHeader: 2 resources
+  - Sound header version 0xF is newer than the highest supported version (0x0)
 - `0x034AEECB` CasPart: 24 resources
   - CASP version 0x2C has no verified layout (not every version up to the highest supported 0x34 is supported)
 
 ## Totals
 
-- Types checked: 145
-- Resources sampled: 228244
-- Refused (unsupported newer versions): 24
+- Types checked: 155
+- Resources sampled: 243655
+- Refused (unsupported newer versions): 26
 - Failures: 0

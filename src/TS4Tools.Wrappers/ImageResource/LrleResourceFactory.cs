@@ -4,7 +4,8 @@ namespace TS4Tools.Wrappers;
 
 /// <summary>
 /// Factory for creating LRLE image resources.
-/// Source: legacy s4pi registers no handler for type 0x2BC04EDF, and neither
+/// Source: legacy_references/TS4MorphMaker/src/LRLE.cs lines 18-91 (the wrapper that MorphMaker has for the type).
+/// Legacy s4pi registers no handler for type 0x2BC04EDF, and neither
 /// legacy_references/Sims4Tools/s4pi Extras/Extensions/Extensions.txt nor
 /// legacy_references/Sims4Tools/s4pi Wrappers/ImageResource/ImageResources.txt lists it; the handler pattern follows
 /// legacy_references/Sims4Tools/s4pi Wrappers/ImageResource/RLEResource.cs lines 940-946.

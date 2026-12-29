@@ -331,8 +331,8 @@ public class NameMapEditorViewModelTests
     [Fact]
     public void AddEntry_ExistingHash_UpdatesThatRowInsteadOfAddingOne()
     {
-        // A NameMap holds one name per hash (legacy NameMapResource.cs is a Dictionary<ulong, string>), so a second
-        // row for the same hash would show an entry that does not exist.
+        // The dictionary view of a NameMap holds one name per hash (legacy NameMapResource.cs is a
+        // Dictionary<ulong, string>), so a second row for the same hash would show an entry that does not exist.
         var vm = new NameMapEditorViewModel();
         var resource = new NameMapResource(TestKey, ReadOnlyMemory<byte>.Empty);
         resource.Add(0x00000000DEADBEEF, "old");
@@ -348,6 +348,32 @@ public class NameMapEditorViewModelTests
         vm.FilteredEntries.Where(e => e.Hash == 0xDEADBEEF).Should().ContainSingle();
         resource.Count.Should().Be(2);
         resource[0xDEADBEEF].Should().Be("new");
+    }
+
+    [Fact]
+    public void LoadResource_RepeatedHash_ShowsOneRowWithTheFirstName_AndAnEditKeepsTheLaterEntry()
+    {
+        // Version 1, 2 entries with the hash 0x01: "a", then "b". TS4 MorphMaker keeps both (NameMap.cs lines 32-44),
+        // and the dictionary view gives the first one.
+        byte[] data =
+        [
+            0x01, 0, 0, 0, 0x02, 0, 0, 0,
+            0x01, 0, 0, 0, 0, 0, 0, 0, 0x01, 0, 0, 0, 0x61,
+            0x01, 0, 0, 0, 0, 0, 0, 0, 0x01, 0, 0, 0, 0x62,
+        ];
+        var vm = new NameMapEditorViewModel();
+        var resource = new NameMapResource(TestKey, data);
+        vm.LoadResource(resource);
+
+        vm.Entries.Should().ContainSingle().Which.Name.Should().Be("a");
+        vm.EntryCount.Should().Be(1);
+
+        vm.Entries[0].Name = "c";
+
+        vm.GetData().ToArray().Should().Equal(
+            0x01, 0, 0, 0, 0x02, 0, 0, 0,
+            0x01, 0, 0, 0, 0, 0, 0, 0, 0x01, 0, 0, 0, 0x63,
+            0x01, 0, 0, 0, 0, 0, 0, 0, 0x01, 0, 0, 0, 0x62);
     }
 
     [Fact]

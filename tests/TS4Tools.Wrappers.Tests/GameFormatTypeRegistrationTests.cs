@@ -19,8 +19,9 @@ namespace TS4Tools.Wrappers.Tests;
 /// - Text: legacy_references/Sims4Tools/s4pi Wrappers/TextResource/TextResource.cs.
 /// - DDS: legacy_references/Sims4Tools/s4pi Wrappers/ImageResource/DDS.cs.
 /// - RCOL: legacy_references/Sims4Tools/s4pi Wrappers/GenericRCOLResource/GenericRCOLResource.cs (container) and
-///   s4pi Wrappers/s4piRCOLChunks/FTPT.cs (FTPT chunk). The six RCOL ids have no RCOLResources.txt row; every game
-///   resource of them is a one-chunk RCOL that round-trips byte-identically (full-install scan).
+///   s4pi Wrappers/s4piRCOLChunks/FTPT.cs (FTPT chunk). The five RCOL ids have no RCOLResources.txt row; every game
+///   resource of them is a one-chunk RCOL that round-trips byte-identically (full-install scan). The sculpt type
+///   0x9D1AB874 has the same bytes, but its body is read by SculptResource (SculptResourceTests).
 /// Payload shapes were verified against the game install (JFIF+ALFA for all sampled thumbnails, "&lt;xml&gt;" or
 /// "&lt;?xml" text, "DDS " files).
 /// - 0x6BF15BBE (JSON, GitHub issue 185) is the exception: it is in mods only, not in the game install, and it has
@@ -157,8 +158,8 @@ public class GameFormatTypeRegistrationTests
     // ------------------------------------------------------------------
     // RCOL types with no legacy RCOLResources.txt row
     // Tags: Extensions.txt (FTPT 0x4F726BBE/0xB734E44F, WMAP 0x1CC04273, RNDP 0x9917EACD). 0x033B2B66 is UNKN
-    // there and KDTR in TS4ToolsExtensionCorrections.txt. 0x9D1AB874 is not listed there and is SCLP in
-    // TS4ToolsExtensions.txt. Container: GenericRCOLResource.cs lines 71-140. FTPT chunk: s4piRCOLChunks/FTPT.cs.
+    // there and KDTR in TS4ToolsExtensionCorrections.txt. Container: GenericRCOLResource.cs lines 71-140. FTPT
+    // chunk: s4piRCOLChunks/FTPT.cs.
     // ------------------------------------------------------------------
 
     [Theory]
@@ -167,7 +168,6 @@ public class GameFormatTypeRegistrationTests
     [InlineData(RcolConstants.Wmap)]
     [InlineData(RcolConstants.Rndp)]
     [InlineData(RcolConstants.Untagged033B2B66)]
-    [InlineData(RcolConstants.Untagged9D1AB874)]
     public void GameRcolTypes_ResolveToRcolResource(uint type)
     {
         Registry.GetWrapperType(type).Should().Be<RcolResourceFactory>();
@@ -229,18 +229,25 @@ public class GameFormatTypeRegistrationTests
     }
 
     [Fact]
-    public void UntaggedRcolType_WithExternalReference_RoundTrips()
+    public void SculptType_WithRcolShape_ResolvesToSculptResourceAndRoundTrips()
     {
-        // 0x9D1AB874 shape: one external 0x067CAA11 key, so the chunk starts at 0x3C.
-        byte[] chunk = [0x78, 0x20, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00, 0x00];
-        var data = BuildSingleChunkRcol(RcolConstants.Untagged9D1AB874, chunk, (0x00BDD2DBEC762D1D, 0x067CAA11, 0));
+        // 0x9D1AB874 was claimed as a one-chunk RCOL with one external 0x067CAA11 key. The same bytes are a ContexData
+        // header with one delay-load key, so the type now resolves to the sculpt wrapper. The body is the version 96
+        // layout of game data (SculptResource remarks): version, age/gender, region, link tag 0x30000001, ITG texture
+        // key, unknown byte, two ITG deformer map keys.
+        var body = new byte[65];
+        BinaryPrimitives.WriteUInt32LittleEndian(body, SculptResource.ShortVersion);
+        BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(12), 0x30000001);
+        BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(24), 0x3453CF95);
+        var data = BuildSingleChunkRcol(SculptResource.TypeId, body, (0x00BDD2DBEC762D1D, 0x067CAA11, 0));
 
-        var resource = Registry.CreateResource(new ResourceKey(RcolConstants.Untagged9D1AB874, 0, 1), data, alwaysDefault: false);
+        Registry.GetWrapperType(SculptResource.TypeId).Should().Be<SculptResourceFactory>();
+        var resource = Registry.CreateResource(new ResourceKey(SculptResource.TypeId, 0, 1), data, alwaysDefault: false);
 
-        var rcol = resource.Should().BeOfType<RcolResource>().Subject;
-        rcol.ExternalResources.Should().ContainSingle().Which.ResourceType.Should().Be(0x067CAA11u);
-        rcol.Chunks.Should().ContainSingle().Which.Position.Should().Be(0x3Cu);
-        rcol.Chunks[0].Block.Should().BeOfType<UnknownRcolBlock>();
+        var sculpt = resource.Should().BeOfType<SculptResource>().Subject;
+        sculpt.ContextData.DelayLoadKeys.Should().ContainSingle().Which.ResourceType.Should().Be(0x067CAA11u);
+        sculpt.ContextData.ObjectData.Should().Equal(new ContextObjectEntry(0x3C, 65));
+        sculpt.LinkTag.Should().Be(0x30000001u);
         resource.Data.ToArray().Should().Equal(data);
     }
 

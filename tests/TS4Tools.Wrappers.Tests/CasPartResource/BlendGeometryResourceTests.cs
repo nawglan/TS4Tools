@@ -538,4 +538,53 @@ public class BlendGeometryResourceTests
         var act = () => new BlendGeometryResource(TestKey, data);
         act.Should().Throw<ResourceFormatException>().WithMessage("*describes*");
     }
+
+    /// <summary>
+    /// The shape that MakeBGEO writes (legacy_references/TS4MorphMaker/src/MakeBGEO.cs): 4 LODs, the two LODs without
+    /// vertices written as (0, 0, 0) (BGEO.cs line 184). The map is worked out by hand from BGEO.cs lines 126-140 and
+    /// 326-330:
+    ///   LOD 0 (3 vertices, 3 vectors): 0x0003 = offset 0, position and normal: vectors 0 and 1.
+    ///   0x0000 = no flag. 0x0009 = offset +2, position: running 2, vector 2.
+    ///   LOD 1 (2 vertices, 3 vectors): the running index gets the 3 vectors of LOD 0: 2 + 3 = 5.
+    ///   0xFFFA = -6 >> 2 = offset -2, normal only: running 3, vector 3.
+    ///   0x0007 = offset +1, position and normal: running 4, vectors 4 and 5.
+    /// </summary>
+    private static Lod[] MakeBgeoLods() =>
+    [
+        new(0, [0x0003, 0x0000, 0x0009], [(0x8001, 0x8000, 0x8000), (0x8000, 0x8001, 0x8000), (0x8002, 0x8000, 0x8000)]),
+        new(100, [0xFFFA, 0x0007], [(0x8000, 0x8003, 0x8000), (0x8004, 0x8000, 0x8000), (0x8000, 0x8005, 0x8000)]),
+        new(0, [], []),
+        new(0, [], []),
+    ];
+
+    [Fact]
+    public void MakeBgeoShape_ResolvesTheIndexesOfMorphMaker_AndRoundTrips()
+    {
+        var data = Build(MakeBgeoLods());
+
+        var r = new BlendGeometryResource(TestKey, data);
+
+        r.ContextData.PublicKeys.Should().Equal(TestKey);
+        // Header 20 + 16 (key) + 8 (object entry) = 44. Body 20 + 4 * 12 + 5 * 2 + 6 * 6 = 114.
+        r.ContextData.ObjectData.Should().Equal(new ContextObjectEntry(44, 114));
+        r.Lods.Should().Equal(
+            new BlendGeometryLod(0, 3, 3), new BlendGeometryLod(100, 2, 3),
+            new BlendGeometryLod(0, 0, 0), new BlendGeometryLod(0, 0, 0));
+        r.ResolveVectorIndexes().Should().Equal(0, -1, 2, 3, 4);
+        r.Data.ToArray().Should().Equal(data);
+    }
+
+    [Theory]
+    // BGEO.cs lines 326-330: offset = (short)(value >> 2), position flag bit 0, normal flag bit 1.
+    [InlineData((ushort)0x8003, -8192, true, true)]
+    [InlineData((ushort)0x7FFD, 8191, true, false)]
+    [InlineData((ushort)0xFFFC, -1, false, false)]
+    public void BlendMapEntry_Limits_FollowMorphMaker(ushort value, int offset, bool position, bool normal)
+    {
+        var entry = new BlendMapEntry(value);
+
+        entry.IndexOffset.Should().Be(offset);
+        entry.HasPositionDelta.Should().Be(position);
+        entry.HasNormalDelta.Should().Be(normal);
+    }
 }

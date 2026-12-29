@@ -56,11 +56,17 @@
             <!-- Auto Mode -->
             <StackPanel Orientation="Horizontal" Spacing="4">
                 <TextBlock Text="Auto:" VerticalAlignment="Center" FontSize="11" Margin="0,0,4,0" />
-                <RadioButton x:Name="AutoOffRadio" Content="Off" FontSize="11" GroupName="AutoMode"
+                <!-- The radio buttons have no GroupName: buttons with no group name are one group for each parent. A group
+                 name puts the buttons of a view that is in no window yet into one list for the whole process
+                 (Avalonia RadioButtonGroupManager), and a check in another view then reads them: from another UI
+                 thread that read throws, and from the same thread it unchecks them (both seen in the UI tests).
+                 Keep the buttons of one group as the only radio buttons of their parent. RadioGroupTests has the
+                 details. -->
+                <RadioButton x:Name="AutoOffRadio" Content="Off" FontSize="11"
                              ToolTip.Tip="No automatic preview" />
-                <RadioButton x:Name="AutoHexRadio" Content="Hex" FontSize="11" GroupName="AutoMode"
+                <RadioButton x:Name="AutoHexRadio" Content="Hex" FontSize="11"
                              ToolTip.Tip="Auto-show hex view" />
-                <RadioButton x:Name="AutoPreviewRadio" Content="Preview" FontSize="11" GroupName="AutoMode"
+                <RadioButton x:Name="AutoPreviewRadio" Content="Preview" FontSize="11"
                              ToolTip.Tip="Auto-show preview" />
             </StackPanel>
         </StackPanel>

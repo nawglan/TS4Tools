@@ -371,6 +371,30 @@ public class BlenderCommandTests
     }
 
     [Fact]
+    public async Task ExportRig_DamagedRig_NamesTheRigBeforeBlender()
+    {
+        // A trailing byte after a clear RIG is refused by the RIG reader with ResourceFormatException. The error keeps
+        // the "rig <name>:" prefix, and it comes before the search for Blender.
+        using var scratch = new Scratch();
+        TestBone[] bones =
+        [
+            new("b__ROOT__", -1, (0, 1, 0), (0, 0, 0, 1)),
+            new("b__Child__", 0, (0, 0.5f, 0), (0, 0, 0, 1)),
+        ];
+        byte[] damaged = [.. ClipTestData.BuildRigBytes(bones), 0];
+        var package = await TestPackages.CreateAsync(scratch.PathOf("rig.package"),
+        [
+            new(new ResourceKey(RigResource.TypeId, 0, FnvHash.Fnv64Lower("auRig")), damaged),
+        ]);
+
+        var run = await CliRunner.RunAsync("blender", "export-rig", "auRig", scratch.PathOf("out.blend"),
+            "--rigs", package, "--blender", "/no/such/blender");
+
+        run.ExitCode.Should().Be(ExitCodes.Failure);
+        run.Err.Should().StartWith("error: rig auRig").And.Contain("RIG").And.NotContain("/no/such/blender");
+    }
+
+    [Fact]
     public async Task Export_ClipWithKeysAfterItsEnd_WarnsWithTheCount()
     {
         using var scratch = new Scratch();

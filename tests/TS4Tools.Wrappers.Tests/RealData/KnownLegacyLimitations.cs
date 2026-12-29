@@ -40,10 +40,14 @@ internal static class KnownLegacyLimitations
     public const string LegacyRewriteReason =
         "Fields legacy always recomputes (`LegacyNormalization`; some mod files store another value): " +
         "RCOL chunk index entries - one chunk gets Position = 0x2C + externalCount * 16 and Length = rest of the " +
-        "stream (`GenericRCOLResource.cs` lines 84-89), several chunks are each padded to 4 bytes and re-indexed " +
+        "stream (`GenericRCOLResource.cs` lines 84-89; for a BOND in the header layout of TS4 MorphMaker, which " +
+        "stores external keys before the delay-load keys, Position = 0x2C + (external keys + delay-load keys) * 16, " +
+        "as the MorphMaker writer computes it, `BOND.cs` lines 109-110), several chunks are each padded to 4 bytes and re-indexed " +
         "(UnParse, lines 125-137); STBL header string data length = sum of (string length + 1) " +
         "(`StblResource.cs` lines 144-152, 168-171); RMAP object position and length (`GEOMListResource.cs` lines " +
-        "112-117). The harness applies exactly this change to the original before comparing. Legacy also replaces " +
+        "112-117); the TGI offset of a GEOM of version 0x0E or 0x0F, which TS4 MorphMaker writes too small " +
+        "(s4pi `GEOM.cs` lines 187-189 and 233, `DependentList.cs` lines 714-727 write it again). The harness applies " +
+        "exactly this change to the original before comparing. Legacy also replaces " +
         "a chunk TGI type of 0 with the type for the chunk's tag (lines 90-94) and writes it; TS4Tools infers the " +
         "type in memory but writes the stored 0 back, so every standalone GEOM (all store 0) is byte-identical.";
 

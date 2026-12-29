@@ -1,7 +1,10 @@
 // Source: legacy_references/Sims4Tools/s4pi Wrappers/MeshChunks/GEOM.cs lines 122-177 (baseline 0x0C layout; legacy
 // has no 0x0D-0x0F code). The lists below are derived from Sims 4 Studio field names plus byte analysis verified
-// against the installed game: vertex stitches walk all 6,919 version 0x0D, 58,832 version 0x0E and 104,628 version
-// 0x0F GEOMs to the TGI list exactly; geometry states walk all 104,628 version 0x0F GEOMs (32 carry entries).
+// against the game data of December 2026: vertex stitches walk all 6,919 version 0x0D, 58,832 version 0x0E and
+// 111,658 version 0x0F GEOMs to the TGI list exactly; geometry states walk all 111,658 version 0x0F GEOMs (32 carry
+// entries). s4pi accepts only versions 0x05 and 0x0C (GEOM.cs lines 128-130), so TS4 MorphMaker is the only
+// reference for the versions 0x0D-0x0F: legacy_references/TS4MorphMaker/src/GEOM.cs lines 1343-1381 (read order),
+// 1181-1212, 1520-1527, 2829-2840, 2906-2910, 2985-3023 and 3081-3088 (the entry types).
 // GeomGeometryState mirrors the legacy MLOD GeometryState element (MLOD.cs lines 83-140).
 
 namespace TS4Tools.Wrappers.MeshChunks;
@@ -9,6 +12,8 @@ namespace TS4Tools.Wrappers.MeshChunks;
 /// <summary>
 /// A vertex stitch entry (GEOM version 0x0D and later), named "VertexStitches" by Sims 4 Studio.
 /// Serialized as uint32 <see cref="Index"/> followed by uint16 <see cref="VertId"/> (6 bytes).
+/// TS4 MorphMaker calls this entry <c>SeamStitch</c> (legacy_references/TS4MorphMaker/src/GEOM.cs lines 2893-2900):
+/// the seam type is <c>VertId &gt;&gt; 12</c> and the seam index is <c>VertId &amp; 0xFFF</c>.
 /// </summary>
 public sealed class GeomVertexStitch
 {
@@ -82,10 +87,7 @@ public sealed class GeomVertexStitchList
     /// <summary>Reads the list from the span.</summary>
     public static GeomVertexStitchList Read(ReadOnlySpan<byte> data, ref int position)
     {
-        int count = BinaryPrimitives.ReadInt32LittleEndian(data[position..]);
-        position += 4;
-        if (count < 0 || count > (data.Length - position) / GeomVertexStitch.Size)
-            throw new InvalidDataException($"Invalid GEOM vertex stitch count: {count}");
+        int count = GeomReadGuard.ReadCount(data, ref position, GeomVertexStitch.Size, "vertex stitch");
 
         var list = new GeomVertexStitchList();
         for (int i = 0; i < count; i++)
@@ -118,7 +120,7 @@ public sealed class GeomGeometryState
     /// <summary>Size in bytes when serialized.</summary>
     public const int Size = 20;
 
-    /// <summary>State name hash.</summary>
+    /// <summary>State name hash. TS4 MorphMaker calls the entry <c>State</c>.</summary>
     public uint Name { get; set; }
 
     /// <summary>First index of the state.</summary>
@@ -201,10 +203,7 @@ public sealed class GeomGeometryStateList
     /// <summary>Reads the list from the span.</summary>
     public static GeomGeometryStateList Read(ReadOnlySpan<byte> data, ref int position)
     {
-        int count = BinaryPrimitives.ReadInt32LittleEndian(data[position..]);
-        position += 4;
-        if (count < 0 || count > (data.Length - position) / GeomGeometryState.Size)
-            throw new InvalidDataException($"Invalid GEOM geometry state count: {count}");
+        int count = GeomReadGuard.ReadCount(data, ref position, GeomGeometryState.Size, "geometry state");
 
         var list = new GeomGeometryStateList();
         for (int i = 0; i < count; i++)
