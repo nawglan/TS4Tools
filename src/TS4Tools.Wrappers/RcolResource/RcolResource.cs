@@ -688,10 +688,10 @@ public sealed class RcolResource : TypedResource, IWriterCheck
         if (IsGeom && _chunks[0].Block is not GeomBlock && !_loadedGeomChunkOfOtherKind)
             throw new InvalidOperationException(
                 $"GEOM holds one GeomBlock, and its chunk is a {_chunks[0].Block.GetType().Name}. The reader of a GEOM reads the chunk as a GeomBlock. Replace the chunk with a GeomBlock.");
-        // The reader makes the block of a chunk by the type of its key first (RcolBlockRegistry.CreateBlock), and a
-        // GeomBlock under the type of another registered block does not parse as that block, except for data that
-        // the other block happens to read and give back (GeomReaderOpens). A resource that was loaded with such data
-        // passes the same test, so no mark is necessary.
+        // The reader makes the block of a chunk by the type of its key first (RcolBlockRegistry.CreateBlock), and
+        // then reads that block again as a GeomBlock. A GeomBlock under the type of another registered block opens
+        // only when that block reads the data and gives back bytes that read as a GeomBlock (GeomReaderOpens). A
+        // resource that was loaded with such data passes the same test, so no mark is necessary.
         if (IsGeom && _chunks[0].Block is GeomBlock keyed && _chunks[0].TgiBlock.ResourceType is var keyType
             && !GeomReaderOpens(keyType, keyed))
             throw new InvalidOperationException(
