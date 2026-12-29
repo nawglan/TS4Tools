@@ -413,7 +413,7 @@ The files of external edits and the commands that open a folder or a page (#377)
     `SkintightDelta` 1.5, the values that TS4 MorphMaker gives a map that it makes. It had `Version` 1 and the range 0.
     Code that makes a new map and sets version 5 now also sets `SkintightMinVal` and `SkintightDelta` to 0, or the
     writer throws `InvalidOperationException` when `Data` is read. A new map cannot be written with a version of 0 to
-    4 or 6 (see above).
+    4, 6 or 8 (see above).
 
     Before version 7, a scan line with a flag of 3 or more and the stored size 4 is read as a line with no data, as
     TS4 MorphMaker reads and writes it. The new `ScanLine.OtherFlag` keeps the flag, the line keeps its robe-channel
