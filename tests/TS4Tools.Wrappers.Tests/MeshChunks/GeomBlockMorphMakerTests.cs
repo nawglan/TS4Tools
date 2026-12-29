@@ -618,8 +618,9 @@ public class GeomBlockMorphMakerTests
     }
 
     // Kept-only face index sizes (DECISIONS.md D-0026). All 192,010 game GEOM have size 2 and TS4 MorphMaker sets 2
-    // for a GEOM that it makes (GEOM.cs line 1122). The game tore a mesh with 4-byte indices in a test (version
-    // 1.130.87.1220, 2026-12-29). A block keeps 1 or 4 only when it was loaded with that size.
+    // for a GEOM that it makes (GEOM.cs line 1122). In tests (version 1.130.87.1220, 2026-12-29) the game tore a mesh
+    // with 4-byte indices and stopped responding on a mesh with 1-byte indices. A block keeps 1 or 4 only when it
+    // was loaded with that size.
 
     [Theory]
     [InlineData((byte)1, new uint[] { 0x7F, 0x01, 0xFE })]
@@ -705,6 +706,7 @@ public class GeomBlockMorphMakerTests
         $"GEOM: FaceIndexSize is {size}. All GEOM resources of the game have face index size 2, and TS4 MorphMaker makes size 2. " +
         $"Size {size} is written only for a GEOM that was loaded with it" +
         (size == 4 ? " (the game tore a mesh with 4-byte indices in a test, because it read them as 2 bytes)" : "") +
+        (size == 1 ? " (the game stopped responding on a mesh with 1-byte indices in a test)" : "") +
         ". Set FaceIndexSize to 2." +
         (size == 4 ? " Size 2 stores an index up to 65535: a block with a larger index is written only in a GEOM that was loaded with 4-byte indices." : "");
 
@@ -786,6 +788,15 @@ public class GeomBlockMorphMakerTests
         var action = () => new GeomBlock().FaceIndexSize = 4;
 
         action.Should().Throw<ArgumentOutOfRangeException>().WithMessage("*the game tore a mesh with 4-byte indices in a test*");
+    }
+
+    [Fact]
+    public void FaceIndexSize_One_RefusalNamesTheTestInTheGame()
+    {
+        var action = () => new GeomBlock().FaceIndexSize = 1;
+
+        action.Should().Throw<ArgumentOutOfRangeException>()
+            .WithMessage("*only for a GEOM that was loaded with it (the game stopped responding on a mesh with 1-byte indices in a test). Set FaceIndexSize to 2.*");
     }
 
     [Theory]

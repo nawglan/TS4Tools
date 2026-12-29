@@ -131,10 +131,10 @@ public sealed class GeomBlock : RcolBlock
     /// <para>
     /// The setter accepts only 2 and the size that the block was loaded with (DECISIONS.md D-0026): all 192,010 GEOM
     /// resources of the game have 2, and TS4 MorphMaker sets 2 for a GEOM that it makes (it writes 1 or 4 only when it
-    /// copies a loaded mesh). In a test in the game (version 1.130.87.1220, 2026-12-29) the game tore a mesh with
-    /// 4-byte indices, because it read them as 2 bytes. No game data shows that the game reads 1-byte indices. So 1
-    /// and 4 are kept only: a block loaded with such a size keeps it, can change to 2, and can change back. A new
-    /// block accepts only 2. The writer refuses a face with an index that the size does not store.
+    /// copies a loaded mesh). In tests in the game (version 1.130.87.1220, 2026-12-29) the game tore a mesh with
+    /// 4-byte indices, because it read them as 2 bytes, and it stopped responding when it had to show a mesh with
+    /// 1-byte indices. So 1 and 4 are kept only: a block loaded with such a size keeps it, can change to 2, and can
+    /// change back. A new block accepts only 2. The writer refuses a face with an index that the size does not store.
     /// </para>
     /// <para>
     /// The setter is an early refusal. A block does not know its resource, and <see cref="RcolResource.ReplaceChunk"/>,
@@ -333,7 +333,8 @@ public sealed class GeomBlock : RcolBlock
         // Planned difference from legacy: s4pi (GEOM.cs lines 158-160) refuses every face index size but 2. TS4
         // MorphMaker reads 1-, 2- and 4-byte indices (GEOM.cs lines 2736-2756) and writes the size back, so the reader
         // takes them too and a file of MorphMaker still opens. Every game and sample mod GEOM uses 2 (December 2026),
-        // and the game tore a mesh with 4-byte indices in a test, so 1 and 4 are kept only (see FaceIndexSize).
+        // and in tests the game tore a mesh with 4-byte indices and stopped responding on a mesh with 1-byte indices,
+        // so 1 and 4 are kept only (see FaceIndexSize).
         // Another size is refused: MorphMaker reads no index byte for it, so the count would describe faces that the
         // data does not hold.
         byte facePointSize = data[pos++];

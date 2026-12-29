@@ -617,8 +617,9 @@ The files of external edits and the commands that open a folder or a page (#377)
       Its setter takes 2, and 1 or 4 only for a block that was loaded with that size: for any other block, a new one
       too, it throws `ArgumentOutOfRangeException`. The writer of the GEOM throws `InvalidOperationException`, when
       `Data` is read, for a block with 1 or 4 in a GEOM that was not loaded with that size, for example a block that
-      `ReplaceChunk` moved from another GEOM. All game GEOM have 2, TS4 MorphMaker makes 2, and in a test the
-      game tore a mesh with 4-byte indices, because it read them as 2 bytes (`DECISIONS.md` D-0026). Another size is
+      `ReplaceChunk` moved from another GEOM. All game GEOM have 2, TS4 MorphMaker makes 2, and in tests the
+      game tore a mesh with 4-byte indices, because it read them as 2 bytes, and stopped responding on a mesh with
+      1-byte indices (`DECISIONS.md` D-0026). Another size is
       still refused by the reader, and so is a face point size count other than 1. `GeomFace.VertexIndex0`,
       `VertexIndex1` and `VertexIndex2` are now `uint` (they were `ushort`), so that a 4-byte index keeps its value,
       and the constructor takes `uint`. Code that puts an index into a `ushort` or an `int` needs a cast now.

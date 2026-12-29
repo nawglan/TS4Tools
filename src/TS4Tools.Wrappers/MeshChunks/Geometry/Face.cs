@@ -290,6 +290,7 @@ internal static class GeomFaceIndexSize
             ? $"A block takes size {size} only when it was loaded with it, and size {size} is written only for a GEOM that was loaded with it"
             : $"Size {size} is written only for a GEOM that was loaded with it") +
         (size == 4 ? " (the game tore a mesh with 4-byte indices in a test, because it read them as 2 bytes)" : "") +
+        (size == 1 ? " (the game stopped responding on a mesh with 1-byte indices in a test)" : "") +
         ". Set FaceIndexSize to 2." +
         // A block that came from a GEOM with 4-byte indices can hold an index that size 2 does not store. The face
         // check then refuses the block, and no size stores it here, so the message says that before the caller tries.
