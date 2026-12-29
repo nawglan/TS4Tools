@@ -624,9 +624,9 @@ The files of external edits and the commands that open a folder or a page (#377)
       does not store (above 255 for 1 byte, above 65,535 for 2 bytes). For 1-byte indices, set `FaceIndexSize` to
       2. For 2-byte indices, only a block that was loaded with 4-byte indices, in a GEOM that was loaded with them,
       stores a larger index: set `FaceIndexSize` back to 4 there. Do not add such a face to another block, and do not
-      put a block that holds one into another GEOM, because a face cannot be removed.
-      Before, an index could not be above
-      65,535, and now it can be only in a block that was loaded with 4-byte indices.
+      put a block that holds one into a GEOM that was not loaded with 4-byte indices, because a face cannot be
+      removed. Before, an index could not be above 65,535, and now it can be only in a block that was loaded with
+      4-byte indices.
       Every GEOM of the game and of the sample mods has 2-byte indices.
     - A GEOM of version 0x05 or 0x0C with TGI size 0 and no TGI list saves without the list. Before, the save added the
       count of the list (4 bytes), as s4pi does. Versions 0x0D to 0x0F already kept the absent list. No game GEOM of

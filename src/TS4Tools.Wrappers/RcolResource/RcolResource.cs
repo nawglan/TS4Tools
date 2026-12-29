@@ -18,7 +18,8 @@ namespace TS4Tools.Wrappers;
 /// <see cref="Version"/>, <see cref="HeaderLayout"/>, <see cref="GeomBlock.FaceIndexSize"/> and
 /// <see cref="BondBlock.Version"/>. The mark "loaded with" of the face index size and of the body version belongs to the
 /// resource, so a block that <see cref="ReplaceChunk"/>, <see cref="AddChunk"/> or <see cref="InsertChunk"/> brings
-/// from another resource does not carry it, and the writer refuses that block. The writer also refuses a GEOM with
+/// from another resource does not carry it: the writer refuses that block unless this resource was loaded with the same
+/// face index size or body version. The writer also refuses a GEOM with
 /// another number of chunks than one, which the reader of a GEOM refuses (<see cref="AddChunk"/>). Every other type is
 /// read and written as s4pi does.
 /// </remarks>
