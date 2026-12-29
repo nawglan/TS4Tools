@@ -37,6 +37,7 @@ public sealed class GeomResourceFactory : IResourceFactory
         {
             var geom = new GeomBlock(chunk.Block.Serialize().Span);
             resource.SetChunkSilently(0, chunk.TgiBlock, geom);
+            resource.RememberLoadedForm();
         }
 
         return resource;

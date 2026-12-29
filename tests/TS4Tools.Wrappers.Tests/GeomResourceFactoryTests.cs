@@ -339,6 +339,88 @@ public class GeomResourceFactoryTests
         ((RcolResource)new GeomResourceFactory().Create(Key, rcol.Data)).Chunks[0].Block.Should().BeOfType<GeomBlock>();
     }
 
+    // BondBlock has no tag: it reads the first 8 bytes as a version and a count, then count adjustments of 44 bytes.
+    // A GEOM chunk of version 0x0C and exactly 8 + 12 * 44 = 536 bytes under the BOND type is therefore read as a
+    // BondBlock that gives back its bytes, and the factory then reads those bytes as a GeomBlock. The writer makes
+    // the same test as the reader, so the resource gives back its bytes, with the marks of the block that the
+    // factory returns.
+    [Fact]
+    public void ChunkKey_OfABlockThatReadsTheChunk_IsWritten_AndTheMarksAreThoseOfTheGeomBlock()
+    {
+        byte[] file = GeomOf536BytesUnderTheBondType();
+
+        var loaded = (RcolResource)new GeomResourceFactory().Create(Key, file);
+
+        var block = loaded.Chunks[0].Block.Should().BeOfType<GeomBlock>().Subject;
+        loaded.Chunks[0].TgiBlock.ResourceType.Should().Be(0x0355E0A6u);
+        block.FaceIndexSize.Should().Be(4);
+        loaded.Data.ToArray().Should().Equal(file);
+        loaded.MarkChanged();
+        loaded.Data.ToArray().Should().Equal(file);
+
+        // The resource was not loaded with a chunk of another kind, so the writer refuses one.
+        loaded.ReplaceChunk(0, new RcolTgiBlock(0, 0x015A1849, 0), new BondBlock());
+        ((Action)(() => _ = loaded.Data)).Should().Throw<InvalidOperationException>().WithMessage("GEOM holds one GeomBlock, and its chunk is a BondBlock.*");
+    }
+
+    private static byte[] GeomOf536BytesUnderTheBondType()
+    {
+        using var chunk = new MemoryStream();
+        using var w = new BinaryWriter(chunk);
+        w.Write("GEOM"u8);
+        w.Write(0x0Cu);
+        long offsetPosition = chunk.Position;
+        w.Write(0u); // TGI offset, patched below
+        w.Write(0u); // TGI size, patched below
+        w.Write(0u); // shader
+        w.Write(0u); // merge group
+        w.Write(0u); // sort order
+        w.Write(0); // vertices
+        w.Write(0); // vertex formats
+        w.Write(1); // face point sizes
+        w.Write((byte)4); // face index size
+        w.Write(0); // face indices
+        w.Write(0); // UV stitches
+        w.Write(1); // slot rays
+        w.Write(new byte[63]);
+        w.Write(3); // bone hashes
+        w.Write(0x11u);
+        w.Write(0x22u);
+        w.Write(0x33u);
+        long tgiStart = chunk.Position;
+        w.Write(25);
+        for (int i = 0; i < 25; i++)
+        {
+            w.Write(0x00B2D882u);
+            w.Write(0u);
+            w.Write((ulong)(i + 1));
+        }
+
+        long end = chunk.Position;
+        chunk.Position = offsetPosition;
+        w.Write((uint)(tgiStart - (offsetPosition + 4)));
+        w.Write((uint)(end - tgiStart));
+        w.Flush();
+        byte[] chunkBytes = chunk.ToArray();
+        chunkBytes.Length.Should().Be(536);
+
+        using var file = new MemoryStream();
+        using var f = new BinaryWriter(file);
+        f.Write(3u); // RCOL version
+        f.Write(0); // public chunks
+        f.Write(0u); // unused
+        f.Write(0); // external resources
+        f.Write(1); // chunks
+        f.Write(0UL); // instance
+        f.Write(0x0355E0A6u); // type: BOND
+        f.Write(0u); // group
+        f.Write(0x2Cu); // chunk position
+        f.Write(chunkBytes.Length);
+        f.Write(chunkBytes);
+        f.Flush();
+        return file.ToArray();
+    }
+
     [Fact]
     public void ChunkCount_BackToOne_IsWritten()
     {
