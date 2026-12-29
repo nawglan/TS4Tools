@@ -577,7 +577,7 @@ public class GeomBlockMorphMakerTests
 
     [Theory]
     [InlineData((byte)1, 0x100u, "255", "Set GeomBlock.FaceIndexSize to 2, which stores an index up to 65535.")]
-    [InlineData((byte)2, 0x10000u, "65535", "Only a block that was loaded with 4-byte face indices, in a GEOM that was loaded with them, stores a larger index: set GeomBlock.FaceIndexSize back to 4 there. For every other block, load the resource again and do not add such a face, because a face cannot be removed.")]
+    [InlineData((byte)2, 0x10000u, "65535", "Only a block that was loaded with 4-byte face indices, in a GEOM that was loaded with them, stores a larger index: set GeomBlock.FaceIndexSize back to 4 there. For every other block, load the resource again, because a face cannot be removed: do not add such a face, and do not put a block that holds one into another GEOM.")]
     public void Write_FaceIndexThatTheSizeDoesNotStore_IsRefused(byte size, uint index, string max, string wayOut)
     {
         var block = new GeomBlock(Build(GeomBlock.Version12, faceIndexSize: size).Data);
@@ -705,7 +705,8 @@ public class GeomBlockMorphMakerTests
         $"GEOM: FaceIndexSize is {size}. All GEOM resources of the game have face index size 2, and TS4 MorphMaker makes size 2. " +
         $"Size {size} is written only for a GEOM that was loaded with it" +
         (size == 4 ? " (the game tore a mesh with 4-byte indices in a test, because it read them as 2 bytes)" : "") +
-        ". Set FaceIndexSize to 2.";
+        ". Set FaceIndexSize to 2." +
+        (size == 4 ? " Size 2 stores an index up to 65535: a block with a larger index is written only in the GEOM that it was loaded with." : "");
 
     [Theory]
     [InlineData((byte)1)]

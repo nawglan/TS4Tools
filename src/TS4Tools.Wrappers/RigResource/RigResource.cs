@@ -153,7 +153,8 @@ public sealed class RigResource : TypedResource
     /// the data does not hold it, the writer refuses a name that is not null or empty when
     /// <see cref="TypedResource.Data"/> is read (for example by <c>package.ReplaceResource</c>), with
     /// <see cref="InvalidOperationException"/>, because the name would be lost. The message names the property and
-    /// both ways out: the version or layout that stores the name, or SkeletonName null. When the data holds it, the
+    /// the way out: SkeletonName null, and for a rig that was loaded with <see cref="RigLayout.Extended"/> also the
+    /// version and layout that store the name (DECISIONS.md D-0026). When the data holds it, the
     /// writer refuses a name of more than 1,024 UTF-16 chars and a name that holds half of a surrogate pair.
     /// </summary>
     public string? SkeletonName { get; set; }

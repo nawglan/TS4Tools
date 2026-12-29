@@ -28,7 +28,8 @@ public sealed class IkChain : IEquatable<IkChain>
     /// In any other case the writer refuses a value other than 0 when
     /// <see cref="TS4Tools.Resources.TypedResource.Data"/> of the rig is read (for example by
     /// <c>package.ReplaceResource</c>), with <see cref="InvalidOperationException"/>. The message names the index and
-    /// both ways out: the version or layout that stores the value, or the value 0.
+    /// the way out: the value 0, and for a rig that was loaded with <see cref="RigLayout.Extended"/> also the version
+    /// and layout that store the value (DECISIONS.md D-0026).
     /// </remarks>
     public int[] InfoNodeIndices { get; } = new int[InfoNodeCount];
 
@@ -40,8 +41,9 @@ public sealed class IkChain : IEquatable<IkChain>
     /// <see cref="RigResource.Major"/> is 4 and <see cref="RigResource.Layout"/> is <see cref="RigLayout.Extended"/>.
     /// In any other case the writer refuses a value other than 0 when
     /// <see cref="TS4Tools.Resources.TypedResource.Data"/> of the rig is read, with
-    /// <see cref="InvalidOperationException"/>. The message names the property and both ways out: the version or
-    /// layout that stores the value, or SlotInfoIndex 0.
+    /// <see cref="InvalidOperationException"/>. The message names the property and the way out: SlotInfoIndex 0,
+    /// and for a rig that was loaded with <see cref="RigLayout.Extended"/> also the version and layout that store the
+    /// value (DECISIONS.md D-0026).
     /// </summary>
     public int SlotInfoIndex { get; set; }
 

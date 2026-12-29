@@ -95,7 +95,7 @@ public readonly struct GeomFace : IEquatable<GeomFace>
                 (indexSize == 1
                     ? $"Set GeomBlock.FaceIndexSize to 2, which stores an index up to {ushort.MaxValue}."
                     : "Only a block that was loaded with 4-byte face indices, in a GEOM that was loaded with them, stores a larger index: set GeomBlock.FaceIndexSize back to 4 there. " +
-                      "For every other block, load the resource again and do not add such a face, because a face cannot be removed."));
+                      "For every other block, load the resource again, because a face cannot be removed: do not add such a face, and do not put a block that holds one into another GEOM."));
         WriteIndex(writer, VertexIndex0, indexSize);
         WriteIndex(writer, VertexIndex1, indexSize);
         WriteIndex(writer, VertexIndex2, indexSize);
@@ -290,7 +290,10 @@ internal static class GeomFaceIndexSize
             ? $"A block takes size {size} only when it was loaded with it, and size {size} is written only for a GEOM that was loaded with it"
             : $"Size {size} is written only for a GEOM that was loaded with it") +
         (size == 4 ? " (the game tore a mesh with 4-byte indices in a test, because it read them as 2 bytes)" : "") +
-        ". Set FaceIndexSize to 2.";
+        ". Set FaceIndexSize to 2." +
+        // A block that came from a GEOM with 4-byte indices can hold an index that size 2 does not store. The face
+        // check then refuses the block, and no size stores it here, so the message says that before the caller tries.
+        (size == 4 && !block ? " Size 2 stores an index up to 65535: a block with a larger index is written only in the GEOM that it was loaded with." : "");
 
     /// <exception cref="ArgumentOutOfRangeException">The size is not 1, 2 or 4.</exception>
     public static void Check(int size)

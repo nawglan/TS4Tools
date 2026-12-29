@@ -604,7 +604,8 @@ The files of external edits and the commands that open a folder or a page (#377)
     resources of the game have version 3 and one chunk, TS4 MorphMaker makes the same, and `GeomResourceFactory`
     refuses to read another number of chunks (`DECISIONS.md` D-0026). 0.7.0 wrote any version and any number of
     chunks, and its `CreateEmpty` gave version 0. Code that sets another RCOL version on a GEOM that was not loaded
-    with it sets 3. Every other RCOL type writes any version and any number of chunks, as before.
+    with it sets 3. Every RCOL type other than GEOM and BOND writes any version and any number of chunks, as before (for a BOND, see
+    its item).
 
     GEOM follows TS4 MorphMaker where it and s4pi disagree and no game data decides. For the face index size a test
     in the game decided what is written (the first item):
@@ -622,8 +623,8 @@ The files of external edits and the commands that open a folder or a page (#377)
       it use 2 bytes, as before. The writer throws `InvalidOperationException` for a face with an index that the size
       does not store (above 255 for 1 byte, above 65,535 for 2 bytes). For 1-byte indices, set `FaceIndexSize` to
       2. For 2-byte indices, only a block that was loaded with 4-byte indices, in a GEOM that was loaded with them,
-      stores a larger index: set `FaceIndexSize` back to 4 there. Do not add such a face to another block, because a
-      face cannot be removed.
+      stores a larger index: set `FaceIndexSize` back to 4 there. Do not add such a face to another block, and do not
+      put a block that holds one into another GEOM, because a face cannot be removed.
       Before, an index could not be above
       65,535, and now it can be only in a block that was loaded with 4-byte indices.
       Every GEOM of the game and of the sample mods has 2-byte indices.
