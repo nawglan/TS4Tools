@@ -304,14 +304,14 @@ public class SimModifierResourceTests
         resource.Version = 144;
         resource.SubRegion = SimSubRegion.TailRing;
 
-        Action act = () => resource.Version = 143;
+        Action act = () => resource.Version = 112;
 
         act.Should().Throw<InvalidOperationException>()
-            .WithMessage("*version 143 has no SubRegion field*set SubRegion to None first (it is TailRing)*");
+            .WithMessage("*version 112 has no SubRegion field*set SubRegion to None first (it is TailRing)*");
         resource.Version.Should().Be(144u);
         resource.SubRegion = SimSubRegion.None;
-        resource.Version = 143;
-        resource.Version.Should().Be(143u);
+        resource.Version = 112;
+        resource.Version.Should().Be(112u);
     }
 
     [Fact]
@@ -643,11 +643,11 @@ public class SimModifierResourceTests
         var resource = new SimModifierResource(TestKey, data);
 
         // Act
-        resource.Version = 5;
+        resource.Version = 112;
 
         // Assert
         resource.IsDirty.Should().BeTrue();
-        resource.Version.Should().Be(5);
+        resource.Version.Should().Be(112);
     }
 
     /// <summary>
@@ -790,7 +790,7 @@ public class SimModifierResourceTests
         // Arrange
         var data = CreateValidData();
         var resource = new SimModifierResource(TestKey, data);
-        resource.Version = 10;
+        resource.Version = 112;
         resource.Gender = (AgeGenderFlags)1;
         resource.Region = (SimRegion)5;
         resource.BonePoseKey = new ResourceKey(0x11111111, 0x22222222, 0x3333333344444444);
@@ -801,7 +801,7 @@ public class SimModifierResourceTests
         var reloaded = new SimModifierResource(TestKey, serialized);
 
         // Assert
-        reloaded.Version.Should().Be(10);
+        reloaded.Version.Should().Be(112);
         reloaded.Gender.Should().Be((AgeGenderFlags)1);
         reloaded.Region.Should().Be((SimRegion)5);
         reloaded.BonePoseKey.Should().Be(new ResourceKey(0x11111111, 0x22222222, 0x3333333344444444));
@@ -1181,5 +1181,116 @@ public class SimModifierResourceTests
         resource.Region.Should().Be((SimRegion)52);
         Enum.IsDefined(resource.Region).Should().BeFalse();
         resource.Data.ToArray().Should().Equal(data);
+    }
+
+    // Kept-only forms (DECISIONS.md D-0026): the game has sim modifiers of version 112 and 144 with the ContexData
+    // version 3, and TS4 MorphMaker makes 144 and 3 (SMOD.cs lines 91 and 97). Another value is written only for a sim
+    // modifier that was loaded with it. The fixtures are built by hand (CreateValidData writes no sub-region, so they
+    // use versions below 144).
+
+    [Fact]
+    public void KeptOnlyVersion_LoadedWithIt_GivesBackItsBytes_AfterAnEditAndAfterAChangeAwayAndBack()
+    {
+        var data = CreateValidData(contextVersion: 3, version: 143);
+        var resource = new SimModifierResource(TestKey, data);
+
+        resource.Data.ToArray().Should().Equal(data);
+
+        resource.Gender = (AgeGenderFlags)7;
+        var edited = CreateValidData(contextVersion: 3, version: 143, gender: 7);
+        resource.Data.ToArray().Should().Equal(edited);
+
+        resource.Version = 112;
+        resource.Version = 143;
+        resource.Data.ToArray().Should().Equal(edited);
+    }
+
+    [Fact]
+    public void KeptOnlyContextVersion_LoadedWithIt_GivesBackItsBytes_AfterAnEditAndAfterAChangeAwayAndBack()
+    {
+        var data = CreateValidData(contextVersion: 1, version: 112);
+        var resource = new SimModifierResource(TestKey, data);
+
+        resource.Data.ToArray().Should().Equal(data);
+
+        resource.Gender = (AgeGenderFlags)7;
+        var edited = CreateValidData(contextVersion: 1, version: 112, gender: 7);
+        resource.Data.ToArray().Should().Equal(edited);
+
+        resource.ContextData.Version = 3;
+        resource.Data.ToArray().Should().Equal(CreateValidData(contextVersion: 3, version: 112, gender: 7));
+        resource.ContextData.Version = 1;
+        resource.Data.ToArray().Should().Equal(edited);
+    }
+
+    [Theory]
+    [InlineData(0u)]
+    [InlineData(1u)]
+    [InlineData(111u)]
+    [InlineData(113u)]
+    [InlineData(143u)]
+    [InlineData(145u)]
+    [InlineData(uint.MaxValue)]
+    public void KeptOnlyVersion_NewOrLoadedWithAnAllowedVersion_IsRefused(uint version)
+    {
+        var fresh = new SimModifierResource(TestKey, ReadOnlyMemory<byte>.Empty);
+        var loaded = new SimModifierResource(TestKey, CreateValidData(contextVersion: 3, version: 112));
+        var keptOther = new SimModifierResource(TestKey, CreateValidData(contextVersion: 3, version: version == 1u ? 2u : 1u));
+
+        foreach (var resource in new[] { fresh, loaded, keptOther })
+        {
+            uint before = resource.Version;
+            Action act = () => resource.Version = version;
+
+            act.Should().Throw<ArgumentOutOfRangeException>()
+                .WithMessage($"SMOD: Version is {version}. The game has sim modifiers of version 112 and 144, and TS4 MorphMaker makes version 144. Version {version} is written only for a sim modifier that was loaded with it. Set Version to 112 or 144.*");
+            resource.Version.Should().Be(before);
+        }
+    }
+
+    [Theory]
+    [InlineData(0u)]
+    [InlineData(1u)]
+    [InlineData(2u)]
+    [InlineData(4u)]
+    [InlineData(uint.MaxValue)]
+    public void KeptOnlyContextVersion_NewOrLoadedWithVersion3_IsRefusedByTheWriter(uint contextVersion)
+    {
+        var fresh = new SimModifierResource(TestKey, ReadOnlyMemory<byte>.Empty);
+        var loaded = new SimModifierResource(TestKey, CreateValidData(contextVersion: 3, version: 112));
+
+        foreach (var resource in new[] { fresh, loaded })
+        {
+            resource.ContextData.Version = contextVersion;
+            Action act = () => _ = resource.Data;
+
+            act.Should().Throw<InvalidOperationException>()
+                .WithMessage($"SMOD: ContextData.Version is {contextVersion}. The game has sim modifiers with the ContexData version 3 only, and TS4 MorphMaker makes version 3. ContexData version {contextVersion} is written only for a sim modifier that was loaded with it. Set ContextData.Version to 3.");
+        }
+    }
+
+    [Theory]
+    [InlineData(112u)]
+    [InlineData(144u)]
+    public void AllowedVersions_AreTakenByANewSimModifierAndByOneLoadedWithAKeptOnlyVersion(uint version)
+    {
+        var fresh = new SimModifierResource(TestKey, ReadOnlyMemory<byte>.Empty);
+        var kept = new SimModifierResource(TestKey, CreateValidData(contextVersion: 1, version: 5));
+
+        foreach (var resource in new[] { fresh, kept })
+        {
+            resource.Version = version;
+            resource.ContextData.Version = 3;
+            var data = resource.Data.ToArray();
+            BitConverter.ToUInt32(data, 0).Should().Be(3u);
+            var reloaded = new SimModifierResource(TestKey, data);
+            reloaded.Version.Should().Be(version);
+            reloaded.ContextData.Version.Should().Be(3u);
+        }
+
+        // A change away from a kept-only version gives the bytes of the new version, built by hand.
+        var bytes112 = new SimModifierResource(TestKey, CreateValidData(contextVersion: 1, version: 5));
+        bytes112.Version = 112;
+        bytes112.Data.ToArray().Should().Equal(CreateValidData(contextVersion: 1, version: 112));
     }
 }

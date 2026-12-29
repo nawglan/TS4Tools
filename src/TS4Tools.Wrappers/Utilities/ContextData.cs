@@ -27,6 +27,11 @@ public sealed class ContextData
     internal const int ObjectEntrySize = 8;
 
     /// <summary>The context data version.</summary>
+    /// <remarks>
+    /// The setter takes any value. Some resources check it when they write: the BGEO and the sculpt refuse a version
+    /// other than 3, and the SMOD refuses a version other than 3 unless it was loaded with that version (DECISIONS.md
+    /// D-0026).
+    /// </remarks>
     public uint Version { get; set; }
 
     /// <summary>Public resource keys.</summary>

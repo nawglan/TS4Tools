@@ -86,8 +86,9 @@ public enum Archetypes : uint
 /// </code>
 /// <para>Versions 8 to 11: the layout of these versions comes from the version checks of the TS4 MorphMaker reader
 /// alone (CPRE.cs lines 70-121, 236-239, 274-277 and 309-316). No game or mod resource of these versions was found, so
-/// no resource confirmed it. They are read and written so that an older custom content preset can be opened, and the
-/// check for the exact end refuses data that does not have this layout. TS4 MorphMaker would read a version below 7
+/// no resource confirmed it. They are read so that an older custom content preset can be opened, and the check for the
+/// exact end refuses data that does not have this layout. They are kept only: a preset that was loaded with one of
+/// them keeps it and is written with it, but no other preset can be set to it (see <see cref="Version"/>). TS4 MorphMaker would read a version below 7
 /// or above 12 with the same checks. This wrapper refuses those versions, because nothing shows their layout.</para>
 /// <para>The names come from the Sims4Studio exports of 4 version 12 resources (<c>EAA32ADD:00000000:</c>
 /// <c>0000000000001FFC</c>, <c>0000000000001FFD</c>, <c>00000000000063B4</c> and <c>0000000000027B28</c>), whose values
@@ -119,19 +120,19 @@ public sealed class CasPresetResource : TypedResource
     /// <summary>The older version found in game data.</summary>
     public const uint Version7 = 7;
 
-    /// <summary>The version that adds <see cref="Species"/>. No resource of this version was found.</summary>
+    /// <summary>The version that adds <see cref="Species"/>. No resource of this version was found, so it is kept only (see <see cref="Version"/>).</summary>
     public const uint Version8 = 8;
 
     /// <summary>
     /// The version that adds <see cref="SubRegion"/> and drops the region of each sculpt and modifier. No resource of
-    /// this version was found.
+    /// this version was found, so it is kept only (see <see cref="Version"/>).
     /// </summary>
     public const uint Version9 = 9;
 
-    /// <summary>The version that stores tag values in 32 bits. No resource of this version was found.</summary>
+    /// <summary>The version that stores tag values in 32 bits. No resource of this version was found, so it is kept only (see <see cref="Version"/>).</summary>
     public const uint Version10 = 10;
 
-    /// <summary>The version that adds <see cref="BodyFrameGender"/>. No resource of this version was found.</summary>
+    /// <summary>The version that adds <see cref="BodyFrameGender"/>. No resource of this version was found, so it is kept only (see <see cref="Version"/>).</summary>
     public const uint Version11 = 11;
 
     /// <summary>The newer version found in game data. It adds the CAS part (<see cref="IsPartSet"/>).</summary>
@@ -141,8 +142,9 @@ public sealed class CasPresetResource : TypedResource
     public const uint MaxSupportedVersion = Version12;
 
     /// <summary>
-    /// The versions the wrapper reads and writes, in ascending order. Any other version has no known layout and is
-    /// refused.
+    /// The versions the wrapper reads, in ascending order. Any other version has no known layout and is refused.
+    /// Versions 8 to 11 are kept only: <see cref="Version"/> takes them only for a preset that was loaded with that
+    /// version.
     /// </summary>
     public static IReadOnlyList<uint> SupportedVersions { get; } =
         [Version7, Version8, Version9, Version10, Version11, Version12];
@@ -158,6 +160,9 @@ public sealed class CasPresetResource : TypedResource
     private const Species DefaultSpecies = global::TS4Tools.Wrappers.CasPartResource.Species.Human;
 
     private uint _version;
+    // The version that the reader gave, or 0 for a new preset. A kept-only version (8 to 11) is taken only when it is
+    // this one (DECISIONS.md D-0026).
+    private uint _loadedVersion;
     private AgeGenderFlags _ageGenderFlags;
     private AgeGenderFlags? _bodyFrameGender;
     private Species? _species;
@@ -185,8 +190,17 @@ public sealed class CasPresetResource : TypedResource
 
     /// <summary>
     /// Format version (7 to 12), or 0 when empty. Set it to start a preset in an empty resource, or to change the version.
+    /// A set takes 7 and 12, and a version from 8 to 11 only when the preset was loaded with exactly that version.
     /// </summary>
     /// <remarks>
+    /// <para>The game has presets of version 7 (1,882 resources) and 12 (5,233 resources), and TS4 MorphMaker makes
+    /// version 12 (legacy_references/TS4MorphMaker/src/CPRE.cs line 127). Versions 8 to 11 are kept only: a preset that
+    /// was loaded with one of them keeps it, gives back its bytes and can be edited and saved with it, or set to 7 or 12
+    /// and back. A set to such a version on any other preset (a new one too) is refused with
+    /// <see cref="ArgumentOutOfRangeException"/>. Planned difference from legacy: s4pi has no code for this type, and
+    /// TS4 MorphMaker takes any version in its public field (CPRE.cs line 40) and writes it (line 150). This setter
+    /// refuses a version that no game file has and that MorphMaker does not make, unless the preset was loaded with it,
+    /// because TS4Tools does not write a form that MorphMaker cannot write by itself (DECISIONS.md D-0026).</para>
     /// <para>A set gives an empty resource the defaults of a new TS4 MorphMaker preset (CPRE.cs lines 125-146): every
     /// value 0, <see cref="Species"/> <see cref="Species.Human"/>, and <see cref="PresetNameKey"/> and
     /// <see cref="PresetDescKey"/> 0x811C9DC5. A field that the new version adds gets the same default:
@@ -211,7 +225,8 @@ public sealed class CasPresetResource : TypedResource
     /// states the rule that the five wrappers with such fields share. The defaults of a raise are those of a new
     /// MorphMaker preset (CPRE.cs lines 40 and 125-146).</para>
     /// </remarks>
-    /// <exception cref="ArgumentOutOfRangeException">The version is not supported.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The version is not supported, or it is a version from 8 to 11 that
+    /// the preset was not loaded with.</exception>
     /// <exception cref="InvalidOperationException">A field, a sculpt, a modifier or a tag holds a value that the new
     /// version cannot hold.</exception>
     public uint Version
@@ -223,6 +238,10 @@ public sealed class CasPresetResource : TypedResource
             if (!SupportedVersions.Contains(value))
                 throw new ArgumentOutOfRangeException(nameof(value), value,
                     $"{Name} version {value} is not supported. The supported versions are {string.Join(", ", SupportedVersions)}.");
+            // Planned difference from legacy (see the remarks): versions 8 to 11 are kept only. DECISIONS.md D-0026.
+            if (value is not (Version7 or Version12) && value != _loadedVersion)
+                throw new ArgumentOutOfRangeException(nameof(value), value,
+                    $"{Name}: Version is {value}. The game has presets of version 7 and 12, and TS4 MorphMaker makes version 12. Version {value} is written only for a preset that was loaded with it. Set Version to 7 or 12.");
             // A field that the new version does not hold must have the default that a raise of the version gives it,
             // so that no value is lost without notice.
             if (value < Version11)
@@ -755,6 +774,7 @@ public sealed class CasPresetResource : TypedResource
         reader.ExpectEnd();
 
         _version = version;
+        _loadedVersion = version;
         _ageGenderFlags = ageGenderFlags;
         _bodyFrameGender = bodyFrameGender;
         _species = species;
@@ -886,14 +906,29 @@ public sealed class CasPresetResource : TypedResource
     // regions, and a lower one gives each entry with no region the preset's region.
     private string EntryRegionMessage(string what, string subject) => _version < Version9
         ? $"{Name} version {_version} needs a region for each {what}, and {subject} has none. Give the {what} a region, "
-          + $"or set {nameof(Version)} to {Version9} or later first."
+          + $"or set {nameof(Version)} to {VersionChoices(v => v >= Version9)} first."
         : $"{Name} version {_version} has no region for each {what}, and {subject} has one. Give the {what} no region "
-          + $"(null), or set {nameof(Version)} to {Version7} or {Version8} first.";
+          + $"(null), or set {nameof(Version)} to {VersionChoices(v => v < Version9)} first.";
 
     // The refusal of a tag value that does not fit in 16 bits, from a list method or from the writer.
     private string TagWidthMessage(string subject, uint value) =>
         $"{Name} version {_version} stores tag values in 16 bits, and {subject} has the value 0x{value:X}. Set "
-        + $"{nameof(Version)} to {Version10} or later first, or give the tag a value of 0x{ushort.MaxValue:X} or less.";
+        + $"{nameof(Version)} to {VersionChoices(v => v >= Version10)} first, or give the tag a value of 0x{ushort.MaxValue:X} or less.";
+
+    // The versions that a set of Version takes and that the condition holds for, for the remedy of a message: 7 and 12,
+    // and the kept-only version that the preset was loaded with (DECISIONS.md D-0026). For example "12", or "9 or 12".
+    private string VersionChoices(Func<uint, bool> condition)
+    {
+        var versions = SupportedVersions
+            .Where(v => (v is Version7 or Version12 || v == _loadedVersion) && condition(v))
+            .ToList();
+        return versions.Count switch
+        {
+            0 => "another version",
+            1 => $"{versions[0]}",
+            _ => $"{string.Join(", ", versions.Take(versions.Count - 1))} or {versions[^1]}",
+        };
+    }
 
     private void RequireNotEmpty()
     {
@@ -910,7 +945,7 @@ public sealed class CasPresetResource : TypedResource
         if (!held && hasValue)
             throw new InvalidOperationException(
                 $"{Name} version {_version} has no {property}. The field starts at version {firstVersion}. Set "
-                + $"{nameof(Version)} to {firstVersion}{(firstVersion < MaxSupportedVersion ? " or later" : "")} first.");
+                + $"{nameof(Version)} to {VersionChoices(v => v >= firstVersion)} first.");
     }
 
     private void RequireEntryRegion(SimRegion? region, string what)

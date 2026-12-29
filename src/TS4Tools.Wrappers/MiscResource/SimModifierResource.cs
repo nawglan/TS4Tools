@@ -69,9 +69,20 @@ public sealed class SimModifierResource : TypedResource
     /// </remarks>
     public const uint SubRegionVersion = 144;
 
+    // The versions that Version takes on any sim modifier: 112 and 144, the versions of the game (TS4 MorphMaker makes
+    // 144, SMOD.cs line 97). Another version is kept only for a sim modifier that was loaded with it (D-0026).
+    private static readonly uint[] AllowedVersions = [112, SubRegionVersion];
+
+    // The only ContexData version of the game's sim modifiers, and the one that TS4 MorphMaker makes (SMOD.cs line 91).
+    private const uint AllowedContextVersion = 3;
+
     #region Fields
 
     private uint _version;
+    // The version and the ContexData version that the reader gave, or null for a new sim modifier. A kept-only value
+    // is written only when it is the loaded one (DECISIONS.md D-0026).
+    private uint? _loadedVersion;
+    private uint? _loadedContextVersion;
     private AgeGenderFlags _gender;
     private SimRegion _region;
     private SimSubRegion _subRegion;
@@ -95,17 +106,29 @@ public sealed class SimModifierResource : TypedResource
     /// On write the single object entry (position, length) is recomputed from the content:
     /// <see cref="ContextData.ObjectData"/> is replaced by the entry that was written, so an edit to it does not
     /// survive.
+    /// <para>The game's sim modifiers all have the header version (<see cref="ContextData.Version"/>) 3, and TS4
+    /// MorphMaker makes 3. The reader takes any header version. The writer refuses a header version other than 3 with
+    /// <see cref="InvalidOperationException"/> when <see cref="TypedResource.Data"/> is read, unless the sim modifier was
+    /// loaded with exactly that version (DECISIONS.md D-0026). <see cref="ContextData"/> is a plain class whose
+    /// version anyone can set, so the writer and not a setter refuses.</para>
     /// </remarks>
     public ContextData ContextData { get; private set; }
 
     /// <summary>
-    /// The format version. Any value is accepted, as the reader accepts any version. From
-    /// <see cref="SubRegionVersion"/> (144) the body holds <see cref="SubRegion"/>.
+    /// The format version: 112 or 144, or the version that the sim modifier was loaded
+    /// with. From <see cref="SubRegionVersion"/> (144) the body holds <see cref="SubRegion"/>.
     /// </summary>
     /// <remarks>
+    /// The game has sim modifiers of version 112 (552 resources) and 144 (5,383 resources), and TS4 MorphMaker makes
+    /// version 144 (legacy_references/TS4MorphMaker/src/SMOD.cs line 97). Any other version is kept only: the reader
+    /// takes it, and a sim modifier that was loaded with it keeps it, gives back its bytes and can be edited and saved
+    /// with it, or set to 112 or 144 and back. A set to such a version on any other sim modifier (a new one too) is
+    /// refused with <see cref="ArgumentOutOfRangeException"/>.
+    /// <para>
     /// A set to a version below 144 refuses while <see cref="SubRegion"/> is not <see cref="SimSubRegion.None"/>, the
     /// value that such a version reads as, so that no value is lost without notice. A set to 144 or later gives the
     /// field the value <see cref="SimSubRegion.None"/> when it comes from a lower version.
+    /// </para>
     /// <para>
     /// Planned difference from legacy: the s4pi setter (SimModifierResource.cs line 300) takes any value, and s4pi has
     /// no sub-region field. TS4 MorphMaker writes the sub-region only from version 144 (SMOD.cs line 146), so a lower
@@ -113,7 +136,15 @@ public sealed class SimModifierResource : TypedResource
     /// user set is a defect, and <c>docs/agent-guide.md</c>, "Fields that only some versions hold", states the rule
     /// that the five wrappers with such fields share.
     /// </para>
+    /// <para>
+    /// Planned difference from legacy: s4pi (SimModifierResource.cs line 300) and TS4 MorphMaker (SMOD.cs lines 41 and
+    /// 73, a public field) take any version. This setter refuses a version that no game file has and that MorphMaker
+    /// does not make, unless the sim modifier was loaded with it: TS4Tools does not write a form that MorphMaker
+    /// cannot write by itself (DECISIONS.md D-0026).
+    /// </para>
     /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">The value is not 112 or 144, and the sim modifier was not loaded
+    /// with it.</exception>
     /// <exception cref="InvalidOperationException">The value is below 144, and <see cref="SubRegion"/> is not
     /// <see cref="SimSubRegion.None"/>.</exception>
     public uint Version
@@ -123,6 +154,11 @@ public sealed class SimModifierResource : TypedResource
         {
             if (_version != value)
             {
+                // Planned difference from legacy (see the remarks): a kept-only version only for the version that was
+                // loaded. DECISIONS.md D-0026.
+                if (!AllowedVersions.Contains(value) && value != _loadedVersion)
+                    throw new ArgumentOutOfRangeException(nameof(value), value,
+                        $"SMOD: Version is {value}. The game has sim modifiers of version 112 and 144, and TS4 MorphMaker makes version 144. Version {value} is written only for a sim modifier that was loaded with it. Set Version to 112 or 144.");
                 if (value < SubRegionVersion && _subRegion != SimSubRegion.None)
                     throw new InvalidOperationException(
                         $"SMOD version {value} has no SubRegion field (version {SubRegionVersion} and later): set SubRegion to None first (it is {_subRegion})");
@@ -357,6 +393,7 @@ public sealed class SimModifierResource : TypedResource
         // Parse ContexData header
         // Source: SimModifierResource.cs line 55 (shared reader: Utilities/ContextData.cs)
         ContextData = ContextData.Read(data, ref offset, "SMOD", out uint objectCount);
+        _loadedContextVersion = ContextData.Version;
 
         // Planned difference from legacy: legacy reads any number of object entries and writes them back as they are
         // (SimModifierResource.cs lines 106-143). This wrapper reads 0 or 1 entries and refuses an entry that is not
@@ -384,6 +421,7 @@ public sealed class SimModifierResource : TypedResource
             throw new ResourceFormatException("SMOD data too short for the version");
 
         _version = BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
+        _loadedVersion = _version;
         offset += 4;
 
         // gender + region + link tag (4 each), sub-region (4, v144+), three ITG keys, bone entry count (4)
@@ -465,6 +503,16 @@ public sealed class SimModifierResource : TypedResource
     protected override ReadOnlyMemory<byte> Serialize()
     {
         // Source: SimModifierResource.UnParse lines 66-85
+
+        // Planned difference from legacy: s4pi (SimModifierResource.cs lines 130 and 211) and TS4 MorphMaker (SMOD.cs
+        // line 143, the header copied from a loaded file at lines 60 and 111) write any ContexData version. MorphMaker
+        // makes only version 3 (SMOD.cs line 91), and every game sim modifier has 3. This writer refuses another
+        // version unless the sim modifier was loaded with it, because TS4Tools does not write a form that MorphMaker
+        // cannot write by itself (DECISIONS.md D-0026). The reader still takes any version.
+        uint contextVersion = ContextData.Version;
+        if (contextVersion != AllowedContextVersion && contextVersion != _loadedContextVersion)
+            throw new InvalidOperationException(
+                $"SMOD: ContextData.Version is {contextVersion}. The game has sim modifiers with the ContexData version 3 only, and TS4 MorphMaker makes version 3. ContexData version {contextVersion} is written only for a sim modifier that was loaded with it. Set ContextData.Version to 3.");
 
         // Calculate size
         int headerSize = ContextData.HeaderAndKeysSize + ContextData.ObjectEntrySize;
@@ -564,6 +612,8 @@ public sealed class SimModifierResource : TypedResource
         // 20 + 16 + 8 = 44, with 16 + 4 + 48 + 4 = 72 bytes (SMOD.cs lines 96 and 140-141).
         ContextData.ObjectData.Add(new ContextObjectEntry(44, 72));
         _version = SubRegionVersion;
+        _loadedVersion = null;
+        _loadedContextVersion = null;
         _gender = AgeGenderFlags.None;
         _region = SimRegion.Eyes;
         _subRegion = SimSubRegion.None;

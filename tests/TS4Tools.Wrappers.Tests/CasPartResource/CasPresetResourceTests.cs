@@ -746,14 +746,14 @@ public class CasPresetResourceTests
     }
 
     [Fact]
-    public void Version_Raise7To9_WithAnEntryRegionOtherThanThePresetRegion_IsRefused()
+    public void Version_Raise7To12_WithAnEntryRegionOtherThanThePresetRegion_IsRefused()
     {
-        // Version 9 has no region for each entry (TS4 MorphMaker CPRE.cs lines 236-239), so the region 0 of sculpt 0
+        // Version 9 and later have no region for each entry (TS4 MorphMaker CPRE.cs lines 236-239), so the region 0 of sculpt 0
         // would be lost. The message names the entry, its region and the way out.
         var preset = new CasPresetResource(Key, Preset(7, sculpts: 1, modifiers: 0));
         byte[] before = preset.Data.ToArray();
 
-        var act = () => preset.Version = 9;
+        var act = () => preset.Version = 12;
 
         act.Should().Throw<InvalidOperationException>()
             .WithMessage("*sculpt 0 has the region Eyes, not the preset's Region FullFace*Give the sculpt the region FullFace first (SetSculpt)*");
@@ -762,16 +762,16 @@ public class CasPresetResourceTests
     }
 
     [Fact]
-    public void Version_Raise7To9_WithAModifierRegionOtherThanThePresetRegion_IsRefused()
+    public void Version_Raise7To12_WithAModifierRegionOtherThanThePresetRegion_IsRefused()
     {
         // Preset(7) gives modifier 0 the region 14 and the preset the region 12.
         var preset = new CasPresetResource(Key, Preset(7, sculpts: 0, modifiers: 1));
 
-        var act = () => preset.Version = 9;
+        var act = () => preset.Version = 12;
 
         act.Should().Throw<InvalidOperationException>().WithMessage("*modifier 0 has the region*(SetModifier)*");
         preset.SetModifier(0, preset.Modifiers[0] with { Region = preset.Region });
-        preset.Version = 9;
+        preset.Version = 12;
         preset.Modifiers[0].Region.Should().BeNull();
     }
 
@@ -826,10 +826,6 @@ public class CasPresetResourceTests
 
     [Theory]
     [InlineData(7u)]
-    [InlineData(8u)]
-    [InlineData(9u)]
-    [InlineData(10u)]
-    [InlineData(11u)]
     public void Version_LowerThenRaise_WithDefaults_GivesTheSameBytes(uint lower)
     {
         // The defaults that a lower version drops are the values that the raise gives back, and the entry regions
@@ -843,6 +839,101 @@ public class CasPresetResourceTests
         preset.Version = 12;
 
         preset.Data.ToArray().Should().Equal(before);
+    }
+
+    [Theory]
+    [InlineData(8u)]
+    [InlineData(9u)]
+    [InlineData(10u)]
+    [InlineData(11u)]
+    public void Version_KeptOnlyVersionRaisedTo12AndBack_GivesBackTheLoadedBytes(uint version)
+    {
+        // Versions 8 to 11 are kept only (DECISIONS.md D-0026): a preset that was loaded with one of them can go to 12
+        // and back. Version 8 holds a region for each entry, so its fixture has none that a raise would lose.
+        byte[] data = version == 8 ? Preset(8, sculpts: 0, modifiers: 0) : Preset(version);
+        var preset = new CasPresetResource(Key, data);
+
+        preset.Version = 12;
+        preset.Version = version;
+
+        preset.Data.ToArray().Should().Equal(data);
+    }
+
+    [Theory]
+    [InlineData(8u)]
+    [InlineData(9u)]
+    [InlineData(10u)]
+    [InlineData(11u)]
+    public void Version_KeptOnlyVersion_LoadedWithIt_GivesBackItsBytesAfterAContentEdit(uint version)
+    {
+        var preset = new CasPresetResource(Key, Preset(version));
+        preset.Data.ToArray().Should().Equal(Preset(version));
+
+        preset.DisplayIndex = 10f;
+
+        byte[] expected = Preset(version);
+        // displayIndex follows ageGenderFlags, bodyFrameGender (11+), species (8+), region, subRegion (9+), archetype.
+        int offset = 4 + 4 + (version >= 11 ? 4 : 0) + 4 + 4 + (version >= 9 ? 4 : 0) + 4;
+        BitConverter.TryWriteBytes(expected.AsSpan(offset), 10f);
+        preset.Data.ToArray().Should().Equal(expected);
+    }
+
+    public static TheoryData<uint, uint> KeptOnlyVersionsAndOtherPresets => new()
+    {
+        { 8u, 0u }, { 9u, 0u }, { 10u, 0u }, { 11u, 0u },
+        { 8u, 7u }, { 9u, 7u }, { 10u, 7u }, { 11u, 7u },
+        { 8u, 12u }, { 9u, 12u }, { 10u, 12u }, { 11u, 12u },
+        { 8u, 9u }, { 9u, 10u }, { 10u, 11u }, { 11u, 8u },
+    };
+
+    [Theory]
+    [MemberData(nameof(KeptOnlyVersionsAndOtherPresets))]
+    public void Version_KeptOnlyVersion_IsRefusedForAPresetThatWasNotLoadedWithIt(uint version, uint loaded)
+    {
+        // loaded 0 is a new preset: an empty resource that a set of 12 starts. Each other one is loaded from bytes.
+        CasPresetResource preset;
+        if (loaded == 0)
+        {
+            preset = new CasPresetResource(Key, ReadOnlyMemory<byte>.Empty);
+            ((Action)(() => preset.Version = version)).Should().Throw<ArgumentOutOfRangeException>();
+            preset.IsEmpty.Should().BeTrue();
+            preset.Version = 12;
+        }
+        else
+        {
+            preset = new CasPresetResource(Key, loaded == 8 ? Preset(8, sculpts: 0, modifiers: 0) : Preset(loaded, sculpts: 0, modifiers: 0));
+        }
+        uint before = preset.Version;
+        byte[] bytes = preset.Data.ToArray();
+
+        var act = () => preset.Version = version;
+
+        act.Should().Throw<ArgumentOutOfRangeException>()
+            .WithMessage($"CAS preset: Version is {version}. The game has presets of version 7 and 12, and TS4 MorphMaker makes version 12. Version {version} is written only for a preset that was loaded with it. Set Version to 7 or 12.*");
+        preset.Version.Should().Be(before);
+        preset.Data.ToArray().Should().Equal(bytes);
+    }
+
+    [Theory]
+    [InlineData(7u)]
+    [InlineData(12u)]
+    public void Version_AllowedVersion_IsTakenByANewPresetAndByAKeptOnlyPreset(uint version)
+    {
+        var fresh = new CasPresetResource(Key, ReadOnlyMemory<byte>.Empty) { Version = version };
+        new CasPresetResource(Key, fresh.Data).Version.Should().Be(version);
+
+        // A preset that was loaded with the kept-only version 10 takes both versions too. A raise to 12 gives the new
+        // BodyFrameGender the default 0 (Preset(12) writes 0x2000 at offset 8). Version 7 holds no SubRegion, so it is
+        // set to its default first.
+        var kept = new CasPresetResource(Key, Preset(10, sculpts: 0, modifiers: 0, tags: 0));
+        if (version == 7)
+            kept.SubRegion = SimSubRegion.None;
+        kept.Version = version;
+
+        byte[] expected = Preset(version, sculpts: 0, modifiers: 0, tags: 0);
+        if (version == 12)
+            BitConverter.TryWriteBytes(expected.AsSpan(8), 0u);
+        kept.Data.ToArray().Should().Equal(expected);
     }
 
     #endregion
@@ -882,14 +973,28 @@ public class CasPresetResourceTests
     }
 
     [Fact]
-    public void Version_Lower12To9_WithA32BitTagValue_IsRefused()
+    public void Version_Lower12To7_WithA32BitTagValue_IsRefused()
     {
-        var preset = new CasPresetResource(Key, Preset(12, tagValues: [0x10000]));
-        preset.BodyFrameGender = 0; // version 9 has no BodyFrameGender
+        var preset = new CasPresetResource(Key, Preset(12, sculpts: 0, modifiers: 0, tagValues: [0x10000]));
+        preset.BodyFrameGender = 0; // version 7 has no BodyFrameGender
+        preset.SubRegion = SimSubRegion.None; // nor a SubRegion
+
+        var act = () => preset.Version = 7;
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*16 bits*0x10000*");
+    }
+
+    [Fact]
+    public void Version_Lower12ToTheLoadedVersion9_WithA32BitTagValue_IsRefused()
+    {
+        // A preset that was loaded with version 9 can go back to 9 after a raise, with the same checks.
+        var preset = new CasPresetResource(Key, Preset(9));
+        preset.Version = 12;
+        preset.AddTag(new CaspFlag(0x6D, 0x10000));
 
         var act = () => preset.Version = 9;
 
-        act.Should().Throw<InvalidOperationException>().WithMessage("*16 bits*0x10000*");
+        act.Should().Throw<InvalidOperationException>().WithMessage("*version 9 stores tag values in 16 bits*0x10000*");
     }
 
     [Fact]
@@ -943,11 +1048,11 @@ public class CasPresetResourceTests
         var wideTag = new CaspFlag(0x6D, 0x10000);
 
         ((Action)(() => v7.AddSculpt(sculpt))).Should().Throw<InvalidOperationException>()
-            .WithMessage("*Give the sculpt a region, or set Version to 9 or later first.");
+            .WithMessage("*Give the sculpt a region, or set Version to 12 first.");
         ((Action)(() => v7.AddTag(wideTag))).Should().Throw<InvalidOperationException>()
-            .WithMessage("*the new tag has the value 0x10000. Set Version to 10 or later first, or give the tag a value of 0xFFFF or less.");
+            .WithMessage("*the new tag has the value 0x10000. Set Version to 12 first, or give the tag a value of 0xFFFF or less.");
         ((Action)(() => v7.BodyFrameGender = AgeGenderFlags.Female)).Should().Throw<InvalidOperationException>()
-            .WithMessage("*Set Version to 11 or later first.");
+            .WithMessage("*Set Version to 12 first.");
         ((Action)(() => v7.IsPartSet = true)).Should().Throw<InvalidOperationException>()
             .WithMessage("*Set Version to 12 first.");
         v7.Version = 12;
@@ -963,7 +1068,7 @@ public class CasPresetResourceTests
 
         var v12 = new CasPresetResource(Key, Preset(12));
         ((Action)(() => v12.AddModifier(new CasPresetModifier(1, 1f, SimRegion.Eyes)))).Should().Throw<InvalidOperationException>()
-            .WithMessage("*Give the modifier no region (null), or set Version to 7 or 8 first.");
+            .WithMessage("*Give the modifier no region (null), or set Version to 7 first.");
         v12.AddModifier(new CasPresetModifier(1, 1f, null));
         new CasPresetResource(Key, v12.Data).Modifiers[^1].Should().Be(new CasPresetModifier(1, 1f, null));
     }
@@ -980,7 +1085,7 @@ public class CasPresetResourceTests
         ((Func<ReadOnlyMemory<byte>>)(() => v12.Data)).Should().Throw<InvalidOperationException>()
             .WithMessage("*version 12 has no region for each sculpt, and sculpt 0 has one. Give the sculpt no region (null)*");
         ((Func<ReadOnlyMemory<byte>>)(() => v7.Data)).Should().Throw<InvalidOperationException>()
-            .WithMessage("*tag 1 has the value 0x10000. Set Version to 10 or later first, or give the tag a value of 0xFFFF or less.");
+            .WithMessage("*tag 1 has the value 0x10000. Set Version to 12 first, or give the tag a value of 0xFFFF or less.");
 
         // The remedies that the messages name make the data write again.
         ((IList<CasPresetSculpt>)v12.Sculpts)[0] = new CasPresetSculpt(1, null);
@@ -993,13 +1098,13 @@ public class CasPresetResourceTests
     public void Writer_EntryWithoutARegionInVersion7_IsWrittenAfterARaise()
     {
         // A property grid can clear the region of an entry of a version 7 preset. The refusal offers a raise to version
-        // 9 or later, and the raise works: an entry with no region has no region to lose.
+        // 12 (8 to 11 are kept only), and the raise works: an entry with no region has no region to lose.
         var v7 = new CasPresetResource(Key, Preset(7, sculpts: 1, modifiers: 0));
         ((IList<CasPresetSculpt>)v7.Sculpts)[0] = new CasPresetSculpt(5, null);
 
         ((Func<ReadOnlyMemory<byte>>)(() => v7.Data)).Should().Throw<InvalidOperationException>()
-            .WithMessage("*sculpt 0 has none. Give the sculpt a region, or set Version to 9 or later first.");
-        v7.Version = 9;
+            .WithMessage("*sculpt 0 has none. Give the sculpt a region, or set Version to 12 first.");
+        v7.Version = 12;
 
         new CasPresetResource(Key, v7.Data).Sculpts.Should().Equal(new CasPresetSculpt(5, null));
     }

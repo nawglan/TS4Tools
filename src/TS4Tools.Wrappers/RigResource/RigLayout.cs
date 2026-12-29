@@ -19,7 +19,8 @@ public enum RigLayout
     /// <summary>
     /// The layout that s4pi reads for major 4 (RigResource.cs lines 93-96 and 365-390): a skeleton name after the
     /// bones, and 11 info nodes and a slot info index in each IK chain. The reader gives this value only for a rig
-    /// that the compact layout does not read.
+    /// that the compact layout does not read. No game rig has it, so it is kept only (DECISIONS.md D-0026): at major 4
+    /// the writer takes it only for a rig that the reader gave this layout.
     /// </summary>
     Extended,
 

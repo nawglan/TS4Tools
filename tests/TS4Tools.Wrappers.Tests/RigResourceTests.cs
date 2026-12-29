@@ -246,7 +246,7 @@ public class RigResourceTests
         resource.Format.Should().Be(RigFormat.Clear);
         resource.Major.Should().Be(3, "all 19,206 non-empty rigs of the game are 3.1");
         resource.Minor.Should().Be(1);
-        resource.Layout.Should().Be(RigLayout.Compact, "a rig raised to major 4 gets the MorphMaker layout, the first reference for this format");
+        resource.Layout.Should().Be(RigLayout.Compact, "the layout of every game rig and of TS4 MorphMaker, the first reference for this format");
         resource.Bones.Should().BeEmpty();
         resource.IkChains.Should().BeEmpty();
     }
@@ -433,9 +433,10 @@ public class RigResourceTests
     [Fact]
     public void RigResource_NewNonAsciiNames_SerializeCharCount()
     {
-        var resource = new RigResource(new ResourceKey(RigResource.TypeId, 0, 0), ReadOnlyMemory<byte>.Empty);
-        resource.Major = 4;   // the skeleton name exists only from major version 4 on, in the extended layout
-        resource.Layout = RigLayout.Extended;
+        // The skeleton name exists only in the extended layout of major 4, which only a rig that was loaded with it
+        // writes (DECISIONS.md D-0026).
+        var resource = Extended42();
+        resource.IkChains.Clear();
         resource.SkeletonName = "é";
         resource.AddBone(new RigBone { Name = "é", Hash = 1 });
 
@@ -604,6 +605,21 @@ public class RigResourceTests
 
     private static RigResource Rig31() => new(new ResourceKey(RigResource.TypeId, 0, 0), Version31Rig());
 
+    // A rig that the reader gives the extended layout of s4pi (version 4.2, the name "IKTest", one long chain). Only
+    // such a rig writes that layout (DECISIONS.md D-0026).
+    private static RigResource Extended42(uint minor = 2)
+    {
+        byte[] data = CreateClearFormatRigWithIkChains();
+        data[4] = (byte)minor;
+        var rig = new RigResource(new ResourceKey(RigResource.TypeId, 0, 0), data);
+        rig.Layout.Should().Be(RigLayout.Extended);
+        return rig;
+    }
+
+    // The bytes of Version31Rig with another version.
+    private static byte[] Version31RigAs(uint major, uint minor) =>
+        [.. BitConverter.GetBytes(major), .. BitConverter.GetBytes(minor), .. Version31Rig().AsSpan(8)];
+
     private static void ReadsBack(RigResource rig)
     {
         var bytes = rig.Data.ToArray();
@@ -661,10 +677,7 @@ public class RigResourceTests
     [Fact]
     public void Writer_RefusesASkeletonNameLongerThanTheReaderAccepts()
     {
-        var rig = Rig31();
-        rig.Major = 4;
-        rig.Minor = 2;
-        rig.Layout = RigLayout.Extended;
+        var rig = Extended42();
         rig.SkeletonName = new string('s', 1025);
 
         var act = () => rig.Data;
@@ -722,15 +735,14 @@ public class RigResourceTests
     [InlineData(4u, 0u)]
     [InlineData(4u, 3u)]
     [InlineData(0x8EAF13DEu, 0u)]
-    public void Writer_CompactRigOfAnyVersion_ReadsBackAsClear(uint major, uint minor)
+    public void Writer_CompactRigOfAnyVersionLoadedWithIt_ReadsBackAsClear(uint major, uint minor)
     {
         // TS4 MorphMaker reads every RIG as the Clear format (RIG.cs lines 169-186), with no test of the version, and
         // the reader follows it (DECISIONS.md D-0024). s4pi (RigResource.cs lines 58-72) takes only 3 or 4 and 1 or 2 as
-        // Clear, and TS4Tools before this change refused to write any other version. 0x8EAF13DE.0 is the version that
-        // s4pi takes as wrapped Granny data.
-        var rig = Rig31();
-        rig.Major = major;
-        rig.Minor = minor;
+        // Clear. 0x8EAF13DE.0 is the version that s4pi takes as wrapped Granny data. A version other than 3.1 is kept
+        // only (DECISIONS.md D-0026), so the rig is loaded with it and then edited.
+        var rig = Read(Version31RigAs(major, minor));
+        rig.Bones[1].Hash = 0x55667788;
 
         var reread = ReadBack(rig);
 
@@ -738,7 +750,7 @@ public class RigResourceTests
         reread.Major.Should().Be(major);
         reread.Minor.Should().Be(minor);
         reread.Layout.Should().Be(RigLayout.Compact);
-        reread.Bones.Select(b => b.Name).Should().Equal("root", "child");
+        reread.Bones.Select(b => (b.Name, b.Hash)).Should().Equal(("root", 0xAABBCCDDu), ("child", 0x55667788u));
         reread.IkChains.Should().ContainSingle().Which.Bones.Should().Equal(0, 1, 0);
         ReadsBack(rig);
     }
@@ -747,21 +759,19 @@ public class RigResourceTests
     [InlineData(5u, 1u)]
     [InlineData(4u, 3u)]
     [InlineData(4u, 0u)]
-    public void Writer_ExtendedLayoutOfAVersionOtherThan41Or42_IsRefused(uint major, uint minor)
+    public void Writer_ExtendedRigChangedToAVersionOtherThanTheLoadedOne_IsRefused(uint major, uint minor)
     {
         // The reader reads the s4pi layout only for 4.1 and 4.2, the only versions that s4pi reads it for (RigResource.cs
-        // lines 58-72 and 93-96). For another version the writer would write a skeleton name and long chains that read
-        // back as compact chains or as raw Granny data.
-        var rig = Rig31();
+        // lines 58-72 and 93-96), and a version other than 3.1 is written only for a rig that was loaded with it.
+        var rig = Extended42();
+        rig.SkeletonName = "auRig";
         rig.Major = major;
         rig.Minor = minor;
-        rig.Layout = RigLayout.Extended;
-        rig.SkeletonName = "auRig";
 
         var act = () => rig.Data;
 
         act.Should().Throw<InvalidOperationException>().WithMessage(
-            $"RIG version {major}.{minor} with Layout Extended cannot be written: the reader takes the extended layout of s4pi only for version 4.1 and 4.2*Set Major to 4 and Minor to 1 or 2, or set Layout to RigLayout.Compact.");
+            $"RIG: the version is {major}.{minor} (Major {major}, Minor {minor}). The game has rigs of version 3.1 only, and TS4 MorphMaker writes no rig. Version {major}.{minor} is written only for a rig that was loaded with it. Set Major to 3 and Minor to 1, or set them back to 4 and 2, the version that the rig was loaded with.");
         rig.Major = 4;
         rig.Minor = 2;
         var reread = ReadBack(rig);
@@ -769,17 +779,34 @@ public class RigResourceTests
         reread.SkeletonName.Should().Be("auRig");
     }
 
-    [Fact]
-    public void Writer_Major5Compact_RefusesASkeletonName_AndOffersVersion42()
+    [Theory]
+    [InlineData(5u, 1u)]
+    [InlineData(4u, 2u)]
+    public void Writer_CompactRigOfAKeptVersionSetToExtended_IsRefused(uint major, uint minor)
     {
-        var rig = Rig31();
-        rig.Major = 5;
+        // The extended layout is kept only: a rig that the reader gave the compact layout does not get it, also at 4.2,
+        // where it would change the bytes.
+        var rig = Read(Version31RigAs(major, minor));
+        rig.Layout = RigLayout.Extended;
+
+        var act = () => rig.Data;
+
+        act.Should().Throw<InvalidOperationException>().WithMessage(
+            $"RIG: Layout is Extended at version {major}.{minor}. The game has rigs of the compact layout only, and TS4 MorphMaker writes no rig (it reads every rig with the compact layout). The extended layout is written only for a rig that was loaded with it. Set Layout to RigLayout.Compact, which stores no skeleton name and no long IK chain field.");
+        rig.Layout = RigLayout.Compact;
+        rig.Data.ToArray().Should().Equal(Version31RigAs(major, minor));
+    }
+
+    [Fact]
+    public void Writer_Major5Compact_RefusesASkeletonName_AndSaysWhichRigStoresIt()
+    {
+        var rig = Read(Version31RigAs(5, 1));
         rig.SkeletonName = "auRig";
 
         var act = () => rig.Data;
 
         act.Should().Throw<InvalidOperationException>().WithMessage(
-            "RIG version 5.1 with Layout Compact has no skeleton name, so the name \"auRig\" would be lost. Set Major to 4, Minor to 1 or 2 and Layout to RigLayout.Extended, or set SkeletonName to null.");
+            "RIG version 5.1 with Layout Compact has no skeleton name, so the name \"auRig\" would be lost. Only a rig that was loaded with Layout Extended stores it, so set SkeletonName to null.");
     }
 
     [Theory]
@@ -912,7 +939,7 @@ public class RigResourceTests
         var act = () => rig.Data;
 
         act.Should().Throw<InvalidOperationException>().WithMessage(
-            "RIG version 3.1 has no skeleton name, so the name \"auRig\" would be lost. Set Major to 4 (and Minor to 1 or 2) and Layout to RigLayout.Extended, or set SkeletonName to null.");
+            "RIG version 3.1 has no skeleton name, so the name \"auRig\" would be lost. Only a rig that was loaded with Layout Extended stores it, so set SkeletonName to null.");
     }
 
     [Fact]
@@ -924,7 +951,7 @@ public class RigResourceTests
         var act = () => rig.Data;
 
         act.Should().Throw<InvalidOperationException>().WithMessage(
-            "RIG IK chain 0: InfoNodeIndices[3] is 5, but RIG version 3.1 does not store the info nodes*Set Major to 4 (and Minor to 1 or 2) and Layout to RigLayout.Extended, or set InfoNodeIndices[3] to 0.");
+            "RIG IK chain 0: InfoNodeIndices[3] is 5, but RIG version 3.1 does not store the info nodes*Only a rig that was loaded with Layout Extended stores it, so set InfoNodeIndices[3] to 0.");
     }
 
     [Fact]
@@ -936,7 +963,7 @@ public class RigResourceTests
         var act = () => rig.Data;
 
         act.Should().Throw<InvalidOperationException>().WithMessage(
-            "RIG IK chain 1: SlotInfoIndex is -1, but RIG version 3.1 does not store it*Set Major to 4 (and Minor to 1 or 2) and Layout to RigLayout.Extended, or set SlotInfoIndex to 0.");
+            "RIG IK chain 1: SlotInfoIndex is -1, but RIG version 3.1 does not store it*Only a rig that was loaded with Layout Extended stores it, so set SlotInfoIndex to 0.");
     }
 
     [Fact]
@@ -960,20 +987,17 @@ public class RigResourceTests
     [InlineData(2u)]
     public void Writer_Major4_KeepsTheSkeletonNameAndTheLongChainFields(uint minor)
     {
-        // The first way out of each message: a 4.x rig with Layout Extended stores the name and the long chain (legacy
-        // RigResource.cs lines 139-144 and 392-418). The minor version gates no field.
-        var rig = NewRigWithChain();
+        // A 4.x rig with Layout Extended stores the name and the long chain (legacy RigResource.cs lines 139-144 and
+        // 392-418). The minor version gates no field. Only a rig that was loaded with that layout writes it
+        // (DECISIONS.md D-0026), so the rig is read from bytes.
+        var rig = Extended42(minor);
         rig.SkeletonName = "auRig";
         rig.IkChains[0].SlotInfoIndex = 7;
         rig.IkChains[0].InfoNodeIndices[0] = 5;
         rig.IkChains[0].InfoNodeIndices[10] = -1;
-        rig.Major = 4;
-        rig.Minor = minor;
-        rig.Layout = RigLayout.Extended;
 
         var reread = ReadBack(rig);
 
-        rig.Layout.Should().Be(RigLayout.Extended, "the caller chose it, because the default layout of a new rig is the MorphMaker layout");
         reread.Major.Should().Be(4);
         reread.Minor.Should().Be(minor);
         reread.Layout.Should().Be(RigLayout.Extended);
@@ -981,7 +1005,32 @@ public class RigResourceTests
         reread.IkChains[0].SlotInfoIndex.Should().Be(7);
         reread.IkChains[0].InfoNodeIndices[0].Should().Be(5);
         reread.IkChains[0].InfoNodeIndices[10].Should().Be(-1);
-        reread.IkChains[0].RootIndex.Should().Be(5);
+        reread.IkChains[0].RootIndex.Should().Be(103);
+    }
+
+    [Theory]
+    [InlineData(1u)]
+    [InlineData(2u)]
+    public void Writer_ExtendedRigChangedTo31_NamesTheWayBackToTheLoadedForm(uint minor)
+    {
+        // The first way out of the message of a rig that was loaded with the extended layout: its version and layout.
+        var rig = Extended42(minor);
+        rig.Major = 3;
+        rig.Minor = 1;
+
+        var act = () => rig.Data;
+
+        act.Should().Throw<InvalidOperationException>().WithMessage(
+            $"RIG version 3.1 has no skeleton name, so the name \"IKTest\" would be lost. Set Major to 4, Minor to {minor} and Layout to RigLayout.Extended, or set SkeletonName to null.");
+        rig.Major = 4;
+        rig.Minor = minor;
+        rig.Layout = RigLayout.Compact;
+        act.Should().Throw<InvalidOperationException>().WithMessage(
+            $"RIG version 4.{minor} with Layout Compact has no skeleton name, so the name \"IKTest\" would be lost. Set Layout to RigLayout.Extended, or set SkeletonName to null.");
+        rig.Layout = RigLayout.Extended;
+        byte[] expected = CreateClearFormatRigWithIkChains();
+        expected[4] = (byte)minor;
+        rig.Data.ToArray().Should().Equal(expected);
     }
 
     [Fact]
@@ -1045,9 +1094,7 @@ public class RigResourceTests
     [Fact]
     public void Writer_Major4_RefusesASkeletonNameWithALoneSurrogate_AndKeepsAPair()
     {
-        var rig = Rig31();
-        rig.Major = 4;
-        rig.Minor = 2;
+        var rig = Extended42();
         rig.SkeletonName = "rig\uD83D";
 
         var act = () => rig.Data;
@@ -1222,8 +1269,9 @@ public class RigResourceTests
         // The s4pi reading of the data of the test above (name of 4 NUL chars, one long chain with no bones,
         // InfoNodeIndices[9] = 2). Written with Layout Extended it gives the same bytes, which the reader takes as the
         // MorphMaker layout, so the writer refuses it.
-        var rig = Read(Rig42WithTail(0));
-        rig.Layout = RigLayout.Extended;
+        // A rig that the reader gives the extended layout (see the test above), because only such a rig writes it.
+        var rig = Read(Rig42WithTail(4, 0xFF, 0));
+        rig.Layout.Should().Be(RigLayout.Extended);
         rig.SkeletonName = "\0\0\0\0";
         var chain = new IkChain();
         chain.InfoNodeIndices[9] = 2;
@@ -1261,36 +1309,36 @@ public class RigResourceTests
     }
 
     [Fact]
-    public void Writer_NewRigRaisedToMajor4_WritesTheMorphMakerLayout_AndReadsBackCompact()
+    public void Writer_NewRigRaisedToMajor4_IsRefused()
     {
+        // No game rig has major 4 and TS4 MorphMaker writes no rig, so a new rig keeps 3.1 (DECISIONS.md D-0026).
         var rig = NewRigWithChain();
         rig.Major = 4;
 
-        rig.Layout.Should().Be(RigLayout.Compact);
+        var act = () => rig.Data;
+
+        act.Should().Throw<InvalidOperationException>().WithMessage(
+            "RIG: the version is 4.1 (Major 4, Minor 1). The game has rigs of version 3.1 only, and TS4 MorphMaker writes no rig. Version 4.1 is written only for a rig that was loaded with it. Set Major to 3 and Minor to 1.");
+        rig.Major = 3;
+        ReadBack(rig).Major.Should().Be(3);
+    }
+
+    [Fact]
+    public void Writer_LoadedMajor4CompactRig_WritesTheMorphMakerLayoutAfterAnEdit_AndReadsBackCompact()
+    {
+        var rig = Read(Version31Rig(major: 4));
+        rig.Bones.RemoveAt(1);
+        rig.IkChains.Clear();
+        rig.AddIkChain(new IkChain { RootIndex = 5 });
+
         byte[] data = rig.Data.ToArray();
 
-        data.Length.Should().Be(12 + 61 + 4 + 16);
+        // header 12 + bone (60 + 4 name bytes) + IK count 4 + short chain 16: no skeleton name, no info nodes
+        data.Length.Should().Be(12 + 64 + 4 + 16);
         var reread = Read(data);
         reread.Major.Should().Be(4);
         reread.Layout.Should().Be(RigLayout.Compact);
         reread.SkeletonName.Should().BeNull();
-        reread.IkChains[0].RootIndex.Should().Be(5);
-        reread.Data.ToArray().Should().Equal(data);
-    }
-
-    [Fact]
-    public void Writer_NewMajor4CompactRig_WritesTheMorphMakerLayout_AndReadsBackCompact()
-    {
-        var rig = NewRigWithChain();
-        rig.Major = 4;
-        rig.Layout = RigLayout.Compact;
-
-        byte[] data = rig.Data.ToArray();
-
-        // header 12 + bone (60 + 1 name byte) + IK count 4 + short chain 16: no skeleton name, no info nodes
-        data.Length.Should().Be(12 + 61 + 4 + 16);
-        var reread = Read(data);
-        reread.Layout.Should().Be(RigLayout.Compact);
         reread.IkChains[0].RootIndex.Should().Be(5);
         reread.Data.ToArray().Should().Equal(data);
     }
@@ -1304,11 +1352,12 @@ public class RigResourceTests
         var act = () => rig.Data;
 
         act.Should().Throw<InvalidOperationException>().WithMessage(
-            "RIG version 4.1 with Layout Compact has no skeleton name, so the name \"auRig\" would be lost. Set Layout to RigLayout.Extended, or set SkeletonName to null.");
+            "RIG version 4.1 with Layout Compact has no skeleton name, so the name \"auRig\" would be lost. Only a rig that was loaded with Layout Extended stores it, so set SkeletonName to null.");
         rig.Layout = RigLayout.Extended;
-        var reread = ReadBack(rig);
-        reread.Layout.Should().Be(RigLayout.Extended);
-        reread.SkeletonName.Should().Be("auRig");
+        act.Should().Throw<InvalidOperationException>().WithMessage("RIG: Layout is Extended at version 4.1*loaded with it*");
+        rig.Layout = RigLayout.Compact;
+        rig.SkeletonName = null;
+        rig.Data.ToArray().Should().Equal(Version31Rig(major: 4));
     }
 
     [Fact]
@@ -1320,29 +1369,37 @@ public class RigResourceTests
         var infoNode = () => rig.Data;
 
         infoNode.Should().Throw<InvalidOperationException>().WithMessage(
-            "RIG IK chain 0: InfoNodeIndices[10] is 3, but RIG version 4.1 with Layout Compact does not store the info nodes, so the value would be lost. Set Layout to RigLayout.Extended, or set InfoNodeIndices[10] to 0.");
+            "RIG IK chain 0: InfoNodeIndices[10] is 3, but RIG version 4.1 with Layout Compact does not store the info nodes, so the value would be lost. Only a rig that was loaded with Layout Extended stores it, so set InfoNodeIndices[10] to 0.");
         rig.IkChains[0].InfoNodeIndices[10] = 0;
         rig.IkChains[0].SlotInfoIndex = 9;
 
         var slotInfo = () => rig.Data;
 
         slotInfo.Should().Throw<InvalidOperationException>().WithMessage(
-            "RIG IK chain 0: SlotInfoIndex is 9, but RIG version 4.1 with Layout Compact does not store it, so the value would be lost. Set Layout to RigLayout.Extended, or set SlotInfoIndex to 0.");
-        rig.Layout = RigLayout.Extended;
-        ReadBack(rig).IkChains[0].SlotInfoIndex.Should().Be(9);
+            "RIG IK chain 0: SlotInfoIndex is 9, but RIG version 4.1 with Layout Compact does not store it, so the value would be lost. Only a rig that was loaded with Layout Extended stores it, so set SlotInfoIndex to 0.");
+        rig.IkChains[0].SlotInfoIndex = 0;
+        rig.Data.ToArray().Should().Equal(Version31Rig(major: 4));
     }
 
     [Fact]
-    public void Writer_Major3Compact_NamesBothStepsThatKeepTheValue()
+    public void Writer_NewRigWithASkeletonName_NamesTheStepThatWorks_InBothLayouts()
     {
+        // Below major 4 the layout changes nothing, so a new rig with Layout Extended writes as the compact one.
         var rig = NewRigWithChain();
-        rig.Layout = RigLayout.Compact;
         rig.SkeletonName = "auRig";
+        foreach (var layout in new[] { RigLayout.Compact, RigLayout.Extended })
+        {
+            rig.Layout = layout;
+            var act = () => rig.Data;
 
-        var act = () => rig.Data;
+            act.Should().Throw<InvalidOperationException>().WithMessage(
+                "RIG version 3.1 has no skeleton name, so the name \"auRig\" would be lost. Only a rig that was loaded with Layout Extended stores it, so set SkeletonName to null.");
+        }
 
-        act.Should().Throw<InvalidOperationException>().WithMessage(
-            "RIG version 3.1 has no skeleton name, so the name \"auRig\" would be lost. Set Major to 4 (and Minor to 1 or 2) and Layout to RigLayout.Extended, or set SkeletonName to null.");
+        rig.SkeletonName = null;
+        byte[] extended = rig.Data.ToArray();
+        rig.Layout = RigLayout.Compact;
+        rig.Data.ToArray().Should().Equal(extended);
     }
 
     [Fact]
@@ -1355,5 +1412,149 @@ public class RigResourceTests
 
         act.Should().Throw<InvalidOperationException>().WithMessage(
             "RIG Layout 7 is not a member of RigLayout. Set Layout to RigLayout.Extended or RigLayout.Compact.");
+    }
+
+    // Kept-only forms (DECISIONS.md D-0026): every game rig is a Clear rig of version 3.1 with the compact layout, and
+    // TS4 MorphMaker writes no rig. Another version, the extended layout of major 4 and raw Granny data are written
+    // only for a rig that was loaded with them.
+
+    [Theory]
+    [InlineData(5u, 1u)]
+    [InlineData(3u, 2u)]
+    [InlineData(4u, 1u)]
+    [InlineData(0u, 0u)]
+    public void KeptOnlyVersion_LoadedWithIt_GivesBackItsBytes_AfterAnEditAndAfterAChangeAwayAndBack(uint major, uint minor)
+    {
+        byte[] data = Version31RigAs(major, minor);
+        var rig = Read(data);
+
+        rig.Data.ToArray().Should().Equal(data);
+
+        rig.Bones[0].Hash = 0x01020304;
+        byte[] edited = (byte[])data.Clone();
+        // The hash of bone 0: header 12, then position, orientation and scaling (40), the name (4 + 4), two indices (8).
+        BitConverter.TryWriteBytes(edited.AsSpan(12 + 40 + 8 + 8), 0x01020304u);
+        rig.Data.ToArray().Should().Equal(edited);
+
+        rig.Major = 3;
+        rig.Minor = 1;
+        rig.Data.ToArray().Should().Equal([.. Version31RigAs(3, 1).AsSpan(0, 8), .. edited.AsSpan(8)]);
+        rig.Major = major;
+        rig.Minor = minor;
+        rig.Data.ToArray().Should().Equal(edited);
+    }
+
+    [Theory]
+    [InlineData(5u, 1u)]
+    [InlineData(3u, 2u)]
+    [InlineData(4u, 1u)]
+    [InlineData(4u, 2u)]
+    [InlineData(2u, 1u)]
+    [InlineData(0u, 0u)]
+    public void KeptOnlyVersion_NewRigOrGameRig_IsRefusedByTheWriter(uint major, uint minor)
+    {
+        foreach (var rig in new[] { NewRigWithChain(), Rig31() })
+        {
+            rig.Major = major;
+            rig.Minor = minor;
+
+            var act = () => rig.Data;
+
+            act.Should().Throw<InvalidOperationException>().WithMessage(
+                $"RIG: the version is {major}.{minor} (Major {major}, Minor {minor}). The game has rigs of version 3.1 only, and TS4 MorphMaker writes no rig. Version {major}.{minor} is written only for a rig that was loaded with it. Set Major to 3 and Minor to 1.");
+        }
+    }
+
+    [Fact]
+    public void KeptOnlyVersion_RigLoadedWithAnotherKeptVersion_IsRefused_AndTheMessageNamesTheLoadedVersion()
+    {
+        var rig = Read(Version31RigAs(5, 1));
+        rig.Major = 4;
+        rig.Minor = 0;
+
+        var act = () => rig.Data;
+
+        act.Should().Throw<InvalidOperationException>().WithMessage(
+            "RIG: the version is 4.0 (Major 4, Minor 0). The game has rigs of version 3.1 only, and TS4 MorphMaker writes no rig. Version 4.0 is written only for a rig that was loaded with it. Set Major to 3 and Minor to 1, or set them back to 5 and 1, the version that the rig was loaded with.");
+    }
+
+    [Fact]
+    public void Version31_IsWrittenForARigLoadedWithAKeptOnlyVersion()
+    {
+        var rig = Read(Version31RigAs(5, 1));
+        rig.Major = 3;
+        rig.Minor = 1;
+
+        rig.Data.ToArray().Should().Equal(Version31Rig());
+    }
+
+    [Fact]
+    public void KeptOnlyExtendedLayout_LoadedWithIt_GivesBackItsBytes_AfterAnEditAndAfterAChangeAwayAndBack()
+    {
+        byte[] data = CreateClearFormatRigWithIkChains();
+        var rig = Read(data);
+
+        rig.Data.ToArray().Should().Equal(data);
+
+        rig.IkChains[0].RootIndex = 7;
+        byte[] edited = (byte[])data.Clone();
+        BitConverter.TryWriteBytes(edited.AsSpan(edited.Length - 4), 7);
+        rig.Data.ToArray().Should().Equal(edited);
+
+        rig.Layout = RigLayout.Compact;
+        rig.Layout = RigLayout.Extended;
+        rig.Data.ToArray().Should().Equal(edited);
+    }
+
+    [Fact]
+    public void KeptOnlyExtendedLayout_LoadedRigCanChangeToTheCompactLayout()
+    {
+        // The way out of the layout message: Compact, with the fields that it does not store at their empty values.
+        var rig = Read(CreateClearFormatRigWithIkChains());
+        rig.Layout = RigLayout.Compact;
+        rig.SkeletonName = null;
+        rig.IkChains[0].SlotInfoIndex = 0;
+        Array.Clear(rig.IkChains[0].InfoNodeIndices);
+
+        var reread = ReadBack(rig);
+
+        reread.Layout.Should().Be(RigLayout.Compact);
+        reread.IkChains[0].Bones.Should().Equal(0, 1);
+        reread.IkChains[0].RootIndex.Should().Be(103);
+    }
+
+    [Fact]
+    public void SetRawGrannyData_OnANewRigOrAClearRig_IsRefused()
+    {
+        foreach (var rig in new[] { NewRigWithChain(), Rig31(), Extended42() })
+        {
+            byte[] before = rig.Data.ToArray();
+
+            var act = () => rig.SetRawGrannyData(CreateRawGrannyRig());
+
+            act.Should().Throw<InvalidOperationException>().WithMessage(
+                "RIG: SetRawGrannyData makes the rig raw Granny data. The game has Clear rigs only, and TS4 MorphMaker writes no rig and reads every rig as the Clear format. Raw Granny data is written only for a rig that was loaded as raw Granny data. Edit the bones and IK chains of this Clear rig, or make a new RigResource from the raw bytes.");
+            rig.Format.Should().Be(RigFormat.Clear);
+            rig.Data.ToArray().Should().Equal(before);
+        }
+
+        // The second way out: a new resource from raw bytes is a rig that was loaded as raw Granny data.
+        Read(CreateRawGrannyRig()).Format.Should().Be(RigFormat.RawGranny);
+    }
+
+    [Fact]
+    public void SetRawGrannyData_OnARigLoadedAsRawOrWrappedGrannyData_IsTaken()
+    {
+        byte[] other = [0x47, 0x52, 0x41, 0x4E, 0x4E, 0x59, 0x32, 0x00, 0x09, 0x08];
+        foreach (var data in new[] { CreateRawGrannyRig(), CreateWrappedGrannyRig(), [0x01, 0x02, 0x03] })
+        {
+            var rig = Read(data);
+            rig.Data.ToArray().Should().Equal(data);
+
+            rig.SetRawGrannyData(other);
+
+            rig.Format.Should().Be(RigFormat.RawGranny);
+            rig.Data.ToArray().Should().Equal(other);
+        }
     }
 }

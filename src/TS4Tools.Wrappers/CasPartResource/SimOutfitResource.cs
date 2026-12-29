@@ -31,6 +31,9 @@ namespace TS4Tools.Wrappers.CasPartResource;
 /// <item>0x26: each outfit's two flag words become a uint32-counted list (<see cref="OutfitUnknownReference.OutfitFlagsArray"/>).</item>
 /// </list>
 /// Versions not present in the game (0x19, 0x1A, 0x1D-0x1F, 0x22-0x24) and anything above 0x26 are refused.
+/// <para>The legacy layout versions that no game file has (0x00-0x11 and 0x13) are kept only: they are read, and a
+/// resource that was loaded with one of them is written with it, but the writer refuses them for any other resource
+/// (see <see cref="Version"/>).</para>
 /// </summary>
 public sealed class SimOutfitResource : TypedResource
 {
@@ -68,7 +71,22 @@ public sealed class SimOutfitResource : TypedResource
     /// <summary>
     /// Resource version.
     /// </summary>
+    /// <remarks>
+    /// <para>The game has the versions 0x12, 0x14, 0x15 to 0x18, 0x1B, 0x1C, 0x20, 0x21, 0x25 and 0x26. TS4 MorphMaker
+    /// makes no sim outfit (its SIMO class is empty, legacy_references/TS4MorphMaker/src/SIMO.cs lines 25-27), so the
+    /// game alone decides. The other versions of the legacy layout (0x00 to 0x11 and 0x13) are kept only: a resource
+    /// that was loaded with one of them keeps it, gives back its bytes and can be edited and saved with it, or set to a
+    /// version of the game and back. The setter takes any value, so the order of the edits does not matter
+    /// (DECISIONS.md D-0025). The writer refuses, when <see cref="TypedResource.Data"/> is read, a version that has no
+    /// layout, and a kept-only version that the resource was not loaded with (a new resource was loaded with none),
+    /// with <see cref="InvalidOperationException"/>.</para>
+    /// <para>A new resource has the version 0x14, the newest version of the legacy layout.</para>
+    /// </remarks>
     public uint Version { get; set; }
+
+    // The version that the reader gave, or null for a new resource. A kept-only version is written only when it is
+    // this one (DECISIONS.md D-0026).
+    private uint? _loadedVersion;
 
     /// <summary>
     /// Unknown float value 1.
@@ -275,6 +293,11 @@ public sealed class SimOutfitResource : TypedResource
     public static bool IsSupportedVersion(uint version) =>
         version <= LegacyMaxVersion || version is 0x15 or 0x16 or 0x17 or 0x18 or 0x1B or 0x1C or 0x20 or 0x21 or 0x25 or 0x26;
 
+    // The versions of the game: 0x12, 0x14 and every newer version that the wrapper reads. The other legacy layout
+    // versions (0x00-0x11, 0x13) are kept only (DECISIONS.md D-0026).
+    private static bool IsGameVersion(uint version) =>
+        version is 0x12 or 0x14 || (version > LegacyMaxVersion && IsSupportedVersion(version));
+
     /// <summary>Size of <see cref="Unknown13"/> for a version.</summary>
     internal static int Unknown13Size(uint version) => version >= VersionPronouns ? 12 : 9;
 
@@ -291,6 +314,7 @@ public sealed class SimOutfitResource : TypedResource
 
         // Source: SimOutfitResource.cs lines 70-71
         Version = BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
+        _loadedVersion = Version;
         offset += 4;
         if (!IsSupportedVersion(Version))
             throw new UnsupportedResourceVersionException("SimOutfit", Version, MaxSupportedVersion);
@@ -546,6 +570,13 @@ public sealed class SimOutfitResource : TypedResource
         uint version = Version;
         if (!IsSupportedVersion(version))
             throw new InvalidOperationException($"SimOutfit version 0x{version:X} has no known layout and cannot be written.");
+        // Planned difference from legacy: s4pi (SimOutfitResource.cs lines 129 and 461) writes any version with its one
+        // layout, and TS4 MorphMaker writes no sim outfit (SIMO.cs lines 25-27). This writer refuses a version of the
+        // legacy layout that no game file has, unless the resource was loaded with it, because TS4Tools does not write
+        // a form that neither the game nor TS4 MorphMaker makes (DECISIONS.md D-0026).
+        if (!IsGameVersion(version) && version != _loadedVersion)
+            throw new InvalidOperationException(
+                $"SimOutfit: Version is 0x{version:X}. The game has sim outfits of version 0x12, 0x14, 0x15 to 0x18, 0x1B, 0x1C, 0x20, 0x21, 0x25 and 0x26, and TS4 MorphMaker makes no sim outfit. Version 0x{version:X} is written only for a sim outfit that was loaded with it. Set Version to one of the versions of the game, for example 0x14 (the same layout).");
         if (version >= VersionPronouns)
             ValidatePronounsForWrite();
         int unknown13Size = Unknown13Size(version);
@@ -799,9 +830,16 @@ public sealed class SimOutfitResource : TypedResource
     }
 
     /// <inheritdoc/>
+    /// <remarks>
+    /// Planned difference from legacy: s4pi gives a new resource the version 0 (SimOutfitResource.cs lines 32 and 63),
+    /// and TS4Tools 0.7.0 gave it 1. No game file has either version, and the writer refuses both for a resource that
+    /// was not loaded with them (DECISIONS.md D-0026), so a new resource has 0x14: the newest version of the same
+    /// legacy layout, which the game has.
+    /// </remarks>
     protected override void InitializeDefaults()
     {
-        Version = 1;
+        Version = LegacyMaxVersion;
+        _loadedVersion = null;
         Unknown10 = new byte[24];
         Unknown12 = new byte[16];
         Unknown13 = new byte[9];

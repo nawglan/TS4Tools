@@ -67,59 +67,77 @@ public sealed class RigResource : TypedResource
 
     private byte[] _rawGrannyData = [];
 
+    // What the reader gave, for the forms that are kept only (DECISIONS.md D-0026): the version of a Clear rig (null
+    // for a new rig and for raw Granny data), whether the reader took the extended layout, and whether it gave raw or
+    // wrapped Granny data. A kept-only form is written only for a rig that was loaded with it.
+    private (uint Major, uint Minor)? _loadedVersion;
+    private bool _loadedExtended;
+    private bool _loadedRaw;
+
     /// <summary>
     /// The format of this rig resource. The reader gives <see cref="RigFormat.Clear"/> for every rig that the Clear
     /// reading reads, of any version, and <see cref="RigFormat.RawGranny"/> or <see cref="RigFormat.WrappedGranny"/>
     /// only for data that the Clear reading does not read.
     /// </summary>
     /// <remarks>
-    /// <see cref="SetRawGrannyData"/> sets <see cref="RigFormat.RawGranny"/> for any data, also for data that the
-    /// Clear reading reads. The writer then refuses such data (see the remarks of <see cref="SetRawGrannyData"/>).
+    /// Every rig of the game is <see cref="RigFormat.Clear"/>, so raw Granny data is kept only: only a rig that the
+    /// reader gave as <see cref="RigFormat.RawGranny"/> or <see cref="RigFormat.WrappedGranny"/> takes
+    /// <see cref="SetRawGrannyData"/>, and no call makes a Clear rig raw (DECISIONS.md D-0026). On such a rig,
+    /// <see cref="SetRawGrannyData"/> sets <see cref="RigFormat.RawGranny"/> for any data, and the writer refuses data
+    /// that would not read back as raw Granny data (see the remarks of <see cref="SetRawGrannyData"/>).
     /// </remarks>
     public RigFormat Format { get; private set; } = RigFormat.Clear;
 
     /// <summary>
-    /// Major version. The game has only 3 (all 19,206 non-empty rigs are 3.1). The reader and the writer take any
-    /// version with the compact layout, as TS4 MorphMaker does. The extended layout of s4pi exists only for 4.1 and
-    /// 4.2. Only valid for Clear format.
+    /// Major version. The game has only 3 (all 19,206 non-empty rigs are 3.1). The reader takes any version with the
+    /// compact layout, as TS4 MorphMaker does. The writer takes 3.1, and another version only for a rig that was loaded
+    /// with exactly that <see cref="Major"/> and <see cref="Minor"/>. The extended layout of s4pi exists only for 4.1
+    /// and 4.2. Only valid for Clear format.
     /// </summary>
     /// <remarks>
-    /// Planned difference from legacy: s4pi (RigResource.cs lines 41-42) starts a new rig at 4.2. This code starts it
-    /// at 3.1, the one version that game files have. A 4.2 rig of the s4pi layout has a skeleton name and 11 info
+    /// <para>Planned difference from legacy: s4pi (RigResource.cs lines 41-42) starts a new rig at 4.2. This code starts
+    /// it at 3.1, the one version that game files have. A 4.2 rig of the s4pi layout has a skeleton name and 11 info
     /// nodes in each IK chain, a layout that no game file has. Whether the game reads a rig of version 4.2 is not
-    /// verified. To keep a skeleton name or the long IK chain fields, set Major to 4 (and Minor to 1 or 2), with
-    /// <see cref="Layout"/> <see cref="RigLayout.Extended"/> (the default is <see cref="RigLayout.Compact"/>). Below major 4 the writer refuses them when <see cref="TypedResource.Data"/> is read (for example by <c>package.ReplaceResource</c>),
-    /// with <see cref="InvalidOperationException"/>. The setter does not refuse a version, so the order in which a
-    /// caller sets the version and these fields does not matter (DECISIONS.md D-0025). The minor version gates no
-    /// field.
+    /// verified.</para>
+    /// <para>Planned difference from legacy: s4pi (RigResource.cs lines 591-593) and the TS4Tools writer up to issue
+    /// #396 write any version. TS4 MorphMaker writes no rig (legacy_references/TS4MorphMaker/src/RIG.cs reads rigs
+    /// only), and every game rig is 3.1, so any other version is kept only: a rig that was loaded with it keeps it,
+    /// gives back its bytes and can be edited and saved with it, or set to 3.1 and back. For any other rig (a new rig
+    /// too) the writer refuses a version other than 3.1 when <see cref="TypedResource.Data"/> is read (for example by
+    /// <c>package.ReplaceResource</c>), with <see cref="InvalidOperationException"/> (DECISIONS.md D-0026). So a
+    /// skeleton name and the long IK chain fields, which only major 4 with <see cref="RigLayout.Extended"/> stores, can
+    /// be kept only on a rig that was loaded with that layout. The setter does not refuse a version, so the order in
+    /// which a caller sets the version and these fields does not matter (DECISIONS.md D-0025).</para>
     /// </remarks>
     public uint Major { get; set; } = DefaultMajor;
 
     /// <summary>
-    /// Minor version. The game has only 1 (all 19,206 non-empty rigs are 3.1). The reader and the writer take any
-    /// value. Only valid for Clear format.
+    /// Minor version. The game has only 1 (all 19,206 non-empty rigs are 3.1). The reader takes any value. The writer
+    /// takes 3.1, and another version only for a rig that was loaded with it (see <see cref="Major"/>). The minor
+    /// version gates no field. Only valid for Clear format.
     /// </summary>
     public uint Minor { get; set; } = DefaultMinor;
 
     /// <summary>
     /// The layout of a rig of version 4.1 or 4.2: <see cref="RigLayout.Extended"/> (skeleton name and long IK chains,
     /// as s4pi reads it) or <see cref="RigLayout.Compact"/> (neither, as TS4 MorphMaker reads it). Below major 4 the
-    /// value changes nothing, because both layouts are the same there. Any other version has only the compact layout:
-    /// the writer refuses <see cref="RigLayout.Extended"/> for a major above 4, or for major 4 with a minor other than
-    /// 1 or 2, because the reader would read that rig with the compact layout or as raw Granny data.
+    /// value changes nothing, because both layouts are the same there. Any other version has only the compact layout.
     /// </summary>
     /// <remarks>
-    /// The reader sets <see cref="RigLayout.Extended"/> only for a 4.1 or 4.2 rig that the compact layout does not read
-    /// to the end of the data and that the extended layout reads (see <see cref="ParseClear"/>). Every other rig, and
-    /// a new rig, has <see cref="RigLayout.Compact"/>, the layout of TS4 MorphMaker, so a rig that a caller raises to
-    /// major 4 gets that layout. Planned difference from legacy: s4pi (RigResource.cs lines 93-96, 365-390) and
-    /// TS4Tools 0.7.0 write a major 4 rig in the extended layout only. Set the value to
-    /// <see cref="RigLayout.Extended"/> to write a major 4 rig with a skeleton name and long IK chains.
+    /// <para>The reader sets <see cref="RigLayout.Extended"/> only for a 4.1 or 4.2 rig that the compact layout does
+    /// not read to the end of the data and that the extended layout reads (see <see cref="ParseClear"/>). Every other
+    /// rig, and a new rig, has <see cref="RigLayout.Compact"/>, the layout of TS4 MorphMaker and of every game
+    /// rig.</para>
+    /// <para>Planned difference from legacy: s4pi (RigResource.cs lines 93-96, 365-390) and TS4Tools 0.7.0 write a
+    /// major 4 rig in the extended layout only. No game rig has that layout, and TS4 MorphMaker writes no rig, so
+    /// <see cref="RigLayout.Extended"/> is kept only (DECISIONS.md D-0026): at a version where it changes the bytes
+    /// (major 4), the writer refuses it with <see cref="InvalidOperationException"/> unless the reader gave the rig
+    /// that layout. A rig that was loaded with it keeps it and can be set to <see cref="RigLayout.Compact"/> and back.
     /// With <see cref="RigLayout.Compact"/> the writer refuses a <see cref="SkeletonName"/> that is not null or empty
     /// and an IK chain field of the long form that is not 0, as it does below major 4. The setter does not refuse a
-    /// value, so the order of the edits does not matter (DECISIONS.md D-0025). The writer refuses a value that is not
-    /// a member of <see cref="RigLayout"/>, and extended data that the compact layout also reads (see
-    /// <see cref="Serialize"/>).
+    /// value, so the order of the edits does not matter (DECISIONS.md D-0025). The writer also refuses a value that is
+    /// not a member of <see cref="RigLayout"/>, and extended data that the compact layout also reads (see
+    /// <see cref="Serialize"/>).</para>
     /// </remarks>
     public RigLayout Layout { get; set; } = RigLayout.Compact;
 
@@ -188,6 +206,7 @@ public sealed class RigResource : TypedResource
             // Too short to determine format, treat as raw
             Format = RigFormat.RawGranny;
             _rawGrannyData = data.ToArray();
+            _loadedRaw = true;
             return;
         }
 
@@ -201,6 +220,7 @@ public sealed class RigResource : TypedResource
             // Clear format - native parsed. A rig that fits neither layout is a parse error, as in s4pi.
             Format = RigFormat.Clear;
             ParseClear(data);
+            RememberLoadedClear();
             return;
         }
 
@@ -210,6 +230,7 @@ public sealed class RigResource : TypedResource
         {
             Format = RigFormat.Clear;
             ParseClear(data);
+            RememberLoadedClear();
             return;
         }
         catch (ResourceFormatException)
@@ -229,6 +250,14 @@ public sealed class RigResource : TypedResource
             Format = RigFormat.RawGranny;
             ParseRawGranny(data);
         }
+        _loadedRaw = true;
+    }
+
+    // The forms of a Clear rig that the reader gave, which the writer takes even when they are kept only (D-0026).
+    private void RememberLoadedClear()
+    {
+        _loadedVersion = (Major, Minor);
+        _loadedExtended = Layout == RigLayout.Extended;
     }
 
     // s4pi takes a rig as the Clear format only for these versions (RigResource.cs lines 58-72).
@@ -563,15 +592,28 @@ public sealed class RigResource : TypedResource
     /// <see cref="Parse"/>). It refuses the extended layout for major 4 with a minor other than 1 or 2 and for a major
     /// above 4: the reader reads the extended layout only for 4.1 and 4.2, as s4pi does, so such a rig would read back
     /// with other values or as raw Granny data. Below major 4 the layout changes nothing.
+    /// <para>Planned difference from legacy: neither s4pi nor TS4 MorphMaker (which writes no rig) refuses a version or
+    /// a layout. This writer refuses a version other than 3.1 and the extended layout of major 4 unless the rig was
+    /// loaded with exactly that form, because no game rig has them and TS4Tools does not write a form that neither the
+    /// game nor TS4 MorphMaker makes (DECISIONS.md D-0026). Every game rig is 3.1 with the compact layout.</para>
     /// </remarks>
     private void ValidateClear()
     {
         if (Layout is not (RigLayout.Extended or RigLayout.Compact))
             throw new InvalidOperationException(
                 $"RIG Layout {(int)Layout} is not a member of RigLayout. Set Layout to RigLayout.Extended or RigLayout.Compact.");
+        // Planned difference from legacy (see the remarks): kept-only forms. DECISIONS.md D-0026.
+        if ((Major, Minor) != (DefaultMajor, DefaultMinor) && (Major, Minor) != _loadedVersion)
+            throw new InvalidOperationException(
+                $"RIG: the version is {Major}.{Minor} (Major {Major}, Minor {Minor}). The game has rigs of version 3.1 only, and TS4 MorphMaker writes no rig. Version {Major}.{Minor} is written only for a rig that was loaded with it. Set Major to 3 and Minor to 1{LoadedVersionChoice()}.");
+        if (HasLongFields && !_loadedExtended)
+            throw new InvalidOperationException(
+                $"RIG: Layout is Extended at version {Major}.{Minor}. The game has rigs of the compact layout only, and TS4 MorphMaker writes no rig (it reads every rig with the compact layout). The extended layout is written only for a rig that was loaded with it. Set Layout to RigLayout.Compact, which stores no skeleton name and no long IK chain field.");
+        // A rig that was loaded with the extended layout has the version 4.1 or 4.2, so after the checks above this
+        // holds. It stays as a guard of the reader rule: the reader takes the extended layout only for 4.1 and 4.2.
         if (HasLongFields && !S4piReadsExtended(Major, Minor))
             throw new InvalidOperationException(
-                $"RIG version {Major}.{Minor} with Layout Extended cannot be written: the reader takes the extended layout of s4pi only for version 4.1 and 4.2, as s4pi does, and reads every other version with the compact layout of TS4 MorphMaker, so the rig would read back with other values. Set Major to 4 and Minor to 1 or 2, or set Layout to RigLayout.Compact.");
+                $"RIG version {Major}.{Minor} with Layout Extended cannot be written: the reader takes the extended layout of s4pi only for version 4.1 and 4.2, as s4pi does, and reads every other version with the compact layout of TS4 MorphMaker, so the rig would read back with other values. Set Layout to RigLayout.Compact.");
         if (Bones.Count > MaxBoneCount)
             throw new InvalidOperationException(
                 $"RIG has {Bones.Count} bones but the reader accepts at most {MaxBoneCount}. Remove bones.");
@@ -585,7 +627,7 @@ public sealed class RigResource : TypedResource
             CheckName(SkeletonName, "skeleton name");
         else if (!string.IsNullOrEmpty(SkeletonName))
             throw new InvalidOperationException(
-                $"{RigWithNoLongFields()} has no skeleton name, so the name \"{Preview(SkeletonName)}\" would be lost. {KeepLongFields()}, or set SkeletonName to null.");
+                $"{RigWithNoLongFields()} has no skeleton name, so the name \"{Preview(SkeletonName)}\" would be lost. {KeepLongFieldsOr("set SkeletonName to null")}.");
 
         if (IkChains.Count > MaxIkChainCount)
             throw new InvalidOperationException(
@@ -617,12 +659,12 @@ public sealed class RigResource : TypedResource
         {
             if (chain.InfoNodeIndices[n] != 0)
                 throw new InvalidOperationException(
-                    $"RIG IK chain {index}: InfoNodeIndices[{n}] is {chain.InfoNodeIndices[n]}, but {RigWithNoLongFields()} does not store the info nodes, so the value would be lost. {KeepLongFields()}, or set InfoNodeIndices[{n}] to 0.");
+                    $"RIG IK chain {index}: InfoNodeIndices[{n}] is {chain.InfoNodeIndices[n]}, but {RigWithNoLongFields()} does not store the info nodes, so the value would be lost. {KeepLongFieldsOr($"set InfoNodeIndices[{n}] to 0")}.");
         }
 
         if (chain.SlotInfoIndex != 0)
             throw new InvalidOperationException(
-                $"RIG IK chain {index}: SlotInfoIndex is {chain.SlotInfoIndex}, but {RigWithNoLongFields()} does not store it, so the value would be lost. {KeepLongFields()}, or set SlotInfoIndex to 0.");
+                $"RIG IK chain {index}: SlotInfoIndex is {chain.SlotInfoIndex}, but {RigWithNoLongFields()} does not store it, so the value would be lost. {KeepLongFieldsOr("set SlotInfoIndex to 0")}.");
     }
 
     // Names a rig that stores no skeleton name and only short IK chains. Below major 4 the version says it. From
@@ -630,14 +672,22 @@ public sealed class RigResource : TypedResource
     private string RigWithNoLongFields() =>
         Major >= 4 ? $"RIG version {Major}.{Minor} with Layout Compact" : $"RIG version {Major}.{Minor}";
 
-    // The step that keeps the skeleton name and the long IK chain fields.
-    private string KeepLongFields() => (Major >= 4, Layout == RigLayout.Extended) switch
+    // The end of the version message: the kept-only version that the rig was loaded with is a choice too.
+    private string LoadedVersionChoice() =>
+        _loadedVersion is { } loaded && loaded != (DefaultMajor, DefaultMinor)
+            ? $", or set them back to {loaded.Major} and {loaded.Minor}, the version that the rig was loaded with"
+            : "";
+
+    // The step that keeps the skeleton name and the long IK chain fields, or the other remedy. Only a rig that was
+    // loaded with the extended layout (version 4.1 or 4.2) can store them (D-0026).
+    private string KeepLongFieldsOr(string remedy)
     {
-        (true, _) when S4piReadsExtended(Major, Minor) => "Set Layout to RigLayout.Extended",
-        (true, _) => "Set Major to 4, Minor to 1 or 2 and Layout to RigLayout.Extended",
-        (false, true) => "Set Major to 4 (and Minor to 1 or 2)",
-        (false, false) => "Set Major to 4 (and Minor to 1 or 2) and Layout to RigLayout.Extended",
-    };
+        if (_loadedVersion is not { } loaded || !_loadedExtended)
+            return $"Only a rig that was loaded with Layout Extended stores it, so {remedy}";
+        return (Major, Minor) == loaded
+            ? $"Set Layout to RigLayout.Extended, or {remedy}"
+            : $"Set Major to {loaded.Major}, Minor to {loaded.Minor} and Layout to RigLayout.Extended, or {remedy}";
+    }
 
     // The preview does not end in the first half of a surrogate pair.
     private static string Preview(string name)
@@ -672,6 +722,9 @@ public sealed class RigResource : TypedResource
         IkChains.Clear();
         SkeletonName = null;
         _rawGrannyData = [];
+        _loadedVersion = null;
+        _loadedExtended = false;
+        _loadedRaw = false;
     }
 
     /// <summary>
@@ -702,17 +755,29 @@ public sealed class RigResource : TypedResource
     }
 
     /// <summary>
-    /// Sets raw Granny2 data (changes format to RawGranny).
+    /// Sets raw Granny2 data (changes format to RawGranny) of a rig that was loaded as raw or wrapped Granny data.
     /// </summary>
     /// <remarks>
-    /// The writer refuses data that the reader would not read back as raw Granny data, when
-    /// <see cref="TypedResource.Data"/> is read (<see cref="InvalidOperationException"/>): empty data, data that the
-    /// Clear reading reads to the end, and data with the version 3 or 4 and 1 or 2 that the Clear reading refuses.
-    /// This method always keeps the data as raw Granny data, and no call makes the rig a Clear rig again. To store
-    /// data that the Clear reading reads as a Clear rig, make a new <see cref="RigResource"/> from the bytes.
+    /// <para>Every game rig is a Clear rig, and TS4 MorphMaker writes no rig and reads every rig as the Clear format,
+    /// so raw Granny data is kept only (DECISIONS.md D-0026): this method refuses, with
+    /// <see cref="InvalidOperationException"/>, a rig that the reader did not give as <see cref="RigFormat.RawGranny"/>
+    /// or <see cref="RigFormat.WrappedGranny"/>, a new rig too. Planned difference from legacy: the s4pi setter of
+    /// <c>RawGranny</c> (RigResource.cs lines 572-587) parses any data again, so it can turn a Clear rig into raw
+    /// Granny data.</para>
+    /// <para>On a rig that was loaded as raw Granny data, the writer refuses data that the reader would not read back
+    /// as raw Granny data, when <see cref="TypedResource.Data"/> is read (<see cref="InvalidOperationException"/>):
+    /// empty data, data that the Clear reading reads to the end, and data with the version 3 or 4 and 1 or 2 that the
+    /// Clear reading refuses. This method always keeps the data as raw Granny data, and no call makes the rig a Clear
+    /// rig again. To store data that the Clear reading reads as a Clear rig, make a new <see cref="RigResource"/> from
+    /// the bytes.</para>
     /// </remarks>
+    /// <exception cref="InvalidOperationException">The rig was not loaded as raw or wrapped Granny data.</exception>
     public void SetRawGrannyData(ReadOnlySpan<byte> data)
     {
+        // Planned difference from legacy (see the remarks). DECISIONS.md D-0026.
+        if (!_loadedRaw)
+            throw new InvalidOperationException(
+                "RIG: SetRawGrannyData makes the rig raw Granny data. The game has Clear rigs only, and TS4 MorphMaker writes no rig and reads every rig as the Clear format. Raw Granny data is written only for a rig that was loaded as raw Granny data. Edit the bones and IK chains of this Clear rig, or make a new RigResource from the raw bytes.");
         Format = RigFormat.RawGranny;
         _rawGrannyData = data.ToArray();
         Bones.Clear();

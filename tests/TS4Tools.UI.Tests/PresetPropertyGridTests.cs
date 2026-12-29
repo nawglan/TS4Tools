@@ -94,7 +94,7 @@ public sealed class PresetPropertyGridTests
         vm.CommitCommand.Execute(null);
 
         vm.StatusMessage.Should().StartWith("Commit error: CAS preset version 7 stores tag values in 16 bits")
-            .And.EndWith("Set Version to 10 or later first, or give the tag a value of 0xFFFF or less.");
+            .And.EndWith("Set Version to 12 first, or give the tag a value of 0xFFFF or less.");
         vm.IsResourceDirty.Should().BeTrue("the edit stays in the editor");
         (await package.GetResourceDataAsync(package.Find(CpreKey)!)).ToArray().Should().Equal(stored);
 

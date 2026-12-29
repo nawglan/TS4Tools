@@ -29,7 +29,7 @@ public class SimOutfitResourceTests
     {
         var resource = new SimOutfitResource(TestKey, ReadOnlyMemory<byte>.Empty);
 
-        resource.Version.Should().Be(1);
+        resource.Version.Should().Be(0x14u); // the newest legacy layout version, which the game has
         resource.Unknown10.Should().HaveCount(24);
         resource.Unknown12.Should().HaveCount(16);
         resource.Unknown13.Should().HaveCount(9);
@@ -41,7 +41,7 @@ public class SimOutfitResourceTests
     public void RoundTrip_BasicFields_PreservesData()
     {
         var original = new SimOutfitResource(TestKey, ReadOnlyMemory<byte>.Empty);
-        original.Version = 5;
+        original.Version = 0x12;
         original.Unknown1 = 1.5f;
         original.Unknown2 = 2.5f;
         original.Unknown3 = 3.5f;
@@ -58,7 +58,7 @@ public class SimOutfitResourceTests
         var data = original.Data.ToArray();
         var parsed = new SimOutfitResource(TestKey, data);
 
-        parsed.Version.Should().Be(5);
+        parsed.Version.Should().Be(0x12u);
         parsed.Unknown1.Should().Be(1.5f);
         parsed.Unknown2.Should().Be(2.5f);
         parsed.Unknown3.Should().Be(3.5f);
@@ -187,7 +187,7 @@ public class SimOutfitResourceTests
         var original = new SimOutfitResource(TestKey, ReadOnlyMemory<byte>.Empty);
 
         // Set various fields
-        original.Version = 2;
+        original.Version = 0x12;
         original.Unknown1 = 1.0f;
         original.Unknown2 = 2.0f;
         original.Age = AgeGenderFlags.Adult;
@@ -224,7 +224,7 @@ public class SimOutfitResourceTests
         var resource = factory.CreateEmpty(TestKey) as SimOutfitResource;
 
         resource.Should().NotBeNull();
-        resource!.Version.Should().Be(1);
+        resource!.Version.Should().Be(0x14u);
     }
 
     [Theory]

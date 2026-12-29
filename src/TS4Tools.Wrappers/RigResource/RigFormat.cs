@@ -10,8 +10,10 @@ public enum RigFormat
 {
     /// <summary>
     /// Raw Granny2 data - passed through without parsing. The reader gives it only for data that the Clear reading
-    /// does not read and that s4pi does not take as the Clear format. <see cref="RigResource.SetRawGrannyData"/> sets
-    /// it for any data, and the writer then refuses data that would not read back as raw Granny data.
+    /// does not read and that s4pi does not take as the Clear format. No game rig has it, so it is kept only
+    /// (DECISIONS.md D-0026): <see cref="RigResource.SetRawGrannyData"/> takes only a rig that the reader gave as raw or
+    /// wrapped Granny data, and sets it there for any data. The writer then refuses data that would not read back as
+    /// raw Granny data.
     /// </summary>
     RawGranny,
 
