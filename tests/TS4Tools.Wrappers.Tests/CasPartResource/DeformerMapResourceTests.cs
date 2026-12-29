@@ -73,8 +73,8 @@ public class DeformerMapResourceTests
     public void RoundTrip_BasicFields_PreservesData()
     {
         var original = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty);
-        original.Version = 2;
-        original.SkintightMinVal = 0; // a new map has the range of version 7, which version 2 does not store
+        original.Version = 5;
+        original.SkintightMinVal = 0; // a new map has the range of version 7, which version 5 does not store
         original.SkintightDelta = 0;
         original.DoubledWidth = 512;
         original.Height = 1024;
@@ -90,7 +90,7 @@ public class DeformerMapResourceTests
         var data = original.Data.ToArray();
         var parsed = new DeformerMapResource(TestKey, data);
 
-        parsed.Version.Should().Be(2);
+        parsed.Version.Should().Be(5);
         parsed.DoubledWidth.Should().Be(512);
         parsed.Height.Should().Be(1024);
         parsed.AgeGender.Should().Be(AgeGenderFlags.Adult | AgeGenderFlags.Female);
@@ -107,8 +107,8 @@ public class DeformerMapResourceTests
     public void RoundTrip_UncompressedScanLine_PreservesData()
     {
         var original = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty);
-        original.Version = 1;
-        original.SkintightMinVal = 0; // a new map has the range of version 7, which version 1 does not store
+        original.Version = 5;
+        original.SkintightMinVal = 0; // a new map has the range of version 7, which version 5 does not store
         original.SkintightDelta = 0;
         original.MinCol = 0;
         original.MaxCol = 2; // 3 pixels wide
@@ -140,8 +140,8 @@ public class DeformerMapResourceTests
     public void RoundTrip_UncompressedScanLineWithRobe_PreservesData()
     {
         var original = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty);
-        original.Version = 1;
-        original.SkintightMinVal = 0; // a new map has the range of version 7, which version 1 does not store
+        original.Version = 5;
+        original.SkintightMinVal = 0; // a new map has the range of version 7, which version 5 does not store
         original.SkintightDelta = 0;
         original.MinCol = 0;
         original.MaxCol = 1; // 2 pixels wide
@@ -172,8 +172,8 @@ public class DeformerMapResourceTests
     public void RoundTrip_CompressedScanLine_PreservesData()
     {
         var original = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty);
-        original.Version = 1;
-        original.SkintightMinVal = 0; // a new map has the range of version 7, which version 1 does not store
+        original.Version = 5;
+        original.SkintightMinVal = 0; // a new map has the range of version 7, which version 5 does not store
         original.SkintightDelta = 0;
         original.MinCol = 0;
         original.MaxCol = 9; // 10 pixels wide
@@ -212,8 +212,8 @@ public class DeformerMapResourceTests
     public void RoundTrip_MultipleScanLines_PreservesData()
     {
         var original = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty);
-        original.Version = 1;
-        original.SkintightMinVal = 0; // a new map has the range of version 7, which version 1 does not store
+        original.Version = 5;
+        original.SkintightMinVal = 0; // a new map has the range of version 7, which version 5 does not store
         original.SkintightDelta = 0;
         original.MinCol = 0;
         original.MaxCol = 1; // 2 pixels wide
@@ -247,8 +247,8 @@ public class DeformerMapResourceTests
     public void RoundTrip_FullResource_ByteForByte()
     {
         var original = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty);
-        original.Version = 1;
-        original.SkintightMinVal = 0; // a new map has the range of version 7, which version 1 does not store
+        original.Version = 5;
+        original.SkintightMinVal = 0; // a new map has the range of version 7, which version 5 does not store
         original.SkintightDelta = 0;
         original.DoubledWidth = 256;
         original.Height = 512;
@@ -552,8 +552,10 @@ public class DeformerMapResourceTests
     [Fact]
     public void LegacyVersion_EmptyScanLine_IsWrittenAsThreeBytes()
     {
-        var resource = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty) { Version = 5, SkintightMinVal = 0, SkintightDelta = 0, MaxCol = 1 };
-        resource.ScanLines.Add(new ScanLine { IsEmpty = true });
+        // Below version 7 an empty line is kept only (DECISIONS.md D-0026), so the map is loaded with one, and the line
+        // is replaced with one made in code.
+        var resource = new DeformerMapResource(TestKey, BuildVersion5Map(3, maxCol: 1, maxRow: 0, EmptyLine));
+        resource.ScanLines[0] = new ScanLine { IsEmpty = true };
 
         resource.Data.ToArray()[^3..].Should().Equal(3, 0, 2);
     }
@@ -1446,20 +1448,11 @@ public class DeformerMapResourceTests
     [Fact]
     public void Writer_Version5EmptyLine_IsWrittenAsThreeBytesAndReadsBack()
     {
-        // What the reader takes before version 7, the writer writes (DECISIONS.md D-0025). Before, the writer refused
-        // an empty line below version 7.
-        var resource = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty)
-        {
-            Version = 5,
-            SkintightMinVal = 0,
-            SkintightDelta = 0,
-            DoubledWidth = 0x130,
-            Height = 0x9E,
-            AgeGender = (AgeGenderFlags)0x3078,
-            MaxCol = 1,
-            MaxRow = 1,
-            HasRobeChannel = RobeChannel.Dropped,
-        };
+        // What the reader takes before version 7, the writer writes (DECISIONS.md D-0025), for a map that was loaded
+        // below version 7 with an empty line: below version 7 the empty line is kept only (DECISIONS.md D-0026). The
+        // lines are made in code again.
+        var resource = new DeformerMapResource(TestKey, BuildVersion5Map(13, maxCol: 1, maxRow: 1, DroppedLineOfWidth2, EmptyLine));
+        resource.ScanLines.Clear();
         resource.ScanLines.Add(new ScanLine { UncompressedPixels = [1, 2, 3, 4, 5, 6], RobeChannel = RobeChannel.Dropped });
         resource.ScanLines.Add(new ScanLine { IsEmpty = true });
 
@@ -1514,13 +1507,14 @@ public class DeformerMapResourceTests
     public void Writer_Version5_RefusesASpeciesOrRangeThatItCannotStore()
     {
         var map = new DeformerMapResource(TestKey, BuildNewVersionMap(7, RobeChannel.Dropped));
-        map.Version = 5;  // the empty line (line 2) stays: version 5 stores it too
+        map.Version = 5;
 
+        // The versions that the messages name are those that this map can be written with: 6 and 8 are kept only.
         FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>()
-            .WithMessage("DMAP version 5 does not store Species, so the value Horse (6) would be lost. Set Version to 6, 7, 8 or 9, or set Species to Invalid (0).");
+            .WithMessage("DMAP version 5 does not store Species, so the value Horse (6) would be lost. Set Version to 7 or 9, or set Species to Invalid (0).");
         map.Species = Species.Invalid;
         FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>()
-            .WithMessage("DMAP version 5 does not store SkintightMinVal, so the value -0.25 would be lost. Set Version to 7, 8 or 9, or set SkintightMinVal to 0.");
+            .WithMessage("DMAP version 5 does not store SkintightMinVal, so the value -0.25 would be lost. Set Version to 7 or 9, or set SkintightMinVal to 0.");
         map.SkintightMinVal = 0;
         FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>()
             .WithMessage("DMAP version 5 does not store SkintightDelta, so the value 0.5 would be lost*");
@@ -1528,6 +1522,11 @@ public class DeformerMapResourceTests
         FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>()
             .WithMessage("*SkintightDelta, so the value -0 would be lost*");
         map.SkintightDelta = 0;
+
+        // The empty line (line 2) is kept only below version 7, and the map was loaded with version 7.
+        FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>()
+            .WithMessage("DMAP scan line 2: IsEmpty is true in a map of version 5.*");
+        map.ScanLines[2] = new ScanLine { RobeChannel = RobeChannel.Dropped, UncompressedPixels = [0x80, 0x80, 0x80, 0x80, 0x80, 0x80] };
 
         var reread = new DeformerMapResource(TestKey, map.Data);
         reread.Version.Should().Be(5);
@@ -1812,23 +1811,20 @@ public class DeformerMapResourceTests
     [Fact]
     public void Writer_Version6_StoresTheSpeciesAndRefusesARange()
     {
-        // A new map has version 7 and the range -0.75 and 1.5. Version 6 stores the species but no range.
-        var map = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty)
+        // Version 6 stores the species but no range. Version 6 is kept only, so the map is loaded with it, and it gets
+        // the range of a new map (version 7).
+        var map = new DeformerMapResource(TestKey, Version6WithoutScanLines)
         {
-            Version = 6,
-            Species = Species.Dog,
-            DoubledWidth = 0x130,
-            Height = 0x9E,
-            AgeGender = (AgeGenderFlags)0x3078,
-            Physique = Physiques.Fit,
-            MaxCol = 1,
+            SkintightMinVal = -0.75f,
+            SkintightDelta = 1.5f,
         };
 
+        // 6 is in the list: the map was loaded with it. 8 is not.
         FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>()
-            .WithMessage("DMAP version 6 does not store SkintightMinVal, so the value -0.75 would be lost. Set Version to 7, 8 or 9, or set SkintightMinVal to 0.");
+            .WithMessage("DMAP version 6 does not store SkintightMinVal, so the value -0.75 would be lost. Set Version to 7 or 9, or set SkintightMinVal to 0.");
         map.SkintightMinVal = 0;
         FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>()
-            .WithMessage("DMAP version 6 does not store SkintightDelta, so the value 1.5 would be lost. Set Version to 7, 8 or 9, or set SkintightDelta to 0.");
+            .WithMessage("DMAP version 6 does not store SkintightDelta, so the value 1.5 would be lost. Set Version to 7 or 9, or set SkintightDelta to 0.");
         map.SkintightDelta = 0;
 
         map.Data.ToArray().Should().Equal(Version6WithoutScanLines);
@@ -1840,7 +1836,7 @@ public class DeformerMapResourceTests
         var map = new DeformerMapResource(TestKey, Version6WithoutScanLines) { Version = 5 };
 
         FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>()
-            .WithMessage("DMAP version 5 does not store Species, so the value Dog (2) would be lost. Set Version to 6, 7, 8 or 9, or set Species to Invalid (0).");
+            .WithMessage("DMAP version 5 does not store Species, so the value Dog (2) would be lost. Set Version to 6, 7 or 9, or set Species to Invalid (0).");
 
         map.Species = Species.Invalid;
         var written = map.Data.ToArray();
@@ -1849,7 +1845,7 @@ public class DeformerMapResourceTests
     }
 
     [Fact]
-    public void Writer_Version8_WritesTheRangesThatVersion6DidNotStore()
+    public void Writer_Version7_WritesTheRangesThatVersion6DidNotStore()
     {
         var map = new DeformerMapResource(TestKey, Version6WithoutScanLines) { Version = 8 };
         map.SkintightMinVal = -0.25f;
@@ -1857,9 +1853,13 @@ public class DeformerMapResourceTests
         map.RobeMinVal = -0.125f;
         map.RobeDelta = 0.75f;
 
+        // Version 8 is kept only, and this map was loaded with version 6.
+        FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>()
+            .WithMessage("DMAP: Version is 8.*(the game crashed on such maps in a test). Set Version to 5, 7 or 9.");
+        map.Version = 7;
         var reread = new DeformerMapResource(TestKey, map.Data);
 
-        reread.Version.Should().Be(8);
+        reread.Version.Should().Be(7);
         reread.Species.Should().Be(Species.Dog);
         reread.SkintightMinVal.Should().Be(-0.25f);
         reread.RobeDelta.Should().Be(0.75f);
@@ -2023,20 +2023,45 @@ public class DeformerMapResourceTests
         map.Version = 7;
 
         FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>()
-            .WithMessage("DMAP scan line 1: OtherFlag is 3, but in version 7 and 9 the flag of a line is 0, 1 or 2, and version 7 cannot store it. Set OtherFlag to 0 (and give the line the fields of its kind), or set Version to 8, or to 6 or lower.");
+            .WithMessage("DMAP scan line 1: OtherFlag is 3, but in version 7 and 9 the flag of a line is 0, 1 or 2, and version 7 cannot store it. Set OtherFlag to 0 (and give the line the fields of its kind), or set Version to 5.");
 
-        map.Version = 6;
-        map.Data.Length.Should().Be(39 + 4 + 14);
+        // The version of the message. The kept-only versions 6 and 8 are not named: the map was loaded with 5.
+        map.Version = 5;
+        map.Data.ToArray().Should().Equal(BuildVersion5Map(14, maxCol: 1, maxRow: 1, DroppedLineOfWidth2, OtherFlagLine));
+    }
+
+    [Fact]
+    public void Writer_LineWithOtherFlag_InVersion7_NamesTheKeptOnlyVersionThatTheMapWasLoadedWith()
+    {
+        var map = new DeformerMapResource(TestKey, Version8MapWithAnOtherFlagLine()) { Version = 7 };
+
+        FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>()
+            .WithMessage("*or set Version to 5 or 8.");
+        map.Version = 8;
+        map.Data.ToArray().Should().Equal(Version8MapWithAnOtherFlagLine());
     }
 
     // Version 8: TS4Tools 0.7.0 did not read it and no game map has it, so a flag of 3 or more is read as TS4
-    // MorphMaker reads it in every version (DMAP.cs lines 341-376), as before version 7.
-    private static byte[] Version8MapWithAnOtherFlagLine()
-    {
-        var map = new DeformerMapResource(TestKey, BuildVersion5Map(14, maxCol: 1, maxRow: 1, DroppedLineOfWidth2, OtherFlagLine));
-        map.Version = 8;
-        return map.Data.ToArray();
-    }
+    // MorphMaker reads it in every version (DMAP.cs lines 341-376), as before version 7. Version 8 and the OtherFlag
+    // line are kept only (DECISIONS.md D-0026), so the map is built from bytes: the version 5 map of
+    // Version5_FlagThreeWithTheStoredSize4 with the header of version 7 (the species and the skin-tight range, 0).
+    private static byte[] Version8MapWithAnOtherFlagLine() =>
+    [
+        0x08, 0x00, 0x00, 0x00, // version
+        0x30, 0x01, 0x00, 0x00, // doubled width
+        0x9E, 0x00, 0x00, 0x00, // height
+        0x78, 0x30, 0x00, 0x00, // age/gender
+        0x00, 0x00, 0x00, 0x00, // species (Invalid)
+        0x00, 0x00,             // physique, shape or normals
+        0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, // min/max col: width 2
+        0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, // min/max row: 2 lines
+        0x01,                   // robe channel (Dropped): no robe range follows
+        0x00, 0x00, 0x00, 0x00, // skin-tight min 0
+        0x00, 0x00, 0x00, 0x00, // skin-tight delta 0
+        0x0E, 0x00, 0x00, 0x00, // total bytes: 10 + 4
+        .. DroppedLineOfWidth2,
+        .. OtherFlagLine,
+    ];
 
     [Fact]
     public void Version8_LineWithAFlagOf3_IsALineWithOtherFlag_AndRoundTrips()
@@ -2127,5 +2152,392 @@ public class DeformerMapResourceTests
 
         FluentActions.Invoking(line.ValidateForWrite).Should().Throw<InvalidOperationException>()
             .WithMessage("DMAP scan line: OtherFlag is 3 and IsCompressed is true, but a line is of one kind only. Set OtherFlag to 0, or set IsCompressed to false.");
+    }
+
+    // Kept-only forms (DECISIONS.md D-0026): the game has maps of version 5, 7 and 9, with the robe channels 0, 1 and 2,
+    // empty lines only from version 7, and no OtherFlag line; TS4 MorphMaker makes version 7 maps with those robe
+    // channels and empty lines (legacy_references/TS4MorphMaker/src/DMAP.cs line 141, lines 224-237 and 727-732). Any
+    // other value of these form selectors is written only for a map that was loaded with it. The expected bytes are
+    // built by hand (BuildVersion5Map and the literal fixtures above).
+
+    private static string KeptOnlyVersionMessage(uint version) =>
+        $"DMAP: Version is {version}. The game has maps of version 5, 7 and 9, and TS4 MorphMaker makes version 7. Version {version} is written only for a map that was loaded with it{(version == 8 ? " (the game crashed on such maps in a test)" : "")}. Set Version to 5, 7 or 9.";
+
+    // A map of the given kept-only version, built by hand: before version 6 the layout of version 5 with the version
+    // number changed, else the fixtures of version 6 and 8. physique is the offset of the physique byte.
+    private static byte[] KeptOnlyVersionMap(uint version, out int physique)
+    {
+        physique = version >= 6 ? 20 : 16;
+        if (version == 6)
+            return (byte[])Version6WithScanLines.Clone();
+        if (version == 8)
+            return (byte[])Version8WithScanLines.Clone();
+        var data = BuildVersion5Map(20, maxCol: 1, maxRow: 1, DroppedLineOfWidth2, DroppedLineOfWidth2);
+        data[0] = (byte)version;
+        return data;
+    }
+
+    [Theory]
+    [InlineData(0u)]
+    [InlineData(1u)]
+    [InlineData(2u)]
+    [InlineData(3u)]
+    [InlineData(4u)]
+    [InlineData(6u)]
+    [InlineData(8u)]
+    public void KeptOnlyVersion_OfALoadedMap_GivesBackItsBytes_AfterAContentEdit_AndAfterAChangeAwayAndBack(uint version)
+    {
+        var data = KeptOnlyVersionMap(version, out int physique);
+        var map = new DeformerMapResource(TestKey, data);
+
+        map.Version.Should().Be(version);
+        map.Data.ToArray().Should().Equal(data);
+
+        map.Physique = Physiques.Lean;
+        var edited = (byte[])data.Clone();
+        edited[physique] = (byte)Physiques.Lean;
+        map.Data.ToArray().Should().Equal(edited);
+
+        map.Version = 7;
+        map.Version = 5;
+        map.Version = version;
+        map.Data.ToArray().Should().Equal(edited);
+    }
+
+    [Theory]
+    [InlineData(0u)]
+    [InlineData(1u)]
+    [InlineData(2u)]
+    [InlineData(3u)]
+    [InlineData(4u)]
+    [InlineData(6u)]
+    [InlineData(8u)]
+    public void KeptOnlyVersion_OfANewMap_IsRefused(uint version)
+    {
+        var map = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty) { Version = version };
+        if (version < 7)
+        {
+            map.SkintightMinVal = 0;
+            map.SkintightDelta = 0;
+        }
+
+        FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>()
+            .WithMessage(KeptOnlyVersionMessage(version));
+    }
+
+    [Theory]
+    [InlineData(5u, 3u)]
+    [InlineData(5u, 6u)]
+    [InlineData(7u, 8u)]
+    [InlineData(7u, 0u)]
+    [InlineData(9u, 8u)]
+    [InlineData(6u, 8u)]
+    [InlineData(8u, 6u)]
+    [InlineData(2u, 4u)]
+    public void KeptOnlyVersion_OfAMapLoadedWithAnotherVersion_IsRefused(uint loaded, uint version)
+    {
+        var data = loaded switch
+        {
+            7 or 9 => BuildNewVersionMap(loaded, RobeChannel.Dropped),
+            _ => KeptOnlyVersionMap(loaded, out _),
+        };
+        var map = new DeformerMapResource(TestKey, data) { Version = version };
+
+        FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>()
+            .WithMessage(KeptOnlyVersionMessage(version));
+    }
+
+    [Theory]
+    [InlineData(5u)]
+    [InlineData(7u)]
+    [InlineData(9u)]
+    public void AllowedVersion_OfANewMap_IsWritten(uint version)
+    {
+        var map = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty) { Version = version };
+        if (version < 7)
+        {
+            map.SkintightMinVal = 0;
+            map.SkintightDelta = 0;
+        }
+
+        var data = map.Data.ToArray();
+
+        BinaryPrimitives.ReadUInt32LittleEndian(data).Should().Be(version);
+        // The header of the version and the size field: 39 bytes, the species from 6, the ranges (and the robe range,
+        // the robe channel is Present) from 7, B1 to B3 from 9.
+        data.Length.Should().Be(version switch { 5 => 39, 7 => 39 + 4 + 16, _ => 39 + 4 + 16 + 3 });
+    }
+
+    [Fact]
+    public void AllowedVersion_OfAMapLoadedWithAKeptOnlyVersion_IsWritten()
+    {
+        var map = new DeformerMapResource(TestKey, Version8WithoutScanLines) { Version = 9 };
+
+        var data = map.Data.ToArray();
+
+        // Version 9 adds B1 to B3 (3, 0, 0) after the shape-or-normals byte; every other byte stays.
+        data.Should().Equal([9, .. Version8WithoutScanLines[1..22], 3, 0, 0, .. Version8WithoutScanLines[22..]]);
+    }
+
+    // HasRobeChannel: the byte at offset 34 of a version 5 map.
+
+    [Fact]
+    public void KeptOnlyHasRobeChannel_OfALoadedMap_GivesBackItsBytes_AfterAContentEdit_AndAfterAChangeAwayAndBack()
+    {
+        var data = BuildVersion5Map(20, maxCol: 1, maxRow: 1, DroppedLineOfWidth2, DroppedLineOfWidth2);
+        data[34] = 3;
+        var map = new DeformerMapResource(TestKey, data);
+
+        map.HasRobeChannel.Should().Be((RobeChannel)3);
+        map.Data.ToArray().Should().Equal(data);
+
+        map.ScanLines[1].UncompressedPixels = [9, 9, 9, 9, 9, 9];
+        var edited = (byte[])data.Clone();
+        edited.AsSpan(49 + 4).Fill(9);
+        map.Data.ToArray().Should().Equal(edited);
+
+        map.HasRobeChannel = RobeChannel.Dropped;
+        map.Data.ToArray()[34].Should().Be((byte)RobeChannel.Dropped);
+        map.HasRobeChannel = (RobeChannel)3;
+        map.Data.ToArray().Should().Equal(edited);
+    }
+
+    [Theory]
+    [InlineData((byte)3)]
+    [InlineData((byte)4)]
+    [InlineData((byte)255)]
+    public void KeptOnlyHasRobeChannel_OfANewMapOrAMapLoadedWithAnotherValue_IsRefused(byte robe)
+    {
+        string message = $"DMAP: HasRobeChannel is {robe}. The game has maps with the robe channels 0 (Present), 1 (Dropped) and 2 (IsCopy), and TS4 MorphMaker makes the same three. HasRobeChannel {robe} is written only for a map that was loaded with it. Set HasRobeChannel to Present, Dropped or IsCopy.";
+        var newMap = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty) { HasRobeChannel = (RobeChannel)robe };
+        FluentActions.Invoking(() => newMap.Data).Should().Throw<InvalidOperationException>().WithMessage(message);
+
+        var loaded = new DeformerMapResource(TestKey, BuildNewVersionMap(7, RobeChannel.Dropped)) { HasRobeChannel = (RobeChannel)robe };
+        FluentActions.Invoking(() => loaded.Data).Should().Throw<InvalidOperationException>().WithMessage(message);
+
+        // A map that was loaded with another value of 3 or more
+        var data = BuildVersion5Map(20, maxCol: 1, maxRow: 1, DroppedLineOfWidth2, DroppedLineOfWidth2);
+        data[34] = robe == 3 ? (byte)200 : (byte)3;
+        var other = new DeformerMapResource(TestKey, data) { HasRobeChannel = (RobeChannel)robe };
+        FluentActions.Invoking(() => other.Data).Should().Throw<InvalidOperationException>().WithMessage(message);
+    }
+
+    [Theory]
+    [InlineData(RobeChannel.Present)]
+    [InlineData(RobeChannel.Dropped)]
+    [InlineData(RobeChannel.IsCopy)]
+    public void AllowedHasRobeChannel_IsWritten_AlsoForAMapLoadedWithAKeptOnlyValue(RobeChannel robe)
+    {
+        var newMap = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty) { HasRobeChannel = robe };
+        newMap.Data.ToArray()[38].Should().Be((byte)robe); // after the species of version 7
+
+        var data = BuildVersion5Map(20, maxCol: 1, maxRow: 1, DroppedLineOfWidth2, DroppedLineOfWidth2);
+        data[34] = 3;
+        var loaded = new DeformerMapResource(TestKey, data) { HasRobeChannel = robe };
+        var expected = (byte[])data.Clone();
+        expected[34] = (byte)robe;
+        loaded.Data.ToArray().Should().Equal(expected);
+    }
+
+    // ScanLine.RobeChannel: an uncompressed line with the robe byte 3 holds one layer (only Present holds two).
+
+    private static readonly byte[] RobeThreeLineOfWidth2 = [10, 0, 0, 3, 1, 2, 3, 4, 5, 6];
+
+    [Fact]
+    public void KeptOnlyLineRobeChannel_OfALoadedMap_GivesBackItsBytes_AfterAContentEdit_AndAfterAChangeAwayAndBack()
+    {
+        var data = BuildVersion5Map(20, maxCol: 1, maxRow: 1, RobeThreeLineOfWidth2, DroppedLineOfWidth2);
+        var map = new DeformerMapResource(TestKey, data);
+
+        map.ScanLines[0].RobeChannel.Should().Be((RobeChannel)3);
+        map.Data.ToArray().Should().Equal(data);
+
+        map.ScanLines[0].UncompressedPixels = [7, 7, 7, 7, 7, 7];
+        var edited = (byte[])data.Clone();
+        edited.AsSpan(39 + 4, 6).Fill(7);
+        map.Data.ToArray().Should().Equal(edited);
+
+        map.ScanLines[0].RobeChannel = RobeChannel.Dropped;
+        map.Data.ToArray()[39 + 3].Should().Be((byte)RobeChannel.Dropped);
+        map.ScanLines[0].RobeChannel = (RobeChannel)3;
+        map.Data.ToArray().Should().Equal(edited);
+
+        // The value is in the set of the loaded map, so another line can take it too.
+        map.ScanLines[1].RobeChannel = (RobeChannel)3;
+        edited[49 + 3] = 3;
+        map.Data.ToArray().Should().Equal(edited);
+    }
+
+    [Theory]
+    [InlineData((byte)3)]
+    [InlineData((byte)4)]
+    [InlineData((byte)255)]
+    public void KeptOnlyLineRobeChannel_OfANewMapOrAMapLoadedWithoutThatValue_IsRefused(byte robe)
+    {
+        string message = $"DMAP scan line 1: RobeChannel is {robe}. The game has lines with the robe channels 0 (Present), 1 (Dropped) and 2 (IsCopy), and TS4 MorphMaker makes the same three. RobeChannel {robe} is written only for a map that was loaded with a line of that value. Set RobeChannel to Present, Dropped or IsCopy.";
+
+        var newMap = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty) { MaxCol = 1, MaxRow = 1 };
+        newMap.ScanLines.Add(new ScanLine { RobeChannel = RobeChannel.Dropped, UncompressedPixels = [1, 2, 3, 4, 5, 6] });
+        newMap.ScanLines.Add(new ScanLine { RobeChannel = (RobeChannel)robe, UncompressedPixels = [1, 2, 3, 4, 5, 6] });
+        FluentActions.Invoking(() => newMap.Data).Should().Throw<InvalidOperationException>().WithMessage(message);
+
+        var loaded = TwoLineMap();
+        loaded.ScanLines[1].RobeChannel = (RobeChannel)robe;
+        FluentActions.Invoking(() => loaded.Data).Should().Throw<InvalidOperationException>().WithMessage(message);
+
+        // A map that was loaded with a line of another value of 3 or more
+        byte[] otherLine = [.. RobeThreeLineOfWidth2];
+        otherLine[3] = robe == 3 ? (byte)200 : (byte)3;
+        var other = new DeformerMapResource(TestKey, BuildVersion5Map(20, maxCol: 1, maxRow: 1, otherLine, DroppedLineOfWidth2));
+        other.ScanLines[1].RobeChannel = (RobeChannel)robe;
+        FluentActions.Invoking(() => other.Data).Should().Throw<InvalidOperationException>().WithMessage(message);
+    }
+
+    [Fact]
+    public void LineRobeChannel_OfAnEmptyLine_IsNotChecked()
+    {
+        // An empty line stores no robe byte.
+        var map = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty) { MaxCol = 1 };
+        map.ScanLines.Add(new ScanLine { IsEmpty = true, RobeChannel = (RobeChannel)7 });
+
+        map.Data.ToArray()[^3..].Should().Equal(EmptyLine);
+    }
+
+    // ScanLine.OtherFlag: the rule is the set of the OtherFlag values of the lines of the loaded map.
+
+    [Fact]
+    public void KeptOnlyOtherFlag_OfALoadedMap_GivesBackItsBytes_AfterAContentEdit_AndAfterAChangeAwayAndBack()
+    {
+        var data = BuildVersion5Map(14, maxCol: 1, maxRow: 1, DroppedLineOfWidth2, OtherFlagLine);
+        var map = new DeformerMapResource(TestKey, data);
+
+        map.Data.ToArray().Should().Equal(data);
+
+        map.ScanLines[0].UncompressedPixels = [7, 7, 7, 7, 7, 7];
+        var edited = (byte[])data.Clone();
+        edited.AsSpan(39 + 4, 6).Fill(7);
+        map.Data.ToArray().Should().Equal(edited);
+
+        // Away: the line becomes an uncompressed line of the robe channel IsCopy (1 layer), and back.
+        map.ScanLines[1].OtherFlag = 0;
+        map.ScanLines[1].UncompressedPixels = [1, 2, 3, 4, 5, 6];
+        map.Data.ToArray().Should().Equal(BuildVersion5Map(20, maxCol: 1, maxRow: 1,
+            [10, 0, 0, (byte)RobeChannel.Dropped, 7, 7, 7, 7, 7, 7], [10, 0, 0, (byte)RobeChannel.IsCopy, 1, 2, 3, 4, 5, 6]));
+        map.ScanLines[1].OtherFlag = 3;
+        map.Data.ToArray().Should().Equal(edited);
+
+        // The value is in the set of the loaded map, so another line can take it too.
+        map.ScanLines[0] = new ScanLine { OtherFlag = 3, RobeChannel = RobeChannel.IsCopy };
+        map.Data.ToArray().Should().Equal(BuildVersion5Map(8, maxCol: 1, maxRow: 1, OtherFlagLine, OtherFlagLine));
+    }
+
+    [Theory]
+    [InlineData((byte)3)]
+    [InlineData((byte)4)]
+    [InlineData((byte)255)]
+    public void KeptOnlyOtherFlag_OfANewMapOrAMapLoadedWithoutThatValue_IsRefused(byte flag)
+    {
+        string message = $"DMAP scan line 0: OtherFlag is {flag}. The game has no map with such a line, and TS4 MorphMaker makes lines with the flags 0, 1 and 2 only. OtherFlag {flag} is written only for a map that was loaded with a line of that value. Set OtherFlag to 0, and give the line the fields of its kind.";
+
+        // A new map of version 5 (a version that stores the line) and of version 7
+        var newMap = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty) { Version = 5, SkintightMinVal = 0, SkintightDelta = 0, MaxCol = 1 };
+        newMap.ScanLines.Add(new ScanLine { OtherFlag = flag });
+        FluentActions.Invoking(() => newMap.Data).Should().Throw<InvalidOperationException>().WithMessage(message);
+        newMap.Version = 7;
+        newMap.SkintightMinVal = -0.75f;
+        newMap.SkintightDelta = 1.5f;
+        FluentActions.Invoking(() => newMap.Data).Should().Throw<InvalidOperationException>().WithMessage(message);
+
+        var loaded = TwoLineMap();
+        loaded.ScanLines[0] = new ScanLine { OtherFlag = flag };
+        FluentActions.Invoking(() => loaded.Data).Should().Throw<InvalidOperationException>().WithMessage(message);
+
+        // A map that was loaded with a line of another OtherFlag value
+        byte[] otherLine = [4, 0, flag == 3 ? (byte)200 : (byte)3, (byte)RobeChannel.Dropped];
+        var other = new DeformerMapResource(TestKey, BuildVersion5Map(14, maxCol: 1, maxRow: 1, DroppedLineOfWidth2, otherLine));
+        other.ScanLines[0] = new ScanLine { OtherFlag = flag };
+        FluentActions.Invoking(() => other.Data).Should().Throw<InvalidOperationException>().WithMessage(message);
+    }
+
+    // ScanLine.IsEmpty below version 7: written only for a map that was loaded below version 7 with an empty line.
+
+    [Fact]
+    public void KeptOnlyEmptyLineBelowVersion7_OfALoadedMap_GivesBackItsBytes_AfterAContentEdit_AndAfterAChangeAwayAndBack()
+    {
+        var data = BuildVersion5Map(13, maxCol: 1, maxRow: 1, DroppedLineOfWidth2, EmptyLine);
+        var map = new DeformerMapResource(TestKey, data);
+
+        map.Data.ToArray().Should().Equal(data);
+
+        map.ScanLines[0].UncompressedPixels = [7, 7, 7, 7, 7, 7];
+        var edited = (byte[])data.Clone();
+        edited.AsSpan(39 + 4, 6).Fill(7);
+        map.Data.ToArray().Should().Equal(edited);
+
+        // Away to version 7 (which stores the empty line in every map) and back
+        map.Version = 7;
+        map.Version = 5;
+        map.Data.ToArray().Should().Equal(edited);
+
+        // Away: the line is not empty, and back
+        map.ScanLines[1] = new ScanLine { RobeChannel = RobeChannel.Dropped, UncompressedPixels = [1, 2, 3, 4, 5, 6] };
+        map.ScanLines[1] = new ScanLine { IsEmpty = true };
+        map.Data.ToArray().Should().Equal(edited);
+
+        // The map was loaded with an empty line, so it can hold more of them.
+        map.ScanLines[0] = new ScanLine { IsEmpty = true };
+        map.Data.ToArray().Should().Equal(BuildVersion5Map(6, maxCol: 1, maxRow: 1, EmptyLine, EmptyLine));
+    }
+
+    [Fact]
+    public void KeptOnlyEmptyLineBelowVersion7_OfANewMapOrAMapLoadedWithoutOne_IsRefused()
+    {
+        const string message = "DMAP scan line 1: IsEmpty is true in a map of version 5. The game has empty lines only in maps of version 7 and 9, and TS4 MorphMaker makes them only in maps of version 7. An empty line below version 7 is written only for a map that was loaded below version 7 with an empty line. Set Version to 7 or 9, or set IsEmpty to false and give the line the fields of its kind.";
+
+        var newMap = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty) { Version = 5, SkintightMinVal = 0, SkintightDelta = 0, MaxCol = 1, MaxRow = 1 };
+        newMap.ScanLines.Add(new ScanLine { RobeChannel = RobeChannel.Dropped, UncompressedPixels = [1, 2, 3, 4, 5, 6] });
+        newMap.ScanLines.Add(new ScanLine { IsEmpty = true });
+        FluentActions.Invoking(() => newMap.Data).Should().Throw<InvalidOperationException>().WithMessage(message);
+
+        // A version 5 map with no empty line
+        var loaded = TwoLineMap();
+        loaded.ScanLines[1] = new ScanLine { IsEmpty = true };
+        FluentActions.Invoking(() => loaded.Data).Should().Throw<InvalidOperationException>().WithMessage(message);
+
+        // A version 7 map with an empty line, changed to version 5: the empty line was not loaded below version 7.
+        var fromVersion7 = new DeformerMapResource(TestKey, BuildNewVersionMap(7, RobeChannel.Dropped))
+        {
+            Version = 5,
+            Species = Species.Invalid,
+            SkintightMinVal = 0,
+            SkintightDelta = 0,
+        };
+        FluentActions.Invoking(() => fromVersion7.Data).Should().Throw<InvalidOperationException>()
+            .WithMessage("DMAP scan line 2: IsEmpty is true in a map of version 5.*Set Version to 7 or 9, or set IsEmpty to false*");
+
+        // A version 8 map with an empty line names 8 too, and below version 7 its empty line is refused.
+        var fromVersion8 = new DeformerMapResource(TestKey, Version8WithScanLines)
+        {
+            Version = 5,
+            Species = Species.Invalid,
+            SkintightMinVal = 0,
+            SkintightDelta = 0,
+        };
+        FluentActions.Invoking(() => fromVersion8.Data).Should().Throw<InvalidOperationException>()
+            .WithMessage("DMAP scan line 2: IsEmpty is true in a map of version 5.*Set Version to 7, 8 or 9, or set IsEmpty to false*");
+    }
+
+    [Theory]
+    [InlineData(7u)]
+    [InlineData(9u)]
+    public void EmptyLine_OfANewMapOfVersion7Or9_IsWritten(uint version)
+    {
+        var map = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty) { Version = version, MaxCol = 1 };
+        map.ScanLines.Add(new ScanLine { IsEmpty = true });
+
+        var reread = new DeformerMapResource(TestKey, map.Data);
+
+        reread.ScanLines.Should().ContainSingle().Which.IsEmpty.Should().BeTrue();
+        map.Data.ToArray()[^3..].Should().Equal(EmptyLine);
     }
 }

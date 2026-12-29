@@ -34,7 +34,8 @@ namespace TS4Tools.Wrappers.CasPartResource;
 /// writer alone (DMAP.cs lines 85, 93, 262 and 270: the species when the version is above 5, the ranges when it is
 /// above 6). No game resource of these versions was found, so no resource confirmed it. They are read and written so
 /// that a map that MorphMaker or another tool wrote with such a version opens, and the check for the exact end refuses
-/// data that does not have this layout. Anything above 9 is refused with an
+/// data that does not have this layout. The writer writes them only for a map that was loaded with that version (see
+/// <see cref="Version"/>): the game crashed on maps of version 8 in a test. Anything above 9 is refused with an
 /// <see cref="UnsupportedResourceVersionException"/>, so <c>ts4tools scan</c> reports such a resource as
 /// <c>unsupported-version</c>.
 /// </para>
@@ -119,6 +120,14 @@ public sealed class DeformerMapResource : TypedResource
     /// Version, or set the property to the value that the reader gives for that version. DECISIONS.md D-0025 gives the
     /// reason.
     /// <para>
+    /// Versions 5, 7 and 9 are written for every map: the game has maps of these versions (250, 1,292 and 18 in game
+    /// version 1.130.87.1020), and TS4 MorphMaker makes version 7. Versions 0 to 4, 6 and 8 are kept only: a map that
+    /// was loaded with exactly that version opens, gives back its bytes, and saves with that version after an edit of
+    /// its content, and it can be changed to 5, 7 or 9 and back. The writer refuses such a version for every other map,
+    /// a new map included (<see cref="InvalidOperationException"/>). The game crashed on maps of version 8 in a test.
+    /// DECISIONS.md D-0026 gives the rule.
+    /// </para>
+    /// <para>
     /// A new map (made from empty data) has version 7, the version that TS4 MorphMaker gives every map that it makes
     /// (legacy_references/TS4MorphMaker/src/DMAP.cs line 141), and the skin-tight range -0.75 and 1.5 that it gives a
     /// map whose MinCol is not below MaxCol (lines 187-191). Planned difference from legacy: s4pi leaves the version of a new map
@@ -192,6 +201,12 @@ public sealed class DeformerMapResource : TypedResource
     public uint MaxRow { get; set; }
 
     /// <summary>Robe channel presence flag.</summary>
+    /// <remarks>
+    /// The game and TS4 MorphMaker have the values 0 (<see cref="RobeChannel.Present"/>), 1
+    /// (<see cref="RobeChannel.Dropped"/>) and 2 (<see cref="RobeChannel.IsCopy"/>) only. The setter takes any value. A
+    /// value of 3 or more is kept only: the writer refuses it (<see cref="InvalidOperationException"/>) unless the map
+    /// was loaded with exactly that value (DECISIONS.md D-0026).
+    /// </remarks>
     public RobeChannel HasRobeChannel { get; set; }
 
     /// <summary>
@@ -305,6 +320,17 @@ public sealed class DeformerMapResource : TypedResource
     /// <summary>Array of scan lines containing pixel data.</summary>
     public List<ScanLine> ScanLines { get; set; } = [];
 
+    // The values of the form selectors that the reader gave at load, for the kept-only checks of the writer
+    // (CheckKeptOnlyForms and the line checks in Serialize). A new map (empty data) has none: no version, no robe
+    // channel, no line values.
+    private uint? _loadedVersion;
+    private RobeChannel? _loadedHasRobeChannel;
+    // True when the map was loaded with a version below 7 and at least one empty line.
+    private bool _loadedEmptyLineBelowRanges;
+    // The OtherFlag values (3 to 255) and the line RobeChannel values of 3 or more of the loaded lines.
+    private readonly HashSet<byte> _loadedOtherFlags = [];
+    private readonly HashSet<byte> _loadedLineRobeChannels = [];
+
     /// <inheritdoc/>
     public DeformerMapResource(ResourceKey key, ReadOnlyMemory<byte> data) : base(key, data) { }
 
@@ -322,6 +348,11 @@ public sealed class DeformerMapResource : TypedResource
     /// <inheritdoc/>
     protected override void Parse(ReadOnlySpan<byte> data)
     {
+        _loadedVersion = null;
+        _loadedHasRobeChannel = null;
+        _loadedEmptyLineBelowRanges = false;
+        _loadedOtherFlags.Clear();
+        _loadedLineRobeChannels.Clear();
         if (data.IsEmpty)
         {
             return;
@@ -337,6 +368,7 @@ public sealed class DeformerMapResource : TypedResource
         offset += 4;
         if (!IsSupportedVersion(Version))
             throw new UnsupportedResourceVersionException("DMAP", Version, MaxSupportedVersion);
+        _loadedVersion = Version;
 
         // Shortest header for this version (the robe range is checked once the robe byte is known).
         int minHeader = LegacyHeaderSize
@@ -378,6 +410,7 @@ public sealed class DeformerMapResource : TypedResource
         MaxRow = BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
         offset += 4;
         HasRobeChannel = (RobeChannel)data[offset++];
+        _loadedHasRobeChannel = HasRobeChannel;
 
         if (Version >= VersionRanges)
         {
@@ -467,6 +500,17 @@ public sealed class DeformerMapResource : TypedResource
                 throw new InvalidDataException($"DMAP scan line {i}: {ex.Message}", ex);
             }
             ScanLines.Add(scanLine);
+            if (scanLine.IsEmpty)
+            {
+                _loadedEmptyLineBelowRanges |= Version < VersionRanges;
+            }
+            else
+            {
+                if (scanLine.OtherFlag != 0)
+                    _loadedOtherFlags.Add(scanLine.OtherFlag);
+                if ((byte)scanLine.RobeChannel > (byte)RobeChannel.IsCopy)
+                    _loadedLineRobeChannels.Add((byte)scanLine.RobeChannel);
+            }
         }
         ExpectEnd(data, offset, "the last scan line");
     }
@@ -511,6 +555,7 @@ public sealed class DeformerMapResource : TypedResource
             throw new InvalidOperationException(
                 $"DMAP version 0x{Version:X} has no known layout and cannot be written. Set Version to 9 or lower.");
 
+        CheckKeptOnlyForms();
         CheckFieldsThatTheVersionDoesNotStore();
 
         // Planned difference from legacy: the s4pi writer (DeformerMapResource.cs line 114) replaces a null scan-line
@@ -519,16 +564,42 @@ public sealed class DeformerMapResource : TypedResource
         if (ScanLines is null)
             throw new InvalidOperationException("DMAP ScanLines is null. Set it to a list of scan lines.");
         // Every version stores an empty line (3 bytes, flag 2). Before version 7 the reader takes it from its stored
-        // size, so the writer refuses it in no version (see the remarks of ScanLine). A line with OtherFlag (a flag of
-        // 3 or more, 4 bytes) is stored in every version but 7 and 9, where the reader refuses such a flag.
+        // size (see the remarks of ScanLine). A line with OtherFlag (a flag of 3 or more, 4 bytes) is stored in every
+        // version but 7 and 9, where the reader refuses such a flag.
+        //
+        // Planned difference from legacy: three forms of a line are kept only (DECISIONS.md D-0026), because no game
+        // map has them and TS4 MorphMaker makes none of them by itself. MorphMaker copies a line with a flag of 3 or
+        // more from a loaded map and never makes one (legacy_references/TS4MorphMaker/src/DMAP.cs lines 341-376 and
+        // 428-445). It makes an empty line only in Compress (lines 727-732), for a map of version 7 (line 141). It
+        // gives a line only the robe channels 0, 1 and 2 (lines 224-237). s4pi reads no empty line and no OtherFlag
+        // line, and writes the robe byte as it is (legacy_references/Sims4Tools/s4pi Wrappers/CASPartResource/
+        // DeformerMapResource.cs lines 249-267). The game has empty lines only in maps of version 7 (89,199) and 9
+        // (503), and lines with the robe channels 0, 1 and 2 only. So this writer refuses, unless the map was loaded
+        // with that form: an OtherFlag value that no loaded line had, an empty line below version 7 when the map was
+        // not loaded below version 7 with an empty line, and a robe channel of 3 or more that no loaded line had. An
+        // unedited map gives back its bytes, and an edit cannot put a map into such a form.
         for (int i = 0; i < ScanLines.Count; i++)
         {
             var line = ScanLines[i]
                 ?? throw new InvalidOperationException($"DMAP scan line {i} is null. Remove it or set a scan line.");
             // OtherFlag 1 and 2 are refused in every version by ValidateForWrite below, with their own way out.
-            if (line.OtherFlag >= 3 && RefusesOtherFlag(Version))
+            if (line.OtherFlag >= 3 && !_loadedOtherFlags.Contains(line.OtherFlag))
                 throw new InvalidOperationException(
-                    $"DMAP scan line {i}: OtherFlag is {line.OtherFlag}, but in version 7 and 9 the flag of a line is 0, 1 or 2, and version {Version} cannot store it. Set OtherFlag to 0 (and give the line the fields of its kind), or set Version to 8, or to 6 or lower.");
+                    $"DMAP scan line {i}: OtherFlag is {line.OtherFlag}. The game has no map with such a line, and TS4 MorphMaker makes lines with the flags 0, 1 and 2 only. OtherFlag {line.OtherFlag} is written only for a map that was loaded with a line of that value. Set OtherFlag to 0, and give the line the fields of its kind.");
+            if (line.OtherFlag >= 3 && RefusesOtherFlag(Version))
+            {
+                string versions = WritableVersions(v => !RefusesOtherFlag(v));
+                throw new InvalidOperationException(
+                    $"DMAP scan line {i}: OtherFlag is {line.OtherFlag}, but in version 7 and 9 the flag of a line is 0, 1 or 2, and version {Version} cannot store it. Set OtherFlag to 0 (and give the line the fields of its kind), or set Version to {versions}.");
+            }
+            if (line.IsEmpty && Version < VersionRanges && !_loadedEmptyLineBelowRanges)
+                throw new InvalidOperationException(
+                    $"DMAP scan line {i}: IsEmpty is true in a map of version {Version}. The game has empty lines only in maps of version 7 and 9, and TS4 MorphMaker makes them only in maps of version 7. An empty line below version 7 is written only for a map that was loaded below version 7 with an empty line. Set Version to {WritableVersions(v => v >= VersionRanges)}, or set IsEmpty to false and give the line the fields of its kind.");
+            // An empty line stores no robe byte, so its RobeChannel is not checked.
+            if (!line.IsEmpty && (byte)line.RobeChannel > (byte)RobeChannel.IsCopy
+                && !_loadedLineRobeChannels.Contains((byte)line.RobeChannel))
+                throw new InvalidOperationException(
+                    $"DMAP scan line {i}: RobeChannel is {(byte)line.RobeChannel}. The game has lines with the robe channels 0 (Present), 1 (Dropped) and 2 (IsCopy), and TS4 MorphMaker makes the same three. RobeChannel {(byte)line.RobeChannel} is written only for a map that was loaded with a line of that value. Set RobeChannel to Present, Dropped or IsCopy.");
             string? nullArray = line.UncompressedPixels is null ? nameof(ScanLine.UncompressedPixels)
                 : line.PixelPosIndexes is null ? nameof(ScanLine.PixelPosIndexes)
                 : line.DataPosIndexes is null ? nameof(ScanLine.DataPosIndexes)
@@ -745,6 +816,49 @@ public sealed class DeformerMapResource : TypedResource
     // stores it as a line with OtherFlag.
     private static bool RefusesOtherFlag(uint version) => version is VersionRanges or VersionLayerBytes;
 
+    // The versions that the game has (5, 7 and 9, in game version 1.130.87.1020). TS4 MorphMaker makes version 7
+    // (legacy_references/TS4MorphMaker/src/DMAP.cs line 141). Every other version with a layout is kept only.
+    private static bool IsKeptOnlyVersion(uint version) =>
+        version <= MaxSupportedVersion && version is not (LegacyMaxVersion or VersionRanges or VersionLayerBytes);
+
+    // The versions that this map can be written with and that pass the filter, in ascending order and joined as in
+    // "5, 7 or 9": 5, 7 and 9, and the version that the map was loaded with when it is kept only. The messages of
+    // the writer name these versions as a way out, so that no way out leads to a kept-only refusal.
+    private string WritableVersions(Func<uint, bool> filter)
+    {
+        var versions = new List<uint>();
+        for (uint v = 0; v <= MaxSupportedVersion; v++)
+        {
+            if ((!IsKeptOnlyVersion(v) || v == _loadedVersion) && filter(v))
+                versions.Add(v);
+        }
+
+        return versions.Count == 1
+            ? versions[0].ToString(CultureInfo.InvariantCulture)
+            : $"{string.Join(", ", versions.Take(versions.Count - 1))} or {versions[^1]}";
+    }
+
+    // Planned difference from legacy: s4pi writes any version and any robe-channel byte that the properties hold
+    // (legacy_references/Sims4Tools/s4pi Wrappers/CASPartResource/DeformerMapResource.cs lines 99-121), and TS4
+    // MorphMaker writes back the version and the robe channel that it read (legacy_references/TS4MorphMaker/src/DMAP.cs
+    // lines 80-92 and 256-268) but makes only version 7 maps (line 141) with the robe channels 0, 1 and 2 (MakeDMAP.cs
+    // lines 534-540). The game has maps of version 5, 7 and 9 and the robe channels 0, 1 and 2 only, and it crashed on
+    // maps of version 8 in a test (game version 1.130.87.1220, the files differed from the version 7 files of the game
+    // in the version number only). This writer refuses a version of 0 to 4, 6 or 8 and a robe channel of 3 or more
+    // unless the map was loaded with exactly that value, so that an unedited map still gives back its bytes and no
+    // edit puts a map into a form that neither the game nor MorphMaker writes (DECISIONS.md D-0026). The setters stay
+    // open and the refusal comes here, as for the other checks of this writer (DECISIONS.md D-0025).
+    private void CheckKeptOnlyForms()
+    {
+        if (IsKeptOnlyVersion(Version) && Version != _loadedVersion)
+            throw new InvalidOperationException(
+                $"DMAP: Version is {Version}. The game has maps of version 5, 7 and 9, and TS4 MorphMaker makes version 7. Version {Version} is written only for a map that was loaded with it{(Version == 8 ? " (the game crashed on such maps in a test)" : "")}. Set Version to 5, 7 or 9.");
+
+        if ((byte)HasRobeChannel > (byte)RobeChannel.IsCopy && HasRobeChannel != _loadedHasRobeChannel)
+            throw new InvalidOperationException(
+                $"DMAP: HasRobeChannel is {(byte)HasRobeChannel}. The game has maps with the robe channels 0 (Present), 1 (Dropped) and 2 (IsCopy), and TS4 MorphMaker makes the same three. HasRobeChannel {(byte)HasRobeChannel} is written only for a map that was loaded with it. Set HasRobeChannel to Present, Dropped or IsCopy.");
+    }
+
     // Planned difference from legacy: s4pi has a single layout (DeformerMapResource.cs lines 67-121) with none of these
     // fields. TS4 MorphMaker writes the species from version 6 and the ranges from version 7 (DMAP.cs lines 262 and
     // 270-279) and drops them without notice for a lower version. This writer refuses a value that the version does not store and that
@@ -766,12 +880,13 @@ public sealed class DeformerMapResource : TypedResource
     {
         if (Version < VersionSpecies && Species != Species.Invalid)
             throw new InvalidOperationException(
-                $"DMAP version {Version} does not store Species, so the value {Species} ({(uint)Species}) would be lost. Set Version to 6, 7, 8 or 9, or set Species to Invalid (0).");
+                $"DMAP version {Version} does not store Species, so the value {Species} ({(uint)Species}) would be lost. Set Version to {WritableVersions(v => v >= VersionSpecies)}, or set Species to Invalid (0).");
 
         if (Version < VersionRanges)
         {
-            CheckZero(SkintightMinVal, nameof(SkintightMinVal), "7, 8 or 9");
-            CheckZero(SkintightDelta, nameof(SkintightDelta), "7, 8 or 9");
+            string versions = WritableVersions(v => v >= VersionRanges);
+            CheckZero(SkintightMinVal, nameof(SkintightMinVal), versions);
+            CheckZero(SkintightDelta, nameof(SkintightDelta), versions);
         }
 
         if (Version < VersionLayerBytes)
@@ -910,7 +1025,9 @@ public enum RobeChannel : byte
 /// read the rest as the next line, so its reading does not read a file with such a line.</item>
 /// </list>
 /// The writer stores an empty line in every version and a line with <see cref="OtherFlag"/> in every version but 7
-/// and 9, so an unedited map gives back its bytes. Version 8 has the rules of version 7 for the flags 0, 1 and 2, and
+/// and 9, so an unedited map gives back its bytes. Both forms, and a <see cref="RobeChannel"/> of 3 or more, are kept
+/// only: <see cref="DeformerMapResource"/> writes an empty line below version 7, an <see cref="OtherFlag"/> line and
+/// a robe channel of 3 or more only for a map that was loaded with that form (see each property). Version 8 has the rules of version 7 for the flags 0, 1 and 2, and
 /// a flag of 3 or more with the stored size 4 is the same line with no data (<see cref="OtherFlag"/>). With another
 /// stored size a line with flag 2 or with a flag of 3 or more is refused in version 8: MorphMaker does not take the
 /// stored size of such a line, and the writer computes it again, so a save would change it. s4pi reads no map of
@@ -967,6 +1084,13 @@ public sealed class ScanLine
     /// stored (S4S reports it as Dropped). Every version stores it: before version 7 the reader takes the line from
     /// its stored size (see the remarks of <see cref="ScanLine"/>).
     /// </summary>
+    /// <remarks>
+    /// The game has empty lines only in maps of version 7 and 9, and TS4 MorphMaker makes them only in maps of version
+    /// 7. Below version 7 an empty line is kept only: the writer of <see cref="DeformerMapResource"/> refuses an empty
+    /// line in a map of version 0 to 6 (<see cref="InvalidOperationException"/>) unless the map was loaded with a version
+    /// below 7 and at least one empty line. Such a map can then hold empty lines in any place (DECISIONS.md D-0026).
+    /// The reader still reads such a line in every version.
+    /// </remarks>
     public bool IsEmpty { get; set; }
 
     /// <summary>
@@ -979,10 +1103,24 @@ public sealed class ScanLine
     /// The writer refuses a value of 1 or 2 (set <see cref="IsCompressed"/> or <see cref="IsEmpty"/> instead), a value
     /// other than 0 together with <see cref="IsEmpty"/> or <see cref="IsCompressed"/>, and a value other than 0 in
     /// version 7 and 9, where the flag of a line is 0, 1 or 2 (<see cref="InvalidOperationException"/>).
+    /// <para>
+    /// No game map has such a line, and TS4 MorphMaker only copies one from a map that it read and never makes one. So
+    /// a value from 3 to 255 is kept only, with this rule: the writer of <see cref="DeformerMapResource"/> refuses a line
+    /// whose OtherFlag is not in the set of OtherFlag values of the lines of the loaded map. A map that was loaded with
+    /// lines of the values 3 and 200 can hold lines of 3 and 200 in any place and number, and no line of another value
+    /// from 3 to 255. A new map has an empty set (DECISIONS.md D-0026).
+    /// </para>
     /// </remarks>
     public byte OtherFlag { get; set; }
 
     /// <summary>Robe channel status for this scan line.</summary>
+    /// <remarks>
+    /// The game and TS4 MorphMaker have the values 0 (<see cref="RobeChannel.Present"/>), 1
+    /// (<see cref="RobeChannel.Dropped"/>) and 2 (<see cref="RobeChannel.IsCopy"/>) only. A value of 3 or more is kept
+    /// only: the writer of <see cref="DeformerMapResource"/> refuses a line that is not empty whose value is not in the
+    /// set of values of 3 or more of the lines of the loaded map (<see cref="InvalidOperationException"/>,
+    /// DECISIONS.md D-0026). An empty line stores no robe byte, so its value is not checked.
+    /// </remarks>
     public RobeChannel RobeChannel { get; set; }
 
     /// <summary>Uncompressed pixel data (only valid if not compressed).</summary>
@@ -1248,7 +1386,9 @@ public sealed class ScanLine
     /// Checks that the line can be stored and read back: <see cref="OtherFlag"/> is not 1 or 2 (the flags of a
     /// compressed and of an empty line) and is not set on an empty or compressed line, for a compressed line
     /// <see cref="NumIndexes"/> equals the length of both index arrays, and the size of the line is at most 65,535
-    /// bytes.
+    /// bytes. A line does not know its map, so the checks that depend on the map (the version, and the kept-only forms
+    /// of <see cref="IsEmpty"/>, <see cref="OtherFlag"/> and <see cref="RobeChannel"/>) are made only by the writer of
+    /// <see cref="DeformerMapResource"/>.
     /// </summary>
     /// <exception cref="InvalidOperationException">The line cannot be stored.</exception>
     /// <remarks>
