@@ -58,8 +58,7 @@ Links:
 Context: D-0024 let TS4Tools write each form that TS4 MorphMaker reads, also a form that MorphMaker only copies from
 a file that it loaded. On 2026-12-29 the owner of the project tested five packages in the running game (game version
 1.130.87.1220, macOS). Each package replaced resources of the base game with a form that only TS4Tools writes. Two of
-the three tested forms had a control package. Three more packages followed on the same day, after the decision
-below, and their results are the last two items:
+the three tested forms had a control package:
 
 - The plain tank top of the base game, with 4-byte face indices in its 4 GEOM resources: the mesh was torn into
   spikes that met in one point. The control package, with 2-byte indices and the same widened mesh, was whole. A
@@ -70,15 +69,6 @@ below, and their results are the last two items:
 - The 288 deformer maps of version 7 of the `Data/Client` packages of the base game, written as version 8 (each file
   differed from the game file in the version number only): the game crashed after 35 seconds. That package had no
   control package at the time of the test.
-- The control package for the deformer maps, tested later: the same 288 maps with no change, in version 7. The game
-  did not crash. So the crash came from version 8 and not from a package that replaces these maps.
-- The round pearl earrings of the base game, with 1-byte face indices in their 3 GEOM resources (82, 52 and 36
-  vertices), tested later: when the earrings were selected in Create a Sim, the game showed the busy cursor, did not
-  show the earrings and no longer answered. The report that macOS wrote at the force quit shows an access to an
-  invalid address (`EXC_BAD_ACCESS`, `SIGSEGV`) on the main thread, in code of the game. The control package, with
-  2-byte indices and the same raised mesh, showed the earrings in the raised place. So the game does not show a
-  mesh with 1-byte indices. The rule below already kept that size only, because no game file and no new GEOM of
-  MorphMaker has it.
 
 MorphMaker never makes the two forms that failed. It copies the face index size of the mesh that it loaded or sets 2
 (`GEOM.cs` lines 879, 958 and 1122). It makes a new deformer map with version 7 (`DMAP.cs` line 141) and writes back
@@ -166,7 +156,20 @@ Not covered, on purpose:
 - The key counts of a ContexData header. They are references, so they are content.
 
 1-byte face indices were not tested in the game when this decision was made. The rule alone kept them only: MorphMaker
-does not make them, and no game file has them. The later test of the context above agrees with the rule.
+does not make them, and no game file has them. `Later facts` gives the test that followed.
+
+Later facts: On 2026-12-29, after the decision, the owner tested three more packages in the running game, on the same
+Mac and with the same game version (1.130.87.1220).
+
+- The control package for the deformer maps: the same 288 maps with no change, in version 7. The game did not crash.
+  So the crash of the first test came from version 8 and not from a package that replaces these maps.
+- The round pearl earrings of the base game, with 1-byte face indices in their 3 GEOM resources (82, 52 and 36
+  vertices): when the earrings were selected in Create a Sim, the game showed the busy cursor, did not show the
+  earrings and no longer answered. The report that macOS wrote at the force quit shows an access to an invalid
+  address (`EXC_BAD_ACCESS`, `SIGSEGV`) on the main thread, in code of the game.
+- The control package for the earrings, with 2-byte indices and the same raised mesh: the game showed the earrings
+  in the raised place. So the game does not show a mesh with 1-byte indices, and the test agrees with the rule, which
+  kept that size only before.
 
 Options that were not taken:
 
@@ -530,8 +533,8 @@ Consequences: a CPRE of version 8 to 11 that the game reads in another way would
 or mod file of such a version is worth a check against this layout. A game file that shows how the game reads one of the
 cases above decides that case, and the code then follows the game. Until then it is not known whether the game loads any
 form of the list above for which the list names no game data: a major 4 rig in either layout, a rig of another version,
-a deformer map of version 6 or with a line flag of 2 or more before version 7, a GEOM with the offset of MorphMaker or
-with face indices of 1 byte, a version 0x0F GEOM with no state list, a version 0x05 or 0x0C GEOM with no TGI list, a
+a deformer map of version 6 or with a line flag of 2 or more before version 7, a GEOM with the offset of MorphMaker,
+a version 0x0F GEOM with no state list, a version 0x05 or 0x0C GEOM with no TGI list, a
 BOND with delay-load keys or with more than one external key, a name map of another version than 1 or with a repeated
 hash, and a link tag that is not the derived value. Tests in the game on 2026-12-29 (D-0026) decided four forms: the
 game crashed on deformer maps of version 8, it tore a GEOM with 4-byte face indices, it stopped responding on a GEOM
