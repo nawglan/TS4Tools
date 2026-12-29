@@ -25,9 +25,9 @@ namespace TS4Tools.Wrappers;
 /// the other checks of the writer still apply to it, for example a face with an index above 65535 at size 2. The
 /// writer also refuses a GEOM that its reader does not open (DECISIONS.md D-0025): one with another number of chunks
 /// than one, one whose chunk is not a GeomBlock unless the resource was loaded so, and one whose chunk key has the type
-/// of another registered block that does not read the chunk. The reader of a GEOM refuses the first, reads the chunk by the type of its key, and
-/// then reads it as a GeomBlock (<see cref="AddChunk"/>, <see cref="ReplaceChunk"/>). Every other type is read and
-/// written as s4pi does.
+/// of another registered block, when the reader does not open the chunk under that type. The reader of a GEOM refuses
+/// the first, reads the chunk by the type of its key, and then reads it as a GeomBlock (<see cref="AddChunk"/>,
+/// <see cref="ReplaceChunk"/>). Every other type is read and written as s4pi does.
 /// </remarks>
 public sealed class RcolResource : TypedResource, IWriterCheck
 {
@@ -667,8 +667,8 @@ public sealed class RcolResource : TypedResource, IWriterCheck
     // another version only when it copies a loaded GEOM (GEOM.cs line 780) or BOND (BOND.cs line 68). This writer refuses
     // what MorphMaker cannot write, unless the resource was loaded with it (DECISIONS.md D-0026), and a GEOM with
     // another number of chunks than one, with a chunk that is not a GeomBlock (unless the resource was loaded so), or
-    // with a chunk key of the type of another registered block that does not read the chunk: GeomResourceFactory
-    // refuses the first and reads the chunk by its key type and then as a GeomBlock (D-0025).
+    // with a chunk key of the type of another registered block under which the reader does not open the chunk:
+    // GeomResourceFactory refuses the first and reads the chunk by its key type and then as a GeomBlock (D-0025).
     // The same holds for the face index size of the GeomBlock (MorphMaker sets 2 for a new GEOM, GEOM.cs line 1122,
     // and copies the size of a loaded mesh, lines 879 and 958) and the body version of a BondBlock (1 for a new BOND,
     // BOND.cs line 35, and copied from a loaded file, lines 81 and 112). The check sits here and not in the block,
@@ -716,7 +716,7 @@ public sealed class RcolResource : TypedResource, IWriterCheck
 
     // True when GeomResourceFactory reads the bytes of this block, stored under a chunk key of this type, as a
     // GeomBlock. It does what the reader does (RcolBlockRegistry.CreateBlock by the type of the key, then
-    // GeomResourceFactory.Create: a block of another kind is written again and read as a GeomBlock). A type that no
+    // GeomResourceFactory.ReadAsGeomBlock: a block of another kind is written again and read as a GeomBlock). A type that no
     // block has is read by the tag of the data, which is GEOM.
     private static bool GeomReaderOpens(uint keyType, GeomBlock geom)
     {
@@ -726,9 +726,7 @@ public sealed class RcolResource : TypedResource, IWriterCheck
         var bytes = geom.Serialize();
         try
         {
-            var block = RcolBlockRegistry.CreateBlock(keyType, bytes.Span);
-            if (block is not GeomBlock)
-                _ = new GeomBlock(block.Serialize().Span);
+            _ = GeomResourceFactory.ReadAsGeomBlock(RcolBlockRegistry.CreateBlock(keyType, bytes.Span));
             return true;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -792,8 +790,8 @@ public sealed class RcolResource : TypedResource, IWriterCheck
     /// The writer refuses (<see cref="InvalidOperationException"/>, when <see cref="TypedResource.Data"/> is read) a
     /// GEOM (type 0x015A1849) with another number of chunks than one, with a chunk that is not a
     /// <see cref="GeomBlock"/> unless the resource was loaded with such a chunk, or with a chunk key of the type of
-    /// another registered block that does not read the chunk, because the reader of a GEOM does not open such a resource (DECISIONS.md D-0025). It
-    /// also refuses a BOND in the ContexData layout with another number of chunks than one (see
+    /// another registered block when the reader does not open the chunk under that type, because the reader of a GEOM
+    /// does not open such a resource (DECISIONS.md D-0025). It also refuses a BOND in the ContexData layout with another number of chunks than one (see
     /// <see cref="HeaderLayout"/>).
     /// </remarks>
     /// <returns>The index of the new chunk.</returns>
@@ -855,8 +853,8 @@ public sealed class RcolResource : TypedResource, IWriterCheck
     /// its tag, passing back the reported <see cref="RcolChunkEntry.TgiBlock"/> therefore writes the inferred
     /// type; to keep the stored 0, edit the block in place and call <see cref="MarkChanged"/> instead.
     /// For a GEOM the writer refuses a block that is not a <see cref="GeomBlock"/>, unless the resource was loaded
-    /// with such a chunk, and a key of the type of another registered block that does not read the chunk (see
-    /// <see cref="AddChunk"/>).
+    /// with such a chunk, and a key of the type of another registered block when the reader does not open the chunk
+    /// under that type (see <see cref="AddChunk"/>).
     /// </remarks>
     public void ReplaceChunk(int index, RcolTgiBlock tgi, RcolBlock block)
     {

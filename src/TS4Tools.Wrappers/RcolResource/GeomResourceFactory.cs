@@ -35,13 +35,17 @@ public sealed class GeomResourceFactory : IResourceFactory
         var chunk = resource.Chunks[0];
         if (chunk.Block is not GeomBlock)
         {
-            var geom = new GeomBlock(chunk.Block.Serialize().Span);
-            resource.SetChunkSilently(0, chunk.TgiBlock, geom);
+            resource.SetChunkSilently(0, chunk.TgiBlock, ReadAsGeomBlock(chunk.Block));
             resource.RememberLoadedForm();
         }
 
         return resource;
     }
+
+    // Source: GeomResource.cs lines 36-45. The block that the RCOL reader made for the chunk, read as a GeomBlock. The
+    // writer of RcolResource uses the same step to refuse a GEOM that this reader does not open.
+    internal static GeomBlock ReadAsGeomBlock(IRcolBlock block) =>
+        block as GeomBlock ?? new GeomBlock(block.Serialize().Span);
 
     /// <inheritdoc/>
     /// <remarks>

@@ -602,9 +602,9 @@ The files of external edits and the commands that open a folder or a page (#377)
     For a GEOM (type `0x015A1849`) the writer throws `InvalidOperationException`, when `Data` is read, for an RCOL
     `Version` other than 3 that the resource was not loaded with, for another number of chunks than 1, for a chunk
     that is not a `GeomBlock` unless the resource was loaded with such a chunk, and for a chunk key of the type of
-    another registered block that does not read the chunk, because the reader of a GEOM reads its chunk by the type of
-    the key and then as a `GeomBlock`. All GEOM
-    resources of the game have version 3 and one chunk, TS4 MorphMaker makes the same, and `GeomResourceFactory`
+    another registered block when the reader does not open the chunk under that type, because the reader of a GEOM
+    reads its chunk by the type of the key and then as a `GeomBlock`. All GEOM resources of the game have version 3
+    and one chunk, TS4 MorphMaker makes the same, and `GeomResourceFactory`
     refuses to read another number of chunks (`DECISIONS.md` D-0026). 0.7.0 wrote any version and any number of
     chunks, and its `CreateEmpty` gave version 0. Code that sets another RCOL version on a GEOM that was not loaded
     with it sets 3. Every RCOL type other than GEOM and BOND writes any version and any number of chunks, as before (for a BOND, see

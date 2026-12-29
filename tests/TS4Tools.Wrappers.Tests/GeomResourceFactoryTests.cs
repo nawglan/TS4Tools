@@ -318,7 +318,7 @@ public class GeomResourceFactoryTests
     }
 
     // The reader makes the block of a chunk by the type of its key first, so a GeomBlock under the type of another
-    // registered block does not open.
+    // registered block does not open when that block does not read it (here MODL, whose tag check refuses GEOM data).
     [Fact]
     public void ChunkKey_WithTheTypeOfAnotherBlock_IsRefusedByTheWriter_AndTheGeomTypeIsWritten()
     {
