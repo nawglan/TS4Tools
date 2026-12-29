@@ -12,8 +12,8 @@ copy of the SimData in the Delta folder or in a pack. The entry INVALID (value 0
 
 The table also keeps the entries of the current CatalogTagData.cs that the game does not list. They come from the legacy
 list (or from an earlier run of this script). Presets and catalog resources that were made earlier still hold their
-values, for example 0x301F `Occult_Alien`, which 461 CAS presets of the game hold while the game lists Occult_Alien as
-0xBBD. Such a line ends with `// legacy only`. When the game and the table give two names for one value, the game wins.
+values, for example 0x301F `Occult_Alien`: 462 CAS presets of the game hold it in their older copies (the FullBuild
+packages of EP01), while their newer copies in Delta/EP01 hold 0xBBD, the value that the game lists for Occult_Alien. Such a line ends with `// legacy only`. When the game and the table give two names for one value, the game wins.
 Two values can have the same name (a legacy-only value and a game value): the table keeps both, because it is a table
 from value to name. --existing gives the table whose entries are kept (default: the --output file). The script stops
 when that file does not exist, because a table that is made from the game alone loses the legacy-only entries.
@@ -82,8 +82,8 @@ HEADER = """\
 // game version {version}. Its list EnumNameValuePairs gives each (value, name) of the enums Tag and TagCategory.
 // {count_note}
 // Lines that end with "// legacy only" keep a value that the game does not list now but that older resources still
-// hold (for example 0x301F Occult_Alien, held by 461 CAS presets of the game). The script keeps them from the table
-// that it replaces. When the game gives another name for a value, the game name is used.
+// hold (for example 0x301F Occult_Alien, held by the older copies of 462 CAS presets of the game). The script keeps
+// them from the table that it replaces. When the game gives another name for a value, the game name is used.
 // Regenerate with: {command}
 // After a game patch: see "After a game patch" in the help of the script (--help).
 

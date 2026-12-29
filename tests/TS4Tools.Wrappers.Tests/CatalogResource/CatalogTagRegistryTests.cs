@@ -47,7 +47,8 @@ public class CatalogTagRegistryTests
     [Fact]
     public void FetchTag_KeepsALegacyValueThatTheGameNoLongerLists()
     {
-        // 461 CAS presets of the game still hold 0x301F, which the game now lists as 0xBBD.
+        // The older copies of 462 CAS presets of the game (the FullBuild packages of EP01) hold 0x301F. The game now
+        // lists Occult_Alien as 0xBBD, and the newer copies of those presets in Delta/EP01 hold that value.
         CatalogTagRegistry.GetTagName(0x301F).Should().Be("Occult_Alien");
         CatalogTagRegistry.GetTagName(0xBBD).Should().Be("Occult_Alien");
         CatalogTagRegistry.GetCategoryName(0x43).Should().Be("Theme");

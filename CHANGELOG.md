@@ -224,7 +224,9 @@ The files of external edits and the commands that open a folder or a page (#377)
   (`0xCE9`) showed as a number in the application. 29 values have another name now, the name of the game: for
   example `0x4F` was `OutfitCategory_Unused` and is `OutfitCategory_SmallBusiness`. Code that compares
   `CatalogTag.Value` with one of those 29 legacy names must use the new name. The 20 legacy entries keep their legacy
-  names, for example `0x301F` `Occult_Alien`, which 461 CAS presets of the game still hold. `scripts/catalog_tag_table.py` makes the table again after a game patch.
+  names, for example `0x301F` `Occult_Alien`. 462 CAS presets of the game hold it in their older copies (the
+  `FullBuild` packages of EP01), and their newer copies in `Delta/EP01` hold `0xBBD`. `scripts/catalog_tag_table.py`
+  makes the table again after a game patch.
 - The wrappers of the formats of TS4 MorphMaker (the second reference, see AGENTS.md) read more data, write more types
   and refuse more damaged data (#140). Each item below says what changed, what it was before, and who is affected.
   `DECISIONS.md` D-0023 to D-0026 give the reasons of the contract changes. D-0026 makes a form that neither the game
