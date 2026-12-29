@@ -319,4 +319,10 @@ public sealed class GeomVertexFormatList
     /// Gets a format by index.
     /// </summary>
     public GeomVertexFormat this[int index] => _formats[index];
+
+    /// <summary>
+    /// Inserts a format at <paramref name="index"/>. The caller inserts the matching element into each vertex
+    /// (see <see cref="GeomBlock.AddVertexIds"/>), so that the order of the elements stays the order of the formats.
+    /// </summary>
+    internal void Insert(int index, GeomVertexFormat format) => _formats.Insert(index, format);
 }

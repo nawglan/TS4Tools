@@ -833,6 +833,11 @@ public sealed class GeomVertex
     }
 
     /// <summary>
+    /// Inserts an element at <paramref name="index"/>, the index of its format in the format list.
+    /// </summary>
+    internal void InsertElement(int index, GeomVertexElement element) => _elements.Insert(index, element);
+
+    /// <summary>
     /// Gets the position element if present.
     /// </summary>
     public PositionElement? Position => GetElement(GeomUsageType.Position) as PositionElement;

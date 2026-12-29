@@ -224,6 +224,66 @@ public sealed class GeomBlock : RcolBlock
     }
 
     /// <summary>
+    /// Adds a <see cref="GeomUsageType.VertexID"/> entry to <see cref="VertexFormats"/> and a
+    /// <see cref="VertexIDElement"/> with ID 0 to every vertex, so that IDs can then be set with
+    /// <see cref="VertexIDElement.Id"/>.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Source: legacy_references/TS4MorphMaker/src/GEOM.cs lines 1989-2014 (insertVertexIDinFormatList), called by
+    /// AddIDNumbers (lines 1960-1987), the vertex-ID tool of TS4 MorphMaker. The entry goes right after the
+    /// <see cref="GeomUsageType.Weights"/> entry, or at the end of the list when there is none. Each vertex stores
+    /// its elements in the order of the formats (lines 1445-1481 write the ID at the place of its entry), so the
+    /// element goes to the same index in every vertex. s4pi has no counterpart: its format list is edited only
+    /// as a whole.
+    /// </para>
+    /// <para>
+    /// The entry has data type 4 and 4 bytes in every GEOM version (MorphMaker writes <c>new vertexForm(10, 4, 4)</c>,
+    /// and the reader expects that for versions 0x05 and 0x0C-0x0F). Game GEOM resources have this entry, so the
+    /// form is allowed for a written resource (DECISIONS.md D-0026).
+    /// </para>
+    /// <para>
+    /// Planned difference from legacy: MorphMaker inserts an entry after each weights entry, and its array then has no
+    /// room for a second one. This method inserts one entry, after the first weights entry. The method only changes
+    /// the format: the check of AddIDNumbers that the mesh is a base mesh (more than three formats, lines 246-249 and
+    /// 1962) and the numbering of the vertices belong to the caller. A block with no format list (a new block) gets
+    /// a list with the one entry.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="InvalidOperationException"><see cref="VertexFormats"/> already has a VertexID entry.</exception>
+    public void AddVertexIds()
+    {
+        if (VertexFormats is null || Vertices is null)
+        {
+            VertexFormats = new GeomVertexFormatList(Version);
+            Vertices = new GeomVertexList(Version, VertexFormats);
+        }
+
+        var formats = VertexFormats.Formats;
+        for (int i = 0; i < formats.Count; i++)
+        {
+            if (formats[i].Usage == GeomUsageType.VertexID)
+                throw new InvalidOperationException(
+                    $"GEOM: VertexFormats already has a VertexID entry (entry {i}). AddVertexIds adds the entry only " +
+                    "to a GEOM that has none. Set the IDs with VertexIDElement.Id.");
+        }
+
+        int index = formats.Count;
+        for (int i = 0; i < formats.Count; i++)
+        {
+            if (formats[i].Usage == GeomUsageType.Weights)
+            {
+                index = i + 1;
+                break;
+            }
+        }
+
+        VertexFormats.Insert(index, new GeomVertexFormat(VertexFormats.Version, GeomUsageType.VertexID));
+        foreach (var vertex in Vertices.Vertices)
+            vertex.InsertElement(index, new VertexIDElement(0));
+    }
+
+    /// <summary>
     /// Parses the full GEOM block including vertices and faces.
     /// Source: GEOM.cs Parse method lines 122-177
     /// </summary>
