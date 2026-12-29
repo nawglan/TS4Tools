@@ -76,6 +76,44 @@ public class MorphMeshImporterTests
     }
 
     [Fact]
+    public void FromObj_ThreeGroupsWithEqualLods_KeepTheirFileOrder()
+    {
+        // Planned difference from legacy: List.Sort sorts 3 items with three compare-and-swap steps (lo with mid, lo
+        // with hi, mid with hi), so MorphMaker gives c, b, a: the swap of a and c moves a behind b. The stable sort
+        // keeps a before b.
+        var obj = FivePositions();
+        foreach (string name in new[] { "a_lod1", "b_lod1", "c_lod0" })
+        {
+            var g = new ObjGroup(name);
+            g.Faces.Add(Face((1, 1), (2, 1), (3, 1)));
+            obj.Groups.Add(g);
+        }
+
+        MorphMeshImporter.FromObj(obj).Groups.Select(g => g.Name).Should().Equal("c_lod0", "a_lod1", "b_lod1");
+    }
+
+    [Fact]
+    public void FromObj_CornerErrors_NameTheTriangle()
+    {
+        var obj = FivePositions();
+        var g = new ObjGroup("g");
+        g.Faces.Add(Face((1, 1), (2, 1), (3, 1)));
+        g.Faces.Add(Face((1, 1), (2, 0), (3, 1)));
+        obj.Groups.Add(g);
+
+        var noNormal = () => MorphMeshImporter.FromObj(obj);
+        noNormal.Should().Throw<MeshFileException>().WithMessage(
+            "OBJ mesh cannot be imported: triangle 2 of group 'g' (a face with four corners counts as two triangles) " +
+            "has a corner without a normal; export the mesh with normals.");
+
+        g.Faces[1] = Face((1, 1), (9, 1), (3, 1));
+        var badPosition = () => MorphMeshImporter.FromObj(obj);
+        badPosition.Should().Throw<MeshFileException>().WithMessage(
+            "OBJ mesh cannot be imported: triangle 2 of group 'g' (a face with four corners counts as two triangles) " +
+            "has the position index 9, but the mesh has 5.");
+    }
+
+    [Fact]
     public void FromObj_CornerWithoutNormal_Throws()
     {
         var obj = FivePositions();
@@ -286,13 +324,13 @@ public class MorphMeshImporterTests
 
         var mesh = MorphMeshImporter.FromObj(ObjReader.Read(stream));
 
-        // The OBJ writer writes six decimals ("F6"), so a value comes back within 5e-7 plus the float rounding.
+        // The OBJ writer writes as many decimals as a value needs to read back as the same float.
         var group = mesh.Groups.Single();
         group.Vertices.Should().HaveCount(3);
         for (int i = 0; i < 3; i++)
         {
-            Vector3.Distance(group.Vertices[i].Position, geom.Vertices[i].Position).Should().BeLessThan(1e-6f);
-            Vector3.Distance(group.Vertices[i].Normal, geom.Vertices[i].Normal).Should().BeLessThan(1e-6f);
+            group.Vertices[i].Position.Should().Be(geom.Vertices[i].Position);
+            group.Vertices[i].Normal.Should().Be(geom.Vertices[i].Normal);
             group.Vertices[i].VertexId.Should().Be(geom.Vertices[i].Id);
         }
 
@@ -376,6 +414,73 @@ public class MorphMeshImporterTests
         group.Vertices[15].VertexId.Should().Be(502u);
         group.Vertices[15].Position.Should().Be(geom.Vertices[2].Position);
         group.Vertices[15].TextureCoordinate.Should().Be(new Vector2(0.9f, 0.9f));
+    }
+
+    [Fact]
+    public void FromMs3d_TriangleInTwoGroups_IsRefused()
+    {
+        // Planned difference from legacy: legacy imports the triangle once for each group that lists it.
+        var n = Vector3.UnitZ;
+        var model = FourVertices();
+        AddTriangle(model, (0, n, Vector2.Zero), (1, n, Vector2.UnitX), (2, n, Vector2.UnitY));
+        AddTriangle(model, (1, n, Vector2.UnitX), (2, n, Vector2.UnitY), (3, n, Vector2.One));
+        var second = new Ms3dGroup("second");
+        second.TriangleIndices.Add(1);
+        model.Groups.Add(second);
+
+        var act = () => MorphMeshImporter.FromMs3d(model);
+
+        act.Should().Throw<MeshFileException>().WithMessage(
+            "MS3D model cannot be imported: triangle 1 is listed in group 0 and in group 1; each triangle must be in " +
+            "one group, one time.");
+        // The model is a valid file: the writer and the reader keep it as it is.
+        model.CommentSubversion = 1; // the vertex extras of the file follow the comment section
+        var bytes = Ms3dWriter.Write(model);
+        Ms3dWriter.Write(Ms3dReader.Read(bytes)).Should().Equal(bytes);
+    }
+
+    [Fact]
+    public void FromMs3d_TriangleTwiceInOneGroup_IsRefused()
+    {
+        var n = Vector3.UnitZ;
+        var model = FourVertices();
+        AddTriangle(model, (0, n, Vector2.Zero), (1, n, Vector2.UnitX), (2, n, Vector2.UnitY));
+        model.Groups[0].TriangleIndices.Add(0);
+
+        var act = () => MorphMeshImporter.FromMs3d(model);
+
+        act.Should().Throw<MeshFileException>().WithMessage(
+            "MS3D model cannot be imported: group 0 lists triangle 0 twice; each triangle must be in one group, one time.");
+    }
+
+    [Fact]
+    public void FromMs3d_GroupListThatDiffersFromTheGroupIndexOfTheTriangle_IsImportedByTheList()
+    {
+        // Legacy reads the triangles of a group from the list of the group (GEOM.cs line 1014) and never reads
+        // Ms3dTriangle.GroupIndex, so the import does not require that the two agree.
+        var n = Vector3.UnitZ;
+        var model = FourVertices();
+        AddTriangle(model, (0, n, Vector2.Zero), (1, n, Vector2.UnitX), (2, n, Vector2.UnitY));
+        model.Triangles[0].GroupIndex = 7;
+
+        MorphMeshImporter.FromMs3d(model).Groups.Single().Faces.Should().Equal(new MorphMeshFace(0, 1, 2));
+    }
+
+    [Fact]
+    public void FromMs3d_SplitVertex_HasItsOwnBoneArrays()
+    {
+        // The bones and weights of a kept vertex are copies: a change of one vertex does not change another.
+        var n = Vector3.UnitZ;
+        var model = FourVertices();
+        AddTriangle(model, (0, n, Vector2.Zero), (1, n, Vector2.UnitX), (2, n, Vector2.UnitY));
+        AddTriangle(model, (2, n, new Vector2(0.5f, 0.5f)), (1, n, Vector2.UnitX), (3, n, Vector2.One));
+
+        var vertices = MorphMeshImporter.FromMs3d(model).Groups.Single().Vertices;
+
+        vertices[4].BoneIndices.Should().Equal(vertices[2].BoneIndices);
+        vertices[4].BoneIndices.Should().NotBeSameAs(vertices[2].BoneIndices);
+        vertices[4].BoneWeights.Should().NotBeSameAs(vertices[2].BoneWeights);
+        vertices.Should().OnlyContain(v => v.BoneIndices != null && v.BoneWeights != null);
     }
 
     [Fact]

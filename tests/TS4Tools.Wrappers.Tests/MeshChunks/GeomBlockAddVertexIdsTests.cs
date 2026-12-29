@@ -231,16 +231,40 @@ public class GeomBlockAddVertexIdsTests
     }
 
     [Fact]
-    public void ANewBlock_GetsAFormatListWithTheOneEntry()
+    public void ANewBlock_IsRefused_AndNotChanged()
     {
+        // D-0026: a format list with the VertexID entry alone is a form that neither the game nor TS4 MorphMaker
+        // makes (AddIDNumbers refuses a mesh that is not a base mesh before it inserts the entry, GEOM.cs line 1962).
         var block = new GeomBlock();
 
-        block.AddVertexIds();
+        var action = block.AddVertexIds;
 
-        Usages(block).Should().Equal(VertexId);
-        block.VertexCount.Should().Be(0);
-        var again = new GeomBlock(block.Serialize().Span);
-        Usages(again).Should().Equal(VertexId);
-        ((Action)block.AddVertexIds).Should().Throw<InvalidOperationException>();
+        action.Should().Throw<InvalidOperationException>().WithMessage(
+            "GEOM: VertexFormats is null (a new GeomBlock has none). A format list with the VertexID entry alone is a " +
+            "form that neither the game nor TS4 MorphMaker makes: every game GEOM with the entry has it after its " +
+            "weights entry, and MorphMaker adds it only to a base mesh, with more than 3 vertex formats. Load a base " +
+            "mesh GEOM, then call AddVertexIds.");
+        block.VertexFormats.Should().BeNull();
+        block.Vertices.Should().BeNull();
+    }
+
+    [Theory]
+    [MemberData(nameof(Versions))]
+    public void AGeomWithThreeFormatsOrFewer_IsRefused_AndNotChanged(uint version)
+    {
+        // isBase is Fcount > 3 (GEOM.cs lines 246-249), and AddIDNumbers checks it first (line 1962).
+        foreach (uint[] usages in new uint[][] { [1, 2, 5], [1, 2], [1] })
+        {
+            var data = Build(version, usages);
+            var block = new GeomBlock(data);
+
+            var action = block.AddVertexIds;
+
+            action.Should().Throw<InvalidOperationException>().WithMessage(
+                $"GEOM: VertexFormats has {usages.Length} entries, so the GEOM is not a base mesh (a base mesh has " +
+                "more than 3). The vertex-ID tool of TS4 MorphMaker adds a VertexID entry only to a base mesh, and " +
+                "AddVertexIds makes only the forms of the game and of MorphMaker. Call AddVertexIds on a base mesh GEOM.");
+            block.Serialize().ToArray().Should().Equal(data);
+        }
     }
 }

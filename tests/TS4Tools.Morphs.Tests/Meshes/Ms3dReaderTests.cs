@@ -103,9 +103,6 @@ public class Ms3dReaderTests
 
         model.GetBones(0).Should().Equal(0, 1, -1, -1);
         model.GetBoneWeights(0).Should().Equal(60, 40, 0, 0);
-        model.MaxVertexId.Should().Be(102u);
-        model.GroupVertexRange(0).Should().Be((0, 2));
-        model.GroupVertexCount(0).Should().Be(3);
     }
 
     [Fact]
@@ -134,6 +131,22 @@ public class Ms3dReaderTests
     }
 
     [Fact]
+    public void Read_CutInsideTheVertexExtras_SaysHowManyBytesTheyNeed()
+    {
+        // Subversion 3: 3 vertex extras of 14 bytes each; the cut leaves 10 of the 42 bytes.
+        var file = Ms3dTestFile.Full();
+        int extras = file.Marks["extras"];
+        var act = () => Ms3dReader.Read(file.Bytes.AsSpan(0, extras + 10).ToArray());
+
+        var error = act.Should().Throw<MeshFileException>().Which;
+
+        error.Offset.Should().Be(extras);
+        error.Message.Should().Be(
+            "MS3D file cannot be read: the file ends inside the vertex extras: 3 vertex extras of 14 bytes each need " +
+            $"42, but 10 bytes remain (offset {extras}).");
+    }
+
+    [Fact]
     public void Read_CutAfterTheJoints_HasNoOptionalSection()
     {
         var file = Ms3dTestFile.Full();
@@ -146,7 +159,6 @@ public class Ms3dReaderTests
         model.ModelExtra.Should().BeNull();
         model.GetBones(1).Should().Equal(1, -1, -1, -1);
         model.GetBoneWeights(1).Should().Equal(100, 0, 0, 0);
-        model.MaxVertexId.Should().Be(0u);
     }
 
     [Theory]
@@ -175,7 +187,6 @@ public class Ms3dReaderTests
             model.Invoking(m => m.GetBoneWeights(i)).Should().NotThrow();
         }
 
-        model.MaxVertexId.Should().Be(subversion >= 2 ? 102u : 0u);
         Ms3dWriter.Write(model).Should().Equal(bytes);
     }
 

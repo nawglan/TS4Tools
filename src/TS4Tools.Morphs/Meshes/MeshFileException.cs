@@ -6,8 +6,13 @@
 namespace TS4Tools.Morphs.Meshes;
 
 /// <summary>
-/// A mesh file (OBJ or MS3D) that cannot be read, or mesh data that cannot be written as such a file.
+/// A mesh file (OBJ or MS3D) that cannot be read, mesh data that cannot be written as such a file, or a mesh that
+/// <see cref="MorphMeshImporter"/> cannot import.
 /// </summary>
+/// <remarks>
+/// Only the readers set <see cref="Line"/> (<see cref="ObjReader"/>) and <see cref="Offset"/>
+/// (<see cref="Ms3dReader"/>). The writers and <see cref="MorphMeshImporter"/> work on data in memory and set neither.
+/// </remarks>
 public sealed class MeshFileException : Exception
 {
     /// <summary>Creates the exception with no message.</summary>
@@ -30,9 +35,9 @@ public sealed class MeshFileException : Exception
     {
     }
 
-    /// <summary>The 1-based line of a text file (OBJ) that the message is about, or null.</summary>
+    /// <summary>The 1-based line of a text file (OBJ) that the message is about, or null when no file was read.</summary>
     public int? Line { get; init; }
 
-    /// <summary>The byte offset in a binary file (MS3D) that the message is about, or null.</summary>
+    /// <summary>The byte offset in a binary file (MS3D) that the message is about, or null when no file was read.</summary>
     public long? Offset { get; init; }
 }

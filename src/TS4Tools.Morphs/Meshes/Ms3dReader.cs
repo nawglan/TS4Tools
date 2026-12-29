@@ -371,7 +371,7 @@ public static class Ms3dReader
         int size = Ms3dRules.VertexExtraSize(subversion);
         if ((long)model.Vertices.Count * size > c.Remaining)
             throw Error(
-                $"the file ends inside the vertex extras: {model.Vertices.Count} of {size} bytes need " +
+                $"the file ends inside the vertex extras: {model.Vertices.Count} vertex extras of {size} bytes each need " +
                 $"{(long)model.Vertices.Count * size}, but {c.Remaining} bytes remain",
                 c.Position);
         model.VertexExtras.Capacity = model.Vertices.Count;

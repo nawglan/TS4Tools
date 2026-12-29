@@ -92,7 +92,9 @@ public class GeomMeshExporterTests
 
         back.VertexIds.Should().Equal(obj.VertexIds);
         back.Groups[0].Faces.Should().Equal(obj.Groups[0].Faces);
-        back.Positions.Zip(obj.Positions).Should().OnlyContain(p => Vector3.Distance(p.First, p.Second) < 1e-6f);
+        back.Positions.Should().Equal(obj.Positions);
+        back.TextureCoordinates.Should().Equal(obj.TextureCoordinates);
+        back.Normals.Should().Equal(obj.Normals);
     }
 
     public static TheoryData<string, Func<IReadOnlyList<GeomMeshGroup>>, int, bool> RefusedObjExports() => new()
@@ -104,6 +106,9 @@ public class GeomMeshExporterTests
         { "is empty or has a space", () => [Group("", GeomTestMesh.Triangle())], 0, false },
         { "is empty or has a space", () => [Group("a b", GeomTestMesh.Triangle())], 0, false },
         { "of an earlier group", () => [Group("a", GeomTestMesh.Triangle()), Group("a", GeomTestMesh.Triangle())], 0, false },
+        // ObjWriter would write U+FFFD in place of a lone surrogate, and the name would read back as another one.
+        { "The name of group 1 has half of a surrogate pair at position 2, which UTF-8, and so an OBJ file, cannot store.", () => [Group("ok", GeomTestMesh.Triangle()), Group("ab\uD800c", GeomTestMesh.Triangle())], 0, false },
+        { "The name of group 0 has half of a surrogate pair at position 0, which UTF-8, and so an OBJ file, cannot store.", () => [Group("\uDC00", GeomTestMesh.Triangle())], 0, false },
         { "has no normal at vertex 0", () => [Group("a", GeomTestMesh.Triangle(usages: [1, 3, 3, 4, 5]))], 0, false },
         { "has face 0 with a vertex index", () => [Group("a", BadFace())], 0, false },
         { "one has vertex IDs and the other has none", () => [Group("a", GeomTestMesh.Triangle(), GeomTestMesh.Triangle(usages: [1, 2, 3, 3, 7, 4, 5]))], 0, false },
@@ -457,6 +462,9 @@ public class GeomMeshExporterTests
         { "has no bone assignments", () => GeomMeshExporter.ToMs3d([Group("a", GeomTestMesh.Triangle(usages: [1, 2, 3, 5]))], TestRig.Create(), 0) },
         { "has no bone weights", () => GeomMeshExporter.ToMs3d([Group("a", GeomTestMesh.Triangle(usages: [1, 2, 3, 4]))], TestRig.Create(), 0) },
         { "more than 32 UTF-8 bytes", () => GeomMeshExporter.ToMs3d([Group(new string('x', 33), GeomTestMesh.Triangle())], TestRig.Create(), 0) },
+        // Without the check of the exporter, the Ms3dGroup and Ms3dJoint constructors refuse the name with another text.
+        { "The name of group 0 has half of a surrogate pair at position 2, which UTF-8, and so an MS3D group name, cannot store.", () => GeomMeshExporter.ToMs3d([Group("ab\uD800c", GeomTestMesh.Triangle())], TestRig.Create(), 0) },
+        { "The name of rig bone 'b\uDC00' has half of a surrogate pair at position 1, which UTF-8, and so an MS3D joint, cannot store.", () => GeomMeshExporter.ToMs3d([Group("a", GeomTestMesh.Triangle())], RigWith(TestRig.Bone("b\uDC00", -1)), 0) },
         { "at most 256", () => GeomMeshExporter.ToMs3d([.. Enumerable.Range(0, 257).Select(i => Group($"g{i}", GeomTestMesh.Triangle()))], TestRig.Create(), 0) },
         { "parent index 7", () => GeomMeshExporter.ToMs3d([Group("a", GeomTestMesh.Triangle())], RigWith(TestRig.Bone("b", 7)), 0) },
         { "name of rig bone", () => GeomMeshExporter.ToMs3d([Group("a", GeomTestMesh.Triangle())], RigWith(TestRig.Bone(new string('b', 33), -1)), 0) },

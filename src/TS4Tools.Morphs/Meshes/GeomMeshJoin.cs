@@ -1,12 +1,12 @@
 // Source: legacy_references/TS4MorphMaker/src/GEOM.cs lines 1791-1958 (AppendMesh), with the accessors that the
-// exports read: getPosition, getNormal, getUV, getBones, getBoneWeights, getTagval and getVertexID (lines 625-667),
-// getFaceIndices (lines 673-676), hasUVset (lines 542-545), hasVertexIDs and hasTags (lines 265-270 and 318-324),
-// and the weight reading of Bones.ReadWeights (lines 2423-2447).
+// exports read: getVertexID, getPosition, getNormal, getUV, getBones, getBoneWeights and getTagval (lines 625-660),
+// getFaceIndices (lines 661-664), hasUVset (lines 542-545), hasVertexIDs and hasTags (lines 265-270 and 318-324),
+// and the weight reading of Bones.ReadWeights (lines 2423-2448).
 //
 // Legacy builds one joined GEOM; this class gives the arrays of that GEOM that the exports read, without a GEOM.
 // For two or more meshes the bone list is the list of the first mesh followed by each hash of a later mesh that
 // the list does not hold yet, and every bone assignment of every mesh with a weight above 0 and an index into its
-// own list becomes the index of its hash in that list; any other assignment becomes 0 (lines 1817-1866). AppendMesh
+// own list becomes the index of its hash in that list; any other assignment becomes 0 (lines 1817-1868). AppendMesh
 // of a third mesh repeats this on the joined mesh, which gives the same result as one pass over all meshes: the
 // earlier indices already name the first copy of their hash in a list that only grows at its end. A single mesh
 // keeps its assignments.
@@ -16,8 +16,8 @@
 //   makes legacy throw a NullReferenceException or IndexOutOfRangeException, or show a dialog. This class throws
 //   an ArgumentException that names the group, the mesh and the vertex.
 // - AppendMesh copies the tag values and the vertex IDs of the second mesh only when the first has them, and
-//   throws when only the first has them (lines 1883-1894). This class refuses a group whose meshes differ in
-//   this, so that no value is dropped without a word.
+//   throws when only the first has them (lines 1875-1880 for the tag values, 1881-1886 for the vertex IDs). This
+//   class refuses a group whose meshes differ in this, so that no value is dropped without a word.
 // - A face index that names no vertex makes legacy throw later. This class refuses it.
 // - AppendMesh stores the new bone index in a byte. A joined list of more than 256 bones would wrap; this class
 //   refuses it.
@@ -98,7 +98,7 @@ internal sealed class GeomMeshJoin
             join.Weights = [];
         }
 
-        // Source: legacy_references/TS4MorphMaker/src/GEOM.cs lines 1817-1826
+        // Source: legacy_references/TS4MorphMaker/src/GEOM.cs lines 1819-1827
         if (bones)
         {
             join.BoneHashes.AddRange(blocks[0].BoneHashes?.Hashes ?? []);
@@ -171,7 +171,7 @@ internal sealed class GeomMeshJoin
                 BinaryPrimitives.WriteUInt32LittleEndian(boneBytes, assignment.Id);
                 if (remap)
                 {
-                    // Source: legacy_references/TS4MorphMaker/src/GEOM.cs lines 1828-1863
+                    // Source: legacy_references/TS4MorphMaker/src/GEOM.cs lines 1829-1864
                     for (int k = 0; k < 4; k++)
                     {
                         if (weights[k] > 0 && boneBytes[k] < hashes.Count)
@@ -220,7 +220,7 @@ internal sealed class GeomMeshJoin
     }
 
     /// <summary>The four weights of a vertex as legacy getBoneWeights gives them (0 to 255), or null.</summary>
-    // Source: legacy_references/TS4MorphMaker/src/GEOM.cs lines 2423-2447
+    // Source: legacy_references/TS4MorphMaker/src/GEOM.cs lines 2423-2448
     private static byte[]? WeightsOf(GeomVertex vertex) => vertex.GetElement(GeomUsageType.Weights) switch
     {
         WeightBytesElement w => [w.W1, w.W2, w.W3, w.W4],

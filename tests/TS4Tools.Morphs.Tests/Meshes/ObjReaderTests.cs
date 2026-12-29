@@ -264,13 +264,13 @@ public class ObjReaderTests
 
     [Theory]
     [InlineData("f 0 1 2")] // position 0
-    [InlineData("f 1 2 4")] // past the positions read
+    [InlineData("f 1 2 4")] // past the positions of the file
     [InlineData("f 1 2 -4")] // before the first position
     [InlineData("f 1/0 2 3")] // texture coordinate 0
-    [InlineData("f 1/3 2 3")] // past the texture coordinates
+    [InlineData("f 1/3 2 3")] // past the texture coordinates of the file
     [InlineData("f 1/-3 2 3")]
     [InlineData("f 1//0 2 3")] // normal 0
-    [InlineData("f 1//3 2 3")] // past the normals
+    [InlineData("f 1//3 2 3")] // past the normals of the file
     [InlineData("f 1//-3 2 3")]
     [InlineData("f /1/1 2 3")] // no position
     [InlineData("f 1/1/1/1 2 3")] // a fourth index
@@ -288,9 +288,85 @@ public class ObjReaderTests
     }
 
     [Fact]
-    public void Read_ForwardReference_Throws()
+    public void Read_FacesBeforeTheElementsThatTheyName_Read()
     {
-        ReadFails("v 0 0 0\nv 1 0 0\nf 1 2 3\nv 0 1 0\n").Line.Should().Be(3);
+        // Legacy resolves a positive index after the whole file is read (OBJ.cs lines 135-169), so a face may name
+        // a vertex, texture coordinate or normal of a later line.
+        var mesh = Read("f 1/1/1 2/2/1 3/1/2\nf 3 2 1\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvn 0 0 1\nvn 0 1 0\n");
+
+        mesh.Positions.Should().HaveCount(3);
+        mesh.Groups[0].Faces.Should().Equal(
+            new ObjFace(new(1, 1, 1), new(2, 2, 1), new(3, 1, 2)),
+            new ObjFace(new(3, 0, 0), new(2, 0, 0), new(1, 0, 0)));
+    }
+
+    [Fact]
+    public void Read_PositiveIndexAboveTheCountOfTheWholeFile_IsRefusedAtTheEnd_WithTheLineOfTheFace()
+    {
+        var error = ReadFails("v 0 0 0\nv 1 0 0\nf 1 2 3\nf 1 2 4\nv 0 1 0\n# end\n");
+
+        error.Line.Should().Be(4);
+        error.Message.Should().Be(
+            "OBJ line 4: the position index 4 of the face corner '4' names no position: the file has 3.");
+    }
+
+    [Fact]
+    public void Read_SeveralKindsTooLarge_ReportsTheEarliestLine()
+    {
+        var error = ReadFails(ThreeVertices + "f 1 2 3/9\nf 1 2 3//7\nf 9 2 3\n");
+
+        error.Line.Should().Be(8);
+        error.Message.Should().Be(
+            "OBJ line 8: the texture coordinate index 9 of the face corner '3/9' names no texture coordinate: "
+            + "the file has 2.");
+    }
+
+    [Fact]
+    public void Read_IndexZeroAndANegativeIndexPastTheStart_AreRefusedAtTheirLine()
+    {
+        ReadFails("v 0 0 0\nf 0 1 1\nv 1 0 0\n").Message.Should().Be(
+            "OBJ line 2: the position index 0 of the face corner '0' names no position: 1 were read before this line.");
+        ReadFails("v 0 0 0\nf -2 1 1\nv 1 0 0\nv 2 0 0\n").Message.Should().Be(
+            "OBJ line 2: the position index -2 of the face corner '-2' names no position: 1 were read before this line.");
+    }
+
+    [Fact]
+    public void Read_FaceWithFiveCorners_GivesTheCountOfAllCorners()
+    {
+        var error = ReadFails(ThreeVertices + "f 1 2 3 1 2 3 1\n");
+
+        error.Line.Should().Be(8);
+        error.Message.Should().Be("OBJ line 8: a face needs 3 or 4 corners, this one has 7.");
+    }
+
+    [Fact]
+    public void ParseLine_IgnoredLineOfAMillionFields_AllocatesLittle()
+    {
+        // The line is split only for a keyword that is read: a comment of 1,000,000 fields allocates no field.
+        string line = "# " + string.Join(' ', Enumerable.Repeat("x", 1_000_000));
+        var parser = new ObjParser();
+        parser.ParseLine("# warm up");
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        parser.ParseLine(line);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        allocated.Should().BeLessThan(1024 * 1024);
+        parser.Finish().Positions.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void ParseLine_PositionWithManyExtraFields_ReadsTheFirstThree()
+    {
+        string line = "v 1 2 3 " + string.Join(' ', Enumerable.Repeat("9", 100_000));
+        var parser = new ObjParser();
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        parser.ParseLine(line);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        allocated.Should().BeLessThan(1024 * 1024);
+        parser.Finish().Positions.Should().Equal(new Vector3(1, 2, 3));
     }
 
     [Fact]

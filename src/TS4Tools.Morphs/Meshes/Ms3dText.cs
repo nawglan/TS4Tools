@@ -59,6 +59,24 @@ internal static class Ms3dText
         return (byte[])value.Clone();
     }
 
+    /// <summary>
+    /// The position of the first char of the text that is half of a surrogate pair with no other half, which
+    /// UTF-8 cannot store, or -1 when there is none. The OBJ writer and the exports use it too, to refuse a name
+    /// that UTF-8 would store as U+FFFD.
+    /// </summary>
+    public static int LoneSurrogateIndex(string value)
+    {
+        for (int i = 0; i < value.Length; i++)
+        {
+            if (char.IsHighSurrogate(value[i]) && i + 1 < value.Length && char.IsLowSurrogate(value[i + 1]))
+                i++;
+            else if (char.IsSurrogate(value[i]))
+                return i;
+        }
+
+        return -1;
+    }
+
     /// <summary>The UTF-8 bytes of a text, with no byte order mark.</summary>
     /// <exception cref="ArgumentException">The text has a lone surrogate, which UTF-8 cannot store.</exception>
     public static byte[] Encode(string value, string paramName)

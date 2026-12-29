@@ -2,8 +2,10 @@
 // (the accessors). Legacy keeps arrays with separate counts; this model keeps lists and the writer writes the
 // counts from them. The legacy accessors that only repeat a list (NumberVertices, VertexArray, getVertex,
 // getFace, getGroupName, GroupFaceIndices, GetGroupComment, ...) are the lists themselves here, and JointsList
-// (a text for a dialog) is not ported. GetBones, GetBoneWeights, MaxVertexId, GroupVertexRange and
-// GroupVertexCount are ported, for the GEOM import.
+// (a text for a dialog) is not ported. GetBones and GetBoneWeights are ported, because MorphMeshImporter uses them
+// (legacy GEOMsFromMS3D calls getBones and getBoneWeights, GEOM.cs lines 1020-1021). MaxVertexID, GroupVertexRange
+// and GroupNumberOfVertices (MS3D.cs lines 100-123 and 164-175) are not ported: nothing in MorphMaker outside
+// MS3D.cs calls them, and only GroupNumberOfVertices calls GroupVertexRange.
 
 namespace TS4Tools.Morphs.Meshes;
 
@@ -169,68 +171,6 @@ public sealed class Ms3dModel
 
         return [extra.Weight0, extra.Weight1, extra.Weight2, (byte)Math.Max(0, 100 - sum)];
     }
-
-    /// <summary>The largest vertex ID of the vertex extras, or 0 when no extra has one.</summary>
-    /// <remarks>
-    /// Legacy throws when the extras or their vertex IDs are null (subversion 0 or 1; MS3D.cs lines 164-175).
-    /// Planned difference from legacy: an extra with no vertex ID counts as none.
-    /// </remarks>
-    // Source: legacy_references/TS4MorphMaker/src/MS3D.cs lines 164-175
-    public uint MaxVertexId
-    {
-        get
-        {
-            uint max = 0;
-            foreach (var extra in VertexExtras)
-            {
-                if (extra.VertexId is { } id && id > max)
-                    max = id;
-            }
-
-            return max;
-        }
-    }
-
-    /// <summary>
-    /// The lowest and highest vertex index of the triangles whose <see cref="Ms3dTriangle.GroupIndex"/> is the
-    /// group, or null when no triangle names the group.
-    /// </summary>
-    /// <param name="groupIndex">The index of the group.</param>
-    /// <returns>The range, or null.</returns>
-    /// <remarks>
-    /// Legacy returns {int.MaxValue, -1} for a group with no triangle (MS3D.cs lines 100-113). Planned difference
-    /// from legacy: null, so that no caller computes a count from those values.
-    /// </remarks>
-    // Source: legacy_references/TS4MorphMaker/src/MS3D.cs lines 100-113
-    public (int Min, int Max)? GroupVertexRange(int groupIndex)
-    {
-        int min = int.MaxValue, max = -1;
-        foreach (var triangle in Triangles)
-        {
-            if (triangle.GroupIndex != groupIndex)
-                continue;
-            foreach (ushort index in triangle.VertexIndices)
-            {
-                min = Math.Min(min, index);
-                max = Math.Max(max, index);
-            }
-        }
-
-        return max < 0 ? null : (min, max);
-    }
-
-    /// <summary>
-    /// The number of vertices in the range of <see cref="GroupVertexRange"/>, or 0 when no triangle names the group.
-    /// </summary>
-    /// <param name="groupIndex">The index of the group.</param>
-    /// <returns>The number of vertex indices from the lowest to the highest one.</returns>
-    /// <remarks>
-    /// Legacy gives -1 - int.MaxValue + 1 for a group with no triangle (MS3D.cs lines 119-123). Planned difference
-    /// from legacy: 0.
-    /// </remarks>
-    // Source: legacy_references/TS4MorphMaker/src/MS3D.cs lines 119-123
-    public int GroupVertexCount(int groupIndex) =>
-        GroupVertexRange(groupIndex) is { } range ? range.Max - range.Min + 1 : 0;
 
     private static int JointOf(byte index) => index == Ms3dVertex.NoJoint ? -1 : index;
 

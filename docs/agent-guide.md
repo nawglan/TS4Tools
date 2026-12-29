@@ -1883,32 +1883,48 @@ Rules of the formats that you will meet:
   vertex IDs. An MS3D export always stores an ID for each vertex: the ID of the GEOM, or the vertex index when the
   GEOM has none.
 - OBJ faces have 3 corners (a triangle) or 4 (two triangles: corners 1, 2, 3 and 3, 4, 1). A face with another number
-  of corners is refused. A negative index counts back from the last element read so far. A corner needs a position
-  index. It can have no texture coordinate or no normal, but `FromObj` refuses a corner with no normal. Other lines
-  (materials, smoothing groups) are ignored. Faces before any `g` or `o` line go to a group named `default`.
+  of corners is refused. A positive index can name an element of a later line, as in MorphMaker: the reader checks it
+  against the elements of the whole file at the end, and the error gives the line of the face. A negative index counts
+  back from the last element read so far, and the reader checks it at its line. A corner needs a position index. It
+  can have no texture coordinate or no normal, but `FromObj` refuses a corner with no normal. Other lines (materials,
+  smoothing groups) are ignored. Faces before any `g` or `o` line go to a group named `default`. An error of the OBJ
+  writer or of `FromObj` names a triangle of a group: a face with 4 corners counts as two triangles.
 - `FromObj` sorts the groups by the LOD in their names (`lod0` to `lod3`, or `LOD0` to `LOD3`, and a name without one
-  first), as MorphMaker does. `FromMs3d` keeps the file order. `FromMs3d` splits a vertex whose triangles give it
-  another normal or texture coordinate (more than 0.0001 apart on an axis) into more vertices, so a group can have more
-  vertices than the file.
-- Group names. The OBJ writer refuses an empty name, a name with a space, a tab or a line break, and a name that two
-  groups share. The MS3D export refuses a name of more than 32 UTF-8 bytes. MS3D has at most 256 groups, at most 65,535
+  first), as MorphMaker does. Groups with the same LOD keep their file order. The sort of MorphMaker does not always
+  keep it: for 3 groups and for more than 16, groups with the same LOD can come in another order there (`a_lod1`,
+  `b_lod1`, `c_lod0` gives `c_lod0`, `b_lod1`, `a_lod1` in MorphMaker, and `c_lod0`, `a_lod1`, `b_lod1` here).
+  `FromMs3d` keeps the file order. `FromMs3d` splits a vertex whose triangles give it another normal or texture
+  coordinate (more than 0.0001 apart on an axis) into more vertices, so a group can have more vertices than the file.
+  `FromMs3d` refuses a model in which the groups list a triangle more than once (in two groups, or twice in one group),
+  which neither the export of MorphMaker nor `ToMs3d` writes. The MS3D reader and writer still read and write such a
+  file.
+- Group names. The OBJ writer refuses an empty name, a name with a space, a tab or a line break, a name with half of a
+  surrogate pair (UTF-8 cannot store it, so it would read back as another name), and a name that two groups share.
+  The MS3D export refuses a name of more than 32 UTF-8 bytes. Both exports refuse a group name with half of a
+  surrogate pair, and the MS3D export also a rig bone name with one. MS3D has at most 256 groups, at most 65,535
   vertices and at most 65,535 triangles. The export refuses more, and a rig with more than 255 joints after its filter.
 - The MS3D export leaves out the rig bones whose names contain `_slot`, `ExportPole` or `Fur`, or `CAS_` with `Lip` or
   `Brow`, as MorphMaker does. `Ms3dReader` takes the versions 3 and 4.
 - The writers refuse a mesh or a model that the reader would refuse or read back as another one. The readers refuse
   a number that is NaN or infinite, an index that names nothing, and a count that the file cannot hold. A binary MS3D
   file with bytes after its last section is refused too.
-- Errors. A file that cannot be read, and data that cannot be written, give a `MeshFileException`. For OBJ,
-  `Line` is the 1-based line. For MS3D, `Offset` is the byte offset. The writers give no offset. A GEOM that lacks
+- Errors. A file that cannot be read, data that cannot be written, and a mesh that `MorphMeshImporter` cannot import
+  give a `MeshFileException`. Only the readers set a place: for OBJ, `Line` is the 1-based line; for MS3D, `Offset`
+  is the byte offset. The writers and `MorphMeshImporter` set neither. A GEOM that lacks
   what an export needs (a normal, the UV set, bone weights, vertex IDs, a face that names a vertex that does not exist)
   gives an `ArgumentException` that names the group and the vertex. The export never takes another UV set in its place.
 - `AddIdNumbers` gives the same ID to vertices with an equal position and normal (each axis within 0.0001; it does not
   compare texture coordinates). It refuses a GEOM that is not a base mesh (it has 3 vertex formats or fewer, as a
   morph mesh has: position, normal and vertex ID) with `ArgumentException`. When the GEOM already has a vertex ID entry,
-  it replaces every ID. `GeomBlock.AddVertexIds()` throws `InvalidOperationException` for a GEOM that has the entry.
+  it replaces every ID. `GeomBlock.AddVertexIds()` throws `InvalidOperationException` for a GEOM that has the entry, a
+  GEOM with no vertex format list (a new `GeomBlock`) and a GEOM with 3 vertex formats or fewer
+  (`GeomBlock.MorphMeshFormatCount`): MorphMaker adds the entry only to a base mesh, and every game GEOM with the entry
+  has it after its weights entry (`DECISIONS.md` D-0026 and D-0027).
   MorphMaker uses the adult rig for the MS3D file of its vertex-ID tool. Use the rig of the age and species of the mesh.
-- The OBJ writer writes UTF-8 with no byte order mark, `\n` line ends, six decimals and the header
-  `# Generated by TS4Tools`.
+- The OBJ writer writes UTF-8 with no byte order mark, `\n` line ends and the header `# Generated by TS4Tools`. A
+  number is in fixed notation with no thousands separator and no exponent: six decimals, or as many more as it needs
+  to read back as exactly the same float (`0.1234567`, where MorphMaker writes `0.123457`). So a mesh that the writer
+  wrote reads back with the same values, bit for bit.
 
 Limits:
 
@@ -1919,7 +1935,8 @@ Limits:
   version 3 and the subversions that the reader takes (1 to 3 for the vertex extras, 1 for the other optional
   sections) are from the comments of the MorphMaker code and from the Irrlicht loader, not from a file that was seen.
 - A test (`GeomMeshRealDataTests`) exports 20 GEOMs of the game with vertex IDs, writes and reads the files, imports
-  them and numbers a copy. It skips when the game is absent. It does not check the result in the game.
+  them and numbers a copy. It also exports a horse GEOM of Horse Ranch with `ahRig`, whose vertices use joint 128,
+  and reads the joint back. It skips when the game is absent. It does not check the result in the game.
 
 ### extract / replace
 

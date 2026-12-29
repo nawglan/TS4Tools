@@ -210,6 +210,13 @@ public sealed class GeomBlock : RcolBlock
     public int FaceCount => Faces?.Count ?? 0;
 
     /// <summary>
+    /// The number of vertex formats of a morph mesh (position, normal and vertex ID). A GEOM with more is a base
+    /// mesh, the only kind of mesh to which <see cref="AddVertexIds"/> adds a VertexID entry.
+    /// </summary>
+    // Source: legacy_references/TS4MorphMaker/src/GEOM.cs lines 246-249 (isBase: Fcount > 3)
+    public const int MorphMeshFormatCount = 3;
+
+    /// <summary>
     /// Creates an empty GEOM block.
     /// </summary>
     public GeomBlock() : base()
@@ -224,7 +231,7 @@ public sealed class GeomBlock : RcolBlock
     }
 
     /// <summary>
-    /// Adds a <see cref="GeomUsageType.VertexID"/> entry to <see cref="VertexFormats"/> and a
+    /// Adds a <see cref="GeomUsageType.VertexID"/> entry to <see cref="VertexFormats"/> of a base mesh and a
     /// <see cref="VertexIDElement"/> with ID 0 to every vertex, so that IDs can then be set with
     /// <see cref="VertexIDElement.Id"/>.
     /// </summary>
@@ -239,25 +246,34 @@ public sealed class GeomBlock : RcolBlock
     /// </para>
     /// <para>
     /// The entry has data type 4 and 4 bytes in every GEOM version (MorphMaker writes <c>new vertexForm(10, 4, 4)</c>,
-    /// and the reader expects that for versions 0x05 and 0x0C-0x0F). Game GEOM resources have this entry, so the
-    /// form is allowed for a written resource (DECISIONS.md D-0026).
+    /// and the reader expects that for versions 0x05 and 0x0C-0x0F).
+    /// </para>
+    /// <para>
+    /// A GEOM with no format list (a new block) and a GEOM with <see cref="MorphMeshFormatCount"/> formats or
+    /// fewer are refused, so that the method makes only the two forms that DECISIONS.md D-0026 allows: the entry
+    /// right after the weights entry, the place of every game GEOM that has one, and the entry at the end of a base
+    /// mesh with no weights entry, which is what AddIDNumbers of MorphMaker makes (it refuses a mesh that is not a
+    /// base mesh first, lines 246-249 and 1962, and only then inserts the entry). A list with the entry alone, or a
+    /// morph mesh of position, normal and the entry, is a form that MorphMaker reads but that neither the game nor
+    /// the vertex-ID tool makes.
     /// </para>
     /// <para>
     /// Planned difference from legacy: MorphMaker inserts an entry after each weights entry, and its array then has no
-    /// room for a second one. This method inserts one entry, after the first weights entry. The method only changes
-    /// the format: the check of AddIDNumbers that the mesh is a base mesh (more than three formats, lines 246-249 and
-    /// 1962) and the numbering of the vertices belong to the caller. A block with no format list (a new block) gets
-    /// a list with the one entry.
+    /// room for a second one. This method inserts one entry, after the first weights entry. The numbering of the
+    /// vertices belongs to the caller (TS4Tools.Morphs, GeomVertexIds.AddIdNumbers).
     /// </para>
     /// </remarks>
-    /// <exception cref="InvalidOperationException"><see cref="VertexFormats"/> already has a VertexID entry.</exception>
+    /// <exception cref="InvalidOperationException"><see cref="VertexFormats"/> or <see cref="Vertices"/> is null (a
+    /// new block), <see cref="VertexFormats"/> already has a VertexID entry, or it has
+    /// <see cref="MorphMeshFormatCount"/> entries or fewer.</exception>
     public void AddVertexIds()
     {
         if (VertexFormats is null || Vertices is null)
-        {
-            VertexFormats = new GeomVertexFormatList(Version);
-            Vertices = new GeomVertexList(Version, VertexFormats);
-        }
+            throw new InvalidOperationException(
+                "GEOM: VertexFormats is null (a new GeomBlock has none). A format list with the VertexID entry alone " +
+                "is a form that neither the game nor TS4 MorphMaker makes: every game GEOM with the entry has it after " +
+                "its weights entry, and MorphMaker adds it only to a base mesh, with more than " +
+                $"{MorphMeshFormatCount} vertex formats. Load a base mesh GEOM, then call AddVertexIds.");
 
         var formats = VertexFormats.Formats;
         for (int i = 0; i < formats.Count; i++)
@@ -267,6 +283,13 @@ public sealed class GeomBlock : RcolBlock
                     $"GEOM: VertexFormats already has a VertexID entry (entry {i}). AddVertexIds adds the entry only " +
                     "to a GEOM that has none. Set the IDs with VertexIDElement.Id.");
         }
+
+        if (formats.Count <= MorphMeshFormatCount)
+            throw new InvalidOperationException(
+                $"GEOM: VertexFormats has {formats.Count} entries, so the GEOM is not a base mesh (a base mesh has more " +
+                $"than {MorphMeshFormatCount}). The vertex-ID tool of TS4 MorphMaker adds a VertexID entry only to a base " +
+                "mesh, and AddVertexIds makes only the forms of the game and of MorphMaker. Call AddVertexIds on a base " +
+                "mesh GEOM.");
 
         int index = formats.Count;
         for (int i = 0; i < formats.Count; i++)

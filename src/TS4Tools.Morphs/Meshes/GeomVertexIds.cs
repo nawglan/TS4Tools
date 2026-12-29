@@ -50,12 +50,14 @@ public static class GeomVertexIds
     {
         ArgumentNullException.ThrowIfNull(geom);
 
-        // Source: legacy_references/TS4MorphMaker/src/GEOM.cs lines 246-249 and 1962
+        // Source: legacy_references/TS4MorphMaker/src/GEOM.cs lines 246-249 and 1962. The threshold is the one of
+        // GeomBlock.AddVertexIds, which refuses the same GEOMs; this check comes first, so that nothing is changed
+        // and the caller gets an ArgumentException for the argument.
         int formatCount = geom.VertexFormats?.Count ?? 0;
-        if (formatCount <= 3)
+        if (formatCount <= GeomBlock.MorphMeshFormatCount)
             throw new ArgumentException(
-                $"The GEOM is not a base mesh: it has {formatCount} vertex formats, and a base mesh has more than 3. " +
-                "A morph mesh (position, normal and vertex ID) gets no new IDs.",
+                $"The GEOM is not a base mesh: it has {formatCount} vertex formats, and a base mesh has more than " +
+                $"{GeomBlock.MorphMeshFormatCount}. A morph mesh (position, normal and vertex ID) gets no new IDs.",
                 nameof(geom));
 
         var vertices = geom.Vertices?.Vertices ?? [];

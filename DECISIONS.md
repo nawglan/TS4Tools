@@ -70,14 +70,19 @@ Decision:
 - `MorphMeshImporter` gives a `MorphMesh` (groups of vertices with position, normal, optional ID, and for MS3D also
   texture coordinate, bones, weights, tag value and faces), not a `GeomBlock`. It takes no reference mesh. So the
   GEOM wrapper needs no way to build a GEOM from nothing. The wrapper got one new method, `GeomBlock.AddVertexIds()`,
-  which the vertex-ID tool needs. The form that it makes exists in game data (382 of 31,728 GEOM of six game
-  packages have the entry, each one directly after the weights entry, the place that MorphMaker uses), so D-0026
-  allows it.
+  which the vertex-ID tool needs, and the constant `GeomBlock.MorphMeshFormatCount` (3). The method refuses a GEOM with
+  no vertex format list and a GEOM with 3 vertex formats or fewer, so it makes two forms, and D-0026 allows both: the
+  entry directly after the weights entry, a form of game data (382 of 31,728 GEOM of six game packages have the entry,
+  each one directly after the weights entry), and the entry at the end of a base mesh (more than 3 formats) with no
+  weights entry, the form that `AddIDNumbers` of MorphMaker makes (`GEOM.cs` lines 1960-1963 and 1989-2014: it
+  refuses a mesh that is not a base mesh, then inserts the entry). A list with the entry alone, which an earlier
+  version of the method made for a new `GeomBlock`, is in neither.
 - The library takes the GEOMs and the rig from the caller. MorphMaker takes its base meshes and rigs from game data
   that is embedded in the program. TS4Tools does not hold game data (`docs/licensing.md`).
 - A file that cannot be read gives a `MeshFileException` with the line (OBJ) or the offset (MS3D). MorphMaker shows a
-  dialog and puts zeros in place of a bad number, or reads out of its arrays. A GEOM or a rig that cannot be exported
-  gives an `ArgumentException`.
+  dialog and puts zeros in place of a bad number, or reads out of its arrays. A mesh or model in memory that cannot be
+  written or imported gives a `MeshFileException` with neither. A GEOM or a rig that cannot be exported gives an
+  `ArgumentException`.
 - The readers check what MorphMaker does not check: each count against the bytes that remain, each index, the id and
   the version of an MS3D file (3 and 4), its subversions, and bytes after the last section (D-0025). The writers
   refuse what their readers refuse. An MS3D model that was read and not changed writes back the same bytes.
@@ -94,18 +99,21 @@ Decision:
 - An MS3D joint index is an unsigned byte, and 255 means no joint. MorphMaker stores the index with `(sbyte)`
   (`MS3D.cs` lines 1339-1346). The horse rigs of the game (`ahRig`, `chRig`) have 130 joints after the bone filter,
   so files of MorphMaker hold the bytes 0x80 and 0x81. A signed reading gives -128 and -127, which name no joint.
-- The output is the same on every system: OBJ files have `\n` line ends, numbers of the invariant culture with six
-  decimals and no date in the header. The group comment of an MS3D file has `\r\n` line ends, the bytes that
+- The output is the same on every system: OBJ files have `\n` line ends, numbers of the invariant culture in fixed
+  notation (six decimals, or as many more as the value needs to read back as the same float, and no exponent) and no
+  date in the header. The group comment of an MS3D file has `\r\n` line ends, the bytes that
   MorphMaker writes on Windows.
 - Not ported: members of `OBJ.cs` and `MS3D.cs` with no caller (`OBJ.AddIDnumbers`, `FacesUV1`, `AddEmptyUV`,
-  `FlipUV`, `addArrays`, `foundVert`, `Vertex`, the comment parsers of `MS3D.cs` lines 1077-1199), and what belongs
+  `FlipUV`, `addArrays`, `foundVert`, `Vertex`, `MS3D.MaxVertexID`, `GroupVertexRange`, `GroupNumberOfVertices`, the
+  comment parsers of `MS3D.cs` lines 1077-1199), and what belongs
   to the builders of #142: `OBJ.DeltaOBJ`, `TrianglesUV1`, and the comparison of the groups of a base mesh and a
   morph mesh in `MakeBGEO.cs` lines 183-203. The WinForms callers are not ported. Their defects (the werewolf head
   meshes are swapped, the vertex-ID tool always exports with the adult rig and goes on after a cancelled save) have
   no place in a library that takes the meshes and the rig from the caller.
 - No file of MorphMaker is in the tests. The expected values come from the cited MorphMaker lines, worked out by
   hand, and from game data: a real-data test exports 20 game GEOM with vertex IDs to OBJ and MS3D, reads the files
-  back and compares the IDs, and writes and reads an MS3D file with the 130 joints of `ahRig`.
+  back and compares the IDs, and exports a horse GEOM of Horse Ranch with the 130 joints of `ahRig`, writes and reads
+  the MS3D file and compares the joints 128 and 129 of its vertices with the bones that the GEOM names.
 
 Options that were not taken:
 
@@ -118,12 +126,13 @@ Options that were not taken:
 - Keep the dialogs of MorphMaker as a callback that asks to go on with zeros. A zero in place of a bad coordinate
   gives a morph that pulls a vertex to the origin, and a library with a callback of that kind is hard to use from
   the command line.
-- Write OBJ numbers as MorphMaker does (`N6`). A thousands separator is not a part of the OBJ format.
+- Write OBJ numbers as MorphMaker does (`N6`). A thousands separator is not a part of the OBJ format, and six
+  decimals change a value that needs more (0.1234567 reads back as 0.123457).
 
 Consequences: a result of this library was not compared with a result of MorphMaker, and no exported file was
 opened in MilkShape. Blender 5.3.1 imported one exported OBJ file (a game GEOM of 439 vertices and 670 triangles) with
-the same counts. Joint indices from 128 on are tested with made-up data and with a write and a read of the
-`ahRig` joints, not with a file of MorphMaker. Version 3 of MS3D and the weights of vertex extra subversion 1
+the same counts. Joint indices from 128 on are tested with made-up data and with a horse GEOM of the game exported
+with `ahRig`, not with a file of MorphMaker. Version 3 of MS3D and the weights of vertex extra subversion 1
 (0 to 255, where MorphMaker reads percent) rest on the MS3D loader of Irrlicht, not on a file. A file of MorphMaker
 or MilkShape that the readers refuse, or a result of MorphMaker that differs from this library for the same input,
 is a reason for a new look. The project becomes a package, with the changelog rule for its API, when the builders of

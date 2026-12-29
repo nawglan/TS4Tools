@@ -383,9 +383,22 @@ public static class GeomMeshExporter
 
     private static void CheckJointName(string name, string what, string bone)
     {
+        CheckUtf8(name, $"The {what} of rig bone '{bone}'", "an MS3D joint", paramName: null);
         if (name.Contains('\0', StringComparison.Ordinal) || Encoding.UTF8.GetByteCount(name) > Ms3dText.NameSize)
             throw new ArgumentException(
                 $"The {what} of rig bone '{bone}' has more than {Ms3dText.NameSize} UTF-8 bytes or a NUL char, which an MS3D joint cannot hold.");
+    }
+
+    // Encoding.UTF8 replaces a lone surrogate with U+FFFD, so the byte count of the checks above does not see it:
+    // the name would then fail in the Ms3dGroup or Ms3dJoint constructor (strict UTF-8) with another message, or,
+    // in OBJ, be written as U+FFFD and read back as another name. This gives one clear ArgumentException first.
+    private static void CheckUtf8(string name, string what, string where, string? paramName = "groups")
+    {
+        int surrogate = Ms3dText.LoneSurrogateIndex(name);
+        if (surrogate >= 0)
+            throw new ArgumentException(
+                $"{what} has half of a surrogate pair at position {surrogate}, which UTF-8, and so {where}, cannot store.",
+                paramName);
     }
 
     /// <summary>
@@ -461,6 +474,7 @@ public static class GeomMeshExporter
                 throw new ArgumentException(
                     $"The name '{group.Name}' of group {g} is empty or has a space, a tab or a line break, which an OBJ group name cannot have.",
                     nameof(groups));
+            CheckUtf8(group.Name, $"The name of group {g}", "an OBJ file");
             if (!names.Add(group.Name))
                 throw new ArgumentException(
                     $"Group {g} has the name '{group.Name}' of an earlier group; the groups of an OBJ file need different names.",
@@ -477,6 +491,7 @@ public static class GeomMeshExporter
         for (int g = 0; g < groups.Count; g++)
         {
             var group = groups[g] ?? throw new ArgumentException($"Group {g} is null.", nameof(groups));
+            CheckUtf8(group.Name, $"The name of group {g}", "an MS3D group name");
             if (group.Name.Contains('\0', StringComparison.Ordinal) || Encoding.UTF8.GetByteCount(group.Name) > Ms3dText.NameSize)
                 throw new ArgumentException(
                     $"The name '{group.Name}' of group {g} has more than {Ms3dText.NameSize} UTF-8 bytes or a NUL char, which an MS3D group name cannot hold.",

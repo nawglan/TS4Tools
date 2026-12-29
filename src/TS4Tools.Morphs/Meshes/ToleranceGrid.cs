@@ -3,8 +3,9 @@
 // AddIDNumbers (lines 1960-1987) and the vertex split of GEOMsFromMS3D (lines 1039-1063, vertexData.Equals at lines
 // 2057-2060) call. Legacy finds the first earlier vertex that is equal with a scan of every earlier vertex.
 //
-// Planned difference from legacy: the scan is O(n^2). This grid gives the same first match in about linear time.
-// The proof that the result is the same for every input:
+// Planned difference from legacy: the scan is O(n^2). This grid gives the same first match, in about linear time
+// for points that are spread out or that match an early point. The proof that the result is the same for every
+// input:
 // - Equal values within the tolerance need |fl(a - b)| < e on each axis, with e = 1e-4f. The float subtraction
 //   rounds to nearest, which is monotone, and e is a float, so |a - b| >= e would give |fl(a - b)| >= e. So the real
 //   difference is below e < 1e-4 on each axis.
@@ -16,6 +17,24 @@
 //   point with a coordinate outside +-MaxCoordinate, NaN or infinite, has no cell: it is in a list that every query
 //   reads, and a query point with such a coordinate reads every point. The caller tests each candidate with the
 //   legacy comparison and takes the smallest index that passes, which is the first match of the legacy scan.
+// - Each list (a cell, the list of points with no cell, the list of all points) holds its indices in ascending
+//   order, whatever the order of the adds. So the first index of a list that passes is the smallest one of that
+//   list that passes, and the scan of a list stops there, as the legacy scan stops at its first match (GEOM.cs
+//   lines 1970-1976 and 1047-1054: break). The scan of a list also stops at the first index that is not below the
+//   best index found in an earlier list, because no later index of the list can be smaller. The smallest of the
+//   results of the lists is the smallest index of all candidates that passes.
+//
+// Cost. A query reads at most 27 cells and the list with no cell. With many points at one position that match
+// each other, each query stops at the first one: linear in all. Points at one position (or within one cell and
+// its neighbours) that do not match each other, because their normals or texture coordinates differ, still cost
+// one comparison each for every later query, so n such points cost O(n^2) comparisons, as in legacy (which costs
+// that for every input). For the MS3D import, each corner adds at most one point, so n is at most the number of
+// corners of a group: 3 * 65,535 = 196,605, because a group lists at most 65,535 triangles. The sum over all groups
+// has the same bound, because a model has at most 65,535 triangles and MorphMeshImporter refuses a model that lists
+// a triangle twice. For GeomVertexIds, n is the vertex count of the GEOM. An add into a list that is not at its end
+// moves the later indices of that list (List.Insert), at most n moves of an int for each add: O(n^2) when many
+// points of one cell come in descending order (in the MS3D import, a slot is filled at the first corner of its
+// vertex), and nothing when the indices come in ascending order, as in GeomVertexIds.
 
 namespace TS4Tools.Morphs.Meshes;
 
@@ -53,7 +72,7 @@ internal sealed class ToleranceGrid
     /// <summary>Adds a point with its index. Each index is added at most once, in any order.</summary>
     public void Add(int index, Vector3 position)
     {
-        _all.Add(index);
+        InsertSorted(_all, index);
         if (CellOf(position) is { } cell)
         {
             if (!_cells.TryGetValue(cell, out var list))
@@ -62,12 +81,26 @@ internal sealed class ToleranceGrid
                 _cells[cell] = list;
             }
 
-            list.Add(index);
+            InsertSorted(list, index);
         }
         else
         {
-            _noCell.Add(index);
+            InsertSorted(_noCell, index);
         }
+    }
+
+    // Keeps the list in ascending order (see the proof at the top of the file). An index above the last one, the
+    // case of indices that are added in order, is appended at once.
+    private static void InsertSorted(List<int> list, int index)
+    {
+        if (list.Count == 0 || list[^1] < index)
+        {
+            list.Add(index);
+            return;
+        }
+
+        int at = list.BinarySearch(index);
+        list.Insert(at < 0 ? ~at : at, index);
     }
 
     /// <summary>
@@ -100,13 +133,16 @@ internal sealed class ToleranceGrid
         return best == int.MaxValue ? -1 : best;
     }
 
-    // The smallest index of the list below 'best' that matches, else 'best'.
+    // The smallest index of the list below 'best' that matches, else 'best'. The list is in ascending order, so the
+    // scan stops at the first match and at the first index that is not below 'best'.
     private static int First(List<int> list, Func<int, bool> matches, int best)
     {
         foreach (int index in list)
         {
-            if (index < best && matches(index))
-                best = index;
+            if (index >= best)
+                break;
+            if (matches(index))
+                return index;
         }
 
         return best;

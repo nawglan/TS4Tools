@@ -21,10 +21,28 @@
 // - OBJ texture coordinates. Legacy reads the texture coordinate of every corner and throws for a corner without
 //   one; the GEOM does not keep it. The import does not need it and takes a corner without one.
 // - OBJ normals. Legacy throws an IndexOutOfRangeException for a corner without a normal. The import throws a
-//   MeshFileException that names the group and the face.
-// - OBJ group order. Legacy sorts the group list of the OBJ object in place with List.Sort, which is not stable for
-//   more than 16 groups. The import sorts a copy with a stable sort, which gives the order of List.Sort for up to
-//   16 groups (it sorts so few items by insertion), and does not change the ObjMesh.
+//   MeshFileException that names the group and the triangle.
+// - OBJ group order. Legacy sorts the group list of the OBJ object in place with List.Sort (OBJ.cs lines 606-609),
+//   which is not stable: groups with the same LOD can change their order. The sort of both MorphMaker builds
+//   (net4.8 and net6.0-windows, ArraySortHelper) handles 2 and 3 items with compare-and-swap steps (lo with mid,
+//   lo with hi, mid with hi for 3), sorts 4 to 16 items by insertion, and more items with introsort. The steps for 3
+//   items are not stable: "a_lod1", "b_lod1", "c_lod0" gives c, b, a in MorphMaker. The step for 2 items and the
+//   insertion sort are stable, and above 16 items the order of equal LODs depends on the pivots. The import sorts a
+//   copy with a stable sort (OrderBy), so groups with the same LOD always keep their file order ("a_lod1",
+//   "b_lod1", "c_lod0" gives c, a, b), which is what a user expects and does not depend on the sort of a runtime.
+//   The order can differ from MorphMaker only for 3 groups or more than 16 groups, and only when some groups have
+//   the same LOD. The import does not change the ObjMesh.
+// - MS3D groups that list one triangle more than once (in two groups, or twice in one group). Legacy imports the
+//   triangle again for each listing (GEOM.cs lines 1012-1074 walk GroupFaceIndices of each group), so 256 groups
+//   that each list 65,535 triangles make it hold 256 times the triangles of the file. The MS3D export of MorphMaker
+//   lists each triangle in one group, one time (MS3D.cs lines 556-558: each new triangle gets the next index), and so
+//   does GeomMeshExporter. The import refuses such a model with a MeshFileException that
+//   names the triangle and the groups. Legacy reads the triangles of a group from the list of the group only, and
+//   never compares it with Ms3dTriangle.GroupIndex: apart from the read and the write of the triangle, only
+//   MS3D.GroupVertexRange (MS3D.cs line 105) reads that byte, and only GroupNumberOfVertices calls that, which
+//   nothing calls. So the import does not require that the two agree. Ms3dReader and Ms3dWriter still
+//   read and write such a model with the same bytes: the lists are a valid MS3D file, and only the import
+//   refuses them.
 // - Speed. GroupPointArray tests each corner with List.Contains, and GEOMsFromMS3D finds the vertices of a group
 //   with a scan of every face for every vertex and finds a vertex with List.IndexOf. The import uses a map, which
 //   gives the same vertices in the same order. The search for an equal vertex when a vertex is split uses
@@ -56,7 +74,8 @@ namespace TS4Tools.Morphs.Meshes;
 /// <para>An MS3D group gives one vertex for each vertex that its triangles use, in vertex order. A vertex whose
 /// triangles give it another normal or texture coordinate (more than 0.0001 apart on an axis) is split: the
 /// corner takes an earlier vertex of the group that is equal within that tolerance, or a new vertex at the end of
-/// the group with the ID, bones and tag value of the file vertex. The MS3D groups keep their file order.</para>
+/// the group with the ID, bones and tag value of the file vertex. The MS3D groups keep their file order. A model
+/// that lists a triangle more than once (in two groups or twice in one group) is refused.</para>
 /// </remarks>
 public static class MorphMeshImporter
 {
@@ -73,7 +92,8 @@ public static class MorphMeshImporter
             throw ObjError($"the mesh has {obj.VertexIds.Count} vertex IDs for {obj.Positions.Count} positions");
         bool hasIds = obj.VertexIds.Count > 0;
 
-        // Source: legacy_references/TS4MorphMaker/src/OBJ.cs lines 606-609 and 668-682. OrderBy is stable.
+        // Source: legacy_references/TS4MorphMaker/src/OBJ.cs lines 606-609 and 668-682. OrderBy is stable; see the
+        // planned difference on the group order at the top of the file.
         var groups = obj.Groups
             .Select((g, i) => g ?? throw ObjError($"group {i + 1} is null"))
             .OrderBy(g => LodOf(g.Name))
@@ -88,7 +108,8 @@ public static class MorphMeshImporter
     /// <summary>Makes the morph mesh of an MS3D model.</summary>
     /// <param name="model">The model, for example from <see cref="Ms3dReader"/>.</param>
     /// <returns>The mesh.</returns>
-    /// <exception cref="MeshFileException">An index of the model names no vertex, triangle or joint.</exception>
+    /// <exception cref="MeshFileException">An index of the model names no vertex, triangle or joint, or the groups
+    /// list a triangle more than once.</exception>
     // Source: legacy_references/TS4MorphMaker/src/GEOM.cs lines 975-1147
     public static MorphMesh FromMs3d(Ms3dModel model)
     {
@@ -140,11 +161,11 @@ public static class MorphMeshImporter
             {
                 if (corner.Position < 1 || corner.Position > obj.Positions.Count)
                     throw ObjError(
-                        $"face {f + 1} of group '{objGroup.Name}' has the position index {corner.Position}, but the mesh has {obj.Positions.Count}");
+                        $"{ObjWriter.TriangleText(f, objGroup.Name)} has the position index {corner.Position}, but the mesh has {obj.Positions.Count}");
                 if (corner.Normal < 1 || corner.Normal > obj.Normals.Count)
                     throw ObjError(corner.Normal == 0
-                        ? $"face {f + 1} of group '{objGroup.Name}' has a corner without a normal; export the mesh with normals"
-                        : $"face {f + 1} of group '{objGroup.Name}' has the normal index {corner.Normal}, but the mesh has {obj.Normals.Count}");
+                        ? $"{ObjWriter.TriangleText(f, objGroup.Name)} has a corner without a normal; export the mesh with normals"
+                        : $"{ObjWriter.TriangleText(f, objGroup.Name)} has the normal index {corner.Normal}, but the mesh has {obj.Normals.Count}");
 
                 // The first corner of a position gives its normal (legacy adds a point only if no point has its index).
                 normalOf.TryAdd(corner.Position, obj.Normals[corner.Normal - 1]);
@@ -210,13 +231,13 @@ public static class MorphMeshImporter
             {
                 int v = triangle.VertexIndices[j];
                 var extra = v < model.VertexExtras.Count ? model.VertexExtras[v] : null;
+                // The bones and weights do not take part in the comparison (vertexData.Equals), so the vertex gets
+                // its own copies only when it is kept (Keep), not for a corner that takes an existing vertex.
                 var vert = new MorphMeshVertex
                 {
                     Position = model.Vertices[v].Position,
                     Normal = triangle.Normals[j],
                     TextureCoordinate = triangle.TextureCoordinates[j],
-                    BoneIndices = (byte[])bones[v].Clone(),
-                    BoneWeights = (byte[])weights[v].Clone(),
                     TagValue = extra?.TagValue,
                     VertexId = hasIds ? extra!.VertexId : null,
                 };
@@ -224,7 +245,7 @@ public static class MorphMeshImporter
                 int slot = slotOf[v];
                 if (slots[slot] is null)
                 {
-                    slots[slot] = vert;
+                    slots[slot] = Keep(vert, v);
                     grid.Add(slot, vert.Position);
                     newFace[j] = slot;
                 }
@@ -243,7 +264,7 @@ public static class MorphMeshImporter
                     {
                         newFace[j] = slots.Count;
                         grid.Add(slots.Count, vert.Position);
-                        slots.Add(vert);
+                        slots.Add(Keep(vert, v));
                     }
                 }
             }
@@ -254,6 +275,13 @@ public static class MorphMeshImporter
         // Every slot is filled: each vertex of the sequence is used by a triangle of the group.
         group.Vertices.AddRange(slots.Select(s => s!));
         return group;
+
+        MorphMeshVertex Keep(MorphMeshVertex vertex, int fileVertex)
+        {
+            vertex.BoneIndices = (byte[])bones[fileVertex].Clone();
+            vertex.BoneWeights = (byte[])weights[fileVertex].Clone();
+            return vertex;
+        }
     }
 
     // Source: legacy_references/TS4MorphMaker/src/GEOM.cs lines 2057-2060
@@ -318,12 +346,24 @@ public static class MorphMeshImporter
             }
         }
 
+        // The group that lists each triangle, or -1; see the planned difference on triangles that groups list more
+        // than once at the top of the file.
+        var listedBy = new int[model.Triangles.Count];
+        Array.Fill(listedBy, -1);
         for (int g = 0; g < model.Groups.Count; g++)
         {
             foreach (ushort t in model.Groups[g].TriangleIndices)
             {
                 if (t >= model.Triangles.Count)
                     throw Ms3dError($"group {g} has the triangle index {t}, but the model has {model.Triangles.Count} triangles");
+                if (listedBy[t] >= 0)
+                {
+                    throw Ms3dError(listedBy[t] == g
+                        ? $"group {g} lists triangle {t} twice; each triangle must be in one group, one time"
+                        : $"triangle {t} is listed in group {listedBy[t]} and in group {g}; each triangle must be in one group, one time");
+                }
+
+                listedBy[t] = g;
             }
         }
 

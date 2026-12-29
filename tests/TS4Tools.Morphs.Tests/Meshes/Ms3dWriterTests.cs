@@ -308,14 +308,4 @@ public class Ms3dWriterTests
         model.Invoking(m => m.GetBones(0)).Should().Throw<ArgumentOutOfRangeException>();
         model.Invoking(m => m.GetBoneWeights(-1)).Should().Throw<ArgumentOutOfRangeException>();
     }
-
-    [Fact]
-    public void GroupVertexRange_GroupWithNoTriangle_IsNull()
-    {
-        var model = BuildModel();
-        model.Groups.Add(new Ms3dGroup("empty"));
-
-        model.GroupVertexRange(1).Should().BeNull();
-        model.GroupVertexCount(1).Should().Be(0);
-    }
 }

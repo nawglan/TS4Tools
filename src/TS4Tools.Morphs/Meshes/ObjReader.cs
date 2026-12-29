@@ -28,9 +28,11 @@ namespace TS4Tools.Morphs.Meshes;
 /// digits (<c>1,234.500000</c>), because TS4 MorphMaker writes values of 1000 or more that way. NaN and infinity
 /// are refused.</para>
 /// <para>A face has three corners (one triangle) or four (two triangles: corners 1, 2, 3 and 3, 4, 1). An index
-/// counts from 1; a negative index counts back from the last element read so far (-1 is the last one). An index
-/// that names no element read so far is refused. A corner without a texture coordinate or a normal index
-/// (<c>1</c>, <c>1//3</c>, <c>1/2/</c>) stores 0 for it.</para>
+/// counts from 1 and can name an element of a later line: a positive index above the number of elements of the
+/// whole file is refused at the end of the file, with the line of the face. A negative index counts back from the
+/// last element read so far (-1 is the last one), and one that goes back past the first element is refused at its
+/// line, as is index 0. A corner without a texture coordinate or a normal index (<c>1</c>, <c>1//3</c>,
+/// <c>1/2/</c>) stores 0 for it.</para>
 /// </remarks>
 public static class ObjReader
 {
@@ -96,8 +98,11 @@ public static class ObjReader
 // Source: legacy_references/TS4MorphMaker/src/OBJ.cs lines 185-340
 internal sealed class ObjParser
 {
-    /// <summary>The characters that separate the fields of a line.</summary>
-    internal static readonly char[] Separators = [' ', '\t'];
+    /// <summary>
+    /// The most fields of a line that are stored: the keyword and the four corners of a face. A face with more
+    /// corners is only counted, and the other keywords use fewer.
+    /// </summary>
+    private const int MaxFields = 5;
 
     /// <summary>The name of the group of faces that come before any <c>g</c> or <c>o</c> line.</summary>
     // Source: legacy_references/TS4MorphMaker/src/OBJ.cs lines 653-657
@@ -111,6 +116,9 @@ internal sealed class ObjParser
     private ObjGroup? _group;
     private int _line;
     private int _firstVertexIdLine;
+    private LargestIndex _largestPosition;
+    private LargestIndex _largestTexture;
+    private LargestIndex _largestNormal;
 
     /// <summary>Reads the next line of the file.</summary>
     /// <param name="text">The line, without its line break.</param>
@@ -118,37 +126,42 @@ internal sealed class ObjParser
     {
         _line++;
         // Legacy reads the keyword with StartsWith (lines 199-317); see the planned difference on separators at
-        // the top of the file. Split allocates only for fields that the line holds.
-        var fields = text.Split(Separators, StringSplitOptions.RemoveEmptyEntries);
-        if (fields.Length == 0)
+        // the top of the file. The keyword is found first, and a line with a keyword that is not read (a comment,
+        // a material) returns before anything else is read or allocated. A known keyword reads only the fields
+        // that it uses: fields after them are ignored (v, vt, vn, #vid, g, o) or only counted (f).
+        Span<Range> fields = stackalloc Range[MaxFields];
+        int count = Split(text, fields);
+        if (count == 0)
             return;
-        switch (fields[0])
+        switch (text.AsSpan()[fields[0]])
         {
             case "v":
                 // Source: legacy_references/TS4MorphMaker/src/OBJ.cs lines 199-214. Fields after the third
                 // (the optional w, or vertex colours of some writers) are ignored, as in legacy.
-                RequireFields(fields, 4, "a position needs 3 numbers");
-                _mesh.Positions.Add(new Vector3(ParseFloat(fields[1]), ParseFloat(fields[2]), ParseFloat(fields[3])));
+                RequireFields(count, 4, "a position needs 3 numbers");
+                _mesh.Positions.Add(new Vector3(
+                    ParseFloat(text[fields[1]]), ParseFloat(text[fields[2]]), ParseFloat(text[fields[3]])));
                 break;
             case "vt":
                 // Source: legacy_references/TS4MorphMaker/src/OBJ.cs lines 215-229. An optional w is ignored.
-                RequireFields(fields, 3, "a texture coordinate needs 2 numbers");
-                _mesh.TextureCoordinates.Add(new Vector2(ParseFloat(fields[1]), ParseFloat(fields[2])));
+                RequireFields(count, 3, "a texture coordinate needs 2 numbers");
+                _mesh.TextureCoordinates.Add(new Vector2(ParseFloat(text[fields[1]]), ParseFloat(text[fields[2]])));
                 break;
             case "vn":
                 // Source: legacy_references/TS4MorphMaker/src/OBJ.cs lines 230-245
-                RequireFields(fields, 4, "a normal needs 3 numbers");
-                _mesh.Normals.Add(new Vector3(ParseFloat(fields[1]), ParseFloat(fields[2]), ParseFloat(fields[3])));
+                RequireFields(count, 4, "a normal needs 3 numbers");
+                _mesh.Normals.Add(new Vector3(
+                    ParseFloat(text[fields[1]]), ParseFloat(text[fields[2]]), ParseFloat(text[fields[3]])));
                 break;
             case "#vid":
                 // Source: legacy_references/TS4MorphMaker/src/OBJ.cs lines 246-260
-                RequireFields(fields, 2, "a #vid line needs a vertex ID");
+                RequireFields(count, 2, "a #vid line needs a vertex ID");
                 if (_mesh.VertexIds.Count == 0)
                     _firstVertexIdLine = _line;
-                _mesh.VertexIds.Add(ParseVertexId(fields[1]));
+                _mesh.VertexIds.Add(ParseVertexId(text[fields[1]]));
                 break;
             case "f":
-                ParseFace(fields);
+                ParseFace(text, fields, count);
                 break;
             case "g":
             case "o":
@@ -156,14 +169,44 @@ internal sealed class ObjParser
                 // name that exists (ordinal comparison) selects that group again, and a line with no name is
                 // ignored, as in legacy. The dictionary replaces the linear search of lines 323-331, which is
                 // quadratic for a file with many groups.
-                if (fields.Length > 1)
-                    _group = GetOrAddGroup(fields[1]);
+                if (count > 1)
+                    _group = GetOrAddGroup(text[fields[1]]);
                 break;
             default:
                 // Comments, materials, smoothing groups and other keywords: ignored, as in legacy.
                 break;
         }
     }
+
+    /// <summary>
+    /// Finds the fields of a line (runs of chars other than space and tab) and returns their number. The first
+    /// <paramref name="fields"/>.Length fields are stored; the rest are only counted. Only the line of a known
+    /// keyword is read past its first field.
+    /// </summary>
+    internal static int Split(string text, Span<Range> fields)
+    {
+        int count = 0;
+        int i = 0;
+        while (true)
+        {
+            while (i < text.Length && text[i] is ' ' or '\t')
+                i++;
+            if (i == text.Length)
+                return count;
+            int start = i;
+            while (i < text.Length && text[i] is not (' ' or '\t'))
+                i++;
+            if (count < fields.Length)
+                fields[count] = start..i;
+            count++;
+            if (count == 1 && !IsKeyword(text.AsSpan(start, i - start)))
+                return count;
+        }
+    }
+
+    // The keywords that ParseLine reads.
+    private static bool IsKeyword(ReadOnlySpan<char> word) =>
+        word is "v" or "vt" or "vn" or "#vid" or "f" or "g" or "o";
 
     /// <summary>Checks the whole file and returns the mesh.</summary>
     /// <returns>The mesh.</returns>
@@ -178,6 +221,27 @@ internal sealed class ObjParser
                 $"the file has {_mesh.VertexIds.Count} #vid lines for {_mesh.Positions.Count} positions; "
                 + "it needs one for each position, or none",
                 _firstVertexIdLine);
+        }
+
+        // A positive index can name an element of a later line (legacy resolves the indices after the whole file
+        // is read, lines 135-169), so it is checked against the final counts here. When more than one kind of
+        // index is too large, the one on the earliest line is reported.
+        IndexCheck? worst = null;
+        foreach (var check in (ReadOnlySpan<IndexCheck?>)[
+                     _largestPosition.Over(_mesh.Positions.Count),
+                     _largestTexture.Over(_mesh.TextureCoordinates.Count),
+                     _largestNormal.Over(_mesh.Normals.Count)])
+        {
+            if (check is { } c && (worst is null || c.Line < worst.Value.Line))
+                worst = c;
+        }
+
+        if (worst is { } w)
+        {
+            throw Error(
+                $"the {w.Kind} index {w.Index.ToString(CultureInfo.InvariantCulture)} of the face corner "
+                + $"'{w.Field}' names no {w.Kind}: the file has {w.Count.ToString(CultureInfo.InvariantCulture)}",
+                w.Line);
         }
 
         return _mesh;
@@ -196,20 +260,20 @@ internal sealed class ObjParser
     }
 
     // Source: legacy_references/TS4MorphMaker/src/OBJ.cs lines 261-316
-    private void ParseFace(string[] fields)
+    private void ParseFace(string text, ReadOnlySpan<Range> fields, int count)
     {
         // Planned difference from legacy: legacy stores at most 4 corners in a fixed array (line 271). A face
         // with 5 or more corners throws an IndexOutOfRangeException there, and one with fewer than 3 throws in
         // the Face constructor; both end in the dialog of lines 310-315 and the face is dropped. A dropped face
         // leaves a hole in the mesh, so both are refused here with the line number.
-        int cornerCount = fields.Length - 1;
+        int cornerCount = count - 1;
         if (cornerCount is < 3 or > 4)
             throw Error($"a face needs 3 or 4 corners, this one has {cornerCount}");
 
-        var a = ParseCorner(fields[1]);
-        var b = ParseCorner(fields[2]);
-        var c = ParseCorner(fields[3]);
-        ObjCorner? d = cornerCount == 4 ? ParseCorner(fields[4]) : null;
+        var a = ParseCorner(text[fields[1]]);
+        var b = ParseCorner(text[fields[2]]);
+        var c = ParseCorner(text[fields[3]]);
+        ObjCorner? d = cornerCount == 4 ? ParseCorner(text[fields[4]]) : null;
 
         // Source: legacy_references/TS4MorphMaker/src/OBJ.cs lines 263-267: faces before any group go to a
         // group named "default".
@@ -236,40 +300,40 @@ internal sealed class ObjParser
         if (parts[0].Length == 0)
             throw Error($"the face corner '{Quote(field)}' has no position index");
 
-        int position = ParseIndex(parts[0], _mesh.Positions.Count, "position", field);
+        int position = ParseIndex(parts[0], _mesh.Positions.Count, "position", field, ref _largestPosition);
         int texture = parts.Length > 1 && parts[1].Length > 0
-            ? ParseIndex(parts[1], _mesh.TextureCoordinates.Count, "texture coordinate", field)
+            ? ParseIndex(parts[1], _mesh.TextureCoordinates.Count, "texture coordinate", field, ref _largestTexture)
             : 0;
         int normal = parts.Length > 2 && parts[2].Length > 0
-            ? ParseIndex(parts[2], _mesh.Normals.Count, "normal", field)
+            ? ParseIndex(parts[2], _mesh.Normals.Count, "normal", field, ref _largestNormal)
             : 0;
         return new ObjCorner(position, texture, normal);
     }
 
-    private int ParseIndex(string text, int count, string kind, string field)
+    private int ParseIndex(string text, int count, string kind, string field, ref LargestIndex largest)
     {
         // Source: legacy_references/TS4MorphMaker/src/OBJ.cs line 284 (Int32.Parse, invariant culture). Legacy
         // uses NumberStyles.Integer, which also allows white space around the number; a field holds none here.
         if (!int.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out int index))
             throw Error($"the {kind} index '{Quote(text)}' of the face corner '{Quote(field)}' is not a whole number");
 
-        int resolved;
-        if (index < 0)
+        if (index > 0)
         {
-            // Planned difference from legacy: legacy adds the count to a negative index (lines 286-300), which
-            // gives a 1-based index one too small: -1 names the second-to-last element, and -count gives 0.
-            // In OBJ, -1 is the last element read so far, so the 1-based index is count + index + 1.
-            resolved = count + index + 1;
-        }
-        else
-        {
-            resolved = index;
+            // Legacy resolves a positive index after the whole file is read (GroupPointArray, lines 135-169, called
+            // from GEOM.cs line 1155), so a face can name a vertex of a later line. The index is checked against
+            // the final counts in Finish; only the largest one of each kind, with its line, is kept for that.
+            // Planned difference from legacy: legacy reads past its arrays for an index above the final count
+            // and throws an IndexOutOfRangeException; here the error names the index and the line of the face.
+            largest.Offer(index, kind, field, _line);
+            return index;
         }
 
-        // Planned difference from legacy: legacy stores any index (line 302), and a later lookup throws or reads
-        // the wrong element. Index 0 and an index past the elements read so far name no element, so they are
-        // refused here.
-        if (resolved < 1 || resolved > count)
+        // Planned difference from legacy: legacy adds the count to a negative index (lines 286-300), which gives a
+        // 1-based index one too small: -1 names the second-to-last element, and -count gives 0. In OBJ, a negative
+        // index counts back from the elements read so far at its line, -1 being the last one, so the 1-based index
+        // is count + index + 1. Index 0 names no element.
+        int resolved = count + index + 1;
+        if (index == 0 || resolved < 1)
         {
             throw Error(
                 $"the {kind} index {index.ToString(CultureInfo.InvariantCulture)} of the face corner "
@@ -279,6 +343,33 @@ internal sealed class ObjParser
 
         return resolved;
     }
+
+    /// <summary>The largest positive index of one kind that a face named, with its line.</summary>
+    private struct LargestIndex
+    {
+        private int _index;
+        private string? _kind;
+        private string? _field;
+        private int _line;
+
+        /// <summary>Keeps the index when it is larger than the largest one so far (the first line wins a tie).</summary>
+        public void Offer(int index, string kind, string field, int line)
+        {
+            if (index <= _index)
+                return;
+            _index = index;
+            _kind = kind;
+            _field = Quote(field);
+            _line = line;
+        }
+
+        /// <summary>The index with its line when it is above <paramref name="count"/>, else null.</summary>
+        public readonly IndexCheck? Over(int count) =>
+            _index > count ? new IndexCheck(_index, _kind!, _field!, _line, count) : null;
+    }
+
+    /// <summary>An index that names no element of the whole file.</summary>
+    private readonly record struct IndexCheck(int Index, string Kind, string Field, int Line, int Count);
 
     private float ParseFloat(string text)
     {
@@ -365,9 +456,9 @@ internal sealed class ObjParser
         return unchecked((uint)value);
     }
 
-    private void RequireFields(string[] fields, int count, string message)
+    private void RequireFields(int fieldCount, int count, string message)
     {
-        if (fields.Length < count)
+        if (fieldCount < count)
             throw Error(message);
     }
 
