@@ -42,8 +42,8 @@ the GUI, which the CLI archive does not hold: one file for both archives cannot 
 | MicroCom.Runtime 0.11.7 | MIT | `.nuspec` | OK, notice |
 | Tmds.DBus.Protocol 0.94.1 | MIT | `.nuspec` | OK, notice |
 
-`TS4Tools.Cli`, `TS4Tools.Core`, `TS4Tools.Interfaces`, `TS4Tools.Wrappers` and `TS4Tools.Compatibility` have no
-third-party runtime packages.
+`TS4Tools.Cli`, `TS4Tools.Core`, `TS4Tools.Interfaces`, `TS4Tools.Wrappers`, `TS4Tools.Compatibility` and
+`TS4Tools.Morphs` have no third-party runtime packages.
 
 The bundled libraries listed in the SkiaSharp and .NET third-party notices were not checked one by one. Both lists are
 published by their projects as permissively licensed, and both are reproduced in full in `THIRD-PARTY-NOTICES.txt`.

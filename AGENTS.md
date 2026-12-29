@@ -18,6 +18,8 @@ library plus Avalonia UI 12 app for reading and editing Sims 4 `.package` (DBPF)
   WinForms) are **not** binary compatible and must be recompiled against TS4Tools.Compatibility.
 - `src/TS4Tools.Blender`: the exchange with Blender (the exchange file, the Blender runner and the embedded Python
   script). It is optional at run time: only `ts4tools blender` starts Blender
+- `src/TS4Tools.Morphs`: the CAS morph library, a port of parts of TS4 MorphMaker. It has the OBJ and MS3D mesh files
+  (read, write, export from a GEOM, import) and the vertex-ID tool. It has no `ts4tools` command yet (issue #143)
 - `src/TS4Tools.Cli`: headless `ts4tools` command-line tool (inspect, extract/replace, unpack/pack, compare, scan, hash)
 - `src/TS4Tools.UI`: Avalonia MVVM app
 - `tests/`: xUnit v3 + AwesomeAssertions (all test projects are in `TS4Tools.sln`); `tests/TS4Tools.TestLegacyPlugin` is

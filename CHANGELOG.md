@@ -679,6 +679,18 @@ The files of external edits and the commands that open a folder or a page (#377)
   (`SimDataUnreadModuleTuning`), `SimDataUnreadModuleTuning.ErrorOf` and `ShortErrorOf` give the full and the short
   text, and `SimDataUnreadModuleTuningSet` gives each file one time to a caller that shows many results.
 
+- New API for #141. The new library `TS4Tools.Morphs` (namespace `TS4Tools.Morphs.Meshes`, not a NuGet package yet)
+  ports the mesh file code of TS4 MorphMaker. `ObjReader` and `ObjWriter` read and write OBJ (`ObjMesh`). `Ms3dReader`
+  and `Ms3dWriter` read and write MS3D (`Ms3dModel`). `GeomMeshExporter.ToObj` and `ToMs3d` make them from the
+  `GeomBlock` meshes of a `GeomMeshGroup`. `MorphMeshImporter.FromObj` and `FromMs3d` make a `MorphMesh` from them for
+  the morph builders (#142). `GeomVertexIds.AddIdNumbers` is the vertex-ID tool. A file or data that cannot be read or
+  written gives a `MeshFileException` with `Line` (OBJ) or `Offset` (MS3D). There is no `ts4tools` command yet (#143).
+  `docs/agent-guide.md`, "Mesh files (OBJ and MS3D)", has a sample and the rules.
+
+- New API for #141. `GeomBlock.AddVertexIds()` adds a vertex ID entry to the vertex formats of a GEOM, after the
+  weights entry, and a vertex ID of 0 to every vertex. It throws `InvalidOperationException` for a GEOM that has the
+  entry. Set the IDs with `VertexIDElement.Id`, or call `GeomVertexIds.AddIdNumbers`.
+
 ## 0.7.0
 
 ### Changes in behavior
