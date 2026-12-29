@@ -218,7 +218,7 @@ The files of external edits and the commands that open a folder or a page (#377)
   A file that can hold an edit that was not applied is never deleted, as before. For example, the file of a helper
   whose changed data was neither applied nor declined and could not be written to a copy stays when its delete
   failed.
-- The catalog tag names (`CatalogTagRegistry`) come from the tag tuning of the game, version 1.130.60.1030. The
+- The catalog tag names (`CatalogTagRegistry`) come from the tag tuning of the game, version 1.130.87.1020. The
   table holds 5,630 tags and 74 categories: 5,611 tags and 73 categories of the game, and 19 tags and 1 category of
   the legacy list that the game no longer has. 0.7.0 had the legacy list of 1,758 tags and 47 categories, so a tag such as `Occult_Fairy`
   (`0xCE9`) showed as a number in the application. 29 values have another name now, the name of the game: for

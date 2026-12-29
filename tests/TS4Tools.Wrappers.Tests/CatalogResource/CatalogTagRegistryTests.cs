@@ -20,7 +20,7 @@ public class CatalogTagRegistryTests
     [Fact]
     public void Listings_HaveTheGameTablesAndTheLegacyOnlyEntries()
     {
-        // Game of December 2026 (1.130.60.1030): 73 categories and 5,611 tags without INVALID, plus the legacy
+        // Game of December 2026 (1.130.87.1020): 73 categories and 5,611 tags without INVALID, plus the legacy
         // entries that the game no longer lists (1 category, 19 tags).
         CatalogTagRegistry.Listings.Select(l => l.Name).Should().Equal("TagCategory", "Tag");
         CatalogTagRegistry.Listings[0].Elements.Should().HaveCount(74);
