@@ -577,7 +577,7 @@ public class GeomBlockMorphMakerTests
 
     [Theory]
     [InlineData((byte)1, 0x100u, "255", "Set GeomBlock.FaceIndexSize to 2, which stores an index up to 65535.")]
-    [InlineData((byte)2, 0x10000u, "65535", "Only a GEOM that was loaded with 4-byte face indices stores a larger index: set GeomBlock.FaceIndexSize back to 4 there. For every other GEOM, load the resource again and do not add such a face, because a face cannot be removed.")]
+    [InlineData((byte)2, 0x10000u, "65535", "Only a block that was loaded with 4-byte face indices, in a GEOM that was loaded with them, stores a larger index: set GeomBlock.FaceIndexSize back to 4 there. For every other block, load the resource again and do not add such a face, because a face cannot be removed.")]
     public void Write_FaceIndexThatTheSizeDoesNotStore_IsRefused(byte size, uint index, string max, string wayOut)
     {
         var block = new GeomBlock(Build(GeomBlock.Version12, faceIndexSize: size).Data);

@@ -621,8 +621,9 @@ The files of external edits and the commands that open a folder or a page (#377)
       `GeomFace.Read` and `GeomFaceList.Read` and `Write` have an overload with the index size; the overloads without
       it use 2 bytes, as before. The writer throws `InvalidOperationException` for a face with an index that the size
       does not store (above 255 for 1 byte, above 65,535 for 2 bytes). For 1-byte indices, set `FaceIndexSize` to
-      2. For 2-byte indices, only a GEOM that was loaded with 4-byte indices stores a larger index: set
-      `FaceIndexSize` back to 4 there. Do not add such a face to another GEOM, because a face cannot be removed.
+      2. For 2-byte indices, only a block that was loaded with 4-byte indices, in a GEOM that was loaded with them,
+      stores a larger index: set `FaceIndexSize` back to 4 there. Do not add such a face to another block, because a
+      face cannot be removed.
       Before, an index could not be above
       65,535, and now it can be only in a block that was loaded with 4-byte indices.
       Every GEOM of the game and of the sample mods has 2-byte indices.

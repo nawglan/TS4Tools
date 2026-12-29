@@ -180,8 +180,10 @@ Consequences:
   0x00 to 0x11 and 0x13 for a resource that was not loaded with them. 0.7.0 wrote them. Code that worked on 0.7.0 now
   gets an exception when it writes a deformer map of version 0 to 4 (a new map had version 1 in 0.7.0), a robe channel
   of 3 or more, a BOND block of version 4 (the default of 0.7.0), an RCOL version other than 3 for a GEOM or a BOND
-  (a new GEOM had version 0 in 0.7.0), an SMOD of another version than 112 or 144, or a rig of another version than
-  3.1 (a new rig had version 4.2 in 0.7.0), or when it calls `SetRawGrannyData` on a Clear rig. `CHANGELOG.md` gives
+  (a new GEOM had version 0 in 0.7.0), an SMOD with a `ContextData.Version` other than 3, or a rig of another version
+  than 3.1 (a new rig had version 4.2 in 0.7.0). It gets the exception earlier, from the setter
+  (`ArgumentOutOfRangeException`), when it sets an SMOD to another version than 112 or 144, and from the method when
+  it calls `SetRawGrannyData` on a Clear rig. `CHANGELOG.md` gives
   each case with the step that works.
 - A rig with a skeleton name or long IK chains can be written only from a rig that was loaded with the extended
   layout. No game rig has that layout.
@@ -256,7 +258,8 @@ and SPRE wrappers of D-0023) follow five rules:
   would depend on the order of the assignments. `IkChain.InfoNodeIndices` is an array that a caller changes in place,
   so no setter sees the change. A slot ray holds no version: the version belongs to its GEOM block, so a setter of the
   slot ray cannot know which field the version stores. Each message names the property and the value. For RIG and
-  DMAP it also names both ways out: the version to set, or the value that the reader gives for the current version.
+  DMAP it also names the value that the reader gives for the current version, and the version to set when the writer
+  takes one that stores the field (for a rig that was not loaded with the `Extended` layout, none).
   The version to set is one that the writer takes: D-0026 makes the writer refuse a RIG version other than 3.1, the
   `Extended` layout and a DMAP version of 0 to 4, 6 or 8 for a resource that was not loaded with them. The setters
   stay open for the reason above, so a caller can still assign such a value, and the writer refuses it.

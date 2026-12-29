@@ -94,8 +94,8 @@ public readonly struct GeomFace : IEquatable<GeomFace>
                 $"GEOM face {this} has an index above {max}, the largest that {indexSize}-byte face indices store. " +
                 (indexSize == 1
                     ? $"Set GeomBlock.FaceIndexSize to 2, which stores an index up to {ushort.MaxValue}."
-                    : "Only a GEOM that was loaded with 4-byte face indices stores a larger index: set GeomBlock.FaceIndexSize back to 4 there. " +
-                      "For every other GEOM, load the resource again and do not add such a face, because a face cannot be removed."));
+                    : "Only a block that was loaded with 4-byte face indices, in a GEOM that was loaded with them, stores a larger index: set GeomBlock.FaceIndexSize back to 4 there. " +
+                      "For every other block, load the resource again and do not add such a face, because a face cannot be removed."));
         WriteIndex(writer, VertexIndex0, indexSize);
         WriteIndex(writer, VertexIndex1, indexSize);
         WriteIndex(writer, VertexIndex2, indexSize);
