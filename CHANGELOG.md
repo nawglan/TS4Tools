@@ -600,7 +600,8 @@ The files of external edits and the commands that open a folder or a page (#377)
     the 1,007 of the sample mods store the real offset.
 
     For a GEOM (type `0x015A1849`) the writer throws `InvalidOperationException`, when `Data` is read, for an RCOL
-    `Version` other than 3 that the resource was not loaded with, and for another number of chunks than 1. All GEOM
+    `Version` other than 3 that the resource was not loaded with, for another number of chunks than 1, and for a chunk
+    that is not a `GeomBlock`, because the reader of a GEOM reads its chunk as one. All GEOM
     resources of the game have version 3 and one chunk, TS4 MorphMaker makes the same, and `GeomResourceFactory`
     refuses to read another number of chunks (`DECISIONS.md` D-0026). 0.7.0 wrote any version and any number of
     chunks, and its `CreateEmpty` gave version 0. Code that sets another RCOL version on a GEOM that was not loaded

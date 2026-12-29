@@ -124,7 +124,8 @@ public class GeomResourceFactoryTests
     [Fact]
     public void Create_NonGeomChunkData_Throws()
     {
-        var rcol = new RcolResource(Key, ReadOnlyMemory<byte>.Empty);
+        // The bytes come from a resource of another RCOL type, because the writer of a GEOM refuses this chunk.
+        var rcol = new RcolResource(new ResourceKey(RcolConstants.Modl, 0, 1), ReadOnlyMemory<byte>.Empty);
         rcol.AddChunk(new RcolTgiBlock(1, 0x12345678, 0), new UnknownRcolBlock(0x12345678, "ABCD", "ABCDxxxx"u8));
 
         var action = () => new GeomResourceFactory().Create(Key, rcol.Data);
@@ -278,6 +279,24 @@ public class GeomResourceFactoryTests
         var none = (RcolResource)new GeomResourceFactory().Create(Key, HandBuiltGeom(3));
         none.RemoveChunkAt(0);
         ((Action)(() => _ = none.Data)).Should().Throw<InvalidOperationException>().WithMessage("GEOM holds exactly one chunk, and this resource has 0.*");
+    }
+
+    // The reader reads the chunk of a GEOM as a GeomBlock (GeomResource.cs lines 36-45), so the writer refuses a chunk
+    // of another kind: the written resource would not open as a GEOM.
+    [Fact]
+    public void Chunk_ThatIsNoGeomBlock_IsRefusedByTheWriter_AndAGeomBlockIsWrittenAgain()
+    {
+        var rcol = (RcolResource)new GeomResourceFactory().Create(Key, HandBuiltGeom(3));
+        var chunk = rcol.Chunks[0];
+
+        rcol.ReplaceChunk(0, chunk.TgiBlock, new BondBlock());
+
+        ((Action)(() => _ = rcol.Data)).Should().Throw<InvalidOperationException>().WithMessage(
+            "GEOM holds one GeomBlock, and its chunk is a BondBlock. The reader of a GEOM reads the chunk as a GeomBlock. Replace the chunk with a GeomBlock.");
+
+        rcol.ReplaceChunk(0, chunk.TgiBlock, (RcolBlock)chunk.Block);
+        var read = (RcolResource)new GeomResourceFactory().Create(Key, rcol.Data);
+        read.Chunks[0].Block.Should().BeOfType<GeomBlock>();
     }
 
     [Fact]

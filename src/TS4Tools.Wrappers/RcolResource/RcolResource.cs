@@ -18,12 +18,14 @@ namespace TS4Tools.Wrappers;
 /// <see cref="Version"/>, <see cref="HeaderLayout"/>, <see cref="GeomBlock.FaceIndexSize"/> and
 /// <see cref="BondBlock.Version"/>. The mark "loaded with" of the face index size and of the body version belongs to the
 /// resource, so a block that <see cref="ReplaceChunk"/>, <see cref="AddChunk"/> or <see cref="InsertChunk"/> brings
-/// from another resource does not carry it: the writer refuses that block when its face index size is not 2 or its
-/// body version is not 1, unless this resource was loaded with the same face index size or body version. This check
-/// takes a block with size 2 or body version 1 in every GEOM or BOND; the other checks of the writer still apply to it,
-/// for example a face with an index above 65535 at size 2. The writer also refuses a GEOM with
-/// another number of chunks than one, which the reader of a GEOM refuses (<see cref="AddChunk"/>). Every other type is
-/// read and written as s4pi does.
+/// from another resource does not carry it: in a GEOM the writer refuses a <see cref="GeomBlock"/> whose face index
+/// size is not 2, unless this resource was loaded with the same face index size, and in a BOND it refuses a
+/// <see cref="BondBlock"/> whose body version is not 1, unless this resource was loaded with a chunk of that body
+/// version. This check takes a GeomBlock with size 2 in every GEOM and a BondBlock with body version 1 in every BOND;
+/// the other checks of the writer still apply to it, for example a face with an index above 65535 at size 2. The
+/// writer also refuses a GEOM with another number of chunks than one, and a GEOM whose chunk is not a GeomBlock unless
+/// the resource was loaded so, because the reader of a GEOM refuses the first and reads the chunk as a GeomBlock
+/// (<see cref="AddChunk"/>, <see cref="ReplaceChunk"/>). Every other type is read and written as s4pi does.
 /// </remarks>
 public sealed class RcolResource : TypedResource, IWriterCheck
 {
@@ -59,6 +61,7 @@ public sealed class RcolResource : TypedResource, IWriterCheck
     // block into another resource (D-0026).
     private byte? _loadedFaceIndexSize;
     private HashSet<uint>? _loadedBondVersions;
+    private bool _loadedGeomChunkOfOtherKind;
     // Set by each edit of the header and of the lists (MarkEdited), and by AddChunkSilently, with which a wrapper
     // builds a default resource.
     private bool _edited;
@@ -238,6 +241,7 @@ public sealed class RcolResource : TypedResource, IWriterCheck
         _loadedHeaderLayout = null;
         _loadedFaceIndexSize = null;
         _loadedBondVersions = null;
+        _loadedGeomChunkOfOtherKind = false;
 
         if (data.Length < MinHeaderSize)
         {
@@ -292,6 +296,7 @@ public sealed class RcolResource : TypedResource, IWriterCheck
         _loadedHeaderLayout = _headerLayout;
         if (IsGeom && _chunks is [{ Block: GeomBlock geom }])
             _loadedFaceIndexSize = geom.FaceIndexSize;
+        _loadedGeomChunkOfOtherKind = IsGeom && _chunks is [{ Block: not GeomBlock }];
         if (IsBond)
         {
             foreach (var chunk in _chunks)
@@ -657,7 +662,8 @@ public sealed class RcolResource : TypedResource, IWriterCheck
     // chunk for a GEOM (GEOM.cs line 1083), and the ContexData header for a BOND (BOND.cs lines 96-105); it writes
     // another version only when it copies a loaded GEOM (GEOM.cs line 780) or BOND (BOND.cs line 68). This writer refuses
     // what MorphMaker cannot write, unless the resource was loaded with it (DECISIONS.md D-0026), and a GEOM with
-    // another number of chunks than one, which GeomResourceFactory refuses to read (D-0025).
+    // another number of chunks than one or with a chunk that is not a GeomBlock, which GeomResourceFactory refuses to
+    // read or reads as a GeomBlock (D-0025).
     // The same holds for the face index size of the GeomBlock (MorphMaker sets 2 for a new GEOM, GEOM.cs line 1122,
     // and copies the size of a loaded mesh, lines 879 and 958) and the body version of a BondBlock (1 for a new BOND,
     // BOND.cs line 35, and copied from a loaded file, lines 81 and 112). The check sits here and not in the block,
@@ -672,6 +678,11 @@ public sealed class RcolResource : TypedResource, IWriterCheck
         if (IsGeom && _chunks.Count != 1)
             throw new InvalidOperationException(
                 $"GEOM holds exactly one chunk, and this resource has {_chunks.Count}. The game and TS4 MorphMaker have one chunk in every GEOM, and the reader refuses another number. Add or remove chunks so that one remains.");
+        // GeomResourceFactory reads the chunk of a GEOM as a GeomBlock (GeomResource.cs lines 36-45). A resource that
+        // this class alone loaded with a chunk of another kind keeps it, so that it gives back its bytes.
+        if (IsGeom && _chunks[0].Block is not GeomBlock && !_loadedGeomChunkOfOtherKind)
+            throw new InvalidOperationException(
+                $"GEOM holds one GeomBlock, and its chunk is a {_chunks[0].Block.GetType().Name}. The reader of a GEOM reads the chunk as a GeomBlock. Replace the chunk with a GeomBlock.");
         if (IsBond && _headerLayout == RcolHeaderLayout.Rcol && _loadedHeaderLayout != RcolHeaderLayout.Rcol)
             throw new InvalidOperationException(
                 "BOND: HeaderLayout is Rcol. All BOND resources of the game have the ContextData layout, and TS4 MorphMaker makes that layout. " +
