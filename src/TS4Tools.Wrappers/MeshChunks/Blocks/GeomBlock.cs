@@ -136,6 +136,13 @@ public sealed class GeomBlock : RcolBlock
     /// and 4 are kept only: a block loaded with such a size keeps it, can change to 2, and can change back. A new
     /// block accepts only 2. The writer refuses a face with an index that the size does not store.
     /// </para>
+    /// <para>
+    /// The setter is an early refusal. A block does not know its resource, and <see cref="RcolResource.ReplaceChunk"/>,
+    /// <see cref="RcolResource.AddChunk"/> and <see cref="RcolResource.InsertChunk"/> can move a loaded block into
+    /// another resource. So the writer of the GEOM resource also refuses (<see cref="InvalidOperationException"/>,
+    /// when <see cref="TS4Tools.Resources.TypedResource.Data"/> is read) a block with 1 or 4 in a GEOM that was not loaded with that size.
+    /// Both must hold: the block was loaded with the size, and so was the GEOM that writes it.
+    /// </para>
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">
     /// The value is not 1, 2 or 4, or it is 1 or 4 and the block was not loaded with that size.
@@ -151,11 +158,7 @@ public sealed class GeomBlock : RcolBlock
             // line 1122) and copies the size of a loaded mesh (lines 879 and 958). This setter refuses a size that
             // neither the game nor MorphMaker gives to a new GEOM, unless the block was loaded with it (D-0026).
             if (value != GeomFaceIndexSize.Allowed && value != _loadedFaceIndexSize)
-                throw new ArgumentOutOfRangeException(nameof(value), value,
-                    $"GEOM: FaceIndexSize is {value}. All GEOM resources of the game have face index size 2, and TS4 MorphMaker makes size 2. " +
-                    $"Size {value} is written only for a GEOM that was loaded with it" +
-                    (value == 4 ? " (the game tore a mesh with 4-byte indices in a test, because it read them as 2 bytes)" : "") +
-                    ". Set FaceIndexSize to 2.");
+                throw new ArgumentOutOfRangeException(nameof(value), value, GeomFaceIndexSize.KeptOnlyMessage(value));
             field = value;
         }
     } = GeomFaceIndexSize.Allowed;

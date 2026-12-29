@@ -968,8 +968,23 @@ public class CasPresetResourceTests
 
         var act = () => preset.Version = version;
 
-        act.Should().Throw<ArgumentOutOfRangeException>().WithMessage($"*version {version} is not supported*");
+        act.Should().Throw<ArgumentOutOfRangeException>()
+            .WithMessage($"CAS preset version {version} is not supported. Set Version to 7 or 12.*");
         preset.Version.Should().Be(12u);
+    }
+
+    [Fact]
+    public void Version_Unsupported_OfAPresetLoadedWithVersion10_NamesVersion10AsAWayOut()
+    {
+        // The way out names each version that a set takes for this preset: 7 and 12, and the kept-only version 10
+        // that the preset was loaded with (DECISIONS.md D-0026).
+        var preset = new CasPresetResource(Key, Preset(10));
+
+        var act = () => preset.Version = 13;
+
+        act.Should().Throw<ArgumentOutOfRangeException>()
+            .WithMessage("CAS preset version 13 is not supported. Set Version to 7, 10 or 12.*");
+        preset.Version.Should().Be(10u);
     }
 
     [Fact]

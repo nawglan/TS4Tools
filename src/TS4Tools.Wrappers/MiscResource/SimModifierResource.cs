@@ -219,7 +219,7 @@ public sealed class SimModifierResource : TypedResource
             {
                 if (_version < SubRegionVersion && value != SimSubRegion.None)
                     throw new InvalidOperationException(
-                        $"SMOD version {_version} has no SubRegion field: set Version to {SubRegionVersion} or later first");
+                        $"SMOD version {_version} has no SubRegion field: set Version to {SubRegionVersion} first");
                 _subRegion = value;
                 OnChanged();
             }
@@ -505,7 +505,7 @@ public sealed class SimModifierResource : TypedResource
         // Source: SimModifierResource.UnParse lines 66-85
 
         // Planned difference from legacy: s4pi (SimModifierResource.cs lines 130 and 211) and TS4 MorphMaker (SMOD.cs
-        // line 143, the header copied from a loaded file at lines 60 and 111) write any ContexData version. MorphMaker
+        // line 129, the header copied from a loaded file at lines 60 and 109) write any ContexData version. MorphMaker
         // makes only version 3 (SMOD.cs line 91), and every game sim modifier has 3. This writer refuses another
         // version unless the sim modifier was loaded with it, because TS4Tools does not write a form that MorphMaker
         // cannot write by itself (DECISIONS.md D-0026). The reader still takes any version.

@@ -494,7 +494,20 @@ public class DeformerMapResourceTests
         var act = () => resource.Data.ToArray();
 
         act.Should().Throw<InvalidOperationException>()
-            .WithMessage("DMAP version 0xA has no known layout and cannot be written. Set Version to 9 or lower.");
+            .WithMessage("DMAP version 0xA has no known layout and cannot be written. Set Version to 5, 7 or 9.");
+    }
+
+    [Fact]
+    public void UnverifiedVersion_OfAMapLoadedWithVersion8_NamesVersion8AsAWayOut()
+    {
+        // The way out names each version that the writer takes for this map: 5, 7 and 9, and the kept-only version 8
+        // that the map was loaded with (DECISIONS.md D-0026).
+        var resource = new DeformerMapResource(TestKey, Version8WithScanLines) { Version = 10 };
+
+        var act = () => resource.Data.ToArray();
+
+        act.Should().Throw<InvalidOperationException>()
+            .WithMessage("DMAP version 0xA has no known layout and cannot be written. Set Version to 5, 7, 8 or 9.");
     }
 
     [Theory]
@@ -2111,8 +2124,8 @@ public class DeformerMapResourceTests
     }
 
     [Theory]
-    [InlineData((byte)1, "DMAP scan line 0: OtherFlag is 1, which names a compressed line (1) or an empty line (2). Set OtherFlag to 0 and set IsCompressed to true, or set OtherFlag to a value from 3 to 255.")]
-    [InlineData((byte)2, "DMAP scan line 0: OtherFlag is 2, which names a compressed line (1) or an empty line (2). Set OtherFlag to 0 and set IsEmpty to true, or set OtherFlag to a value from 3 to 255.")]
+    [InlineData((byte)1, "DMAP scan line 0: OtherFlag is 1, which names a compressed line (1) or an empty line (2). Set OtherFlag to 0 and set IsCompressed to true, or set OtherFlag to a value from 3 to 255 that a line of the loaded map had (a new map takes none).")]
+    [InlineData((byte)2, "DMAP scan line 0: OtherFlag is 2, which names a compressed line (1) or an empty line (2). Set OtherFlag to 0 and set IsEmpty to true, or set OtherFlag to a value from 3 to 255 that a line of the loaded map had (a new map takes none).")]
     public void Writer_OtherFlagOfAKnownKind_IsRefused(byte flag, string message)
     {
         var map = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty) { Version = 5, SkintightMinVal = 0, SkintightDelta = 0, MaxCol = 1 };
@@ -2124,8 +2137,8 @@ public class DeformerMapResourceTests
     // A new map is version 7. The refusal of a flag of 3 or more in version 7 and 9 says that the flag of a line is 0, 1
     // or 2 there, so it must not answer OtherFlag 1 or 2.
     [Theory]
-    [InlineData((byte)1, "DMAP scan line 0: OtherFlag is 1, which names a compressed line (1) or an empty line (2). Set OtherFlag to 0 and set IsCompressed to true, or set OtherFlag to a value from 3 to 255.")]
-    [InlineData((byte)2, "DMAP scan line 0: OtherFlag is 2, which names a compressed line (1) or an empty line (2). Set OtherFlag to 0 and set IsEmpty to true, or set OtherFlag to a value from 3 to 255.")]
+    [InlineData((byte)1, "DMAP scan line 0: OtherFlag is 1, which names a compressed line (1) or an empty line (2). Set OtherFlag to 0 and set IsCompressed to true, or set OtherFlag to a value from 3 to 255 that a line of the loaded map had (a new map takes none).")]
+    [InlineData((byte)2, "DMAP scan line 0: OtherFlag is 2, which names a compressed line (1) or an empty line (2). Set OtherFlag to 0 and set IsEmpty to true, or set OtherFlag to a value from 3 to 255 that a line of the loaded map had (a new map takes none).")]
     public void Writer_OtherFlagOfAKnownKind_InANewMap_IsRefusedWithTheWayOutOfThatFlag(byte flag, string message)
     {
         var map = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty) { MaxCol = 1 };

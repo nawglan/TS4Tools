@@ -553,7 +553,7 @@ public sealed class DeformerMapResource : TypedResource
     {
         if (!IsSupportedVersion(Version))
             throw new InvalidOperationException(
-                $"DMAP version 0x{Version:X} has no known layout and cannot be written. Set Version to 9 or lower.");
+                $"DMAP version 0x{Version:X} has no known layout and cannot be written. Set Version to {WritableVersions(_ => true)}.");
 
         CheckKeptOnlyForms();
         CheckFieldsThatTheVersionDoesNotStore();
@@ -1413,7 +1413,7 @@ public sealed class ScanLine
         // line cannot be of two kinds.
         if (OtherFlag is 1 or EmptyFlag)
             throw new InvalidOperationException(
-                $"{line}: OtherFlag is {OtherFlag}, which names a compressed line (1) or an empty line (2). Set OtherFlag to 0 and set {(OtherFlag == 1 ? "IsCompressed" : "IsEmpty")} to true, or set OtherFlag to a value from 3 to 255.");
+                $"{line}: OtherFlag is {OtherFlag}, which names a compressed line (1) or an empty line (2). Set OtherFlag to 0 and set {(OtherFlag == 1 ? "IsCompressed" : "IsEmpty")} to true, or set OtherFlag to a value from 3 to 255 that a line of the loaded map had (a new map takes none).");
         if (OtherFlag != 0 && (IsEmpty || IsCompressed))
             throw new InvalidOperationException(
                 $"{line}: OtherFlag is {OtherFlag} and {(IsEmpty ? "IsEmpty" : "IsCompressed")} is true, but a line is of one kind only. Set OtherFlag to 0, or set {(IsEmpty ? "IsEmpty" : "IsCompressed")} to false.");

@@ -576,9 +576,9 @@ public class GeomBlockMorphMakerTests
     }
 
     [Theory]
-    [InlineData((byte)1, 0x100u, "255")]
-    [InlineData((byte)2, 0x10000u, "65535")]
-    public void Write_FaceIndexThatTheSizeDoesNotStore_IsRefused(byte size, uint index, string max)
+    [InlineData((byte)1, 0x100u, "255", "Remove the face, or set GeomBlock.FaceIndexSize to 2, which stores an index up to 65535.")]
+    [InlineData((byte)2, 0x10000u, "65535", "Remove the face. Only a GEOM that was loaded with 4-byte face indices stores a larger index.")]
+    public void Write_FaceIndexThatTheSizeDoesNotStore_IsRefused(byte size, uint index, string max, string wayOut)
     {
         var block = new GeomBlock(Build(GeomBlock.Version12, faceIndexSize: size).Data);
         block.Faces!.Add(new GeomFace(0, index, 0));
@@ -586,7 +586,7 @@ public class GeomBlockMorphMakerTests
         var action = () => block.Serialize();
 
         action.Should().Throw<InvalidOperationException>()
-            .WithMessage($"GEOM face Face(0, {index}, 0) has an index above {max}, the largest that {size}-byte face indices store. Remove the face, or set GeomBlock.FaceIndexSize to a size that stores the index (2, or the size that the GEOM was loaded with).");
+            .WithMessage($"GEOM face Face(0, {index}, 0) has an index above {max}, the largest that {size}-byte face indices store. {wayOut}");
     }
 
     [Fact]
@@ -678,6 +678,89 @@ public class GeomBlockMorphMakerTests
         action.Should().Throw<ArgumentOutOfRangeException>()
             .WithMessage($"GEOM: FaceIndexSize is {size}.*Size {size} is written only for a GEOM that was loaded with it*Set FaceIndexSize to 2.*");
         block.FaceIndexSize.Should().Be(loaded);
+    }
+
+    // The mark "loaded with" of the face index size belongs to the GEOM resource, not to the block: a block that
+    // ReplaceChunk moves into another GEOM does not carry its kept-only size there (DECISIONS.md D-0026).
+
+    private static readonly ResourceKey GeomKey = new(0x015A1849, 0, 0x99);
+
+    // A GEOM resource as the game stores it: RCOL version 3, one public chunk, no external key, the chunk key
+    // (instance 0x99, type GEOM, group 0), the index entry, and the chunk at 0x2C (GenericRCOLResource.cs lines
+    // 104-140). Written by hand, never by the class under test.
+    private static byte[] GeomRcol(byte[] chunk)
+    {
+        using var ms = new MemoryStream();
+        using var w = new BinaryWriter(ms);
+        w.Write(3u); w.Write(1u); w.Write(0u); w.Write(0u); w.Write(1u);
+        w.Write(0x99UL); w.Write(0x015A1849u); w.Write(0u);
+        w.Write(0x2Cu); w.Write(chunk.Length);
+        w.Write(chunk);
+        return ms.ToArray();
+    }
+
+    private static RcolResource LoadGeom(byte[] data) => (RcolResource)new GeomResourceFactory().Create(GeomKey, data);
+
+    private static string FaceIndexSizeMessage(byte size) =>
+        $"GEOM: FaceIndexSize is {size}. All GEOM resources of the game have face index size 2, and TS4 MorphMaker makes size 2. " +
+        $"Size {size} is written only for a GEOM that was loaded with it" +
+        (size == 4 ? " (the game tore a mesh with 4-byte indices in a test, because it read them as 2 bytes)" : "") +
+        ". Set FaceIndexSize to 2.";
+
+    [Theory]
+    [InlineData((byte)1)]
+    [InlineData((byte)4)]
+    public void FaceIndexSize_KeptOnly_BlockMovedIntoANewGeom_IsRefused_AndWritesAfterASetTo2(byte size)
+    {
+        var loaded = LoadGeom(GeomRcol(Build(GeomBlock.Version12, faceIndexSize: size, faceIndices: [1, 2, 3]).Data));
+        var block = (GeomBlock)loaded.Chunks[0].Block;
+        var fresh = (RcolResource)new GeomResourceFactory().CreateEmpty(GeomKey);
+
+        fresh.ReplaceChunk(0, fresh.Chunks[0].TgiBlock, block);
+
+        ((Action)(() => _ = fresh.Data)).Should().Throw<InvalidOperationException>().WithMessage(FaceIndexSizeMessage(size));
+
+        block.FaceIndexSize = 2;
+        fresh.MarkChanged();
+        var written = (GeomBlock)LoadGeom(fresh.Data.ToArray()).Chunks[0].Block;
+        written.FaceIndexSize.Should().Be(2);
+        written.Faces!.Faces.Should().Equal(new GeomFace(1, 2, 3));
+    }
+
+    [Theory]
+    [InlineData((byte)1, new uint[] { 0x7F, 0x01, 0xFE })]
+    [InlineData((byte)4, new uint[] { 0x00012345, 0xFFFFFFFE, 7 })]
+    public void FaceIndexSize_KeptOnly_BlockMovedIntoAGeomLoadedWithSize2_IsRefused(byte size, uint[] indices)
+    {
+        var loaded = LoadGeom(GeomRcol(Build(GeomBlock.Version12, faceIndexSize: size, faceIndices: indices).Data));
+        var game = LoadGeom(GeomRcol(Build(GeomBlock.Version12).Data));
+        ((GeomBlock)game.Chunks[0].Block).FaceIndexSize.Should().Be(2);
+
+        game.ReplaceChunk(0, game.Chunks[0].TgiBlock, (GeomBlock)loaded.Chunks[0].Block);
+
+        ((Action)(() => _ = game.Data)).Should().Throw<InvalidOperationException>().WithMessage(FaceIndexSizeMessage(size));
+    }
+
+    [Theory]
+    [InlineData((byte)1, new uint[] { 0x7F, 0x01, 0xFE })]
+    [InlineData((byte)4, new uint[] { 0x00012345, 0xFFFFFFFE, 7 })]
+    public void FaceIndexSize_KeptOnly_LoadedGeom_GivesBackItsBytes_AfterAnEdit_AndAfterAChangeAwayAndBack(byte size, uint[] indices)
+    {
+        var data = GeomRcol(Build(GeomBlock.Version12, faceIndexSize: size, faceIndices: indices).Data);
+        var resource = LoadGeom(data);
+        var block = (GeomBlock)resource.Chunks[0].Block;
+        resource.Data.ToArray().Should().Equal(data);
+
+        block.FaceIndexSize = 2;
+        block.FaceIndexSize = size;
+        resource.MarkChanged();
+        resource.Data.ToArray().Should().Equal(data);
+
+        block.Faces!.Add(new GeomFace(3, 4, 5));
+        resource.MarkChanged();
+        var again = (GeomBlock)LoadGeom(resource.Data.ToArray()).Chunks[0].Block;
+        again.FaceIndexSize.Should().Be(size);
+        again.Faces!.Faces.Should().Equal(new GeomFace(indices[0], indices[1], indices[2]), new GeomFace(3, 4, 5));
     }
 
     [Fact]

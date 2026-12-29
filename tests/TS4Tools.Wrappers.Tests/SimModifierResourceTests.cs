@@ -286,7 +286,7 @@ public class SimModifierResourceTests
         Action subRegionFirst = () => resource.SubRegion = SimSubRegion.EarsUp;
 
         subRegionFirst.Should().Throw<InvalidOperationException>()
-            .WithMessage("*version 112 has no SubRegion field: set Version to 144 or later first*");
+            .WithMessage("*version 112 has no SubRegion field: set Version to 144 first*");
         resource.SubRegion.Should().Be(SimSubRegion.None);
         resource.SubRegion = SimSubRegion.None;
         resource.IsDirty.Should().BeFalse();

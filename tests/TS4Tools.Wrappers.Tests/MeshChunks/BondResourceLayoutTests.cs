@@ -297,6 +297,67 @@ public class BondResourceLayoutTests
         ((Action)(() => _ = otherType.Data)).Should().Throw<InvalidOperationException>().WithMessage("*only for a BOND*");
     }
 
+    [Fact]
+    public void ContextDataWriter_OffersTheRcolLayout_OnlyForABondLoadedWithIt()
+    {
+        // The Rcol layout of a BOND is kept only (DECISIONS.md D-0026), so a message names it as a way out only for a
+        // BOND that was loaded with it.
+        RcolResource New() => new(BondKey, ReadOnlyMemory<byte>.Empty);
+
+        var twoChunks = New();
+        twoChunks.AddChunk(new RcolTgiBlock(2, BondBlock.TypeId, 0), new BondBlock());
+        ((Action)(() => _ = twoChunks.Data)).Should().Throw<InvalidOperationException>().WithMessage(
+            "BOND with HeaderLayout ContextData holds exactly one chunk, and this resource has 2. Add or remove chunks so that one remains.");
+
+        var twoPublic = New();
+        twoPublic.PublicChunksCount = 2;
+        ((Action)(() => _ = twoPublic.Data)).Should().Throw<InvalidOperationException>().WithMessage(
+            "BOND with HeaderLayout ContextData stores one public key (the key of its chunk), and PublicChunksCount is 2. Set PublicChunksCount to 1.");
+
+        var rawChunk = New();
+        rawChunk.ReplaceChunk(0, rawChunk.Chunks[0].TgiBlock, new UnknownRcolBlock(BondBlock.TypeId, new byte[8]));
+        ((Action)(() => _ = rawChunk.Data)).Should().Throw<InvalidOperationException>().WithMessage(
+            "BOND with HeaderLayout ContextData reads its chunk as a BondBlock, and the chunk is a UnknownRcolBlock. Replace the chunk with a BondBlock.");
+
+        var undefined = New();
+        undefined.HeaderLayout = (RcolHeaderLayout)7;
+        ((Action)(() => _ = undefined.Data)).Should().Throw<InvalidOperationException>().WithMessage(
+            "RCOL HeaderLayout 7 is not a member of RcolHeaderLayout. Set HeaderLayout to RcolHeaderLayout.ContextData.");
+
+        RcolResource LoadedRcol()
+        {
+            var resource = new RcolResource(BondKey, RcolLayoutBytes());
+            resource.HeaderLayout = RcolHeaderLayout.ContextData;
+            resource.Unused = 0;
+            return resource;
+        }
+
+        var loadedTwoChunks = LoadedRcol();
+        loadedTwoChunks.AddChunk(new RcolTgiBlock(2, BondBlock.TypeId, 0), new BondBlock());
+        ((Action)(() => _ = loadedTwoChunks.Data)).Should().Throw<InvalidOperationException>().WithMessage(
+            "BOND with HeaderLayout ContextData holds exactly one chunk, and this resource has 2. Add or remove chunks so that one remains, or set HeaderLayout to RcolHeaderLayout.Rcol.");
+
+        var loadedTwoPublic = LoadedRcol();
+        loadedTwoPublic.PublicChunksCount = 2;
+        ((Action)(() => _ = loadedTwoPublic.Data)).Should().Throw<InvalidOperationException>().WithMessage(
+            "BOND with HeaderLayout ContextData stores one public key (the key of its chunk), and PublicChunksCount is 2. Set PublicChunksCount to 1, or set HeaderLayout to RcolHeaderLayout.Rcol.");
+
+        var loadedRawChunk = LoadedRcol();
+        loadedRawChunk.ReplaceChunk(0, loadedRawChunk.Chunks[0].TgiBlock, new UnknownRcolBlock(BondBlock.TypeId, new byte[8]));
+        ((Action)(() => _ = loadedRawChunk.Data)).Should().Throw<InvalidOperationException>().WithMessage(
+            "BOND with HeaderLayout ContextData reads its chunk as a BondBlock, and the chunk is a UnknownRcolBlock. Replace the chunk with a BondBlock, or set HeaderLayout to RcolHeaderLayout.Rcol.");
+
+        var loadedUndefined = LoadedRcol();
+        loadedUndefined.HeaderLayout = (RcolHeaderLayout)7;
+        ((Action)(() => _ = loadedUndefined.Data)).Should().Throw<InvalidOperationException>().WithMessage(
+            "RCOL HeaderLayout 7 is not a member of RcolHeaderLayout. Set HeaderLayout to RcolHeaderLayout.Rcol or RcolHeaderLayout.ContextData.");
+
+        var otherType = new RcolResource(new ResourceKey(0x01661233, 0, 1), ReadOnlyMemory<byte>.Empty);
+        otherType.HeaderLayout = (RcolHeaderLayout)7;
+        ((Action)(() => _ = otherType.Data)).Should().Throw<InvalidOperationException>().WithMessage(
+            "RCOL HeaderLayout 7 is not a member of RcolHeaderLayout. Set HeaderLayout to RcolHeaderLayout.Rcol.");
+    }
+
     // A BOND in the RCOL layout with Unused 5 and a body with no adjustment (version 1, count 0). The ContexData layout
     // does not read it (5 external keys that the data does not hold), so it is loaded with the RCOL layout, the one
     // state in which a BOND writes that layout (DECISIONS.md D-0026).
@@ -498,35 +559,79 @@ public class BondResourceLayoutTests
         new BondBlock(Version4Body()).Serialize().ToArray().Should().Equal(Version4Body());
     }
 
+    private static string BodyVersionMessage(uint version) =>
+        $"BondBlock: Version is {version}. All BOND resources of the game have body version 1, and TS4 MorphMaker makes version 1. Version {version} is written only for a BOND that was loaded with it. Set Version to 1.";
+
+    // A game BOND (ContexData layout, body version 1, one adjustment).
+    private static byte[] GameBondBytes() =>
+        Bytes(3u, 1u, 0u, 0u, 1u, Key(0x0123456789ABCDEF, 0x0355E0A6, 0), 0x2Cu, 52u, OneAdjustmentBody());
+
+    // A BOND loaded with the kept-only body version 4 (ContexData layout, no adjustment).
+    private static byte[] Version4BondBytes() =>
+        Bytes(3u, 1u, 0u, 0u, 1u, Key(0x0123456789ABCDEF, 0x0355E0A6, 0), 0x2Cu, 8u, Version4Body());
+
     [Theory]
     [InlineData(0u)]
     [InlineData(2u)]
     [InlineData(4u)]
-    public void BodyVersion_KeptOnly_IsRefusedForANewBlock_AndForABlockLoadedWithVersion1(uint version)
+    public void BodyVersion_KeptOnly_IsRefusedForANewBond_AndForABondLoadedWithVersion1(uint version)
     {
-        string message = $"BondBlock: Version is {version}. All BOND resources of the game have body version 1, and TS4 MorphMaker makes version 1. Version {version} is written only for a BOND that was loaded with it. Set Version to 1.";
-
-        var block = new BondBlock { Version = version };
-        ((Action)(() => block.Serialize())).Should().Throw<InvalidOperationException>().WithMessage(message);
-
         var fresh = new RcolResource(BondKey, ReadOnlyMemory<byte>.Empty);
         ((BondBlock)fresh.Chunks[0].Block).Version = version;
         fresh.MarkChanged();
-        ((Action)(() => _ = fresh.Data)).Should().Throw<InvalidOperationException>().WithMessage(message);
+        ((Action)(() => _ = fresh.Data)).Should().Throw<InvalidOperationException>().WithMessage(BodyVersionMessage(version));
 
-        var game = new RcolResource(BondKey,
-            Bytes(3u, 1u, 0u, 0u, 1u, Key(0x0123456789ABCDEF, 0x0355E0A6, 0), 0x2Cu, 52u, OneAdjustmentBody()));
+        var game = new RcolResource(BondKey, GameBondBytes());
         ((BondBlock)game.Chunks[0].Block).Version = version;
         game.MarkChanged();
-        ((Action)(() => _ = game.Data)).Should().Throw<InvalidOperationException>().WithMessage(message);
+        ((Action)(() => _ = game.Data)).Should().Throw<InvalidOperationException>().WithMessage(BodyVersionMessage(version));
     }
 
     [Fact]
-    public void BodyVersion_KeptOnly_IsRefusedForABlockLoadedWithAnotherVersion()
+    public void BodyVersion_KeptOnly_BlockOfABondLoadedWithVersion4_IsRefusedInANewBond_AndInABondLoadedWithVersion1()
     {
-        var block = new BondBlock(Version4Body()) { Version = 5 };
+        // The mark "loaded with" belongs to the resource, not to the block (DECISIONS.md D-0026): a block that
+        // ReplaceChunk moves into another BOND does not carry its kept-only version there.
+        var loaded = new RcolResource(BondKey, Version4BondBytes());
+        var block = (BondBlock)loaded.Chunks[0].Block;
+        block.Version.Should().Be(4u);
 
-        ((Action)(() => block.Serialize())).Should().Throw<InvalidOperationException>().WithMessage("BondBlock: Version is 5.*");
+        var fresh = new RcolResource(BondKey, ReadOnlyMemory<byte>.Empty);
+        var game = new RcolResource(BondKey, GameBondBytes());
+        foreach (var resource in new[] { fresh, game })
+        {
+            resource.ReplaceChunk(0, resource.Chunks[0].TgiBlock, block);
+
+            ((Action)(() => _ = resource.Data)).Should().Throw<InvalidOperationException>().WithMessage(BodyVersionMessage(4));
+        }
+    }
+
+    [Fact]
+    public void BodyVersion_KeptOnly_NewBlockOfTheVersionThatTheBondWasLoadedWith_IsWritten()
+    {
+        var data = Version4BondBytes();
+        var resource = new RcolResource(BondKey, data);
+
+        resource.ReplaceChunk(0, resource.Chunks[0].TgiBlock, new BondBlock { Version = 4 });
+
+        var written = resource.Data.ToArray();
+        written.Should().Equal(data);
+        ((BondBlock)new RcolResource(BondKey, written).Chunks[0].Block).Version.Should().Be(4u);
+
+        resource.ReplaceChunk(0, resource.Chunks[0].TgiBlock, new BondBlock { Version = 5 });
+        ((Action)(() => _ = resource.Data)).Should().Throw<InvalidOperationException>().WithMessage(BodyVersionMessage(5));
+    }
+
+    [Theory]
+    [InlineData(0u)]
+    [InlineData(1u)]
+    [InlineData(4u)]
+    [InlineData(5u)]
+    public void BondBlock_AloneWritesAnyVersion(uint version)
+    {
+        // A block does not know its resource, so only the writer of the BOND resource refuses a kept-only version.
+        new BondBlock { Version = version }.Serialize().ToArray().Should().Equal(Bytes(version, 0));
+        new BondBlock(Version4Body()) { Version = version }.Serialize().ToArray().Should().Equal(Bytes(version, 0));
     }
 
     [Fact]

@@ -87,7 +87,9 @@ of kept-only forms:
   resource into a kept-only value that the reader did not give it. A new resource was loaded with no value.
 - The refusal sits where the member checked its values before. A setter that refused values before refuses a
   kept-only value too (`ArgumentOutOfRangeException`). Where D-0025 keeps the setter open, so that the order of the
-  assignments does not matter, the writer refuses when `Data` is read (`InvalidOperationException`). The message names
+  assignments does not matter, the writer refuses when `Data` is read (`InvalidOperationException`). The mark "loaded
+  with" belongs to the resource. A block of an RCOL resource (`GeomBlock`, `BondBlock`) and a scan line of a deformer
+  map do not know their resource, so the writer of the resource makes the check for them. The message names
   the property and the value, the values of the game, the value that MorphMaker makes, that the value is written only
   for a resource that was loaded with it, and the value to set. For example: `DMAP: Version is 8. The game has maps of
   version 5, 7 and 9, and TS4 MorphMaker makes version 7. Version 8 is written only for a map that was loaded with it
@@ -102,14 +104,20 @@ implementation keeps a form that the game has as allowed, because the current ga
 The members, each with its allowed values, its kept-only values and the place of the refusal. The counts come from a
 scan of every package of the game install, each copy of a resource counted once:
 
-- `GeomBlock.FaceIndexSize`: 2 (all 192,010 game GEOM, and a new GEOM of MorphMaker); 1 and 4; the setter.
+- `GeomBlock.FaceIndexSize`: 2 (all 192,010 game GEOM, and a new GEOM of MorphMaker); 1 and 4; the setter and the
+  writer. The setter takes 1 or 4 only for a block that the reader gave that size. The writer of the GEOM
+  (`RcolResource`) takes 1 or 4 only for a GEOM that was loaded with that size. So both must hold, and a block that
+  `ReplaceChunk`, `AddChunk` or `InsertChunk` moves into another GEOM does not carry its size there.
 - `RcolResource.Version` of a GEOM or a BOND: 3 (all game GEOM and BOND, and MorphMaker); every other version; the
   writer. Every other RCOL type writes any version, as before. The writer also refuses a GEOM with another number of
   chunks than one. That is not a kept-only form: the GEOM reader refuses such a resource, so the refusal follows
   D-0025.
 - `RcolResource.HeaderLayout` of a BOND: `ContextData` (all 2,036 game BOND, and MorphMaker); `Rcol`, the layout of
   s4pi; the writer.
-- `BondBlock.Version`: 1 (all game BOND, and MorphMaker); every other version; the writer.
+- `BondBlock.Version`: 1 (all game BOND, and MorphMaker); every other version; the writer of the BOND
+  (`RcolResource`), for a version that no chunk of the BOND had at load. `BondBlock.Serialize` alone writes any
+  version. A block that is moved into another BOND does not carry its version there, and a new block of a version
+  that the BOND was loaded with is written.
 - `DeformerMapResource.Version`: 5, 7 and 9 (250, 1,292 and 18 game maps; MorphMaker makes 7); 0 to 4, 6 and 8; the
   writer.
 - `DeformerMapResource.HasRobeChannel`: 0, 1 and 2; 3 to 255, only the value that the map was loaded with; the writer.
@@ -166,8 +174,8 @@ Consequences:
   caller can set: deformer map versions 6 and 8, the face index sizes 1 and 4, CPRE versions 8 to 11, a rig of major
   4 and the `Extended` layout, `OtherFlag` lines, and an empty line below version 7.
 - Against the earlier state of this pull request: the setters of `FaceIndexSize`, `SimModifierResource.Version` and
-  `CasPresetResource.Version` refuse values that they took, and the writers of GEOM and BOND (`RcolResource`),
-  `BondBlock`, DMAP, SMOD, SIMO and RIG refuse states that they wrote. `SetRawGrannyData` refuses a Clear rig.
+  `CasPresetResource.Version` refuse values that they took, and the writers of GEOM and BOND (`RcolResource`), DMAP,
+  SMOD, SIMO and RIG refuse states that they wrote. `SetRawGrannyData` refuses a Clear rig.
 - Against TS4Tools 0.7.0: a new sim outfit has the version 0x14, where it had 1, and the writer refuses the versions
   0x00 to 0x11 and 0x13 for a resource that was not loaded with them. 0.7.0 wrote them. Code that worked on 0.7.0 now
   gets an exception when it writes a deformer map of version 0 to 4 (a new map had version 1 in 0.7.0), a robe channel
@@ -416,7 +424,7 @@ Decision:
     writes the size back. All 192,006 game GEOM and the sample mod GEOM have 2 bytes. A test in the game showed that
     the game reads 4-byte indices as 2-byte indices (D-0026). The reader takes 1, 2 and 4, `GeomBlock.FaceIndexSize`
     keeps the size, and the indices of a face are 32-bit. The setter takes 1 and 4 only for a block that was loaded
-    with that size (D-0026). The sub-mesh count stays limited to 1: MorphMaker reads the field and then reads one face
+    with that size, and the writer only for a GEOM that was loaded with that size (D-0026). The sub-mesh count stays limited to 1: MorphMaker reads the field and then reads one face
     list whatever it holds, so its reading does not read the data of a second sub-mesh.
   - A GEOM chunk that ends after the bone hashes. MorphMaker stops there for any version and reads no state list and
     no TGI list. The reader accepts such a chunk only when its TGI size is 0 and its TGI offset points at that end,

@@ -395,8 +395,8 @@ The files of external edits and the commands that open a folder or a page (#377)
     they gave `UnsupportedResourceVersionException`, and `ts4tools scan` counted them as `unsupported-version`. Their
     layout comes from the reader of TS4 MorphMaker alone: no game or mod map of these versions was found to confirm
     it. Version 6 stores `Species` but no ranges, and version 8 has the layout of version 7, so the refusal of a
-    `Species` above starts below version 6. The message for a version with no layout says `Set Version to 9 or
-    lower`. A version above 9 is still refused.
+    `Species` above starts below version 6. The message for a version with no layout names the versions that the
+    writer takes for the map: `Set Version to 5, 7 or 9`, with the kept-only version that the map was loaded with. A version above 9 is still refused.
 
     The writer throws `InvalidOperationException`, when `Data` is read, for a `Version` of 0 to 4, 6 or 8, a
     `HasRobeChannel` of 3 or more, and a `ScanLine.RobeChannel` of 3 or more in a line that is not empty, unless the
@@ -464,8 +464,10 @@ The files of external edits and the commands that open a folder or a page (#377)
     than 1. All BOND resources of the game have the ContexData layout, RCOL version 3 and body version 1, and TS4
     MorphMaker makes the same (`DECISIONS.md` D-0026). In a test the game read a BOND with one external key in the
     ContexData layout. A BOND that was loaded with such a form keeps it, saves with it after an edit, and can be
-    changed to the allowed value and back. 0.7.0 wrote any version, wrote every BOND in the `Rcol` layout, and gave a
-    new block version 4. Code that sets the block version 4 or another RCOL version on a BOND that was not loaded with
+    changed to the allowed value and back. The body version counts for the resource: a BOND takes a `BondBlock` of
+    a version that one of its chunks had at load, also a new block, and a block that is moved from another BOND does
+    not carry its version. `BondBlock.Serialize` alone writes any version. 0.7.0 wrote any version, wrote every BOND
+    in the `Rcol` layout, and gave a new block version 4. Code that sets the block version 4 or another RCOL version on a BOND that was not loaded with
     it sets 1 and 3, and code that sets `HeaderLayout` to `Rcol` leaves it at `ContextData`.
   - `RigResource`: a new rig has version 3.1, the only version of the game data. It was 4.2. Version 3.1 has no
     skeleton name, and its IK chains are short: they have no `InfoNodeIndices` and no `SlotInfoIndex`. The writer
@@ -609,15 +611,18 @@ The files of external edits and the commands that open a folder or a page (#377)
     - A GEOM with 1-byte or 4-byte face indices now reads, and it saves with the same size. Before, also in 0.7.0,
       the reader refused every size but 2, as s4pi does. The new property `GeomBlock.FaceIndexSize` holds the size.
       Its setter takes 2, and 1 or 4 only for a block that was loaded with that size: for any other block, a new one
-      too, it throws `ArgumentOutOfRangeException`. All game GEOM have 2, TS4 MorphMaker makes 2, and in a test the
+      too, it throws `ArgumentOutOfRangeException`. The writer of the GEOM throws `InvalidOperationException`, when
+      `Data` is read, for a block with 1 or 4 in a GEOM that was not loaded with that size, for example a block that
+      `ReplaceChunk` moved from another GEOM. All game GEOM have 2, TS4 MorphMaker makes 2, and in a test the
       game tore a mesh with 4-byte indices, because it read them as 2 bytes (`DECISIONS.md` D-0026). Another size is
       still refused by the reader, and so is a face point size count other than 1. `GeomFace.VertexIndex0`,
       `VertexIndex1` and `VertexIndex2` are now `uint` (they were `ushort`), so that a 4-byte index keeps its value,
       and the constructor takes `uint`. Code that puts an index into a `ushort` or an `int` needs a cast now.
       `GeomFace.Read` and `GeomFaceList.Read` and `Write` have an overload with the index size; the overloads without
       it use 2 bytes, as before. The writer throws `InvalidOperationException` for a face with an index that the size
-      does not store (above 255 for 1 byte, above 65,535 for 2 bytes): remove the face, or set `FaceIndexSize` to a
-      size that stores the index (2, or the size that the block was loaded with). Before, an index could not be above
+      does not store (above 255 for 1 byte, above 65,535 for 2 bytes). For 1-byte indices, remove the face or set
+      `FaceIndexSize` to 2. For 2-byte indices, remove the face: only a GEOM that was loaded with 4-byte indices
+      stores a larger index. Before, an index could not be above
       65,535, and now it can be only in a block that was loaded with 4-byte indices.
       Every GEOM of the game and of the sample mods has 2-byte indices.
     - A GEOM of version 0x05 or 0x0C with TGI size 0 and no TGI list saves without the list. Before, the save added the

@@ -198,7 +198,7 @@ public sealed class CasPresetResource : TypedResource
     /// was loaded with one of them keeps it, gives back its bytes and can be edited and saved with it, or set to 7 or 12
     /// and back. A set to such a version on any other preset (a new one too) is refused with
     /// <see cref="ArgumentOutOfRangeException"/>. Planned difference from legacy: s4pi has no code for this type, and
-    /// TS4 MorphMaker takes any version in its public field (CPRE.cs line 40) and writes it (line 150). This setter
+    /// TS4 MorphMaker takes any version in its public field (CPRE.cs line 37) and writes it (line 150). This setter
     /// refuses a version that no game file has and that MorphMaker does not make, unless the preset was loaded with it,
     /// because TS4Tools does not write a form that MorphMaker cannot write by itself (DECISIONS.md D-0026).</para>
     /// <para>A set gives an empty resource the defaults of a new TS4 MorphMaker preset (CPRE.cs lines 125-146): every
@@ -237,7 +237,7 @@ public sealed class CasPresetResource : TypedResource
             if (value == _version) return;
             if (!SupportedVersions.Contains(value))
                 throw new ArgumentOutOfRangeException(nameof(value), value,
-                    $"{Name} version {value} is not supported. The supported versions are {string.Join(", ", SupportedVersions)}.");
+                    $"{Name} version {value} is not supported. Set Version to {VersionChoices(_ => true)}.");
             // Planned difference from legacy (see the remarks): versions 8 to 11 are kept only. DECISIONS.md D-0026.
             if (value is not (Version7 or Version12) && value != _loadedVersion)
                 throw new ArgumentOutOfRangeException(nameof(value), value,

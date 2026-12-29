@@ -2,6 +2,7 @@
 // Source: legacy_references/TS4MorphMaker/src/BOND.cs lines 66-119 (the header of a BOND resource)
 
 using TS4Tools.Resources;
+using TS4Tools.Wrappers.MeshChunks;
 
 namespace TS4Tools.Wrappers;
 
@@ -45,6 +46,12 @@ public sealed class RcolResource : TypedResource, IWriterCheck
     // not parse. The writer of a GEOM or a BOND takes a kept-only value only when it is the loaded one (D-0026).
     private uint? _loadedVersion;
     private RcolHeaderLayout? _loadedHeaderLayout;
+    // The face index size of the GeomBlock of a GEOM, and the body versions of the BondBlock chunks of a BOND (a BOND
+    // of the Rcol layout can hold more than one), that the reader gave at load; null for a new resource. The mark
+    // belongs to the resource and not to the block, because ReplaceChunk, AddChunk and InsertChunk can move a loaded
+    // block into another resource (D-0026).
+    private byte? _loadedFaceIndexSize;
+    private HashSet<uint>? _loadedBondVersions;
     // Set by each edit of the header and of the lists (MarkEdited), and by AddChunkSilently, with which a wrapper
     // builds a default resource.
     private bool _edited;
@@ -222,6 +229,8 @@ public sealed class RcolResource : TypedResource, IWriterCheck
         _headerLayout = RcolHeaderLayout.Rcol;
         _loadedVersion = null;
         _loadedHeaderLayout = null;
+        _loadedFaceIndexSize = null;
+        _loadedBondVersions = null;
 
         if (data.Length < MinHeaderSize)
         {
@@ -274,6 +283,16 @@ public sealed class RcolResource : TypedResource, IWriterCheck
     {
         _loadedVersion = _version;
         _loadedHeaderLayout = _headerLayout;
+        if (IsGeom && _chunks is [{ Block: GeomBlock geom }])
+            _loadedFaceIndexSize = geom.FaceIndexSize;
+        if (IsBond)
+        {
+            foreach (var chunk in _chunks)
+            {
+                if (chunk.Block is BondBlock bond)
+                    (_loadedBondVersions ??= []).Add(bond.Version);
+            }
+        }
     }
 
     // What the ContexData reading of a BOND found. Keys holds the external keys, then the delay-load keys.
@@ -530,7 +549,7 @@ public sealed class RcolResource : TypedResource, IWriterCheck
             CheckContextDataLayout();
         else if (_headerLayout != RcolHeaderLayout.Rcol)
             throw new InvalidOperationException(
-                $"RCOL HeaderLayout {(int)_headerLayout} is not a member of RcolHeaderLayout. Set HeaderLayout to RcolHeaderLayout.Rcol or RcolHeaderLayout.ContextData.");
+                $"RCOL HeaderLayout {(int)_headerLayout} is not a member of RcolHeaderLayout. Set HeaderLayout to {WritableLayouts()}.");
         if (IsGeom || IsBond)
             CheckMorphMakerForm();
 
@@ -628,10 +647,14 @@ public sealed class RcolResource : TypedResource, IWriterCheck
     // resource was loaded with it, and a GEOM that its reader refuses.
     // Planned difference from legacy: s4pi (GenericRCOLResource.cs lines 104-140) writes any version, layout and chunk
     // count. TS4 MorphMaker writes version 3 for a new GEOM and a new BOND (GEOM.cs line 1079, BOND.cs line 30), one
-    // chunk for a GEOM (GEOM.cs line 1082), and the ContexData header for a BOND (BOND.cs lines 96-105); it writes
-    // another version only when it copies a loaded GEOM (GEOM.cs line 783) or BOND (BOND.cs line 68). This writer refuses
+    // chunk for a GEOM (GEOM.cs line 1083), and the ContexData header for a BOND (BOND.cs lines 96-105); it writes
+    // another version only when it copies a loaded GEOM (GEOM.cs line 780) or BOND (BOND.cs line 68). This writer refuses
     // what MorphMaker cannot write, unless the resource was loaded with it (DECISIONS.md D-0026), and a GEOM with
     // another number of chunks than one, which GeomResourceFactory refuses to read (D-0025).
+    // The same holds for the face index size of the GeomBlock (MorphMaker sets 2 for a new GEOM, GEOM.cs line 1122,
+    // and copies the size of a loaded mesh, lines 879 and 958) and the body version of a BondBlock (1 for a new BOND,
+    // BOND.cs line 35, and copied from a loaded file, lines 81 and 112). The check sits here and not in the block,
+    // because a block does not know its resource: a mark on the block would follow it into another resource.
     private void CheckMorphMakerForm()
     {
         string type = IsGeom ? "GEOM" : "BOND";
@@ -646,7 +669,33 @@ public sealed class RcolResource : TypedResource, IWriterCheck
             throw new InvalidOperationException(
                 "BOND: HeaderLayout is Rcol. All BOND resources of the game have the ContextData layout, and TS4 MorphMaker makes that layout. " +
                 "The Rcol layout of s4pi is written only for a BOND that was loaded with it. Set HeaderLayout to RcolHeaderLayout.ContextData.");
+        if (IsGeom && _chunks[0].Block is GeomBlock geom && geom.FaceIndexSize != GeomFaceIndexSize.Allowed
+            && geom.FaceIndexSize != _loadedFaceIndexSize)
+            throw new InvalidOperationException(GeomFaceIndexSize.KeptOnlyMessage(geom.FaceIndexSize));
+        if (IsBond)
+        {
+            foreach (var chunk in _chunks)
+            {
+                if (chunk.Block is BondBlock bond && bond.Version != BondBlock.NewVersion
+                    && _loadedBondVersions?.Contains(bond.Version) != true)
+                    throw new InvalidOperationException(BondBlock.KeptOnlyVersionMessage(bond.Version));
+            }
+        }
     }
+
+    // The layouts that the writer takes for this resource, for the advice of a message. A BOND takes the Rcol layout
+    // only when it was loaded with it (D-0026), and only a BOND takes the ContextData layout.
+    private bool BondTakesRcolLayout => _loadedHeaderLayout == RcolHeaderLayout.Rcol;
+
+    private string WritableLayouts() => !IsBond
+        ? "RcolHeaderLayout.Rcol"
+        : BondTakesRcolLayout
+            ? "RcolHeaderLayout.Rcol or RcolHeaderLayout.ContextData"
+            : "RcolHeaderLayout.ContextData";
+
+    // The tail of a ContextData message of a BOND that offers the Rcol layout, or nothing when the BOND was not loaded
+    // with that layout.
+    private string RcolWay => BondTakesRcolLayout ? ", or set HeaderLayout to RcolHeaderLayout.Rcol" : "";
 
     // The RCOL version of every game GEOM and BOND, and of a new one in TS4 MorphMaker.
     private const uint MorphMakerVersion = 3;
@@ -659,16 +708,16 @@ public sealed class RcolResource : TypedResource, IWriterCheck
                 $"RCOL HeaderLayout ContextData is only for a BOND resource (type 0x{BondBlock.TypeId:X8}), and this resource has type 0x{Key.ResourceType:X8}. Set HeaderLayout to RcolHeaderLayout.Rcol.");
         if (_chunks.Count != 1)
             throw new InvalidOperationException(
-                $"BOND with HeaderLayout ContextData holds exactly one chunk, and this resource has {_chunks.Count}. Add or remove chunks, or set HeaderLayout to RcolHeaderLayout.Rcol.");
+                $"BOND with HeaderLayout ContextData holds exactly one chunk, and this resource has {_chunks.Count}. Add or remove chunks so that one remains{RcolWay}.");
         if (PublicChunksCount != 1)
             throw new InvalidOperationException(
-                $"BOND with HeaderLayout ContextData stores one public key (the key of its chunk), and PublicChunksCount is {PublicChunksCount}. Set PublicChunksCount to 1, or set HeaderLayout to RcolHeaderLayout.Rcol.");
+                $"BOND with HeaderLayout ContextData stores one public key (the key of its chunk), and PublicChunksCount is {PublicChunksCount}. Set PublicChunksCount to 1{RcolWay}.");
         if (Unused > (uint)_externalResources.Count)
             throw new InvalidOperationException(
                 $"BOND with HeaderLayout ContextData: Unused is the number of external keys at the start of ExternalResources, and it is {Unused} with {_externalResources.Count} keys in the list. Set Unused to {_externalResources.Count} or less.");
         if (_chunks[0].Block is not BondBlock)
             throw new InvalidOperationException(
-                $"BOND with HeaderLayout ContextData reads its chunk as a BondBlock, and the chunk is a {_chunks[0].Block.GetType().Name}. Replace the chunk with a BondBlock, or set HeaderLayout to RcolHeaderLayout.Rcol.");
+                $"BOND with HeaderLayout ContextData reads its chunk as a BondBlock, and the chunk is a {_chunks[0].Block.GetType().Name}. Replace the chunk with a BondBlock{RcolWay}.");
     }
 
     #region Mutation API

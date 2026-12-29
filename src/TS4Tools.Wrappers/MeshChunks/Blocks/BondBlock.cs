@@ -144,8 +144,8 @@ public sealed class BondBlock : RcolBlock
 
     /// <summary>
     /// Format version of the body. A new block has version 1. Parsing keeps any version that the data holds. The
-    /// writer (<see cref="Serialize"/>) refuses a version other than 1, unless the block was loaded with exactly that
-    /// version.
+    /// writer of a BOND resource (<see cref="RcolResource"/>) refuses a version other than 1, unless that resource was
+    /// loaded with a chunk of exactly that version. <see cref="Serialize"/> alone writes any version.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -155,19 +155,34 @@ public sealed class BondBlock : RcolBlock
     /// </para>
     /// <para>
     /// Every version other than 1 is kept only (DECISIONS.md D-0026): the game has only 1, and MorphMaker writes another
-    /// version only when it copies it from a loaded file (BOND.cs lines 81 and 112). A block loaded with another
-    /// version writes it again, also after an edit and after a change away and back. The setter takes any value, so
-    /// that the order of assignments does not matter (D-0025), and the writer refuses the rest.
+    /// version only when it copies it from a loaded file (BOND.cs lines 81 and 112). A BOND loaded with another
+    /// version writes it again, also after an edit, after a change away and back, and after its chunk is replaced by a
+    /// new block of that version. The setter takes any value, so that the order of assignments does not matter
+    /// (D-0025), and the writer of the resource refuses the rest when <see cref="TS4Tools.Resources.TypedResource.Data"/> is read
+    /// (<see cref="InvalidOperationException"/>).
+    /// </para>
+    /// <para>
+    /// The mark "loaded with" belongs to the resource and not to the block. A block does not know its resource, and
+    /// <see cref="RcolResource.ReplaceChunk"/>, <see cref="RcolResource.AddChunk"/> and
+    /// <see cref="RcolResource.InsertChunk"/> can move a loaded block into another resource. A mark on the block would
+    /// carry a kept-only version into a new BOND, and would refuse a new block of the version that the BOND was loaded
+    /// with. For the same reason the deformer map, and not a <see cref="CasPartResource.ScanLine"/>, checks the kept-only forms of
+    /// its scan lines.
     /// </para>
     /// </remarks>
     public uint Version { get; set; } = NewVersion;
 
-    // The body version of a new block and of every game BOND, and the one that the writer takes for every block.
-    private const uint NewVersion = 1;
+    // The body version of a new block and of every game BOND, and the one that the writer of a BOND resource takes
+    // for every block.
+    internal const uint NewVersion = 1;
 
-    // The body version that the reader gave at load; null for a new block. Assigned in Parse, which the base
-    // constructor runs.
-    private uint? _loadedVersion;
+    /// <summary>
+    /// The message for a kept-only body version that the BOND resource was not loaded with (DECISIONS.md D-0026).
+    /// The writer of <see cref="RcolResource"/> uses it.
+    /// </summary>
+    internal static string KeptOnlyVersionMessage(uint version) =>
+        $"BondBlock: Version is {version}. All BOND resources of the game have body version 1, and TS4 MorphMaker makes version 1. " +
+        $"Version {version} is written only for a BOND that was loaded with it. Set Version to 1.";
 
     /// <summary>
     /// The most adjustments that the reader takes and the writer writes (a check of TS4Tools: neither reference
@@ -211,7 +226,6 @@ public sealed class BondBlock : RcolBlock
         // Source: SlotAdjust.cs lines 61-65 shows the tag read is commented out
 
         Version = BinaryPrimitives.ReadUInt32LittleEndian(data[pos..]);
-        _loadedVersion = Version;
         pos += 4;
 
         // Read adjustment count
@@ -242,23 +256,14 @@ public sealed class BondBlock : RcolBlock
     /// <remarks>
     /// Planned difference from legacy: s4pi (SlotAdjust.cs lines 71-83) and TS4 MorphMaker (BOND.cs lines 112-118)
     /// write any list. This writer refuses a list that its reader refuses (more than 10,000 items) and a null item,
-    /// so that a save never gives a block that cannot be opened again (DECISIONS.md D-0025). It also refuses a
-    /// <see cref="Version"/> other than 1 that the block was not loaded with (see <see cref="Version"/>).
+    /// so that a save never gives a block that cannot be opened again (DECISIONS.md D-0025). It writes any
+    /// <see cref="Version"/>: the writer of the BOND resource refuses a kept-only version (see <see cref="Version"/>).
     /// </remarks>
     /// <exception cref="InvalidOperationException">
-    /// The list has more than 10,000 items or a null item, or <see cref="Version"/> is not 1 and not the version that
-    /// the block was loaded with.
+    /// The list has more than 10,000 items or a null item.
     /// </exception>
     public override ReadOnlyMemory<byte> Serialize()
     {
-        // Planned difference from legacy: s4pi (SlotAdjust.cs lines 71-83) and TS4 MorphMaker (BOND.cs line 112) write
-        // any version. This writer refuses a version that neither the game (1 in all 2,036 BOND) nor MorphMaker (1 for
-        // a new BOND, BOND.cs line 35) gives to a new block, unless the block was loaded with it (DECISIONS.md D-0026).
-        if (Version != NewVersion && Version != _loadedVersion)
-            throw new InvalidOperationException(
-                $"BondBlock: Version is {Version}. All BOND resources of the game have body version 1, and TS4 MorphMaker makes version 1. " +
-                $"Version {Version} is written only for a BOND that was loaded with it. Set Version to 1.");
-
         if (Adjustments.Count > MaxAdjustmentCount)
             throw new InvalidOperationException(
                 $"BOND has {Adjustments.Count} adjustments, and the reader takes at most {MaxAdjustmentCount}. Remove items from Adjustments.");

@@ -70,7 +70,7 @@ public sealed class PresetPropertyGridTests
 
         version.Value = "0x0000000D";
 
-        grid.StatusMessage.Should().StartWith("Not changed: Version: CAS preset version 13 is not supported");
+        grid.StatusMessage.Should().StartWith("Not changed: Version: CAS preset version 13 is not supported. Set Version to 7 or 12.");
         preset.Data.ToArray().Should().Equal(stored);
     }
 
