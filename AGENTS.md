@@ -478,7 +478,7 @@ Notes:
 
 - Legacy first: find the legacy implementation, port its algorithm faithfully, cite it in a `// Source: file lines N-M` comment (required for every file in `src/TS4Tools.Wrappers`).
 - Legacy is the default, not a hard rule. The current game decides what is correct, and a difference from legacy is right when it is a material benefit to the product. State each planned difference from legacy in a comment, with the reason. Avoid breaking changes in `TS4Tools.Compatibility`, the legacy API for plugins, if possible.
-- For CAS morphs and the formats of TS4 MorphMaker, `legacy_references/TS4MorphMaker/` is the second reference, with the same rules (port, cite `// Source:` lines, never modify it). When the two disagree about a package resource and game data shows which one is right, the game decides. Otherwise MorphMaker wins for the formats that it reads or writes: take the MorphMaker reading, and take the s4pi reading only for a file that the MorphMaker reading does not read, so that the file still opens. Resolve the case in the same work, do not leave an open issue for it, and record it in `DECISIONS.md` (D-0024). "TS4 MorphMaker is the reference for morphs" gives the full rule.
+- For CAS morphs and the formats of TS4 MorphMaker, `legacy_references/TS4MorphMaker/` is the second reference, with the same rules (port, cite `// Source:` lines, never modify it). When the two disagree about a package resource and game data shows which one is right, the game decides. Otherwise MorphMaker wins for the formats that it reads or writes: take the MorphMaker reading, and take the s4pi reading only for a file that the MorphMaker reading does not read, so that the file still opens. Resolve the case in the same work, do not leave an open issue for it, and record it in `DECISIONS.md` (D-0024). A setter or a writer never puts a resource into a form (a version, a layout, the width of a field) that no game file has and that MorphMaker does not give to a resource that it makes: such a form is kept only, and is written only for a resource that was loaded with it (D-0026). "TS4 MorphMaker is the reference for morphs" gives the full rule.
 - Never add `using System.*` to `.cs` files. Add a `<Using Include="..."/>` to the `.csproj`.
 - Run `scripts/check-format.sh` before you commit (`--fix` corrects the files). CI fails on a formatting problem.
 - Validate every count, offset and size read from a package before using it.
@@ -562,6 +562,10 @@ reference, next to s4pi.
     opens. A writer refuses data of the s4pi layout that the MorphMaker reading also reads, because the file would
     read back with other values.
   - This also holds where no file is read, for example for an exported image.
+  - A value of a form selector (a version, a layout, the width of a field, a flag that changes which fields are
+    stored) is allowed when game data has it or when MorphMaker gives it to a resource that it makes. Any other value
+    is kept only: a resource that was loaded with it opens, saves and can be edited, but no setter or writer puts
+    another resource into it. A new setter for such a property follows this rule (`DECISIONS.md` D-0026).
   - State each such choice as a planned difference from legacy.
   - Record the case in `DECISIONS.md`. D-0024 holds the cases of issue #140.
 - Never copy its game data (`*.grannyrig`, `src/Resources/`), its native DLLs or its signing key into the repository
