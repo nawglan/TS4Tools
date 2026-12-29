@@ -108,9 +108,6 @@ internal sealed class ObjParser
     // Source: legacy_references/TS4MorphMaker/src/OBJ.cs lines 653-657
     internal const string DefaultGroupName = "default";
 
-    /// <summary>The number of characters of a field that an error message quotes.</summary>
-    private const int MaxQuotedLength = 40;
-
     private readonly ObjMesh _mesh = new();
     private readonly Dictionary<string, ObjGroup> _groupsByName = new(StringComparer.Ordinal);
     private ObjGroup? _group;
@@ -224,7 +221,7 @@ internal sealed class ObjParser
         }
 
         // A positive index can name an element of a later line (legacy resolves the indices after the whole file
-        // is read, lines 135-169), so it is checked against the final counts here. When more than one kind of
+        // is read, lines 135-168), so it is checked against the final counts here. When more than one kind of
         // index is too large, the one on the earliest line is reported.
         IndexCheck? worst = null;
         foreach (var check in (ReadOnlySpan<IndexCheck?>)[
@@ -293,12 +290,12 @@ internal sealed class ObjParser
         // Planned difference from legacy: legacy reads any number of '/' parts and the Face constructor
         // (lines 948-953) keeps the first three. A fourth part is no OBJ form, so it is refused.
         if (parts.Length > 3)
-            throw Error($"the face corner '{Quote(field)}' has more than 3 indices");
+            throw Error($"the face corner '{MessageText.Quote(field)}' has more than 3 indices");
 
         // Planned difference from legacy: legacy stores 0 for an empty position part (lines 278-281), and a
         // later lookup of index 0 - 1 throws. A corner must name a position, so it is refused here.
         if (parts[0].Length == 0)
-            throw Error($"the face corner '{Quote(field)}' has no position index");
+            throw Error($"the face corner '{MessageText.Quote(field)}' has no position index");
 
         int position = ParseIndex(parts[0], _mesh.Positions.Count, "position", field, ref _largestPosition);
         int texture = parts.Length > 1 && parts[1].Length > 0
@@ -315,11 +312,11 @@ internal sealed class ObjParser
         // Source: legacy_references/TS4MorphMaker/src/OBJ.cs line 284 (Int32.Parse, invariant culture). Legacy
         // uses NumberStyles.Integer, which also allows white space around the number; a field holds none here.
         if (!int.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out int index))
-            throw Error($"the {kind} index '{Quote(text)}' of the face corner '{Quote(field)}' is not a whole number");
+            throw Error($"the {kind} index '{MessageText.Quote(text)}' of the face corner '{MessageText.Quote(field)}' is not a whole number");
 
         if (index > 0)
         {
-            // Legacy resolves a positive index after the whole file is read (GroupPointArray, lines 135-169, called
+            // Legacy resolves a positive index after the whole file is read (GroupPointArray, lines 135-168, called
             // from GEOM.cs line 1155), so a face can name a vertex of a later line. The index is checked against
             // the final counts in Finish; only the largest one of each kind, with its line, is kept for that.
             // Planned difference from legacy: legacy reads past its arrays for an index above the final count
@@ -337,7 +334,7 @@ internal sealed class ObjParser
         {
             throw Error(
                 $"the {kind} index {index.ToString(CultureInfo.InvariantCulture)} of the face corner "
-                + $"'{Quote(field)}' names no {kind}: {count.ToString(CultureInfo.InvariantCulture)} were read "
+                + $"'{MessageText.Quote(field)}' names no {kind}: {count.ToString(CultureInfo.InvariantCulture)} were read "
                 + "before this line");
         }
 
@@ -359,7 +356,7 @@ internal sealed class ObjParser
                 return;
             _index = index;
             _kind = kind;
-            _field = Quote(field);
+            _field = MessageText.Quote(field);
             _line = line;
         }
 
@@ -381,19 +378,19 @@ internal sealed class ObjParser
         // comma of another culture) reads as 15 with no error. Here a ',' must separate groups of three digits,
         // as "N6" writes it, and any other ',' is refused.
         if (!HasValidThousandsGroups(text))
-            throw Error($"the number '{Quote(text)}' has a ',' that does not separate groups of three digits");
+            throw Error($"the number '{MessageText.Quote(text)}' has a ',' that does not separate groups of three digits");
 
         if (!float.TryParse(text, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.InvariantCulture,
                 out float value))
         {
-            throw Error($"'{Quote(text)}' is not a number");
+            throw Error($"'{MessageText.Quote(text)}' is not a number");
         }
 
         // Planned difference from legacy: legacy stores NaN and infinity (float.Parse reads "NaN", "Infinity"
         // and, since .NET Core 3.0, a value too large for a float as infinity). No mesh holds such a value, and
         // it spreads into every morph computed from it, so it is refused.
         if (!float.IsFinite(value))
-            throw Error($"the number '{Quote(text)}' is not finite");
+            throw Error($"the number '{MessageText.Quote(text)}' is not finite");
 
         return value;
     }
@@ -444,15 +441,15 @@ internal sealed class ObjParser
         // Source: legacy_references/TS4MorphMaker/src/OBJ.cs line 251 (int.Parse). A GEOM vertex ID is a uint
         // (legacy_references/TS4MorphMaker/src/GEOM.cs line 45); MorphMaker writes it through an int cast
         // (GEOM.cs lines 625-628, OBJ.cs lines 382 and 414-417), so an ID of 2^31 or more is in its files as a
-        // negative number, which GEOM.cs line 1169 casts back to uint.
+        // negative number, which GEOM.cs line 1170 casts back to uint.
         // Planned difference from legacy: this reader takes the range of both forms, -2147483648 to 4294967295.
         // A negative value is the int form of MorphMaker and reads as the same 32 bits (-1 is 4294967295). Legacy
         // refuses a value above 2147483647, which no MorphMaker file holds. A value outside that range names no
         // 32-bit ID, and legacy puts 0 in its place after a dialog; it is refused here.
         if (!long.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long value))
-            throw Error($"the vertex ID '{Quote(text)}' is not a whole number");
+            throw Error($"the vertex ID '{MessageText.Quote(text)}' is not a whole number");
         if (value is < int.MinValue or > uint.MaxValue)
-            throw Error($"the vertex ID '{Quote(text)}' is outside the range -2147483648 to 4294967295");
+            throw Error($"the vertex ID '{MessageText.Quote(text)}' is outside the range -2147483648 to 4294967295");
         return unchecked((uint)value);
     }
 
@@ -461,9 +458,6 @@ internal sealed class ObjParser
         if (fieldCount < count)
             throw Error(message);
     }
-
-    private static string Quote(string text) =>
-        text.Length <= MaxQuotedLength ? text : string.Concat(text.AsSpan(0, MaxQuotedLength), "...");
 
     private MeshFileException Error(string message) => Error(message, _line);
 

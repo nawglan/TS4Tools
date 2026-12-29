@@ -1,4 +1,4 @@
-// Source: legacy_references/TS4MorphMaker/src/GEOM.cs lines 1960-1987 (AddIDNumbers), 246-249 (isBase), 1988-2014
+// Source: legacy_references/TS4MorphMaker/src/GEOM.cs lines 1960-1987 (AddIDNumbers), 246-249 (isBase), 1989-2014
 // (insertVertexIDinFormatList) and 3364-3368 (IsEqual). The expected IDs are derived by hand from those lines.
 
 using AwesomeAssertions;
@@ -68,7 +68,7 @@ public class GeomVertexIdsTests
     {
         var block = Mesh([1, 2, 3, 4, 5], (Vector3.Zero, Vector3.UnitZ, Vector2.Zero), (Vector3.One, Vector3.UnitZ, Vector2.Zero)).Block();
 
-        // Line 1966: nextnum = Math.Max(0, startnum).
+        // Line 1965: nextnum = Math.Max(0, startnum).
         GeomVertexIds.AddIdNumbers(block, -5).Should().Be(2);
         Ids(block).Should().Equal(0u, 1u);
     }
@@ -76,7 +76,7 @@ public class GeomVertexIdsTests
     [Fact]
     public void AddIdNumbers_GeomWithIds_RenumbersEveryVertex()
     {
-        // Line 1963 adds no entry when there is one; line 1986 replaces every ID.
+        // Line 1963 adds no entry when there is one; line 1985 replaces every ID.
         var block = GeomTestMesh.Triangle().Block();
         int formats = block.VertexFormats!.Count;
 
@@ -143,7 +143,158 @@ public class GeomVertexIdsTests
         again.VertexFormats!.Formats.Select(f => (uint)f.Usage).Should().Equal(1u, 2u, 3u, 3u, 7u, 4u, 5u, 10u, 6u);
     }
 
-    /// <summary>The scan of legacy (lines 1967-1985), written out, to compare with the grid.</summary>
+    [Fact]
+    public void AddIdNumbers_TwoWeightsEntries_IsRefusedAndChangesNothing()
+    {
+        // insertVertexIDinFormatList (lines 1989-2014) has room for one new entry and inserts one after each weights
+        // entry, so MorphMaker throws for this GEOM.
+        var block = Mesh([1, 2, 3, 4, 5, 4, 5, 6], (Vector3.Zero, Vector3.UnitZ, Vector2.Zero)).Block();
+        var data = block.Serialize().ToArray();
+
+        var act = () => GeomVertexIds.AddIdNumbers(block, 0);
+
+        act.Should().Throw<ArgumentException>().WithMessage("The GEOM has 2 weights entries in its vertex formats.*");
+        block.Serialize().ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void AddIdNumbers_TwoVertexIdEntries_GivesTheIdToBoth()
+    {
+        // Legacy reads both entries into one ID array (line 1322) and writes that array at each entry (line 1475).
+        var block = Mesh([1, 2, 10, 4, 5, 10],
+            (Vector3.Zero, Vector3.UnitZ, Vector2.Zero), (Vector3.One, Vector3.UnitZ, Vector2.Zero)).Block();
+
+        GeomVertexIds.AddIdNumbers(block, 4);
+
+        block.VertexFormats!.Formats.Select(f => (uint)f.Usage).Should().Equal(1u, 2u, 10u, 4u, 5u, 10u);
+        block.Vertices!.Vertices.Select(v => v.Elements.OfType<VertexIDElement>().Select(e => e.Id).ToArray())
+            .Should().BeEquivalentTo(new[] { new uint[] { 4, 4 }, [5, 5] }, o => o.WithStrictOrdering());
+    }
+
+    [Fact]
+    public void AddIdNumbers_EveryFormatList_OfUpTo6Entries_TakesExactlyTheListsOfLegacy()
+    {
+        // Every sequence of 0 to 6 usages over the 8 values of GeomUsageType (299,593 lists), as a GEOM with no vertex.
+        // The oracle is a port of AddIDNumbers on an int array (see LegacyAddIdNumbersFormats). AddIdNumbers must take
+        // exactly the lists for which the oracle gives a list, give that list, and leave a refused GEOM as it was; for
+        // a list with no VertexID entry it must take exactly the lists that GeomBlock.AddVertexIds takes.
+        uint[] values = [.. Enum.GetValues<GeomUsageType>().Select(u => (uint)u)];
+        values.Should().HaveCount(8);
+        int cases = 0, taken = 0, disagreements = 0;
+        var examples = new List<string>();
+
+        foreach (uint[] usages in AllLists(values, 6))
+        {
+            cases++;
+            var mesh = new GeomTestMesh { Usages = usages };
+            var data = mesh.Build();
+            var block = new GeomBlock(data);
+            int[]? expected = LegacyAddIdNumbersFormats([.. usages.Select(u => (int)u)]);
+
+            int[]? actual;
+            try
+            {
+                GeomVertexIds.AddIdNumbers(block, 0).Should().Be(0);
+                actual = [.. block.VertexFormats!.Formats.Select(f => (int)f.Usage)];
+                taken++;
+            }
+            catch (ArgumentException)
+            {
+                actual = block.Serialize().ToArray().AsSpan().SequenceEqual(data) ? null : [-1];
+            }
+
+            bool same = actual is null ? expected is null : expected is not null && actual.SequenceEqual(expected);
+            bool agreesWithAddVertexIds = true;
+            if (!usages.Contains(10u))
+            {
+                var other = new GeomBlock(data);
+                bool addVertexIdsTakes;
+                try
+                {
+                    other.AddVertexIds();
+                    addVertexIdsTakes = true;
+                }
+                catch (InvalidOperationException)
+                {
+                    addVertexIdsTakes = false;
+                }
+
+                agreesWithAddVertexIds = addVertexIdsTakes == (actual is not null);
+            }
+
+            if (!same || !agreesWithAddVertexIds)
+            {
+                disagreements++;
+                if (examples.Count < 10)
+                    examples.Add($"[{string.Join(",", usages)}]: expected [{string.Join(",", expected ?? [])}], " +
+                        $"got [{string.Join(",", actual ?? [])}], agrees with AddVertexIds: {agreesWithAddVertexIds}");
+            }
+        }
+
+        cases.Should().Be(299_593);
+        taken.Should().Be(271_879);
+        disagreements.Should().Be(0, string.Join("; ", examples));
+    }
+
+    /// <summary>Every sequence of 0 to <paramref name="maxLength"/> items over <paramref name="values"/>.</summary>
+    private static IEnumerable<uint[]> AllLists(uint[] values, int maxLength)
+    {
+        for (int length = 0; length <= maxLength; length++)
+        {
+            var digits = new int[length];
+            while (true)
+            {
+                yield return [.. digits.Select(d => values[d])];
+                int k = length - 1;
+                while (k >= 0 && ++digits[k] == values.Length)
+                    digits[k--] = 0;
+                if (k < 0)
+                    break;
+            }
+        }
+    }
+
+    /// <summary>
+    /// The format list after AddIDNumbers of TS4 MorphMaker for a GEOM with no vertex, or null where it throws. A
+    /// direct port of legacy_references/TS4MorphMaker/src/GEOM.cs on an array of usages: isBase (lines 246-249),
+    /// AddIDNumbers (lines 1962-1963), hasVertexIDs (lines 265-271: false here, because the ID array of a GEOM with no
+    /// vertex is empty) and insertVertexIDinFormatList (lines 1989-2014).
+    /// </summary>
+    private static int[]? LegacyAddIdNumbersFormats(int[] vertexFormatList)
+    {
+        if (!(vertexFormatList.Length > 3))
+            return null;                                       // line 1962: MeshException
+        if (Array.IndexOf(vertexFormatList, 10) >= 0)
+            return vertexFormatList;                           // line 1991
+        var newFormat = new int[vertexFormatList.Length + 1];
+        if (Array.IndexOf(vertexFormatList, 5) >= 0)
+        {
+            int ind = 0;
+            for (int i = 0; i < vertexFormatList.Length; i++)
+            {
+                if (ind >= newFormat.Length)
+                    return null;                               // line 1998: IndexOutOfRangeException
+                newFormat[ind] = vertexFormatList[i];
+                ind += 1;
+                if (vertexFormatList[i] == 5)
+                {
+                    if (ind >= newFormat.Length)
+                        return null;                           // line 2002: IndexOutOfRangeException
+                    newFormat[ind] = 10;
+                    ind += 1;
+                }
+            }
+        }
+        else
+        {
+            Array.Copy(vertexFormatList, newFormat, vertexFormatList.Length);
+            newFormat[vertexFormatList.Length] = 10;
+        }
+
+        return newFormat;
+    }
+
+    /// <summary>The scan of legacy (lines 1967-1984), written out, to compare with the grid.</summary>
     private static uint[] LegacyScan(Vector3[] positions, Vector3[] normals, int start, out int next)
     {
         var ids = new uint[positions.Length];

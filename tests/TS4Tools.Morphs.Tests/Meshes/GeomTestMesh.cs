@@ -31,7 +31,7 @@ internal sealed class GeomTestVertex
 /// <summary>
 /// Builds the bytes of a GEOM chunk by hand from the layout of the format (legacy_references/TS4MorphMaker/src/
 /// GEOM.cs lines 1236-1390 give the read order; the data type and size of each format are those of
-/// legacy_references/Sims4Tools/s4pi Wrappers/MeshChunks/GEOM.cs lines 256-310) and reads them with
+/// legacy_references/Sims4Tools/s4pi Wrappers/MeshChunks/GEOM.cs lines 256-311) and reads them with
 /// <see cref="GeomBlock"/>, so that no test GEOM is made by the class under test.
 /// </summary>
 internal sealed class GeomTestMesh
@@ -191,7 +191,7 @@ internal sealed class GeomTestMesh
 
     /// <summary>
     /// An MTNF of two parameters: one of two floats (type 1) and one of one int (type 2), with their three values
-    /// after the parameter list (legacy GEOM.cs lines 3163-3199 read it so).
+    /// after the parameter list (legacy GEOM.cs lines 3163-3204 read it so).
     /// </summary>
     public static byte[] TwoParameterMtnf()
     {

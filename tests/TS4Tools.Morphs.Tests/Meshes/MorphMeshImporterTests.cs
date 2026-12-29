@@ -1,4 +1,4 @@
-// Source: legacy_references/TS4MorphMaker/src/GEOM.cs lines 1149-1179 (GEOMsFromOBJ) with OBJ.cs lines 135-169,
+// Source: legacy_references/TS4MorphMaker/src/GEOM.cs lines 1149-1179 (GEOMsFromOBJ) with OBJ.cs lines 135-168,
 // 606-609, 668-682 and 1069-1161; GEOM.cs lines 975-1147 (GEOMsFromMS3D) with lines 2057-2060 and 3364-3368, and
 // MS3D.cs lines 942 and 1306-1337. Every expected value is derived by hand from those lines.
 
@@ -32,7 +32,7 @@ public class MorphMeshImporterTests
     [Fact]
     public void FromObj_Group_GivesTheUsedPositionsInIndexOrderWithTheFirstNormal()
     {
-        // GroupPointArray (OBJ.cs lines 135-169): one point for each position index that a corner uses, the first
+        // GroupPointArray (OBJ.cs lines 135-168): one point for each position index that a corner uses, the first
         // corner of an index gives its normal, and the points are sorted by the index (lines 1151-1160). The faces
         // use positions 3, 1, 4 and 4, 1, 5, so the vertices are positions 1, 3, 4, 5. Position 3 first appears with
         // normal 1, position 1 with normal 2, position 4 with normal 3, position 5 with normal 2. The corners give
@@ -111,6 +111,22 @@ public class MorphMeshImporterTests
         badPosition.Should().Throw<MeshFileException>().WithMessage(
             "OBJ mesh cannot be imported: triangle 2 of group 'g' (a face with four corners counts as two triangles) " +
             "has the position index 9, but the mesh has 5.");
+    }
+
+    [Fact]
+    public void FromObj_GroupNameOfAMillionChars_IsCutInTheMessage()
+    {
+        var obj = FivePositions();
+        var g = new ObjGroup(new string('g', 1_000_000));
+        g.Faces.Add(Face((1, 1), (2, 0), (3, 1)));
+        obj.Groups.Add(g);
+
+        var act = () => MorphMeshImporter.FromObj(obj);
+
+        act.Should().Throw<MeshFileException>().WithMessage(
+            $"OBJ mesh cannot be imported: triangle 1 of group '{new string('g', 40)}...' (a face with four corners " +
+            "counts as two triangles) has a corner without a normal; export the mesh with normals.")
+            .Which.Message.Length.Should().BeLessThan(300);
     }
 
     [Fact]
@@ -195,7 +211,7 @@ public class MorphMeshImporterTests
     [Fact]
     public void FromMs3d_CornerWithAnotherUv_SplitsTheVertex()
     {
-        // GEOMsFromMS3D (GEOM.cs lines 991-1066): the slots are the used vertices 0, 1, 2, 3. Triangle 0 fills 0, 1, 2.
+        // GEOMsFromMS3D (GEOM.cs lines 990-1074): the slots are the used vertices 0, 1, 2, 3. Triangle 0 fills 0, 1, 2.
         // In triangle 1, vertex 2 has another UV, no filled slot is equal, so it gets a new vertex 4 with the ID of
         // file vertex 2; vertex 1 is equal to slot 1, vertex 3 fills slot 3.
         var n = Vector3.UnitZ;
@@ -217,7 +233,7 @@ public class MorphMeshImporterTests
     public void FromMs3d_CornerEqualToAnotherVertexWithinTheTolerance_TakesThatVertex()
     {
         // Vertex 3 is 0.00005 from vertex 0. Triangle 1 fills its slot with another normal. In triangle 2 its corner
-        // has the normal and UV of vertex 0: it differs from slot 3, and the search (lines 1046-1053) finds slot 0,
+        // has the normal and UV of vertex 0: it differs from slot 3, and the search (lines 1046-1054) finds slot 0,
         // which is equal within 1e-4, so the face takes vertex 0 and no vertex is added.
         var n = Vector3.UnitZ;
         var model = FourVertices();
@@ -261,7 +277,7 @@ public class MorphMeshImporterTests
     [Fact]
     public void FromMs3d_BonesAndWeights_AreConvertedAsLegacyDoes()
     {
-        // Lines 1022-1027: bone = max(0, joint), weight = round(percent / 100 * 255). Vertex 0: joints 0, 1, none,
+        // Lines 1026-1027: bone = max(0, joint), weight = round(percent / 100 * 255). Vertex 0: joints 0, 1, none,
         // none with 60 %, 40 %, 0, 0 -> bones 0, 1, 0, 0 and weights 153, 102, 0, 0. Vertex 1: a stored weight of
         // 200 % gives 510, which legacy wraps to 254; the import gives 255.
         var n = Vector3.UnitZ;
@@ -385,7 +401,7 @@ public class MorphMeshImporterTests
             v.TagValue.Should().Be(g.Tag);
 
             // The weight bound: the export rounds w / 2.55 to a whole percent (off by at most 0.5) and may move the
-            // first percent by 1 so that the three add up to 100 (MS3D.cs lines 479-481), or gives the fourth as the
+            // first percent by 1 so that the three add up to 100 (MS3D.cs lines 483-487 and 503-510), or gives the fourth as the
             // rest of 100, which carries the rounding of the other three (at most 1.5 percent). The import multiplies
             // by 2.55 and rounds (0.5 more). So each weight is within 1.5 * 2.55 + 0.5 = 4.325, that is 4.
             for (int k = 0; k < 4; k++)

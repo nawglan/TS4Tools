@@ -1,5 +1,5 @@
 // Source: legacy_references/TS4MorphMaker/src/GEOM.cs lines 1960-1987 (AddIDNumbers), with isBase (lines 246-249),
-// insertVertexIDinFormatList (lines 1988-2014, ported as GeomBlock.AddVertexIds) and IsEqual (lines 3364-3368).
+// insertVertexIDinFormatList (lines 1989-2014, ported as GeomBlock.AddVertexIds) and IsEqual (lines 3364-3368).
 // The caller of MorphMaker is NumberGEOM_button_Click (MakeBGEO.cs lines 340-366): it numbers a GEOM, saves it, and
 // writes an OBJ and an MS3D of it with the adult rig. The dialogs, the save and the choice of the rig belong to the
 // WinForms caller and are not ported: a caller of this library numbers the GEOM, saves it, and exports it with
@@ -32,8 +32,9 @@ public static class GeomVertexIds
     /// <see cref="GeomBlock.AddVertexIds"/>); when it has one, every ID is replaced.</param>
     /// <param name="start">The first number.</param>
     /// <returns>The number after the last one given: the start number of the next mesh.</returns>
-    /// <exception cref="ArgumentException">The GEOM is not a base mesh (it has three vertex formats or fewer), or
-    /// a vertex has no position or no normal.</exception>
+    /// <exception cref="ArgumentException"><see cref="GeomBlock.GetVertexIdRefusal"/> gives a reason (a new block, 3
+    /// vertex formats or fewer, or no VertexID entry and more than one weights entry), or a vertex has no position or
+    /// no normal. The GEOM is not changed.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The numbers would pass <see cref="int.MaxValue"/>.</exception>
     /// <remarks>
     /// <para>Legacy compares each vertex with every earlier vertex. Planned difference from legacy: a grid of the
@@ -50,15 +51,12 @@ public static class GeomVertexIds
     {
         ArgumentNullException.ThrowIfNull(geom);
 
-        // Source: legacy_references/TS4MorphMaker/src/GEOM.cs lines 246-249 and 1962. The threshold is the one of
-        // GeomBlock.AddVertexIds, which refuses the same GEOMs; this check comes first, so that nothing is changed
-        // and the caller gets an ArgumentException for the argument.
-        int formatCount = geom.VertexFormats?.Count ?? 0;
-        if (formatCount <= GeomBlock.MorphMeshFormatCount)
-            throw new ArgumentException(
-                $"The GEOM is not a base mesh: it has {formatCount} vertex formats, and a base mesh has more than " +
-                $"{GeomBlock.MorphMeshFormatCount}. A morph mesh (position, normal and vertex ID) gets no new IDs.",
-                nameof(geom));
+        // Source: legacy_references/TS4MorphMaker/src/GEOM.cs lines 1962-1963. GeomBlock.GetVertexIdRefusal is the one
+        // rule of the format lists that take vertex IDs, which GeomBlock.AddVertexIds uses too. It comes first, so that
+        // nothing is changed and the caller gets an ArgumentException for the argument.
+        string? refusal = geom.GetVertexIdRefusal();
+        if (refusal is not null)
+            throw new ArgumentException(refusal, nameof(geom));
 
         var vertices = geom.Vertices?.Vertices ?? [];
         var positions = new Vector3[vertices.Count];
@@ -79,13 +77,22 @@ public static class GeomVertexIds
         if (!geom.VertexFormats!.Formats.Any(f => f.Usage == GeomUsageType.VertexID))
             geom.AddVertexIds();
 
+        // Source: legacy_references/TS4MorphMaker/src/GEOM.cs lines 1321-1322, 1474-1475 and 1985. Legacy keeps one ID
+        // for each vertex and writes it at each VertexID entry, so a GEOM with two such entries gets the ID in both.
         for (int i = 0; i < vertices.Count; i++)
-            ((VertexIDElement)vertices[i].GetElement(GeomUsageType.VertexID)!).Id = ids[i];
+        {
+            foreach (var element in vertices[i].Elements)
+            {
+                if (element is VertexIDElement id)
+                    id.Id = ids[i];
+            }
+        }
+
         return next;
     }
 
     /// <summary>The IDs of AddIDNumbers for the positions and normals, and the next free number.</summary>
-    // Source: legacy_references/TS4MorphMaker/src/GEOM.cs lines 1964-1985
+    // Source: legacy_references/TS4MorphMaker/src/GEOM.cs lines 1964-1984
     internal static uint[] Number(Vector3[] positions, Vector3[] normals, int start, out int next)
     {
         var ids = new uint[positions.Length];

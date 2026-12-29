@@ -132,7 +132,7 @@ public static class ObjWriter
             ValidateGroupName(group.Name, g);
             // The reader puts the faces of a second group of the same name into the first one.
             if (!names.Add(group.Name))
-                throw Error($"group {g + 1} has the name '{group.Name}' of an earlier group");
+                throw Error($"group {g + 1} has the name '{MessageText.Quote(group.Name)}' of an earlier group");
 
             for (int f = 0; f < group.Faces.Count; f++)
             {
@@ -187,7 +187,7 @@ public static class ObjWriter
     /// <param name="faceIndex">The 0-based index in <see cref="ObjGroup.Faces"/>.</param>
     /// <param name="groupName">The name of the group.</param>
     internal static string TriangleText(int faceIndex, string groupName) =>
-        $"triangle {(faceIndex + 1).ToString(CultureInfo.InvariantCulture)} of group '{groupName}' (a face with four corners counts as two triangles)";
+        $"triangle {(faceIndex + 1).ToString(CultureInfo.InvariantCulture)} of group '{MessageText.Quote(groupName)}' (a face with four corners counts as two triangles)";
 
     private static MeshFileException Error(string message) => new($"OBJ mesh cannot be written: {message}.");
 

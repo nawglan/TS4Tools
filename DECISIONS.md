@@ -67,16 +67,20 @@ Decision:
 - The code is in a new project, `src/TS4Tools.Morphs`, and not in `TS4Tools.Wrappers`. The morph builders of issue
   #142 go into the same project. The project is not a NuGet package (`IsPackable` is false) until those builders
   exist, because its entry points can still change.
-- `MorphMeshImporter` gives a `MorphMesh` (groups of vertices with position, normal, optional ID, and for MS3D also
-  texture coordinate, bones, weights, tag value and faces), not a `GeomBlock`. It takes no reference mesh. So the
-  GEOM wrapper needs no way to build a GEOM from nothing. The wrapper got one new method, `GeomBlock.AddVertexIds()`,
-  which the vertex-ID tool needs, and the constant `GeomBlock.MorphMeshFormatCount` (3). The method refuses a GEOM with
-  no vertex format list and a GEOM with 3 vertex formats or fewer, so it makes two forms, and D-0026 allows both: the
-  entry directly after the weights entry, a form of game data (382 of 31,728 GEOM of six game packages have the entry,
-  each one directly after the weights entry), and the entry at the end of a base mesh (more than 3 formats) with no
-  weights entry, the form that `AddIDNumbers` of MorphMaker makes (`GEOM.cs` lines 1960-1963 and 1989-2014: it
-  refuses a mesh that is not a base mesh, then inserts the entry). A list with the entry alone, which an earlier
-  version of the method made for a new `GeomBlock`, is in neither.
+- `MorphMeshImporter` gives a `MorphMesh` (groups of vertices with position, normal, optional ID and faces, and for
+  MS3D also texture coordinate, bones, weights and tag value), not a `GeomBlock`. It takes no reference mesh. So the
+  GEOM wrapper needs no way to build a GEOM from nothing. The wrapper got two new methods, which the vertex-ID tool
+  needs: `GeomBlock.GetVertexIdRefusal()`, the one rule of which format lists take vertex IDs, and
+  `GeomBlock.AddVertexIds()`, which adds the entry to a GEOM that the rule takes. The rule takes a list only when the
+  list that results is one that `AddIDNumbers` of MorphMaker makes for it without failing (`GEOM.cs` lines 1960-2014):
+  more than 3 formats (a base mesh), and, when the list has no vertex ID entry, at most one weights entry. With two or
+  more, MorphMaker writes past its array and throws (lines 1992-2006). So `AddVertexIds` makes two forms, and D-0026
+  allows both: the entry directly after the only weights entry, a form of game data (382 of 31,728 GEOM of six game
+  packages have the entry, each one directly after the weights entry), and the entry at the end of a base mesh
+  with no weights entry, the form that `AddIDNumbers` makes (lines 2007-2011). A test compares the rule with a port
+  of the legacy lines for every list of 0 to 6 entries (299,593 lists) and finds no difference. A list with the entry
+  alone, which an earlier version of the method made for a new `GeomBlock`, and a list with the entry after the first
+  of two weights entries, which the version before this one made, are in neither.
 - The library takes the GEOMs and the rig from the caller. MorphMaker takes its base meshes and rigs from game data
   that is embedded in the program. TS4Tools does not hold game data (`docs/licensing.md`).
 - A file that cannot be read gives a `MeshFileException` with the line (OBJ) or the offset (MS3D). MorphMaker shows a

@@ -375,6 +375,29 @@ public class ObjWriterTests
             "triangles) has the position index 9, but the mesh has 3.");
     }
 
+    [Fact]
+    public void Write_GroupNameOfAMillionChars_IsCutInTheMessages()
+    {
+        string name = new('n', 1_000_000);
+        var duplicate = SampleMesh();
+        duplicate.Groups.Clear();
+        duplicate.Groups.Add(new ObjGroup(name));
+        duplicate.Groups.Add(new ObjGroup(name));
+        var badCorner = SampleMesh();
+        badCorner.Groups.Clear();
+        var group = new ObjGroup(name);
+        group.Faces.Add(new ObjFace(new(9, 0, 0), new(1, 0, 0), new(2, 0, 0)));
+        badCorner.Groups.Add(group);
+
+        foreach (var mesh in new[] { duplicate, badCorner })
+        {
+            using var stream = new MemoryStream();
+            var act = () => ObjWriter.Write(mesh, stream);
+            act.Should().Throw<MeshFileException>().WithMessage($"*'{new string('n', 40)}...'*")
+                .Which.Message.Length.Should().BeLessThan(300);
+        }
+    }
+
     private static int Bits(float value) => BitConverter.SingleToInt32Bits(value);
 
     // The v, vt and vn lines without their keyword.

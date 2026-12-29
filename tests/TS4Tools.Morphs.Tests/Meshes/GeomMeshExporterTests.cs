@@ -1,4 +1,4 @@
-// Source: legacy_references/TS4MorphMaker/src/OBJ.cs lines 349-392 and MS3D.cs lines 425-634, 942-966, 1057-1075,
+// Source: legacy_references/TS4MorphMaker/src/OBJ.cs lines 349-392 and MS3D.cs lines 425-634, 944-966, 1057-1075,
 // 1339-1346, with Geometry.cs lines 1096-1108. MorphMaker is a WinForms program that cannot run here, so every
 // expected value is derived by hand from those lines; each test says how.
 
@@ -25,7 +25,7 @@ public class GeomMeshExporterTests
         var obj = GeomMeshExporter.ToObj([Group("TS4Head_lod0", geom)], 0, includeVertexIds: true);
 
         // OBJ.cs lines 375-383: one v, vt, vn and #vid for each GEOM vertex; the UV of set 0 with V = 1 - V (UV(uv, true),
-        // lines 780-790).
+        // lines 780-791).
         obj.Positions.Should().Equal(geom.Vertices.Select(v => v.Position));
         obj.Normals.Should().Equal(geom.Vertices.Select(v => v.Normal));
         obj.TextureCoordinates.Should().Equal(new Vector2(0.125f, 1f), new Vector2(0.25f, 0.75f), new Vector2(0.375f, 0.5f));
@@ -64,7 +64,7 @@ public class GeomMeshExporterTests
     [Fact]
     public void ToObj_JoinedGroup_GivesOneGroupWithTheFacesOfBoth()
     {
-        // MakeDMAP.cs lines 80-82: body.AppendMesh(head), then one group. AppendMesh (GEOM.cs lines 1909-1916) adds the
+        // MakeDMAP.cs lines 82-84: body.AppendMesh(head), then one group. AppendMesh (GEOM.cs lines 1909-1916) adds the
         // vertex count of the first mesh to the faces of the second.
         var body = GeomTestMesh.Triangle();
         var head = GeomTestMesh.Triangle(idBase: 7);
@@ -99,7 +99,7 @@ public class GeomMeshExporterTests
 
     public static TheoryData<string, Func<IReadOnlyList<GeomMeshGroup>>, int, bool> RefusedObjExports() => new()
     {
-        // A missing UV set is refused also with vertex IDs, where legacy skips the check (OBJ.cs lines 359-372).
+        // A missing UV set is refused also with vertex IDs, where legacy skips the check (OBJ.cs lines 361-374).
         { "has 2 UV sets, so it has no UV set 2", () => [Group("a", GeomTestMesh.Triangle())], 2, true },
         { "has 2 UV sets, so it has no UV set 2", () => [Group("a", GeomTestMesh.Triangle())], 2, false },
         { "has no vertex IDs", () => [Group("a", GeomTestMesh.Triangle(usages: [1, 2, 3, 3, 4, 5]))], 0, true },
@@ -147,19 +147,19 @@ public class GeomMeshExporterTests
 
         var model = GeomMeshExporter.ToMs3d([Group("TS4Head_lod0", geom)], TestRig.Create(), 0);
 
-        // MS3D.cs lines 438-440 and 598-600: version 4, 24 frames per second, no material.
+        // MS3D.cs lines 439-440 and 596-600: version 4, 24 frames per second, no material.
         model.Version.Should().Be(4);
         model.AnimationFps.Should().Be(24f);
         model.Materials.Should().BeEmpty();
 
-        // Lines 462-470: the position and the joint of bone 0. The filter (lines 432-436) drops b__ROOT_slot and
+        // Lines 466-474: the position and the joint of bone 0. The filter (lines 432-435) drops b__ROOT_slot and
         // b__CAS_LowerLip__, so the joints are ROOT, Spine0, Head, and the GEOM bones 0, 1, 2 are joints 0, 1, 2.
         model.Vertices.Select(v => v.Position).Should().Equal(geom.Vertices.Select(v => v.Position));
         model.Vertices.Select(v => v.BoneId).Should().Equal((byte)0, (byte)1, (byte)2);
         // Lines 564-576: each vertex is used by one corner.
         model.Vertices.Should().OnlyContain(v => v.ReferenceCount == 1);
 
-        // Lines 471-517 for weights {255, 0, 0, 0}: percent {100, 0, 0}, total 100, no other joint; lines 506-510: the
+        // Lines 476-510 for weights {255, 0, 0, 0}: percent {100, 0, 0}, total 100, no other joint; lines 511-516: the
         // GEOM has tag values, so subversion 3 with the ID and the tag value.
         model.VertexExtraSubversion.Should().Be(3);
         model.VertexExtras.Select(e => (e.Weight0, e.Weight1, e.Weight2))
@@ -169,7 +169,7 @@ public class GeomMeshExporterTests
         model.VertexExtras.Select(e => e.VertexId).Should().Equal(100u, 101u, 102u);
         model.VertexExtras.Select(e => e.TagValue).Should().Equal(0xFF000000u, 0xFF000001u, 0xFF000002u);
 
-        // Lines 527-562: the normals of the corners are the vertex normals, the UV of set 0 is not flipped.
+        // Lines 527-559: the normals of the corners are the vertex normals, the UV of set 0 is not flipped.
         var triangle = model.Triangles.Should().ContainSingle().Subject;
         triangle.VertexIndices.Should().Equal((ushort)0, (ushort)1, (ushort)2);
         triangle.Normals.Should().Equal(geom.Vertices.Select(v => v.Normal));
@@ -204,7 +204,7 @@ public class GeomMeshExporterTests
         model.Joints[2].Rotation.Should().Be(new Vector3(0f, 0f, halfPi));
         model.Joints.Should().OnlyContain(j => j.RotationKeyframes.Count == 0 && j.TranslationKeyframes.Count == 0);
 
-        // Lines 615-631: r, g and b step down from 1 by 0.2, b fastest.
+        // Lines 618-631: r, g and b step down from 1 by 0.2, b fastest.
         model.JointColors.Should().HaveCount(3);
         model.JointColors[0].Should().Be(new Vector3(1f, 1f, 1f));
         model.JointColors[1].Should().Be(new Vector3(1f, 1f, 0.8f));
@@ -220,7 +220,7 @@ public class GeomMeshExporterTests
 
         var model = GeomMeshExporter.ToMs3d([Group("g", geom)], TestRig.Create(), 0);
 
-        // MS3D.cs lines 1057-1075 and the FVF count of lines 584-592: 8 distinct usages of 1,2,3,3,7,4,5,10,6; the TGI
+        // MS3D.cs lines 1057-1075 and the FVF count of lines 586-593: 8 distinct usages of 1,2,3,3,7,4,5,10,6; the TGI
         // as "T G I" (TGI.cs line 187, "0x" and "-0x" cut); EmbeddedSize is chunkSize = 16 + 2 * 16 + 12 (GEOM.cs lines
         // 3102-3105); the words are toDataArray (lines 3294-3335): the header, the two parameters and the values
         // 0.5f (3F000000), -1f (BF800000) and 7.
@@ -260,22 +260,22 @@ public class GeomMeshExporterTests
     }
 
     /// <summary>
-    /// The weight cases of MS3D.cs lines 471-503. Percent = round(w / 255 * 100) with Math.Round (to even); the GEOM
+    /// The weight cases of MS3D.cs lines 476-510. Percent = round(w / 255 * 100) with Math.Round (to even); the GEOM
     /// bones are ROOT, Spine0, Head and a hash that the rig does not have.
     /// </summary>
     public static TheoryData<byte[], byte[], byte[], byte[]> WeightCases() => new()
     {
         // 128, 64, 63 -> 50.2, 25.1, 24.7 -> 50, 25, 25: total 100, no change; the fourth joint has weight 0.
         { [128, 64, 63, 0], [0, 1, 2, 3], [50, 25, 25], [0, 1, 2, 255] },
-        // 85 x 3 -> 33 x 3 = 99 < 100 and weight 3 is 0: the first takes the rest, 34 (line 481). The fourth joint has
-        // 100 - 99 > 0 (line 496, the total before the change), so it is translated: Spine0.
+        // 85 x 3 -> 33 x 3 = 99 < 100 and weight 3 is 0: the first takes the rest, 34 (line 487). The fourth joint has
+        // 100 - 99 > 0 (line 503, the total before the change), so it is translated: Spine0.
         { [85, 85, 85, 0], [2, 1, 0, 1], [34, 33, 33], [2, 1, 0, 1] },
-        // 130, 127 -> 51, 50 = 101 > 100: the first becomes 51 + 100 - 101 = 50 (line 480); joint 2 has weight 0.
+        // 130, 127 -> 51, 50 = 101 > 100: the first becomes 51 + 100 - 101 = 50 (line 486); joint 2 has weight 0.
         { [130, 127, 0, 0], [1, 0, 2, 2], [50, 50, 0], [1, 0, 255, 255] },
         // 200 -> 78; weight 3 is 55, so no change; bone 3 is a hash that the rig lacks (none); the fourth joint has
         // 22 > 0: Head.
         { [200, 0, 0, 55], [3, 0, 0, 2], [78, 0, 0], [255, 255, 255, 2] },
-        // Bone index 9 is not below the 4 bones of the GEOM (line 465): no joint.
+        // Bone index 9 is not below the 4 bones of the GEOM (line 467): no joint.
         { [255, 0, 0, 0], [9, 0, 0, 0], [100, 0, 0], [255, 255, 255, 255] },
         // Weights that add up to more than 255: 0, 78, 78 = 156. Legacy adds (byte)(100 - 156) to 0, which wraps to
         // 200; the port gives 0 (planned difference).
@@ -321,7 +321,7 @@ public class GeomMeshExporterTests
     [Fact]
     public void ToMs3d_GroupsWithAndWithoutTagValues_WriteSubversion3WithTag0()
     {
-        // Legacy sets the subversion for each vertex (lines 504-516), so the last GEOM decides; the port writes 3
+        // Legacy sets the subversion for each vertex (lines 511-522), so the last GEOM decides; the port writes 3
         // when any group has tag values.
         var model = GeomMeshExporter.ToMs3d(
             [Group("a", GeomTestMesh.Triangle()), Group("b", GeomTestMesh.Triangle(usages: [1, 2, 3, 3, 4, 5]))],
@@ -329,7 +329,7 @@ public class GeomMeshExporterTests
 
         model.VertexExtraSubversion.Should().Be(3);
         model.VertexExtras.Select(e => e.TagValue).Should().Equal(0xFF000000u, 0xFF000001u, 0xFF000002u, 0u, 0u, 0u);
-        // Lines 507 and 513: with no vertex IDs the ID is the index of the vertex in its GEOM.
+        // Lines 514 and 520: with no vertex IDs the ID is the index of the vertex in its GEOM.
         model.VertexExtras.Select(e => e.VertexId).Should().Equal(100u, 101u, 102u, 0u, 1u, 2u);
         model.Triangles[1].VertexIndices.Should().Equal((ushort)3, (ushort)4, (ushort)5);
         model.Triangles[1].GroupIndex.Should().Be(1);
@@ -341,16 +341,16 @@ public class GeomMeshExporterTests
     {
         var model = GeomMeshExporter.ToMs3d([Group("g", GeomTestMesh.Triangle())], TestRig.Create(), 1);
 
-        // Lines 540-546: U = (U + 1) / 2, V as stored.
+        // Lines 540-545: U = (U + 1) / 2, V as stored.
         model.Triangles[0].TextureCoordinates.Should().Equal(new Vector2(0.25f, 0.75f), new Vector2(0.375f, 0.75f), new Vector2(0.5f, 0.75f));
     }
 
     [Fact]
     public void ToMs3d_JoinedGroup_RemapsTheBonesAsAppendMesh()
     {
-        // AppendMesh (GEOM.cs lines 1817-1866): the joined list is ROOT, Spine0 (the first mesh), then Head (the hash
+        // AppendMesh (GEOM.cs lines 1817-1868): the joined list is ROOT, Spine0 (the first mesh), then Head (the hash
         // of the second mesh that the list lacks). An assignment with weight 0 becomes 0, so the last vertex, whose
-        // bone 0 has weight 0, gets bone 0 = ROOT, which the MS3D export translates (MS3D.cs line 465) to joint 0.
+        // bone 0 has weight 0, gets bone 0 = ROOT, which the MS3D export translates (MS3D.cs line 469) to joint 0.
         var first = GeomTestMesh.Triangle();
         first.BoneHashes.Clear();
         first.BoneHashes.AddRange([TestRig.Hash("b__ROOT__"), TestRig.Hash("b__Spine0__")]);
@@ -426,7 +426,7 @@ public class GeomMeshExporterTests
     [Fact]
     public void ToMs3d_JointColours_RepeatAfter216()
     {
-        // Lines 615-631 give 6 steps for each of r, g and b (1, 0.8, 0.6, 0.4, 0.2 and the float rest of 1 - 5 * 0.2,
+        // Lines 618-631 give 6 steps for each of r, g and b (1, 0.8, 0.6, 0.4, 0.2 and the float rest of 1 - 5 * 0.2,
         // which is not below 0): 216 colours. Legacy gives later joints none; the port repeats them.
         var table = GeomMeshExporter.JointColorTable();
         table.Should().HaveCount(216);
@@ -506,7 +506,7 @@ public class GeomMeshExporterTests
     public void EulerOf_QuarterTurnAboutY_ClampsTheSine()
     {
         // (0, 1, 0, 1) is scaled to y = w = sqrt(0.5) in double; r21 = -2(xz - wy) = 2wy is 1 within one rounding,
-        // and the clamp of Geometry.cs lines 1101-1102 keeps a value a hair above 1 at 1, so the angle is pi/2 and
+        // and the clamp of Geometry.cs lines 1102-1103 keeps a value a hair above 1 at 1, so the angle is pi/2 and
         // not NaN.
         var e = GeomMeshExporter.EulerOf(0f, 1f, 0f, 1f);
 
@@ -523,6 +523,29 @@ public class GeomMeshExporterTests
         // (0.5, 0, 0, 0.5): legacy Balance takes m = 0.25 and sets w = sqrt(0.75), a quaternion of length 0.9 for an
         // angle of 60 degrees; the port scales it to 90 degrees (planned difference).
         GeomMeshExporter.EulerOf(0.5f, 0f, 0f, 0.5f).X.Should().BeApproximately((float)(Math.PI / 2), 1e-6f);
+    }
+
+    [Fact]
+    public void Export_NamesOfAMillionChars_AreCutInTheMessages()
+    {
+        string name = new('x', 1_000_000);
+        string cut = $"'{new string('x', 40)}...'";
+        Action[] exports =
+        [
+            () => GeomMeshExporter.ToObj([Group(name, GeomTestMesh.Triangle(usages: [1, 2, 3, 3, 7, 4, 5, 6]))], 0, true),
+            () => GeomMeshExporter.ToObj([Group(name + " b", GeomTestMesh.Triangle())], 0, false),
+            () => GeomMeshExporter.ToObj([Group(name, GeomTestMesh.Triangle()), Group(name, GeomTestMesh.Triangle())], 0, false),
+            () => GeomMeshExporter.ToMs3d([Group(name, GeomTestMesh.Triangle())], TestRig.Create(), 0),
+            () => GeomMeshExporter.ToMs3d([Group("a", GeomTestMesh.Triangle())], RigWith(TestRig.Bone(name, -1)), 0),
+            () => GeomMeshExporter.ToMs3d([Group("a", GeomTestMesh.Triangle())], RigWith(TestRig.Bone(name, 7)), 0),
+        ];
+
+        foreach (var export in exports)
+        {
+            var message = export.Should().Throw<ArgumentException>().Which.Message;
+            message.Should().Contain(cut);
+            message.Length.Should().BeLessThan(300);
+        }
     }
 
     private static RigResource RigWith(RigBone bone)

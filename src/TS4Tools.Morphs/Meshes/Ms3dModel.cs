@@ -39,7 +39,7 @@ public sealed class Ms3dModel
     public List<Ms3dMaterial> Materials { get; } = [];
 
     /// <summary>The frames per second of the animation. A new model has 24, as a model of MorphMaker.</summary>
-    // Source: legacy_references/TS4MorphMaker/src/MS3D.cs lines 598-600
+    // Source: legacy_references/TS4MorphMaker/src/MS3D.cs line 598
     public float AnimationFps { get; set; } = 24f;
 
     /// <summary>The current time of the animation.</summary>

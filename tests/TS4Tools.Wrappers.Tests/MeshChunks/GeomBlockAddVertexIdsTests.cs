@@ -26,12 +26,12 @@ public class GeomBlockAddVertexIdsTests
         [GeomBlock.Version5, GeomBlock.Version12, GeomBlock.Version13, GeomBlock.Version14, GeomBlock.Version15];
 
     /// <summary>
-    /// Builds a chunk with three vertices of the given formats, one face, one bone hash, one TGI entry and the empty
-    /// lists of the version. A VertexID element of vertex i holds <paramref name="ids"/>[i] (0 when no IDs are given).
+    /// Builds a chunk with three vertices of the given formats (or <paramref name="vertexCount"/> = 0 vertices and no
+    /// face index), one face, one bone hash, one TGI entry and the empty lists of the version. A VertexID element of
+    /// vertex i holds <paramref name="ids"/>[i] (0 when no IDs are given).
     /// </summary>
-    private static byte[] Build(uint version, uint[] usages, uint[]? ids = null)
+    private static byte[] Build(uint version, uint[] usages, uint[]? ids = null, int vertexCount = 3)
     {
-        const int vertexCount = 3;
         using var ms = new MemoryStream();
         using var w = new BinaryWriter(ms);
 
@@ -48,7 +48,7 @@ public class GeomBlockAddVertexIdsTests
         w.Write(usages.Length);
         foreach (uint usage in usages)
         {
-            // Data type and size of each usage (s4pi GEOM.cs lines 256-310; weights are 4 floats in version 5)
+            // Data type and size of each usage (s4pi GEOM.cs lines 256-311; weights are 4 floats in version 5)
             (uint type, byte size) = usage switch
             {
                 1 or 2 => (1u, (byte)12),
@@ -87,7 +87,14 @@ public class GeomBlockAddVertexIdsTests
         }
 
         w.Write(1); w.Write((byte)2);           // one face index size: 2 bytes
-        w.Write(3); w.Write((ushort)0); w.Write((ushort)1); w.Write((ushort)2);
+        if (vertexCount == 0)
+        {
+            w.Write(0);
+        }
+        else
+        {
+            w.Write(3); w.Write((ushort)0); w.Write((ushort)1); w.Write((ushort)2);
+        }
 
         if (version == GeomBlock.Version5)
         {
@@ -239,11 +246,11 @@ public class GeomBlockAddVertexIdsTests
 
         var action = block.AddVertexIds;
 
+        block.GetVertexIdRefusal().Should().StartWith("The GEOM has no vertex formats");
         action.Should().Throw<InvalidOperationException>().WithMessage(
-            "GEOM: VertexFormats is null (a new GeomBlock has none). A format list with the VertexID entry alone is a " +
-            "form that neither the game nor TS4 MorphMaker makes: every game GEOM with the entry has it after its " +
-            "weights entry, and MorphMaker adds it only to a base mesh, with more than 3 vertex formats. Load a base " +
-            "mesh GEOM, then call AddVertexIds.");
+            "AddVertexIds adds no VertexID entry. The GEOM has no vertex formats (a new GeomBlock has none). A format " +
+            "list with the VertexID entry alone is a form that neither the game nor TS4 MorphMaker makes: MorphMaker " +
+            "numbers only a base mesh read from a file, with more than 3 vertex formats. Load a base mesh GEOM.");
         block.VertexFormats.Should().BeNull();
         block.Vertices.Should().BeNull();
     }
@@ -261,10 +268,139 @@ public class GeomBlockAddVertexIdsTests
             var action = block.AddVertexIds;
 
             action.Should().Throw<InvalidOperationException>().WithMessage(
-                $"GEOM: VertexFormats has {usages.Length} entries, so the GEOM is not a base mesh (a base mesh has " +
-                "more than 3). The vertex-ID tool of TS4 MorphMaker adds a VertexID entry only to a base mesh, and " +
-                "AddVertexIds makes only the forms of the game and of MorphMaker. Call AddVertexIds on a base mesh GEOM.");
+                $"AddVertexIds adds no VertexID entry. The GEOM is not a base mesh: it has {usages.Length} vertex " +
+                "formats, and a base mesh has more than 3. The vertex-ID tool of TS4 MorphMaker numbers only a base " +
+                "mesh, and a morph mesh (position, normal and vertex ID) gets no new IDs.");
             block.Serialize().ToArray().Should().Equal(data);
         }
+    }
+
+    [Theory]
+    [MemberData(nameof(Versions))]
+    public void AGeomWithTwoWeightsEntries_IsRefused_AndNotChanged(uint version)
+    {
+        // insertVertexIDinFormatList (GEOM.cs lines 1989-2014) inserts an entry after each weights entry into an
+        // array with room for one, so MorphMaker throws for this list and makes no form of it.
+        uint[] usages = [1, 2, 3, 4, 5, 4, 5, 6];
+        var data = Build(version, usages);
+        var block = new GeomBlock(data);
+
+        var action = block.AddVertexIds;
+
+        action.Should().Throw<InvalidOperationException>().WithMessage(
+            "AddVertexIds adds no VertexID entry. The GEOM has 2 weights entries in its vertex formats. The VertexID " +
+            "entry goes right after the weights entry, and the vertex-ID tool of TS4 MorphMaker fails for a GEOM with " +
+            "more than one; no game GEOM has such a list either.");
+        block.Serialize().ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void EveryFormatList_OfUpTo6Entries_GetsTheEntryExactlyWhereLegacyPutsIt()
+    {
+        // Every sequence of 0 to 6 usages over the 8 values of GeomUsageType (299,593 lists), as a version 0x0E GEOM
+        // with no vertex. The oracle is a port of the legacy lines on an int array; AddVertexIds must take exactly the
+        // lists for which the oracle gives a list and that have no VertexID entry (it does not renumber), and give
+        // that list. GetVertexIdRefusal must be null exactly where the oracle gives a list.
+        uint[] values = [.. Enum.GetValues<GeomUsageType>().Select(u => (uint)u)];
+        values.Should().HaveCount(8);
+        int cases = 0, taken = 0, disagreements = 0;
+        var examples = new List<string>();
+
+        foreach (uint[] usages in AllLists(values, 6))
+        {
+            cases++;
+            var data = Build(GeomBlock.Version14, usages, vertexCount: 0);
+            var block = new GeomBlock(data);
+            int[]? legacy = LegacyAddIdNumbersFormats([.. usages.Select(u => (int)u)]);
+            int[]? expected = usages.Contains(VertexId) ? null : legacy;
+
+            bool refusalAgrees = (block.GetVertexIdRefusal() is null) == (legacy is not null);
+            int[]? actual;
+            try
+            {
+                block.AddVertexIds();
+                actual = [.. Usages(block).Select(u => (int)u)];
+                taken++;
+                // The new form must also serialize and read back as the same list
+                var again = new GeomBlock(block.Serialize().Span);
+                if (!Usages(again).SequenceEqual(Usages(block)))
+                    actual = null;
+            }
+            catch (InvalidOperationException)
+            {
+                actual = block.Serialize().ToArray().AsSpan().SequenceEqual(data) ? null : [-1];
+            }
+
+            bool same = actual is null ? expected is null : expected is not null && actual.SequenceEqual(expected);
+            if (!same || !refusalAgrees)
+            {
+                disagreements++;
+                if (examples.Count < 10)
+                    examples.Add($"[{string.Join(",", usages)}]: expected [{string.Join(",", expected ?? [])}], " +
+                        $"got [{string.Join(",", actual ?? [])}], refusal agrees: {refusalAgrees}");
+            }
+        }
+
+        cases.Should().Be(299_593);
+        taken.Should().Be(109_728);
+        disagreements.Should().Be(0, string.Join("; ", examples));
+    }
+
+    /// <summary>Every sequence of 0 to <paramref name="maxLength"/> items over <paramref name="values"/>.</summary>
+    private static IEnumerable<uint[]> AllLists(uint[] values, int maxLength)
+    {
+        for (int length = 0; length <= maxLength; length++)
+        {
+            var digits = new int[length];
+            while (true)
+            {
+                yield return [.. digits.Select(d => values[d])];
+                int k = length - 1;
+                while (k >= 0 && ++digits[k] == values.Length)
+                    digits[k--] = 0;
+                if (k < 0)
+                    break;
+            }
+        }
+    }
+
+    /// <summary>
+    /// The format list after AddIDNumbers of TS4 MorphMaker for a GEOM with no vertex, or null where it throws. A
+    /// direct port of legacy_references/TS4MorphMaker/src/GEOM.cs on an array of usages: isBase (lines 246-249),
+    /// AddIDNumbers (lines 1962-1963), hasVertexIDs (lines 265-271: false here, because the ID array of a GEOM with no
+    /// vertex is empty) and insertVertexIDinFormatList (lines 1989-2014).
+    /// </summary>
+    private static int[]? LegacyAddIdNumbersFormats(int[] vertexFormatList)
+    {
+        if (!(vertexFormatList.Length > 3))
+            return null;                                       // line 1962: MeshException
+        if (Array.IndexOf(vertexFormatList, 10) >= 0)
+            return vertexFormatList;                           // line 1991
+        var newFormat = new int[vertexFormatList.Length + 1];
+        if (Array.IndexOf(vertexFormatList, 5) >= 0)
+        {
+            int ind = 0;
+            for (int i = 0; i < vertexFormatList.Length; i++)
+            {
+                if (ind >= newFormat.Length)
+                    return null;                               // line 1998: IndexOutOfRangeException
+                newFormat[ind] = vertexFormatList[i];
+                ind += 1;
+                if (vertexFormatList[i] == 5)
+                {
+                    if (ind >= newFormat.Length)
+                        return null;                           // line 2002: IndexOutOfRangeException
+                    newFormat[ind] = 10;
+                    ind += 1;
+                }
+            }
+        }
+        else
+        {
+            Array.Copy(vertexFormatList, newFormat, vertexFormatList.Length);
+            newFormat[vertexFormatList.Length] = 10;
+        }
+
+        return newFormat;
     }
 }

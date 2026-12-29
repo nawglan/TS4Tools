@@ -34,6 +34,21 @@ public class ObjReaderTests
 
     private const string ThreeVertices = "v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvn 0 0 1\nvn 0 1 0\n";
 
+    [Fact]
+    public void Read_GroupNameAndFieldOfAMillionChars_AreCutInTheMessage()
+    {
+        string name = new('g', 1_000_000);
+        string field = new('7', 1_000_000);
+
+        var badCorner = ReadFails($"v 0 0 0\ng {name}\nf 1/1/1/1{field} 1 1\n");
+        var badNumber = ReadFails($"g {name}\nv 0 0 x{field}\n");
+
+        badCorner.Message.Should().Contain($"'1/1/1/1{new string('7', 33)}...'");
+        badNumber.Message.Should().Contain($"'x{new string('7', 39)}...'");
+        badCorner.Message.Length.Should().BeLessThan(300);
+        badNumber.Message.Length.Should().BeLessThan(300);
+    }
+
     private static ObjMesh Read(string text) => ObjReader.Read(new MemoryStream(Encoding.UTF8.GetBytes(text)));
 
     private static MeshFileException ReadFails(string text)
@@ -290,7 +305,7 @@ public class ObjReaderTests
     [Fact]
     public void Read_FacesBeforeTheElementsThatTheyName_Read()
     {
-        // Legacy resolves a positive index after the whole file is read (OBJ.cs lines 135-169), so a face may name
+        // Legacy resolves a positive index after the whole file is read (OBJ.cs lines 135-168), so a face may name
         // a vertex, texture coordinate or normal of a later line.
         var mesh = Read("f 1/1/1 2/2/1 3/1/2\nf 3 2 1\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvn 0 0 1\nvn 0 1 0\n");
 

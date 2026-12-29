@@ -1,6 +1,6 @@
 // Source: legacy_references/TS4MorphMaker/src/GEOM.cs lines 3364-3368 (IsEqual: |x - y| < 1e-4 in float), used
 // by position.Equals (lines 2194-2197), normal.Equals (lines 2273-2276) and uv.Equals (lines 2346-2349), which
-// AddIDNumbers (lines 1960-1987) and the vertex split of GEOMsFromMS3D (lines 1039-1063, vertexData.Equals at lines
+// AddIDNumbers (lines 1960-1987) and the vertex split of GEOMsFromMS3D (lines 1040-1064, vertexData.Equals at lines
 // 2057-2060) call. Legacy finds the first earlier vertex that is equal with a scan of every earlier vertex.
 //
 // Planned difference from legacy: the scan is O(n^2). This grid gives the same first match, in about linear time
@@ -20,7 +20,7 @@
 // - Each list (a cell, the list of points with no cell, the list of all points) holds its indices in ascending
 //   order, whatever the order of the adds. So the first index of a list that passes is the smallest one of that
 //   list that passes, and the scan of a list stops there, as the legacy scan stops at its first match (GEOM.cs
-//   lines 1970-1976 and 1047-1054: break). The scan of a list also stops at the first index that is not below the
+//   lines 1970-1978 and 1047-1054: break). The scan of a list also stops at the first index that is not below the
 //   best index found in an earlier list, because no later index of the list can be smaller. The smallest of the
 //   results of the lists is the smallest index of all candidates that passes.
 //

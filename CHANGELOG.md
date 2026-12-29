@@ -688,11 +688,13 @@ The files of external edits and the commands that open a folder or a page (#377)
   `MeshFileException` with neither. There is no `ts4tools` command yet (#143).
   `docs/agent-guide.md`, "Mesh files (OBJ and MS3D)", has a sample and the rules.
 
-- New API for #141. `GeomBlock.AddVertexIds()` adds a vertex ID entry to the vertex formats of a base mesh GEOM
-  (more than 3 vertex formats), after the weights entry or, with no weights entry, at the end, and a vertex ID of 0 to
-  every vertex. It throws `InvalidOperationException` for a GEOM that has the entry, a GEOM with no vertex format list
-  (a new `GeomBlock`) and a GEOM with 3 vertex formats or fewer (the new constant `GeomBlock.MorphMeshFormatCount`).
-  Set the IDs with `VertexIDElement.Id`, or call `GeomVertexIds.AddIdNumbers`.
+- New API for #141. `GeomBlock.GetVertexIdRefusal()` gives the reason why the vertex-ID tool cannot number a GEOM, or
+  null: a GEOM with no vertex format list (a new `GeomBlock`), a GEOM with 3 vertex formats or fewer (not a base mesh),
+  and a GEOM with no vertex ID entry and more than one weights entry are refused. `GeomBlock.AddVertexIds()` adds a
+  vertex ID entry to the vertex formats of a GEOM that this rule takes, after the weights entry or, with no weights
+  entry, at the end, and a vertex ID of 0 to every vertex. It throws `InvalidOperationException` for a GEOM that has
+  the entry and for each GEOM that the rule refuses, with the reason. Set the IDs with `VertexIDElement.Id`, or call
+  `GeomVertexIds.AddIdNumbers`.
 
 ## 0.7.0
 

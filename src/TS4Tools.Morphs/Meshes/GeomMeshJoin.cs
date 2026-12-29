@@ -1,6 +1,6 @@
 // Source: legacy_references/TS4MorphMaker/src/GEOM.cs lines 1791-1958 (AppendMesh), with the accessors that the
 // exports read: getVertexID, getPosition, getNormal, getUV, getBones, getBoneWeights and getTagval (lines 625-660),
-// getFaceIndices (lines 661-664), hasUVset (lines 542-545), hasVertexIDs and hasTags (lines 265-270 and 318-324),
+// getFaceIndices (lines 661-664), hasUVset (lines 542-545), hasVertexIDs and hasTags (lines 265-271 and 318-324),
 // and the weight reading of Bones.ReadWeights (lines 2423-2448).
 //
 // Legacy builds one joined GEOM; this class gives the arrays of that GEOM that the exports read, without a GEOM.
@@ -240,5 +240,5 @@ internal sealed class GeomMeshJoin
         block.VertexFormats?.Formats.Any(f => f.Usage == usage) ?? false;
 
     private ArgumentException Error(int blockIndex, string text) =>
-        new($"GEOM {blockIndex} of group '{Group.Name}' {text}.");
+        new($"GEOM {blockIndex} of group '{MessageText.Quote(Group.Name)}' {text}.");
 }

@@ -1,4 +1,4 @@
-// Source: legacy_references/TS4MorphMaker/src/MS3D.cs lines 30-37 (the limits of the format), lines 236-341
+// Source: legacy_references/TS4MorphMaker/src/MS3D.cs lines 32-37 (the limits of the format), lines 236-341
 // (the read constructor, which checks nothing) and lines 343-423 (Write, which checks nothing).
 // Legacy has no counterpart for these rules: it reads any value and writes any state. The reader and the writer
 // share them here, so that the writer refuses exactly what the reader refuses (DECISIONS.md D-0025). Each rule

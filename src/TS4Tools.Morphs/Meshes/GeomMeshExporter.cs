@@ -1,14 +1,14 @@
 // Source: legacy_references/TS4MorphMaker/src/OBJ.cs lines 349-392 (the constructor OBJ(GEOM[], int, bool,
-// string[])) with Face(int[], int) at lines 955-966 and UV(float[], bool) at lines 780-790 (the V flip), and
+// string[])) with Face(int[], int) at lines 955-966 and UV(float[], bool) at lines 780-791 (the V flip), and
 // legacy_references/TS4MorphMaker/src/MS3D.cs lines 425-634 (the constructor MS3D(GEOM[], RIG, int, string[])) with
 // the Comment constructor from a GEOM at lines 1057-1075, TranslateBone at lines 1339-1346 and the Joint constructor
-// at lines 942-966. The joint rotation is Quaternion.toEuler of legacy_references/TS4MorphMaker/src/Geometry.cs lines
+// at lines 944-966. The joint rotation is Quaternion.toEuler of legacy_references/TS4MorphMaker/src/Geometry.cs lines
 // 1096-1108 applied to RIG.Bone.LocalRotation (RIG.cs lines 285 and 336-340); the joint position is
 // RIG.Bone.PositionVector (RIG.cs line 283). Both are the local values that the rig stores, which RigBone.Orientation
 // and RigBone.Position give. GEOM.MTNF.chunkSize and toDataArray (GEOM.cs lines 3102-3105 and 3294-3335) give the
 // shader lines of the group comment.
 //
-// Callers in MorphMaker: the head export (MakeBGEO.cs lines 45-115: the four LOD meshes as four groups, UV set 0 or
+// Callers in MorphMaker: the head export (MakeBGEO.cs lines 46-118: the four LOD meshes as four groups, UV set 0 or
 // 1, vertex IDs on), the body export (MakeDMAP.cs lines 38-108: the body and the head joined into one group, UV set
 // 1, no vertex IDs) and the vertex-ID tool (MakeBGEO.cs lines 340-366). The GEOMs and the rig come from the caller
 // here; MorphMaker takes them from resources embedded in the program, which this library does not hold.
@@ -97,7 +97,7 @@ public static class GeomMeshExporter
         {
             var join = GeomMeshJoin.Create(group, uvSet, bones: false);
             if (includeVertexIds && join.VertexIds is null)
-                throw new ArgumentException($"Group '{group.Name}' has no vertex IDs, and the export asks for them.", nameof(groups));
+                throw new ArgumentException($"Group '{MessageText.Quote(group.Name)}' has no vertex IDs, and the export asks for them.", nameof(groups));
 
             for (int i = 0; i < join.Positions.Count; i++)
             {
@@ -154,17 +154,17 @@ public static class GeomMeshExporter
 
         var joins = groups.Select(g => GeomMeshJoin.Create(g, uvSet, bones: true)).ToList();
 
-        // Source: legacy_references/TS4MorphMaker/src/MS3D.cs lines 442-459
+        // Source: legacy_references/TS4MorphMaker/src/MS3D.cs lines 442-457
         long totalVertices = 0, totalTriangles = 0;
         foreach (var join in joins)
         {
             if (join.Positions.Count > Ms3dRules.MaxCount)
                 throw new ArgumentException(
-                    $"Group '{join.Group.Name}' has {join.Positions.Count} vertices, more than the {Ms3dRules.MaxCount} of an MS3D file.",
+                    $"Group '{MessageText.Quote(join.Group.Name)}' has {join.Positions.Count} vertices, more than the {Ms3dRules.MaxCount} of an MS3D file.",
                     nameof(groups));
             if (join.Faces.Count > Ms3dRules.MaxCount)
                 throw new ArgumentException(
-                    $"Group '{join.Group.Name}' has {join.Faces.Count} triangles, more than the {Ms3dRules.MaxCount} of an MS3D file.",
+                    $"Group '{MessageText.Quote(join.Group.Name)}' has {join.Faces.Count} triangles, more than the {Ms3dRules.MaxCount} of an MS3D file.",
                     nameof(groups));
             totalVertices += join.Positions.Count;
             totalTriangles += join.Faces.Count;
@@ -193,7 +193,7 @@ public static class GeomMeshExporter
             var group = new Ms3dGroup(join.Group.Name);
             foreach (var (a, b, c) in join.Faces)
             {
-                // Source: legacy_references/TS4MorphMaker/src/MS3D.cs lines 527-562 and 710-719
+                // Source: legacy_references/TS4MorphMaker/src/MS3D.cs lines 527-561 and 710-719
                 var triangle = new Ms3dTriangle { GroupIndex = (byte)m };
                 int[] corners = [a, b, c];
                 for (int k = 0; k < 3; k++)
@@ -222,16 +222,16 @@ public static class GeomMeshExporter
         for (int i = 0; i < references.Length; i++)
             model.Vertices[i].ReferenceCount = (byte)Math.Min(references[i], byte.MaxValue);
 
-        // Source: legacy_references/TS4MorphMaker/src/MS3D.cs lines 578-596
+        // Source: legacy_references/TS4MorphMaker/src/MS3D.cs lines 578-595
         model.CommentSubversion = 1;
         for (int m = 0; m < joins.Count; m++)
             model.GroupComments.Add(new Ms3dComment(m, GroupComment(joins[m])));
 
-        // Source: legacy_references/TS4MorphMaker/src/MS3D.cs lines 601-605
+        // Source: legacy_references/TS4MorphMaker/src/MS3D.cs lines 601-606
         foreach (var bone in rigBones)
             model.Joints.Add(MakeJoint(rig, bone));
 
-        // Source: legacy_references/TS4MorphMaker/src/MS3D.cs lines 613-631
+        // Source: legacy_references/TS4MorphMaker/src/MS3D.cs lines 615-631
         model.JointExtraSubversion = 1;
         var colors = JointColorTable();
         for (int i = 0; i < model.Joints.Count; i++)
@@ -251,7 +251,7 @@ public static class GeomMeshExporter
           (name.Contains("CAS_", StringComparison.Ordinal) &&
            (name.Contains("Lip", StringComparison.Ordinal) || name.Contains("Brow", StringComparison.Ordinal))));
 
-    // Source: legacy_references/TS4MorphMaker/src/MS3D.cs lines 462-525
+    // Source: legacy_references/TS4MorphMaker/src/MS3D.cs lines 464-525
     private static void AddVertex(Ms3dModel model, GeomMeshJoin join, int i, Dictionary<uint, byte> jointOf, int subversion)
     {
         byte[] bones = join.Bones![i];
@@ -289,7 +289,7 @@ public static class GeomMeshExporter
     }
 
     // Source: legacy_references/TS4MorphMaker/src/MS3D.cs lines 1057-1075 (with the TGI form of TGI.cs line 187, cut
-    // to "TTTTTTTT GGGGGGGG IIIIIIIIIIIIIIII" by lines 1066-1067) and the FVF count of lines 586-594
+    // to "TTTTTTTT GGGGGGGG IIIIIIIIIIIIIIII" by line 1066) and the FVF count of lines 586-593
     internal static string GroupComment(GeomMeshJoin join)
     {
         var inv = CultureInfo.InvariantCulture;
@@ -322,7 +322,7 @@ public static class GeomMeshExporter
     /// parameter count), four words for each parameter, then the values of the parameters in order, which legacy
     /// reads one after the other from the end of the parameter list.
     /// </summary>
-    // Source: legacy_references/TS4MorphMaker/src/GEOM.cs lines 3102-3105 (chunkSize), 3163-3199 (the read) and
+    // Source: legacy_references/TS4MorphMaker/src/GEOM.cs lines 3102-3105 (chunkSize), 3163-3204 (the read) and
     // 3294-3335 (toDataArray)
     private static (long Size, uint[] Words) ShaderWords(GeomMeshJoin join)
     {
@@ -331,7 +331,7 @@ public static class GeomMeshExporter
             return (0, []);
 
         ArgumentException Bad(string text) =>
-            new($"The MTNF of GEOM 0 of group '{join.Group.Name}' {text}, so its comment cannot be written.");
+            new($"The MTNF of GEOM 0 of group '{MessageText.Quote(join.Group.Name)}' {text}, so its comment cannot be written.");
 
         if (data.Length < 16)
             throw Bad($"has {data.Length} bytes, less than its header of 16");
@@ -352,7 +352,7 @@ public static class GeomMeshExporter
         return (16L + (paramCount * 16L) + dataSize, words);
     }
 
-    // Source: legacy_references/TS4MorphMaker/src/MS3D.cs lines 942-966
+    // Source: legacy_references/TS4MorphMaker/src/MS3D.cs lines 944-966
     private static Ms3dJoint MakeJoint(RigResource rig, RigBone bone)
     {
         // Source: legacy_references/TS4MorphMaker/src/RIG.cs line 276
@@ -361,7 +361,7 @@ public static class GeomMeshExporter
         {
             if (bone.ParentBoneIndex >= rig.Bones.Count || rig.Bones[bone.ParentBoneIndex] is null)
                 throw new ArgumentException(
-                    $"Rig bone '{bone.Name}' has the parent index {bone.ParentBoneIndex}, but the rig has {rig.Bones.Count} bones.",
+                    $"Rig bone '{MessageText.Quote(bone.Name)}' has the parent index {bone.ParentBoneIndex}, but the rig has {rig.Bones.Count} bones.",
                     nameof(rig));
             parentName = rig.Bones[bone.ParentBoneIndex].Name;
         }
@@ -372,7 +372,7 @@ public static class GeomMeshExporter
         var p = bone.Position;
         if (!float.IsFinite(o.X) || !float.IsFinite(o.Y) || !float.IsFinite(o.Z) || !float.IsFinite(o.W) ||
             !float.IsFinite(p.X) || !float.IsFinite(p.Y) || !float.IsFinite(p.Z))
-            throw new ArgumentException($"Rig bone '{bone.Name}' has a position or orientation that is not finite.", nameof(rig));
+            throw new ArgumentException($"Rig bone '{MessageText.Quote(bone.Name)}' has a position or orientation that is not finite.", nameof(rig));
 
         return new Ms3dJoint(bone.Name, parentName)
         {
@@ -383,10 +383,10 @@ public static class GeomMeshExporter
 
     private static void CheckJointName(string name, string what, string bone)
     {
-        CheckUtf8(name, $"The {what} of rig bone '{bone}'", "an MS3D joint", paramName: null);
+        CheckUtf8(name, $"The {what} of rig bone '{MessageText.Quote(bone)}'", "an MS3D joint", paramName: null);
         if (name.Contains('\0', StringComparison.Ordinal) || Encoding.UTF8.GetByteCount(name) > Ms3dText.NameSize)
             throw new ArgumentException(
-                $"The {what} of rig bone '{bone}' has more than {Ms3dText.NameSize} UTF-8 bytes or a NUL char, which an MS3D joint cannot hold.");
+                $"The {what} of rig bone '{MessageText.Quote(bone)}' has more than {Ms3dText.NameSize} UTF-8 bytes or a NUL char, which an MS3D joint cannot hold.");
     }
 
     // Encoding.UTF8 replaces a lone surrogate with U+FFFD, so the byte count of the checks above does not see it:
@@ -435,7 +435,7 @@ public static class GeomMeshExporter
     }
 
     /// <summary>The 216 joint colours of legacy, in its order.</summary>
-    // Source: legacy_references/TS4MorphMaker/src/MS3D.cs lines 615-631
+    // Source: legacy_references/TS4MorphMaker/src/MS3D.cs lines 618-631
     internal static List<Vector3> JointColorTable()
     {
         var colors = new List<Vector3>();
@@ -451,7 +451,7 @@ public static class GeomMeshExporter
         return colors;
     }
 
-    // Source: legacy_references/TS4MorphMaker/src/OBJ.cs lines 379-381 and 780-790
+    // Source: legacy_references/TS4MorphMaker/src/OBJ.cs lines 379-381 and 780-791
     private static Vector2 ObjUv(Vector2 uv, int uvSet)
     {
         float u = uvSet > 0 ? (uv.X + 1f) / 2f : uv.X;
@@ -472,12 +472,12 @@ public static class GeomMeshExporter
             var group = groups[g] ?? throw new ArgumentException($"Group {g} is null.", nameof(groups));
             if (group.Name.Length == 0 || group.Name.AsSpan().IndexOfAny(" \t\r\n") >= 0)
                 throw new ArgumentException(
-                    $"The name '{group.Name}' of group {g} is empty or has a space, a tab or a line break, which an OBJ group name cannot have.",
+                    $"The name '{MessageText.Quote(group.Name)}' of group {g} is empty or has a space, a tab or a line break, which an OBJ group name cannot have.",
                     nameof(groups));
             CheckUtf8(group.Name, $"The name of group {g}", "an OBJ file");
             if (!names.Add(group.Name))
                 throw new ArgumentException(
-                    $"Group {g} has the name '{group.Name}' of an earlier group; the groups of an OBJ file need different names.",
+                    $"Group {g} has the name '{MessageText.Quote(group.Name)}' of an earlier group; the groups of an OBJ file need different names.",
                     nameof(groups));
         }
     }
@@ -494,7 +494,7 @@ public static class GeomMeshExporter
             CheckUtf8(group.Name, $"The name of group {g}", "an MS3D group name");
             if (group.Name.Contains('\0', StringComparison.Ordinal) || Encoding.UTF8.GetByteCount(group.Name) > Ms3dText.NameSize)
                 throw new ArgumentException(
-                    $"The name '{group.Name}' of group {g} has more than {Ms3dText.NameSize} UTF-8 bytes or a NUL char, which an MS3D group name cannot hold.",
+                    $"The name '{MessageText.Quote(group.Name)}' of group {g} has more than {Ms3dText.NameSize} UTF-8 bytes or a NUL char, which an MS3D group name cannot hold.",
                     nameof(groups));
         }
     }

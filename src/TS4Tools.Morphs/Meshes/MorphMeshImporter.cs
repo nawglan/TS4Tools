@@ -1,8 +1,8 @@
-// Source: legacy_references/TS4MorphMaker/src/GEOM.cs lines 1149-1179 (GEOMsFromOBJ) with OBJ.cs lines 135-169
+// Source: legacy_references/TS4MorphMaker/src/GEOM.cs lines 1149-1179 (GEOMsFromOBJ) with OBJ.cs lines 135-168
 // (GroupPointArray), 606-609 (Sort), 668-682 (Group.CompareTo) and 1069-1161 (Point: equal and ordered by the
 // position index); GEOM.cs lines 975-1147 (GEOMsFromMS3D) with vertexData.Equals (lines 2057-2060), IsEqual (lines
 // 3364-3368), MS3D.Joint.JointName (MS3D.cs line 942) with TrimUnprintable (lines 1306-1337), and FNVhash.FNV32
-// (FNV.cs lines 64-74: ASCII bytes of the lower-case text), which FnvHash.Fnv32 gives.
+// (FNV.cs lines 64-75: ASCII bytes of the lower-case text), which FnvHash.Fnv32 gives.
 //
 // The caller in MorphMaker is BGEOgo_button_Click (MakeBGEO.cs lines 130-324). After the import of a morph OBJ it
 // drops an empty first group when the morph has one group more than the base mesh, and sorts the groups by vertex
@@ -122,7 +122,7 @@ public static class MorphMeshImporter
 
         bool hasIds = model.VertexExtras.Count == vertexCount && model.VertexExtras.All(e => e.VertexId is not null);
 
-        // The values that depend on the file vertex only. Source: GEOM.cs lines 1019-1031.
+        // The values that depend on the file vertex only. Source: GEOM.cs lines 1020-1028.
         var bones = new byte[vertexCount][];
         var weights = new byte[vertexCount][];
         for (int v = 0; v < vertexCount; v++)
@@ -149,7 +149,7 @@ public static class MorphMeshImporter
         return mesh;
     }
 
-    // Source: legacy_references/TS4MorphMaker/src/OBJ.cs lines 135-169 (GroupPointArray) and GEOM.cs lines 1155-1176
+    // Source: legacy_references/TS4MorphMaker/src/OBJ.cs lines 135-168 (GroupPointArray) and GEOM.cs lines 1155-1176
     private static MorphMeshGroup ObjGroupToMorph(ObjMesh obj, ObjGroup objGroup, bool hasIds)
     {
         var normalOf = new Dictionary<int, Vector3>();
@@ -193,13 +193,13 @@ public static class MorphMeshImporter
         return group;
     }
 
-    // Source: legacy_references/TS4MorphMaker/src/GEOM.cs lines 991-1070
+    // Source: legacy_references/TS4MorphMaker/src/GEOM.cs lines 990-1074
     private static MorphMeshGroup Ms3dGroupToMorph(Ms3dModel model, int groupIndex, byte[][] bones, byte[][] weights, bool hasIds)
     {
         var fileGroup = model.Groups[groupIndex];
         var triangleIndices = fileGroup.TriangleIndices;
 
-        // Source: GEOM.cs lines 991-1009: the vertices that the triangles of the group use, in vertex order, each
+        // Source: GEOM.cs lines 992-1009: the vertices that the triangles of the group use, in vertex order, each
         // with a slot that the first corner of the vertex fills.
         var used = new bool[model.Vertices.Count];
         foreach (ushort t in triangleIndices)
@@ -222,7 +222,7 @@ public static class MorphMeshImporter
         var group = new MorphMeshGroup(fileGroup.Name);
         var grid = new ToleranceGrid();
 
-        // Source: GEOM.cs lines 1011-1069
+        // Source: GEOM.cs lines 1014-1073
         foreach (ushort t in triangleIndices)
         {
             var triangle = model.Triangles[t];
