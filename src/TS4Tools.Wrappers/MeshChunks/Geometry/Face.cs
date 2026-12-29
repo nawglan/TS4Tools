@@ -90,7 +90,7 @@ public readonly struct GeomFace : IEquatable<GeomFace>
         if (VertexIndex0 > max || VertexIndex1 > max || VertexIndex2 > max)
             throw new InvalidOperationException(
                 $"GEOM face {this} has an index above {max}, the largest that {indexSize}-byte face indices store. " +
-                "Set GeomBlock.FaceIndexSize to a size that stores the index (1, 2 or 4 bytes).");
+                "Remove the face, or set GeomBlock.FaceIndexSize to a size that stores the index (2, or the size that the GEOM was loaded with).");
         WriteIndex(writer, VertexIndex0, indexSize);
         WriteIndex(writer, VertexIndex1, indexSize);
         WriteIndex(writer, VertexIndex2, indexSize);
@@ -256,6 +256,12 @@ public sealed class GeomFaceList
 /// </summary>
 internal static class GeomFaceIndexSize
 {
+    /// <summary>
+    /// The size that <see cref="GeomBlock.FaceIndexSize"/> accepts for every block: the size of all game GEOM and of
+    /// a GEOM that TS4 MorphMaker makes (legacy_references/TS4MorphMaker/src/GEOM.cs line 1122).
+    /// </summary>
+    public const byte Allowed = 2;
+
     /// <summary>Whether <paramref name="size"/> is 1, 2 or 4.</summary>
     public static bool IsValid(int size) => size is 1 or 2 or 4;
 

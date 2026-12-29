@@ -586,7 +586,7 @@ public class GeomBlockMorphMakerTests
         var action = () => block.Serialize();
 
         action.Should().Throw<InvalidOperationException>()
-            .WithMessage($"GEOM face Face(0, {index}, 0) has an index above {max}, the largest that {size}-byte face indices store. Set GeomBlock.FaceIndexSize to a size that stores the index (1, 2 or 4 bytes).");
+            .WithMessage($"GEOM face Face(0, {index}, 0) has an index above {max}, the largest that {size}-byte face indices store. Remove the face, or set GeomBlock.FaceIndexSize to a size that stores the index (2, or the size that the GEOM was loaded with).");
     }
 
     [Fact]
@@ -615,6 +615,97 @@ public class GeomBlockMorphMakerTests
 
         action.Should().Throw<ArgumentOutOfRangeException>();
         block.FaceIndexSize.Should().Be(2);
+    }
+
+    // Kept-only face index sizes (DECISIONS.md D-0026). All 192,010 game GEOM have size 2 and TS4 MorphMaker sets 2
+    // for a GEOM that it makes (GEOM.cs line 1122). The game tore a mesh with 4-byte indices in a test (version
+    // 1.130.87.1220, 2026-12-29). A block keeps 1 or 4 only when it was loaded with that size.
+
+    [Theory]
+    [InlineData((byte)1, new uint[] { 0x7F, 0x01, 0xFE })]
+    [InlineData((byte)4, new uint[] { 0x00012345, 0xFFFFFFFE, 7 })]
+    public void FaceIndexSize_KeptOnly_LoadedSize_GivesBackItsBytes_AfterAnEdit_AndAfterAChangeAwayAndBack(byte size, uint[] indices)
+    {
+        var data = Build(GeomBlock.Version12, faceIndexSize: size, faceIndices: indices).Data;
+        var block = new GeomBlock(data);
+        block.Serialize().ToArray().Should().Equal(data);
+
+        block.FaceIndexSize = 2;
+        block.FaceIndexSize = size;
+        block.Serialize().ToArray().Should().Equal(data, "the loaded size can be set again after another size");
+
+        block.Faces!.Add(new GeomFace(3, 4, 5));
+        var edited = block.Serialize().ToArray();
+        // The edited chunk is the loaded one with one face more: the index count grows by 3 and three indices of
+        // the loaded size follow the loaded ones.
+        int faces = Build(GeomBlock.Version12, faceIndexSize: size, faceIndices: indices).Counts["faces"];
+        int indexBytes = 3 * size;
+        BitConverter.ToInt32(edited, faces).Should().Be(6);
+        edited.AsSpan(faces + 4, indexBytes).ToArray().Should().Equal(data.AsSpan(faces + 4, indexBytes).ToArray());
+        edited.AsSpan(faces + 4 + indexBytes, indexBytes).ToArray().Should().Equal(size == 1
+            ? new byte[] { 3, 4, 5 }
+            : new byte[] { 3, 0, 0, 0, 4, 0, 0, 0, 5, 0, 0, 0 });
+        var again = new GeomBlock(edited);
+        again.FaceIndexSize.Should().Be(size);
+        again.Faces!.Faces.Should().Equal(new GeomFace(indices[0], indices[1], indices[2]), new GeomFace(3, 4, 5));
+    }
+
+    [Theory]
+    [InlineData((byte)1)]
+    [InlineData((byte)4)]
+    public void FaceIndexSize_KeptOnly_IsRefusedForANewBlock(byte size)
+    {
+        var block = new GeomBlock();
+
+        var action = () => block.FaceIndexSize = size;
+
+        action.Should().Throw<ArgumentOutOfRangeException>()
+            .WithMessage($"GEOM: FaceIndexSize is {size}. All GEOM resources of the game have face index size 2, and TS4 MorphMaker makes size 2. Size {size} is written only for a GEOM that was loaded with it*. Set FaceIndexSize to 2.*");
+        block.FaceIndexSize.Should().Be(2);
+    }
+
+    [Theory]
+    [InlineData((byte)2, (byte)1)]
+    [InlineData((byte)2, (byte)4)]
+    [InlineData((byte)1, (byte)4)]
+    [InlineData((byte)4, (byte)1)]
+    public void FaceIndexSize_KeptOnly_IsRefusedForABlockLoadedWithAnotherSize(byte loaded, byte size)
+    {
+        var block = new GeomBlock(Build(GeomBlock.Version12, faceIndexSize: loaded).Data);
+
+        var action = () => block.FaceIndexSize = size;
+
+        action.Should().Throw<ArgumentOutOfRangeException>()
+            .WithMessage($"GEOM: FaceIndexSize is {size}.*Size {size} is written only for a GEOM that was loaded with it*Set FaceIndexSize to 2.*");
+        block.FaceIndexSize.Should().Be(loaded);
+    }
+
+    [Fact]
+    public void FaceIndexSize_Four_RefusalNamesTheTestInTheGame()
+    {
+        var action = () => new GeomBlock().FaceIndexSize = 4;
+
+        action.Should().Throw<ArgumentOutOfRangeException>().WithMessage("*the game tore a mesh with 4-byte indices in a test*");
+    }
+
+    [Theory]
+    [InlineData((byte)1)]
+    [InlineData((byte)2)]
+    [InlineData((byte)4)]
+    public void FaceIndexSize_Two_IsAcceptedForEveryBlock(byte loaded)
+    {
+        var fresh = new GeomBlock { FaceIndexSize = 2 };
+        fresh.FaceIndexSize.Should().Be(2);
+
+        var block = new GeomBlock(Build(GeomBlock.Version12, faceIndexSize: loaded, faceIndices: [1, 2, 3]).Data);
+        block.FaceIndexSize = 2;
+
+        // A face of 2-byte indices: the count 3, then 1, 2 and 3 as 16-bit numbers
+        var written = block.Serialize().ToArray();
+        int faces = Build(GeomBlock.Version12, faceIndexSize: 2, faceIndices: [1, 2, 3]).Counts["faces"];
+        written[faces - 1].Should().Be(2);
+        written.AsSpan(faces, 10).ToArray().Should().Equal(3, 0, 0, 0, 1, 0, 2, 0, 3, 0);
+        new GeomBlock(written).FaceIndexSize.Should().Be(2);
     }
 
     [Fact]

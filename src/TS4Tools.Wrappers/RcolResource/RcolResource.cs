@@ -12,7 +12,10 @@ namespace TS4Tools.Wrappers;
 /// </summary>
 /// <remarks>
 /// A BOND resource (type 0x0355E0A6) can have the header layout of TS4 MorphMaker, which the reader takes first. See
-/// <see cref="HeaderLayout"/>. Every other type is read and written as s4pi does.
+/// <see cref="HeaderLayout"/>. For a GEOM (type 0x015A1849) and a BOND the writer refuses a form that neither the game
+/// nor TS4 MorphMaker gives to a new resource, unless the resource was loaded with it (DECISIONS.md D-0026): see
+/// <see cref="Version"/> and <see cref="HeaderLayout"/>. It also refuses a GEOM with another number of chunks than one,
+/// which the reader of a GEOM refuses (<see cref="AddChunk"/>). Every other type is read and written as s4pi does.
 /// </remarks>
 public sealed class RcolResource : TypedResource, IWriterCheck
 {
@@ -38,6 +41,10 @@ public sealed class RcolResource : TypedResource, IWriterCheck
     private int _publicChunksCount;
     private uint _unused;
     private RcolHeaderLayout _headerLayout;
+    // The version and the header layout that the reader gave at load; null for a new resource and for data that did
+    // not parse. The writer of a GEOM or a BOND takes a kept-only value only when it is the loaded one (D-0026).
+    private uint? _loadedVersion;
+    private RcolHeaderLayout? _loadedHeaderLayout;
     // Set by each edit of the header and of the lists (MarkEdited), and by AddChunkSilently, with which a wrapper
     // builds a default resource.
     private bool _edited;
@@ -55,6 +62,14 @@ public sealed class RcolResource : TypedResource, IWriterCheck
     /// The RCOL version.
     /// Source: GenericRCOLResource.cs line 42
     /// </summary>
+    /// <remarks>
+    /// For a GEOM (type 0x015A1849) or a BOND (type 0x0355E0A6) the writer refuses (<see cref="InvalidOperationException"/>,
+    /// when <see cref="TypedResource.Data"/> is read) a version other than 3, unless the resource was loaded with
+    /// exactly that version. All 192,010 GEOM and 2,036 BOND resources of the game have 3, and TS4 MorphMaker makes 3
+    /// (legacy_references/TS4MorphMaker/src/GEOM.cs line 1079, BOND.cs line 30), so every other version is kept only
+    /// (DECISIONS.md D-0026). The setter takes any value, so that the order of assignments does not matter (D-0025).
+    /// Every other RCOL type writes any version, as s4pi does.
+    /// </remarks>
     public uint Version
     {
         get => _version;
@@ -121,11 +136,19 @@ public sealed class RcolResource : TypedResource, IWriterCheck
     /// TS4 MorphMaker reads the header of a BOND as a ContexData header (legacy_references/TS4MorphMaker/src/BOND.cs
     /// lines 66-80): version, public, external, delay-load and object counts, then the three key lists and the
     /// object entries. All 2,036 BOND resources of the game and all sample mods hold the counts 3, 1, 0, 0, 1, which
-    /// both layouts read with the same bytes, so no game data decides. MorphMaker is the first reference for the
-    /// formats that it reads (DECISIONS.md D-0024), so the reader of a BOND takes
-    /// <see cref="RcolHeaderLayout.ContextData"/> when that layout reads the data to the end, and takes
-    /// <see cref="RcolHeaderLayout.Rcol"/> only for a BOND that it does not read, so that a BOND that s4pi or
-    /// TS4Tools 0.7.0 wrote still opens. The value keeps the layout that was read, so the writer writes it again.
+    /// both layouts read with the same bytes. MorphMaker is the first reference for the formats that it reads
+    /// (DECISIONS.md D-0024), so the reader of a BOND takes <see cref="RcolHeaderLayout.ContextData"/> when that layout
+    /// reads the data to the end, and takes <see cref="RcolHeaderLayout.Rcol"/> only for a BOND that it does not read,
+    /// so that a BOND that s4pi or TS4Tools 0.7.0 wrote still opens. The value keeps the layout that was read, so the
+    /// writer writes it again. In a test in the game (version 1.130.87.1220, 2026-12-29) the game read a BOND with one
+    /// external key in the ContexData layout.
+    /// </para>
+    /// <para>
+    /// <see cref="RcolHeaderLayout.Rcol"/> is kept only for a BOND (DECISIONS.md D-0026): the game and TS4 MorphMaker
+    /// have only the ContexData layout. The writer refuses (<see cref="InvalidOperationException"/>) a BOND with
+    /// <see cref="RcolHeaderLayout.Rcol"/> unless the resource was loaded with that layout. A new BOND has
+    /// <see cref="RcolHeaderLayout.ContextData"/>. A BOND loaded with <see cref="RcolHeaderLayout.Rcol"/> keeps it, can
+    /// change to <see cref="RcolHeaderLayout.ContextData"/>, and can change back.
     /// </para>
     /// <para>
     /// The ContexData reading keeps the checks of the s4pi reading. It also needs one public key and one object:
@@ -197,6 +220,8 @@ public sealed class RcolResource : TypedResource, IWriterCheck
         _chunks.Clear();
         IsValid = false;
         _headerLayout = RcolHeaderLayout.Rcol;
+        _loadedVersion = null;
+        _loadedHeaderLayout = null;
 
         if (data.Length < MinHeaderSize)
         {
@@ -207,6 +232,7 @@ public sealed class RcolResource : TypedResource, IWriterCheck
         if (!IsBond)
         {
             ParseRcolLayout(data);
+            RememberLoadedForm();
             return;
         }
 
@@ -222,12 +248,14 @@ public sealed class RcolResource : TypedResource, IWriterCheck
             _chunks.Add(new RcolChunkEntry(reading.ChunkKey, reading.Block, reading.BodyPosition, reading.BodyLength));
             _headerLayout = RcolHeaderLayout.ContextData;
             IsValid = true;
+            RememberLoadedForm();
             return;
         }
 
         try
         {
             ParseRcolLayout(data);
+            RememberLoadedForm();
         }
         catch (ResourceFormatException rcolError)
         {
@@ -239,6 +267,14 @@ public sealed class RcolResource : TypedResource, IWriterCheck
     }
 
     private bool IsBond => Key.ResourceType == BondBlock.TypeId;
+
+    private bool IsGeom => Key.ResourceType == RcolConstants.Geom;
+
+    private void RememberLoadedForm()
+    {
+        _loadedVersion = _version;
+        _loadedHeaderLayout = _headerLayout;
+    }
 
     // What the ContexData reading of a BOND found. Keys holds the external keys, then the delay-load keys.
     private readonly record struct ContextDataReading(
@@ -495,6 +531,8 @@ public sealed class RcolResource : TypedResource, IWriterCheck
         else if (_headerLayout != RcolHeaderLayout.Rcol)
             throw new InvalidOperationException(
                 $"RCOL HeaderLayout {(int)_headerLayout} is not a member of RcolHeaderLayout. Set HeaderLayout to RcolHeaderLayout.Rcol or RcolHeaderLayout.ContextData.");
+        if (IsGeom || IsBond)
+            CheckMorphMakerForm();
 
         using var ms = new MemoryStream();
         using var writer = new BinaryWriter(ms);
@@ -586,6 +624,33 @@ public sealed class RcolResource : TypedResource, IWriterCheck
         return result;
     }
 
+    // Refuses a form of a GEOM or a BOND that neither the game nor TS4 MorphMaker writes for a new resource, unless the
+    // resource was loaded with it, and a GEOM that its reader refuses.
+    // Planned difference from legacy: s4pi (GenericRCOLResource.cs lines 104-140) writes any version, layout and chunk
+    // count. TS4 MorphMaker writes version 3 for a new GEOM and a new BOND (GEOM.cs line 1079, BOND.cs line 30), one
+    // chunk for a GEOM (GEOM.cs line 1082), and the ContexData header for a BOND (BOND.cs lines 96-105); it writes
+    // another version only when it copies a loaded GEOM (GEOM.cs line 783) or BOND (BOND.cs line 68). This writer refuses
+    // what MorphMaker cannot write, unless the resource was loaded with it (DECISIONS.md D-0026), and a GEOM with
+    // another number of chunks than one, which GeomResourceFactory refuses to read (D-0025).
+    private void CheckMorphMakerForm()
+    {
+        string type = IsGeom ? "GEOM" : "BOND";
+        if (_version != MorphMakerVersion && _version != _loadedVersion)
+            throw new InvalidOperationException(
+                $"{type}: Version is {_version}. All {type} resources of the game have RCOL version 3, and TS4 MorphMaker makes version 3. " +
+                $"Version {_version} is written only for a {type} that was loaded with it. Set Version to 3.");
+        if (IsGeom && _chunks.Count != 1)
+            throw new InvalidOperationException(
+                $"GEOM holds exactly one chunk, and this resource has {_chunks.Count}. The game and TS4 MorphMaker have one chunk in every GEOM, and the reader refuses another number. Add or remove chunks so that one remains.");
+        if (IsBond && _headerLayout == RcolHeaderLayout.Rcol && _loadedHeaderLayout != RcolHeaderLayout.Rcol)
+            throw new InvalidOperationException(
+                "BOND: HeaderLayout is Rcol. All BOND resources of the game have the ContextData layout, and TS4 MorphMaker makes that layout. " +
+                "The Rcol layout of s4pi is written only for a BOND that was loaded with it. Set HeaderLayout to RcolHeaderLayout.ContextData.");
+    }
+
+    // The RCOL version of every game GEOM and BOND, and of a new one in TS4 MorphMaker.
+    private const uint MorphMakerVersion = 3;
+
     // Refuses every state that the ContexData layout cannot write or that would read back with other values.
     private void CheckContextDataLayout()
     {
@@ -619,6 +684,13 @@ public sealed class RcolResource : TypedResource, IWriterCheck
     /// on serialization. Chunk references inside other blocks are not rewritten (legacy does not either).
     /// Source: GenericRCOLResource.cs ChunkEntryList.Add (lines 245-248), Resources/ChunkEntries (lines 676-704)
     /// </summary>
+    /// <remarks>
+    /// The list commands take any number of chunks, so that a GEOM can pass through another count between two edits.
+    /// The writer refuses (<see cref="InvalidOperationException"/>, when <see cref="TypedResource.Data"/> is read) a
+    /// GEOM (type 0x015A1849) with another number of chunks than one, because the reader of a GEOM refuses it
+    /// (DECISIONS.md D-0025), and a BOND in the ContexData layout with another number than one (see
+    /// <see cref="HeaderLayout"/>).
+    /// </remarks>
     /// <returns>The index of the new chunk.</returns>
     public int AddChunk(RcolTgiBlock tgi, RcolBlock block)
     {

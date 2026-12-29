@@ -16,7 +16,10 @@ public class GeomResourceFactoryTests
 
     private static byte[] BuildGeomRcol(uint chunkType = 0x015A1849, int chunkCount = 1)
     {
-        var rcol = new RcolResource(Key, ReadOnlyMemory<byte>.Empty);
+        // The writer refuses a GEOM with another number of chunks than one, so such data is built under another RCOL
+        // type: the bytes of the RCOL container do not depend on the type.
+        var buildKey = chunkCount == 1 ? Key : new ResourceKey(RcolConstants.Modl, 0, 0x99);
+        var rcol = new RcolResource(buildKey, ReadOnlyMemory<byte>.Empty);
         for (int i = 0; i < chunkCount; i++)
             rcol.AddChunk(new RcolTgiBlock((ulong)(i + 1), chunkType, 0), new GeomBlock());
         return rcol.Data.ToArray();
@@ -163,6 +166,131 @@ public class GeomResourceFactoryTests
         reparsed.Chunks[0].TgiBlock.Should().Be(new RcolTgiBlock(0, 0x015A1849, 0));
         reparsed.Chunks[0].Block.Should().BeOfType<GeomBlock>();
         reparsed.Data.ToArray().Should().Equal(data);
+    }
+
+    // A GEOM resource built by hand: the RCOL header (version, 0 public chunks, unused 0, no external key, one chunk),
+    // the chunk key 0:0:0 (instance, type, group), the index entry (0x2C, 61) and a version 0x0C GEOM chunk with no
+    // vertex, face, list or TGI entry: tag, version, TGI offset 45 and size 4, shader 0, merge group, sort order,
+    // vertex count and format count 0, one face point size of 2 bytes, then the face, UV stitch, slot ray, bone and
+    // TGI counts 0.
+    private static byte[] HandBuiltGeom(uint rcolVersion)
+    {
+        using var ms = new MemoryStream();
+        using var w = new BinaryWriter(ms);
+        w.Write(rcolVersion); w.Write(0); w.Write(0u); w.Write(0); w.Write(1);
+        w.Write(0UL); w.Write(0u); w.Write(0u);
+        w.Write(0x2Cu); w.Write(61);
+        w.Write("GEOM"u8.ToArray()); w.Write(0x0Cu); w.Write(45u); w.Write(4u);
+        w.Write(0u); w.Write(0u); w.Write(0u); w.Write(0); w.Write(0);
+        w.Write(1); w.Write((byte)2);
+        w.Write(0); w.Write(0); w.Write(0); w.Write(0); w.Write(0);
+        return ms.ToArray();
+    }
+
+    // Kept-only RCOL versions of a GEOM (DECISIONS.md D-0026): all game GEOM and a new GEOM of TS4 MorphMaker
+    // (GEOM.cs line 1079) have 3.
+
+    [Fact]
+    public void Version_KeptOnly_LoadedVersion_GivesBackItsBytes_AfterAnEdit_AndAfterAChangeAwayAndBack()
+    {
+        var data = HandBuiltGeom(5);
+        var rcol = (RcolResource)new GeomResourceFactory().Create(Key, data);
+        rcol.Version.Should().Be(5u);
+        rcol.Data.ToArray().Should().Equal(data);
+
+        rcol.Version = 3;
+        rcol.Version = 5;
+        rcol.Data.ToArray().Should().Equal(data);
+
+        rcol.AddExternalResource(new RcolTgiBlock(0x1234, 0x00B2D882, 0));
+        var edited = rcol.Data.ToArray();
+        BinaryPrimitives.ReadUInt32LittleEndian(edited).Should().Be(5u);
+        var again = (RcolResource)new GeomResourceFactory().Create(Key, edited);
+        again.Version.Should().Be(5u);
+        again.ExternalResources.Should().Equal(new RcolTgiBlock(0x1234, 0x00B2D882, 0));
+    }
+
+    [Theory]
+    [InlineData(0u)]
+    [InlineData(4u)]
+    [InlineData(5u)]
+    public void Version_KeptOnly_IsRefusedForANewGeom_AndForAGeomLoadedWithVersion3(uint version)
+    {
+        var fresh = (RcolResource)new GeomResourceFactory().CreateEmpty(Key);
+        var loaded = (RcolResource)new GeomResourceFactory().Create(Key, HandBuiltGeom(3));
+
+        foreach (var rcol in new[] { fresh, loaded })
+        {
+            rcol.Version = version;
+
+            ((Action)(() => _ = rcol.Data)).Should().Throw<InvalidOperationException>().WithMessage(
+                $"GEOM: Version is {version}. All GEOM resources of the game have RCOL version 3, and TS4 MorphMaker makes version 3. Version {version} is written only for a GEOM that was loaded with it. Set Version to 3.");
+        }
+    }
+
+    [Fact]
+    public void Version_KeptOnly_IsRefusedForAGeomLoadedWithAnotherKeptOnlyVersion()
+    {
+        var rcol = (RcolResource)new GeomResourceFactory().Create(Key, HandBuiltGeom(5));
+
+        rcol.Version = 4;
+
+        ((Action)(() => _ = rcol.Data)).Should().Throw<InvalidOperationException>().WithMessage("GEOM: Version is 4.*");
+    }
+
+    [Fact]
+    public void Version_Three_IsWrittenForEveryGeom()
+    {
+        var rcol = (RcolResource)new GeomResourceFactory().Create(Key, HandBuiltGeom(5));
+
+        rcol.Version = 3;
+
+        rcol.Data.ToArray().Should().Equal(HandBuiltGeom(3));
+        var fresh = (RcolResource)new GeomResourceFactory().CreateEmpty(Key);
+        fresh.Version = 4;
+        fresh.Version = 3;
+        BinaryPrimitives.ReadUInt32LittleEndian(fresh.Data.Span).Should().Be(3u);
+    }
+
+    [Fact]
+    public void Version_OfAnotherRcolType_IsWrittenAsSet()
+    {
+        var modl = new RcolResource(new ResourceKey(RcolConstants.Modl, 0, 1), ReadOnlyMemory<byte>.Empty);
+        modl.AddChunk(new RcolTgiBlock(1, RcolConstants.Modl, 0), new UnknownRcolBlock(RcolConstants.Modl, "MODL", "MODL"u8));
+        modl.AddChunk(new RcolTgiBlock(2, RcolConstants.Modl, 0), new UnknownRcolBlock(RcolConstants.Modl, "MODL", "MODL"u8));
+
+        modl.Version = 5;
+
+        BinaryPrimitives.ReadUInt32LittleEndian(modl.Data.Span).Should().Be(5u);
+    }
+
+    // The reader refuses a GEOM with another number of chunks than one (GeomResource.cs lines 33-34), so the writer
+    // refuses it too (DECISIONS.md D-0025).
+
+    [Fact]
+    public void ChunkCount_OtherThanOne_IsRefusedByTheWriter()
+    {
+        var two = (RcolResource)new GeomResourceFactory().CreateEmpty(Key);
+        two.AddChunk(new RcolTgiBlock(1, 0x015A1849, 0), new GeomBlock());
+        ((Action)(() => _ = two.Data)).Should().Throw<InvalidOperationException>().WithMessage(
+            "GEOM holds exactly one chunk, and this resource has 2. The game and TS4 MorphMaker have one chunk in every GEOM, and the reader refuses another number. Add or remove chunks so that one remains.");
+
+        var none = (RcolResource)new GeomResourceFactory().Create(Key, HandBuiltGeom(3));
+        none.RemoveChunkAt(0);
+        ((Action)(() => _ = none.Data)).Should().Throw<InvalidOperationException>().WithMessage("GEOM holds exactly one chunk, and this resource has 0.*");
+    }
+
+    [Fact]
+    public void ChunkCount_BackToOne_IsWritten()
+    {
+        var rcol = (RcolResource)new GeomResourceFactory().Create(Key, HandBuiltGeom(3));
+        var chunk = rcol.Chunks[0];
+
+        rcol.InsertChunk(0, new RcolTgiBlock(1, 0x015A1849, 0), new GeomBlock());
+        rcol.RemoveChunkAt(0);
+
+        rcol.Chunks[0].Should().BeSameAs(chunk);
+        rcol.Data.ToArray().Should().Equal(HandBuiltGeom(3));
     }
 
     [Fact]

@@ -118,27 +118,51 @@ public sealed class GeomBlock : RcolBlock
     public GeomFaceList? Faces { get; private set; }
 
     /// <summary>
-    /// Number of bytes of each face index: 1, 2 or 4. Every game and sample mod GEOM uses 2 (December 2026), the
-    /// value of a new block.
+    /// Number of bytes of each face index: 2, or the size that the block was loaded with (1, 2 or 4). Every game and
+    /// sample mod GEOM uses 2 (December 2026), the value of a new block.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// Source: legacy_references/TS4MorphMaker/src/GEOM.cs lines 1330 and 1484 (bytesperfacepnt, read and written
-    /// back as read). Planned difference from legacy: s4pi (MeshChunks/GEOM.cs lines 158-160) refuses every size but
-    /// 2. TS4 MorphMaker reads 1-, 2- and 4-byte indices, and it wins where the references disagree and no game data
-    /// decides. The size is kept, so the bytes come back on save. Set a larger size before you add a face with an
-    /// index that the current size does not store: the writer refuses such a face. No game data shows that the game
-    /// reads a size other than 2.
+    /// back as read) and line 1122 (a new GEOM gets 2). Planned difference from legacy: s4pi (MeshChunks/GEOM.cs lines
+    /// 158-160) refuses every size but 2. The reader takes 1-, 2- and 4-byte indices, as TS4 MorphMaker reads them, so
+    /// that such a file still opens, and the loaded size is kept, so the bytes come back on save.
+    /// </para>
+    /// <para>
+    /// The setter accepts only 2 and the size that the block was loaded with (DECISIONS.md D-0026): all 192,010 GEOM
+    /// resources of the game have 2, and TS4 MorphMaker sets 2 for a GEOM that it makes (it writes 1 or 4 only when it
+    /// copies a loaded mesh). In a test in the game (version 1.130.87.1220, 2026-12-29) the game tore a mesh with
+    /// 4-byte indices, because it read them as 2 bytes. No game data shows that the game reads 1-byte indices. So 1
+    /// and 4 are kept only: a block loaded with such a size keeps it, can change to 2, and can change back. A new
+    /// block accepts only 2. The writer refuses a face with an index that the size does not store.
+    /// </para>
     /// </remarks>
-    /// <exception cref="ArgumentOutOfRangeException">The value is not 1, 2 or 4.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// The value is not 1, 2 or 4, or it is 1 or 4 and the block was not loaded with that size.
+    /// </exception>
     public byte FaceIndexSize
     {
         get;
         set
         {
             GeomFaceIndexSize.Check(value);
+            // Planned difference from legacy: s4pi has no setter for the size (it takes only 2, MeshChunks/GEOM.cs
+            // lines 158-160), and TS4 MorphMaker sets 2 for a new GEOM (legacy_references/TS4MorphMaker/src/GEOM.cs
+            // line 1122) and copies the size of a loaded mesh (lines 879 and 958). This setter refuses a size that
+            // neither the game nor MorphMaker gives to a new GEOM, unless the block was loaded with it (D-0026).
+            if (value != GeomFaceIndexSize.Allowed && value != _loadedFaceIndexSize)
+                throw new ArgumentOutOfRangeException(nameof(value), value,
+                    $"GEOM: FaceIndexSize is {value}. All GEOM resources of the game have face index size 2, and TS4 MorphMaker makes size 2. " +
+                    $"Size {value} is written only for a GEOM that was loaded with it" +
+                    (value == 4 ? " (the game tore a mesh with 4-byte indices in a test, because it read them as 2 bytes)" : "") +
+                    ". Set FaceIndexSize to 2.");
             field = value;
         }
-    } = 2;
+    } = GeomFaceIndexSize.Allowed;
+
+    // The face index size that the reader gave at load. A new block has 2, the one size that it accepts. Assigned in
+    // Parse, which the base constructor runs after this initializer.
+    private byte _loadedFaceIndexSize = GeomFaceIndexSize.Allowed;
 
     /// <summary>Skin index (version 0x05 only).</summary>
     public int SkinIndex { get; private set; }
@@ -304,14 +328,16 @@ public sealed class GeomBlock : RcolBlock
                 $"Invalid GEOM numFacePointSizes: expected 1, got {numFacePointSizes}");
 
         // Planned difference from legacy: s4pi (GEOM.cs lines 158-160) refuses every face index size but 2. TS4
-        // MorphMaker reads 1-, 2- and 4-byte indices (GEOM.cs lines 2736-2756) and writes the size back, and it wins
-        // where the references disagree: every game and sample mod GEOM uses 2 (December 2026), so the game data does
-        // not decide. Another size is refused: MorphMaker reads no index byte for it, so the count would describe
-        // faces that the data does not hold.
+        // MorphMaker reads 1-, 2- and 4-byte indices (GEOM.cs lines 2736-2756) and writes the size back, so the reader
+        // takes them too and a file of MorphMaker still opens. Every game and sample mod GEOM uses 2 (December 2026),
+        // and the game tore a mesh with 4-byte indices in a test, so 1 and 4 are kept only (see FaceIndexSize).
+        // Another size is refused: MorphMaker reads no index byte for it, so the count would describe faces that the
+        // data does not hold.
         byte facePointSize = data[pos++];
         if (!GeomFaceIndexSize.IsValid(facePointSize))
             throw new InvalidDataException(
                 $"Invalid GEOM facePointSize: expected 1, 2 or 4, got {facePointSize}");
+        _loadedFaceIndexSize = facePointSize; // first, so that the setter takes a kept-only size (see FaceIndexSize)
         FaceIndexSize = facePointSize;
 
         // Read faces: the index count is checked against the bytes that remain, at this index size

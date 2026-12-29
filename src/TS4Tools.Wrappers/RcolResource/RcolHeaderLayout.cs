@@ -10,17 +10,19 @@ namespace TS4Tools.Wrappers;
 /// <remarks>
 /// The two references read the header of a BOND resource in different ways. s4pi reads it as every RCOL. TS4 MorphMaker
 /// reads it as a ContexData header, the header of the SMOD and the sculpt. All 2,036 BOND resources of the game and all
-/// sample mods hold the counts 3, 1, 0, 0, 1, which both layouts read in the same way, so no game data decides.
-/// MorphMaker is the first reference for the formats that it reads (DECISIONS.md D-0024), so the reader takes
-/// <see cref="ContextData"/> first, and takes <see cref="Rcol"/> only for a BOND that the ContexData layout does not
-/// read.
+/// sample mods hold the counts 3, 1, 0, 0, 1, which both layouts read in the same way. MorphMaker is the first
+/// reference for the formats that it reads (DECISIONS.md D-0024), so the reader takes <see cref="ContextData"/> first,
+/// and takes <see cref="Rcol"/> only for a BOND that the ContexData layout does not read. In a test in the game
+/// (version 1.130.87.1220, 2026-12-29) the game read a BOND with one external key in the ContexData layout. For a BOND,
+/// <see cref="Rcol"/> is kept only (DECISIONS.md D-0026): the writer refuses it unless the resource was loaded with it.
 /// </remarks>
 public enum RcolHeaderLayout
 {
     /// <summary>
     /// The layout of s4pi (GenericRCOLResource.cs lines 75-85): version, public chunk count, an unused field, external
     /// resource count and chunk count, then one key for each chunk, the external keys, and the position and length of
-    /// each chunk. A BOND has this layout only when the ContexData layout does not read it.
+    /// each chunk. A BOND has this layout only when the ContexData layout does not read it, and the writer writes this
+    /// layout for a BOND only when the resource was loaded with it.
     /// </summary>
     Rcol,
 

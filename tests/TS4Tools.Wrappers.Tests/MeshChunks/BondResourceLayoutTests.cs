@@ -297,15 +297,19 @@ public class BondResourceLayoutTests
         ((Action)(() => _ = otherType.Data)).Should().Throw<InvalidOperationException>().WithMessage("*only for a BOND*");
     }
 
+    // A BOND in the RCOL layout with Unused 5 and a body with no adjustment (version 1, count 0). The ContexData layout
+    // does not read it (5 external keys that the data does not hold), so it is loaded with the RCOL layout, the one
+    // state in which a BOND writes that layout (DECISIONS.md D-0026).
+    private static byte[] RcolLayoutBytes() =>
+        Bytes(3u, 1u, 5u, 0u, 1u, Key(0x0123456789ABCDEF, 0x0355E0A6, 0), 0x2Cu, 8u, 1u, 0);
+
     // A BOND in the RCOL layout with Unused 11 and four adjustments. The ContexData layout reads 11 keys more, so its
     // body starts 176 bytes later in the s4pi body: at the Z and W of the quaternion of the fourth adjustment.
     private static RcolResource RcolLayoutWithUnused11(int adjustments, float fourthZ)
     {
-        var resource = new RcolResource(BondKey, ReadOnlyMemory<byte>.Empty)
-        {
-            HeaderLayout = RcolHeaderLayout.Rcol,
-            Unused = 11,
-        };
+        var resource = new RcolResource(BondKey, RcolLayoutBytes());
+        resource.HeaderLayout.Should().Be(RcolHeaderLayout.Rcol);
+        resource.Unused = 11;
         var block = (BondBlock)resource.Chunks[0].Block;
         for (int i = 0; i < adjustments; i++)
             block.Adjustments.Add(new SlotAdjustment { SlotNameHash = (uint)(i + 1) });
@@ -341,11 +345,197 @@ public class BondResourceLayoutTests
     [Fact]
     public void RcolLayoutWriter_AcceptsDataThatBothLayoutsReadWithTheSameValues()
     {
-        var resource = new RcolResource(BondKey, ReadOnlyMemory<byte>.Empty) { HeaderLayout = RcolHeaderLayout.Rcol };
+        var resource = new RcolResource(BondKey, RcolLayoutBytes());
+        resource.Unused = 0;
 
         var data = resource.Data.ToArray();
 
+        data.Should().Equal(Bytes(3u, 1u, 0u, 0u, 1u, Key(0x0123456789ABCDEF, 0x0355E0A6, 0), 0x2Cu, 8u, 1u, 0));
         new RcolResource(BondKey, data).HeaderLayout.Should().Be(RcolHeaderLayout.ContextData);
+    }
+
+    // Kept-only forms of a BOND (DECISIONS.md D-0026). All 2,036 game BOND have the ContexData layout, RCOL version 3
+    // and body version 1, and TS4 MorphMaker makes the same (BOND.cs lines 30, 35 and 96-105).
+
+    [Fact]
+    public void RcolLayout_KeptOnly_LoadedLayout_GivesBackItsBytes_AfterAnEdit_AndAfterAChangeAwayAndBack()
+    {
+        var data = RcolLayoutBytes();
+        var resource = new RcolResource(BondKey, data);
+        resource.HeaderLayout.Should().Be(RcolHeaderLayout.Rcol);
+        resource.Data.ToArray().Should().Equal(data);
+
+        resource.HeaderLayout = RcolHeaderLayout.ContextData;
+        resource.HeaderLayout = RcolHeaderLayout.Rcol;
+        resource.Data.ToArray().Should().Equal(data);
+
+        ((BondBlock)resource.Chunks[0].Block).Adjustments.Add(new SlotAdjustment { SlotNameHash = 0xF46C89F8 });
+        resource.MarkChanged();
+        resource.Data.ToArray().Should().Equal(Bytes(3u, 1u, 5u, 0u, 1u, Key(0x0123456789ABCDEF, 0x0355E0A6, 0), 0x2Cu,
+            52u, 1u, 1, 0xF46C89F8u, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f));
+    }
+
+    [Fact]
+    public void RcolLayout_KeptOnly_LoadedLayout_CanChangeToContextData()
+    {
+        var resource = new RcolResource(BondKey, RcolLayoutBytes());
+
+        resource.HeaderLayout = RcolHeaderLayout.ContextData;
+        resource.Unused = 0;
+
+        resource.Data.ToArray().Should().Equal(
+            Bytes(3u, 1u, 0u, 0u, 1u, Key(0x0123456789ABCDEF, 0x0355E0A6, 0), 0x2Cu, 8u, 1u, 0));
+    }
+
+    [Fact]
+    public void RcolLayout_KeptOnly_IsRefusedForANewBond_AndForABondLoadedWithContextData()
+    {
+        var fresh = new RcolResource(BondKey, ReadOnlyMemory<byte>.Empty);
+        var game = new RcolResource(BondKey,
+            Bytes(3u, 1u, 0u, 0u, 1u, Key(0x0123456789ABCDEF, 0x0355E0A6, 0), 0x2Cu, 52u, OneAdjustmentBody()));
+        game.HeaderLayout.Should().Be(RcolHeaderLayout.ContextData);
+
+        foreach (var resource in new[] { fresh, game })
+        {
+            resource.HeaderLayout = RcolHeaderLayout.Rcol;
+
+            ((Action)(() => _ = resource.Data)).Should().Throw<InvalidOperationException>().WithMessage(
+                "BOND: HeaderLayout is Rcol. All BOND resources of the game have the ContextData layout, and TS4 MorphMaker makes that layout. The Rcol layout of s4pi is written only for a BOND that was loaded with it. Set HeaderLayout to RcolHeaderLayout.ContextData.");
+        }
+    }
+
+    [Fact]
+    public void ContextDataLayout_IsWrittenForEveryBond()
+    {
+        var fresh = new RcolResource(BondKey, ReadOnlyMemory<byte>.Empty);
+        fresh.HeaderLayout = RcolHeaderLayout.Rcol;
+        fresh.HeaderLayout = RcolHeaderLayout.ContextData;
+
+        fresh.Data.ToArray().Should().Equal(
+            Bytes(3u, 1u, 0u, 0u, 1u, Key(0x0123456789ABCDEF, 0x0355E0A6, 0), 0x2Cu, 8u, 1u, 0));
+    }
+
+    [Fact]
+    public void RcolLayout_OfAnotherRcolType_IsWrittenAsBefore()
+    {
+        // A new RCOL of another type has the Rcol layout and no chunk; an edit writes it.
+        var resource = new RcolResource(new ResourceKey(0x021D7E8C, 0, 1), ReadOnlyMemory<byte>.Empty);
+
+        resource.Version = 7;
+
+        resource.Data.ToArray().Should().Equal(Bytes(7u, 0, 0u, 0, 0));
+    }
+
+    [Fact]
+    public void RcolVersion_KeptOnly_LoadedVersion_GivesBackItsBytes_AfterAnEdit_AndAfterAChangeAwayAndBack()
+    {
+        var data = Bytes(4u, 1u, 0u, 0u, 1u, Key(0x0123456789ABCDEF, 0x0355E0A6, 0), 0x2Cu, 52u, OneAdjustmentBody());
+        var resource = new RcolResource(BondKey, data);
+        resource.Version.Should().Be(4u);
+        resource.Data.ToArray().Should().Equal(data);
+
+        resource.Version = 3;
+        resource.Version = 4;
+        resource.Data.ToArray().Should().Equal(data);
+
+        resource.AddExternalResource(new RcolTgiBlock(0x4444, 0xDDDDDDDD, 4));
+        resource.Data.ToArray().Should().Equal(Bytes(4u, 1u, 0u, 1u, 1u, Key(0x0123456789ABCDEF, 0x0355E0A6, 0),
+            Key(0x4444, 0xDDDDDDDD, 4), 0x3Cu, 52u, OneAdjustmentBody()));
+    }
+
+    [Theory]
+    [InlineData(0u)]
+    [InlineData(2u)]
+    [InlineData(4u)]
+    public void RcolVersion_KeptOnly_IsRefusedForANewBond_AndForABondLoadedWithVersion3(uint version)
+    {
+        var fresh = new RcolResource(BondKey, ReadOnlyMemory<byte>.Empty);
+        var game = new RcolResource(BondKey,
+            Bytes(3u, 1u, 0u, 0u, 1u, Key(0x0123456789ABCDEF, 0x0355E0A6, 0), 0x2Cu, 52u, OneAdjustmentBody()));
+
+        foreach (var resource in new[] { fresh, game })
+        {
+            resource.Version = version;
+
+            ((Action)(() => _ = resource.Data)).Should().Throw<InvalidOperationException>().WithMessage(
+                $"BOND: Version is {version}. All BOND resources of the game have RCOL version 3, and TS4 MorphMaker makes version 3. Version {version} is written only for a BOND that was loaded with it. Set Version to 3.");
+        }
+    }
+
+    [Fact]
+    public void RcolVersion_Three_IsWrittenForEveryBond()
+    {
+        var resource = new RcolResource(BondKey,
+            Bytes(4u, 1u, 0u, 0u, 1u, Key(0x0123456789ABCDEF, 0x0355E0A6, 0), 0x2Cu, 52u, OneAdjustmentBody()));
+
+        resource.Version = 3;
+
+        resource.Data.ToArray().Should().Equal(
+            Bytes(3u, 1u, 0u, 0u, 1u, Key(0x0123456789ABCDEF, 0x0355E0A6, 0), 0x2Cu, 52u, OneAdjustmentBody()));
+    }
+
+    // A body of version 4 (the version of a new s4pi block, SlotAdjust.cs line 34) with no adjustment.
+    private static byte[] Version4Body() => Bytes(4u, 0);
+
+    [Fact]
+    public void BodyVersion_KeptOnly_LoadedVersion_GivesBackItsBytes_AfterAnEdit_AndAfterAChangeAwayAndBack()
+    {
+        var data = Bytes(3u, 1u, 0u, 0u, 1u, Key(0x0123456789ABCDEF, 0x0355E0A6, 0), 0x2Cu, 8u, Version4Body());
+        var resource = new RcolResource(BondKey, data);
+        var block = (BondBlock)resource.Chunks[0].Block;
+        block.Version.Should().Be(4u);
+        resource.Data.ToArray().Should().Equal(data);
+
+        block.Version = 1;
+        block.Version = 4;
+        resource.MarkChanged();
+        resource.Data.ToArray().Should().Equal(data);
+
+        block.Adjustments.Add(new SlotAdjustment { SlotNameHash = 0xF46C89F8 });
+        resource.MarkChanged();
+        resource.Data.ToArray().Should().Equal(Bytes(3u, 1u, 0u, 0u, 1u, Key(0x0123456789ABCDEF, 0x0355E0A6, 0),
+            0x2Cu, 52u, 4u, 1, 0xF46C89F8u, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f));
+        new BondBlock(Version4Body()).Serialize().ToArray().Should().Equal(Version4Body());
+    }
+
+    [Theory]
+    [InlineData(0u)]
+    [InlineData(2u)]
+    [InlineData(4u)]
+    public void BodyVersion_KeptOnly_IsRefusedForANewBlock_AndForABlockLoadedWithVersion1(uint version)
+    {
+        string message = $"BondBlock: Version is {version}. All BOND resources of the game have body version 1, and TS4 MorphMaker makes version 1. Version {version} is written only for a BOND that was loaded with it. Set Version to 1.";
+
+        var block = new BondBlock { Version = version };
+        ((Action)(() => block.Serialize())).Should().Throw<InvalidOperationException>().WithMessage(message);
+
+        var fresh = new RcolResource(BondKey, ReadOnlyMemory<byte>.Empty);
+        ((BondBlock)fresh.Chunks[0].Block).Version = version;
+        fresh.MarkChanged();
+        ((Action)(() => _ = fresh.Data)).Should().Throw<InvalidOperationException>().WithMessage(message);
+
+        var game = new RcolResource(BondKey,
+            Bytes(3u, 1u, 0u, 0u, 1u, Key(0x0123456789ABCDEF, 0x0355E0A6, 0), 0x2Cu, 52u, OneAdjustmentBody()));
+        ((BondBlock)game.Chunks[0].Block).Version = version;
+        game.MarkChanged();
+        ((Action)(() => _ = game.Data)).Should().Throw<InvalidOperationException>().WithMessage(message);
+    }
+
+    [Fact]
+    public void BodyVersion_KeptOnly_IsRefusedForABlockLoadedWithAnotherVersion()
+    {
+        var block = new BondBlock(Version4Body()) { Version = 5 };
+
+        ((Action)(() => block.Serialize())).Should().Throw<InvalidOperationException>().WithMessage("BondBlock: Version is 5.*");
+    }
+
+    [Fact]
+    public void BodyVersion_One_IsWrittenForEveryBlock()
+    {
+        new BondBlock().Serialize().ToArray().Should().Equal(Bytes(1u, 0));
+
+        var loaded = new BondBlock(Version4Body()) { Version = 1 };
+        loaded.Serialize().ToArray().Should().Equal(Bytes(1u, 0));
     }
 
     [Fact]
