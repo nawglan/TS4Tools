@@ -79,14 +79,22 @@ Decision:
   reading English text. The rule takes a list only when the list that results is one that `AddIDNumbers` of
   MorphMaker makes for it without failing (`GEOM.cs` lines 1960-2014):
   more than 3 formats (a base mesh), and, when the list has no vertex ID entry, at most one weights entry. With two or
-  more, MorphMaker writes past its array and throws (lines 1992-2006). That failure is the reason of the refusal. A
-  read-only count of the game data of December 2026 (game version 1.130.87.1020) found no GEOM with two or more
-  weights entries among the 26,874 GEOM blocks of the packages of the `Data` folder (`ClientFullBuild0-8` and
-  `ClientDeltaBuild0-8`) and none among 2,000 GEOM blocks of EP01. A later game version can differ, so the messages
-  do not state the count. So `AddVertexIds` makes two forms, and D-0026
-  allows both: the entry directly after the only weights entry, a form of game data (382 of 31,728 GEOM of six game
-  packages have the entry, each one directly after the weights entry), and the entry at the end of a base mesh
-  with no weights entry, the form that `AddIDNumbers` makes (lines 2007-2011). A test compares the rule with a port
+  more, MorphMaker writes past its array and throws (lines 1992-2006). That failure is the reason of the refusal.
+  Three counts of game data stand behind the rule. A later game version can differ, so the messages do not state
+  them:
+  - The work on the first commit of this branch counted 31,728 GEOM resources in six client packages of the game.
+    382 of them have a VertexID entry, each one directly after the weights entry. The names of the six packages and
+    the game version of that count were not recorded.
+  - A review scan of the client packages of `Data`, EP14, EP01, GP01 and SP02 found 382 GEOMs with a VertexID entry, 15,
+    339 and 28 in three of those packages, each with exactly one weights entry and the VertexID entry directly after
+    it. Which three packages they are and the total of GEOMs that the scan read were not recorded.
+  - A read-only count of the game data of December 2026 (game version 1.130.87.1020) found no GEOM with two or more
+    weights entries among the 26,874 GEOM blocks of the 18 packages `ClientFullBuild0-8` and `ClientDeltaBuild0-8`
+    of the `Data` folder, and none among 2,000 GEOM blocks of EP01.
+
+  So `AddVertexIds` makes two forms, and D-0026 allows both: the entry directly after the only weights entry, the
+  form of the 382 GEOMs above, and the entry at the end of a base mesh with no weights entry, the form that
+  `AddIDNumbers` makes (lines 2007-2011). A test compares the rule with a port
   of the legacy lines for every list of 0 to 6 entries (299,593 lists) and finds no difference. A list with the entry
   alone, which an earlier version of the method made for a new `GeomBlock`, and a list with the entry after the first
   of two weights entries, which the version before this one made, are in neither.

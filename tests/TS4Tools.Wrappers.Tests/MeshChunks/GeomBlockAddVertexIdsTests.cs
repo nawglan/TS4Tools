@@ -8,8 +8,9 @@ namespace TS4Tools.Wrappers.Tests.MeshChunks;
 /// <summary>
 /// Tests of <see cref="GeomBlock.AddVertexIds"/>. The expected place of the entry comes from TS4 MorphMaker
 /// (legacy_references/TS4MorphMaker/src/GEOM.cs lines 1989-2014: right after the weights entry, else at the end) and
-/// from the game data: in 31,728 GEOM resources of six game packages (December 2026), the 382 that have a VertexID
-/// entry have it right after the weights entry. The bytes are written by hand, never by the class under test.
+/// from counts of game data: 382 GEOMs with a VertexID entry, each with exactly one weights entry and the VertexID
+/// entry right after it (DECISIONS.md D-0027 gives each count with its packages and what was not recorded). The
+/// bytes are written by hand, never by the class under test.
 /// </summary>
 public class GeomBlockAddVertexIdsTests
 {
@@ -244,17 +245,17 @@ public class GeomBlockAddVertexIdsTests
     [Fact]
     public void ANewBlock_IsRefused_AndNotChanged()
     {
-        // D-0026: a format list with the VertexID entry alone is a form that neither the game nor TS4 MorphMaker
-        // makes (AddIDNumbers refuses a mesh that is not a base mesh before it inserts the entry, GEOM.cs line 1962).
+        // D-0026: TS4 MorphMaker makes no format list with the VertexID entry alone (AddIDNumbers refuses a mesh
+        // that is not a base mesh before it inserts the entry, GEOM.cs line 1962).
         var block = new GeomBlock();
 
         var action = block.AddVertexIds;
 
         block.GetVertexIdState().Should().Be(GeomVertexIdState.NoVertexFormats);
         action.Should().Throw<InvalidOperationException>().Which.Message.Should().Be(
-            "AddVertexIds adds no VertexID entry. The GEOM has no vertex formats (a new GeomBlock has none). A format " +
-            "list with the VertexID entry alone is a form that neither the game nor TS4 MorphMaker makes: MorphMaker " +
-            "numbers only a base mesh read from a file, with more than 3 vertex formats. Load a base mesh GEOM.");
+            "AddVertexIds adds no VertexID entry. The GEOM has no vertex formats (a new GeomBlock has none). TS4 " +
+            "MorphMaker makes no format list with the VertexID entry alone: it numbers only a base mesh read from a " +
+            "file, with more than 3 vertex formats. Load a base mesh GEOM.");
         block.VertexFormats.Should().BeNull();
         block.Vertices.Should().BeNull();
     }
@@ -353,6 +354,38 @@ public class GeomBlockAddVertexIdsTests
             .Equal(GeomVertexIdState.HasVertexIdEntry, GeomVertexIdState.CanAddVertexIdEntry);
         var unknown = () => GeomVertexIdStates.Code((GeomVertexIdState)5);
         unknown.Should().Throw<ArgumentOutOfRangeException>();
+    }
+
+    [Fact]
+    public void AValueThatIsNoState_GivesTheSameAsciiMessage_InEveryCulture()
+    {
+        // .NET appends the actual value of an ArgumentOutOfRangeException in the current culture: sv-SE writes -1 with
+        // U+2212. The message must not depend on the culture.
+        var culture = CultureInfo.CurrentCulture;
+        var uiCulture = CultureInfo.CurrentUICulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("sv-SE");
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("sv-SE");
+            Func<object>[] actions =
+            [
+                () => GeomVertexIdStates.Code((GeomVertexIdState)(-1)),
+                () => GeomVertexIdStates.CanNumber((GeomVertexIdState)(-1)),
+            ];
+
+            foreach (var action in actions)
+            {
+                var e = action.Should().Throw<ArgumentOutOfRangeException>().Which;
+                e.ParamName.Should().Be("state");
+                e.ActualValue.Should().BeNull();
+                e.Message.Should().Be("The value -1 is not a GeomVertexIdState. (Parameter 'state')");
+            }
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = culture;
+            CultureInfo.CurrentUICulture = uiCulture;
+        }
     }
 
     [Fact]

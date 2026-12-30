@@ -66,7 +66,7 @@ public static class GeomVertexIdStates
         GeomVertexIdState.SeveralWeightsEntries => "several-weights-entries",
         GeomVertexIdState.HasVertexIdEntry => "has-vertex-id-entry",
         GeomVertexIdState.CanAddVertexIdEntry => "can-add-vertex-id-entry",
-        _ => throw new ArgumentOutOfRangeException(nameof(state), state, "The value is not a GeomVertexIdState."),
+        _ => throw NotAState(state),
     };
 
     /// <summary>
@@ -81,6 +81,12 @@ public static class GeomVertexIdStates
         GeomVertexIdState.HasVertexIdEntry or GeomVertexIdState.CanAddVertexIdEntry => true,
         GeomVertexIdState.NoVertexFormats or GeomVertexIdState.NotBaseMesh or GeomVertexIdState.SeveralWeightsEntries
             => false,
-        _ => throw new ArgumentOutOfRangeException(nameof(state), state, "The value is not a GeomVertexIdState."),
+        _ => throw NotAState(state),
     };
+
+    // No actual-value argument: .NET would append "Actual value was ..." in the current culture (U+2212 for a minus
+    // in sv-SE). The number goes into the message in the invariant culture.
+    private static ArgumentOutOfRangeException NotAState(GeomVertexIdState state) => new(
+        nameof(state),
+        string.Create(CultureInfo.InvariantCulture, $"The value {(int)state} is not a GeomVertexIdState."));
 }

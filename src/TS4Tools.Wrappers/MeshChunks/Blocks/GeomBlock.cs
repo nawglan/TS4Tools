@@ -266,11 +266,10 @@ public sealed class GeomBlock : RcolBlock
     /// <see cref="GeomVertexIdState.SeveralWeightsEntries"/>, refused. insertVertexIDinFormatList
     /// makes room for one more entry (line 1992) and inserts one after each weights entry (lines 1993-2006), so a
     /// second weights entry makes it write past the array (line 1998 or 2002). It throws an
-    /// IndexOutOfRangeException there, before the new list is assigned (line 2012). A read-only count of the game
-    /// data of December 2026 (game version 1.130.87.1020) found none among the 26,874 GEOM blocks of the packages of
-    /// the Data folder (ClientFullBuild0-8 and ClientDeltaBuild0-8) and none among 2,000 GEOM blocks of EP01; an
-    /// earlier scan of the client packages of Data, EP14, EP01, GP01 and SP02 found 382 GEOMs with a VertexID entry,
-    /// each with exactly one weights entry. A later game version can differ.</description></item>
+    /// IndexOutOfRangeException there, before the new list is assigned (line 2012). Counts of game data found no
+    /// GEOM with two or more weights entries, and 382 GEOMs with a VertexID entry, each with exactly one weights
+    /// entry and the VertexID entry right after it; DECISIONS.md D-0027 gives each count with the packages, the game
+    /// version and what was not recorded. A later game version can differ.</description></item>
     /// <item><description>One weights entry: <see cref="GeomVertexIdState.CanAddVertexIdEntry"/>, taken; the entry goes
     /// right after it (lines 1993-2006). When the weights
     /// entry is the last one, that is the end of the list, the last place of the new array.</description></item>
@@ -330,9 +329,9 @@ public sealed class GeomBlock : RcolBlock
         return state switch
         {
             GeomVertexIdState.NoVertexFormats => string.Create(inv,
-                $"The GEOM has no vertex formats (a new GeomBlock has none). A format list with the VertexID entry " +
-                $"alone is a form that neither the game nor TS4 MorphMaker makes: MorphMaker numbers only a base mesh " +
-                $"read from a file, with more than {MorphMeshFormatCount} vertex formats. Load a base mesh GEOM."),
+                $"The GEOM has no vertex formats (a new GeomBlock has none). TS4 MorphMaker makes no format list " +
+                $"with the VertexID entry alone: it numbers only a base mesh read from a file, with more than " +
+                $"{MorphMeshFormatCount} vertex formats. Load a base mesh GEOM."),
             GeomVertexIdState.NotBaseMesh => string.Create(inv,
                 $"The GEOM is not a base mesh: it has {formats.Count} {(formats.Count == 1 ? "vertex format" : "vertex formats")}, " +
                 $"and a base mesh has more than {MorphMeshFormatCount}. The vertex-ID tool of TS4 MorphMaker numbers only a " +
