@@ -484,6 +484,37 @@ public class ObjReaderTests
             "OBJ line 8: the face corner '1/1/1/' has more than 3 parts (more than two '/').");
     }
 
+    [Fact]
+    public void Read_RefusedCornerOfManyParts_AllocatesAboutAsMuchAsACommentLine()
+    {
+        // The '/' of a corner are counted before the split. The reader of review round 9 split the corner first and
+        // refused it then, which made an array and one string for each of the 200,000 parts.
+        string corner = string.Join('/', Enumerable.Repeat("1", 200_000));
+        string face = "f " + corner + " 2 3";
+        string comment = "# " + corner + " 2 3";
+
+        long commentBytes = AllocatedByRead(comment);
+        long faceBytes = AllocatedByRead(face);
+
+        // The comment line costs its string. The face line costs its string, the string of its first field and
+        // the exception, so about two times as much.
+        faceBytes.Should().BeLessThan(3 * commentBytes, "the comment line allocated {0} bytes", commentBytes);
+    }
+
+    // The bytes that one read of a UTF-8 file of one line allocates, warmed up; a MeshFileException is expected for a
+    // refused line and caught.
+    private static long AllocatedByRead(string line)
+    {
+        byte[] file = Encoding.UTF8.GetBytes(line + "\n");
+        Record.Exception(() => ObjReader.Read(new MemoryStream(file)));
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        var error = Record.Exception(() => ObjReader.Read(new MemoryStream(file)));
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        if (error is not null)
+            error.Should().BeOfType<MeshFileException>();
+        return allocated;
+    }
+
     [Theory]
     [InlineData("0", true)]
     [InlineData("+12", true)]

@@ -6,24 +6,30 @@
 // of a list or a rig bone also gives its number, so that two names that agree in the quoted part still give two
 // messages.
 // Planned difference from legacy: MorphMaker formats the numbers of its dialogs in the culture of the system. Every
-// message of this library goes through InvariantText, so that a number has the same digits and signs on every system
-// (with the current culture, sv-SE writes U+2212 for a minus sign and ar-SA can write other digits).
+// number in a message of this library is in the invariant culture, so that it has the same digits and signs on every
+// system (with the current culture, sv-SE writes U+2212 for a minus sign and ar-SA can write other digits). A message
+// with a value goes through InvariantText, except one sentence of TS4Tools.Wrappers that formats its numbers in the
+// invariant culture itself; the remarks of MessageText give the three kinds of message.
 
 namespace TS4Tools.Morphs.Meshes;
 
 /// <summary>The one way the mesh code puts a text from a file or a caller, or a number, into an error message.</summary>
 /// <remarks>
 /// <para>The numbers in the messages of the library follow the rule in the remarks of <see cref="MeshFileException"/>.</para>
-/// <para>Every message with a value in it is an interpolated string that goes to a parameter of type
-/// <see cref="InvariantText"/> (a few argument checks have a constant text and throw it as it is): the
-/// error factories of the readers, writers, the import and the export take only that type, and
-/// <see cref="Format"/> and <see cref="ArgumentError"/> serve the other places. A hole of such a string takes only
-/// a text or an <see cref="IFormattable"/> value, which gets the invariant culture (the remarks of
-/// <see cref="InvariantText"/> give the limit of that), and a message is built only where it is thrown. A message
-/// of a factory with no number is
-/// still written as <c>$"..."</c>, so that a factory has one parameter type and no plain <c>string</c> overload
-/// that a culture-dependent interpolation could reach. A test in the test project reads the source of the library
-/// and refuses an interpolated string that does not go to such a parameter.</para>
+/// <para>A message of the library is one of three kinds. (1) An interpolated string that goes to a parameter of type
+/// <see cref="InvariantText"/>: the error factories of the readers, writers, the import and the export take a message
+/// only as that type, and <see cref="Format"/> and <see cref="ArgumentError"/> serve the other places. (2) A constant
+/// text with no value, which an argument check throws as it is (a stream that cannot be read or written, a group with
+/// no GEOM, a NUL char in an MS3D text). (3) The sentence of <c>GeomBlock.DescribeVertexIdState</c>
+/// (TS4Tools.Wrappers), which <see cref="GeomVertexIds.AddIdNumbers"/> throws as it is; that method formats its numbers
+/// with <c>string.Create</c> and the invariant culture. Besides these, a null argument gives the
+/// <see cref="ArgumentNullException"/> of <c>ThrowIfNull</c>, whose message .NET writes with no number. A hole of a
+/// string of the first kind takes only a text or an <see cref="IFormattable"/> value, which gets the invariant culture
+/// (the remarks of <see cref="InvariantText"/> give the limit of that), and a message is built only where it is
+/// thrown. A message of a factory with no number is still written as <c>$"..."</c>, so that a factory has one
+/// parameter type and no plain <c>string</c> overload that a culture-dependent interpolation could reach. A test in the
+/// test project reads the source of the library and refuses an interpolated string that does not go to such a
+/// parameter.</para>
 /// </remarks>
 internal static class MessageText
 {

@@ -286,11 +286,12 @@ internal sealed class ObjParser
     // Source: legacy_references/TS4MorphMaker/src/OBJ.cs lines 274-302
     private ObjCorner ParseCorner(string field)
     {
-        var parts = field.Split('/');
         // Planned difference from legacy: legacy reads any number of '/' parts and the Face constructor
-        // (lines 948-953) keeps the first three. A fourth part is no OBJ form, so it is refused.
-        if (parts.Length > 3)
+        // (lines 948-953) keeps the first three. A fourth part is no OBJ form, so it is refused. The '/' are counted
+        // before the split, so that a refused corner of many parts makes no array and no string for each part.
+        if (field.AsSpan().Count('/') > 2)
             throw Error($"the face corner '{MessageText.Quote(field)}' has more than 3 parts (more than two '/')");
+        var parts = field.Split('/');
 
         // Planned difference from legacy: legacy stores 0 for an empty position part (lines 278-281), and a
         // later lookup of index 0 - 1 throws. A corner must name a position, so it is refused here.
