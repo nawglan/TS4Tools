@@ -66,7 +66,16 @@ namespace TS4Tools.Morphs.Meshes;
 /// <c>TS4Head_lod0</c> to <c>TS4Head_lod3</c>, with UV set 0 or 1 and vertex IDs. The body export gives one group
 /// with the body and the head joined, UV set 1 and no vertex IDs (OBJ only).</para>
 /// <para>Every GEOM that lacks what the export needs is refused with an <see cref="ArgumentException"/>; no other
-/// UV set and no zero is used in its place.</para>
+/// UV set and no zero is used in its place. The message names the GEOM and the group by their numbers, counted from
+/// 1 in the order of the lists (the first GEOM of the second group is "GEOM 1 of group 2"), the group also by its
+/// name, and the vertex or face by its number counted from 1.</para>
+/// <para>Numbers in the messages of the library: a group, a GEOM of a group, a triangle, a vertex,
+/// a rig bone and an OBJ element (position, texture coordinate, normal) are counted from 1, in the order of the
+/// caller's list or of the file, so "group 1" is the first group. A message about a group of a mesh, a model or an
+/// export always gives its number. A quote of a name or a field of more than 40 characters keeps its first 20 and
+/// last 17 characters around "...". A value that the data stores as an index (an OBJ corner index, an MS3D group,
+/// triangle or joint index, the vertex index of a GEOM face, a parent bone index), a char index in a text, and a
+/// property path such as <c>Triangles[3]</c> keep the base of the data, and the message calls them an index.</para>
 /// </remarks>
 public static class GeomMeshExporter
 {
@@ -93,11 +102,12 @@ public static class GeomMeshExporter
 
         var mesh = new ObjMesh();
         int vertexOffset = 1;
-        foreach (var group in groups)
+        for (int g = 0; g < groups.Count; g++)
         {
-            var join = GeomMeshJoin.Create(group, uvSet, bones: false);
+            var group = groups[g];
+            var join = GeomMeshJoin.Create(group, g + 1, uvSet, bones: false);
             if (includeVertexIds && join.VertexIds is null)
-                throw new ArgumentException($"Group '{MessageText.Quote(group.Name)}' has no vertex IDs, and the export asks for them.", nameof(groups));
+                throw new ArgumentException($"{Capital(MessageText.Group(g + 1, group.Name))} has no vertex IDs, and the export asks for them.", nameof(groups));
 
             for (int i = 0; i < join.Positions.Count; i++)
             {
@@ -143,16 +153,18 @@ public static class GeomMeshExporter
         CheckMs3dNames(groups);
 
         // Source: legacy_references/TS4MorphMaker/src/MS3D.cs lines 427-437
-        var rigBones = rig.Bones.Where(b => b is not null && KeepBone(b.Name)).ToList();
+        // Each kept bone with its number in the rig, counted from 1, for the messages.
+        var rigBones = rig.Bones.Select((b, i) => (Bone: b, Number: i + 1))
+            .Where(b => b.Bone is not null && KeepBone(b.Bone.Name)).ToList();
         if (rigBones.Count > Ms3dRules.MaxIndexedJoints)
             throw new ArgumentException(
                 $"The rig has {rigBones.Count} bones after the filter, but an MS3D joint index gives at most " +
                 $"{Ms3dRules.MaxIndexedJoints}.", nameof(rig));
         var jointOf = new Dictionary<uint, byte>();
         for (int i = 0; i < rigBones.Count; i++)
-            jointOf.TryAdd(rigBones[i].Hash, (byte)i);
+            jointOf.TryAdd(rigBones[i].Bone.Hash, (byte)i);
 
-        var joins = groups.Select(g => GeomMeshJoin.Create(g, uvSet, bones: true)).ToList();
+        var joins = groups.Select((g, i) => GeomMeshJoin.Create(g, i + 1, uvSet, bones: true)).ToList();
 
         // Source: legacy_references/TS4MorphMaker/src/MS3D.cs lines 442-457
         long totalVertices = 0, totalTriangles = 0;
@@ -160,11 +172,11 @@ public static class GeomMeshExporter
         {
             if (join.Positions.Count > Ms3dRules.MaxCount)
                 throw new ArgumentException(
-                    $"Group '{MessageText.Quote(join.Group.Name)}' has {join.Positions.Count} vertices, more than the {Ms3dRules.MaxCount} of an MS3D file.",
+                    $"{Capital(MessageText.Group(join.GroupNumber, join.Group.Name))} has {join.Positions.Count} vertices, more than the {Ms3dRules.MaxCount} of an MS3D file.",
                     nameof(groups));
             if (join.Faces.Count > Ms3dRules.MaxCount)
                 throw new ArgumentException(
-                    $"Group '{MessageText.Quote(join.Group.Name)}' has {join.Faces.Count} triangles, more than the {Ms3dRules.MaxCount} of an MS3D file.",
+                    $"{Capital(MessageText.Group(join.GroupNumber, join.Group.Name))} has {join.Faces.Count} triangles, more than the {Ms3dRules.MaxCount} of an MS3D file.",
                     nameof(groups));
             totalVertices += join.Positions.Count;
             totalTriangles += join.Faces.Count;
@@ -228,8 +240,8 @@ public static class GeomMeshExporter
             model.GroupComments.Add(new Ms3dComment(m, GroupComment(joins[m])));
 
         // Source: legacy_references/TS4MorphMaker/src/MS3D.cs lines 601-606
-        foreach (var bone in rigBones)
-            model.Joints.Add(MakeJoint(rig, bone));
+        foreach (var (bone, number) in rigBones)
+            model.Joints.Add(MakeJoint(rig, bone, number));
 
         // Source: legacy_references/TS4MorphMaker/src/MS3D.cs lines 615-631
         model.JointExtraSubversion = 1;
@@ -331,7 +343,7 @@ public static class GeomMeshExporter
             return (0, []);
 
         ArgumentException Bad(string text) =>
-            new($"The MTNF of GEOM 0 of group '{MessageText.Quote(join.Group.Name)}' {text}, so its comment cannot be written.");
+            new($"The MTNF of GEOM 1 of {MessageText.Group(join.GroupNumber, join.Group.Name)} {text}, so its comment cannot be written.");
 
         if (data.Length < 16)
             throw Bad($"has {data.Length} bytes, less than its header of 16");
@@ -353,26 +365,30 @@ public static class GeomMeshExporter
     }
 
     // Source: legacy_references/TS4MorphMaker/src/MS3D.cs lines 944-966
-    private static Ms3dJoint MakeJoint(RigResource rig, RigBone bone)
+    /// <param name="rig">The rig.</param>
+    /// <param name="bone">The bone.</param>
+    /// <param name="number">The number of the bone in <see cref="RigResource.Bones"/>, counted from 1.</param>
+    private static Ms3dJoint MakeJoint(RigResource rig, RigBone bone, int number)
     {
+        string label = BoneText(number, bone.Name);
         // Source: legacy_references/TS4MorphMaker/src/RIG.cs line 276
         string parentName = "";
         if (bone.ParentBoneIndex >= 0)
         {
             if (bone.ParentBoneIndex >= rig.Bones.Count || rig.Bones[bone.ParentBoneIndex] is null)
                 throw new ArgumentException(
-                    $"Rig bone '{MessageText.Quote(bone.Name)}' has the parent index {bone.ParentBoneIndex}, but the rig has {rig.Bones.Count} bones.",
+                    $"{Capital(label)} has the parent index {bone.ParentBoneIndex}, but the rig has {rig.Bones.Count} bones.",
                     nameof(rig));
             parentName = rig.Bones[bone.ParentBoneIndex].Name;
         }
 
-        CheckJointName(bone.Name, "name", bone.Name);
-        CheckJointName(parentName, "parent name", bone.Name);
+        CheckJointName(bone.Name, "name", label);
+        CheckJointName(parentName, "parent name", label);
         var o = bone.Orientation;
         var p = bone.Position;
         if (!float.IsFinite(o.X) || !float.IsFinite(o.Y) || !float.IsFinite(o.Z) || !float.IsFinite(o.W) ||
             !float.IsFinite(p.X) || !float.IsFinite(p.Y) || !float.IsFinite(p.Z))
-            throw new ArgumentException($"Rig bone '{MessageText.Quote(bone.Name)}' has a position or orientation that is not finite.", nameof(rig));
+            throw new ArgumentException($"{Capital(label)} has a position or orientation that is not finite.", nameof(rig));
 
         return new Ms3dJoint(bone.Name, parentName)
         {
@@ -381,13 +397,21 @@ public static class GeomMeshExporter
         };
     }
 
-    private static void CheckJointName(string name, string what, string bone)
+    private static void CheckJointName(string name, string what, string boneLabel)
     {
-        CheckUtf8(name, $"The {what} of rig bone '{MessageText.Quote(bone)}'", "an MS3D joint", paramName: null);
+        CheckUtf8(name, $"The {what} of {boneLabel}", "an MS3D joint", paramName: null);
         if (name.Contains('\0', StringComparison.Ordinal) || Encoding.UTF8.GetByteCount(name) > Ms3dText.NameSize)
             throw new ArgumentException(
-                $"The {what} of rig bone '{MessageText.Quote(bone)}' has more than {Ms3dText.NameSize} UTF-8 bytes or a NUL char, which an MS3D joint cannot hold.");
+                $"The {what} of {boneLabel} has more than {Ms3dText.NameSize} UTF-8 bytes or a NUL char, which an MS3D joint cannot hold.");
     }
+
+    /// <summary>A rig bone for a message: <c>rig bone 3 ('b__Pelvis__')</c>.</summary>
+    private static string BoneText(int number, string name) =>
+        $"rig bone {number.ToString(CultureInfo.InvariantCulture)} ('{MessageText.Quote(name)}')";
+
+    /// <summary>The text with its first letter in upper case, for a label at the start of a message.</summary>
+    private static string Capital(string text) =>
+        text.Length == 0 ? text : string.Concat(char.ToUpperInvariant(text[0]).ToString(), text.AsSpan(1));
 
     // Encoding.UTF8 replaces a lone surrogate with U+FFFD, so the byte count of the checks above does not see it:
     // the name would then fail in the Ms3dGroup or Ms3dJoint constructor (strict UTF-8) with another message, or,
@@ -397,7 +421,7 @@ public static class GeomMeshExporter
         int surrogate = Ms3dText.LoneSurrogateIndex(name);
         if (surrogate >= 0)
             throw new ArgumentException(
-                $"{what} has half of a surrogate pair at position {surrogate}, which UTF-8, and so {where}, cannot store.",
+                $"{what} has half of a surrogate pair at char index {surrogate}, which UTF-8, and so {where}, cannot store.",
                 paramName);
     }
 
@@ -466,18 +490,19 @@ public static class GeomMeshExporter
 
     private static void CheckObjNames(IReadOnlyList<GeomMeshGroup> groups)
     {
-        var names = new HashSet<string>(StringComparer.Ordinal);
+        var numberOf = new Dictionary<string, int>(StringComparer.Ordinal);
         for (int g = 0; g < groups.Count; g++)
         {
-            var group = groups[g] ?? throw new ArgumentException($"Group {g} is null.", nameof(groups));
+            int number = g + 1;
+            var group = groups[g] ?? throw new ArgumentException($"Group {number} is null.", nameof(groups));
             if (group.Name.Length == 0 || group.Name.AsSpan().IndexOfAny(" \t\r\n") >= 0)
                 throw new ArgumentException(
-                    $"The name '{MessageText.Quote(group.Name)}' of group {g} is empty or has a space, a tab or a line break, which an OBJ group name cannot have.",
+                    $"The name of {MessageText.Group(number, group.Name)} is empty or has a space, a tab or a line break, which an OBJ group name cannot have.",
                     nameof(groups));
-            CheckUtf8(group.Name, $"The name of group {g}", "an OBJ file");
-            if (!names.Add(group.Name))
+            CheckUtf8(group.Name, $"The name of group {number}", "an OBJ file");
+            if (!numberOf.TryAdd(group.Name, number))
                 throw new ArgumentException(
-                    $"Group {g} has the name '{MessageText.Quote(group.Name)}' of an earlier group; the groups of an OBJ file need different names.",
+                    $"{Capital(MessageText.Group(number, group.Name))} has the name of group {numberOf[group.Name]}; the groups of an OBJ file need different names.",
                     nameof(groups));
         }
     }
@@ -490,11 +515,12 @@ public static class GeomMeshExporter
                 nameof(groups));
         for (int g = 0; g < groups.Count; g++)
         {
-            var group = groups[g] ?? throw new ArgumentException($"Group {g} is null.", nameof(groups));
-            CheckUtf8(group.Name, $"The name of group {g}", "an MS3D group name");
+            int number = g + 1;
+            var group = groups[g] ?? throw new ArgumentException($"Group {number} is null.", nameof(groups));
+            CheckUtf8(group.Name, $"The name of group {number}", "an MS3D group name");
             if (group.Name.Contains('\0', StringComparison.Ordinal) || Encoding.UTF8.GetByteCount(group.Name) > Ms3dText.NameSize)
                 throw new ArgumentException(
-                    $"The name '{MessageText.Quote(group.Name)}' of group {g} has more than {Ms3dText.NameSize} UTF-8 bytes or a NUL char, which an MS3D group name cannot hold.",
+                    $"The name of {MessageText.Group(number, group.Name)} has more than {Ms3dText.NameSize} UTF-8 bytes or a NUL char, which an MS3D group name cannot hold.",
                     nameof(groups));
         }
     }

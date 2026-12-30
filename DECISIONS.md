@@ -70,8 +70,11 @@ Decision:
 - `MorphMeshImporter` gives a `MorphMesh` (groups of vertices with position, normal, optional ID and faces, and for
   MS3D also texture coordinate, bones, weights and tag value), not a `GeomBlock`. It takes no reference mesh. So the
   GEOM wrapper needs no way to build a GEOM from nothing. The wrapper got two new methods, which the vertex-ID tool
-  needs: `GeomBlock.GetVertexIdRefusal()`, the one rule of which format lists take vertex IDs, and
-  `GeomBlock.AddVertexIds()`, which adds the entry to a GEOM that the rule takes. The rule takes a list only when the
+  needs: `GeomBlock.GetVertexIdState()`, the one rule of which format lists take vertex IDs, and
+  `GeomBlock.AddVertexIds()`, which adds the entry to a GEOM that the rule takes. The rule gives a state of the enum
+  `GeomVertexIdState`, with a stable code (`GeomVertexIdStates.Code`), not a sentence: `TS4Tools.Wrappers` is a NuGet
+  package, and a caller (the `ts4tools` command of #143, the application) must be able to tell each refusal, "the
+  tool renumbers the entry" and "`AddVertexIds` adds the entry" apart without reading English text. The rule takes a list only when the
   list that results is one that `AddIDNumbers` of MorphMaker makes for it without failing (`GEOM.cs` lines 1960-2014):
   more than 3 formats (a base mesh), and, when the list has no vertex ID entry, at most one weights entry. With two or
   more, MorphMaker writes past its array and throws (lines 1992-2006). So `AddVertexIds` makes two forms, and D-0026

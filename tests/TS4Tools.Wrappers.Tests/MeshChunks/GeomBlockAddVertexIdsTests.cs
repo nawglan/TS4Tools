@@ -231,6 +231,7 @@ public class GeomBlockAddVertexIdsTests
 
         var action = block.AddVertexIds;
 
+        block.GetVertexIdState().Should().Be(GeomVertexIdState.HasVertexIdEntry);
         action.Should().Throw<InvalidOperationException>().WithMessage(
             "GEOM: VertexFormats already has a VertexID entry (entry 7). AddVertexIds adds the entry only to a GEOM " +
             "that has none. Set the IDs with VertexIDElement.Id.");
@@ -246,7 +247,7 @@ public class GeomBlockAddVertexIdsTests
 
         var action = block.AddVertexIds;
 
-        block.GetVertexIdRefusal().Should().StartWith("The GEOM has no vertex formats");
+        block.GetVertexIdState().Should().Be(GeomVertexIdState.NoVertexFormats);
         action.Should().Throw<InvalidOperationException>().WithMessage(
             "AddVertexIds adds no VertexID entry. The GEOM has no vertex formats (a new GeomBlock has none). A format " +
             "list with the VertexID entry alone is a form that neither the game nor TS4 MorphMaker makes: MorphMaker " +
@@ -267,6 +268,7 @@ public class GeomBlockAddVertexIdsTests
 
             var action = block.AddVertexIds;
 
+            block.GetVertexIdState().Should().Be(GeomVertexIdState.NotBaseMesh);
             action.Should().Throw<InvalidOperationException>().WithMessage(
                 $"AddVertexIds adds no VertexID entry. The GEOM is not a base mesh: it has {usages.Length} vertex " +
                 "formats, and a base mesh has more than 3. The vertex-ID tool of TS4 MorphMaker numbers only a base " +
@@ -287,6 +289,7 @@ public class GeomBlockAddVertexIdsTests
 
         var action = block.AddVertexIds;
 
+        block.GetVertexIdState().Should().Be(GeomVertexIdState.SeveralWeightsEntries);
         action.Should().Throw<InvalidOperationException>().WithMessage(
             "AddVertexIds adds no VertexID entry. The GEOM has 2 weights entries in its vertex formats. The VertexID " +
             "entry goes right after the weights entry, and the vertex-ID tool of TS4 MorphMaker fails for a GEOM with " +
@@ -294,16 +297,71 @@ public class GeomBlockAddVertexIdsTests
         block.Serialize().ToArray().Should().Equal(data);
     }
 
+    [Theory]
+    [MemberData(nameof(Versions))]
+    public void AMorphMeshWithTheEntry_IsNotABaseMesh_AndAddVertexIdsSaysSo(uint version)
+    {
+        // AddIDNumbers checks isBase before it looks at the entry (GEOM.cs line 1962), so a morph mesh with
+        // position, normal and vertex ID is refused as not a base mesh, not as a GEOM that has the entry.
+        var data = Build(version, [1, 2, VertexId], [3, 4, 5]);
+        var block = new GeomBlock(data);
+
+        var action = block.AddVertexIds;
+
+        block.GetVertexIdState().Should().Be(GeomVertexIdState.NotBaseMesh);
+        action.Should().Throw<InvalidOperationException>().WithMessage("AddVertexIds adds no VertexID entry. The GEOM is not a base mesh*");
+        block.Serialize().ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void ABaseMeshThatCanTakeTheEntry_HasTheStateThatAddVertexIdsTakes()
+    {
+        var withWeights = new GeomBlock(Build(GeomBlock.Version14, GameOrder));
+        var withoutWeights = new GeomBlock(Build(GeomBlock.Version14, [1, 2, 3, 4]));
+
+        withWeights.GetVertexIdState().Should().Be(GeomVertexIdState.CanAddVertexIdEntry);
+        withoutWeights.GetVertexIdState().Should().Be(GeomVertexIdState.CanAddVertexIdEntry);
+        withWeights.DescribeVertexIdState().Should().Be(
+            "The GEOM is a base mesh with no VertexID entry. AddVertexIds and the vertex-ID tool add the entry right " +
+            "after the weights entry.");
+        withoutWeights.DescribeVertexIdState().Should().Be(
+            "The GEOM is a base mesh with no VertexID entry and no weights entry. AddVertexIds and the vertex-ID tool " +
+            "add the entry at the end of the vertex formats.");
+        new GeomBlock(Build(GeomBlock.Version14, GameOrderWithIds, [3, 4, 5])).DescribeVertexIdState().Should().Be(
+            "The GEOM is a base mesh with a VertexID entry (entry 7). The vertex-ID tool gives every vertex a new ID " +
+            "in that entry, and AddVertexIds adds no second entry.");
+    }
+
+    [Fact]
+    public void VertexIdStateCodes_AreStableLiteralStrings()
+    {
+        // The codes are a contract for a program that reads them: a rename of a member must not change them.
+        GeomVertexIdStates.Code(GeomVertexIdState.NoVertexFormats).Should().Be("no-vertex-formats");
+        GeomVertexIdStates.Code(GeomVertexIdState.NotBaseMesh).Should().Be("not-base-mesh");
+        GeomVertexIdStates.Code(GeomVertexIdState.SeveralWeightsEntries).Should().Be("several-weights-entries");
+        GeomVertexIdStates.Code(GeomVertexIdState.HasVertexIdEntry).Should().Be("has-vertex-id-entry");
+        GeomVertexIdStates.Code(GeomVertexIdState.CanAddVertexIdEntry).Should().Be("can-add-vertex-id-entry");
+        Enum.GetValues<GeomVertexIdState>().Should().HaveCount(5);
+        Enum.GetValues<GeomVertexIdState>().Select(GeomVertexIdStates.Code).Should().OnlyHaveUniqueItems();
+        Enum.GetValues<GeomVertexIdState>().Select(s => (int)s).Should().Equal(0, 1, 2, 3, 4);
+        Enum.GetValues<GeomVertexIdState>().Where(GeomVertexIdStates.CanNumber).Should()
+            .Equal(GeomVertexIdState.HasVertexIdEntry, GeomVertexIdState.CanAddVertexIdEntry);
+        var unknown = () => GeomVertexIdStates.Code((GeomVertexIdState)5);
+        unknown.Should().Throw<ArgumentOutOfRangeException>();
+    }
+
     [Fact]
     public void EveryFormatList_OfUpTo6Entries_GetsTheEntryExactlyWhereLegacyPutsIt()
     {
         // Every sequence of 0 to 6 usages over the 8 values of GeomUsageType (299,593 lists), as a version 0x0E GEOM
         // with no vertex. The oracle is a port of the legacy lines on an int array; AddVertexIds must take exactly the
-        // lists for which the oracle gives a list and that have no VertexID entry (it does not renumber), and give
-        // that list. GetVertexIdRefusal must be null exactly where the oracle gives a list.
+        // lists for which the oracle inserts the entry, and give that list. GetVertexIdState must give the state of
+        // the oracle's outcome: not a base mesh, has the entry (list unchanged), fails (two or more weights entries)
+        // or inserts.
         uint[] values = [.. Enum.GetValues<GeomUsageType>().Select(u => (uint)u)];
         values.Should().HaveCount(8);
         int cases = 0, taken = 0, disagreements = 0;
+        var perState = new Dictionary<GeomVertexIdState, int>();
         var examples = new List<string>();
 
         foreach (uint[] usages in AllLists(values, 6))
@@ -311,10 +369,19 @@ public class GeomBlockAddVertexIdsTests
             cases++;
             var data = Build(GeomBlock.Version14, usages, vertexCount: 0);
             var block = new GeomBlock(data);
-            int[]? legacy = LegacyAddIdNumbersFormats([.. usages.Select(u => (int)u)]);
-            int[]? expected = usages.Contains(VertexId) ? null : legacy;
+            var (outcome, legacy) = LegacyAddIdNumbersFormats([.. usages.Select(u => (int)u)]);
+            int[]? expected = outcome == LegacyOutcome.Inserts ? legacy : null;
+            var expectedState = outcome switch
+            {
+                LegacyOutcome.NotBase => GeomVertexIdState.NotBaseMesh,
+                LegacyOutcome.HasEntry => GeomVertexIdState.HasVertexIdEntry,
+                LegacyOutcome.Fails => GeomVertexIdState.SeveralWeightsEntries,
+                _ => GeomVertexIdState.CanAddVertexIdEntry,
+            };
 
-            bool refusalAgrees = (block.GetVertexIdRefusal() is null) == (legacy is not null);
+            var state = block.GetVertexIdState();
+            perState[state] = perState.GetValueOrDefault(state) + 1;
+            bool stateAgrees = state == expectedState;
             int[]? actual;
             try
             {
@@ -332,18 +399,24 @@ public class GeomBlockAddVertexIdsTests
             }
 
             bool same = actual is null ? expected is null : expected is not null && actual.SequenceEqual(expected);
-            if (!same || !refusalAgrees)
+            if (!same || !stateAgrees)
             {
                 disagreements++;
                 if (examples.Count < 10)
                     examples.Add($"[{string.Join(",", usages)}]: expected [{string.Join(",", expected ?? [])}], " +
-                        $"got [{string.Join(",", actual ?? [])}], refusal agrees: {refusalAgrees}");
+                        $"got [{string.Join(",", actual ?? [])}], state {state}, expected state {expectedState}");
             }
         }
 
+        string counts = string.Join(", ", perState.OrderBy(p => p.Key).Select(p => $"{p.Key}: {p.Value}"));
         cases.Should().Be(299_593);
         taken.Should().Be(109_728);
         disagreements.Should().Be(0, string.Join("; ", examples));
+        perState.GetValueOrDefault(GeomVertexIdState.NoVertexFormats).Should().Be(0, counts);
+        perState.GetValueOrDefault(GeomVertexIdState.NotBaseMesh).Should().Be(585, counts);
+        perState.GetValueOrDefault(GeomVertexIdState.HasVertexIdEntry).Should().Be(162_151, counts);
+        perState.GetValueOrDefault(GeomVertexIdState.SeveralWeightsEntries).Should().Be(27_129, counts);
+        perState.GetValueOrDefault(GeomVertexIdState.CanAddVertexIdEntry).Should().Be(109_728, counts);
     }
 
     /// <summary>Every sequence of 0 to <paramref name="maxLength"/> items over <paramref name="values"/>.</summary>
@@ -364,18 +437,35 @@ public class GeomBlockAddVertexIdsTests
         }
     }
 
+    /// <summary>What AddIDNumbers of TS4 MorphMaker does with the format list of a GEOM with no vertex.</summary>
+    private enum LegacyOutcome
+    {
+        /// <summary>isBase is false: AddIDNumbers throws a MeshException (line 1962).</summary>
+        NotBase,
+
+        /// <summary>The list has the entry: insertVertexIDinFormatList returns at once (line 1991).</summary>
+        HasEntry,
+
+        /// <summary>insertVertexIDinFormatList writes past its array (line 1998 or 2002).</summary>
+        Fails,
+
+        /// <summary>insertVertexIDinFormatList inserts the entry (lines 1992-2012).</summary>
+        Inserts,
+    }
+
     /// <summary>
-    /// The format list after AddIDNumbers of TS4 MorphMaker for a GEOM with no vertex, or null where it throws. A
-    /// direct port of legacy_references/TS4MorphMaker/src/GEOM.cs on an array of usages: isBase (lines 246-249),
-    /// AddIDNumbers (lines 1962-1963), hasVertexIDs (lines 265-271: false here, because the ID array of a GEOM with no
-    /// vertex is empty) and insertVertexIDinFormatList (lines 1989-2014).
+    /// The outcome of AddIDNumbers of TS4 MorphMaker for a GEOM with no vertex, and the format list after it (null
+    /// where it throws). A direct port of legacy_references/TS4MorphMaker/src/GEOM.cs on an array of usages: isBase
+    /// (lines 246-249), AddIDNumbers (lines 1962-1963), hasVertexIDs (lines 265-271: false here, because the ID array
+    /// of a GEOM with no vertex is empty) and insertVertexIDinFormatList (lines 1989-2014). It does not count the
+    /// weights entries: a failure is the write past the array.
     /// </summary>
-    private static int[]? LegacyAddIdNumbersFormats(int[] vertexFormatList)
+    private static (LegacyOutcome Outcome, int[]? Formats) LegacyAddIdNumbersFormats(int[] vertexFormatList)
     {
         if (!(vertexFormatList.Length > 3))
-            return null;                                       // line 1962: MeshException
+            return (LegacyOutcome.NotBase, null);              // line 1962: MeshException
         if (Array.IndexOf(vertexFormatList, 10) >= 0)
-            return vertexFormatList;                           // line 1991
+            return (LegacyOutcome.HasEntry, vertexFormatList); // line 1991
         var newFormat = new int[vertexFormatList.Length + 1];
         if (Array.IndexOf(vertexFormatList, 5) >= 0)
         {
@@ -383,13 +473,13 @@ public class GeomBlockAddVertexIdsTests
             for (int i = 0; i < vertexFormatList.Length; i++)
             {
                 if (ind >= newFormat.Length)
-                    return null;                               // line 1998: IndexOutOfRangeException
+                    return (LegacyOutcome.Fails, null);        // line 1998: IndexOutOfRangeException
                 newFormat[ind] = vertexFormatList[i];
                 ind += 1;
                 if (vertexFormatList[i] == 5)
                 {
                     if (ind >= newFormat.Length)
-                        return null;                           // line 2002: IndexOutOfRangeException
+                        return (LegacyOutcome.Fails, null);    // line 2002: IndexOutOfRangeException
                     newFormat[ind] = 10;
                     ind += 1;
                 }
@@ -401,6 +491,6 @@ public class GeomBlockAddVertexIdsTests
             newFormat[vertexFormatList.Length] = 10;
         }
 
-        return newFormat;
+        return (LegacyOutcome.Inserts, newFormat);
     }
 }

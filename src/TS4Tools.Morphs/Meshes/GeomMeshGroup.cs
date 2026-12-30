@@ -26,8 +26,11 @@ public sealed class GeomMeshGroup
         Blocks = [.. blocks];
         if (Blocks.Count == 0)
             throw new ArgumentException("A group needs at least one GEOM.", nameof(blocks));
-        if (Blocks.Any(b => b is null))
-            throw new ArgumentException("A GEOM of the group is null.", nameof(blocks));
+        for (int i = 0; i < Blocks.Count; i++)
+        {
+            if (Blocks[i] is null)
+                throw new ArgumentException($"GEOM {i + 1} of the group '{MessageText.Quote(name)}' is null.", nameof(blocks));
+        }
     }
 
     /// <summary>The name of the group in the file.</summary>

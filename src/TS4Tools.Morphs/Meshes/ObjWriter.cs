@@ -125,21 +125,21 @@ public static class ObjWriter
                 + "it needs one for each position, or none");
         }
 
-        var names = new HashSet<string>(StringComparer.Ordinal);
+        var numberOf = new Dictionary<string, int>(StringComparer.Ordinal);
         for (int g = 0; g < mesh.Groups.Count; g++)
         {
             var group = mesh.Groups[g] ?? throw Error($"group {g + 1} is null");
             ValidateGroupName(group.Name, g);
             // The reader puts the faces of a second group of the same name into the first one.
-            if (!names.Add(group.Name))
-                throw Error($"group {g + 1} has the name '{MessageText.Quote(group.Name)}' of an earlier group");
+            if (!numberOf.TryAdd(group.Name, g + 1))
+                throw Error($"{MessageText.Group(g + 1, group.Name)} has the name of group {numberOf[group.Name]}");
 
             for (int f = 0; f < group.Faces.Count; f++)
             {
                 var face = group.Faces[f];
-                ValidateCorner(mesh, face.A, group.Name, f);
-                ValidateCorner(mesh, face.B, group.Name, f);
-                ValidateCorner(mesh, face.C, group.Name, f);
+                ValidateCorner(mesh, face.A, g + 1, group.Name, f);
+                ValidateCorner(mesh, face.B, g + 1, group.Name, f);
+                ValidateCorner(mesh, face.C, g + 1, group.Name, f);
             }
         }
     }
@@ -158,36 +158,37 @@ public static class ObjWriter
         if (surrogate >= 0)
         {
             throw Error(
-                $"the name of group {index + 1} has half of a surrogate pair at position {surrogate}, which UTF-8 " +
+                $"the name of group {index + 1} has half of a surrogate pair at char index {surrogate}, which UTF-8 " +
                 "cannot store");
         }
     }
 
-    private static void ValidateCorner(ObjMesh mesh, ObjCorner corner, string groupName, int faceIndex)
+    private static void ValidateCorner(ObjMesh mesh, ObjCorner corner, int groupNumber, string groupName, int faceIndex)
     {
         if (corner.Position < 1 || corner.Position > mesh.Positions.Count)
-            throw CornerError(groupName, faceIndex, "position", corner.Position, mesh.Positions.Count);
+            throw CornerError(groupNumber, groupName, faceIndex, "position", corner.Position, mesh.Positions.Count);
         if (corner.TextureCoordinate < 0 || corner.TextureCoordinate > mesh.TextureCoordinates.Count)
         {
-            throw CornerError(groupName, faceIndex, "texture coordinate", corner.TextureCoordinate,
+            throw CornerError(groupNumber, groupName, faceIndex, "texture coordinate", corner.TextureCoordinate,
                 mesh.TextureCoordinates.Count);
         }
 
         if (corner.Normal < 0 || corner.Normal > mesh.Normals.Count)
-            throw CornerError(groupName, faceIndex, "normal", corner.Normal, mesh.Normals.Count);
+            throw CornerError(groupNumber, groupName, faceIndex, "normal", corner.Normal, mesh.Normals.Count);
     }
 
-    private static MeshFileException CornerError(string groupName, int faceIndex, string kind, int index, int count) =>
-        Error($"{TriangleText(faceIndex, groupName)} has the {kind} index {index}, but the mesh has {count}");
+    private static MeshFileException CornerError(int groupNumber, string groupName, int faceIndex, string kind, int index, int count) =>
+        Error($"{TriangleText(faceIndex, groupNumber, groupName)} has the {kind} index {index}, but the mesh has {count}");
 
     /// <summary>
     /// Names an entry of <see cref="ObjGroup.Faces"/> for an error message. An entry is a triangle: the reader
     /// stores a face with four corners as two entries, so the number is not the number of the <c>f</c> line.
     /// </summary>
-    /// <param name="faceIndex">The 0-based index in <see cref="ObjGroup.Faces"/>.</param>
+    /// <param name="faceIndex">The 0-based index in <see cref="ObjGroup.Faces"/>; the message counts from 1.</param>
+    /// <param name="groupNumber">The number of the group in <see cref="ObjMesh.Groups"/>, counted from 1.</param>
     /// <param name="groupName">The name of the group.</param>
-    internal static string TriangleText(int faceIndex, string groupName) =>
-        $"triangle {(faceIndex + 1).ToString(CultureInfo.InvariantCulture)} of group '{MessageText.Quote(groupName)}' (a face with four corners counts as two triangles)";
+    internal static string TriangleText(int faceIndex, int groupNumber, string groupName) =>
+        $"triangle {(faceIndex + 1).ToString(CultureInfo.InvariantCulture)} of {MessageText.Group(groupNumber, groupName)} (a face with four corners counts as two triangles)";
 
     private static MeshFileException Error(string message) => new($"OBJ mesh cannot be written: {message}.");
 

@@ -14,7 +14,7 @@
 // Planned differences from legacy:
 // - A mesh that lacks what the export needs (a position, a normal, the UV set, vertex IDs, bone assignments)
 //   makes legacy throw a NullReferenceException or IndexOutOfRangeException, or show a dialog. This class throws
-//   an ArgumentException that names the group, the mesh and the vertex.
+//   an ArgumentException that names the group (its number and name), the mesh and the vertex.
 // - AppendMesh copies the tag values and the vertex IDs of the second mesh only when the first has them, and
 //   throws when only the first has them (lines 1875-1880 for the tag values, 1881-1886 for the vertex IDs). This
 //   class refuses a group whose meshes differ in this, so that no value is dropped without a word.
@@ -31,9 +31,16 @@ namespace TS4Tools.Morphs.Meshes;
 /// <summary>The data of the meshes of one <see cref="GeomMeshGroup"/>, joined as GEOM.AppendMesh joins them.</summary>
 internal sealed class GeomMeshJoin
 {
-    private GeomMeshJoin(GeomMeshGroup group) => Group = group;
+    private GeomMeshJoin(GeomMeshGroup group, int groupNumber)
+    {
+        Group = group;
+        GroupNumber = groupNumber;
+    }
 
     public GeomMeshGroup Group { get; }
+
+    /// <summary>The number of the group in the list of the caller, counted from 1, for the messages.</summary>
+    public int GroupNumber { get; }
 
     /// <summary>The first mesh: its vertex formats, TGI list and shader describe the joined mesh.</summary>
     public GeomBlock First => Group.Blocks[0];
@@ -71,12 +78,13 @@ internal sealed class GeomMeshJoin
 
     /// <summary>Joins the meshes of a group.</summary>
     /// <param name="group">The group.</param>
+    /// <param name="groupNumber">The number of the group in the list of the caller, counted from 1.</param>
     /// <param name="uvSet">The UV set to read, or -1 for none.</param>
     /// <param name="bones">True to read the bone assignments and weights.</param>
     /// <exception cref="ArgumentException">A mesh lacks what was asked, or the meshes cannot be joined.</exception>
-    public static GeomMeshJoin Create(GeomMeshGroup group, int uvSet, bool bones)
+    public static GeomMeshJoin Create(GeomMeshGroup group, int groupNumber, int uvSet, bool bones)
     {
-        var join = new GeomMeshJoin(group);
+        var join = new GeomMeshJoin(group, groupNumber);
         var blocks = group.Blocks;
 
         bool ids = HasUsage(blocks[0], GeomUsageType.VertexID);
@@ -84,9 +92,9 @@ internal sealed class GeomMeshJoin
         for (int b = 1; b < blocks.Count; b++)
         {
             if (HasUsage(blocks[b], GeomUsageType.VertexID) != ids)
-                throw join.Error(b, "and GEOM 0 differ: one has vertex IDs and the other has none; join only GEOMs that agree");
+                throw join.Error(b, "and GEOM 1 differ: one has vertex IDs and the other has none; join only GEOMs that agree");
             if (HasUsage(blocks[b], GeomUsageType.Color) != tags)
-                throw join.Error(b, "and GEOM 0 differ: one has tag values and the other has none; join only GEOMs that agree");
+                throw join.Error(b, "and GEOM 1 differ: one has tag values and the other has none; join only GEOMs that agree");
         }
 
         join.VertexIds = ids ? [] : null;
@@ -135,36 +143,36 @@ internal sealed class GeomMeshJoin
         for (int i = 0; i < vertices.Count; i++)
         {
             var vertex = vertices[i];
-            var p = vertex.Position ?? throw Error(blockIndex, $"has no position at vertex {i}");
-            var n = vertex.Normal ?? throw Error(blockIndex, $"has no normal at vertex {i}");
+            var p = vertex.Position ?? throw Error(blockIndex, $"has no position at vertex {i + 1}");
+            var n = vertex.Normal ?? throw Error(blockIndex, $"has no normal at vertex {i + 1}");
             Positions.Add(new Vector3(p.X, p.Y, p.Z));
             Normals.Add(new Vector3(n.X, n.Y, n.Z));
 
             if (TextureCoordinates is not null)
             {
-                var uv = NthUv(vertex, uvSet) ?? throw Error(blockIndex, $"has no UV set {uvSet} at vertex {i}");
+                var uv = NthUv(vertex, uvSet) ?? throw Error(blockIndex, $"has no UV set {uvSet} at vertex {i + 1}");
                 TextureCoordinates.Add(new Vector2(uv.U, uv.V));
             }
 
             if (VertexIds is not null)
             {
                 var id = vertex.GetElement(GeomUsageType.VertexID) as VertexIDElement
-                    ?? throw Error(blockIndex, $"has no vertex ID at vertex {i}");
+                    ?? throw Error(blockIndex, $"has no vertex ID at vertex {i + 1}");
                 VertexIds.Add(id.Id);
             }
 
             if (TagValues is not null)
             {
                 var tag = vertex.GetElement(GeomUsageType.Color) as ColorElement
-                    ?? throw Error(blockIndex, $"has no tag value at vertex {i}");
+                    ?? throw Error(blockIndex, $"has no tag value at vertex {i + 1}");
                 TagValues.Add(unchecked((uint)tag.Argb));
             }
 
             if (bones)
             {
                 var assignment = vertex.GetElement(GeomUsageType.BoneAssignment) as BoneAssignmentElement
-                    ?? throw Error(blockIndex, $"has no bone assignments at vertex {i}; the MS3D export needs them");
-                byte[] weights = WeightsOf(vertex) ?? throw Error(blockIndex, $"has no bone weights at vertex {i}; the MS3D export needs them");
+                    ?? throw Error(blockIndex, $"has no bone assignments at vertex {i + 1}; the MS3D export needs them");
+                byte[] weights = WeightsOf(vertex) ?? throw Error(blockIndex, $"has no bone weights at vertex {i + 1}; the MS3D export needs them");
 
                 // The four assignment bytes in file order (legacy Bones.ReadAssignments, lines 2416-2422).
                 byte[] boneBytes = new byte[4];
@@ -201,7 +209,7 @@ internal sealed class GeomMeshJoin
             var face = faces[f];
             if (face.VertexIndex0 >= vertices.Count || face.VertexIndex1 >= vertices.Count ||
                 face.VertexIndex2 >= vertices.Count)
-                throw Error(blockIndex, $"has face {f} with a vertex index that is not below its {vertices.Count} vertices");
+                throw Error(blockIndex, $"has face {f + 1} with a vertex index that is not below its {vertices.Count} vertices");
             Faces.Add((offset + (int)face.VertexIndex0, offset + (int)face.VertexIndex1, offset + (int)face.VertexIndex2));
         }
     }
@@ -239,6 +247,7 @@ internal sealed class GeomMeshJoin
     private static bool HasUsage(GeomBlock block, GeomUsageType usage) =>
         block.VertexFormats?.Formats.Any(f => f.Usage == usage) ?? false;
 
+    /// <summary>An error of a GEOM of the group; the message counts the GEOMs and the group from 1.</summary>
     private ArgumentException Error(int blockIndex, string text) =>
-        new($"GEOM {blockIndex} of group '{MessageText.Quote(Group.Name)}' {text}.");
+        new($"GEOM {blockIndex + 1} of {MessageText.Group(GroupNumber, Group.Name)} {text}.");
 }

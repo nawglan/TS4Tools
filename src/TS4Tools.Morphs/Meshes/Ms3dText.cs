@@ -89,7 +89,7 @@ internal static class Ms3dText
         catch (EncoderFallbackException e)
         {
             throw new ArgumentException(
-                $"The text has half of a surrogate pair at position {e.Index}, which UTF-8 cannot store.", paramName, e);
+                $"The text has half of a surrogate pair at char index {e.Index}, which UTF-8 cannot store.", paramName, e);
         }
     }
 }

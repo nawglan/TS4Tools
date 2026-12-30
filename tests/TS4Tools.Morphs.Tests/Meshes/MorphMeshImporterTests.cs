@@ -103,14 +103,43 @@ public class MorphMeshImporterTests
 
         var noNormal = () => MorphMeshImporter.FromObj(obj);
         noNormal.Should().Throw<MeshFileException>().WithMessage(
-            "OBJ mesh cannot be imported: triangle 2 of group 'g' (a face with four corners counts as two triangles) " +
+            "OBJ mesh cannot be imported: triangle 2 of group 1 ('g') (a face with four corners counts as two triangles) " +
             "has a corner without a normal; export the mesh with normals.");
 
         g.Faces[1] = Face((1, 1), (9, 1), (3, 1));
         var badPosition = () => MorphMeshImporter.FromObj(obj);
         badPosition.Should().Throw<MeshFileException>().WithMessage(
-            "OBJ mesh cannot be imported: triangle 2 of group 'g' (a face with four corners counts as two triangles) " +
+            "OBJ mesh cannot be imported: triangle 2 of group 1 ('g') (a face with four corners counts as two triangles) " +
             "has the position index 9, but the mesh has 5.");
+    }
+
+    [Fact]
+    public void FromObj_ErrorsOfTwoLongNamesThatDifferInTheSuffix_GiveTwoMessagesWithTheFileNumber()
+    {
+        // Names of 49 characters that differ only in the LOD suffix. The file has the lod1 group first, and the sort
+        // puts the lod0 group first, but a message gives the number of the group in the ObjMesh (counted from 1).
+        string prefix = new('h', 44);
+        string cut = $"{new string('h', 20)}...{new string('h', 12)}";
+        string BadIn(int bad)
+        {
+            var obj = FivePositions();
+            foreach (var (suffix, index) in new[] { ("_lod1", 0), ("_lod0", 1) })
+            {
+                var group = new ObjGroup(prefix + suffix);
+                group.Faces.Add(Face((1, 1), (2, index == bad ? 0 : 1), (3, 1)));
+                obj.Groups.Add(group);
+            }
+
+            var act = () => MorphMeshImporter.FromObj(obj);
+            return act.Should().Throw<MeshFileException>().Which.Message;
+        }
+
+        BadIn(0).Should().Be(
+            $"OBJ mesh cannot be imported: triangle 1 of group 1 ('{cut}_lod1') (a face with four corners counts as " +
+            "two triangles) has a corner without a normal; export the mesh with normals.");
+        BadIn(1).Should().Be(
+            $"OBJ mesh cannot be imported: triangle 1 of group 2 ('{cut}_lod0') (a face with four corners counts as " +
+            "two triangles) has a corner without a normal; export the mesh with normals.");
     }
 
     [Fact]
@@ -124,7 +153,7 @@ public class MorphMeshImporterTests
         var act = () => MorphMeshImporter.FromObj(obj);
 
         act.Should().Throw<MeshFileException>().WithMessage(
-            $"OBJ mesh cannot be imported: triangle 1 of group '{new string('g', 40)}...' (a face with four corners " +
+            $"OBJ mesh cannot be imported: triangle 1 of group 1 ('{new string('g', 20)}...{new string('g', 17)}') (a face with four corners " +
             "counts as two triangles) has a corner without a normal; export the mesh with normals.")
             .Which.Message.Length.Should().BeLessThan(300);
     }
@@ -447,8 +476,8 @@ public class MorphMeshImporterTests
         var act = () => MorphMeshImporter.FromMs3d(model);
 
         act.Should().Throw<MeshFileException>().WithMessage(
-            "MS3D model cannot be imported: triangle 1 is listed in group 0 and in group 1; each triangle must be in " +
-            "one group, one time.");
+            "MS3D model cannot be imported: the triangle index 1 is listed in group 1 and in group 2; each triangle " +
+            "must be in one group, one time.");
         // The model is a valid file: the writer and the reader keep it as it is.
         model.CommentSubversion = 1; // the vertex extras of the file follow the comment section
         var bytes = Ms3dWriter.Write(model);
@@ -466,7 +495,8 @@ public class MorphMeshImporterTests
         var act = () => MorphMeshImporter.FromMs3d(model);
 
         act.Should().Throw<MeshFileException>().WithMessage(
-            "MS3D model cannot be imported: group 0 lists triangle 0 twice; each triangle must be in one group, one time.");
+            "MS3D model cannot be imported: group 1 lists the triangle index 0 twice; each triangle must be in one " +
+            "group, one time.");
     }
 
     [Fact]

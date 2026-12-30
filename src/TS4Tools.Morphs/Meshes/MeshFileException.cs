@@ -10,8 +10,16 @@ namespace TS4Tools.Morphs.Meshes;
 /// <see cref="MorphMeshImporter"/> cannot import.
 /// </summary>
 /// <remarks>
-/// Only the readers set <see cref="Line"/> (<see cref="ObjReader"/>) and <see cref="Offset"/>
-/// (<see cref="Ms3dReader"/>). The writers and <see cref="MorphMeshImporter"/> work on data in memory and set neither.
+/// <para>Only the readers set <see cref="Line"/> (<see cref="ObjReader"/>) and <see cref="Offset"/>
+/// (<see cref="Ms3dReader"/>). The writers and <see cref="MorphMeshImporter"/> work on data in memory and set
+/// neither.</para>
+/// <para>Numbers in the messages: a group, a GEOM of a group, a triangle, a vertex,
+/// a rig bone and an OBJ element (position, texture coordinate, normal) are counted from 1, in the order of the
+/// caller's list or of the file, so "group 1" is the first group. A message about a group of a mesh, a model or an
+/// export always gives its number. A quote of a name or a field of more than 40 characters keeps its first 20 and
+/// last 17 characters around "...". A value that the data stores as an index (an OBJ corner index, an MS3D group,
+/// triangle or joint index, the vertex index of a GEOM face, a parent bone index), a char index in a text, and a
+/// property path such as <c>Triangles[3]</c> keep the base of the data, and the message calls them an index.</para>
 /// </remarks>
 public sealed class MeshFileException : Exception
 {

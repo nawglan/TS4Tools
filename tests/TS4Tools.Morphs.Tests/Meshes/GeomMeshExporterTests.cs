@@ -102,16 +102,16 @@ public class GeomMeshExporterTests
         // A missing UV set is refused also with vertex IDs, where legacy skips the check (OBJ.cs lines 361-374).
         { "has 2 UV sets, so it has no UV set 2", () => [Group("a", GeomTestMesh.Triangle())], 2, true },
         { "has 2 UV sets, so it has no UV set 2", () => [Group("a", GeomTestMesh.Triangle())], 2, false },
-        { "has no vertex IDs", () => [Group("a", GeomTestMesh.Triangle(usages: [1, 2, 3, 3, 4, 5]))], 0, true },
+        { "Group 1 ('a') has no vertex IDs, and the export asks for them.", () => [Group("a", GeomTestMesh.Triangle(usages: [1, 2, 3, 3, 4, 5]))], 0, true },
         { "is empty or has a space", () => [Group("", GeomTestMesh.Triangle())], 0, false },
         { "is empty or has a space", () => [Group("a b", GeomTestMesh.Triangle())], 0, false },
-        { "of an earlier group", () => [Group("a", GeomTestMesh.Triangle()), Group("a", GeomTestMesh.Triangle())], 0, false },
+        { "Group 2 ('a') has the name of group 1; the groups of an OBJ file need different names.", () => [Group("a", GeomTestMesh.Triangle()), Group("a", GeomTestMesh.Triangle())], 0, false },
         // ObjWriter would write U+FFFD in place of a lone surrogate, and the name would read back as another one.
-        { "The name of group 1 has half of a surrogate pair at position 2, which UTF-8, and so an OBJ file, cannot store.", () => [Group("ok", GeomTestMesh.Triangle()), Group("ab\uD800c", GeomTestMesh.Triangle())], 0, false },
-        { "The name of group 0 has half of a surrogate pair at position 0, which UTF-8, and so an OBJ file, cannot store.", () => [Group("\uDC00", GeomTestMesh.Triangle())], 0, false },
-        { "has no normal at vertex 0", () => [Group("a", GeomTestMesh.Triangle(usages: [1, 3, 3, 4, 5]))], 0, false },
-        { "has face 0 with a vertex index", () => [Group("a", BadFace())], 0, false },
-        { "one has vertex IDs and the other has none", () => [Group("a", GeomTestMesh.Triangle(), GeomTestMesh.Triangle(usages: [1, 2, 3, 3, 7, 4, 5]))], 0, false },
+        { "The name of group 2 has half of a surrogate pair at char index 2, which UTF-8, and so an OBJ file, cannot store.", () => [Group("ok", GeomTestMesh.Triangle()), Group("ab\uD800c", GeomTestMesh.Triangle())], 0, false },
+        { "The name of group 1 has half of a surrogate pair at char index 0, which UTF-8, and so an OBJ file, cannot store.", () => [Group("\uDC00", GeomTestMesh.Triangle())], 0, false },
+        { "GEOM 1 of group 1 ('a') has no normal at vertex 1.", () => [Group("a", GeomTestMesh.Triangle(usages: [1, 3, 3, 4, 5]))], 0, false },
+        { "GEOM 1 of group 1 ('a') has face 1 with a vertex index that is not below its", () => [Group("a", BadFace())], 0, false },
+        { "GEOM 2 of group 1 ('a') and GEOM 1 differ: one has vertex IDs and the other has none", () => [Group("a", GeomTestMesh.Triangle(), GeomTestMesh.Triangle(usages: [1, 2, 3, 3, 7, 4, 5]))], 0, false },
     };
 
     [Theory]
@@ -463,10 +463,10 @@ public class GeomMeshExporterTests
         { "has no bone weights", () => GeomMeshExporter.ToMs3d([Group("a", GeomTestMesh.Triangle(usages: [1, 2, 3, 4]))], TestRig.Create(), 0) },
         { "more than 32 UTF-8 bytes", () => GeomMeshExporter.ToMs3d([Group(new string('x', 33), GeomTestMesh.Triangle())], TestRig.Create(), 0) },
         // Without the check of the exporter, the Ms3dGroup and Ms3dJoint constructors refuse the name with another text.
-        { "The name of group 0 has half of a surrogate pair at position 2, which UTF-8, and so an MS3D group name, cannot store.", () => GeomMeshExporter.ToMs3d([Group("ab\uD800c", GeomTestMesh.Triangle())], TestRig.Create(), 0) },
-        { "The name of rig bone 'b\uDC00' has half of a surrogate pair at position 1, which UTF-8, and so an MS3D joint, cannot store.", () => GeomMeshExporter.ToMs3d([Group("a", GeomTestMesh.Triangle())], RigWith(TestRig.Bone("b\uDC00", -1)), 0) },
+        { "The name of group 1 has half of a surrogate pair at char index 2, which UTF-8, and so an MS3D group name, cannot store.", () => GeomMeshExporter.ToMs3d([Group("ab\uD800c", GeomTestMesh.Triangle())], TestRig.Create(), 0) },
+        { "The name of rig bone 1 ('b\uDC00') has half of a surrogate pair at char index 1, which UTF-8, and so an MS3D joint, cannot store.", () => GeomMeshExporter.ToMs3d([Group("a", GeomTestMesh.Triangle())], RigWith(TestRig.Bone("b\uDC00", -1)), 0) },
         { "at most 256", () => GeomMeshExporter.ToMs3d([.. Enumerable.Range(0, 257).Select(i => Group($"g{i}", GeomTestMesh.Triangle()))], TestRig.Create(), 0) },
-        { "parent index 7", () => GeomMeshExporter.ToMs3d([Group("a", GeomTestMesh.Triangle())], RigWith(TestRig.Bone("b", 7)), 0) },
+        { "Rig bone 1 ('b') has the parent index 7, but the rig has 1 bones.", () => GeomMeshExporter.ToMs3d([Group("a", GeomTestMesh.Triangle())], RigWith(TestRig.Bone("b", 7)), 0) },
         { "name of rig bone", () => GeomMeshExporter.ToMs3d([Group("a", GeomTestMesh.Triangle())], RigWith(TestRig.Bone(new string('b', 33), -1)), 0) },
         { "not finite", () => GeomMeshExporter.ToMs3d([Group("a", GeomTestMesh.Triangle())], RigWith(TestRig.Bone("b", -1, new Vector3(float.NaN, 0f, 0f))), 0) },
     };
@@ -529,23 +529,60 @@ public class GeomMeshExporterTests
     public void Export_NamesOfAMillionChars_AreCutInTheMessages()
     {
         string name = new('x', 1_000_000);
-        string cut = $"'{new string('x', 40)}...'";
-        Action[] exports =
+        string cut = $"'{new string('x', 20)}...{new string('x', 17)}'";
+        (Action Export, string Cut)[] exports =
         [
-            () => GeomMeshExporter.ToObj([Group(name, GeomTestMesh.Triangle(usages: [1, 2, 3, 3, 7, 4, 5, 6]))], 0, true),
-            () => GeomMeshExporter.ToObj([Group(name + " b", GeomTestMesh.Triangle())], 0, false),
-            () => GeomMeshExporter.ToObj([Group(name, GeomTestMesh.Triangle()), Group(name, GeomTestMesh.Triangle())], 0, false),
-            () => GeomMeshExporter.ToMs3d([Group(name, GeomTestMesh.Triangle())], TestRig.Create(), 0),
-            () => GeomMeshExporter.ToMs3d([Group("a", GeomTestMesh.Triangle())], RigWith(TestRig.Bone(name, -1)), 0),
-            () => GeomMeshExporter.ToMs3d([Group("a", GeomTestMesh.Triangle())], RigWith(TestRig.Bone(name, 7)), 0),
+            (() => GeomMeshExporter.ToObj([Group(name, GeomTestMesh.Triangle(usages: [1, 2, 3, 3, 7, 4, 5, 6]))], 0, true), cut),
+            // The tail of the quote keeps the end of the name, here the " b" that the writer refuses.
+            (() => GeomMeshExporter.ToObj([Group(name + " b", GeomTestMesh.Triangle())], 0, false), $"'{new string('x', 20)}...{new string('x', 15)} b'"),
+            (() => GeomMeshExporter.ToObj([Group(name, GeomTestMesh.Triangle()), Group(name, GeomTestMesh.Triangle())], 0, false), cut),
+            (() => GeomMeshExporter.ToMs3d([Group(name, GeomTestMesh.Triangle())], TestRig.Create(), 0), cut),
+            (() => GeomMeshExporter.ToMs3d([Group("a", GeomTestMesh.Triangle())], RigWith(TestRig.Bone(name, -1)), 0), cut),
+            (() => GeomMeshExporter.ToMs3d([Group("a", GeomTestMesh.Triangle())], RigWith(TestRig.Bone(name, 7)), 0), cut),
         ];
 
-        foreach (var export in exports)
+        foreach (var (export, expected) in exports)
         {
             var message = export.Should().Throw<ArgumentException>().Which.Message;
-            message.Should().Contain(cut);
+            message.Should().Contain(expected);
             message.Length.Should().BeLessThan(300);
         }
+    }
+
+    // Two names of 49 characters that differ only in the last one: the quote of each keeps its tail, and the number
+    // of the group (counted from 1, in the order of the list) tells them apart too.
+    private static readonly string LongName1 = new string('h', 48) + "1";
+    private static readonly string LongName2 = new string('h', 48) + "2";
+
+    [Fact]
+    public void ToObj_JoinErrorsOfTwoLongNamesThatDifferInTheLastChar_GiveTwoMessages()
+    {
+        var good = GeomTestMesh.Triangle();
+        var noNormal = GeomTestMesh.Triangle(usages: [1, 3, 3, 4, 5]);
+
+        var first = () => GeomMeshExporter.ToObj([Group(LongName1, noNormal), Group(LongName2, good)], 0, false);
+        var second = () => GeomMeshExporter.ToObj([Group(LongName1, good), Group(LongName2, noNormal)], 0, false);
+
+        string a = first.Should().Throw<ArgumentException>().Which.Message;
+        string b = second.Should().Throw<ArgumentException>().Which.Message;
+        a.Should().Be($"GEOM 1 of group 1 ('{new string('h', 20)}...{new string('h', 16)}1') has no normal at vertex 1.");
+        b.Should().Be($"GEOM 1 of group 2 ('{new string('h', 20)}...{new string('h', 16)}2') has no normal at vertex 1.");
+        a.Should().NotBe(b);
+    }
+
+    [Fact]
+    public void ToObj_VertexIdErrorsOfTwoLongNamesThatDifferInTheLastChar_GiveTwoMessages()
+    {
+        var withIds = GeomTestMesh.Triangle();
+        var withoutIds = GeomTestMesh.Triangle(usages: [1, 2, 3, 3, 4, 5]);
+
+        var first = () => GeomMeshExporter.ToObj([Group(LongName1, withoutIds), Group(LongName2, withIds)], 0, true);
+        var second = () => GeomMeshExporter.ToObj([Group(LongName1, withIds), Group(LongName2, withoutIds)], 0, true);
+
+        string a = first.Should().Throw<ArgumentException>().Which.Message;
+        string b = second.Should().Throw<ArgumentException>().Which.Message;
+        a.Should().Be($"Group 1 ('{new string('h', 20)}...{new string('h', 16)}1') has no vertex IDs, and the export asks for them. (Parameter 'groups')");
+        b.Should().Be($"Group 2 ('{new string('h', 20)}...{new string('h', 16)}2') has no vertex IDs, and the export asks for them. (Parameter 'groups')");
     }
 
     private static RigResource RigWith(RigBone bone)

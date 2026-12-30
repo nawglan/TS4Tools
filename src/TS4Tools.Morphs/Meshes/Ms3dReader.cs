@@ -90,7 +90,7 @@ public static class Ms3dReader
             sbyte index = model.Groups[g].MaterialIndex;
             if (!Ms3dRules.IsMaterialIndex(index, model.Materials.Count))
                 throw Error(
-                    $"group {g} has the material index {index}, but the file has {model.Materials.Count} materials",
+                    $"group {g + 1} has the material index {index}, but the file has {model.Materials.Count} materials",
                     materialIndexOffsets[g]);
         }
 
@@ -99,7 +99,7 @@ public static class Ms3dReader
             byte index = model.Triangles[t].GroupIndex;
             if (index >= model.Groups.Count)
                 throw Error(
-                    $"triangle {t} has the group index {index}, but the file has {model.Groups.Count} groups",
+                    $"triangle {t + 1} has the group index {index}, but the file has {model.Groups.Count} groups",
                     triangleStart + (t * Ms3dRules.TriangleSize) + Ms3dRules.TriangleSize - 1);
         }
 
@@ -115,7 +115,7 @@ public static class Ms3dReader
             byte bone = model.Vertices[v].BoneId;
             if (!Ms3dRules.IsJointIndex(bone, model.Joints.Count))
                 throw Error(
-                    $"vertex {v} has the joint index {bone}, but the file has {model.Joints.Count} joints",
+                    $"vertex {v + 1} has the joint index {bone}, but the file has {model.Joints.Count} joints",
                     vertexStart + (v * Ms3dRules.VertexSize) + 13);
         }
 
@@ -198,7 +198,7 @@ public static class Ms3dReader
                 ushort index = c.U16("a triangle");
                 if (index >= model.Vertices.Count)
                     throw Error(
-                        $"triangle {i} has the vertex index {index}, but the file has {model.Vertices.Count} vertices",
+                        $"triangle {i + 1} has the vertex index {index}, but the file has {model.Vertices.Count} vertices",
                         at);
                 triangle.VertexIndices[k] = index;
             }
@@ -242,7 +242,7 @@ public static class Ms3dReader
                 ushort index = c.U16("the triangles of a group");
                 if (index >= model.Triangles.Count)
                     throw Error(
-                        $"group {i} has the triangle index {index}, but the file has {model.Triangles.Count} triangles",
+                        $"group {i + 1} has the triangle index {index}, but the file has {model.Triangles.Count} triangles",
                         at);
                 group.TriangleIndices.Add(index);
             }
@@ -396,7 +396,7 @@ public static class Ms3dReader
             {
                 if (!Ms3dRules.IsJointIndex(bones[k], model.Joints.Count))
                     throw Error(
-                        $"vertex extra {i} has the joint index {bones[k]}, but the file has {model.Joints.Count} joints",
+                        $"vertex extra {i + 1} has the joint index {bones[k]}, but the file has {model.Joints.Count} joints",
                         start + k);
             }
 

@@ -290,7 +290,7 @@ internal sealed class ObjParser
         // Planned difference from legacy: legacy reads any number of '/' parts and the Face constructor
         // (lines 948-953) keeps the first three. A fourth part is no OBJ form, so it is refused.
         if (parts.Length > 3)
-            throw Error($"the face corner '{MessageText.Quote(field)}' has more than 3 indices");
+            throw Error($"the face corner '{MessageText.Quote(field)}' has more than 3 parts (more than two '/')");
 
         // Planned difference from legacy: legacy stores 0 for an empty position part (lines 278-281), and a
         // later lookup of index 0 - 1 throws. A corner must name a position, so it is refused here.
@@ -312,7 +312,11 @@ internal sealed class ObjParser
         // Source: legacy_references/TS4MorphMaker/src/OBJ.cs line 284 (Int32.Parse, invariant culture). Legacy
         // uses NumberStyles.Integer, which also allows white space around the number; a field holds none here.
         if (!int.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out int index))
-            throw Error($"the {kind} index '{MessageText.Quote(text)}' of the face corner '{MessageText.Quote(field)}' is not a whole number");
+        {
+            throw Error(IsWholeNumberText(text)
+                ? $"the {kind} index '{MessageText.Quote(text)}' of the face corner '{MessageText.Quote(field)}' is outside the range -2147483648 to 2147483647"
+                : $"the {kind} index '{MessageText.Quote(text)}' of the face corner '{MessageText.Quote(field)}' is not a whole number");
+        }
 
         if (index > 0)
         {
@@ -389,8 +393,14 @@ internal sealed class ObjParser
         // Planned difference from legacy: legacy stores NaN and infinity (float.Parse reads "NaN", "Infinity"
         // and, since .NET Core 3.0, a value too large for a float as infinity). No mesh holds such a value, and
         // it spreads into every morph computed from it, so it is refused.
+        // float.TryParse gives infinity also for a number too large for a float (1e39). Such a text has a digit,
+        // and "NaN", "Infinity" and "\u221E" have none, so a digit tells the two cases apart.
         if (!float.IsFinite(value))
-            throw Error($"the number '{MessageText.Quote(text)}' is not finite");
+        {
+            throw Error(text.AsSpan().ContainsAnyInRange('0', '9')
+                ? $"the number '{MessageText.Quote(text)}' is outside the range of a float (-3.4028235E+38 to 3.4028235E+38)"
+                : $"the number '{MessageText.Quote(text)}' is not finite");
+        }
 
         return value;
     }
@@ -446,11 +456,23 @@ internal sealed class ObjParser
         // A negative value is the int form of MorphMaker and reads as the same 32 bits (-1 is 4294967295). Legacy
         // refuses a value above 2147483647, which no MorphMaker file holds. A value outside that range names no
         // 32-bit ID, and legacy puts 0 in its place after a dialog; it is refused here.
-        if (!long.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long value))
+        // A whole number that does not fit in a long is outside the range too, and gets the same message.
+        bool parsed = long.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long value);
+        if (!parsed && !IsWholeNumberText(text))
             throw Error($"the vertex ID '{MessageText.Quote(text)}' is not a whole number");
-        if (value is < int.MinValue or > uint.MaxValue)
+        if (!parsed || value is < int.MinValue or > uint.MaxValue)
             throw Error($"the vertex ID '{MessageText.Quote(text)}' is outside the range -2147483648 to 4294967295");
         return unchecked((uint)value);
+    }
+
+    /// <summary>
+    /// True for an optional '+' or '-' followed by one or more ASCII digits: the texts that the integer parses of
+    /// this class read, so a failed parse of such a text means a number outside the range of the type.
+    /// </summary>
+    internal static bool IsWholeNumberText(string text)
+    {
+        int start = text.Length > 0 && text[0] is '+' or '-' ? 1 : 0;
+        return text.Length > start && !text.AsSpan(start).ContainsAnyExceptInRange('0', '9');
     }
 
     private void RequireFields(int fieldCount, int count, string message)

@@ -43,8 +43,8 @@ public class ObjReaderTests
         var badCorner = ReadFails($"v 0 0 0\ng {name}\nf 1/1/1/1{field} 1 1\n");
         var badNumber = ReadFails($"g {name}\nv 0 0 x{field}\n");
 
-        badCorner.Message.Should().Contain($"'1/1/1/1{new string('7', 33)}...'");
-        badNumber.Message.Should().Contain($"'x{new string('7', 39)}...'");
+        badCorner.Message.Should().Contain($"'1/1/1/1{new string('7', 13)}...{new string('7', 17)}'");
+        badNumber.Message.Should().Contain($"'x{new string('7', 19)}...{new string('7', 17)}'");
         badCorner.Message.Length.Should().BeLessThan(300);
         badNumber.Message.Length.Should().BeLessThan(300);
     }
@@ -435,6 +435,62 @@ public class ObjReaderTests
     public void Read_BadVertexId_ThrowsWithLine(string text)
     {
         ReadFails($"v 0 0 0\n#vid {text}\n").Line.Should().Be(2);
+    }
+
+    [Theory]
+    // A whole number that does not fit: in the range of a long, and too large even for a long.
+    [InlineData("4294967296", "outside the range -2147483648 to 4294967295")]
+    [InlineData("-2147483649", "outside the range -2147483648 to 4294967295")]
+    [InlineData("99999999999999999999", "outside the range -2147483648 to 4294967295")]
+    [InlineData("-99999999999999999999", "outside the range -2147483648 to 4294967295")]
+    [InlineData("1.5", "not a whole number")]
+    [InlineData("abc", "not a whole number")]
+    [InlineData("+", "not a whole number")]
+    public void Read_BadVertexId_SaysWhetherItIsOutOfRangeOrNoWholeNumber(string text, string cause)
+    {
+        ReadFails($"v 0 0 0\n#vid {text}\n").Message.Should().Be($"OBJ line 2: the vertex ID '{text}' is {cause}.");
+    }
+
+    [Theory]
+    [InlineData("99999999999", "outside the range -2147483648 to 2147483647")]
+    [InlineData("-99999999999", "outside the range -2147483648 to 2147483647")]
+    [InlineData("1.5", "not a whole number")]
+    [InlineData("abc", "not a whole number")]
+    public void Read_BadFaceIndex_SaysWhetherItIsOutOfRangeOrNoWholeNumber(string text, string cause)
+    {
+        ReadFails($"{ThreeVertices}f 1 2 {text}\n").Message.Should().Be(
+            $"OBJ line 8: the position index '{text}' of the face corner '{text}' is {cause}.");
+    }
+
+    [Theory]
+    [InlineData("1e39", "is outside the range of a float (-3.4028235E+38 to 3.4028235E+38)")]
+    [InlineData("-1e999", "is outside the range of a float (-3.4028235E+38 to 3.4028235E+38)")]
+    [InlineData("Infinity", "is not finite")]
+    [InlineData("NaN", "is not finite")]
+    public void Read_NumberThatIsNoFiniteFloat_SaysWhy(string text, string cause)
+    {
+        ReadFails($"v 0 {text} 0\n").Message.Should().Be($"OBJ line 1: the number '{text}' {cause}.");
+    }
+
+    [Fact]
+    public void Read_CornerWithFourParts_SaysItHasMoreThanTwoSlashes()
+    {
+        ReadFails($"{ThreeVertices}f 1/1/1/ 2 3\n").Message.Should().Be(
+            "OBJ line 8: the face corner '1/1/1/' has more than 3 parts (more than two '/').");
+    }
+
+    [Theory]
+    [InlineData("0", true)]
+    [InlineData("+12", true)]
+    [InlineData("-12", true)]
+    [InlineData("", false)]
+    [InlineData("-", false)]
+    [InlineData("1-2", false)]
+    [InlineData("\u0661", false)] // an Arabic-Indic digit: int.TryParse with the invariant culture does not read it
+    [InlineData(" 1", false)]
+    public void IsWholeNumberText_TakesASignAndAsciiDigitsOnly(string text, bool expected)
+    {
+        ObjParser.IsWholeNumberText(text).Should().Be(expected);
     }
 
     [Theory]

@@ -32,9 +32,10 @@ public static class GeomVertexIds
     /// <see cref="GeomBlock.AddVertexIds"/>); when it has one, every ID is replaced.</param>
     /// <param name="start">The first number.</param>
     /// <returns>The number after the last one given: the start number of the next mesh.</returns>
-    /// <exception cref="ArgumentException"><see cref="GeomBlock.GetVertexIdRefusal"/> gives a reason (a new block, 3
-    /// vertex formats or fewer, or no VertexID entry and more than one weights entry), or a vertex has no position or
-    /// no normal. The GEOM is not changed.</exception>
+    /// <exception cref="ArgumentException"><see cref="GeomBlock.GetVertexIdState"/> gives a state that the tool
+    /// refuses (<see cref="GeomVertexIdStates.CanNumber"/> is false: a new block, 3 vertex formats or fewer, or no
+    /// VertexID entry and more than one weights entry), or a vertex has no position or no normal. The message says
+    /// which. The GEOM is not changed. Call <see cref="GeomBlock.GetVertexIdState"/> first to branch on the state.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The numbers would pass <see cref="int.MaxValue"/>.</exception>
     /// <remarks>
     /// <para>Legacy compares each vertex with every earlier vertex. Planned difference from legacy: a grid of the
@@ -51,12 +52,12 @@ public static class GeomVertexIds
     {
         ArgumentNullException.ThrowIfNull(geom);
 
-        // Source: legacy_references/TS4MorphMaker/src/GEOM.cs lines 1962-1963. GeomBlock.GetVertexIdRefusal is the one
+        // Source: legacy_references/TS4MorphMaker/src/GEOM.cs lines 1962-1963. GeomBlock.GetVertexIdState is the one
         // rule of the format lists that take vertex IDs, which GeomBlock.AddVertexIds uses too. It comes first, so that
         // nothing is changed and the caller gets an ArgumentException for the argument.
-        string? refusal = geom.GetVertexIdRefusal();
-        if (refusal is not null)
-            throw new ArgumentException(refusal, nameof(geom));
+        var state = geom.GetVertexIdState();
+        if (!GeomVertexIdStates.CanNumber(state))
+            throw new ArgumentException(geom.DescribeVertexIdState(), nameof(geom));
 
         var vertices = geom.Vertices?.Vertices ?? [];
         var positions = new Vector3[vertices.Count];
@@ -64,9 +65,9 @@ public static class GeomVertexIds
         for (int i = 0; i < vertices.Count; i++)
         {
             var p = vertices[i].Position
-                ?? throw new ArgumentException($"Vertex {i} of the GEOM has no position.", nameof(geom));
+                ?? throw new ArgumentException($"Vertex {i + 1} of the GEOM has no position.", nameof(geom));
             var n = vertices[i].Normal
-                ?? throw new ArgumentException($"Vertex {i} of the GEOM has no normal.", nameof(geom));
+                ?? throw new ArgumentException($"Vertex {i + 1} of the GEOM has no normal.", nameof(geom));
             positions[i] = new Vector3(p.X, p.Y, p.Z);
             normals[i] = new Vector3(n.X, n.Y, n.Z);
         }
@@ -74,7 +75,7 @@ public static class GeomVertexIds
         uint[] ids = Number(positions, normals, start, out int next);
 
         // Source: legacy_references/TS4MorphMaker/src/GEOM.cs line 1963
-        if (!geom.VertexFormats!.Formats.Any(f => f.Usage == GeomUsageType.VertexID))
+        if (state == GeomVertexIdState.CanAddVertexIdEntry)
             geom.AddVertexIds();
 
         // Source: legacy_references/TS4MorphMaker/src/GEOM.cs lines 1321-1322, 1474-1475 and 1985. Legacy keeps one ID

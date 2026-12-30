@@ -349,7 +349,7 @@ public class ObjWriterTests
             WriteFails(mesh);
             var act = () => ObjWriter.Write(mesh, new MemoryStream());
             act.Should().Throw<MeshFileException>().WithMessage(
-                $"OBJ mesh cannot be written: the name of group 2 has half of a surrogate pair at position {position}, " +
+                $"OBJ mesh cannot be written: the name of group 2 has half of a surrogate pair at char index {position}, " +
                 "which UTF-8 cannot store.");
         }
     }
@@ -371,7 +371,7 @@ public class ObjWriterTests
         var act = () => ObjWriter.Write(mesh, new MemoryStream());
 
         act.Should().Throw<MeshFileException>().WithMessage(
-            "OBJ mesh cannot be written: triangle 2 of group 'lod0' (a face with four corners counts as two " +
+            "OBJ mesh cannot be written: triangle 2 of group 1 ('lod0') (a face with four corners counts as two " +
             "triangles) has the position index 9, but the mesh has 3.");
     }
 
@@ -393,9 +393,51 @@ public class ObjWriterTests
         {
             using var stream = new MemoryStream();
             var act = () => ObjWriter.Write(mesh, stream);
-            act.Should().Throw<MeshFileException>().WithMessage($"*'{new string('n', 40)}...'*")
+            act.Should().Throw<MeshFileException>().WithMessage($"*'{new string('n', 20)}...{new string('n', 17)}'*")
                 .Which.Message.Length.Should().BeLessThan(300);
         }
+    }
+
+    [Fact]
+    public void Write_CornerErrorsOfTwoLongNamesThatDifferInTheLastChar_GiveTwoMessages()
+    {
+        // Two names of 49 characters that differ only in the last one: the quote keeps the tail of each, and the
+        // number of the group tells them apart too.
+        string name1 = new string('n', 48) + "1", name2 = new string('n', 48) + "2";
+        string BadIn(int bad)
+        {
+            var mesh = SampleMesh();
+            mesh.Groups.Clear();
+            foreach (var (name, index) in new[] { (name1, 0), (name2, 1) })
+            {
+                var group = new ObjGroup(name);
+                group.Faces.Add(new ObjFace(new(index == bad ? 9 : 1, 0, 0), new(2, 0, 0), new(3, 0, 0)));
+                mesh.Groups.Add(group);
+            }
+
+            var act = () => ObjWriter.Write(mesh, new MemoryStream());
+            return act.Should().Throw<MeshFileException>().Which.Message;
+        }
+
+        string cut = $"{new string('n', 20)}...{new string('n', 16)}";
+        BadIn(0).Should().Be(
+            $"OBJ mesh cannot be written: triangle 1 of group 1 ('{cut}1') (a face with four corners counts as two " +
+            "triangles) has the position index 9, but the mesh has 3.");
+        BadIn(1).Should().Be(
+            $"OBJ mesh cannot be written: triangle 1 of group 2 ('{cut}2') (a face with four corners counts as two " +
+            "triangles) has the position index 9, but the mesh has 3.");
+    }
+
+    [Fact]
+    public void Write_DuplicateName_NamesBothGroups()
+    {
+        var mesh = SampleMesh();
+        mesh.Groups[1].Name = "lod0";
+
+        var act = () => ObjWriter.Write(mesh, new MemoryStream());
+
+        act.Should().Throw<MeshFileException>().WithMessage(
+            "OBJ mesh cannot be written: group 2 ('lod0') has the name of group 1.");
     }
 
     private static int Bits(float value) => BitConverter.SingleToInt32Bits(value);

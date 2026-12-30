@@ -94,14 +94,16 @@ public static class MorphMeshImporter
 
         // Source: legacy_references/TS4MorphMaker/src/OBJ.cs lines 606-609 and 668-682. OrderBy is stable; see the
         // planned difference on the group order at the top of the file.
+        // The number of each group in the ObjMesh, counted from 1, is taken before the sort, so that a message names
+        // the group by its place in the file.
         var groups = obj.Groups
-            .Select((g, i) => g ?? throw ObjError($"group {i + 1} is null"))
-            .OrderBy(g => LodOf(g.Name))
+            .Select((g, i) => (Group: g ?? throw ObjError($"group {i + 1} is null"), Number: i + 1))
+            .OrderBy(g => LodOf(g.Group.Name))
             .ToList();
 
         var mesh = new MorphMesh { HasVertexIds = hasIds };
-        foreach (var objGroup in groups)
-            mesh.Groups.Add(ObjGroupToMorph(obj, objGroup, hasIds));
+        foreach (var (objGroup, number) in groups)
+            mesh.Groups.Add(ObjGroupToMorph(obj, objGroup, number, hasIds));
         return mesh;
     }
 
@@ -150,7 +152,7 @@ public static class MorphMeshImporter
     }
 
     // Source: legacy_references/TS4MorphMaker/src/OBJ.cs lines 135-168 (GroupPointArray) and GEOM.cs lines 1155-1176
-    private static MorphMeshGroup ObjGroupToMorph(ObjMesh obj, ObjGroup objGroup, bool hasIds)
+    private static MorphMeshGroup ObjGroupToMorph(ObjMesh obj, ObjGroup objGroup, int groupNumber, bool hasIds)
     {
         var normalOf = new Dictionary<int, Vector3>();
         var corners = new List<int>(objGroup.Faces.Count * 3);
@@ -161,11 +163,11 @@ public static class MorphMeshImporter
             {
                 if (corner.Position < 1 || corner.Position > obj.Positions.Count)
                     throw ObjError(
-                        $"{ObjWriter.TriangleText(f, objGroup.Name)} has the position index {corner.Position}, but the mesh has {obj.Positions.Count}");
+                        $"{ObjWriter.TriangleText(f, groupNumber, objGroup.Name)} has the position index {corner.Position}, but the mesh has {obj.Positions.Count}");
                 if (corner.Normal < 1 || corner.Normal > obj.Normals.Count)
                     throw ObjError(corner.Normal == 0
-                        ? $"{ObjWriter.TriangleText(f, objGroup.Name)} has a corner without a normal; export the mesh with normals"
-                        : $"{ObjWriter.TriangleText(f, objGroup.Name)} has the normal index {corner.Normal}, but the mesh has {obj.Normals.Count}");
+                        ? $"{ObjWriter.TriangleText(f, groupNumber, objGroup.Name)} has a corner without a normal; export the mesh with normals"
+                        : $"{ObjWriter.TriangleText(f, groupNumber, objGroup.Name)} has the normal index {corner.Normal}, but the mesh has {obj.Normals.Count}");
 
                 // The first corner of a position gives its normal (legacy adds a point only if no point has its index).
                 normalOf.TryAdd(corner.Position, obj.Normals[corner.Normal - 1]);
@@ -342,7 +344,7 @@ public static class MorphMeshImporter
             foreach (ushort v in model.Triangles[t].VertexIndices)
             {
                 if (v >= model.Vertices.Count)
-                    throw Ms3dError($"triangle {t} has the vertex index {v}, but the model has {model.Vertices.Count} vertices");
+                    throw Ms3dError($"triangle {t + 1} has the vertex index {v}, but the model has {model.Vertices.Count} vertices");
             }
         }
 
@@ -355,12 +357,12 @@ public static class MorphMeshImporter
             foreach (ushort t in model.Groups[g].TriangleIndices)
             {
                 if (t >= model.Triangles.Count)
-                    throw Ms3dError($"group {g} has the triangle index {t}, but the model has {model.Triangles.Count} triangles");
+                    throw Ms3dError($"group {g + 1} has the triangle index {t}, but the model has {model.Triangles.Count} triangles");
                 if (listedBy[t] >= 0)
                 {
                     throw Ms3dError(listedBy[t] == g
-                        ? $"group {g} lists triangle {t} twice; each triangle must be in one group, one time"
-                        : $"triangle {t} is listed in group {listedBy[t]} and in group {g}; each triangle must be in one group, one time");
+                        ? $"group {g + 1} lists the triangle index {t} twice; each triangle must be in one group, one time"
+                        : $"the triangle index {t} is listed in group {listedBy[t] + 1} and in group {g + 1}; each triangle must be in one group, one time");
                 }
 
                 listedBy[t] = g;
@@ -372,7 +374,7 @@ public static class MorphMeshImporter
             foreach (int bone in model.GetBones(v))
             {
                 if (bone >= model.Joints.Count)
-                    throw Ms3dError($"vertex {v} has the joint index {bone}, but the model has {model.Joints.Count} joints");
+                    throw Ms3dError($"vertex {v + 1} has the joint index {bone}, but the model has {model.Joints.Count} joints");
             }
         }
     }
