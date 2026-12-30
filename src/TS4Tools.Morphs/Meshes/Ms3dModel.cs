@@ -118,8 +118,7 @@ public sealed class Ms3dModel
     // Source: legacy_references/TS4MorphMaker/src/MS3D.cs lines 192-203
     public int[] GetBones(int vertexIndex)
     {
-        ArgumentOutOfRangeException.ThrowIfNegative(vertexIndex);
-        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(vertexIndex, Vertices.Count);
+        CheckVertexIndex(vertexIndex);
         int[] bones = [JointOf(Vertices[vertexIndex].BoneId), -1, -1, -1];
         if (vertexIndex < VertexExtras.Count)
         {
@@ -153,8 +152,7 @@ public sealed class Ms3dModel
     // Source: legacy_references/TS4MorphMaker/src/MS3D.cs lines 205-220 and 1223-1226
     public byte[] GetBoneWeights(int vertexIndex)
     {
-        ArgumentOutOfRangeException.ThrowIfNegative(vertexIndex);
-        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(vertexIndex, Vertices.Count);
+        CheckVertexIndex(vertexIndex);
         if (vertexIndex >= VertexExtras.Count)
             return [100, 0, 0, 0];
 
@@ -176,4 +174,20 @@ public sealed class Ms3dModel
 
     private static byte ToPercent(int weight255) =>
         (byte)Math.Round(weight255 * 100.0 / byte.MaxValue, MidpointRounding.AwayFromZero);
+
+    /// <summary>
+    /// Refuses an index that names no vertex, with a message in the invariant culture (the checks of
+    /// <see cref="ArgumentOutOfRangeException"/> format the value in the current culture).
+    /// </summary>
+    private void CheckVertexIndex(int vertexIndex)
+    {
+        if (vertexIndex >= 0 && vertexIndex < Vertices.Count)
+            return;
+        throw Vertices.Count == 0
+            ? new ArgumentOutOfRangeException(
+                nameof(vertexIndex), MessageText.Format($"The vertex index is {vertexIndex}, but the model has no vertices."))
+            : new ArgumentOutOfRangeException(
+                nameof(vertexIndex),
+                MessageText.Format($"The vertex index is {vertexIndex}, but it must be from 0 to {Vertices.Count - 1} (the model has {MessageText.Count(Vertices.Count, "vertex", "vertices")})."));
+    }
 }

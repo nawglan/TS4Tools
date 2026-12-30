@@ -122,7 +122,7 @@ public static class ObjWriter
         {
             throw Error(
                 $"the mesh has {MessageText.Count(mesh.VertexIds.Count, "vertex ID", "vertex IDs")} for {MessageText.Count(mesh.Positions.Count, "position", "positions")}; "
-                + "it needs one for each position, or none");
+                + $"it needs one for each position, or none");
         }
 
         var numberOf = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -154,84 +154,34 @@ public static class ObjWriter
             throw Error($"the name of group {index + 1} has a space, a tab or a line break");
         // The writer encodes UTF-8 with replacement, so a lone surrogate would read back as U+FFFD: another name,
         // and two such names could become one group.
-        int surrogate = Ms3dText.LoneSurrogateIndex(name);
+        int surrogate = MessageText.LoneSurrogateIndex(name);
         if (surrogate >= 0)
         {
             throw Error(
                 $"the name of group {index + 1} has half of a surrogate pair at char index {surrogate}, which UTF-8 " +
-                "cannot store");
+                $"cannot store");
         }
     }
 
     private static void ValidateCorner(ObjMesh mesh, ObjCorner corner, int groupNumber, string groupName, int faceIndex)
     {
         if (corner.Position < 1 || corner.Position > mesh.Positions.Count)
-            throw CornerError(groupNumber, groupName, faceIndex, CornerKind.Position, corner.Position, mesh.Positions.Count);
+            throw CornerError(groupNumber, groupName, faceIndex, ObjMessageText.CornerKind.Position, corner.Position, mesh.Positions.Count);
         if (corner.TextureCoordinate < 0 || corner.TextureCoordinate > mesh.TextureCoordinates.Count)
         {
-            throw CornerError(groupNumber, groupName, faceIndex, CornerKind.OptionalTextureCoordinate,
+            throw CornerError(groupNumber, groupName, faceIndex, ObjMessageText.CornerKind.OptionalTextureCoordinate,
                 corner.TextureCoordinate, mesh.TextureCoordinates.Count);
         }
 
         if (corner.Normal < 0 || corner.Normal > mesh.Normals.Count)
-            throw CornerError(groupNumber, groupName, faceIndex, CornerKind.OptionalNormal, corner.Normal, mesh.Normals.Count);
+            throw CornerError(groupNumber, groupName, faceIndex, ObjMessageText.CornerKind.OptionalNormal, corner.Normal, mesh.Normals.Count);
     }
 
-    private static MeshFileException CornerError(int groupNumber, string groupName, int faceIndex, CornerKind kind, int index, int count) =>
-        Error(CornerIndexText(TriangleText(faceIndex, groupNumber, groupName), kind, index, count));
+    private static MeshFileException CornerError(int groupNumber, string groupName, int faceIndex, ObjMessageText.CornerKind kind, int index, int count) =>
+        Error($"{ObjMessageText.CornerIndexText(ObjMessageText.TriangleText(faceIndex, groupNumber, groupName), kind, index, count)}");
 
-    /// <summary>The element that a corner index names, and whether 0 (none) is allowed for it.</summary>
-    internal enum CornerKind
-    {
-        /// <summary>A position index: 1 to the number of positions.</summary>
-        Position,
-
-        /// <summary>A texture coordinate index: 0 (none), or 1 to the number of texture coordinates.</summary>
-        OptionalTextureCoordinate,
-
-        /// <summary>A normal index: 0 (none), or 1 to the number of normals.</summary>
-        OptionalNormal,
-
-        /// <summary>A normal index that must name a normal: 1 to the number of normals.</summary>
-        Normal,
-    }
-
-    /// <summary>
-    /// The text for a corner index that names no element: the index and the rule that it breaks, true for an index
-    /// below the range and for one above it. For example "triangle 1 of group 1 ('a') (...) has the position index 0,
-    /// but it must be from 1 to 3 (the mesh has 3 positions)".
-    /// </summary>
-    /// <param name="subject">The triangle, from <see cref="TriangleText"/>.</param>
-    /// <param name="kind">The element and whether 0 is allowed.</param>
-    /// <param name="index">The index of the corner.</param>
-    /// <param name="count">The number of elements of that kind in the mesh.</param>
-    internal static string CornerIndexText(string subject, CornerKind kind, int index, int count)
-    {
-        var (one, many, optional) = kind switch
-        {
-            CornerKind.Position => ("position", "positions", false),
-            CornerKind.OptionalTextureCoordinate => ("texture coordinate", "texture coordinates", true),
-            CornerKind.OptionalNormal => ("normal", "normals", true),
-            _ => ("normal", "normals", false),
-        };
-        string prefix = $"{subject} has the {one} index {index.ToString(CultureInfo.InvariantCulture)}, but ";
-        if (count == 0)
-            return prefix + (optional ? $"it must be 0 (none), because the mesh has no {many}" : $"the mesh has no {many}");
-        string range = $"from 1 to {count.ToString(CultureInfo.InvariantCulture)} (the mesh has {MessageText.Count(count, one, many)})";
-        return prefix + (optional ? $"it must be 0 (none) or {range}" : $"it must be {range}");
-    }
-
-    /// <summary>
-    /// Names an entry of <see cref="ObjGroup.Faces"/> for an error message. An entry is a triangle: the reader
-    /// stores a face with four corners as two entries, so the number is not the number of the <c>f</c> line.
-    /// </summary>
-    /// <param name="faceIndex">The 0-based index in <see cref="ObjGroup.Faces"/>; the message counts from 1.</param>
-    /// <param name="groupNumber">The number of the group in <see cref="ObjMesh.Groups"/>, counted from 1.</param>
-    /// <param name="groupName">The name of the group.</param>
-    internal static string TriangleText(int faceIndex, int groupNumber, string groupName) =>
-        $"triangle {(faceIndex + 1).ToString(CultureInfo.InvariantCulture)} of {MessageText.Group(groupNumber, groupName)} (a face with four corners counts as two triangles)";
-
-    private static MeshFileException Error(string message) => new($"OBJ mesh cannot be written: {message}.");
+    private static MeshFileException Error(ref InvariantText message) =>
+        new(MessageText.Format($"OBJ mesh cannot be written: {message.ToStringAndClear()}."));
 
     private static void CheckStream(Stream stream)
     {

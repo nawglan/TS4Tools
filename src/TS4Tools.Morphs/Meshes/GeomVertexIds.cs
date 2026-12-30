@@ -65,9 +65,9 @@ public static class GeomVertexIds
         for (int i = 0; i < vertices.Count; i++)
         {
             var p = vertices[i].Position
-                ?? throw new ArgumentException($"Vertex {i + 1} of the GEOM has no position.", nameof(geom));
+                ?? throw MessageText.ArgumentError($"Vertex {i + 1} of the GEOM has no position.", nameof(geom));
             var n = vertices[i].Normal
-                ?? throw new ArgumentException($"Vertex {i + 1} of the GEOM has no normal.", nameof(geom));
+                ?? throw MessageText.ArgumentError($"Vertex {i + 1} of the GEOM has no normal.", nameof(geom));
             positions[i] = new Vector3(p.X, p.Y, p.Z);
             normals[i] = new Vector3(n.X, n.Y, n.Z);
         }
@@ -113,9 +113,11 @@ public static class GeomVertexIds
             {
                 // Legacy stores the number and then adds 1, so the number returned must fit in an int too.
                 if (nextNumber >= int.MaxValue)
+                    // No actual value: the exception would add it to the message in the current culture, and the
+                    // message gives the number.
                     throw new ArgumentOutOfRangeException(
-                        nameof(start), start,
-                        $"The vertex IDs from {Math.Max(0, start)} on would pass {int.MaxValue}. Give a smaller start.");
+                        nameof(start),
+                        MessageText.Format($"The vertex IDs from {Math.Max(0, start)} on would pass {int.MaxValue}. Give a smaller start."));
                 ids[i] = (uint)nextNumber;
                 nextNumber++;
             }

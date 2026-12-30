@@ -216,6 +216,33 @@ public class MorphMeshImporterTests
         act.Should().Throw<MeshFileException>();
     }
 
+    [Fact]
+    public void FromObj_LargeMeshThatPassesTheChecks_MakesNoMessageText()
+    {
+        // A message is built only when its check fails. The import of review round 4 built the text of the triangle
+        // for every corner before the checks. Measured on this mesh (20,000 triangles, a group name of 47 characters):
+        // that code allocated 35.7 MiB (37,428,960 bytes), this code 5.5 MiB (5,772,824 bytes). The bound of 12 MiB
+        // lies between the two with a margin of more than two times on each side.
+        const int triangles = 20_000;
+        var obj = new ObjMesh();
+        for (int i = 0; i < triangles + 2; i++)
+            obj.Positions.Add(new Vector3(i, 0f, 0f));
+        obj.Normals.Add(Vector3.UnitZ);
+        var group = new ObjGroup("head_with_a_long_group_name_of_47_chars_lod0_ab");
+        for (int f = 0; f < triangles; f++)
+            group.Faces.Add(Face((f + 1, 1), (f + 2, 1), (f + 3, 1)));
+        obj.Groups.Add(group);
+        group.Name.Length.Should().Be(47);
+        MorphMeshImporter.FromObj(obj);
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        var mesh = MorphMeshImporter.FromObj(obj);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        mesh.Groups.Single().Faces.Should().HaveCount(triangles);
+        allocated.Should().BeLessThan(12 * 1024 * 1024);
+    }
+
     // ---- MS3D ----
 
     /// <summary>Four vertices with IDs 100 to 103 and one joint; the triangles are added by each test.</summary>

@@ -42,8 +42,7 @@ internal static class Ms3dText
             throw new ArgumentException("The text has a NUL char, which ends the text of an MS3D field.", paramName);
         byte[] bytes = Encode(value, paramName);
         if (bytes.Length > size)
-            throw new ArgumentException(
-                $"The text has {bytes.Length} UTF-8 bytes, but the MS3D field holds {size}.", paramName);
+            throw MessageText.ArgumentError($"The text has {bytes.Length} UTF-8 bytes, but the MS3D field holds {size}.", paramName);
         var raw = new byte[size];
         bytes.CopyTo(raw, 0);
         return raw;
@@ -55,26 +54,8 @@ internal static class Ms3dText
     {
         ArgumentNullException.ThrowIfNull(value, paramName);
         if (value.Length != size)
-            throw new ArgumentException($"The array has {value.Length} bytes, but the MS3D field has {size} bytes.", paramName);
+            throw MessageText.ArgumentError($"The array has {MessageText.Count(value.Length, "byte", "bytes")}, but the MS3D field has {size} bytes.", paramName);
         return (byte[])value.Clone();
-    }
-
-    /// <summary>
-    /// The position of the first char of the text that is half of a surrogate pair with no other half, which
-    /// UTF-8 cannot store, or -1 when there is none. The OBJ writer and the exports use it too, to refuse a name
-    /// that UTF-8 would store as U+FFFD.
-    /// </summary>
-    public static int LoneSurrogateIndex(string value)
-    {
-        for (int i = 0; i < value.Length; i++)
-        {
-            if (char.IsHighSurrogate(value[i]) && i + 1 < value.Length && char.IsLowSurrogate(value[i + 1]))
-                i++;
-            else if (char.IsSurrogate(value[i]))
-                return i;
-        }
-
-        return -1;
     }
 
     /// <summary>The UTF-8 bytes of a text, with no byte order mark.</summary>
@@ -89,7 +70,7 @@ internal static class Ms3dText
         catch (EncoderFallbackException e)
         {
             throw new ArgumentException(
-                $"The text has half of a surrogate pair at char index {e.Index}, which UTF-8 cannot store.", paramName, e);
+                MessageText.Format($"The text has half of a surrogate pair at char index {e.Index}, which UTF-8 cannot store."), paramName, e);
         }
     }
 }

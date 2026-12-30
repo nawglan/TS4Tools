@@ -161,13 +161,15 @@ public static class MorphMeshImporter
             var face = objGroup.Faces[f];
             foreach (var corner in (ReadOnlySpan<ObjCorner>)[face.A, face.B, face.C])
             {
-                string triangle = ObjWriter.TriangleText(f, groupNumber, objGroup.Name);
+                // The text of the triangle is made only when a check fails (CornerError), not for each corner.
                 if (corner.Position < 1 || corner.Position > obj.Positions.Count)
-                    throw ObjError(ObjWriter.CornerIndexText(triangle, ObjWriter.CornerKind.Position, corner.Position, obj.Positions.Count));
+                    throw CornerError(f, groupNumber, objGroup.Name, ObjMessageText.CornerKind.Position, corner.Position, obj.Positions.Count);
                 if (corner.Normal < 1 || corner.Normal > obj.Normals.Count)
-                    throw ObjError(corner.Normal == 0
-                        ? $"{triangle} has a corner without a normal; export the mesh with normals"
-                        : ObjWriter.CornerIndexText(triangle, ObjWriter.CornerKind.Normal, corner.Normal, obj.Normals.Count));
+                {
+                    throw corner.Normal == 0
+                        ? ObjError($"{ObjMessageText.TriangleText(f, groupNumber, objGroup.Name)} has a corner without a normal; export the mesh with normals")
+                        : CornerError(f, groupNumber, objGroup.Name, ObjMessageText.CornerKind.Normal, corner.Normal, obj.Normals.Count);
+                }
 
                 // The first corner of a position gives its normal (legacy adds a point only if no point has its index).
                 normalOf.TryAdd(corner.Position, obj.Normals[corner.Normal - 1]);
@@ -194,6 +196,10 @@ public static class MorphMeshImporter
             group.Faces.Add(new MorphMeshFace(indexOf[corners[i]], indexOf[corners[i + 1]], indexOf[corners[i + 2]]));
         return group;
     }
+
+    /// <summary>The error of a corner index of an OBJ triangle; it runs only on the path of the throw.</summary>
+    private static MeshFileException CornerError(int faceIndex, int groupNumber, string groupName, ObjMessageText.CornerKind kind, int index, int count) =>
+        ObjError($"{ObjMessageText.CornerIndexText(ObjMessageText.TriangleText(faceIndex, groupNumber, groupName), kind, index, count)}");
 
     // Source: legacy_references/TS4MorphMaker/src/GEOM.cs lines 990-1074
     private static MorphMeshGroup Ms3dGroupToMorph(Ms3dModel model, int groupIndex, byte[][] bones, byte[][] weights, bool hasIds)
@@ -337,7 +343,7 @@ public static class MorphMeshImporter
     {
         if (model.Vertices.Contains(null!) || model.Triangles.Contains(null!) || model.Groups.Contains(null!) ||
             model.Joints.Contains(null!) || model.VertexExtras.Contains(null!))
-            throw Ms3dError("a list of the model holds null");
+            throw Ms3dError($"a list of the model holds null");
 
         for (int t = 0; t < model.Triangles.Count; t++)
         {
@@ -360,9 +366,9 @@ public static class MorphMeshImporter
                     throw Ms3dError($"group {g + 1} has the triangle index {t}, but the model has {MessageText.Count(model.Triangles.Count, "triangle", "triangles")}");
                 if (listedBy[t] >= 0)
                 {
-                    throw Ms3dError(listedBy[t] == g
-                        ? $"group {g + 1} lists the triangle index {t} twice; each triangle must be in one group, one time"
-                        : $"the triangle index {t} is listed in group {listedBy[t] + 1} and in group {g + 1}; each triangle must be in one group, one time");
+                    throw listedBy[t] == g
+                        ? Ms3dError($"group {g + 1} lists the triangle index {t} twice; each triangle must be in one group, one time")
+                        : Ms3dError($"the triangle index {t} is listed in group {listedBy[t] + 1} and in group {g + 1}; each triangle must be in one group, one time");
                 }
 
                 listedBy[t] = g;
@@ -377,14 +383,16 @@ public static class MorphMeshImporter
                 if (bones[k] >= model.Joints.Count)
                 {
                     // GetBones gives the joint of the vertex, then Bone1 to Bone3 of its vertex extra.
-                    string subject = k == 0 ? $"vertex {v + 1}" : $"vertex extra {v + 1} (Bone{k})";
+                    string subject = k == 0 ? MessageText.Format($"vertex {v + 1}") : MessageText.Format($"vertex extra {v + 1} (Bone{k})");
                     throw Ms3dError($"{subject} has the joint index {bones[k]}, {Ms3dRules.JointIndexRule(model.Joints.Count, "model")}");
                 }
             }
         }
     }
 
-    private static MeshFileException ObjError(string message) => new($"OBJ mesh cannot be imported: {message}.");
+    private static MeshFileException ObjError(ref InvariantText message) =>
+        new(MessageText.Format($"OBJ mesh cannot be imported: {message.ToStringAndClear()}."));
 
-    private static MeshFileException Ms3dError(string message) => new($"MS3D model cannot be imported: {message}.");
+    private static MeshFileException Ms3dError(ref InvariantText message) =>
+        new(MessageText.Format($"MS3D model cannot be imported: {message.ToStringAndClear()}."));
 }

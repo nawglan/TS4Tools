@@ -1922,8 +1922,8 @@ Rules of the formats that you will meet:
   of the library gives; the vertex-ID messages of `GeomBlock` follow it too. In short: a thing in a list or a file
   counts from 1 ("GEOM 1 of group 2" is the first GEOM of the second group), and a value that the data or the API
   stores as an index keeps its base and the message calls it an index ("no UV set with the index 2" is about the
-  third set). A quoted name or field of more than 40 characters shows its first 20 and its last 17 characters around
-  `...`.
+  third set). Every number is in the invariant culture, so a message is the same on every system. A quoted name or
+  field of more than 40 characters shows its first 20 and its last 17 characters around `...`.
 - `GeomBlock.GetVertexIdState()` says what the vertex-ID tool can do with a GEOM, as a `GeomVertexIdState`:
   `NoVertexFormats` (a new `GeomBlock`), `NotBaseMesh` (3 vertex formats or fewer, as a morph mesh has: position,
   normal and vertex ID; also when it has the entry), `SeveralWeightsEntries` (no vertex ID entry and more than one

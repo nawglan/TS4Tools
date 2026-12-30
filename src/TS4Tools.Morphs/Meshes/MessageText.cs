@@ -3,13 +3,24 @@
 // characters of a text that comes from a file or a caller (a field, a group name, a rig bone name), so that a text
 // of any length gives a message of a few hundred characters. A cut keeps the head and the tail of the text, so that
 // names that differ only in their suffix (TS4Head_lod0, TS4Head_lod1) stay apart, and each message that names a group
-// or a rig bone also gives its number, so that two names that agree in the quoted part still give two messages.
+// of a list or a rig bone also gives its number, so that two names that agree in the quoted part still give two
+// messages.
+// Planned difference from legacy: MorphMaker formats the numbers of its dialogs in the culture of the system. Every
+// message of this library goes through InvariantText, so that a number has the same digits and signs on every system
+// (with the current culture, sv-SE writes U+2212 for a minus sign and ar-SA can write other digits).
 
 namespace TS4Tools.Morphs.Meshes;
 
-/// <summary>The one way the mesh code puts a text from a file or a caller into an error message.</summary>
+/// <summary>The one way the mesh code puts a text from a file or a caller, or a number, into an error message.</summary>
 /// <remarks>
-/// The numbers in the messages of the library follow the rule in the remarks of <see cref="MeshFileException"/>.
+/// <para>The numbers in the messages of the library follow the rule in the remarks of <see cref="MeshFileException"/>.</para>
+/// <para>Every message is an interpolated string that goes to a parameter of type <see cref="InvariantText"/>: the
+/// error factories of the readers, writers, the import and the export take only that type, and
+/// <see cref="Format"/> and <see cref="ArgumentError"/> serve the other places. So each number of a message is
+/// formatted in the invariant culture, and a message is built only where it is thrown. A message with no number is
+/// still written as <c>$"..."</c>, so that a factory has one parameter type and no plain <c>string</c> overload
+/// that a culture-dependent interpolation could reach. A test in the test project reads the source of the library
+/// and refuses an interpolated string that does not go to such a parameter.</para>
 /// </remarks>
 internal static class MessageText
 {
@@ -43,13 +54,82 @@ internal static class MessageText
     /// <summary>A group for a message: <c>group 2 ('TS4Head_lod1')</c>.</summary>
     /// <param name="number">The number of the group, counted from 1.</param>
     /// <param name="name">The name of the group.</param>
-    internal static string Group(int number, string? name) =>
-        $"group {number.ToString(CultureInfo.InvariantCulture)} ('{Quote(name)}')";
+    internal static string Group(int number, string? name) => Format($"group {number} ('{Quote(name)}')");
 
     /// <summary>A count with its noun: <c>1 joint</c>, <c>3 joints</c>.</summary>
     /// <param name="count">The count.</param>
     /// <param name="one">The noun for 1.</param>
     /// <param name="many">The noun for another count.</param>
-    internal static string Count(int count, string one, string many) =>
-        $"{count.ToString(CultureInfo.InvariantCulture)} {(count == 1 ? one : many)}";
+    internal static string Count(long count, string one, string many) => Format($"{count} {(count == 1 ? one : many)}");
+
+    /// <summary>The text of an interpolated string, with every value formatted in the invariant culture.</summary>
+    /// <param name="text">The interpolated string.</param>
+    internal static string Format(ref InvariantText text) => text.ToStringAndClear();
+
+    /// <summary>An <see cref="ArgumentException"/> with a message formatted in the invariant culture.</summary>
+    /// <param name="message">The message, an interpolated string.</param>
+    /// <param name="paramName">The name of the parameter, or null.</param>
+    internal static ArgumentException ArgumentError(ref InvariantText message, string? paramName) =>
+        new(message.ToStringAndClear(), paramName);
+
+    /// <summary>
+    /// The position of the first char of the text that is half of a surrogate pair with no other half, which
+    /// UTF-8 cannot store, or -1 when there is none. The OBJ writer, the exports and the MS3D text fields use it to
+    /// refuse a name that UTF-8 would store as U+FFFD.
+    /// </summary>
+    internal static int LoneSurrogateIndex(string value)
+    {
+        for (int i = 0; i < value.Length; i++)
+        {
+            if (char.IsHighSurrogate(value[i]) && i + 1 < value.Length && char.IsLowSurrogate(value[i + 1]))
+                i++;
+            else if (char.IsSurrogate(value[i]))
+                return i;
+        }
+
+        return -1;
+    }
+}
+
+/// <summary>
+/// An interpolated string handler that formats every value in the invariant culture. A parameter of this type
+/// takes only an interpolated string (<c>$"..."</c>, also several joined with <c>+</c>), never a plain
+/// <c>string</c>, so a message cannot reach it with a number in the current culture.
+/// </summary>
+[InterpolatedStringHandler]
+internal ref struct InvariantText
+{
+    private DefaultInterpolatedStringHandler _inner;
+
+    /// <summary>Starts the text; the compiler calls it.</summary>
+    /// <param name="literalLength">The number of literal characters.</param>
+    /// <param name="formattedCount">The number of values.</param>
+    public InvariantText(int literalLength, int formattedCount) =>
+        _inner = new DefaultInterpolatedStringHandler(literalLength, formattedCount, CultureInfo.InvariantCulture);
+
+    /// <summary>Appends literal text.</summary>
+    /// <param name="value">The text.</param>
+    public void AppendLiteral(string value) => _inner.AppendLiteral(value);
+
+    /// <summary>Appends a value in the invariant culture.</summary>
+    /// <typeparam name="T">The type of the value.</typeparam>
+    /// <param name="value">The value.</param>
+    public void AppendFormatted<T>(T value) => _inner.AppendFormatted(value);
+
+    /// <summary>Appends a value with a format in the invariant culture.</summary>
+    /// <typeparam name="T">The type of the value.</typeparam>
+    /// <param name="value">The value.</param>
+    /// <param name="format">The format, for example <c>X8</c>.</param>
+    public void AppendFormatted<T>(T value, string? format) => _inner.AppendFormatted(value, format);
+
+    /// <summary>Appends a text.</summary>
+    /// <param name="value">The text.</param>
+    public void AppendFormatted(string? value) => _inner.AppendFormatted(value);
+
+    /// <summary>Appends a text.</summary>
+    /// <param name="value">The text.</param>
+    public void AppendFormatted(ReadOnlySpan<char> value) => _inner.AppendFormatted(value);
+
+    /// <summary>The text, after which the handler is empty.</summary>
+    public string ToStringAndClear() => _inner.ToStringAndClear();
 }

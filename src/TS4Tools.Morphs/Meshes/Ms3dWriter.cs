@@ -81,11 +81,11 @@ public static class Ms3dWriter
         if (!Ms3dRules.IsVersion(model.Version))
             throw Error($"Version is {model.Version}; the reader takes 3 and 4");
 
-        int vertexCount = CheckCount(model.Vertices.Count, Ms3dRules.MaxCount, "Vertices");
-        int triangleCount = CheckCount(model.Triangles.Count, Ms3dRules.MaxCount, "Triangles");
-        int groupCount = CheckCount(model.Groups.Count, Ms3dRules.MaxGroups, "Groups");
-        int materialCount = CheckCount(model.Materials.Count, Ms3dRules.MaxCount, "Materials");
-        int jointCount = CheckCount(model.Joints.Count, Ms3dRules.MaxCount, "Joints");
+        int vertexCount = CheckCount(model.Vertices.Count, Ms3dRules.MaxCount, nameof(Ms3dModel.Vertices));
+        int triangleCount = CheckCount(model.Triangles.Count, Ms3dRules.MaxCount, nameof(Ms3dModel.Triangles));
+        int groupCount = CheckCount(model.Groups.Count, Ms3dRules.MaxGroups, nameof(Ms3dModel.Groups));
+        int materialCount = CheckCount(model.Materials.Count, Ms3dRules.MaxCount, nameof(Ms3dModel.Materials));
+        int jointCount = CheckCount(model.Joints.Count, Ms3dRules.MaxCount, nameof(Ms3dModel.Joints));
 
         long size = Ms3dRules.HeaderSize + 2 + ((long)vertexCount * Ms3dRules.VertexSize)
             + 2 + ((long)triangleCount * Ms3dRules.TriangleSize) + 2 + 2
@@ -123,7 +123,10 @@ public static class Ms3dWriter
         for (int i = 0; i < groupCount; i++)
         {
             var group = model.Groups[i] ?? throw Error($"Groups[{i}] is null");
-            int indexCount = CheckCount(group.TriangleIndices.Count, Ms3dRules.MaxCount, $"Groups[{i}].TriangleIndices");
+            // The property path is made only when the check fails.
+            int indexCount = group.TriangleIndices.Count;
+            if (indexCount > Ms3dRules.MaxCount)
+                throw TooMany(indexCount, Ms3dRules.MaxCount, $"Groups[{i}].TriangleIndices");
             for (int k = 0; k < indexCount; k++)
             {
                 if (group.TriangleIndices[k] >= triangleCount)
@@ -156,9 +159,9 @@ public static class Ms3dWriter
         }
 
         if (!Ms3dRules.IsFinite(model.AnimationFps))
-            throw NotFinite(nameof(Ms3dModel.AnimationFps));
+            throw NotFinite($"{nameof(Ms3dModel.AnimationFps)}");
         if (!Ms3dRules.IsFinite(model.CurrentTime))
-            throw NotFinite(nameof(Ms3dModel.CurrentTime));
+            throw NotFinite($"{nameof(Ms3dModel.CurrentTime)}");
 
         for (int i = 0; i < jointCount; i++)
         {
@@ -167,8 +170,8 @@ public static class Ms3dWriter
                 throw NotFinite($"Joints[{i}].Rotation");
             if (!Ms3dRules.IsFinite(joint.Position))
                 throw NotFinite($"Joints[{i}].Position");
-            int rotations = CheckKeyframes(joint.RotationKeyframes, $"Joints[{i}].RotationKeyframes");
-            int translations = CheckKeyframes(joint.TranslationKeyframes, $"Joints[{i}].TranslationKeyframes");
+            int rotations = CheckKeyframes(joint.RotationKeyframes, i, nameof(Ms3dJoint.RotationKeyframes));
+            int translations = CheckKeyframes(joint.TranslationKeyframes, i, nameof(Ms3dJoint.TranslationKeyframes));
             size += Ms3dRules.MinJointSize + ((long)(rotations + translations) * Ms3dRules.KeyframeSize);
         }
 
@@ -193,7 +196,7 @@ public static class Ms3dWriter
             if (subversions[i] is not null && subversions[i - 1] is null)
                 throw Error(
                     $"{names[i]} is set, but {names[i - 1]} is null: an optional section can only follow the " +
-                    "sections before it");
+                    $"sections before it");
         }
 
         long size = 0;
@@ -218,7 +221,7 @@ public static class Ms3dWriter
                 || model.ModelComment is not null)
                 throw Error(
                     $"the model has comments, but CommentSubversion is {Show(model.CommentSubversion)}: comments " +
-                    "are stored only for subversion 1");
+                    $"are stored only for subversion 1");
         }
 
         // Vertex extras.
@@ -228,8 +231,8 @@ public static class Ms3dWriter
         {
             if (model.VertexExtras.Count != vertexCount)
                 throw Error(
-                    $"VertexExtras has {model.VertexExtras.Count} extras, but the model has {vertexCount} vertices; " +
-                    $"VertexExtraSubversion {sub} stores one for each vertex");
+                    $"VertexExtras has {MessageText.Count(model.VertexExtras.Count, "extra", "extras")}, but the model has " +
+                    $"{MessageText.Count(vertexCount, "vertex", "vertices")}; VertexExtraSubversion {sub} stores one for each vertex");
             for (int i = 0; i < vertexCount; i++)
                 CheckVertexExtra(model.VertexExtras[i], i, sub, jointCount);
             size += 4 + ((long)vertexCount * Ms3dRules.VertexExtraSize(sub));
@@ -241,7 +244,7 @@ public static class Ms3dWriter
             if (model.VertexExtras.Count > 0)
                 throw Error(
                     $"the model has vertex extras, but VertexExtraSubversion is {Show(model.VertexExtraSubversion)}: " +
-                    "they are stored only for subversion 1 to 3");
+                    $"they are stored only for subversion 1 to 3");
         }
 
         // Joint colours.
@@ -251,8 +254,8 @@ public static class Ms3dWriter
         {
             if (model.JointColors.Count != jointCount)
                 throw Error(
-                    $"JointColors has {model.JointColors.Count} colours, but the model has {jointCount} joints; " +
-                    "JointExtraSubversion 1 stores one for each joint");
+                    $"JointColors has {MessageText.Count(model.JointColors.Count, "colour", "colours")}, but the model has " +
+                    $"{MessageText.Count(jointCount, "joint", "joints")}; JointExtraSubversion 1 stores one for each joint");
             for (int i = 0; i < jointCount; i++)
             {
                 if (!Ms3dRules.IsFinite(model.JointColors[i]))
@@ -268,7 +271,7 @@ public static class Ms3dWriter
             if (model.JointColors.Count > 0)
                 throw Error(
                     $"the model has joint colours, but JointExtraSubversion is {Show(model.JointExtraSubversion)}: " +
-                    "they are stored only for subversion 1");
+                    $"they are stored only for subversion 1");
         }
 
         // Model extra.
@@ -277,11 +280,11 @@ public static class Ms3dWriter
         if (model.ModelExtraSubversion == 1)
         {
             var extra = model.ModelExtra
-                ?? throw Error("ModelExtraSubversion is 1, but ModelExtra is null; subversion 1 stores it");
+                ?? throw Error($"ModelExtraSubversion is 1, but ModelExtra is null; subversion 1 stores it");
             if (!Ms3dRules.IsFinite(extra.JointSize))
-                throw NotFinite("ModelExtra.JointSize");
+                throw NotFinite($"ModelExtra.JointSize");
             if (!Ms3dRules.IsFinite(extra.AlphaRef))
-                throw NotFinite("ModelExtra.AlphaRef");
+                throw NotFinite($"ModelExtra.AlphaRef");
             size += 4 + Ms3dRules.ModelExtraSize;
         }
         else
@@ -291,7 +294,7 @@ public static class Ms3dWriter
             if (model.ModelExtra is not null)
                 throw Error(
                     $"ModelExtra is set, but ModelExtraSubversion is {Show(model.ModelExtraSubversion)}: it is " +
-                    "stored only for subversion 1");
+                    $"stored only for subversion 1");
         }
 
         return size;
@@ -333,24 +336,32 @@ public static class Ms3dWriter
             throw Error($"VertexExtras[{i}].TagValue is set, but VertexExtraSubversion {subversion} does not store it");
     }
 
-    private static int CheckKeyframes(List<Ms3dKeyframe> keyframes, string name)
+    /// <summary>Checks the key frames of a joint; the property path is made only when a check fails.</summary>
+    private static int CheckKeyframes(List<Ms3dKeyframe> keyframes, int joint, string list)
     {
-        int count = CheckCount(keyframes.Count, Ms3dRules.MaxCount, name);
+        int count = keyframes.Count;
+        if (count > Ms3dRules.MaxCount)
+            throw TooMany(count, Ms3dRules.MaxCount, $"Joints[{joint}].{list}");
         for (int k = 0; k < count; k++)
         {
             if (!Ms3dRules.IsFinite(keyframes[k].Time) || !Ms3dRules.IsFinite(keyframes[k].Value))
-                throw NotFinite($"{name}[{k}]");
+                throw NotFinite($"Joints[{joint}].{list}[{k}]");
         }
 
         return count;
     }
 
+    /// <summary>Checks the count of a list of the model; <paramref name="name"/> is a constant name.</summary>
     private static int CheckCount(int count, int max, string name)
     {
         if (count > max)
-            throw Error($"{name} has {count} items; the file holds at most {max}");
+            throw TooMany(count, max, $"{name}");
         return count;
     }
+
+    // The count is above max, which is 256 or more, so it is never 1.
+    private static MeshFileException TooMany(int count, int max, ref InvariantText name) =>
+        Error($"{name.ToStringAndClear()} has {count} items; the file holds at most {max}");
 
     private static void WriteModel(ref SpanWriter w, Ms3dModel model)
     {
@@ -520,9 +531,11 @@ public static class Ms3dWriter
 
     private static string Show(int? value) => value?.ToString(CultureInfo.InvariantCulture) ?? "null";
 
-    private static MeshFileException NotFinite(string name) => Error($"{name} has a value that is NaN or infinite");
+    private static MeshFileException NotFinite(ref InvariantText name) =>
+        Error($"{name.ToStringAndClear()} has a value that is NaN or infinite");
 
-    private static MeshFileException Error(string message) => new($"MS3D model cannot be written: {message}.");
+    private static MeshFileException Error(ref InvariantText message) =>
+        new(MessageText.Format($"MS3D model cannot be written: {message.ToStringAndClear()}."));
 
     private static void CheckStream(Stream stream)
     {

@@ -92,9 +92,9 @@ internal sealed class GeomMeshJoin
         for (int b = 1; b < blocks.Count; b++)
         {
             if (HasUsage(blocks[b], GeomUsageType.VertexID) != ids)
-                throw join.Error(b, "and GEOM 1 differ: one has vertex IDs and the other has none; join only GEOMs that agree");
+                throw join.Error(b, $"and GEOM 1 differ: one has vertex IDs and the other has none; join only GEOMs that agree");
             if (HasUsage(blocks[b], GeomUsageType.Color) != tags)
-                throw join.Error(b, "and GEOM 1 differ: one has tag values and the other has none; join only GEOMs that agree");
+                throw join.Error(b, $"and GEOM 1 differ: one has tag values and the other has none; join only GEOMs that agree");
         }
 
         join.VertexIds = ids ? [] : null;
@@ -137,12 +137,14 @@ internal sealed class GeomMeshJoin
             // Source: legacy_references/TS4MorphMaker/src/GEOM.cs lines 542-545
             int uvCount = block.VertexFormats?.Formats.Count(f => f.Usage == GeomUsageType.UV) ?? 0;
             if (uvSet >= uvCount)
-                throw Error(blockIndex, $"has no UV set with the index {uvSet}: " + uvCount switch
+            {
+                throw uvCount switch
                 {
-                    0 => "it has no UV sets",
-                    1 => "its one UV set has the index 0",
-                    _ => $"its {uvCount} UV sets have the indices 0 to {uvCount - 1}",
-                });
+                    0 => Error(blockIndex, $"has no UV set with the index {uvSet}: it has no UV sets"),
+                    1 => Error(blockIndex, $"has no UV set with the index {uvSet}: its one UV set has the index 0"),
+                    _ => Error(blockIndex, $"has no UV set with the index {uvSet}: its {uvCount} UV sets have the indices 0 to {uvCount - 1}"),
+                };
+            }
         }
 
         for (int i = 0; i < vertices.Count; i++)
@@ -253,6 +255,6 @@ internal sealed class GeomMeshJoin
         block.VertexFormats?.Formats.Any(f => f.Usage == usage) ?? false;
 
     /// <summary>An error of a GEOM of the group; the message counts the GEOMs and the group from 1.</summary>
-    private ArgumentException Error(int blockIndex, string text) =>
-        new($"GEOM {blockIndex + 1} of {MessageText.Group(GroupNumber, Group.Name)} {text}.");
+    private ArgumentException Error(int blockIndex, ref InvariantText text) =>
+        MessageText.ArgumentError($"GEOM {blockIndex + 1} of {MessageText.Group(GroupNumber, Group.Name)} {text.ToStringAndClear()}.", null);
 }

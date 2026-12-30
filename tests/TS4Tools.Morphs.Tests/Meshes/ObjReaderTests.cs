@@ -347,7 +347,7 @@ public class ObjReaderTests
             "OBJ line 3: the normal index 0 of the face corner '1//0' names no normal: an OBJ index counts from 1, "
             + "or back from -1 for the last element read.");
         ReadFails("v 0 0 0\nf -2 1 1\nv 1 0 0\nv 2 0 0\n").Message.Should().Be(
-            "OBJ line 2: the position index -2 of the face corner '-2' names no position: 1 were read before this line.");
+            "OBJ line 2: the position index -2 of the face corner '-2' names no position: 1 position was read before this line.");
     }
 
     [Fact]

@@ -215,9 +215,9 @@ internal sealed class ObjParser
         if (_mesh.VertexIds.Count != 0 && _mesh.VertexIds.Count != _mesh.Positions.Count)
         {
             throw Error(
+                _firstVertexIdLine,
                 $"the file has {MessageText.Count(_mesh.VertexIds.Count, "#vid line", "#vid lines")} for {MessageText.Count(_mesh.Positions.Count, "position", "positions")}; "
-                + "it needs one for each position, or none",
-                _firstVertexIdLine);
+                + $"it needs one for each position, or none");
         }
 
         // A positive index can name an element of a later line (legacy resolves the indices after the whole file
@@ -236,9 +236,9 @@ internal sealed class ObjParser
         if (worst is { } w)
         {
             throw Error(
-                $"the {w.Kind} index {w.Index.ToString(CultureInfo.InvariantCulture)} of the face corner "
-                + $"'{w.Field}' names no {w.Kind}: the file has {w.Count.ToString(CultureInfo.InvariantCulture)}",
-                w.Line);
+                w.Line,
+                $"the {w.Kind} index {w.Index} of the face corner "
+                + $"'{MessageText.Quote(w.Field)}' names no {w.Kind}: the file has {w.Count}");
         }
 
         return _mesh;
@@ -313,9 +313,9 @@ internal sealed class ObjParser
         // uses NumberStyles.Integer, which also allows white space around the number; a field holds none here.
         if (!int.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out int index))
         {
-            throw Error(IsWholeNumberText(text)
-                ? $"the {kind} index '{MessageText.Quote(text)}' of the face corner '{MessageText.Quote(field)}' is outside the range -2147483648 to 2147483647"
-                : $"the {kind} index '{MessageText.Quote(text)}' of the face corner '{MessageText.Quote(field)}' is not a whole number");
+            throw IsWholeNumberText(text)
+                ? Error($"the {kind} index '{MessageText.Quote(text)}' of the face corner '{MessageText.Quote(field)}' is outside the range -2147483648 to 2147483647")
+                : Error($"the {kind} index '{MessageText.Quote(text)}' of the face corner '{MessageText.Quote(field)}' is not a whole number");
         }
 
         if (index > 0)
@@ -338,15 +338,14 @@ internal sealed class ObjParser
         {
             throw Error(
                 $"the {kind} index 0 of the face corner '{MessageText.Quote(field)}' names no {kind}: an OBJ index "
-                + "counts from 1, or back from -1 for the last element read");
+                + $"counts from 1, or back from -1 for the last element read");
         }
 
         if (resolved < 1)
         {
             throw Error(
-                $"the {kind} index {index.ToString(CultureInfo.InvariantCulture)} of the face corner "
-                + $"'{MessageText.Quote(field)}' names no {kind}: {count.ToString(CultureInfo.InvariantCulture)} were read "
-                + "before this line");
+                $"the {kind} index {index} of the face corner "
+                + $"'{MessageText.Quote(field)}' names no {kind}: {MessageText.Count(count, kind, kind + "s")} {(count == 1 ? "was" : "were")} read before this line");
         }
 
         return resolved;
@@ -367,7 +366,8 @@ internal sealed class ObjParser
                 return;
             _index = index;
             _kind = kind;
-            _field = MessageText.Quote(field);
+            // The field is kept as it is; Finish quotes it only for the message.
+            _field = field;
             _line = line;
         }
 
@@ -404,9 +404,9 @@ internal sealed class ObjParser
         // and "NaN", "Infinity" and "\u221E" have none, so a digit tells the two cases apart.
         if (!float.IsFinite(value))
         {
-            throw Error(text.AsSpan().ContainsAnyInRange('0', '9')
-                ? $"the number '{MessageText.Quote(text)}' is outside the range of a float (-3.4028235E+38 to 3.4028235E+38)"
-                : $"the number '{MessageText.Quote(text)}' is not finite");
+            throw text.AsSpan().ContainsAnyInRange('0', '9')
+                ? Error($"the number '{MessageText.Quote(text)}' is outside the range of a float (-3.4028235E+38 to 3.4028235E+38)")
+                : Error($"the number '{MessageText.Quote(text)}' is not finite");
         }
 
         return value;
@@ -482,14 +482,18 @@ internal sealed class ObjParser
         return text.Length > start && !text.AsSpan(start).ContainsAnyExceptInRange('0', '9');
     }
 
+    /// <summary>Refuses a line with fewer fields than <paramref name="count"/>.</summary>
+    /// <param name="fieldCount">The fields of the line.</param>
+    /// <param name="count">The fields that the keyword needs.</param>
+    /// <param name="message">The message, a constant text.</param>
     private void RequireFields(int fieldCount, int count, string message)
     {
         if (fieldCount < count)
-            throw Error(message);
+            throw Error($"{message}");
     }
 
-    private MeshFileException Error(string message) => Error(message, _line);
+    private MeshFileException Error(ref InvariantText message) => Error(_line, ref message);
 
-    private static MeshFileException Error(string message, int line) =>
-        new($"OBJ line {line.ToString(CultureInfo.InvariantCulture)}: {message}.") { Line = line };
+    private static MeshFileException Error(int line, ref InvariantText message) =>
+        new(MessageText.Format($"OBJ line {line}: {message.ToStringAndClear()}.")) { Line = line };
 }

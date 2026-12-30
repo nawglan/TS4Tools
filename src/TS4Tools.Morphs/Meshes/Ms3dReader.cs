@@ -73,11 +73,11 @@ public static class Ms3dReader
         // Source: legacy_references/TS4MorphMaker/src/MS3D.cs lines 238-240
         var id = c.Take(Ms3dRules.Id.Length, "the id");
         if (!id.SequenceEqual(Ms3dRules.Id))
-            throw Error("the file does not start with the id MS3D000000", 0);
+            throw Error(0, $"the file does not start with the id MS3D000000");
         int versionAt = c.Position;
         int version = c.I32("the version");
         if (!Ms3dRules.IsVersion(version))
-            throw Error($"the version is {version}; only versions 3 and 4 are known", versionAt);
+            throw Error(versionAt, $"the version is {version}; only versions 3 and 4 are known");
         model.Version = version;
 
         int vertexStart = ReadVertices(ref c, model);
@@ -90,8 +90,8 @@ public static class Ms3dReader
             sbyte index = model.Groups[g].MaterialIndex;
             if (!Ms3dRules.IsMaterialIndex(index, model.Materials.Count))
                 throw Error(
-                    $"group {g + 1} has the material index {index}, {Ms3dRules.MaterialIndexRule(model.Materials.Count, "file")}",
-                    materialIndexOffsets[g]);
+                    materialIndexOffsets[g],
+                    $"group {g + 1} has the material index {index}, {Ms3dRules.MaterialIndexRule(model.Materials.Count, "file")}");
         }
 
         for (int t = 0; t < model.Triangles.Count; t++)
@@ -99,8 +99,8 @@ public static class Ms3dReader
             byte index = model.Triangles[t].GroupIndex;
             if (index >= model.Groups.Count)
                 throw Error(
-                    $"triangle {t + 1} has the group index {index}, but the file has {MessageText.Count(model.Groups.Count, "group", "groups")}",
-                    triangleStart + (t * Ms3dRules.TriangleSize) + Ms3dRules.TriangleSize - 1);
+                    triangleStart + (t * Ms3dRules.TriangleSize) + Ms3dRules.TriangleSize - 1,
+                    $"triangle {t + 1} has the group index {index}, but the file has {MessageText.Count(model.Groups.Count, "group", "groups")}");
         }
 
         // Source: legacy_references/TS4MorphMaker/src/MS3D.cs lines 265-267
@@ -115,8 +115,8 @@ public static class Ms3dReader
             byte bone = model.Vertices[v].BoneId;
             if (!Ms3dRules.IsJointIndex(bone, model.Joints.Count))
                 throw Error(
-                    $"vertex {v + 1} has the joint index {bone}, {Ms3dRules.JointIndexRule(model.Joints.Count, "file")}",
-                    vertexStart + (v * Ms3dRules.VertexSize) + 13);
+                    vertexStart + (v * Ms3dRules.VertexSize) + 13,
+                    $"vertex {v + 1} has the joint index {bone}, {Ms3dRules.JointIndexRule(model.Joints.Count, "file")}");
         }
 
         // Source: legacy_references/TS4MorphMaker/src/MS3D.cs lines 274-340. Each optional section may be absent,
@@ -134,7 +134,7 @@ public static class Ms3dReader
             return model;
         ReadModelExtra(ref c, model);
         if (!c.AtEnd)
-            throw Error($"the file has {c.Remaining} bytes after the last section", c.Position);
+            throw Error(c.Position, $"the file has {MessageText.Count(c.Remaining, "byte", "bytes")} after the last section");
         return model;
     }
 
@@ -198,8 +198,8 @@ public static class Ms3dReader
                 ushort index = c.U16("a triangle");
                 if (index >= model.Vertices.Count)
                     throw Error(
-                        $"triangle {i + 1} has the vertex index {index}, but the file has {MessageText.Count(model.Vertices.Count, "vertex", "vertices")}",
-                        at);
+                        at,
+                        $"triangle {i + 1} has the vertex index {index}, but the file has {MessageText.Count(model.Vertices.Count, "vertex", "vertices")}");
                 triangle.VertexIndices[k] = index;
             }
 
@@ -225,9 +225,9 @@ public static class Ms3dReader
         int count = c.Count16("group", Ms3dRules.MinGroupSize);
         if (count > Ms3dRules.MaxGroups)
             throw Error(
+                countAt,
                 $"the file has {count} groups; a triangle names its group in one byte, so at most " +
-                $"{Ms3dRules.MaxGroups} can be used",
-                countAt);
+                $"{Ms3dRules.MaxGroups} can be used");
         model.Groups.Capacity = count;
         var materialIndexOffsets = new List<int>(count);
         for (int i = 0; i < count; i++)
@@ -242,8 +242,8 @@ public static class Ms3dReader
                 ushort index = c.U16("the triangles of a group");
                 if (index >= model.Triangles.Count)
                     throw Error(
-                        $"group {i + 1} has the triangle index {index}, but the file has {MessageText.Count(model.Triangles.Count, "triangle", "triangles")}",
-                        at);
+                        at,
+                        $"group {i + 1} has the triangle index {index}, but the file has {MessageText.Count(model.Triangles.Count, "triangle", "triangles")}");
                 group.TriangleIndices.Add(index);
             }
 
@@ -317,7 +317,7 @@ public static class Ms3dReader
         int at = c.Position;
         int subversion = c.I32("the comment subversion");
         if (!Ms3dRules.IsCommentSubversion(subversion))
-            throw Error($"the comment subversion is {subversion}; only 0 and 1 are known", at);
+            throw Error(at, $"the comment subversion is {subversion}; only 0 and 1 are known");
         model.CommentSubversion = subversion;
         if (subversion == 0)
             return;
@@ -329,17 +329,18 @@ public static class Ms3dReader
         int flagAt = c.Position;
         uint hasModelComment = c.U32("the model comment flag");
         if (hasModelComment > 1)
-            throw Error($"the model comment flag is {hasModelComment}; it must be 0 or 1", flagAt);
+            throw Error(flagAt, $"the model comment flag is {hasModelComment}; it must be 0 or 1");
         if (hasModelComment == 1)
             model.ModelComment = ReadComment(ref c, "the model comment", null);
     }
 
     private static void ReadCommentList(ref Cursor c, List<Ms3dComment> list, string one, string many, int elementCount)
     {
-        int count = c.Count32($"{one} comment", Ms3dRules.MinCommentSize);
+        // The labels are made into text only on the path of an error (Label).
+        int count = c.Count32(new Label(one, " comment"), Ms3dRules.MinCommentSize);
         list.Capacity = count;
         for (int i = 0; i < count; i++)
-            list.Add(ReadComment(ref c, $"{one} comment {i + 1}", (one, many, elementCount)));
+            list.Add(ReadComment(ref c, new Label(one, " comment", i + 1), (one, many, elementCount)));
     }
 
     /// <summary>
@@ -347,18 +348,18 @@ public static class Ms3dReader
     /// names, or is null to skip the index check (the model comment).
     /// </summary>
     // Source: legacy_references/TS4MorphMaker/src/MS3D.cs lines 1042-1048
-    private static Ms3dComment ReadComment(ref Cursor c, string what, (string One, string Many, int Count)? indexOf)
+    private static Ms3dComment ReadComment(ref Cursor c, Label what, (string One, string Many, int Count)? indexOf)
     {
         int indexAt = c.Position;
         int index = c.I32(what);
         if (indexOf is { } kind && (index < 0 || index >= kind.Count))
-            throw Error($"{what} has the index {index}, {Ms3dRules.CommentIndexRule(kind.Count, kind.One, kind.Many, "file")}", indexAt);
+            throw Error(indexAt, $"{what} has the index {index}, {Ms3dRules.CommentIndexRule(kind.Count, kind.One, kind.Many, "file")}");
         int lengthAt = c.Position;
         int length = c.I32(what);
         if (length < 0)
-            throw Error($"{what} has the length {length}, but a length cannot be negative", lengthAt);
+            throw Error(lengthAt, $"{what} has the length {length}, but a length cannot be negative");
         if (length > c.Remaining)
-            throw Error($"{what} has a length of {length} bytes, but {c.Remaining} bytes remain", lengthAt);
+            throw Error(lengthAt, $"{what} has a length of {MessageText.Count(length, "byte", "bytes")}, but {MessageText.Count(c.Remaining, "byte remains", "bytes remain")}");
         return new Ms3dComment { Index = index, RawText = c.Take(length, what).ToArray() };
     }
 
@@ -368,7 +369,7 @@ public static class Ms3dReader
         int at = c.Position;
         int subversion = c.I32("the vertex extra subversion");
         if (!Ms3dRules.IsVertexExtraSubversion(subversion))
-            throw Error($"the vertex extra subversion is {subversion}; only 0 to 3 are known", at);
+            throw Error(at, $"the vertex extra subversion is {subversion}; only 0 to 3 are known");
         model.VertexExtraSubversion = subversion;
         if (subversion == 0)
             return;
@@ -376,9 +377,10 @@ public static class Ms3dReader
         int size = Ms3dRules.VertexExtraSize(subversion);
         if ((long)model.Vertices.Count * size > c.Remaining)
             throw Error(
-                $"the file ends inside the vertex extras: {model.Vertices.Count} vertex extras of {size} bytes each need " +
-                $"{(long)model.Vertices.Count * size} bytes, but {c.Remaining} bytes remain",
-                c.Position);
+                c.Position,
+                $"the file ends inside the vertex extras: {MessageText.Count(model.Vertices.Count, "vertex extra", "vertex extras")} of {size} bytes " +
+                $"{(model.Vertices.Count == 1 ? "needs" : "each need")} {(long)model.Vertices.Count * size} bytes, but " +
+                $"{MessageText.Count(c.Remaining, "byte remains", "bytes remain")}");
         model.VertexExtras.Capacity = model.Vertices.Count;
         for (int i = 0; i < model.Vertices.Count; i++)
         {
@@ -401,8 +403,8 @@ public static class Ms3dReader
             {
                 if (!Ms3dRules.IsJointIndex(bones[k], model.Joints.Count))
                     throw Error(
-                        $"vertex extra {i + 1} has the joint index {bones[k]} in Bone{k + 1}, {Ms3dRules.JointIndexRule(model.Joints.Count, "file")}",
-                        start + k);
+                        start + k,
+                        $"vertex extra {i + 1} has the joint index {bones[k]} in Bone{k + 1}, {Ms3dRules.JointIndexRule(model.Joints.Count, "file")}");
             }
 
             model.VertexExtras.Add(extra);
@@ -415,7 +417,7 @@ public static class Ms3dReader
         int at = c.Position;
         int subversion = c.I32("the joint extra subversion");
         if (!Ms3dRules.IsJointExtraSubversion(subversion))
-            throw Error($"the joint extra subversion is {subversion}; only 0 and 1 are known", at);
+            throw Error(at, $"the joint extra subversion is {subversion}; only 0 and 1 are known");
         model.JointExtraSubversion = subversion;
         if (subversion == 0)
             return;
@@ -431,7 +433,7 @@ public static class Ms3dReader
         int at = c.Position;
         int subversion = c.I32("the model extra subversion");
         if (!Ms3dRules.IsModelExtraSubversion(subversion))
-            throw Error($"the model extra subversion is {subversion}; only 0 and 1 are known", at);
+            throw Error(at, $"the model extra subversion is {subversion}; only 0 and 1 are known");
         model.ModelExtraSubversion = subversion;
         if (subversion == 0)
             return;
@@ -451,8 +453,20 @@ public static class Ms3dReader
             throw new ArgumentException("The stream cannot be read.", nameof(stream));
     }
 
-    private static MeshFileException Error(string message, long offset) =>
-        new($"MS3D file cannot be read: {message} (offset {offset}).") { Offset = offset };
+    private static MeshFileException Error(long offset, ref InvariantText message) =>
+        new(MessageText.Format($"MS3D file cannot be read: {message.ToStringAndClear()} (offset {offset}).")) { Offset = offset };
+
+    /// <summary>
+    /// The name of a value of the file for a message: a constant text, or a kind with a number ("group comment 3").
+    /// It becomes text only on the path of an error, so that a read of many items makes no text.
+    /// </summary>
+    private readonly struct Label(string head, string? tail = null, int number = 0)
+    {
+        public static implicit operator Label(string text) => new(text);
+
+        public override string ToString() =>
+            number == 0 ? head + tail : MessageText.Format($"{head}{tail} {number}");
+    }
 
     /// <summary>Reads little-endian values from the data and refuses to read past its end.</summary>
     private ref struct Cursor(ReadOnlySpan<byte> data)
@@ -465,62 +479,75 @@ public static class Ms3dReader
 
         public readonly bool AtEnd => Position == _data.Length;
 
-        public ReadOnlySpan<byte> Take(int length, string what)
+        public ReadOnlySpan<byte> Take(int length, Label what)
         {
             if (Remaining < length)
-                throw Error($"the file ends inside {what}", Position);
+                throw Error(Position, $"the file ends inside {what}");
             var span = _data.Slice(Position, length);
             Position += length;
             return span;
         }
 
-        public byte U8(string what) => Take(1, what)[0];
+        public byte U8(Label what) => Take(1, what)[0];
 
-        public sbyte I8(string what) => (sbyte)Take(1, what)[0];
+        public sbyte I8(Label what) => (sbyte)Take(1, what)[0];
 
-        public ushort U16(string what) => BinaryPrimitives.ReadUInt16LittleEndian(Take(2, what));
+        public ushort U16(Label what) => BinaryPrimitives.ReadUInt16LittleEndian(Take(2, what));
 
-        public int I32(string what) => BinaryPrimitives.ReadInt32LittleEndian(Take(4, what));
+        public int I32(Label what) => BinaryPrimitives.ReadInt32LittleEndian(Take(4, what));
 
-        public uint U32(string what) => BinaryPrimitives.ReadUInt32LittleEndian(Take(4, what));
+        public uint U32(Label what) => BinaryPrimitives.ReadUInt32LittleEndian(Take(4, what));
 
-        public float F32(string what)
+        public float F32(Label what)
         {
             int at = Position;
             float value = BinaryPrimitives.ReadSingleLittleEndian(Take(4, what));
             if (!Ms3dRules.IsFinite(value))
-                throw Error($"{what} is {value.ToString(CultureInfo.InvariantCulture)}, not a finite number", at);
+                throw Error(at, $"{what} is {value}, not a finite number");
             return value;
         }
 
-        public Vector3 V3(string what) => new(F32(what), F32(what), F32(what));
+        public Vector3 V3(Label what) => new(F32(what), F32(what), F32(what));
 
-        public Vector4 V4(string what) => new(F32(what), F32(what), F32(what), F32(what));
+        public Vector4 V4(Label what) => new(F32(what), F32(what), F32(what), F32(what));
 
         /// <summary>Reads a 16-bit count and checks it with <see cref="CheckCount"/>.</summary>
-        public int Count16(string what, int minSize)
+        /// <param name="what">The kind of the items, for example "vertex".</param>
+        /// <param name="minSize">The smallest size of an item in bytes.</param>
+        public int Count16(Label what, int minSize)
         {
             int at = Position;
-            return CheckCount(U16($"the {what} count"), minSize, what, at);
+            if (Remaining < 2)
+                throw Error(at, $"the file ends inside the {what} count");
+            ushort count = BinaryPrimitives.ReadUInt16LittleEndian(_data.Slice(Position, 2));
+            Position += 2;
+            return CheckCount(count, minSize, what, at);
         }
 
         /// <summary>Reads a 32-bit count and checks it with <see cref="CheckCount"/>.</summary>
-        public int Count32(string what, int minSize)
+        /// <param name="what">The kind of the items, for example "group comment".</param>
+        /// <param name="minSize">The smallest size of an item in bytes.</param>
+        public int Count32(Label what, int minSize)
         {
             int at = Position;
-            return CheckCount(U32($"the {what} count"), minSize, what, at);
+            if (Remaining < 4)
+                throw Error(at, $"the file ends inside the {what} count");
+            uint count = BinaryPrimitives.ReadUInt32LittleEndian(_data.Slice(Position, 4));
+            Position += 4;
+            return CheckCount(count, minSize, what, at);
         }
 
         /// <summary>
         /// Checks that a count fits in the bytes that remain, with the smallest size of an item, before a list is
         /// made for it.
         /// </summary>
-        public readonly int CheckCount(long count, int minSize, string what, int countAt)
+        public readonly int CheckCount(long count, int minSize, Label what, int countAt)
         {
+            // minSize is 2 or more, so the bytes that the count needs are never 1.
             if (count > Remaining / minSize)
                 throw Error(
-                    $"the {what} count {count} needs at least {count * minSize} bytes, but {Remaining} remain",
-                    countAt);
+                    countAt,
+                    $"the {what} count {count} needs at least {count * minSize} bytes, but {MessageText.Count(Remaining, "byte remains", "bytes remain")}");
             return (int)count;
         }
     }

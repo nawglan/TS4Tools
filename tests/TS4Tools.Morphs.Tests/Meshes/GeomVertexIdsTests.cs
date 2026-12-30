@@ -161,9 +161,8 @@ public class GeomVertexIdsTests
         block.GetVertexIdState().Should().Be(GeomVertexIdState.SeveralWeightsEntries);
         act.Should().Throw<ArgumentException>().Which.Message.Should().Be(
             "The GEOM has 2 weights entries in its vertex formats. The VertexID entry goes right after the weights " +
-            "entry, and the vertex-ID tool of TS4 MorphMaker fails for a GEOM with more than one. No game GEOM has such " +
-            "a list, so this GEOM is not one that the game or MorphMaker makes. Give a base mesh GEOM with one weights " +
-            "entry or none. (Parameter 'geom')");
+            "entry, and the vertex-ID tool of TS4 MorphMaker fails for a GEOM with more than one. Give a base mesh GEOM " +
+            "with one weights entry or none. (Parameter 'geom')");
         block.Serialize().ToArray().Should().Equal(data);
     }
 

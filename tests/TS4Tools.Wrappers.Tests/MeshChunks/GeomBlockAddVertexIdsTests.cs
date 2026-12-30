@@ -237,8 +237,7 @@ public class GeomBlockAddVertexIdsTests
         action.Should().Throw<InvalidOperationException>().Which.Message.Should().Be(
             "AddVertexIds adds no VertexID entry. The GEOM is a base mesh with a VertexID entry (at index 7 of its " +
             "vertex formats). The vertex-ID tool gives every vertex a new ID in that entry, and AddVertexIds adds no " +
-            "second entry. Set the IDs with VertexIDElement.Id, or number them with GeomVertexIds.AddIdNumbers of " +
-            "TS4Tools.Morphs.");
+            "second entry. Set the IDs with VertexIDElement.Id.");
         block.Serialize().ToArray().Should().Equal(data);
     }
 
@@ -265,7 +264,8 @@ public class GeomBlockAddVertexIdsTests
     public void AGeomWithThreeFormatsOrFewer_IsRefused_AndNotChanged(uint version)
     {
         // isBase is Fcount > 3 (GEOM.cs lines 246-249), and AddIDNumbers checks it first (line 1962).
-        foreach (uint[] usages in new uint[][] { [1, 2, 5], [1, 2], [1] })
+        // A count of one takes the singular noun.
+        foreach (var (usages, count) in new (uint[], string)[] { ([1, 2, 5], "3 vertex formats"), ([1, 2], "2 vertex formats"), ([1], "1 vertex format") })
         {
             var data = Build(version, usages);
             var block = new GeomBlock(data);
@@ -274,8 +274,8 @@ public class GeomBlockAddVertexIdsTests
 
             block.GetVertexIdState().Should().Be(GeomVertexIdState.NotBaseMesh);
             action.Should().Throw<InvalidOperationException>().Which.Message.Should().Be(
-                $"AddVertexIds adds no VertexID entry. The GEOM is not a base mesh: it has {usages.Length} vertex " +
-                "formats, and a base mesh has more than 3. The vertex-ID tool of TS4 MorphMaker numbers only a base " +
+                $"AddVertexIds adds no VertexID entry. The GEOM is not a base mesh: it has {count}, " +
+                "and a base mesh has more than 3. The vertex-ID tool of TS4 MorphMaker numbers only a base " +
                 "mesh, and a morph mesh (position, normal and vertex ID) gets no new IDs. Give the base mesh GEOM " +
                 "instead.");
             block.Serialize().ToArray().Should().Equal(data);
@@ -298,8 +298,7 @@ public class GeomBlockAddVertexIdsTests
         action.Should().Throw<InvalidOperationException>().Which.Message.Should().Be(
             "AddVertexIds adds no VertexID entry. The GEOM has 2 weights entries in its vertex formats. The VertexID " +
             "entry goes right after the weights entry, and the vertex-ID tool of TS4 MorphMaker fails for a GEOM with " +
-            "more than one. No game GEOM has such a list, so this GEOM is not one that the game or MorphMaker makes. " +
-            "Give a base mesh GEOM with one weights entry or none.");
+            "more than one. Give a base mesh GEOM with one weights entry or none.");
         block.Serialize().ToArray().Should().Equal(data);
     }
 

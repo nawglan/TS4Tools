@@ -29,7 +29,7 @@ public sealed class GeomMeshGroup
         for (int i = 0; i < Blocks.Count; i++)
         {
             if (Blocks[i] is null)
-                throw new ArgumentException($"GEOM {i + 1} of the group '{MessageText.Quote(name)}' is null.", nameof(blocks));
+                throw MessageText.ArgumentError($"GEOM {i + 1} of the group '{MessageText.Quote(name)}' is null.", nameof(blocks));
         }
     }
 

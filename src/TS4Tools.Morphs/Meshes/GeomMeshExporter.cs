@@ -91,7 +91,7 @@ public static class GeomMeshExporter
     public static ObjMesh ToObj(IReadOnlyList<GeomMeshGroup> groups, int uvSet, bool includeVertexIds)
     {
         ArgumentNullException.ThrowIfNull(groups);
-        ArgumentOutOfRangeException.ThrowIfNegative(uvSet);
+        CheckUvSet(uvSet);
         CheckObjNames(groups);
 
         var mesh = new ObjMesh();
@@ -101,7 +101,7 @@ public static class GeomMeshExporter
             var group = groups[g];
             var join = GeomMeshJoin.Create(group, g + 1, uvSet, bones: false);
             if (includeVertexIds && join.VertexIds is null)
-                throw new ArgumentException($"{Capital(MessageText.Group(g + 1, group.Name))} has no vertex IDs, and the export asks for them.", nameof(groups));
+                throw MessageText.ArgumentError($"{Capital(MessageText.Group(g + 1, group.Name))} has no vertex IDs, and the export asks for them.", nameof(groups));
 
             for (int i = 0; i < join.Positions.Count; i++)
             {
@@ -143,7 +143,7 @@ public static class GeomMeshExporter
     {
         ArgumentNullException.ThrowIfNull(groups);
         ArgumentNullException.ThrowIfNull(rig);
-        ArgumentOutOfRangeException.ThrowIfNegative(uvSet);
+        CheckUvSet(uvSet);
         CheckMs3dNames(groups);
 
         // Source: legacy_references/TS4MorphMaker/src/MS3D.cs lines 427-437
@@ -151,7 +151,7 @@ public static class GeomMeshExporter
         var rigBones = rig.Bones.Select((b, i) => (Bone: b, Number: i + 1))
             .Where(b => b.Bone is not null && KeepBone(b.Bone.Name)).ToList();
         if (rigBones.Count > Ms3dRules.MaxIndexedJoints)
-            throw new ArgumentException(
+            throw MessageText.ArgumentError(
                 $"The rig has {rigBones.Count} bones after the filter, but an MS3D joint index gives at most " +
                 $"{Ms3dRules.MaxIndexedJoints}.", nameof(rig));
         var jointOf = new Dictionary<uint, byte>();
@@ -165,11 +165,11 @@ public static class GeomMeshExporter
         foreach (var join in joins)
         {
             if (join.Positions.Count > Ms3dRules.MaxCount)
-                throw new ArgumentException(
+                throw MessageText.ArgumentError(
                     $"{Capital(MessageText.Group(join.GroupNumber, join.Group.Name))} has {join.Positions.Count} vertices, more than the {Ms3dRules.MaxCount} of an MS3D file.",
                     nameof(groups));
             if (join.Faces.Count > Ms3dRules.MaxCount)
-                throw new ArgumentException(
+                throw MessageText.ArgumentError(
                     $"{Capital(MessageText.Group(join.GroupNumber, join.Group.Name))} has {join.Faces.Count} triangles, more than the {Ms3dRules.MaxCount} of an MS3D file.",
                     nameof(groups));
             totalVertices += join.Positions.Count;
@@ -177,11 +177,11 @@ public static class GeomMeshExporter
         }
 
         if (totalVertices > Ms3dRules.MaxCount)
-            throw new ArgumentException(
+            throw MessageText.ArgumentError(
                 $"The groups have {totalVertices} vertices, more than the {Ms3dRules.MaxCount} of an MS3D file. Export each group on its own.",
                 nameof(groups));
         if (totalTriangles > Ms3dRules.MaxCount)
-            throw new ArgumentException(
+            throw MessageText.ArgumentError(
                 $"The groups have {totalTriangles} triangles, more than the {Ms3dRules.MaxCount} of an MS3D file. Export each group on its own.",
                 nameof(groups));
 
@@ -336,11 +336,13 @@ public static class GeomMeshExporter
         if (geom.Shader == 0 || geom.MtnfData is not { } data)
             return (0, []);
 
-        ArgumentException Bad(string text) =>
-            new($"The MTNF of GEOM 1 of {MessageText.Group(join.GroupNumber, join.Group.Name)} {text}, so its comment cannot be written.");
+        ArgumentException Bad(ref InvariantText text) =>
+            MessageText.ArgumentError(
+                $"The MTNF of GEOM 1 of {MessageText.Group(join.GroupNumber, join.Group.Name)} {text.ToStringAndClear()}, so its comment cannot be written.",
+                null);
 
         if (data.Length < 16)
-            throw Bad($"has {data.Length} bytes, less than its header of 16 bytes");
+            throw Bad($"has {MessageText.Count(data.Length, "byte", "bytes")}, less than its header of 16 bytes");
         int dataSize = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(8));
         int paramCount = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(12));
         if (paramCount < 0)
@@ -352,7 +354,7 @@ public static class GeomMeshExporter
         for (int i = 0; i < paramCount; i++)
             wordCount += BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(16 + (16 * i) + 8));
         if (wordCount * 4 > data.Length)
-            throw Bad($"needs {wordCount * 4} bytes for its header, its {paramCount} parameter entries and their values, more than its {data.Length} bytes");
+            throw Bad($"needs {wordCount * 4} bytes for its header, its {MessageText.Count(paramCount, "parameter entry", "parameter entries")} and their values, more than its {data.Length} bytes");
 
         var words = new uint[wordCount];
         for (int i = 0; i < words.Length; i++)
@@ -366,30 +368,30 @@ public static class GeomMeshExporter
     /// <param name="number">The number of the bone in <see cref="RigResource.Bones"/>, counted from 1.</param>
     private static Ms3dJoint MakeJoint(RigResource rig, RigBone bone, int number)
     {
-        string label = BoneText(number, bone.Name);
-        // Source: legacy_references/TS4MorphMaker/src/RIG.cs line 276
+        // Source: legacy_references/TS4MorphMaker/src/RIG.cs line 276. The label of the bone is made only for a
+        // message.
         string parentName = "";
         if (bone.ParentBoneIndex >= 0)
         {
             if (bone.ParentBoneIndex >= rig.Bones.Count)
-                throw new ArgumentException(
-                    $"{Capital(label)} has the parent index {bone.ParentBoneIndex}, but the rig has " +
+                throw MessageText.ArgumentError(
+                    $"{Capital(BoneText(number, bone.Name))} has the parent index {bone.ParentBoneIndex}, but the rig has " +
                     $"{MessageText.Count(rig.Bones.Count, "bone", "bones")}, so the parent index must be below {rig.Bones.Count}.",
                     nameof(rig));
             if (rig.Bones[bone.ParentBoneIndex] is null)
-                throw new ArgumentException(
-                    $"{Capital(label)} has the parent index {bone.ParentBoneIndex}, but the bone list of the rig holds null at that index.",
+                throw MessageText.ArgumentError(
+                    $"{Capital(BoneText(number, bone.Name))} has the parent index {bone.ParentBoneIndex}, but the bone list of the rig holds null at that index.",
                     nameof(rig));
             parentName = rig.Bones[bone.ParentBoneIndex].Name;
         }
 
-        CheckJointName(bone.Name, "name", label);
-        CheckJointName(parentName, "parent name", label);
+        CheckJointName(bone.Name, "name", number, bone.Name);
+        CheckJointName(parentName, "parent name", number, bone.Name);
         var o = bone.Orientation;
         var p = bone.Position;
         if (!float.IsFinite(o.X) || !float.IsFinite(o.Y) || !float.IsFinite(o.Z) || !float.IsFinite(o.W) ||
             !float.IsFinite(p.X) || !float.IsFinite(p.Y) || !float.IsFinite(p.Z))
-            throw new ArgumentException($"{Capital(label)} has a position or orientation that is not finite.", nameof(rig));
+            throw MessageText.ArgumentError($"{Capital(BoneText(number, bone.Name))} has a position or orientation that is not finite.", nameof(rig));
 
         return new Ms3dJoint(bone.Name, parentName)
         {
@@ -398,28 +400,35 @@ public static class GeomMeshExporter
         };
     }
 
-    private static void CheckJointName(string name, string what, string boneLabel)
+    /// <summary>
+    /// Refuses a joint name that an MS3D name field cannot hold. <paramref name="what"/> is a constant ("name" or
+    /// "parent name"); the label of the bone is made only for a message.
+    /// </summary>
+    private static void CheckJointName(string name, string what, int boneNumber, string boneName)
     {
-        CheckUtf8(name, $"The {what} of {boneLabel}", "an MS3D joint", paramName: null);
-        CheckMs3dName(name, $"The {what} of {boneLabel}", "an MS3D joint", paramName: null);
-    }
-
-    /// <summary>Refuses a name that an MS3D name field cannot hold: one with a NUL char or more than 32 UTF-8 bytes.</summary>
-    private static void CheckMs3dName(string name, string what, string where, string? paramName)
-    {
+        int surrogate = MessageText.LoneSurrogateIndex(name);
+        if (surrogate >= 0)
+            throw SurrogateError(surrogate, "an MS3D joint", null, $"The {what} of {BoneText(boneNumber, boneName)}");
         int nul = name.IndexOf('\0', StringComparison.Ordinal);
         if (nul >= 0)
-            throw new ArgumentException(
-                $"{what} has a NUL char at char index {nul}, which ends the text of {where} name.", paramName);
+            throw NulError(nul, "an MS3D joint", null, $"The {what} of {BoneText(boneNumber, boneName)}");
         int bytes = Encoding.UTF8.GetByteCount(name);
         if (bytes > Ms3dText.NameSize)
-            throw new ArgumentException(
-                $"{what} has {bytes} UTF-8 bytes, more than the {Ms3dText.NameSize} bytes of {where} name.", paramName);
+            throw TooLongError(bytes, "an MS3D joint", null, $"The {what} of {BoneText(boneNumber, boneName)}");
     }
 
+    /// <summary>A name with a NUL char, which ends the text of an MS3D name field.</summary>
+    private static ArgumentException NulError(int nul, string where, string? paramName, ref InvariantText what) =>
+        MessageText.ArgumentError(
+            $"{what.ToStringAndClear()} has a NUL char at char index {nul}, which ends the text of {where} name.", paramName);
+
+    /// <summary>A name with more UTF-8 bytes than an MS3D name field (32, so the count is never 1).</summary>
+    private static ArgumentException TooLongError(int bytes, string where, string? paramName, ref InvariantText what) =>
+        MessageText.ArgumentError(
+            $"{what.ToStringAndClear()} has {bytes} UTF-8 bytes, more than the {Ms3dText.NameSize} bytes of {where} name.", paramName);
+
     /// <summary>A rig bone for a message: <c>rig bone 3 ('b__Pelvis__')</c>.</summary>
-    private static string BoneText(int number, string name) =>
-        $"rig bone {number.ToString(CultureInfo.InvariantCulture)} ('{MessageText.Quote(name)}')";
+    private static string BoneText(int number, string name) => MessageText.Format($"rig bone {number} ('{MessageText.Quote(name)}')");
 
     /// <summary>The text with its first letter in upper case, for a label at the start of a message.</summary>
     private static string Capital(string text) =>
@@ -427,15 +436,12 @@ public static class GeomMeshExporter
 
     // Encoding.UTF8 replaces a lone surrogate with U+FFFD, so the byte count of the checks above does not see it:
     // the name would then fail in the Ms3dGroup or Ms3dJoint constructor (strict UTF-8) with another message, or,
-    // in OBJ, be written as U+FFFD and read back as another name. This gives one clear ArgumentException first.
-    private static void CheckUtf8(string name, string what, string where, string? paramName = "groups")
-    {
-        int surrogate = Ms3dText.LoneSurrogateIndex(name);
-        if (surrogate >= 0)
-            throw new ArgumentException(
-                $"{what} has half of a surrogate pair at char index {surrogate}, which UTF-8, and so {where}, cannot store.",
-                paramName);
-    }
+    // in OBJ, be written as U+FFFD and read back as another name. So each name check looks for a lone surrogate
+    // first (MessageText.LoneSurrogateIndex), and this gives one clear ArgumentException.
+    private static ArgumentException SurrogateError(int surrogate, string where, string? paramName, ref InvariantText what) =>
+        MessageText.ArgumentError(
+            $"{what.ToStringAndClear()} has half of a surrogate pair at char index {surrogate}, which UTF-8, and so {where}, cannot store.",
+            paramName);
 
     /// <summary>
     /// The joint rotation of legacy: the local rotation of the bone (identity for an empty quaternion, scaled to unit
@@ -500,22 +506,32 @@ public static class GeomMeshExporter
 
     private static ObjCorner Corner(int index) => new(index, index, index);
 
+    // ArgumentOutOfRangeException.ThrowIfNegative formats the value in the current culture; this message is in the
+    // invariant culture, as every message of the library.
+    private static void CheckUvSet(int uvSet)
+    {
+        if (uvSet < 0)
+            throw new ArgumentOutOfRangeException(nameof(uvSet), MessageText.Format($"The UV set index is {uvSet}, but it must be 0 or more (0 is the first set)."));
+    }
+
     private static void CheckObjNames(IReadOnlyList<GeomMeshGroup> groups)
     {
         var numberOf = new Dictionary<string, int>(StringComparer.Ordinal);
         for (int g = 0; g < groups.Count; g++)
         {
             int number = g + 1;
-            var group = groups[g] ?? throw new ArgumentException($"Group {number} is null.", nameof(groups));
+            var group = groups[g] ?? throw MessageText.ArgumentError($"Group {number} is null.", nameof(groups));
             if (group.Name.Length == 0)
-                throw new ArgumentException($"The name of group {number} is empty, which an OBJ group name cannot be.", nameof(groups));
+                throw MessageText.ArgumentError($"The name of group {number} is empty, which an OBJ group name cannot be.", nameof(groups));
             if (group.Name.AsSpan().IndexOfAny(" \t\r\n") >= 0)
-                throw new ArgumentException(
+                throw MessageText.ArgumentError(
                     $"The name of {MessageText.Group(number, group.Name)} has a space, a tab or a line break, which an OBJ group name cannot have.",
                     nameof(groups));
-            CheckUtf8(group.Name, $"The name of group {number}", "an OBJ file");
+            int surrogate = MessageText.LoneSurrogateIndex(group.Name);
+            if (surrogate >= 0)
+                throw SurrogateError(surrogate, "an OBJ file", nameof(groups), $"The name of group {number}");
             if (!numberOf.TryAdd(group.Name, number))
-                throw new ArgumentException(
+                throw MessageText.ArgumentError(
                     $"{Capital(MessageText.Group(number, group.Name))} has the name of group {numberOf[group.Name]}; the groups of an OBJ file need different names.",
                     nameof(groups));
         }
@@ -524,15 +540,22 @@ public static class GeomMeshExporter
     private static void CheckMs3dNames(IReadOnlyList<GeomMeshGroup> groups)
     {
         if (groups.Count > Ms3dRules.MaxGroups)
-            throw new ArgumentException(
+            throw MessageText.ArgumentError(
                 $"There are {groups.Count} groups, but an MS3D triangle names its group in one byte, so at most {Ms3dRules.MaxGroups}.",
                 nameof(groups));
         for (int g = 0; g < groups.Count; g++)
         {
             int number = g + 1;
-            var group = groups[g] ?? throw new ArgumentException($"Group {number} is null.", nameof(groups));
-            CheckUtf8(group.Name, $"The name of group {number}", "an MS3D group name");
-            CheckMs3dName(group.Name, $"The name of {MessageText.Group(number, group.Name)}", "an MS3D group", nameof(groups));
+            var group = groups[g] ?? throw MessageText.ArgumentError($"Group {number} is null.", nameof(groups));
+            int surrogate = MessageText.LoneSurrogateIndex(group.Name);
+            if (surrogate >= 0)
+                throw SurrogateError(surrogate, "an MS3D group name", nameof(groups), $"The name of group {number}");
+            int nul = group.Name.IndexOf('\0', StringComparison.Ordinal);
+            if (nul >= 0)
+                throw NulError(nul, "an MS3D group", nameof(groups), $"The name of {MessageText.Group(number, group.Name)}");
+            int bytes = Encoding.UTF8.GetByteCount(group.Name);
+            if (bytes > Ms3dText.NameSize)
+                throw TooLongError(bytes, "an MS3D group", nameof(groups), $"The name of {MessageText.Group(number, group.Name)}");
         }
     }
 }

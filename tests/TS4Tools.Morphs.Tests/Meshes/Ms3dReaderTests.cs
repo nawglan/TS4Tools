@@ -455,4 +455,27 @@ public class Ms3dReaderTests
         model.ModelExtra.Should().BeNull();
         Ms3dWriter.Write(model).Should().Equal(bytes);
     }
+
+    [Fact]
+    public void Read_ManyCommentsThatPassTheChecks_MakesNoMessageText()
+    {
+        // A message is built only when its check fails. The reader of review round 4 built the label of each comment
+        // ("group comment 5") before it read the comment. Measured on this file of 5,000 comments: that code allocated
+        // 633,592 bytes, this code 320,840 bytes, which is the comments and their list. The labels are short beside
+        // the comments, so the bound lies between the two with a margin of about 1.4 times on each side.
+        const int comments = 5_000;
+        var model = new Ms3dModel { Version = 4, AnimationFps = 24f, CommentSubversion = 1 };
+        model.Groups.Add(new Ms3dGroup("g"));
+        for (int i = 0; i < comments; i++)
+            model.GroupComments.Add(new Ms3dComment(0, string.Empty));
+        byte[] file = Ms3dWriter.Write(model);
+        Ms3dReader.Read(file);
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        var read = Ms3dReader.Read(file);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        read.GroupComments.Should().HaveCount(comments);
+        allocated.Should().BeLessThan(450_000);
+    }
 }

@@ -79,7 +79,11 @@ Decision:
   reading English text. The rule takes a list only when the list that results is one that `AddIDNumbers` of
   MorphMaker makes for it without failing (`GEOM.cs` lines 1960-2014):
   more than 3 formats (a base mesh), and, when the list has no vertex ID entry, at most one weights entry. With two or
-  more, MorphMaker writes past its array and throws (lines 1992-2006). So `AddVertexIds` makes two forms, and D-0026
+  more, MorphMaker writes past its array and throws (lines 1992-2006). That failure is the reason of the refusal. A
+  read-only count of the game data of December 2026 (game version 1.130.87.1020) found no GEOM with two or more
+  weights entries among the 26,874 GEOM blocks of the packages of the `Data` folder (`ClientFullBuild0-8` and
+  `ClientDeltaBuild0-8`) and none among 2,000 GEOM blocks of EP01. A later game version can differ, so the messages
+  do not state the count. So `AddVertexIds` makes two forms, and D-0026
   allows both: the entry directly after the only weights entry, a form of game data (382 of 31,728 GEOM of six game
   packages have the entry, each one directly after the weights entry), and the entry at the end of a base mesh
   with no weights entry, the form that `AddIDNumbers` makes (lines 2007-2011). A test compares the rule with a port

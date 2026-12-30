@@ -108,8 +108,8 @@ internal static class Ms3dRules
     /// <param name="jointCount">The number of joints.</param>
     /// <param name="holder">"file" or "model".</param>
     public static string JointIndexRule(int jointCount, string holder) => jointCount == 0
-        ? $"but it must be 255 (none), because the {holder} has no joints"
-        : $"but it must be 255 (none) or an index below the {MessageText.Count(jointCount, "joint", "joints")} of the {holder}";
+        ? MessageText.Format($"but it must be 255 (none), because the {holder} has no joints")
+        : MessageText.Format($"but it must be 255 (none) or an index below the {MessageText.Count(jointCount, "joint", "joints")} of the {holder}");
 
     /// <summary>
     /// The rule of <see cref="IsMaterialIndex"/> for a message: "but it must be -1 (none) or an index below the 2
@@ -118,8 +118,8 @@ internal static class Ms3dRules
     /// <param name="materialCount">The number of materials.</param>
     /// <param name="holder">"file" or "model".</param>
     public static string MaterialIndexRule(int materialCount, string holder) => materialCount == 0
-        ? $"but it must be -1 (none), because the {holder} has no materials"
-        : $"but it must be -1 (none) or an index below the {MessageText.Count(materialCount, "material", "materials")} of the {holder}";
+        ? MessageText.Format($"but it must be -1 (none), because the {holder} has no materials")
+        : MessageText.Format($"but it must be -1 (none) or an index below the {MessageText.Count(materialCount, "material", "materials")} of the {holder}");
 
     /// <summary>
     /// The rule of the index of a group, material or joint comment for a message: "but it must be an index below the
@@ -130,8 +130,8 @@ internal static class Ms3dRules
     /// <param name="many">The kind, for more elements.</param>
     /// <param name="holder">"file" or "model".</param>
     public static string CommentIndexRule(int count, string one, string many, string holder) => count == 0
-        ? $"but the {holder} has no {many}"
-        : $"but it must be an index below the {MessageText.Count(count, one, many)} of the {holder}";
+        ? MessageText.Format($"but the {holder} has no {many}")
+        : MessageText.Format($"but it must be an index below the {MessageText.Count(count, one, many)} of the {holder}");
 
     /// <summary>True for a comment subversion that the reader takes (0: no data, 1: the comment lists).</summary>
     public static bool IsCommentSubversion(int subversion) => subversion is 0 or 1;
