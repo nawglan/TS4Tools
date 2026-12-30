@@ -14,11 +14,13 @@ namespace TS4Tools.Morphs.Meshes;
 /// <summary>The one way the mesh code puts a text from a file or a caller, or a number, into an error message.</summary>
 /// <remarks>
 /// <para>The numbers in the messages of the library follow the rule in the remarks of <see cref="MeshFileException"/>.</para>
-/// <para>Every message is an interpolated string that goes to a parameter of type <see cref="InvariantText"/>: the
+/// <para>Every message with a value in it is an interpolated string that goes to a parameter of type
+/// <see cref="InvariantText"/> (a few argument checks have a constant text and throw it as it is): the
 /// error factories of the readers, writers, the import and the export take only that type, and
 /// <see cref="Format"/> and <see cref="ArgumentError"/> serve the other places. A hole of such a string takes only
 /// a text or an <see cref="IFormattable"/> value, which gets the invariant culture (the remarks of
-/// <see cref="InvariantText"/> give the limit of that), and a message is built only where it is thrown. A message with no number is
+/// <see cref="InvariantText"/> give the limit of that), and a message is built only where it is thrown. A message
+/// of a factory with no number is
 /// still written as <c>$"..."</c>, so that a factory has one parameter type and no plain <c>string</c> overload
 /// that a culture-dependent interpolation could reach. A test in the test project reads the source of the library
 /// and refuses an interpolated string that does not go to such a parameter.</para>

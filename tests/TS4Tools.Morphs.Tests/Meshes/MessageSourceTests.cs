@@ -298,6 +298,20 @@ public class MessageSourceTests
     }
 
     [Fact]
+    public void InterpolatedStrings_ReadAVerbatimStringThatStartsWithAQuoteAsVerbatim()
+    {
+        string code =
+            "var a = @\"\"\"q\"\" t\";\n" +
+            "var m = $\"x {n}\";\n" +
+            "var z = @\"a\"\"\";\n" +
+            "var d = MessageText.Format($@\"\"\"q\"\" {n}\");\n";
+
+        InterpolatedStrings(code).Select(h => (h.Line, h.Target, h.Qualifier, h.Argument, h.Direct)).Should().Equal(
+            (2, "", "", -1, false),
+            (4, "Format", "MessageText", 0, true));
+    }
+
+    [Fact]
     public void FileMisses_NameTheFileOfAnInterpolatedRawString()
     {
         var (found, misses) = FileMisses("ObjWriter.cs", "var a = 1;\nvar b = $\"\"\"n {a}\"\"\";\n", []);
@@ -643,7 +657,8 @@ public class MessageSourceTests
         // A '$' or '@' that belongs to a name, for example @class, is no string start; neither is a quote of a name.
         if (j > i && i > 0 && (char.IsLetterOrDigit(s[i - 1]) || s[i - 1] == '_'))
             return null;
-        bool raw = s.AsSpan(j).StartsWith("\"\"\"", StringComparison.Ordinal) || s.AsSpan(i, j - i).Count('$') > 1;
+        // C# has no verbatim raw string: @"""a"" b" is a verbatim string whose text starts with a quote.
+        bool raw = !at && (s.AsSpan(j).StartsWith("\"\"\"", StringComparison.Ordinal) || s.AsSpan(i, j - i).Count('$') > 1);
         return (j - i + 1, dollar, at, raw);
     }
 
