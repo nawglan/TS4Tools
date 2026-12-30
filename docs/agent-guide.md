@@ -17,6 +17,8 @@ product (see "Development philosophy" in [AGENTS.md](../AGENTS.md)).
 | `TS4Tools.Core` | `DbpfPackage`, `ResourceHandlerRegistry`, `TypedResource`, `ExtList`, `LibrarySettings`, compression, `FileTable/` | always (this is the package engine) |
 | `TS4Tools.Wrappers` | typed wrappers: STBL, NameMap, Text, SimData, CASP, catalog (COBJ, ...), RCOL/GEOM, images (DDS/DST/RLE/LRLE), world data (`WorldResource/`), `Hashing/FNV*` | when you need parsed resources or hashes |
 | `TS4Tools.Compatibility` | legacy s4pi API shim (`WrapperDealer`, `s4pi.*` namespaces) | only to run old plugins |
+| `TS4Tools.Blender` | the exchange file, the Blender runner and the Python script of `ts4tools blender` | never from your own code: it serves the command (see "Animations in Blender") |
+| `TS4Tools.Morphs` | OBJ and MS3D mesh files, export of a GEOM to them, import for the morph builders, the vertex-ID tool | you make CAS morphs (see "Mesh files (OBJ and MS3D)") |
 | `TS4Tools.UI` | Avalonia app | never from library code |
 
 Minimum for scripts and tools: reference `TS4Tools.Core` and `TS4Tools.Wrappers` (project references from a checkout; the release workflow also pushes NuGet packages of Interfaces, Core, Wrappers and Compatibility to GitHub Packages on each `v*` tag, but nothing is published to nuget.org).
@@ -1787,6 +1789,177 @@ Blender keeps), so a file from `Write` can always be read back. The message name
 - `Duration = (ticks - 1) * tick length`, as in all clips of `ClientFullBuild0.package`. Import encodes rotations as
   `F4SuperHighPrecisionQuaternion` and translations as `F3HighPrecisionNormalized`, and drops a key that repeats the
   value before it.
+
+### Mesh files (OBJ and MS3D)
+
+`TS4Tools.Morphs` (namespace `TS4Tools.Morphs.Meshes`) ports the mesh file code of TS4 MorphMaker (`OBJ.cs`, `MS3D.cs`
+and parts of `GEOM.cs`). A CAS morph starts from a base mesh that you edit in a 3D program and bring back. This library
+does the file part of that work. The headers of its source files list each planned difference from MorphMaker.
+
+What it does:
+
+- `ObjReader` and `ObjWriter` read and write Wavefront OBJ (`ObjMesh`). `Ms3dReader` and `Ms3dWriter` read and write
+  MilkShape 3D (`Ms3dModel`).
+- `GeomMeshExporter.ToObj` and `ToMs3d` make an `ObjMesh` or an `Ms3dModel` from GEOMs (`GeomBlock`). Each
+  `GeomMeshGroup` is one group of the file. It has a name and one or more GEOMs, which the export joins as MorphMaker
+  joins a body and a head.
+- `MorphMeshImporter.FromObj` and `FromMs3d` turn a file that you read into a `MorphMesh`: groups of vertices
+  (position, normal, vertex ID and, for MS3D, texture coordinate, bones, weights and tag value) and triangles, in the
+  vertex order of MorphMaker.
+- `GeomVertexIds.AddIdNumbers` is the vertex-ID tool: it gives each vertex of a base GEOM a vertex ID. It uses
+  `GeomBlock.AddVertexIds()` to add the vertex ID entry to a GEOM that has none.
+
+What it does not do yet: there is no `ts4tools` command (issue #143) and no user interface. The morph builders
+(BGEO, deformer map, bone delta) are issue #142, so a `MorphMesh` has no use in the library yet. `TS4Tools.Morphs` is
+not a NuGet package, and its entry points can change. Like `TS4Tools.Blender`, it has no "Sample N" block that
+`DocSamplesTests` runs, because `TS4Tools.Core.Tests` does not reference it. The sample below was run once as a script
+against `ClientFullBuild0.package` of the game, on a copy.
+
+```csharp
+#:project /path/to/TS4Tools/src/TS4Tools.Core/TS4Tools.Core.csproj
+#:project /path/to/TS4Tools/src/TS4Tools.Wrappers/TS4Tools.Wrappers.csproj
+#:project /path/to/TS4Tools/src/TS4Tools.Morphs/TS4Tools.Morphs.csproj
+using TS4Tools;
+using TS4Tools.Morphs.Meshes;
+using TS4Tools.Package;
+using TS4Tools.Wrappers;
+using TS4Tools.Wrappers.MeshChunks;
+
+// usage: dotnet run sample.cs -- <copy of a game package> <out folder>
+await using var package = await DbpfPackage.OpenAsync(args[0], readWrite: true);
+
+// The mesh: the first GEOM of the package that has vertex IDs and faces.
+var geomEntry = package.FindAll(e => e.Key.ResourceType == GeomBlock.TypeId).First(e => HasIds(package, e));
+var rcol = (RcolResource)await package.GetResourceAsync(geomEntry);
+var geom = (GeomBlock)rcol.Chunks[0].Block;
+var groups = new[] { new GeomMeshGroup("TS4Mesh", geom) };
+
+// OBJ: UV set 0, with the vertex IDs as #vid lines.
+ObjMesh obj = GeomMeshExporter.ToObj(groups, uvSet: 0, includeVertexIds: true);
+await using (var file = File.Create(Path.Combine(args[1], "mesh.obj")))
+    ObjWriter.Write(obj, file);
+
+// MS3D needs the rig of the mesh: the adult human rig is the resource 0x8EAF13DE with instance 0xD057FCC534C1BCBB.
+var rigEntry = package.Find(e => e.Key.ResourceType == RigResource.TypeId && e.Key.Instance == 0xD057FCC534C1BCBB)!;
+var rig = (RigResource)await package.GetResourceAsync(rigEntry);
+Ms3dModel model = GeomMeshExporter.ToMs3d(groups, rig, uvSet: 0);
+await using (var file = File.Create(Path.Combine(args[1], "mesh.ms3d")))
+    Ms3dWriter.Write(model, file);
+
+// Read both files again and import them.
+await using var objIn = File.OpenRead(Path.Combine(args[1], "mesh.obj"));
+MorphMesh fromObj = MorphMeshImporter.FromObj(ObjReader.Read(objIn));
+MorphMesh fromMs3d = MorphMeshImporter.FromMs3d(Ms3dReader.Read(File.ReadAllBytes(Path.Combine(args[1], "mesh.ms3d"))));
+Console.WriteLine($"OBJ: {fromObj.Groups[0].Vertices.Count} vertices; MS3D: {fromMs3d.Groups[0].Vertices.Count} vertices");
+
+// The vertex-ID tool: number the vertices of the GEOM, then write a copy of the package.
+int next = GeomVertexIds.AddIdNumbers(geom, start: 0);
+package.ReplaceResource(geomEntry, rcol);
+await package.SaveAsAsync(Path.Combine(args[1], "numbered.package"));
+Console.WriteLine($"IDs 0 to {next - 1}");
+
+static bool HasIds(DbpfPackage package, IResourceIndexEntry entry) =>
+    package.GetResourceAsync(entry).AsTask().Result is RcolResource { ChunkCount: 1 } r
+    && r.Chunks[0].Block is GeomBlock { FaceCount: > 0 } g
+    && g.VertexFormats?.Formats.Any(f => f.Usage == GeomUsageType.VertexID) == true;
+```
+
+Work on a copy of a game package: `readWrite: true` opens the file for writing, and `SaveAsAsync` writes a new file.
+`GeomBlock.TypeId` is the GEOM type `0x015A1849`. A GEOM resource is an `RcolResource` with one chunk, and the chunk
+block is the `GeomBlock`. The rig is a `RigResource`. Change the instance of the rig to export a mesh of another age or
+species. After `AddIdNumbers`, call `package.ReplaceResource(entry, rcol)`, as for any wrapper (section 5). That is
+enough: `ReplaceResource` reads `Data`, and the GEOM resource writes its chunk from the edited block at each read.
+
+Rules of the formats that you will meet:
+
+- Texture coordinates. For UV set 0, the export writes U as it is. For a set above 0, it writes `(U + 1) / 2`, as
+  MorphMaker does. OBJ also flips V (`1 - V`) for every set. MS3D does not flip V. The import of an OBJ takes no
+  texture coordinate. The import of an MS3D gives the texture coordinate as the file stores it, with no flip and no
+  undo of the `(U + 1) / 2`.
+- Vertex IDs in OBJ are `#vid` comment lines, one for each `v` line, in the same order. A file has one for each
+  position or none, and another count is refused. The writer stores an ID of 2^31 or more as a negative number, as
+  MorphMaker does. The reader takes both forms. `ToObj(..., includeVertexIds: true)` refuses a group whose GEOMs have
+  no vertex ID entry. An MS3D export always stores an ID for each vertex: the ID of the GEOM, or the vertex index when
+  the GEOM has none.
+- OBJ faces have 3 corners (a triangle) or 4 (two triangles: corners 1, 2, 3 and 3, 4, 1). A face with another number
+  of corners is refused. A positive index can name an element of a later line, as in MorphMaker: the reader checks it
+  against the elements of the whole file at the end, and the error gives the line of the face. A negative index counts
+  back from the last element read so far, and the reader checks it at its line. A corner needs a position index. It
+  can have no texture coordinate or no normal, but `FromObj` refuses a corner with no normal. Other lines (materials,
+  smoothing groups) are ignored. Faces before any `g` or `o` line go to a group named `default`. An error of the OBJ
+  writer or of `FromObj` names a triangle of a group: a face with 4 corners counts as two triangles. It gives the
+  number of the group in the `ObjMesh` and its name, also in `FromObj`, which counts the groups before it sorts them.
+- `FromObj` sorts the groups by the LOD in their names (`lod0` to `lod3`, or `LOD0` to `LOD3`, and a name without one
+  first), as MorphMaker does. Groups with the same LOD keep their file order. The sort of MorphMaker does not always
+  keep it: for 3 groups and for more than 16, groups with the same LOD can come in another order there (`a_lod1`,
+  `b_lod1`, `c_lod0` gives `c_lod0`, `b_lod1`, `a_lod1` in MorphMaker, and `c_lod0`, `a_lod1`, `b_lod1` here).
+  `FromMs3d` keeps the file order. `FromMs3d` splits a vertex whose triangles give it another normal or texture
+  coordinate (more than 0.0001 apart on an axis) into more vertices, so a group can have more vertices than the file.
+  `FromMs3d` refuses a model in which the groups list a triangle more than once (in two groups, or twice in one group),
+  which neither the export of MorphMaker nor `ToMs3d` writes. The MS3D reader and writer still read and write such a
+  file.
+- Group names. The OBJ writer refuses an empty name, a name with a space, a tab or a line break, a name with half of a
+  surrogate pair (UTF-8 cannot store it, so it would read back as another name), and a name that two groups share.
+  The MS3D export refuses a name of more than 32 UTF-8 bytes. Both exports refuse a group name with half of a
+  surrogate pair, and the MS3D export also a rig bone name with one. An MS3D file of this library has at most 256
+  groups, because a triangle names its group in one byte (MorphMaker declares a limit of 128 and does not check it),
+  and at most 65,535 vertices and 65,535 triangles, as MorphMaker. The export refuses more, and a rig with more than
+  255 joints after its filter (a vertex names its joint in one byte, and 255 means none).
+- The MS3D export leaves out the rig bones whose names contain `_slot`, `ExportPole` or `Fur`, or `CAS_` with `Lip` or
+  `Brow`, as MorphMaker does. `Ms3dReader` takes the versions 3 and 4.
+- The writers refuse a mesh or a model that the reader would refuse or read back as another one. The readers refuse
+  a number that is NaN or infinite (the OBJ reader also one too large for a float), an index that names nothing, and
+  a count that the file cannot hold. A binary MS3D file with bytes after its last section is refused too.
+- Errors. A file that cannot be read, data that cannot be written, and a mesh that `MorphMeshImporter` cannot import
+  give a `MeshFileException`. Only the readers set a place: for OBJ, `Line` is the 1-based line; for MS3D, `Offset`
+  is the byte offset. The writers and `MorphMeshImporter` set neither. A GEOM that lacks what an export needs gives an
+  `ArgumentException` that names the group by its number and its name. For a vertex with no position, normal,
+  element of the UV set, vertex ID, tag value, bone assignments or bone weights, it also names the GEOM and the vertex.
+  For a UV set that the GEOM does not have, it names the GEOM and the index of the UV set. For a face with a vertex
+  index past the vertices of the GEOM, it names the GEOM and the face. When `includeVertexIds` is true and the GEOMs
+  of a group have no vertex ID entry, it names the group only. The export never takes another UV set in its place.
+- Numbers in messages. The remarks of `MeshFileException` give the one rule, with every kind of number that a message
+  of the library gives; the vertex-ID messages of `GeomBlock` follow it too. In short: a thing in a list or a file
+  counts from 1 ("GEOM 1 of group 2" is the first GEOM of the second group), and a value that the data or the API
+  stores as an index keeps its base and the message calls it an index ("no UV set with the index 2" is about the
+  third set). Every number is in the invariant culture, so a message is the same on every system. A quoted name or
+  field of more than 40 characters shows its first 20 and its last 17 characters around `...`.
+- `GeomBlock.GetVertexIdState()` says what the vertex-ID tool can do with a GEOM, as a `GeomVertexIdState`:
+  `NoVertexFormats` (a new `GeomBlock`), `NotBaseMesh` (3 vertex formats or fewer, as a morph mesh has: position,
+  normal and vertex ID; also when it has the entry), `SeveralWeightsEntries` (no vertex ID entry and more than one
+  weights entry, for which MorphMaker fails), `HasVertexIdEntry` and `CanAddVertexIdEntry`. The first three are
+  refusals. `GeomVertexIdStates.CanNumber(state)` is true for the last two, and `GeomVertexIdStates.Code(state)`
+  gives a stable code for a program (`no-vertex-formats`, `not-base-mesh`, `several-weights-entries`,
+  `has-vertex-id-entry`, `can-add-vertex-id-entry`). `GeomBlock.DescribeVertexIdState()` gives a sentence for a
+  person; do not branch on it.
+- `AddIdNumbers` gives the same ID to vertices with an equal position and normal (each axis within 0.0001; it does not
+  compare texture coordinates). For `HasVertexIdEntry` it replaces every ID, and for `CanAddVertexIdEntry` it adds the
+  entry first. Before it changes anything, it throws `ArgumentException` for the three refused states, and for a
+  vertex with no position or no normal (the message gives the vertex, counted from 1). `GeomBlock.AddVertexIds()`
+  succeeds only for `CanAddVertexIdEntry`, and throws `InvalidOperationException` for every other state. Its message
+  and the `ArgumentException` of `AddIdNumbers` give the sentence of `DescribeVertexIdState()`, which names the state
+  and, for a refused state, says what to give instead (a base mesh GEOM, or one with at most one weights entry). For
+  `HasVertexIdEntry` the message of `AddVertexIds` also says how to set the IDs. So the entry goes only where
+  MorphMaker puts it: right after the one weights entry, or at the end of a base mesh with no weights entry
+  (`DECISIONS.md` D-0026 and D-0027; D-0027 gives the counts of game GEOMs with the entry right after the weights
+  entry).
+  MorphMaker uses the adult rig for the MS3D file of its vertex-ID tool. Use the rig of the age and species of the mesh.
+- The OBJ writer writes UTF-8 with no byte order mark, `\n` line ends and the header `# Generated by TS4Tools`. A
+  number is in fixed notation with no thousands separator and no exponent: six decimals, or as many more as it needs
+  to read back as exactly the same float (`0.1234567`, where MorphMaker writes `0.123457`). So a mesh that the writer
+  wrote reads back with the same values, bit for bit.
+
+Limits:
+
+- No output was compared with a file of MorphMaker, because MorphMaker does not run here. The tests check the code
+  against the source of MorphMaker and against the rules above.
+- No exported MS3D file was opened in MilkShape 3D. One exported OBJ file (a game GEOM of 439 vertices and 670
+  triangles) was imported into Blender 5.3.1, which gave the same counts. MS3D
+  version 3 and the subversions that the reader takes (1 to 3 for the vertex extras, 1 for the other optional
+  sections) are from the comments of the MorphMaker code and from the Irrlicht loader, not from a file that was seen.
+- A test (`GeomMeshRealDataTests`) exports 20 GEOMs of the game with vertex IDs, writes and reads the files, imports
+  them and numbers a copy. It also exports a horse GEOM of Horse Ranch with `ahRig`, whose vertices use joint 128,
+  and reads the joint back. It skips when the game is absent. It does not check the result in the game.
 
 ### extract / replace
 

@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>TS4Tools.Morphs</RootNamespace>
+    <Description>CAS morph tools of TS4Tools: the mesh files (OBJ, MS3D) that a morph is made from</Description>
+    <!-- Not a NuGet package yet: the morph library is not complete before the builders of issue #142, and its
+         entry points can change (DECISIONS.md D-0027). The release workflow packs every project that does not
+         say this. -->
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Using Include="System.Buffers.Binary" />
+    <Using Include="System.Globalization" />
+    <Using Include="System.Numerics" />
+    <Using Include="System.Runtime.CompilerServices" />
+    <Using Include="System.Text" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\TS4Tools.Interfaces\TS4Tools.Interfaces.csproj" />
+    <ProjectReference Include="..\TS4Tools.Core\TS4Tools.Core.csproj" />
+    <ProjectReference Include="..\TS4Tools.Wrappers\TS4Tools.Wrappers.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="TS4Tools.Morphs.Tests" />
+  </ItemGroup>
+
+</Project>
