@@ -151,6 +151,42 @@ public class MessageCultureTests
             "The vertex IDs from 2147483646 on would pass 2147483647. Give a smaller start. (Parameter 'start')");
     }
 
+    // A value like the Label of Ms3dReader: an IFormattable whose text has a number formatted with the provider.
+    private readonly struct Labelled(int number) : IFormattable
+    {
+        public string ToString(string? format, IFormatProvider? formatProvider) =>
+            "joint " + number.ToString(formatProvider);
+    }
+
+    [Fact]
+    public void InvariantText_TakesOnlyIFormattableValuesInItsGenericHoles()
+    {
+        var generic = typeof(InvariantText).GetMethods()
+            .Where(m => m.Name == nameof(InvariantText.AppendFormatted) && m.IsGenericMethodDefinition)
+            .ToList();
+
+        generic.Should().HaveCount(2);
+        foreach (var method in generic)
+            method.GetGenericArguments().Single().GetGenericParameterConstraints().Should().Equal([typeof(IFormattable)], method.ToString());
+    }
+
+    [Fact]
+    public void InvariantText_FormatsANegativeIntAFloatAndAFormattableValue_InTheInvariantCulture()
+    {
+        var saved = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = new CultureInfo("sv-SE");
+            (-2).ToString(CultureInfo.CurrentCulture).Should().NotBe("-2");
+
+            MessageText.Format($"{-2} {-1.5f} {new Labelled(-3)} {-4:D2}").Should().Be("-2 -1.5 joint -3 -04");
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = saved;
+        }
+    }
+
     [Fact]
     public void GeomBlock_DescribeVertexIdState_IsAscii()
     {

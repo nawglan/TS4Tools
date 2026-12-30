@@ -85,12 +85,17 @@ Decision:
   - The work on the first commit of this branch counted 31,728 GEOM resources in six client packages of the game.
     382 of them have a VertexID entry, each one directly after the weights entry. The names of the six packages and
     the game version of that count were not recorded.
-  - A review scan of the client packages of `Data`, EP14, EP01, GP01 and SP02 found 382 GEOMs with a VertexID entry, 15,
-    339 and 28 in three of those packages, each with exactly one weights entry and the VertexID entry directly after
-    it. Which three packages they are and the total of GEOMs that the scan read were not recorded.
+  - A review scan on 2026-12-29 (game version 1.130.87.1020, the install of the third count) of the client packages
+    of `Data`, EP14, EP01, GP01 and SP02 found 382 GEOMs with a VertexID entry,
+    15, 339 and 28 in three of those packages, each with exactly one weights entry and the VertexID entry directly
+    after it. Which three packages they are and the total of GEOMs that the scan read were not recorded.
   - A read-only count of the game data of December 2026 (game version 1.130.87.1020) found no GEOM with two or more
     weights entries among the 26,874 GEOM blocks of the 18 packages `ClientFullBuild0-8` and `ClientDeltaBuild0-8`
     of the `Data` folder, and none among 2,000 GEOM blocks of EP01.
+
+  The test `GeomMeshRealDataTests.GameGeomsWithVertexIds_ExportAndImport_KeepTheValues` checks that form, and
+  anyone with the game can repeat it: each of the first 20 game GEOMs with a VertexID entry and faces (in the order of
+  the game packages and of the instances) has exactly one weights entry and the VertexID entry directly after it.
 
   So `AddVertexIds` makes two forms, and D-0026 allows both: the entry directly after the only weights entry, the
   form of the 382 GEOMs above, and the entry at the end of a base mesh with no weights entry, the form that

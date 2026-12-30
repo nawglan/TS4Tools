@@ -12,9 +12,18 @@
 //   sink of the type whose body holds the call, or of a type around it;
 // - the type of a variable before a '.': the scan takes the type of its first declaration in the file
 //   (`var join = new GeomMeshJoin(` or `GeomMeshJoin join`), and does not see a second variable of the same name;
+// - a call through `?.`, `!.`, an indexer or a call result (`x?.Error(...)`, `arr[0].Error(...)`,
+//   `Make().Error(...)`): the scan reads it as an unqualified call, so it counts for a sink of that name in the type
+//   around the call;
+// - a generic call (`Foo<int>($"...")`): the scan finds no name before the '(' and reports the string as a miss;
+// - an interpolated raw string (`$"""..."""`, `$$"""..."""`): the scan stops with an error that names the file and
+//   the line; write such a message as a regular interpolated string. A raw string that is not interpolated is read as
+//   a plain string;
+// - a preprocessor line (`#region`, `#error`, ...) is skipped as a whole, also an apostrophe or a quote in it;
 // - a number that reaches a message without an interpolated string, for example `"a" + count`. The second test finds
-//   `string.Format(`, `string.Concat(` and a `.ToString()` with no culture in the library; a `+` with a number it
-//   does not find.
+//   `string.Format(`, `string.Concat(` and a `.ToString(` whose arguments name no culture (`CultureInfo`,
+//   `InvariantCulture`, or a variable named `inv`, `provider` or `formatProvider`; the scan trusts that name) in the
+//   library, line by line; a `+` with a number it does not find.
 
 using AwesomeAssertions;
 using TS4Tools.Morphs.Meshes;
@@ -134,14 +143,48 @@ public class MessageSourceTests
         int found = 0;
         foreach (string file in LibraryFiles())
         {
-            var result = Misses(File.ReadAllText(file), sinks);
+            var result = FileMisses(Path.GetFileName(file), File.ReadAllText(file), sinks);
             found += result.Found;
-            misses.AddRange(result.Misses.Select(m => $"{Path.GetFileName(file)}:{m}"));
+            misses.AddRange(result.Misses);
         }
 
-        misses.Should().BeEmpty();
+        Assert.True(misses.Count == 0, Failure(misses, InterpolationRule));
         // The scan works: the library has many messages.
         found.Should().BeGreaterThan(200);
+    }
+
+    private const string InterpolationRule =
+        "Every interpolated string of src/TS4Tools.Morphs must be the whole argument at a parameter of type InvariantText " +
+        "(MessageText.Format, MessageText.ArgumentError or an error factory that takes InvariantText), so that its " +
+        "numbers are in the invariant culture; the rule is in the remarks of MessageText and InvariantText in " +
+        "src/TS4Tools.Morphs/Meshes/MessageText.cs.";
+
+    private const string FormatRule =
+        "The library must not format text with string.Format, string.Concat or a ToString that is given no culture, " +
+        "because they use the current culture (the rule of MessageText and InvariantText in " +
+        "src/TS4Tools.Morphs/Meshes/MessageText.cs): write a message as an interpolated string at an InvariantText " +
+        "parameter (MessageText.Format), and pass CultureInfo.InvariantCulture to ToString; a line that formats no " +
+        "number goes to the Allowed list of this test with its reason.";
+
+    /// <summary>The text of a failure: the rule, then each miss on a line of its own.</summary>
+    internal static string Failure(IReadOnlyList<string> misses, string rule) =>
+        $"{rule}{Environment.NewLine}Misses ({misses.Count}):{Environment.NewLine}{string.Join(Environment.NewLine, misses)}";
+
+    /// <summary>
+    /// The misses of one file of the library, each with the file name; an error of the scan becomes a miss with the
+    /// file name too.
+    /// </summary>
+    internal static (int Found, List<string> Misses) FileMisses(string name, string source, IReadOnlyList<Sink> sinks)
+    {
+        try
+        {
+            var (found, misses) = Misses(source, sinks);
+            return (found, [.. misses.Select(m => $"{name}:{m}")]);
+        }
+        catch (InvalidOperationException e)
+        {
+            return (0, [$"{name}: the scan cannot read the file: {e.Message}"]);
+        }
     }
 
     // The lines of the library that the second scan accepts, each with its reason.
@@ -170,7 +213,7 @@ public class MessageSourceTests
             }
         }
 
-        misses.Should().BeEmpty();
+        Assert.True(misses.Count == 0, Failure(misses, FormatRule));
     }
 
     [Fact]
@@ -179,13 +222,22 @@ public class MessageSourceTests
         FormatsText("var a = string.Format(\"{0}\", x);").Should().BeTrue();
         FormatsText("var a = string.Concat(\"n \", x);").Should().BeTrue();
         FormatsText("var a = x.ToString();").Should().BeTrue();
+        FormatsText("var a = x.ToString( );").Should().BeTrue();
         FormatsText("var a = x.ToString(\"X8\");").Should().BeTrue();
+        FormatsText("var a = x.ToString(fmt);").Should().BeTrue();
+        FormatsText("var a = x.ToString(\"X8\", other);").Should().BeTrue();
         FormatsText("var a = x.ToString(\"X8\", inv);").Should().BeFalse();
+        FormatsText("var a = x.ToString(fmt, provider);").Should().BeFalse();
+        FormatsText("var a = x.ToString(formatProvider);").Should().BeFalse();
         FormatsText("var a = x.ToString(CultureInfo.InvariantCulture);").Should().BeFalse();
+        FormatsText("var a = x.ToString(inv) + y.ToString(fmt);").Should().BeTrue();
         FormatsText("// x.ToString() in a comment").Should().BeFalse();
     }
 
-    // A line (trimmed) that calls string.Format or string.Concat, or ToString with no argument or a format alone.
+    // The names of an argument that give ToString a culture. The scan trusts a variable of such a name.
+    private static readonly HashSet<string> CultureNames = ["CultureInfo", "InvariantCulture", "inv", "provider", "formatProvider"];
+
+    // A line (trimmed) that calls string.Format or string.Concat, or ToString with arguments that name no culture.
     private static bool FormatsText(string line)
     {
         if (line.StartsWith("//", StringComparison.Ordinal))
@@ -196,16 +248,12 @@ public class MessageSourceTests
         for (int at = line.IndexOf(".ToString(", StringComparison.Ordinal); at >= 0;
              at = line.IndexOf(".ToString(", at + 1, StringComparison.Ordinal))
         {
-            int i = at + ".ToString(".Length;
-            if (i < line.Length && line[i] == '"')
-            {
-                i = line.IndexOf('"', i + 1);
-                if (i < 0)
-                    return true;
-                i++;
-            }
-
-            if (i < line.Length && line[i] == ')')
+            // The text of the arguments, up to the ')' that closes the call or the end of the line.
+            int start = at + ".ToString(".Length, end = start;
+            for (int depth = 0; end < line.Length && (depth > 0 || line[end] != ')'); end++)
+                depth += line[end] == '(' ? 1 : line[end] == ')' ? -1 : 0;
+            var names = line[start..end].Split(" ,.()[]{}<>\"'+-*/?!:;".ToCharArray(), StringSplitOptions.RemoveEmptyEntries);
+            if (!names.Any(CultureNames.Contains))
                 return true;
         }
 
@@ -233,6 +281,45 @@ public class MessageSourceTests
             (6, "Format", "MessageText", 0, true),
             (7, "Call", "", 1, true),
             (7, "Call", "", 3, false));
+    }
+
+    [Fact]
+    public void InterpolatedStrings_SkipARawStringThatIsNotInterpolatedAndAPreprocessorLine()
+    {
+        string code =
+            "#region it's a \"region\n" +
+            "var h = \"\"\"# Header ( [ { $\"{x}\" ) \"\"\";\n" +
+            "var m = \"\"\"\"\n  a \"\"\" b $\"{y}\"\n  \"\"\"\";\n" +
+            "    #endregion\n" +
+            "var d = MessageText.Format($\"a {i}\");\n";
+
+        InterpolatedStrings(code).Select(h => (h.Line, h.Target, h.Qualifier, h.Argument, h.Direct)).Should().Equal(
+            (7, "Format", "MessageText", 0, true));
+    }
+
+    [Fact]
+    public void FileMisses_NameTheFileOfAnInterpolatedRawString()
+    {
+        var (found, misses) = FileMisses("ObjWriter.cs", "var a = 1;\nvar b = $\"\"\"n {a}\"\"\";\n", []);
+
+        found.Should().Be(0);
+        misses.Should().Equal(
+            "ObjWriter.cs: the scan cannot read the file: An interpolated raw string at line 2: the scan does not read it. " +
+            "Write the message as a regular interpolated string ($\"...\").");
+    }
+
+    [Fact]
+    public void Failure_ShowsTheRuleAndEveryMiss()
+    {
+        var (_, misses) = FileMisses("ObjReader.cs", "var a = $\"one {x}\";\nvar b = $\"two {y}\";\n", []);
+
+        string text = Failure(misses, InterpolationRule);
+
+        text.Split(Environment.NewLine).Should().Equal(
+            InterpolationRule,
+            "Misses (2):",
+            "ObjReader.cs:1: not the whole argument of a call",
+            "ObjReader.cs:2: not the whole argument of a call");
     }
 
     [Fact]
@@ -373,7 +460,7 @@ public class MessageSourceTests
     /// <summary>
     /// Each interpolated string of C# source with its line, the call of the innermost open parenthesis around it
     /// (none when a '[', '{' or the hole of another string is nearer), the index of its argument, and whether the
-    /// whole argument is interpolated strings joined by '+'. Raw strings are refused.
+    /// whole argument is interpolated strings joined by '+'. An interpolated raw string is refused.
     /// </summary>
     internal static List<Hit> InterpolatedStrings(string source)
     {
@@ -411,10 +498,34 @@ public class MessageSourceTests
                     i += s[i] == '\\' ? 2 : 1;
                 i++;
             }
+            else if (c == '#' && hole is null && AtLineStart(s, i))
+            {
+                // A preprocessor line, as a whole.
+                while (i < s.Length && s[i] != '\n')
+                    i++;
+            }
             else if (c is '"' or '$' or '@' && StringStart(s, i) is { } start)
             {
+                if (start.Raw && start.Interpolated)
+                {
+                    throw new InvalidOperationException(
+                        $"An interpolated raw string at line {LineOf(s, i)}: the scan does not read it. Write the message as a regular interpolated string ($\"...\").");
+                }
+
                 if (start.Raw)
-                    throw new InvalidOperationException($"A raw string at line {LineOf(s, i)}: the scan does not read it.");
+                {
+                    // A raw string that is not interpolated ends at the first run of as many quotes as opened it.
+                    top?.Other = true;
+                    int quotes = 0;
+                    while (i + start.Length - 1 + quotes < s.Length && s[i + start.Length - 1 + quotes] == '"')
+                        quotes++;
+                    int close = s.IndexOf(new string('"', quotes), i + start.Length - 1 + quotes, StringComparison.Ordinal);
+                    if (close < 0)
+                        throw new InvalidOperationException($"A raw string at line {LineOf(s, i)} has no end.");
+                    i = close + quotes;
+                    continue;
+                }
+
                 if (start.Interpolated)
                 {
                     var types = frames.Where(f => f.Type.Length > 0).Select(f => f.Type).ToList();
@@ -558,6 +669,14 @@ public class MessageSourceTests
                 at--;
             return at;
         }
+    }
+
+    // True when only spaces and tabs come before i on its line.
+    private static bool AtLineStart(string s, int i)
+    {
+        while (i > 0 && s[i - 1] is ' ' or '\t')
+            i--;
+        return i == 0 || s[i - 1] == '\n';
     }
 
     private static int LineOf(string s, int i) => 1 + s.AsSpan(0, i).Count('\n');

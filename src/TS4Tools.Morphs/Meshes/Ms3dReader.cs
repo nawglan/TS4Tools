@@ -458,14 +458,18 @@ public static class Ms3dReader
 
     /// <summary>
     /// The name of a value of the file for a message: a constant text, or a kind with a number ("group comment 3").
-    /// It becomes text only on the path of an error, so that a read of many items makes no text.
+    /// It becomes text only on the path of an error, so that a read of many items makes no text. It is
+    /// <see cref="IFormattable"/> so that it can be a value of an <see cref="InvariantText"/>; its number is always
+    /// in the invariant culture, whatever the provider.
     /// </summary>
-    private readonly struct Label(string head, string? tail = null, int number = 0)
+    private readonly struct Label(string head, string? tail = null, int number = 0) : IFormattable
     {
         public static implicit operator Label(string text) => new(text);
 
         public override string ToString() =>
             number == 0 ? head + tail : MessageText.Format($"{head}{tail} {number}");
+
+        public string ToString(string? format, IFormatProvider? formatProvider) => ToString();
     }
 
     /// <summary>Reads little-endian values from the data and refuses to read past its end.</summary>

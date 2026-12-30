@@ -16,8 +16,9 @@ namespace TS4Tools.Morphs.Meshes;
 /// <para>The numbers in the messages of the library follow the rule in the remarks of <see cref="MeshFileException"/>.</para>
 /// <para>Every message is an interpolated string that goes to a parameter of type <see cref="InvariantText"/>: the
 /// error factories of the readers, writers, the import and the export take only that type, and
-/// <see cref="Format"/> and <see cref="ArgumentError"/> serve the other places. So each number of a message is
-/// formatted in the invariant culture, and a message is built only where it is thrown. A message with no number is
+/// <see cref="Format"/> and <see cref="ArgumentError"/> serve the other places. A hole of such a string takes only
+/// a text or an <see cref="IFormattable"/> value, which gets the invariant culture (the remarks of
+/// <see cref="InvariantText"/> give the limit of that), and a message is built only where it is thrown. A message with no number is
 /// still written as <c>$"..."</c>, so that a factory has one parameter type and no plain <c>string</c> overload
 /// that a culture-dependent interpolation could reach. A test in the test project reads the source of the library
 /// and refuses an interpolated string that does not go to such a parameter.</para>
@@ -92,9 +93,13 @@ internal static class MessageText
 }
 
 /// <summary>
-/// An interpolated string handler that formats every value in the invariant culture. A parameter of this type
+/// An interpolated string handler that formats its values in the invariant culture. A parameter of this type
 /// takes only an interpolated string (<c>$"..."</c>, also several joined with <c>+</c>), never a plain
-/// <c>string</c>, so a message cannot reach it with a number in the current culture.
+/// <c>string</c>. A hole takes a <c>string</c>, a span of chars or an <see cref="IFormattable"/> value (a number, a
+/// <c>char</c>, an enum), and the handler passes the invariant culture to that value. Any other value does not
+/// compile, because its <c>ToString()</c> could format a number in the current culture. The type cannot see what an
+/// <see cref="IFormattable"/> type of the library does with the provider: such a type must format its numbers in the
+/// invariant culture itself.
 /// </summary>
 [InterpolatedStringHandler]
 internal ref struct InvariantText
@@ -112,15 +117,17 @@ internal ref struct InvariantText
     public void AppendLiteral(string value) => _inner.AppendLiteral(value);
 
     /// <summary>Appends a value in the invariant culture.</summary>
-    /// <typeparam name="T">The type of the value.</typeparam>
+    /// <typeparam name="T">The type of the value; only an <see cref="IFormattable"/> type gets the provider.</typeparam>
     /// <param name="value">The value.</param>
-    public void AppendFormatted<T>(T value) => _inner.AppendFormatted(value);
+    public void AppendFormatted<T>(T value)
+        where T : IFormattable => _inner.AppendFormatted(value);
 
     /// <summary>Appends a value with a format in the invariant culture.</summary>
-    /// <typeparam name="T">The type of the value.</typeparam>
+    /// <typeparam name="T">The type of the value; only an <see cref="IFormattable"/> type gets the provider.</typeparam>
     /// <param name="value">The value.</param>
     /// <param name="format">The format, for example <c>X8</c>.</param>
-    public void AppendFormatted<T>(T value, string? format) => _inner.AppendFormatted(value, format);
+    public void AppendFormatted<T>(T value, string? format)
+        where T : IFormattable => _inner.AppendFormatted(value, format);
 
     /// <summary>Appends a text.</summary>
     /// <param name="value">The text.</param>

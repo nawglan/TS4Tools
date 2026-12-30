@@ -50,6 +50,13 @@ public class GeomMeshRealDataTests(ITestOutputHelper output)
         long vertices = 0, faces = 0;
         foreach (var (key, block) in geoms)
         {
+            // The form that AddVertexIds makes for a GEOM with one weights entry (DECISIONS.md D-0026 and D-0027): the
+            // game GEOM has exactly one weights entry and the VertexID entry right after it.
+            block.GetVertexIdState().Should().Be(GeomVertexIdState.HasVertexIdEntry, $"the state of {key}");
+            var usages = block.VertexFormats!.Formats.Select(f => f.Usage).ToList();
+            usages.Count(u => u == GeomUsageType.Weights).Should().Be(1, $"the weights entries of {key}");
+            usages.IndexOf(GeomUsageType.VertexID).Should().Be(usages.IndexOf(GeomUsageType.Weights) + 1, $"the place of the VertexID entry of {key}");
+
             uint[] ids = Ids(block);
             int[] used = [.. block.Faces!.Faces.SelectMany(f => new[] { f.VertexIndex0, f.VertexIndex1, f.VertexIndex2 }).Select(i => (int)i).Distinct().Order()];
             vertices += ids.Length;
