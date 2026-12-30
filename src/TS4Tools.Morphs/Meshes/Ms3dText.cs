@@ -55,7 +55,7 @@ internal static class Ms3dText
     {
         ArgumentNullException.ThrowIfNull(value, paramName);
         if (value.Length != size)
-            throw new ArgumentException($"The MS3D field has {size} bytes, not {value.Length}.", paramName);
+            throw new ArgumentException($"The array has {value.Length} bytes, but the MS3D field has {size} bytes.", paramName);
         return (byte[])value.Clone();
     }
 

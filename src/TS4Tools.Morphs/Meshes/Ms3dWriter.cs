@@ -98,7 +98,7 @@ public static class Ms3dWriter
                 throw NotFinite($"Vertices[{i}].Position");
             if (!Ms3dRules.IsJointIndex(vertex.BoneId, jointCount))
                 throw Error(
-                    $"Vertices[{i}].BoneId is {vertex.BoneId}; it must be 255 (none) or below the {jointCount} joints");
+                    $"Vertices[{i}].BoneId is {vertex.BoneId}, {Ms3dRules.JointIndexRule(jointCount, "model")}");
         }
 
         for (int i = 0; i < triangleCount; i++)
@@ -109,7 +109,7 @@ public static class Ms3dWriter
                 if (triangle.VertexIndices[k] >= vertexCount)
                     throw Error(
                         $"Triangles[{i}].VertexIndices[{k}] is {triangle.VertexIndices[k]}, but the model has " +
-                        $"{vertexCount} vertices");
+                        $"{MessageText.Count(vertexCount, "vertex", "vertices")}");
                 if (!Ms3dRules.IsFinite(triangle.Normals[k]))
                     throw NotFinite($"Triangles[{i}].Normals[{k}]");
                 if (!Ms3dRules.IsFinite(triangle.TextureCoordinates[k]))
@@ -117,7 +117,7 @@ public static class Ms3dWriter
             }
 
             if (triangle.GroupIndex >= groupCount)
-                throw Error($"Triangles[{i}].GroupIndex is {triangle.GroupIndex}, but the model has {groupCount} groups");
+                throw Error($"Triangles[{i}].GroupIndex is {triangle.GroupIndex}, but the model has {MessageText.Count(groupCount, "group", "groups")}");
         }
 
         for (int i = 0; i < groupCount; i++)
@@ -129,13 +129,12 @@ public static class Ms3dWriter
                 if (group.TriangleIndices[k] >= triangleCount)
                     throw Error(
                         $"Groups[{i}].TriangleIndices[{k}] is {group.TriangleIndices[k]}, but the model has " +
-                        $"{triangleCount} triangles");
+                        $"{MessageText.Count(triangleCount, "triangle", "triangles")}");
             }
 
             if (!Ms3dRules.IsMaterialIndex(group.MaterialIndex, materialCount))
                 throw Error(
-                    $"Groups[{i}].MaterialIndex is {group.MaterialIndex}; it must be -1 or below the {materialCount} " +
-                    "materials");
+                    $"Groups[{i}].MaterialIndex is {group.MaterialIndex}, {Ms3dRules.MaterialIndexRule(materialCount, "model")}");
             size += Ms3dRules.MinGroupSize + (2L * indexCount);
         }
 
@@ -205,9 +204,9 @@ public static class Ms3dWriter
         if (model.CommentSubversion == 1)
         {
             size += 4 + 12 + 4;
-            size += CheckComments(model.GroupComments, nameof(Ms3dModel.GroupComments), groupCount, "groups");
-            size += CheckComments(model.MaterialComments, nameof(Ms3dModel.MaterialComments), materialCount, "materials");
-            size += CheckComments(model.JointComments, nameof(Ms3dModel.JointComments), jointCount, "joints");
+            size += CheckComments(model.GroupComments, nameof(Ms3dModel.GroupComments), groupCount, "group", "groups");
+            size += CheckComments(model.MaterialComments, nameof(Ms3dModel.MaterialComments), materialCount, "material", "materials");
+            size += CheckComments(model.JointComments, nameof(Ms3dModel.JointComments), jointCount, "joint", "joints");
             if (model.ModelComment is { } modelComment)
                 size += Ms3dRules.MinCommentSize + modelComment.RawText.Length;
         }
@@ -298,14 +297,14 @@ public static class Ms3dWriter
         return size;
     }
 
-    private static long CheckComments(List<Ms3dComment> comments, string name, int elementCount, string kind)
+    private static long CheckComments(List<Ms3dComment> comments, string name, int elementCount, string one, string many)
     {
         long size = 0;
         for (int i = 0; i < comments.Count; i++)
         {
             var comment = comments[i] ?? throw Error($"{name}[{i}] is null");
             if (comment.Index < 0 || comment.Index >= elementCount)
-                throw Error($"{name}[{i}].Index is {comment.Index}, but the model has {elementCount} {kind}");
+                throw Error($"{name}[{i}].Index is {comment.Index}, {Ms3dRules.CommentIndexRule(elementCount, one, many, "model")}");
             size += Ms3dRules.MinCommentSize + comment.RawText.Length;
         }
 
@@ -321,7 +320,7 @@ public static class Ms3dWriter
         {
             if (!Ms3dRules.IsJointIndex(bones[k], jointCount))
                 throw Error(
-                    $"VertexExtras[{i}].Bone{k + 1} is {bones[k]}; it must be 255 (none) or below the {jointCount} joints");
+                    $"VertexExtras[{i}].Bone{k + 1} is {bones[k]}, {Ms3dRules.JointIndexRule(jointCount, "model")}");
         }
 
         if (subversion >= 2 && extra.VertexId is null)

@@ -79,7 +79,7 @@ internal sealed class GeomMeshJoin
     /// <summary>Joins the meshes of a group.</summary>
     /// <param name="group">The group.</param>
     /// <param name="groupNumber">The number of the group in the list of the caller, counted from 1.</param>
-    /// <param name="uvSet">The UV set to read, or -1 for none.</param>
+    /// <param name="uvSet">The index of the UV set to read (0 for the first), or -1 for none.</param>
     /// <param name="bones">True to read the bone assignments and weights.</param>
     /// <exception cref="ArgumentException">A mesh lacks what was asked, or the meshes cannot be joined.</exception>
     public static GeomMeshJoin Create(GeomMeshGroup group, int groupNumber, int uvSet, bool bones)
@@ -137,7 +137,12 @@ internal sealed class GeomMeshJoin
             // Source: legacy_references/TS4MorphMaker/src/GEOM.cs lines 542-545
             int uvCount = block.VertexFormats?.Formats.Count(f => f.Usage == GeomUsageType.UV) ?? 0;
             if (uvSet >= uvCount)
-                throw Error(blockIndex, $"has {uvCount} UV sets, so it has no UV set {uvSet}");
+                throw Error(blockIndex, $"has no UV set with the index {uvSet}: " + uvCount switch
+                {
+                    0 => "it has no UV sets",
+                    1 => "its one UV set has the index 0",
+                    _ => $"its {uvCount} UV sets have the indices 0 to {uvCount - 1}",
+                });
         }
 
         for (int i = 0; i < vertices.Count; i++)
@@ -150,7 +155,7 @@ internal sealed class GeomMeshJoin
 
             if (TextureCoordinates is not null)
             {
-                var uv = NthUv(vertex, uvSet) ?? throw Error(blockIndex, $"has no UV set {uvSet} at vertex {i + 1}");
+                var uv = NthUv(vertex, uvSet) ?? throw Error(blockIndex, $"has no UV set with the index {uvSet} at vertex {i + 1}");
                 TextureCoordinates.Add(new Vector2(uv.U, uv.V));
             }
 
@@ -209,7 +214,7 @@ internal sealed class GeomMeshJoin
             var face = faces[f];
             if (face.VertexIndex0 >= vertices.Count || face.VertexIndex1 >= vertices.Count ||
                 face.VertexIndex2 >= vertices.Count)
-                throw Error(blockIndex, $"has face {f + 1} with a vertex index that is not below its {vertices.Count} vertices");
+                throw Error(blockIndex, $"has face {f + 1} with a vertex index that is not below its {MessageText.Count(vertices.Count, "vertex", "vertices")}");
             Faces.Add((offset + (int)face.VertexIndex0, offset + (int)face.VertexIndex1, offset + (int)face.VertexIndex2));
         }
     }

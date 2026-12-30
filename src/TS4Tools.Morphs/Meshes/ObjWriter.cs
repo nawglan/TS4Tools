@@ -121,7 +121,7 @@ public static class ObjWriter
         if (mesh.VertexIds.Count != 0 && mesh.VertexIds.Count != mesh.Positions.Count)
         {
             throw Error(
-                $"the mesh has {mesh.VertexIds.Count} vertex IDs for {mesh.Positions.Count} positions; "
+                $"the mesh has {MessageText.Count(mesh.VertexIds.Count, "vertex ID", "vertex IDs")} for {MessageText.Count(mesh.Positions.Count, "position", "positions")}; "
                 + "it needs one for each position, or none");
         }
 
@@ -166,19 +166,60 @@ public static class ObjWriter
     private static void ValidateCorner(ObjMesh mesh, ObjCorner corner, int groupNumber, string groupName, int faceIndex)
     {
         if (corner.Position < 1 || corner.Position > mesh.Positions.Count)
-            throw CornerError(groupNumber, groupName, faceIndex, "position", corner.Position, mesh.Positions.Count);
+            throw CornerError(groupNumber, groupName, faceIndex, CornerKind.Position, corner.Position, mesh.Positions.Count);
         if (corner.TextureCoordinate < 0 || corner.TextureCoordinate > mesh.TextureCoordinates.Count)
         {
-            throw CornerError(groupNumber, groupName, faceIndex, "texture coordinate", corner.TextureCoordinate,
-                mesh.TextureCoordinates.Count);
+            throw CornerError(groupNumber, groupName, faceIndex, CornerKind.OptionalTextureCoordinate,
+                corner.TextureCoordinate, mesh.TextureCoordinates.Count);
         }
 
         if (corner.Normal < 0 || corner.Normal > mesh.Normals.Count)
-            throw CornerError(groupNumber, groupName, faceIndex, "normal", corner.Normal, mesh.Normals.Count);
+            throw CornerError(groupNumber, groupName, faceIndex, CornerKind.OptionalNormal, corner.Normal, mesh.Normals.Count);
     }
 
-    private static MeshFileException CornerError(int groupNumber, string groupName, int faceIndex, string kind, int index, int count) =>
-        Error($"{TriangleText(faceIndex, groupNumber, groupName)} has the {kind} index {index}, but the mesh has {count}");
+    private static MeshFileException CornerError(int groupNumber, string groupName, int faceIndex, CornerKind kind, int index, int count) =>
+        Error(CornerIndexText(TriangleText(faceIndex, groupNumber, groupName), kind, index, count));
+
+    /// <summary>The element that a corner index names, and whether 0 (none) is allowed for it.</summary>
+    internal enum CornerKind
+    {
+        /// <summary>A position index: 1 to the number of positions.</summary>
+        Position,
+
+        /// <summary>A texture coordinate index: 0 (none), or 1 to the number of texture coordinates.</summary>
+        OptionalTextureCoordinate,
+
+        /// <summary>A normal index: 0 (none), or 1 to the number of normals.</summary>
+        OptionalNormal,
+
+        /// <summary>A normal index that must name a normal: 1 to the number of normals.</summary>
+        Normal,
+    }
+
+    /// <summary>
+    /// The text for a corner index that names no element: the index and the rule that it breaks, true for an index
+    /// below the range and for one above it. For example "triangle 1 of group 1 ('a') (...) has the position index 0,
+    /// but it must be from 1 to 3 (the mesh has 3 positions)".
+    /// </summary>
+    /// <param name="subject">The triangle, from <see cref="TriangleText"/>.</param>
+    /// <param name="kind">The element and whether 0 is allowed.</param>
+    /// <param name="index">The index of the corner.</param>
+    /// <param name="count">The number of elements of that kind in the mesh.</param>
+    internal static string CornerIndexText(string subject, CornerKind kind, int index, int count)
+    {
+        var (one, many, optional) = kind switch
+        {
+            CornerKind.Position => ("position", "positions", false),
+            CornerKind.OptionalTextureCoordinate => ("texture coordinate", "texture coordinates", true),
+            CornerKind.OptionalNormal => ("normal", "normals", true),
+            _ => ("normal", "normals", false),
+        };
+        string prefix = $"{subject} has the {one} index {index.ToString(CultureInfo.InvariantCulture)}, but ";
+        if (count == 0)
+            return prefix + (optional ? $"it must be 0 (none), because the mesh has no {many}" : $"the mesh has no {many}");
+        string range = $"from 1 to {count.ToString(CultureInfo.InvariantCulture)} (the mesh has {MessageText.Count(count, one, many)})";
+        return prefix + (optional ? $"it must be 0 (none) or {range}" : $"it must be {range}");
+    }
 
     /// <summary>
     /// Names an entry of <see cref="ObjGroup.Faces"/> for an error message. An entry is a triangle: the reader

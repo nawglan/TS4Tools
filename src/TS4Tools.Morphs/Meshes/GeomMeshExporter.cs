@@ -68,14 +68,8 @@ namespace TS4Tools.Morphs.Meshes;
 /// <para>Every GEOM that lacks what the export needs is refused with an <see cref="ArgumentException"/>; no other
 /// UV set and no zero is used in its place. The message names the GEOM and the group by their numbers, counted from
 /// 1 in the order of the lists (the first GEOM of the second group is "GEOM 1 of group 2"), the group also by its
-/// name, and the vertex or face by its number counted from 1.</para>
-/// <para>Numbers in the messages of the library: a group, a GEOM of a group, a triangle, a vertex,
-/// a rig bone and an OBJ element (position, texture coordinate, normal) are counted from 1, in the order of the
-/// caller's list or of the file, so "group 1" is the first group. A message about a group of a mesh, a model or an
-/// export always gives its number. A quote of a name or a field of more than 40 characters keeps its first 20 and
-/// last 17 characters around "...". A value that the data stores as an index (an OBJ corner index, an MS3D group,
-/// triangle or joint index, the vertex index of a GEOM face, a parent bone index), a char index in a text, and a
-/// property path such as <c>Triangles[3]</c> keep the base of the data, and the message calls them an index.</para>
+/// name, and the vertex or face by its number counted from 1. All numbers in the messages follow the rule in the
+/// remarks of <see cref="MeshFileException"/>.</para>
 /// </remarks>
 public static class GeomMeshExporter
 {
@@ -86,7 +80,7 @@ public static class GeomMeshExporter
     /// <c>#vid</c> comments.
     /// </summary>
     /// <param name="groups">The groups of the file, in file order.</param>
-    /// <param name="uvSet">The UV set to write (0 for the first). For a set above 0, U becomes (U + 1) / 2, as
+    /// <param name="uvSet">The index of the UV set to write (0 for the first). For a set above 0, U becomes (U + 1) / 2, as
     /// MorphMaker writes it. V becomes 1 - V for every set.</param>
     /// <param name="includeVertexIds">True to write the vertex IDs; every GEOM must have them then.</param>
     /// <returns>The mesh, to be written with <see cref="ObjWriter"/>.</returns>
@@ -137,7 +131,7 @@ public static class GeomMeshExporter
     /// <param name="groups">The groups of the file, in file order (at most 256).</param>
     /// <param name="rig">The rig of the meshes. Its bones whose names contain <c>_slot</c>, <c>ExportPole</c> or
     /// <c>Fur</c>, or <c>CAS_</c> with <c>Lip</c> or <c>Brow</c>, are left out, as MorphMaker does.</param>
-    /// <param name="uvSet">The UV set to write (0 for the first). For a set above 0, U becomes (U + 1) / 2. V is
+    /// <param name="uvSet">The index of the UV set to write (0 for the first). For a set above 0, U becomes (U + 1) / 2. V is
     /// not changed.</param>
     /// <returns>The model, to be written with <see cref="Ms3dWriter"/>.</returns>
     /// <exception cref="ArgumentException">A group name cannot be written; a GEOM lacks a position, a normal, the
@@ -346,17 +340,19 @@ public static class GeomMeshExporter
             new($"The MTNF of GEOM 1 of {MessageText.Group(join.GroupNumber, join.Group.Name)} {text}, so its comment cannot be written.");
 
         if (data.Length < 16)
-            throw Bad($"has {data.Length} bytes, less than its header of 16");
+            throw Bad($"has {data.Length} bytes, less than its header of 16 bytes");
         int dataSize = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(8));
         int paramCount = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(12));
-        if (paramCount < 0 || 16L + (16L * paramCount) > data.Length)
-            throw Bad($"has the parameter count {paramCount}, which its {data.Length} bytes cannot hold");
+        if (paramCount < 0)
+            throw Bad($"has the parameter count {paramCount}, which is negative");
+        if (16L + (16L * paramCount) > data.Length)
+            throw Bad($"has the parameter count {paramCount}: the header and the parameter entries need {16L + (16L * paramCount)} bytes, more than its {data.Length} bytes");
 
         long wordCount = 4 + (4L * paramCount);
         for (int i = 0; i < paramCount; i++)
             wordCount += BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(16 + (16 * i) + 8));
         if (wordCount * 4 > data.Length)
-            throw Bad($"has parameters with {wordCount} words of data, more than its {data.Length} bytes");
+            throw Bad($"needs {wordCount * 4} bytes for its header, its {paramCount} parameter entries and their values, more than its {data.Length} bytes");
 
         var words = new uint[wordCount];
         for (int i = 0; i < words.Length; i++)
@@ -375,9 +371,14 @@ public static class GeomMeshExporter
         string parentName = "";
         if (bone.ParentBoneIndex >= 0)
         {
-            if (bone.ParentBoneIndex >= rig.Bones.Count || rig.Bones[bone.ParentBoneIndex] is null)
+            if (bone.ParentBoneIndex >= rig.Bones.Count)
                 throw new ArgumentException(
-                    $"{Capital(label)} has the parent index {bone.ParentBoneIndex}, but the rig has {rig.Bones.Count} bones.",
+                    $"{Capital(label)} has the parent index {bone.ParentBoneIndex}, but the rig has " +
+                    $"{MessageText.Count(rig.Bones.Count, "bone", "bones")}, so the parent index must be below {rig.Bones.Count}.",
+                    nameof(rig));
+            if (rig.Bones[bone.ParentBoneIndex] is null)
+                throw new ArgumentException(
+                    $"{Capital(label)} has the parent index {bone.ParentBoneIndex}, but the bone list of the rig holds null at that index.",
                     nameof(rig));
             parentName = rig.Bones[bone.ParentBoneIndex].Name;
         }
@@ -400,9 +401,20 @@ public static class GeomMeshExporter
     private static void CheckJointName(string name, string what, string boneLabel)
     {
         CheckUtf8(name, $"The {what} of {boneLabel}", "an MS3D joint", paramName: null);
-        if (name.Contains('\0', StringComparison.Ordinal) || Encoding.UTF8.GetByteCount(name) > Ms3dText.NameSize)
+        CheckMs3dName(name, $"The {what} of {boneLabel}", "an MS3D joint", paramName: null);
+    }
+
+    /// <summary>Refuses a name that an MS3D name field cannot hold: one with a NUL char or more than 32 UTF-8 bytes.</summary>
+    private static void CheckMs3dName(string name, string what, string where, string? paramName)
+    {
+        int nul = name.IndexOf('\0', StringComparison.Ordinal);
+        if (nul >= 0)
             throw new ArgumentException(
-                $"The {what} of {boneLabel} has more than {Ms3dText.NameSize} UTF-8 bytes or a NUL char, which an MS3D joint cannot hold.");
+                $"{what} has a NUL char at char index {nul}, which ends the text of {where} name.", paramName);
+        int bytes = Encoding.UTF8.GetByteCount(name);
+        if (bytes > Ms3dText.NameSize)
+            throw new ArgumentException(
+                $"{what} has {bytes} UTF-8 bytes, more than the {Ms3dText.NameSize} bytes of {where} name.", paramName);
     }
 
     /// <summary>A rig bone for a message: <c>rig bone 3 ('b__Pelvis__')</c>.</summary>
@@ -495,9 +507,11 @@ public static class GeomMeshExporter
         {
             int number = g + 1;
             var group = groups[g] ?? throw new ArgumentException($"Group {number} is null.", nameof(groups));
-            if (group.Name.Length == 0 || group.Name.AsSpan().IndexOfAny(" \t\r\n") >= 0)
+            if (group.Name.Length == 0)
+                throw new ArgumentException($"The name of group {number} is empty, which an OBJ group name cannot be.", nameof(groups));
+            if (group.Name.AsSpan().IndexOfAny(" \t\r\n") >= 0)
                 throw new ArgumentException(
-                    $"The name of {MessageText.Group(number, group.Name)} is empty or has a space, a tab or a line break, which an OBJ group name cannot have.",
+                    $"The name of {MessageText.Group(number, group.Name)} has a space, a tab or a line break, which an OBJ group name cannot have.",
                     nameof(groups));
             CheckUtf8(group.Name, $"The name of group {number}", "an OBJ file");
             if (!numberOf.TryAdd(group.Name, number))
@@ -518,10 +532,7 @@ public static class GeomMeshExporter
             int number = g + 1;
             var group = groups[g] ?? throw new ArgumentException($"Group {number} is null.", nameof(groups));
             CheckUtf8(group.Name, $"The name of group {number}", "an MS3D group name");
-            if (group.Name.Contains('\0', StringComparison.Ordinal) || Encoding.UTF8.GetByteCount(group.Name) > Ms3dText.NameSize)
-                throw new ArgumentException(
-                    $"The name of {MessageText.Group(number, group.Name)} has more than {Ms3dText.NameSize} UTF-8 bytes or a NUL char, which an MS3D group name cannot hold.",
-                    nameof(groups));
+            CheckMs3dName(group.Name, $"The name of {MessageText.Group(number, group.Name)}", "an MS3D group", nameof(groups));
         }
     }
 }

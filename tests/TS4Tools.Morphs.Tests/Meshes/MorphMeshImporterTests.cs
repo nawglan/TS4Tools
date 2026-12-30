@@ -110,7 +110,24 @@ public class MorphMeshImporterTests
         var badPosition = () => MorphMeshImporter.FromObj(obj);
         badPosition.Should().Throw<MeshFileException>().WithMessage(
             "OBJ mesh cannot be imported: triangle 2 of group 1 ('g') (a face with four corners counts as two triangles) " +
-            "has the position index 9, but the mesh has 5.");
+            "has the position index 9, but it must be from 1 to 5 (the mesh has 5 positions).");
+
+        // An index below the range gets the same rule, which is true for it too.
+        g.Faces[1] = Face((1, 1), (0, 1), (3, 1));
+        badPosition.Should().Throw<MeshFileException>().WithMessage(
+            "OBJ mesh cannot be imported: triangle 2 of group 1 ('g') (a face with four corners counts as two triangles) " +
+            "has the position index 0, but it must be from 1 to 5 (the mesh has 5 positions).");
+
+        // A negative normal index: the import needs a normal, so 0 is not in the rule.
+        g.Faces[1] = Face((1, 1), (2, -1), (3, 1));
+        badPosition.Should().Throw<MeshFileException>().WithMessage(
+            "OBJ mesh cannot be imported: triangle 2 of group 1 ('g') (a face with four corners counts as two triangles) " +
+            "has the normal index -1, but it must be from 1 to 5 (the mesh has 5 normals).");
+
+        g.Faces[1] = Face((1, 1), (2, 6), (3, 1));
+        badPosition.Should().Throw<MeshFileException>().WithMessage(
+            "OBJ mesh cannot be imported: triangle 2 of group 1 ('g') (a face with four corners counts as two triangles) " +
+            "has the normal index 6, but it must be from 1 to 5 (the mesh has 5 normals).");
     }
 
     [Fact]
@@ -510,6 +527,34 @@ public class MorphMeshImporterTests
         model.Triangles[0].GroupIndex = 7;
 
         MorphMeshImporter.FromMs3d(model).Groups.Single().Faces.Should().Equal(new MorphMeshFace(0, 1, 2));
+    }
+
+    [Fact]
+    public void FromMs3d_JointIndexThatNamesNoJoint_GivesTheRuleOfTheIndex()
+    {
+        var n = Vector3.UnitZ;
+        var model = FourVertices();
+        AddTriangle(model, (0, n, Vector2.Zero), (1, n, Vector2.UnitX), (2, n, Vector2.UnitY));
+        model.Vertices[0].BoneId = 5;
+
+        var act = () => MorphMeshImporter.FromMs3d(model);
+        act.Should().Throw<MeshFileException>().Which.Message.Should().Be(
+            "MS3D model cannot be imported: vertex 1 has the joint index 5, but it must be 255 (none) or an index below " +
+            "the 1 joint of the model.");
+
+        // A joint of the vertex extra: the message names the extra and its property.
+        model.Vertices[0].BoneId = 0;
+        model.VertexExtras[1].Bone2 = 7;
+        act.Should().Throw<MeshFileException>().Which.Message.Should().Be(
+            "MS3D model cannot be imported: vertex extra 2 (Bone2) has the joint index 7, but it must be 255 (none) or " +
+            "an index below the 1 joint of the model.");
+
+        // A model with no joint.
+        model.VertexExtras[1].Bone2 = Ms3dVertex.NoJoint;
+        model.Joints.Clear();
+        act.Should().Throw<MeshFileException>().Which.Message.Should().Be(
+            "MS3D model cannot be imported: vertex 1 has the joint index 0, but it must be 255 (none), because the model " +
+            "has no joints.");
     }
 
     [Fact]

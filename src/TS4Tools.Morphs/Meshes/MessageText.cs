@@ -9,10 +9,7 @@ namespace TS4Tools.Morphs.Meshes;
 
 /// <summary>The one way the mesh code puts a text from a file or a caller into an error message.</summary>
 /// <remarks>
-/// Numbers in the messages of the library: a group, a GEOM of a group, a triangle, a vertex, a rig bone and an OBJ
-/// element are counted from 1, in the order of the caller's list or of the file. A value that the data stores as an
-/// index (an MS3D group or triangle index, an OBJ corner index, the vertex index of a GEOM face, a parent bone index), a char index in a text, and a
-/// property path such as <c>Triangles[3]</c> keep the base of the data, and the message calls them an index.
+/// The numbers in the messages of the library follow the rule in the remarks of <see cref="MeshFileException"/>.
 /// </remarks>
 internal static class MessageText
 {
@@ -48,4 +45,11 @@ internal static class MessageText
     /// <param name="name">The name of the group.</param>
     internal static string Group(int number, string? name) =>
         $"group {number.ToString(CultureInfo.InvariantCulture)} ('{Quote(name)}')";
+
+    /// <summary>A count with its noun: <c>1 joint</c>, <c>3 joints</c>.</summary>
+    /// <param name="count">The count.</param>
+    /// <param name="one">The noun for 1.</param>
+    /// <param name="many">The noun for another count.</param>
+    internal static string Count(int count, string one, string many) =>
+        $"{count.ToString(CultureInfo.InvariantCulture)} {(count == 1 ? one : many)}";
 }

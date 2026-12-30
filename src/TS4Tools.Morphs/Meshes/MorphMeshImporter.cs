@@ -89,7 +89,7 @@ public static class MorphMeshImporter
     {
         ArgumentNullException.ThrowIfNull(obj);
         if (obj.VertexIds.Count != 0 && obj.VertexIds.Count != obj.Positions.Count)
-            throw ObjError($"the mesh has {obj.VertexIds.Count} vertex IDs for {obj.Positions.Count} positions");
+            throw ObjError($"the mesh has {MessageText.Count(obj.VertexIds.Count, "vertex ID", "vertex IDs")} for {MessageText.Count(obj.Positions.Count, "position", "positions")}");
         bool hasIds = obj.VertexIds.Count > 0;
 
         // Source: legacy_references/TS4MorphMaker/src/OBJ.cs lines 606-609 and 668-682. OrderBy is stable; see the
@@ -161,13 +161,13 @@ public static class MorphMeshImporter
             var face = objGroup.Faces[f];
             foreach (var corner in (ReadOnlySpan<ObjCorner>)[face.A, face.B, face.C])
             {
+                string triangle = ObjWriter.TriangleText(f, groupNumber, objGroup.Name);
                 if (corner.Position < 1 || corner.Position > obj.Positions.Count)
-                    throw ObjError(
-                        $"{ObjWriter.TriangleText(f, groupNumber, objGroup.Name)} has the position index {corner.Position}, but the mesh has {obj.Positions.Count}");
+                    throw ObjError(ObjWriter.CornerIndexText(triangle, ObjWriter.CornerKind.Position, corner.Position, obj.Positions.Count));
                 if (corner.Normal < 1 || corner.Normal > obj.Normals.Count)
                     throw ObjError(corner.Normal == 0
-                        ? $"{ObjWriter.TriangleText(f, groupNumber, objGroup.Name)} has a corner without a normal; export the mesh with normals"
-                        : $"{ObjWriter.TriangleText(f, groupNumber, objGroup.Name)} has the normal index {corner.Normal}, but the mesh has {obj.Normals.Count}");
+                        ? $"{triangle} has a corner without a normal; export the mesh with normals"
+                        : ObjWriter.CornerIndexText(triangle, ObjWriter.CornerKind.Normal, corner.Normal, obj.Normals.Count));
 
                 // The first corner of a position gives its normal (legacy adds a point only if no point has its index).
                 normalOf.TryAdd(corner.Position, obj.Normals[corner.Normal - 1]);
@@ -344,7 +344,7 @@ public static class MorphMeshImporter
             foreach (ushort v in model.Triangles[t].VertexIndices)
             {
                 if (v >= model.Vertices.Count)
-                    throw Ms3dError($"triangle {t + 1} has the vertex index {v}, but the model has {model.Vertices.Count} vertices");
+                    throw Ms3dError($"triangle {t + 1} has the vertex index {v}, but the model has {MessageText.Count(model.Vertices.Count, "vertex", "vertices")}");
             }
         }
 
@@ -357,7 +357,7 @@ public static class MorphMeshImporter
             foreach (ushort t in model.Groups[g].TriangleIndices)
             {
                 if (t >= model.Triangles.Count)
-                    throw Ms3dError($"group {g + 1} has the triangle index {t}, but the model has {model.Triangles.Count} triangles");
+                    throw Ms3dError($"group {g + 1} has the triangle index {t}, but the model has {MessageText.Count(model.Triangles.Count, "triangle", "triangles")}");
                 if (listedBy[t] >= 0)
                 {
                     throw Ms3dError(listedBy[t] == g
@@ -371,10 +371,15 @@ public static class MorphMeshImporter
 
         for (int v = 0; v < model.Vertices.Count; v++)
         {
-            foreach (int bone in model.GetBones(v))
+            int[] bones = model.GetBones(v);
+            for (int k = 0; k < bones.Length; k++)
             {
-                if (bone >= model.Joints.Count)
-                    throw Ms3dError($"vertex {v + 1} has the joint index {bone}, but the model has {model.Joints.Count} joints");
+                if (bones[k] >= model.Joints.Count)
+                {
+                    // GetBones gives the joint of the vertex, then Bone1 to Bone3 of its vertex extra.
+                    string subject = k == 0 ? $"vertex {v + 1}" : $"vertex extra {v + 1} (Bone{k})";
+                    throw Ms3dError($"{subject} has the joint index {bones[k]}, {Ms3dRules.JointIndexRule(model.Joints.Count, "model")}");
+                }
             }
         }
     }

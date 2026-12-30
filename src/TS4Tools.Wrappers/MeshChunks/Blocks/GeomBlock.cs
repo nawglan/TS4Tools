@@ -306,11 +306,17 @@ public sealed class GeomBlock : RcolBlock
 
     /// <summary>
     /// A sentence that says what <see cref="GetVertexIdState"/> gives for this GEOM and why, with the counts of
-    /// this GEOM. <see cref="AddVertexIds"/> and the vertex-ID tool of TS4Tools.Morphs put the sentence of a state
-    /// that they refuse into their exceptions.
+    /// this GEOM. For a state that the vertex-ID tool refuses, it also says what to do instead. The message of each
+    /// state that <see cref="AddVertexIds"/> refuses, and of each state that the vertex-ID tool of TS4Tools.Morphs
+    /// (GeomVertexIds.AddIdNumbers) refuses, is built from this sentence.
     /// </summary>
     /// <returns>The sentence, in English. A program branches on <see cref="GetVertexIdState"/>, not on this text,
     /// which can change.</returns>
+    /// <remarks>
+    /// The numbers in the vertex-ID messages of this class follow the rule of the messages of TS4Tools.Morphs (the
+    /// remarks of its MeshFileException): the index of an entry in the vertex format list counts from 0 and the text
+    /// calls it an index, and a count is a count.
+    /// </remarks>
     public string DescribeVertexIdState()
     {
         var state = GetVertexIdState();
@@ -324,14 +330,16 @@ public sealed class GeomBlock : RcolBlock
             GeomVertexIdState.NotBaseMesh =>
                 $"The GEOM is not a base mesh: it has {formats.Count} vertex formats, and a base mesh has more " +
                 $"than {MorphMeshFormatCount}. The vertex-ID tool of TS4 MorphMaker numbers only a base mesh, and a " +
-                "morph mesh (position, normal and vertex ID) gets no new IDs.",
+                "morph mesh (position, normal and vertex ID) gets no new IDs. Give the base mesh GEOM instead.",
             GeomVertexIdState.SeveralWeightsEntries =>
                 $"The GEOM has {formats.Count(f => f.Usage == GeomUsageType.Weights)} weights entries in its vertex " +
                 "formats. The VertexID entry goes right after the weights entry, and the vertex-ID tool of TS4 " +
-                "MorphMaker fails for a GEOM with more than one; no game GEOM has such a list either.",
+                "MorphMaker fails for a GEOM with more than one. No game GEOM has such a list, so this GEOM is not " +
+                "one that the game or MorphMaker makes. Give a base mesh GEOM with one weights entry or none.",
             GeomVertexIdState.HasVertexIdEntry =>
-                $"The GEOM is a base mesh with a VertexID entry (entry {VertexIdEntryIndex(formats)}). The vertex-ID " +
-                "tool gives every vertex a new ID in that entry, and AddVertexIds adds no second entry.",
+                $"The GEOM is a base mesh with a VertexID entry (at index {VertexIdEntryIndex(formats)} of its vertex " +
+                "formats). The vertex-ID tool gives every vertex a new ID in that entry, and AddVertexIds adds no " +
+                "second entry.",
             _ => formats.Any(f => f.Usage == GeomUsageType.Weights)
                 ? "The GEOM is a base mesh with no VertexID entry. AddVertexIds and the vertex-ID tool add the entry " +
                   "right after the weights entry."
@@ -372,16 +380,19 @@ public sealed class GeomBlock : RcolBlock
     /// </para>
     /// <para>
     /// The method takes exactly the GEOMs for which <see cref="GetVertexIdState"/> gives
-    /// <see cref="GeomVertexIdState.CanAddVertexIdEntry"/>, and refuses the others with the sentence of
-    /// <see cref="DescribeVertexIdState"/>. So it makes only the two forms of DECISIONS.md D-0027, which D-0026
+    /// <see cref="GeomVertexIdState.CanAddVertexIdEntry"/>, and refuses the others. The message of a refusal is
+    /// "AddVertexIds adds no VertexID entry." followed by the sentence of <see cref="DescribeVertexIdState"/>, and
+    /// for <see cref="GeomVertexIdState.HasVertexIdEntry"/> then by how to set the IDs. So it makes only the two
+    /// forms of DECISIONS.md D-0027, which D-0026
     /// allows: the entry right after the only weights entry, and the entry at the end of a base mesh with no weights
     /// entry. <see cref="GetVertexIdState"/> lists each case with its legacy lines.
     /// </para>
     /// </remarks>
     /// <exception cref="InvalidOperationException"><see cref="GetVertexIdState"/> gives another state than
     /// <see cref="GeomVertexIdState.CanAddVertexIdEntry"/>: the block is new, it has 3 vertex formats or fewer, it has
-    /// more than one weights entry, or it already has a VertexID entry. The message says which and what to do next.
-    /// The block is not changed.</exception>
+    /// more than one weights entry, or it already has a VertexID entry. The message gives the sentence of
+    /// <see cref="DescribeVertexIdState"/>, which says which state and what to do instead. The block is not
+    /// changed.</exception>
     public void AddVertexIds()
     {
         var formats = VertexFormats?.Formats ?? [];
@@ -391,8 +402,8 @@ public sealed class GeomBlock : RcolBlock
                 break;
             case GeomVertexIdState.HasVertexIdEntry:
                 throw new InvalidOperationException(
-                    $"GEOM: VertexFormats already has a VertexID entry (entry {VertexIdEntryIndex(formats)}). " +
-                    "AddVertexIds adds the entry only to a GEOM that has none. Set the IDs with VertexIDElement.Id.");
+                    $"AddVertexIds adds no VertexID entry. {DescribeVertexIdState()} Set the IDs with " +
+                    "VertexIDElement.Id, or number them with GeomVertexIds.AddIdNumbers of TS4Tools.Morphs.");
             default:
                 throw new InvalidOperationException($"AddVertexIds adds no VertexID entry. {DescribeVertexIdState()}");
         }

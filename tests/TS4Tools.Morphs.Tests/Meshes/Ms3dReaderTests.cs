@@ -143,7 +143,7 @@ public class Ms3dReaderTests
         error.Offset.Should().Be(extras);
         error.Message.Should().Be(
             "MS3D file cannot be read: the file ends inside the vertex extras: 3 vertex extras of 14 bytes each need " +
-            $"42, but 10 bytes remain (offset {extras}).");
+            $"42 bytes, but 10 bytes remain (offset {extras}).");
     }
 
     [Fact]
@@ -317,6 +317,50 @@ public class Ms3dReaderTests
         var act = () => Ms3dReader.Read(bytes);
 
         act.Should().Throw<MeshFileException>().Which.Offset.Should().Be(file.Marks[mark]);
+    }
+
+    /// <summary>
+    /// The text of each refused index, for a value below and above the range. The file has 1 group, 1 material,
+    /// 2 joints and one comment in each list. The texts give the rule, which is true for every value that breaks it,
+    /// and are the same as those of <see cref="Ms3dWriter"/> for the same rule.
+    /// </summary>
+    public static TheoryData<string, int, bool, string> RefusedIndexTexts() => new()
+    {
+        { "g0.material", -2, true, "group 1 has the material index -2, but it must be -1 (none) or an index below the 1 material of the file" },
+        { "g0.material", 1, true, "group 1 has the material index 1, but it must be -1 (none) or an index below the 1 material of the file" },
+        { "v0.bone", 2, true, "vertex 1 has the joint index 2, but it must be 255 (none) or an index below the 2 joints of the file" },
+        { "e1.bone1", 254, true, "vertex extra 2 has the joint index 254 in Bone1, but it must be 255 (none) or an index below the 2 joints of the file" },
+        { "groupComment0.index", -1, false, "group comment 1 has the index -1, but it must be an index below the 1 group of the file" },
+        { "groupComment0.index", 1, false, "group comment 1 has the index 1, but it must be an index below the 1 group of the file" },
+        { "jointComment0.index", 2, false, "joint comment 1 has the index 2, but it must be an index below the 2 joints of the file" },
+        { "materialComment0.length", -1, false, "material comment 1 has the length -1, but a length cannot be negative" },
+    };
+
+    [Theory]
+    [MemberData(nameof(RefusedIndexTexts))]
+    public void Read_RefusedIndex_GivesTheRuleOfTheIndex(string mark, int value, bool isByte, string text)
+    {
+        var file = Ms3dTestFile.Full();
+        byte[] bytes = file.Patch(mark, p => { if (isByte) p.U8(unchecked((byte)value)); else p.I32(value); });
+
+        var act = () => Ms3dReader.Read(bytes);
+
+        act.Should().Throw<MeshFileException>().Which.Message.Should().Be(
+            $"MS3D file cannot be read: {text} (offset {file.Marks[mark]}).");
+    }
+
+    [Fact]
+    public void Read_CommentLengthPastTheEnd_GivesTheBytesThatRemain()
+    {
+        var file = Ms3dTestFile.Full();
+        int at = file.Marks["materialComment0.length"];
+        byte[] bytes = file.Patch("materialComment0.length", p => p.I32(100000));
+
+        var act = () => Ms3dReader.Read(bytes);
+
+        act.Should().Throw<MeshFileException>().Which.Message.Should().Be(
+            $"MS3D file cannot be read: material comment 1 has a length of 100000 bytes, but {bytes.Length - at - 4} " +
+            $"bytes remain (offset {at}).");
     }
 
     [Fact]

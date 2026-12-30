@@ -105,7 +105,10 @@ public class GeomVertexIdsTests
         var act = () => GeomVertexIds.AddIdNumbers(block, 0);
 
         block.GetVertexIdState().Should().Be(GeomVertexIdState.NotBaseMesh);
-        act.Should().Throw<ArgumentException>().WithMessage("The GEOM is not a base mesh*");
+        act.Should().Throw<ArgumentException>().Which.Message.Should().Be(
+            "The GEOM is not a base mesh: it has 3 vertex formats, and a base mesh has more than 3. The vertex-ID tool " +
+            "of TS4 MorphMaker numbers only a base mesh, and a morph mesh (position, normal and vertex ID) gets no new " +
+            "IDs. Give the base mesh GEOM instead. (Parameter 'geom')");
     }
 
     [Fact]
@@ -156,7 +159,11 @@ public class GeomVertexIdsTests
         var act = () => GeomVertexIds.AddIdNumbers(block, 0);
 
         block.GetVertexIdState().Should().Be(GeomVertexIdState.SeveralWeightsEntries);
-        act.Should().Throw<ArgumentException>().WithMessage("The GEOM has 2 weights entries in its vertex formats.*");
+        act.Should().Throw<ArgumentException>().Which.Message.Should().Be(
+            "The GEOM has 2 weights entries in its vertex formats. The VertexID entry goes right after the weights " +
+            "entry, and the vertex-ID tool of TS4 MorphMaker fails for a GEOM with more than one. No game GEOM has such " +
+            "a list, so this GEOM is not one that the game or MorphMaker makes. Give a base mesh GEOM with one weights " +
+            "entry or none. (Parameter 'geom')");
         block.Serialize().ToArray().Should().Equal(data);
     }
 

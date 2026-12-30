@@ -100,11 +100,14 @@ public class GeomMeshExporterTests
     public static TheoryData<string, Func<IReadOnlyList<GeomMeshGroup>>, int, bool> RefusedObjExports() => new()
     {
         // A missing UV set is refused also with vertex IDs, where legacy skips the check (OBJ.cs lines 361-374).
-        { "has 2 UV sets, so it has no UV set 2", () => [Group("a", GeomTestMesh.Triangle())], 2, true },
-        { "has 2 UV sets, so it has no UV set 2", () => [Group("a", GeomTestMesh.Triangle())], 2, false },
+        // uvSet is an index (0 for the first set), and the message calls it one.
+        { "GEOM 1 of group 1 ('a') has no UV set with the index 2: its 2 UV sets have the indices 0 to 1.", () => [Group("a", GeomTestMesh.Triangle())], 2, true },
+        { "GEOM 1 of group 1 ('a') has no UV set with the index 2: its 2 UV sets have the indices 0 to 1.", () => [Group("a", GeomTestMesh.Triangle())], 2, false },
+        { "GEOM 1 of group 1 ('a') has no UV set with the index 1: its one UV set has the index 0.", () => [Group("a", GeomTestMesh.Triangle(usages: [1, 2, 3, 4, 5]))], 1, false },
+        { "GEOM 1 of group 1 ('a') has no UV set with the index 0: it has no UV sets.", () => [Group("a", GeomTestMesh.Triangle(usages: [1, 2, 4, 5]))], 0, false },
         { "Group 1 ('a') has no vertex IDs, and the export asks for them.", () => [Group("a", GeomTestMesh.Triangle(usages: [1, 2, 3, 3, 4, 5]))], 0, true },
-        { "is empty or has a space", () => [Group("", GeomTestMesh.Triangle())], 0, false },
-        { "is empty or has a space", () => [Group("a b", GeomTestMesh.Triangle())], 0, false },
+        { "The name of group 1 is empty, which an OBJ group name cannot be. (Parameter 'groups')", () => [Group("", GeomTestMesh.Triangle())], 0, false },
+        { "The name of group 1 ('a b') has a space, a tab or a line break, which an OBJ group name cannot have. (Parameter 'groups')", () => [Group("a b", GeomTestMesh.Triangle())], 0, false },
         { "Group 2 ('a') has the name of group 1; the groups of an OBJ file need different names.", () => [Group("a", GeomTestMesh.Triangle()), Group("a", GeomTestMesh.Triangle())], 0, false },
         // ObjWriter would write U+FFFD in place of a lone surrogate, and the name would read back as another one.
         { "The name of group 2 has half of a surrogate pair at char index 2, which UTF-8, and so an OBJ file, cannot store.", () => [Group("ok", GeomTestMesh.Triangle()), Group("ab\uD800c", GeomTestMesh.Triangle())], 0, false },
@@ -245,18 +248,39 @@ public class GeomMeshExporterTests
             "TGIRef00: 00B2D882 00000000 44197BC66DBFC80D\r\nEmbeddedType: 00000000\r\nEmbeddedSize: 0\r\n");
     }
 
-    [Fact]
-    public void ToMs3d_MtnfThatCannotBeRead_Throws()
+    /// <summary>
+    /// Each way the MTNF of the 60 bytes of <see cref="GeomTestMesh.TwoParameterMtnf"/> can fail the checks, with the
+    /// text for that way: fewer bytes than the header, a negative parameter count, more parameter entries than the
+    /// bytes hold, and parameter values that the bytes do not hold.
+    /// </summary>
+    public static TheoryData<string, Func<byte[]>> UnreadableMtnfs() => new()
+    {
+        { "has 8 bytes, less than its header of 16 bytes", () => GeomTestMesh.TwoParameterMtnf()[..8] },
+        { "has the parameter count -1, which is negative", () => WithInt(12, -1) },
+        { "has the parameter count 99: the header and the parameter entries need 1600 bytes, more than its 60 bytes", () => WithInt(12, 99) },
+        // The first parameter has 1000 values in place of 1: 4 header words, 8 entry words, 1000 + 1 value words.
+        { "needs 4052 bytes for its header, its 2 parameter entries and their values, more than its 60 bytes", () => WithInt(24, 1000) },
+    };
+
+    private static byte[] WithInt(int offset, int value)
+    {
+        byte[] mtnf = GeomTestMesh.TwoParameterMtnf();
+        BinaryPrimitives.WriteInt32LittleEndian(mtnf.AsSpan(offset), value);
+        return mtnf;
+    }
+
+    [Theory]
+    [MemberData(nameof(UnreadableMtnfs))]
+    public void ToMs3d_MtnfThatCannotBeRead_Throws(string text, Func<byte[]> mtnf)
     {
         var geom = GeomTestMesh.Triangle();
         geom.Shader = 1;
-        byte[] mtnf = GeomTestMesh.TwoParameterMtnf();
-        BinaryPrimitives.WriteInt32LittleEndian(mtnf.AsSpan(12), 99);
-        geom.Mtnf = mtnf;
+        geom.Mtnf = mtnf();
 
         var act = () => GeomMeshExporter.ToMs3d([Group("g", geom)], TestRig.Create(), 0);
 
-        act.Should().Throw<ArgumentException>().WithMessage("*parameter count 99*");
+        act.Should().Throw<ArgumentException>()
+            .Which.Message.Should().Be($"The MTNF of GEOM 1 of group 1 ('g') {text}, so its comment cannot be written.");
     }
 
     /// <summary>
@@ -458,18 +482,29 @@ public class GeomMeshExporterTests
 
     public static TheoryData<string, Func<Ms3dModel>> RefusedMs3dExports() => new()
     {
-        { "has 2 UV sets, so it has no UV set 2", () => GeomMeshExporter.ToMs3d([Group("a", GeomTestMesh.Triangle())], TestRig.Create(), 2) },
+        { "GEOM 1 of group 1 ('a') has no UV set with the index 2: its 2 UV sets have the indices 0 to 1.", () => GeomMeshExporter.ToMs3d([Group("a", GeomTestMesh.Triangle())], TestRig.Create(), 2) },
         { "has no bone assignments", () => GeomMeshExporter.ToMs3d([Group("a", GeomTestMesh.Triangle(usages: [1, 2, 3, 5]))], TestRig.Create(), 0) },
         { "has no bone weights", () => GeomMeshExporter.ToMs3d([Group("a", GeomTestMesh.Triangle(usages: [1, 2, 3, 4]))], TestRig.Create(), 0) },
-        { "more than 32 UTF-8 bytes", () => GeomMeshExporter.ToMs3d([Group(new string('x', 33), GeomTestMesh.Triangle())], TestRig.Create(), 0) },
+        { "The name of group 1 ('xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx') has 33 UTF-8 bytes, more than the 32 bytes of an MS3D group name. (Parameter 'groups')", () => GeomMeshExporter.ToMs3d([Group(new string('x', 33), GeomTestMesh.Triangle())], TestRig.Create(), 0) },
+        { "The name of group 1 ('a\0b') has a NUL char at char index 1, which ends the text of an MS3D group name. (Parameter 'groups')", () => GeomMeshExporter.ToMs3d([Group("a\0b", GeomTestMesh.Triangle())], TestRig.Create(), 0) },
         // Without the check of the exporter, the Ms3dGroup and Ms3dJoint constructors refuse the name with another text.
         { "The name of group 1 has half of a surrogate pair at char index 2, which UTF-8, and so an MS3D group name, cannot store.", () => GeomMeshExporter.ToMs3d([Group("ab\uD800c", GeomTestMesh.Triangle())], TestRig.Create(), 0) },
         { "The name of rig bone 1 ('b\uDC00') has half of a surrogate pair at char index 1, which UTF-8, and so an MS3D joint, cannot store.", () => GeomMeshExporter.ToMs3d([Group("a", GeomTestMesh.Triangle())], RigWith(TestRig.Bone("b\uDC00", -1)), 0) },
         { "at most 256", () => GeomMeshExporter.ToMs3d([.. Enumerable.Range(0, 257).Select(i => Group($"g{i}", GeomTestMesh.Triangle()))], TestRig.Create(), 0) },
-        { "Rig bone 1 ('b') has the parent index 7, but the rig has 1 bones.", () => GeomMeshExporter.ToMs3d([Group("a", GeomTestMesh.Triangle())], RigWith(TestRig.Bone("b", 7)), 0) },
-        { "name of rig bone", () => GeomMeshExporter.ToMs3d([Group("a", GeomTestMesh.Triangle())], RigWith(TestRig.Bone(new string('b', 33), -1)), 0) },
+        // The two ways the parent index can name no bone: past the list, or an entry of the list that is null.
+        { "Rig bone 1 ('b') has the parent index 7, but the rig has 1 bone, so the parent index must be below 1. (Parameter 'rig')", () => GeomMeshExporter.ToMs3d([Group("a", GeomTestMesh.Triangle())], RigWith(TestRig.Bone("b", 7)), 0) },
+        { "Rig bone 1 ('b') has the parent index 1, but the bone list of the rig holds null at that index. (Parameter 'rig')", () => GeomMeshExporter.ToMs3d([Group("a", GeomTestMesh.Triangle())], RigWithNullAfter(TestRig.Bone("b", 1)), 0) },
+        { "The name of rig bone 1 ('bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb') has 33 UTF-8 bytes, more than the 32 bytes of an MS3D joint name.", () => GeomMeshExporter.ToMs3d([Group("a", GeomTestMesh.Triangle())], RigWith(TestRig.Bone(new string('b', 33), -1)), 0) },
+        { "The name of rig bone 1 ('b\0') has a NUL char at char index 1, which ends the text of an MS3D joint name.", () => GeomMeshExporter.ToMs3d([Group("a", GeomTestMesh.Triangle())], RigWith(TestRig.Bone("b\0", -1)), 0) },
         { "not finite", () => GeomMeshExporter.ToMs3d([Group("a", GeomTestMesh.Triangle())], RigWith(TestRig.Bone("b", -1, new Vector3(float.NaN, 0f, 0f))), 0) },
     };
+
+    private static RigResource RigWithNullAfter(RigBone bone)
+    {
+        var rig = RigWith(bone);
+        rig.Bones.Add(null!);
+        return rig;
+    }
 
     [Theory]
     [MemberData(nameof(RefusedMs3dExports))]

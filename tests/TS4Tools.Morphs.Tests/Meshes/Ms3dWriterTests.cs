@@ -203,6 +203,39 @@ public class Ms3dWriterTests
         e.Offset.Should().BeNull();
     }
 
+    /// <summary>
+    /// The full text of each refused index, for a value below and above the range and for a model with none of the
+    /// kind. The model of BuildModel has 1 group, no material and 2 joints. The texts are those of
+    /// <see cref="Ms3dReader"/> for the same rule.
+    /// </summary>
+    public static TheoryData<string, Action<Ms3dModel>> RefusedIndexTexts() => new()
+    {
+        { "Groups[0].MaterialIndex is 0, but it must be -1 (none), because the model has no materials", m => m.Groups[0].MaterialIndex = 0 },
+        { "Groups[0].MaterialIndex is -2, but it must be -1 (none), because the model has no materials", m => m.Groups[0].MaterialIndex = -2 },
+        { "Groups[0].MaterialIndex is 1, but it must be -1 (none) or an index below the 1 material of the model", m => { m.Materials.Add(new Ms3dMaterial()); m.Groups[0].MaterialIndex = 1; } },
+        { "Groups[0].MaterialIndex is -2, but it must be -1 (none) or an index below the 1 material of the model", m => { m.Materials.Add(new Ms3dMaterial()); m.Groups[0].MaterialIndex = -2; } },
+        { "Vertices[0].BoneId is 2, but it must be 255 (none) or an index below the 2 joints of the model", m => m.Vertices[0].BoneId = 2 },
+        { "Vertices[0].BoneId is 0, but it must be 255 (none), because the model has no joints", m => { m.Joints.Clear(); m.JointColors.Clear(); } },
+        { "VertexExtras[1].Bone3 is 2, but it must be 255 (none) or an index below the 2 joints of the model", m => m.VertexExtras[1].Bone3 = 2 },
+        { "GroupComments[0].Index is -1, but it must be an index below the 1 group of the model", m => m.GroupComments[0].Index = -1 },
+        { "GroupComments[0].Index is 1, but it must be an index below the 1 group of the model", m => m.GroupComments[0].Index = 1 },
+        { "MaterialComments[0].Index is 0, but the model has no materials", m => m.MaterialComments.Add(new Ms3dComment(0, "x")) },
+        { "JointComments[0].Index is -1, but it must be an index below the 2 joints of the model", m => m.JointComments.Add(new Ms3dComment(-1, "x")) },
+        { "JointComments[0].Index is 2, but it must be an index below the 2 joints of the model", m => m.JointComments.Add(new Ms3dComment(2, "x")) },
+    };
+
+    [Theory]
+    [MemberData(nameof(RefusedIndexTexts))]
+    public void Write_RefusedIndex_GivesTheRuleOfTheIndex(string text, Action<Ms3dModel> change)
+    {
+        var model = BuildModel();
+        change(model);
+
+        var act = () => Ms3dWriter.Write(model);
+
+        act.Should().Throw<MeshFileException>().Which.Message.Should().Be($"MS3D model cannot be written: {text}.");
+    }
+
     [Fact]
     public void Write_RefusedModel_WritesNothingToTheStream()
     {
@@ -276,7 +309,8 @@ public class Ms3dWriterTests
     {
         var act = () => new Ms3dGroup { RawName = new byte[31] };
 
-        act.Should().Throw<ArgumentException>();
+        act.Should().Throw<ArgumentException>().Which.Message.Should().Be(
+            "The array has 31 bytes, but the MS3D field has 32 bytes. (Parameter 'RawName')");
     }
 
     [Fact]

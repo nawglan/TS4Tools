@@ -69,13 +69,15 @@ Decision:
   exist, because its entry points can still change.
 - `MorphMeshImporter` gives a `MorphMesh` (groups of vertices with position, normal, optional ID and faces, and for
   MS3D also texture coordinate, bones, weights and tag value), not a `GeomBlock`. It takes no reference mesh. So the
-  GEOM wrapper needs no way to build a GEOM from nothing. The wrapper got two new methods, which the vertex-ID tool
-  needs: `GeomBlock.GetVertexIdState()`, the one rule of which format lists take vertex IDs, and
-  `GeomBlock.AddVertexIds()`, which adds the entry to a GEOM that the rule takes. The rule gives a state of the enum
-  `GeomVertexIdState`, with a stable code (`GeomVertexIdStates.Code`), not a sentence: `TS4Tools.Wrappers` is a NuGet
-  package, and a caller (the `ts4tools` command of #143, the application) must be able to tell each refusal, "the
-  tool renumbers the entry" and "`AddVertexIds` adds the entry" apart without reading English text. The rule takes a list only when the
-  list that results is one that `AddIDNumbers` of MorphMaker makes for it without failing (`GEOM.cs` lines 1960-2014):
+  GEOM wrapper needs no way to build a GEOM from nothing. The wrapper got what the vertex-ID tool needs: three new
+  methods of `GeomBlock`, `GetVertexIdState()`, the one rule of which format lists take vertex IDs,
+  `DescribeVertexIdState()`, a sentence for a person about that state, and `AddVertexIds()`, which adds the entry to
+  a GEOM that the rule takes; the new enum `GeomVertexIdState`; and the new static class `GeomVertexIdStates` with
+  `Code` and `CanNumber`. The rule gives a state of the enum, with a stable code (`GeomVertexIdStates.Code`), not a
+  sentence: `TS4Tools.Wrappers` is a NuGet package, and a caller (the `ts4tools` command of #143, the application)
+  must be able to tell each refusal, "the tool renumbers the entry" and "`AddVertexIds` adds the entry" apart without
+  reading English text. The rule takes a list only when the list that results is one that `AddIDNumbers` of
+  MorphMaker makes for it without failing (`GEOM.cs` lines 1960-2014):
   more than 3 formats (a base mesh), and, when the list has no vertex ID entry, at most one weights entry. With two or
   more, MorphMaker writes past its array and throws (lines 1992-2006). So `AddVertexIds` makes two forms, and D-0026
   allows both: the entry directly after the only weights entry, a form of game data (382 of 31,728 GEOM of six game
@@ -90,8 +92,9 @@ Decision:
   dialog and puts zeros in place of a bad number, or reads out of its arrays. A mesh or model in memory that cannot be
   written or imported gives a `MeshFileException` with neither. A GEOM or a rig that cannot be exported gives an
   `ArgumentException`.
-- The readers check what MorphMaker does not check: each count against the bytes that remain, each index, the id and
-  the version of an MS3D file (3 and 4), its subversions, and bytes after the last section (D-0025). The writers
+- The readers check what MorphMaker does not check: each count against the bytes that remain, each index (all but
+  the index of the MS3D model comment, which nothing reads and which is kept as it is), the id and the version of an
+  MS3D file (3 and 4), its subversions, and bytes after the last section (D-0025). The writers
   refuse what their readers refuse. An MS3D model that was read and not changed writes back the same bytes.
 - A defect of MorphMaker is not ported. The comment at the top of each file lists them as planned differences from
   legacy, each with the MorphMaker lines. Examples: a negative OBJ index names the element before the right one, the

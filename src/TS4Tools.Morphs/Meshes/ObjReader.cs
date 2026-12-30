@@ -215,7 +215,7 @@ internal sealed class ObjParser
         if (_mesh.VertexIds.Count != 0 && _mesh.VertexIds.Count != _mesh.Positions.Count)
         {
             throw Error(
-                $"the file has {_mesh.VertexIds.Count} #vid lines for {_mesh.Positions.Count} positions; "
+                $"the file has {MessageText.Count(_mesh.VertexIds.Count, "#vid line", "#vid lines")} for {MessageText.Count(_mesh.Positions.Count, "position", "positions")}; "
                 + "it needs one for each position, or none",
                 _firstVertexIdLine);
         }
@@ -334,7 +334,14 @@ internal sealed class ObjParser
         // index counts back from the elements read so far at its line, -1 being the last one, so the 1-based index
         // is count + index + 1. Index 0 names no element.
         int resolved = count + index + 1;
-        if (index == 0 || resolved < 1)
+        if (index == 0)
+        {
+            throw Error(
+                $"the {kind} index 0 of the face corner '{MessageText.Quote(field)}' names no {kind}: an OBJ index "
+                + "counts from 1, or back from -1 for the last element read");
+        }
+
+        if (resolved < 1)
         {
             throw Error(
                 $"the {kind} index {index.ToString(CultureInfo.InvariantCulture)} of the face corner "

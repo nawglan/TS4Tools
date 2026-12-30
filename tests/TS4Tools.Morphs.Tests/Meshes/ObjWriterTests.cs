@@ -372,7 +372,59 @@ public class ObjWriterTests
 
         act.Should().Throw<MeshFileException>().WithMessage(
             "OBJ mesh cannot be written: triangle 2 of group 1 ('lod0') (a face with four corners counts as two " +
-            "triangles) has the position index 9, but the mesh has 3.");
+            "triangles) has the position index 9, but it must be from 1 to 3 (the mesh has 3 positions).");
+    }
+
+    /// <summary>
+    /// Each way a corner index can name no element, with its text: a position index below 1 or above the count, a
+    /// texture coordinate or normal index below 0 or above the count (0 is none), and a kind of which the mesh has none.
+    /// SampleMesh has 3 positions, 1 texture coordinate and 2 normals.
+    /// </summary>
+    public static TheoryData<int, int, int, string, bool> CornerIndexCases() => new()
+    {
+        { 0, 1, 1, "has the position index 0, but it must be from 1 to 3 (the mesh has 3 positions)", false },
+        { -1, 1, 1, "has the position index -1, but it must be from 1 to 3 (the mesh has 3 positions)", false },
+        { 4, 1, 1, "has the position index 4, but it must be from 1 to 3 (the mesh has 3 positions)", false },
+        { 1, -1, 1, "has the texture coordinate index -1, but it must be 0 (none) or from 1 to 1 (the mesh has 1 texture coordinate)", false },
+        { 1, 2, 1, "has the texture coordinate index 2, but it must be 0 (none) or from 1 to 1 (the mesh has 1 texture coordinate)", false },
+        { 1, 1, -2, "has the normal index -2, but it must be 0 (none) or from 1 to 2 (the mesh has 2 normals)", false },
+        { 1, 1, 3, "has the normal index 3, but it must be 0 (none) or from 1 to 2 (the mesh has 2 normals)", false },
+        // The same corners in a mesh with no element of the kind.
+        { 1, 1, 1, "has the texture coordinate index 1, but it must be 0 (none), because the mesh has no texture coordinates", true },
+    };
+
+    [Theory]
+    [MemberData(nameof(CornerIndexCases))]
+    public void Write_CornerIndexThatNamesNoElement_GivesTheRuleOfTheIndex(int position, int texture, int normal, string text, bool noTextures)
+    {
+        var mesh = SampleMesh();
+        if (noTextures)
+        {
+            mesh.TextureCoordinates.Clear();
+            mesh.Groups[0].Faces.Clear();
+        }
+
+        mesh.Groups[0].Faces.Add(new ObjFace(new(position, texture, normal), new(1, 0, 0), new(2, 0, 0)));
+        int triangle = mesh.Groups[0].Faces.Count;
+        var act = () => ObjWriter.Write(mesh, new MemoryStream());
+
+        act.Should().Throw<MeshFileException>().Which.Message.Should().Be(
+            $"OBJ mesh cannot be written: triangle {triangle} of group 1 ('lod0') (a face with four corners counts as two " +
+            $"triangles) {text}.");
+    }
+
+    [Fact]
+    public void Write_PositionIndexOfAMeshWithNoPositions_SaysThatThereIsNone()
+    {
+        var mesh = new ObjMesh();
+        var group = new ObjGroup("g");
+        group.Faces.Add(new ObjFace(new(1, 0, 0), new(1, 0, 0), new(1, 0, 0)));
+        mesh.Groups.Add(group);
+        var act = () => ObjWriter.Write(mesh, new MemoryStream());
+
+        act.Should().Throw<MeshFileException>().Which.Message.Should().Be(
+            "OBJ mesh cannot be written: triangle 1 of group 1 ('g') (a face with four corners counts as two " +
+            "triangles) has the position index 1, but the mesh has no positions.");
     }
 
     [Fact]
@@ -422,10 +474,10 @@ public class ObjWriterTests
         string cut = $"{new string('n', 20)}...{new string('n', 16)}";
         BadIn(0).Should().Be(
             $"OBJ mesh cannot be written: triangle 1 of group 1 ('{cut}1') (a face with four corners counts as two " +
-            "triangles) has the position index 9, but the mesh has 3.");
+            "triangles) has the position index 9, but it must be from 1 to 3 (the mesh has 3 positions).");
         BadIn(1).Should().Be(
             $"OBJ mesh cannot be written: triangle 1 of group 2 ('{cut}2') (a face with four corners counts as two " +
-            "triangles) has the position index 9, but the mesh has 3.");
+            "triangles) has the position index 9, but it must be from 1 to 3 (the mesh has 3 positions).");
     }
 
     [Fact]

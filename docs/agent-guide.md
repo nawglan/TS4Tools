@@ -1901,8 +1901,10 @@ Rules of the formats that you will meet:
 - Group names. The OBJ writer refuses an empty name, a name with a space, a tab or a line break, a name with half of a
   surrogate pair (UTF-8 cannot store it, so it would read back as another name), and a name that two groups share.
   The MS3D export refuses a name of more than 32 UTF-8 bytes. Both exports refuse a group name with half of a
-  surrogate pair, and the MS3D export also a rig bone name with one. MS3D has at most 256 groups, at most 65,535
-  vertices and at most 65,535 triangles. The export refuses more, and a rig with more than 255 joints after its filter.
+  surrogate pair, and the MS3D export also a rig bone name with one. An MS3D file of this library has at most 256
+  groups, because a triangle names its group in one byte (MorphMaker declares a limit of 128 and does not check it),
+  and at most 65,535 vertices and 65,535 triangles, as MorphMaker. The export refuses more, and a rig with more than
+  255 joints after its filter (a vertex names its joint in one byte, and 255 means none).
 - The MS3D export leaves out the rig bones whose names contain `_slot`, `ExportPole` or `Fur`, or `CAS_` with `Lip` or
   `Brow`, as MorphMaker does. `Ms3dReader` takes the versions 3 and 4.
 - The writers refuse a mesh or a model that the reader would refuse or read back as another one. The readers refuse
@@ -1913,17 +1915,15 @@ Rules of the formats that you will meet:
   is the byte offset. The writers and `MorphMeshImporter` set neither. A GEOM that lacks what an export needs gives an
   `ArgumentException` that names the group by its number and its name. For a vertex with no position, normal,
   element of the UV set, vertex ID, tag value, bone assignments or bone weights, it also names the GEOM and the vertex.
-  For a UV set that the GEOM does not have, it names the GEOM and the UV set. For a face with a vertex index past the
-  vertices of the GEOM, it names the GEOM and the face. When `includeVertexIds` is true and the GEOMs of a group have
-  no vertex ID entry, it names the group only. The export never takes another UV set in its place.
-- Numbers in messages. A group, a GEOM of a group, a triangle, a vertex, a rig bone and an OBJ element (position,
-  texture coordinate, normal) count from 1, in the order of your list or of the file: "GEOM 1 of group 2" is the
-  first GEOM of the second group. A message about a group of a mesh, a model or an export always gives its number,
-  so two groups whose names agree in the part that the message quotes still give two messages. A value that the data
-  stores as an index keeps the base of the data and is called an index: an OBJ corner index, an MS3D group, triangle
-  or joint index, the vertex index of a GEOM face, a parent bone index, a char index in a name, and a property path
-  of `Ms3dWriter` such as `Triangles[3]`. A quoted name or field of more than 40 characters shows its first 20 and its
-  last 17 characters around `...`.
+  For a UV set that the GEOM does not have, it names the GEOM and the index of the UV set. For a face with a vertex
+  index past the vertices of the GEOM, it names the GEOM and the face. When `includeVertexIds` is true and the GEOMs
+  of a group have no vertex ID entry, it names the group only. The export never takes another UV set in its place.
+- Numbers in messages. The remarks of `MeshFileException` give the one rule, with every kind of number that a message
+  of the library gives; the vertex-ID messages of `GeomBlock` follow it too. In short: a thing in a list or a file
+  counts from 1 ("GEOM 1 of group 2" is the first GEOM of the second group), and a value that the data or the API
+  stores as an index keeps its base and the message calls it an index ("no UV set with the index 2" is about the
+  third set). A quoted name or field of more than 40 characters shows its first 20 and its last 17 characters around
+  `...`.
 - `GeomBlock.GetVertexIdState()` says what the vertex-ID tool can do with a GEOM, as a `GeomVertexIdState`:
   `NoVertexFormats` (a new `GeomBlock`), `NotBaseMesh` (3 vertex formats or fewer, as a morph mesh has: position,
   normal and vertex ID; also when it has the entry), `SeveralWeightsEntries` (no vertex ID entry and more than one
@@ -1936,9 +1936,12 @@ Rules of the formats that you will meet:
   compare texture coordinates). For `HasVertexIdEntry` it replaces every ID, and for `CanAddVertexIdEntry` it adds the
   entry first. Before it changes anything, it throws `ArgumentException` for the three refused states, and for a
   vertex with no position or no normal (the message gives the vertex, counted from 1). `GeomBlock.AddVertexIds()`
-  succeeds only for `CanAddVertexIdEntry`, and throws `InvalidOperationException` for every other state, with a
-  message that says which and what to do next. So the entry goes only where game data or MorphMaker puts it: right
-  after the one weights entry, or at the end of a base mesh with no weights entry (`DECISIONS.md` D-0026 and D-0027).
+  succeeds only for `CanAddVertexIdEntry`, and throws `InvalidOperationException` for every other state. Its message
+  and the `ArgumentException` of `AddIdNumbers` give the sentence of `DescribeVertexIdState()`, which names the state
+  and, for a refused state, says what to give instead (a base mesh GEOM, or one with at most one weights entry). For
+  `HasVertexIdEntry` the message of `AddVertexIds` also says how to set the IDs. So the entry goes only where game
+  data or MorphMaker puts it: right after the one weights entry, or at the end of a base mesh with no weights entry
+  (`DECISIONS.md` D-0026 and D-0027).
   MorphMaker uses the adult rig for the MS3D file of its vertex-ID tool. Use the rig of the age and species of the mesh.
 - The OBJ writer writes UTF-8 with no byte order mark, `\n` line ends and the header `# Generated by TS4Tools`. A
   number is in fixed notation with no thousands separator and no exponent: six decimals, or as many more as it needs

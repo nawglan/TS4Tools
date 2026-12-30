@@ -90,7 +90,7 @@ public static class Ms3dReader
             sbyte index = model.Groups[g].MaterialIndex;
             if (!Ms3dRules.IsMaterialIndex(index, model.Materials.Count))
                 throw Error(
-                    $"group {g + 1} has the material index {index}, but the file has {model.Materials.Count} materials",
+                    $"group {g + 1} has the material index {index}, {Ms3dRules.MaterialIndexRule(model.Materials.Count, "file")}",
                     materialIndexOffsets[g]);
         }
 
@@ -99,7 +99,7 @@ public static class Ms3dReader
             byte index = model.Triangles[t].GroupIndex;
             if (index >= model.Groups.Count)
                 throw Error(
-                    $"triangle {t + 1} has the group index {index}, but the file has {model.Groups.Count} groups",
+                    $"triangle {t + 1} has the group index {index}, but the file has {MessageText.Count(model.Groups.Count, "group", "groups")}",
                     triangleStart + (t * Ms3dRules.TriangleSize) + Ms3dRules.TriangleSize - 1);
         }
 
@@ -115,7 +115,7 @@ public static class Ms3dReader
             byte bone = model.Vertices[v].BoneId;
             if (!Ms3dRules.IsJointIndex(bone, model.Joints.Count))
                 throw Error(
-                    $"vertex {v + 1} has the joint index {bone}, but the file has {model.Joints.Count} joints",
+                    $"vertex {v + 1} has the joint index {bone}, {Ms3dRules.JointIndexRule(model.Joints.Count, "file")}",
                     vertexStart + (v * Ms3dRules.VertexSize) + 13);
         }
 
@@ -198,7 +198,7 @@ public static class Ms3dReader
                 ushort index = c.U16("a triangle");
                 if (index >= model.Vertices.Count)
                     throw Error(
-                        $"triangle {i + 1} has the vertex index {index}, but the file has {model.Vertices.Count} vertices",
+                        $"triangle {i + 1} has the vertex index {index}, but the file has {MessageText.Count(model.Vertices.Count, "vertex", "vertices")}",
                         at);
                 triangle.VertexIndices[k] = index;
             }
@@ -242,7 +242,7 @@ public static class Ms3dReader
                 ushort index = c.U16("the triangles of a group");
                 if (index >= model.Triangles.Count)
                     throw Error(
-                        $"group {i + 1} has the triangle index {index}, but the file has {model.Triangles.Count} triangles",
+                        $"group {i + 1} has the triangle index {index}, but the file has {MessageText.Count(model.Triangles.Count, "triangle", "triangles")}",
                         at);
                 group.TriangleIndices.Add(index);
             }
@@ -322,38 +322,43 @@ public static class Ms3dReader
         if (subversion == 0)
             return;
 
-        ReadCommentList(ref c, model.GroupComments, "group", model.Groups.Count);
-        ReadCommentList(ref c, model.MaterialComments, "material", model.Materials.Count);
-        ReadCommentList(ref c, model.JointComments, "joint", model.Joints.Count);
+        ReadCommentList(ref c, model.GroupComments, "group", "groups", model.Groups.Count);
+        ReadCommentList(ref c, model.MaterialComments, "material", "materials", model.Materials.Count);
+        ReadCommentList(ref c, model.JointComments, "joint", "joints", model.Joints.Count);
 
         int flagAt = c.Position;
         uint hasModelComment = c.U32("the model comment flag");
         if (hasModelComment > 1)
             throw Error($"the model comment flag is {hasModelComment}; it must be 0 or 1", flagAt);
         if (hasModelComment == 1)
-            model.ModelComment = ReadComment(ref c, "the model comment", -1);
+            model.ModelComment = ReadComment(ref c, "the model comment", null);
     }
 
-    private static void ReadCommentList(ref Cursor c, List<Ms3dComment> list, string kind, int elementCount)
+    private static void ReadCommentList(ref Cursor c, List<Ms3dComment> list, string one, string many, int elementCount)
     {
-        int count = c.Count32($"{kind} comment", Ms3dRules.MinCommentSize);
+        int count = c.Count32($"{one} comment", Ms3dRules.MinCommentSize);
         list.Capacity = count;
         for (int i = 0; i < count; i++)
-            list.Add(ReadComment(ref c, $"a {kind} comment", elementCount));
+            list.Add(ReadComment(ref c, $"{one} comment {i + 1}", (one, many, elementCount)));
     }
 
-    /// <summary>Reads one comment; <paramref name="elementCount"/> -1 skips the index check.</summary>
+    /// <summary>
+    /// Reads one comment. <paramref name="indexOf"/> gives the kind and the number of the elements that the index
+    /// names, or is null to skip the index check (the model comment).
+    /// </summary>
     // Source: legacy_references/TS4MorphMaker/src/MS3D.cs lines 1042-1048
-    private static Ms3dComment ReadComment(ref Cursor c, string what, int elementCount)
+    private static Ms3dComment ReadComment(ref Cursor c, string what, (string One, string Many, int Count)? indexOf)
     {
         int indexAt = c.Position;
         int index = c.I32(what);
-        if (elementCount >= 0 && (index < 0 || index >= elementCount))
-            throw Error($"{what} has the index {index}, but the file has {elementCount} of that kind", indexAt);
+        if (indexOf is { } kind && (index < 0 || index >= kind.Count))
+            throw Error($"{what} has the index {index}, {Ms3dRules.CommentIndexRule(kind.Count, kind.One, kind.Many, "file")}", indexAt);
         int lengthAt = c.Position;
         int length = c.I32(what);
-        if (length < 0 || length > c.Remaining)
-            throw Error($"{what} has the length {length}, but {c.Remaining} bytes remain", lengthAt);
+        if (length < 0)
+            throw Error($"{what} has the length {length}, but a length cannot be negative", lengthAt);
+        if (length > c.Remaining)
+            throw Error($"{what} has a length of {length} bytes, but {c.Remaining} bytes remain", lengthAt);
         return new Ms3dComment { Index = index, RawText = c.Take(length, what).ToArray() };
     }
 
@@ -372,7 +377,7 @@ public static class Ms3dReader
         if ((long)model.Vertices.Count * size > c.Remaining)
             throw Error(
                 $"the file ends inside the vertex extras: {model.Vertices.Count} vertex extras of {size} bytes each need " +
-                $"{(long)model.Vertices.Count * size}, but {c.Remaining} bytes remain",
+                $"{(long)model.Vertices.Count * size} bytes, but {c.Remaining} bytes remain",
                 c.Position);
         model.VertexExtras.Capacity = model.Vertices.Count;
         for (int i = 0; i < model.Vertices.Count; i++)
@@ -396,7 +401,7 @@ public static class Ms3dReader
             {
                 if (!Ms3dRules.IsJointIndex(bones[k], model.Joints.Count))
                     throw Error(
-                        $"vertex extra {i + 1} has the joint index {bones[k]}, but the file has {model.Joints.Count} joints",
+                        $"vertex extra {i + 1} has the joint index {bones[k]} in Bone{k + 1}, {Ms3dRules.JointIndexRule(model.Joints.Count, "file")}",
                         start + k);
             }
 

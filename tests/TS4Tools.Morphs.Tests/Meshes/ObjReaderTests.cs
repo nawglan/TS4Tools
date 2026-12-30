@@ -339,8 +339,13 @@ public class ObjReaderTests
     [Fact]
     public void Read_IndexZeroAndANegativeIndexPastTheStart_AreRefusedAtTheirLine()
     {
+        // Index 0 names no element whatever the count, so its message gives the rule and not the count.
         ReadFails("v 0 0 0\nf 0 1 1\nv 1 0 0\n").Message.Should().Be(
-            "OBJ line 2: the position index 0 of the face corner '0' names no position: 1 were read before this line.");
+            "OBJ line 2: the position index 0 of the face corner '0' names no position: an OBJ index counts from 1, "
+            + "or back from -1 for the last element read.");
+        ReadFails("v 0 0 0\nvn 0 0 1\nf 1//0 1//1 1//1\n").Message.Should().Be(
+            "OBJ line 3: the normal index 0 of the face corner '1//0' names no normal: an OBJ index counts from 1, "
+            + "or back from -1 for the last element read.");
         ReadFails("v 0 0 0\nf -2 1 1\nv 1 0 0\nv 2 0 0\n").Message.Should().Be(
             "OBJ line 2: the position index -2 of the face corner '-2' names no position: 1 were read before this line.");
     }

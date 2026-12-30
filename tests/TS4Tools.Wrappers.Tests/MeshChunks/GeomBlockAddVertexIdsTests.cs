@@ -232,9 +232,13 @@ public class GeomBlockAddVertexIdsTests
         var action = block.AddVertexIds;
 
         block.GetVertexIdState().Should().Be(GeomVertexIdState.HasVertexIdEntry);
-        action.Should().Throw<InvalidOperationException>().WithMessage(
-            "GEOM: VertexFormats already has a VertexID entry (entry 7). AddVertexIds adds the entry only to a GEOM " +
-            "that has none. Set the IDs with VertexIDElement.Id.");
+        // The message is built from the sentence of the state, as for every other refused state; the entry is at
+        // index 7 of the format list (counted from 0, and called an index).
+        action.Should().Throw<InvalidOperationException>().Which.Message.Should().Be(
+            "AddVertexIds adds no VertexID entry. The GEOM is a base mesh with a VertexID entry (at index 7 of its " +
+            "vertex formats). The vertex-ID tool gives every vertex a new ID in that entry, and AddVertexIds adds no " +
+            "second entry. Set the IDs with VertexIDElement.Id, or number them with GeomVertexIds.AddIdNumbers of " +
+            "TS4Tools.Morphs.");
         block.Serialize().ToArray().Should().Equal(data);
     }
 
@@ -248,7 +252,7 @@ public class GeomBlockAddVertexIdsTests
         var action = block.AddVertexIds;
 
         block.GetVertexIdState().Should().Be(GeomVertexIdState.NoVertexFormats);
-        action.Should().Throw<InvalidOperationException>().WithMessage(
+        action.Should().Throw<InvalidOperationException>().Which.Message.Should().Be(
             "AddVertexIds adds no VertexID entry. The GEOM has no vertex formats (a new GeomBlock has none). A format " +
             "list with the VertexID entry alone is a form that neither the game nor TS4 MorphMaker makes: MorphMaker " +
             "numbers only a base mesh read from a file, with more than 3 vertex formats. Load a base mesh GEOM.");
@@ -269,10 +273,11 @@ public class GeomBlockAddVertexIdsTests
             var action = block.AddVertexIds;
 
             block.GetVertexIdState().Should().Be(GeomVertexIdState.NotBaseMesh);
-            action.Should().Throw<InvalidOperationException>().WithMessage(
+            action.Should().Throw<InvalidOperationException>().Which.Message.Should().Be(
                 $"AddVertexIds adds no VertexID entry. The GEOM is not a base mesh: it has {usages.Length} vertex " +
                 "formats, and a base mesh has more than 3. The vertex-ID tool of TS4 MorphMaker numbers only a base " +
-                "mesh, and a morph mesh (position, normal and vertex ID) gets no new IDs.");
+                "mesh, and a morph mesh (position, normal and vertex ID) gets no new IDs. Give the base mesh GEOM " +
+                "instead.");
             block.Serialize().ToArray().Should().Equal(data);
         }
     }
@@ -290,10 +295,11 @@ public class GeomBlockAddVertexIdsTests
         var action = block.AddVertexIds;
 
         block.GetVertexIdState().Should().Be(GeomVertexIdState.SeveralWeightsEntries);
-        action.Should().Throw<InvalidOperationException>().WithMessage(
+        action.Should().Throw<InvalidOperationException>().Which.Message.Should().Be(
             "AddVertexIds adds no VertexID entry. The GEOM has 2 weights entries in its vertex formats. The VertexID " +
             "entry goes right after the weights entry, and the vertex-ID tool of TS4 MorphMaker fails for a GEOM with " +
-            "more than one; no game GEOM has such a list either.");
+            "more than one. No game GEOM has such a list, so this GEOM is not one that the game or MorphMaker makes. " +
+            "Give a base mesh GEOM with one weights entry or none.");
         block.Serialize().ToArray().Should().Equal(data);
     }
 
@@ -328,8 +334,8 @@ public class GeomBlockAddVertexIdsTests
             "The GEOM is a base mesh with no VertexID entry and no weights entry. AddVertexIds and the vertex-ID tool " +
             "add the entry at the end of the vertex formats.");
         new GeomBlock(Build(GeomBlock.Version14, GameOrderWithIds, [3, 4, 5])).DescribeVertexIdState().Should().Be(
-            "The GEOM is a base mesh with a VertexID entry (entry 7). The vertex-ID tool gives every vertex a new ID " +
-            "in that entry, and AddVertexIds adds no second entry.");
+            "The GEOM is a base mesh with a VertexID entry (at index 7 of its vertex formats). The vertex-ID tool " +
+            "gives every vertex a new ID in that entry, and AddVertexIds adds no second entry.");
     }
 
     [Fact]

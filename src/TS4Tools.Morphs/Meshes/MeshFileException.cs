@@ -13,13 +13,30 @@ namespace TS4Tools.Morphs.Meshes;
 /// <para>Only the readers set <see cref="Line"/> (<see cref="ObjReader"/>) and <see cref="Offset"/>
 /// (<see cref="Ms3dReader"/>). The writers and <see cref="MorphMeshImporter"/> work on data in memory and set
 /// neither.</para>
-/// <para>Numbers in the messages: a group, a GEOM of a group, a triangle, a vertex,
-/// a rig bone and an OBJ element (position, texture coordinate, normal) are counted from 1, in the order of the
-/// caller's list or of the file, so "group 1" is the first group. A message about a group of a mesh, a model or an
-/// export always gives its number. A quote of a name or a field of more than 40 characters keeps its first 20 and
-/// last 17 characters around "...". A value that the data stores as an index (an OBJ corner index, an MS3D group,
-/// triangle or joint index, the vertex index of a GEOM face, a parent bone index), a char index in a text, and a
-/// property path such as <c>Triangles[3]</c> keep the base of the data, and the message calls them an index.</para>
+/// <para>Numbers in messages. This is the one statement of the rule. It holds for every message of the library:
+/// this exception, and the <see cref="ArgumentException"/>, <see cref="ArgumentOutOfRangeException"/> and
+/// <see cref="InvalidOperationException"/> that its methods throw. The messages of the vertex-ID methods of
+/// <c>GeomBlock</c> (TS4Tools.Wrappers) follow it too.</para>
+/// <list type="bullet">
+/// <item><description>Counted from 1, in the order of the caller's list or of the file, so "group 1" is the first
+/// group: a group of a mesh, a model or an export; a GEOM of a group; a face of a GEOM; a vertex of a GEOM or of an
+/// MS3D model; a triangle of an MS3D model, or of an OBJ group (a face with four corners counts as two triangles);
+/// an MS3D vertex extra; an MS3D group, material or joint comment; a rig bone; an OBJ element (position, texture
+/// coordinate, normal); and a line of an OBJ file.</description></item>
+/// <item><description>Kept in the base that the data or the API gives it, and called an index: an OBJ corner index
+/// (from 1, or back from -1 for the last element); in MS3D the vertex index of a triangle, the group index of a
+/// triangle, the triangle index of a group, the material index of a group (-1 is none), a joint index (255 is none)
+/// and the index of a comment; the vertex index of a GEOM face; the parent bone index of a rig bone; the UV set index
+/// of an export (0 is the first set); the index of an entry in the vertex format list of a GEOM (from 0); and a char
+/// index in a text (from 0). A property path of <see cref="Ms3dWriter"/> such as <c>Triangles[3]</c> has the C#
+/// form of an index and counts from 0, as the list does. A property name such as <c>Bone1</c> is a
+/// name.</description></item>
+/// <item><description>Not counted: a count, a size in bytes, the byte offset in an MS3D file (from 0, as
+/// <see cref="Offset"/>), a version or a subversion, and a value of the data (a vertex ID, a flag, a start
+/// number).</description></item>
+/// </list>
+/// <para>A message about a group of a mesh, a model or an export always gives its number. A quote of a name or a
+/// field of more than 40 characters keeps its first 20 and last 17 characters around "...".</para>
 /// </remarks>
 public sealed class MeshFileException : Exception
 {
