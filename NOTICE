@@ -60,6 +60,12 @@ support tools for The Sims 4", and one under the name "TS4 CAS Mesh Tools":
     the Free Software Foundation, either version 3 of the License, or
     (at your option) any later version.
 
+The headers of some MorphMaker files name others. DMAP.cs thanks EA/SimGuruModSquad
+and Kuree, BOND.cs names Peter Jones (s3pe) as the origin of the BoneDelta format,
+and Geometry.cs says that it adapts parts of the article "A Vector Type for C#" by
+R. Potter on codeproject.com. TS4Tools ports code of these three files, in
+src/TS4Tools.Wrappers and src/TS4Tools.Morphs. README.md credits these names too.
+
 TS4Tools takes no game data, binaries or signing key from TS4 MorphMaker.
 
 ===============================================================================
