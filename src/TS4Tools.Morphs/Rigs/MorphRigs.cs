@@ -123,24 +123,27 @@ public static class MorphRigs
 
     /// <summary>
     /// Loads the rig of a species and an age (<see cref="GetRigName"/>) from the game. See
-    /// <see cref="FindAsync(string, string?, Action{string, Exception}?, CancellationToken)"/>.
+    /// <see cref="FindAsync(string, string?, Action{string, Exception}?, CancellationToken)"/>. The search runs on the
+    /// thread pool.
     /// </summary>
     /// <param name="species">The species.</param>
     /// <param name="ageGender">Exactly one age, with or without gender flags.</param>
     /// <param name="werewolf">True for a werewolf.</param>
     /// <param name="gameFolder">The game folder, or null to find the game install.</param>
     /// <param name="onUnreadable">Gets each folder or package that cannot be read and is skipped, with the error; or
-    /// null.</param>
-    /// <param name="cancellationToken">Cancels the search.</param>
+    /// null. The callback runs on a thread of the thread pool.</param>
+    /// <param name="cancellationToken">Cancels the search: the task is cancelled, also when the token was cancelled
+    /// before the call. A search with a cancelled token never answers null.</param>
     /// <returns>The rig, or null when no package of the folder holds it.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="species"/> or <paramref name="ageGender"/> has a
     /// value that <see cref="GetRigName"/> refuses. This check and the next one run before the task starts.</exception>
     /// <exception cref="ArgumentException"><paramref name="ageGender"/> or <paramref name="werewolf"/> has a value
     /// that <see cref="GetRigName"/> refuses.</exception>
-    /// <exception cref="DirectoryNotFoundException">There is no game folder. This exception and the next two come
+    /// <exception cref="DirectoryNotFoundException">There is no game folder. This exception and the next three come
     /// through the task, see the other overload.</exception>
     /// <exception cref="InvalidDataException">A package holds the rig and its data cannot be read.</exception>
     /// <exception cref="ResourceFormatException">The rig that was found cannot be read as a rig.</exception>
+    /// <exception cref="OperationCanceledException">The token was cancelled.</exception>
     public static Task<RigResource?> FindAsync(Species species, AgeGenderFlags ageGender, bool werewolf = false,
         string? gameFolder = null, Action<string, Exception>? onUnreadable = null,
         CancellationToken cancellationToken = default) =>
@@ -165,7 +168,8 @@ public static class MorphRigs
     /// rig, and the search then gives the older copy of a later package: give this callback to learn of each skip, as
     /// <c>ts4tools blender</c> does with its warning lines. The callback runs on a thread of the thread pool.</param>
     /// <param name="cancellationToken">Cancels the search: the task is cancelled, also when the token was cancelled
-    /// before the call.</param>
+    /// before the call. A search with a cancelled token never answers null: it gives the cancelled task, or the rig
+    /// when it read the rig before it saw the token.</param>
     /// <returns>The rig, or null when no package below the folder holds it.</returns>
     /// <exception cref="ArgumentException"><paramref name="rigName"/> is null, empty or only white space. This check
     /// runs before the task starts. The other exceptions come through the task.</exception>
@@ -177,13 +181,24 @@ public static class MorphRigs
     /// <exception cref="OperationCanceledException">The token was cancelled.</exception>
     public static Task<RigResource?> FindAsync(string rigName, string? gameFolder = null,
         Action<string, Exception>? onUnreadable = null, CancellationToken cancellationToken = default)
+        => FindInAsync(rigName,
+            () => GameRoots(gameFolder, GameInstallLocator.Find, Environment.GetEnvironmentVariable),
+            onUnreadable, cancellationToken);
+
+    /// <summary>
+    /// The search of <see cref="FindAsync(string, string?, Action{string, Exception}?, CancellationToken)"/> below
+    /// the folders that <paramref name="roots"/> gives. A test gives its own folders, and sees the thread that asks
+    /// for them.
+    /// </summary>
+    internal static Task<RigResource?> FindInAsync(string rigName, Func<IReadOnlyList<string>> roots,
+        Action<string, Exception>? onUnreadable, CancellationToken cancellationToken)
     {
         // The argument check runs before the task starts, as in the builders. The search runs on the thread pool, as
         // their work does: it looks for the game install and lists every folder below it before the first package
         // is opened, and a caller on a user interface thread must not wait for that. A token that is cancelled
         // before the start gives a cancelled task.
         var key = GetRigKey(rigName);
-        return Task.Run(() => FindAsync(rigName, key, gameFolder, onUnreadable, cancellationToken), cancellationToken);
+        return Task.Run(() => SearchAsync(rigName, key, roots, onUnreadable, cancellationToken), cancellationToken);
     }
 
     /// <summary>The folders to search: the game folder of the caller, or the roots of the game install.</summary>
@@ -210,12 +225,11 @@ public static class MorphRigs
         return install.Roots;
     }
 
-    private static async Task<RigResource?> FindAsync(string rigName, ResourceKey key, string? gameFolder,
-        Action<string, Exception>? onUnreadable, CancellationToken cancellationToken)
+    private static async Task<RigResource?> SearchAsync(string rigName, ResourceKey key,
+        Func<IReadOnlyList<string>> roots, Action<string, Exception>? onUnreadable, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var roots = GameRoots(gameFolder, GameInstallLocator.Find, Environment.GetEnvironmentVariable);
-        var packages = GamePackages.InGameOrder(roots.SelectMany(root => GamePackages.Below(root, onUnreadable)));
+        var packages = GamePackages.InGameOrder(roots().SelectMany(root => GamePackages.Below(root, onUnreadable)));
         foreach (var file in packages)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -248,6 +262,11 @@ public static class MorphRigs
                 return new RigResource(key, data.ToArray());
             }
         }
+
+        // This is the one place that answers "no package holds the rig". A search that was cancelled did not read
+        // every package, so it must not give that answer: the token is checked here, after the list of the folders
+        // and after the last package, whatever the place where the cancel came.
+        cancellationToken.ThrowIfCancellationRequested();
         return null;
     }
 }

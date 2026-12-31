@@ -199,30 +199,94 @@ public sealed class MorphRigsTests : IDisposable
     [Fact]
     public async Task FindAsync_SearchesOnTheThreadPool_NotOnTheThreadOfTheCaller()
     {
-        // A file that is no package is reported through the callback from the thread that searches.
-        Directory.CreateDirectory(Path.Combine(_temp, "Data", "Client"));
-        await File.WriteAllBytesAsync(Path.Combine(_temp, "Data", "Client", "ClientFullBuild0.package"), [1, 2, 3],
-            TestContext.Current.CancellationToken);
-        int caller = Environment.CurrentManagedThreadId;
-        var threads = new List<(int Id, bool Pool)>();
-        Task<RigResource?> task = null!;
+        // The search asks for its folders first, before it lists them and before it opens a package. The test gives
+        // the folders, so it sees the thread of that first step. (A callback for a package comes after an
+        // asynchronous read, which goes to the thread pool in any case, so it does not show where the search runs.)
+        int caller = 0, searcher = 0;
+        bool pool = false;
+        Task<RigResource?>? task = null;
+        Exception? failure = null;
         // A thread that is no pool thread makes the call, as a user interface thread does.
         var thread = new Thread(() =>
         {
-            caller = Environment.CurrentManagedThreadId;
-            task = MorphRigs.FindAsync("auRig", _temp, (_, _) =>
+            try
             {
-                lock (threads)
-                    threads.Add((Environment.CurrentManagedThreadId, Thread.CurrentThread.IsThreadPoolThread));
-            });
+                caller = Environment.CurrentManagedThreadId;
+                task = MorphRigs.FindInAsync("auRig", () =>
+                {
+                    searcher = Environment.CurrentManagedThreadId;
+                    pool = Thread.CurrentThread.IsThreadPoolThread;
+                    return [_temp];
+                }, null, CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
         });
         thread.Start();
         thread.Join();
 
-        (await task).Should().BeNull();
-        threads.Should().ContainSingle();
-        threads[0].Pool.Should().BeTrue();
-        threads[0].Id.Should().NotBe(caller);
+        failure.Should().BeNull();
+        (await task!).Should().BeNull();
+        pool.Should().BeTrue();
+        searcher.Should().NotBe(caller);
+    }
+
+    [Fact]
+    public async Task FindAsync_CancelledAtAnyStepOfTheSearch_IsCancelled_AndNeverAnswersNotFound()
+    {
+        // Each step that the test can see: the step that gives the folders (0), and the skip of each package that
+        // is no package (1 to n), for 1 to 3 packages. No package holds the rig, so a search that ran to its end
+        // would answer null.
+        int cases = 0;
+        var notCancelled = new List<string>();
+        for (int count = 1; count <= 3; count++)
+        {
+            string folder = Path.Combine(_temp, string.Create(CultureInfo.InvariantCulture, $"cancel{count}"));
+            Directory.CreateDirectory(Path.Combine(folder, "Data", "Client"));
+            for (int i = 0; i < count; i++)
+            {
+                await File.WriteAllBytesAsync(Path.Combine(folder, "Data", "Client", string.Create(CultureInfo.InvariantCulture, $"ClientFullBuild{i}.package")),
+                    [1, 2, 3], TestContext.Current.CancellationToken);
+            }
+
+            for (int step = 0; step <= count; step++)
+            {
+                using var cancel = new CancellationTokenSource();
+                int skips = 0;
+                var task = MorphRigs.FindInAsync("auRig", () =>
+                {
+                    if (step == 0)
+                        cancel.Cancel();
+                    return [folder];
+                }, (_, _) =>
+                {
+                    if (++skips == step)
+                        cancel.Cancel();
+                }, cancel.Token);
+
+                cases++;
+                try
+                {
+                    var rig = await task;
+                    notCancelled.Add(string.Create(CultureInfo.InvariantCulture, $"{count} packages, step {step}: {(rig is null ? "null" : "a rig")}"));
+                }
+                catch (OperationCanceledException)
+                {
+                    task.IsCanceled.Should().BeTrue();
+                    skips.Should().Be(step);
+                }
+            }
+
+            // Without a cancel the same folder answers null, after one skip for each package.
+            int all = 0;
+            (await MorphRigs.FindInAsync("auRig", () => [folder], (_, _) => all++, CancellationToken.None)).Should().BeNull();
+            all.Should().Be(count);
+        }
+
+        cases.Should().Be(9);
+        notCancelled.Should().BeEmpty();
     }
 
     [Theory]

@@ -2096,7 +2096,7 @@ Rigs:
   or null when no package does. `onUnreadable` gets each folder or package that it skips. A skipped package can hold
   the newer copy of the rig, so give `onUnreadable` when you must know that. The search runs on the thread pool, and so
   does `onUnreadable`. A wrong argument gives its exception before the task starts, and a token that is cancelled
-  gives a cancelled task. The task throws
+  gives a cancelled task, never null. The task throws
   `DirectoryNotFoundException` when there is no game folder, and `InvalidDataException` when a package holds the rig
   and its data cannot be read.
 - MorphMaker ships its rigs as files, and TS4Tools ships no game data. The 13 rig files of MorphMaker were compared with

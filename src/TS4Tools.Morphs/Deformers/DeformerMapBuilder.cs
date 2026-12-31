@@ -70,7 +70,8 @@ public static class DeformerMapBuilder
     /// </param>
     /// <param name="cancellationToken">Stops the build with an <see cref="OperationCanceledException"/>.</param>
     /// <returns>The two maps. Their <see cref="Resources.TypedResource.Data"/> is the bytes of the files.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="options"/>, its skin-tight base mesh or its skin-tight morph mesh is null.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="options"/>, its skin-tight base mesh or its skin-tight
+    /// morph mesh is null. This check and the checks of the next two exceptions run before the task starts.</exception>
     /// <exception cref="ArgumentException">The shape map and the normals map have the same key, or a mesh holds a
     /// group that is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException">
@@ -78,7 +79,7 @@ public static class DeformerMapBuilder
     /// <see cref="DeformerMapBuildOptions"/>).
     /// </exception>
     /// <exception cref="MorphBuildException">
-    /// The meshes give no map: only one robe mesh is given; a morph mesh has no normals; a base mesh and its morph mesh
+    /// This exception comes through the task. The meshes give no map: only one robe mesh is given; a morph mesh has no normals; a base mesh and its morph mesh
     /// have another number of vertices or faces (the message gives both counts, and the group counts when they differ
     /// too), or other faces with another number of normals; a face corner of a base mesh has no texture coordinate or
     /// normal, or one of a morph mesh names no normal; or the morph meshes do not differ from the base meshes in the
