@@ -1,0 +1,211 @@
+// Source: legacy_references/TS4MorphMaker/src/Form1.cs lines 290-321 (GetTS4Rig: the file name of the rig of a
+// species and an age) and lines 323-357 (SelectRig: which of those rigs a species and an age use), with the list of
+// rigs of the bone delta tab at lines 187-199.
+//
+// MorphMaker reads its rigs from .grannyrig files that it ships. TS4Tools ships no game data (DECISIONS.md D-0027), so
+// this class gives the name of the game rig that each file is a copy of, and FindAsync loads that rig from the game.
+// Each file was compared with the rigs of the game of December 2026 (game version 1.130.87.1020) by the positions and
+// orientations of its bones: S4_Adult -> auRig, S4_Child -> cuRig, S4_Toddler -> puRig, S4_Infant -> iuRig,
+// S4_AdultCat -> acRig, S4_AdultDog -> adRig, S4_AdultLittleDog -> alRig, S4_AdultHorse -> ahRig, S4_ChildCat ->
+// ccRig, S4_ChildDog -> cdRig, S4_ChildHorse -> chRig, S4_AdultFox -> axRig and S4_Werewolf -> suRig. The fox and the
+// werewolf files have the same bytes as the game rig; each other file has the same bones as its game rig and is
+// nearer to it than to any other game rig, with small differences in some values (an older game version).
+//
+// Planned differences from legacy:
+// - The species are the ones of the game (TS4Tools.Wrappers.Species). MorphMaker has its own enum, in which 4 is
+//   LittleDog (the game's SmallDog) and 5 is Werewolf, where the game has Fox. A werewolf is a human with the
+//   werewolf flag here. GetTS4Rig gives the werewolf rig for it (line 299-302), and SelectRig the human rig of the
+//   age; this class gives the werewolf rig, because it is the one with the bones of a werewolf.
+// - MorphMaker ships the fox rig and has no species for it. Fox gives axRig here, for every age, as foxes have one
+//   age in the game.
+// - SelectRig compares the age with one value. This class takes AgeGenderFlags with exactly one age bit (gender bits
+//   do not matter), because a set of ages has no one rig, and refuses Species.Invalid, which SelectRig gives the human
+//   rig.
+
+using TS4Tools.FileTable;
+using TS4Tools.Morphs.Meshes;
+using TS4Tools.Package;
+using TS4Tools.Wrappers;
+using TS4Tools.Wrappers.CasPartResource;
+using TS4Tools.Wrappers.Hashing;
+
+namespace TS4Tools.Morphs.Rigs;
+
+/// <summary>
+/// The rig that TS4 MorphMaker uses for a species and an age, and a way to load it from the game.
+/// </summary>
+/// <remarks>
+/// The morph builders take the rig from the caller (DECISIONS.md D-0027); this class is a help to find it.
+/// </remarks>
+public static class MorphRigs
+{
+    private const AgeGenderFlags AgeMask = AgeGenderFlags.Baby | AgeGenderFlags.Toddler | AgeGenderFlags.Child |
+        AgeGenderFlags.Teen | AgeGenderFlags.YoungAdult | AgeGenderFlags.Adult | AgeGenderFlags.Elder |
+        AgeGenderFlags.Infant;
+
+    private const AgeGenderFlags KnownFlags = AgeMask | AgeGenderFlags.Male | AgeGenderFlags.Female;
+
+    /// <summary>
+    /// The name of the game rig for a species and an age, for example <c>auRig</c> for an adult human.
+    /// </summary>
+    /// <param name="species">The species.</param>
+    /// <param name="ageGender">Exactly one age, with or without gender flags.</param>
+    /// <param name="werewolf">True for a werewolf: a human of age teen, young adult, adult or elder.</param>
+    /// <returns>
+    /// Human: <c>iuRig</c> (infant), <c>puRig</c> (toddler), <c>cuRig</c> (child), else <c>auRig</c> (also for a baby,
+    /// as in MorphMaker); a werewolf <c>suRig</c>. Dog: <c>cdRig</c> (child), else <c>adRig</c>. Small dog:
+    /// <c>cdRig</c> (child, the rig of a puppy), else <c>alRig</c>. Cat: <c>ccRig</c> (child), else <c>acRig</c>.
+    /// Horse: <c>chRig</c> (child), else <c>ahRig</c>. Fox: <c>axRig</c>.
+    /// </returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="species"/> is <see cref="Species.Invalid"/> or no
+    /// value of the enum, or <paramref name="ageGender"/> has a flag that is no value of the enum.</exception>
+    /// <exception cref="ArgumentException"><paramref name="ageGender"/> has no age or more than one, or
+    /// <paramref name="werewolf"/> is true for another species than a human or for an age below teen.</exception>
+    // Source: Form1.cs lines 323-357 (SelectRig) and 299-302 (the werewolf rig)
+    public static string GetRigName(Species species, AgeGenderFlags ageGender, bool werewolf = false)
+    {
+        if (species == Species.Invalid || !Enum.IsDefined(species))
+            throw new ArgumentOutOfRangeException(nameof(species), species, "The species has no rig.");
+        if ((ageGender & ~KnownFlags) != 0)
+        {
+            uint flags = (uint)ageGender;
+            throw new ArgumentOutOfRangeException(nameof(ageGender), ageGender,
+                MessageText.Format($"0x{flags:X8} has flags that are no value of AgeGenderFlags."));
+        }
+        var age = ageGender & AgeMask;
+        if (age == 0 || ((uint)age & ((uint)age - 1)) != 0)
+        {
+            uint flags = (uint)ageGender;
+            throw MessageText.ArgumentError(
+                $"0x{flags:X8} must have exactly one age flag, because each age has its own rig.", nameof(ageGender));
+        }
+
+        if (werewolf)
+        {
+            if (species != Species.Human)
+                throw new ArgumentException("Only a human can be a werewolf.", nameof(werewolf));
+            if (age is not (AgeGenderFlags.Teen or AgeGenderFlags.YoungAdult or AgeGenderFlags.Adult or AgeGenderFlags.Elder))
+                throw new ArgumentException("A werewolf is a teen, a young adult, an adult or an elder.", nameof(werewolf));
+            return "suRig";
+        }
+
+        bool child = age == AgeGenderFlags.Child;
+        return species switch
+        {
+            Species.Cat => child ? "ccRig" : "acRig",
+            Species.Dog => child ? "cdRig" : "adRig",
+            Species.SmallDog => child ? "cdRig" : "alRig",
+            Species.Horse => child ? "chRig" : "ahRig",
+            Species.Fox => "axRig",
+            _ => age switch
+            {
+                AgeGenderFlags.Infant => "iuRig",
+                AgeGenderFlags.Toddler => "puRig",
+                AgeGenderFlags.Child => "cuRig",
+                _ => "auRig",
+            },
+        };
+    }
+
+    /// <summary>
+    /// The key of a game rig: type 0x8EAF13DE, group 0, and the FNV-64 hash of the name in lower case as the
+    /// instance, as the game stores its rigs.
+    /// </summary>
+    /// <param name="rigName">The rig name, for example <c>auRig</c>.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="rigName"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="rigName"/> is empty or only white space.</exception>
+    public static ResourceKey GetRigKey(string rigName)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(rigName);
+        return new ResourceKey(RigResource.TypeId, 0, FnvHash.Fnv64Lower(rigName));
+    }
+
+    /// <summary>
+    /// Loads the rig of a species and an age (<see cref="GetRigName"/>) from the game. See
+    /// <see cref="FindAsync(string, string?, Action{string, Exception}?, CancellationToken)"/>.
+    /// </summary>
+    /// <param name="species">The species.</param>
+    /// <param name="ageGender">Exactly one age, with or without gender flags.</param>
+    /// <param name="werewolf">True for a werewolf.</param>
+    /// <param name="gameFolder">The game folder, or null to find the game install.</param>
+    /// <param name="onUnreadable">Gets each folder or package that cannot be read and is skipped, with the error; or
+    /// null.</param>
+    /// <param name="cancellationToken">Cancels the search.</param>
+    /// <returns>The rig, or null when no package of the folder holds it.</returns>
+    public static Task<RigResource?> FindAsync(Species species, AgeGenderFlags ageGender, bool werewolf = false,
+        string? gameFolder = null, Action<string, Exception>? onUnreadable = null,
+        CancellationToken cancellationToken = default) =>
+        FindAsync(GetRigName(species, ageGender, werewolf), gameFolder, onUnreadable, cancellationToken);
+
+    /// <summary>
+    /// Loads a game rig by its name from the packages below a game folder, in the order of the game: the copy of a
+    /// delta build (<c>*DeltaBuild*.package</c>) wins over the copy of a full build, as for <c>ts4tools blender</c>.
+    /// The packages are opened read-only.
+    /// </summary>
+    /// <param name="rigName">The rig name, for example <c>auRig</c>.</param>
+    /// <param name="gameFolder">The game folder, or null to find the game install (<see cref="GameInstallLocator"/>:
+    /// the variable <c>TS4TOOLS_GAME_DIR</c>, then Steam, the EA app and the default folders).</param>
+    /// <param name="onUnreadable">Gets each folder or package that cannot be read and is skipped, with the error; or
+    /// null. A package that is not a valid package is skipped too.</param>
+    /// <param name="cancellationToken">Cancels the search.</param>
+    /// <returns>The rig, or null when no package below the folder holds it.</returns>
+    /// <exception cref="ArgumentException"><paramref name="rigName"/> is null, empty or only white space.</exception>
+    /// <exception cref="DirectoryNotFoundException"><paramref name="gameFolder"/> is not a folder, or it is null and
+    /// no game install was found.</exception>
+    /// <exception cref="InvalidDataException">A package holds the rig and its data cannot be read. The search stops,
+    /// because a later package holds an older copy.</exception>
+    /// <exception cref="ResourceFormatException">The rig that was found cannot be read as a rig.</exception>
+    public static async Task<RigResource?> FindAsync(string rigName, string? gameFolder = null,
+        Action<string, Exception>? onUnreadable = null, CancellationToken cancellationToken = default)
+    {
+        var key = GetRigKey(rigName);
+        IReadOnlyList<string> roots;
+        if (gameFolder is not null)
+        {
+            if (!Directory.Exists(gameFolder))
+                throw new DirectoryNotFoundException(MessageText.Format($"The game folder {gameFolder} does not exist."));
+            roots = [gameFolder];
+        }
+        else
+        {
+            var install = GameInstallLocator.Find() ?? throw new DirectoryNotFoundException(MessageText.Format(
+                $"No game install was found. Give the game folder, or set {GameInstallLocator.EnvironmentVariable}."));
+            roots = install.Roots;
+        }
+
+        var packages = GamePackages.InGameOrder(roots.SelectMany(root => GamePackages.Below(root, onUnreadable)));
+        foreach (var file in packages)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            DbpfPackage package;
+            try
+            {
+                package = await DbpfPackage.OpenAsync(file, readWrite: false, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is PackageFormatException or IOException or UnauthorizedAccessException)
+            {
+                onUnreadable?.Invoke(file, ex);
+                continue;
+            }
+
+            await using (package.ConfigureAwait(false))
+            {
+                if (package.Find(key) is not { } entry)
+                    continue;
+                ReadOnlyMemory<byte> data;
+                try
+                {
+                    data = await package.GetResourceDataAsync(entry, cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PackageFormatException
+                                               or InvalidDataException)
+                {
+                    throw new InvalidDataException(MessageText.Format(
+                        $"{file} holds the rig {MessageText.Quote(rigName)}, and its data cannot be read: {ex.Message}"), ex);
+                }
+                return new RigResource(key, data.ToArray());
+            }
+        }
+        return null;
+    }
+}
