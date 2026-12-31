@@ -98,61 +98,21 @@ public static class DeformerMapImageConverter
 
             int pixelSize = scan.RobeChannel == RobeChannel.Present ? 6 : 3;
 
-            if (!scan.IsCompressed)
+            // A compressed line is decoded first (legacy lines 353-416, now DeformerMapResource.DecodeRunLengthLine,
+            // which Uncompress shares), and then read as an uncompressed line.
+            var px = scan.IsCompressed
+                ? DeformerMapResource.DecodeRunLengthLine(scan, width, pixelSize, row)
+                : scan.UncompressedPixels;
+            if (px.Length < width * pixelSize)
+                throw new InvalidDataException($"Scan line {row} has too little pixel data.");
+
+            for (int j = 0; j < width; j++)
             {
-                var px = scan.UncompressedPixels;
-                if (px.Length < width * pixelSize)
-                    throw new InvalidDataException($"Scan line {row} has too little pixel data.");
-
-                for (int j = 0; j < width; j++)
-                {
-                    int o = j * pixelSize;
-                    skin[destSkin++] = px[o];
-                    skin[destSkin++] = px[o + 1];
-                    skin[destSkin++] = px[o + 2];
-                    WriteRobe(scan.RobeChannel, robe, ref destRobe, px, o);
-                }
-            }
-            else
-            {
-                if (scan.NumIndexes < 2 || scan.PixelPosIndexes.Length < scan.NumIndexes || scan.DataPosIndexes.Length < scan.NumIndexes)
-                    throw new InvalidDataException($"Scan line {row} has an invalid index table.");
-
-                var rle = scan.RleArrayOfPixels;
-                for (int j = 0; j < width; j++)
-                {
-                    // Cache increment for indexing in pixel space (1 entry was added for the remainder of the division)
-                    uint step = 1U + (uint)(width / (scan.NumIndexes - 1));
-                    uint idx = (uint)j / step;
-                    if (idx >= scan.NumIndexes)
-                        throw new InvalidDataException($"Scan line {row} index out of range.");
-
-                    uint pixelPosX = scan.PixelPosIndexes[idx];
-                    uint dataPos = (uint)scan.DataPosIndexes[idx] * (uint)(pixelSize + 1); // +1 for the run length byte
-                    if (dataPos >= rle.Length)
-                        throw new InvalidDataException($"Scan line {row} data position out of range.");
-
-                    uint runLength = rle[dataPos];
-
-                    // Unwind runs until the run covering pixel j is found
-                    while (j >= pixelPosX + runLength)
-                    {
-                        pixelPosX += runLength;
-                        dataPos += (uint)(1 + pixelSize);
-                        if (dataPos >= rle.Length)
-                            throw new InvalidDataException($"Scan line {row} run data is truncated.");
-                        runLength = rle[dataPos];
-                    }
-
-                    uint pixelStart = dataPos + 1;
-                    if (pixelStart + (uint)pixelSize > rle.Length)
-                        throw new InvalidDataException($"Scan line {row} pixel data is truncated.");
-
-                    skin[destSkin++] = rle[pixelStart];
-                    skin[destSkin++] = rle[pixelStart + 1];
-                    skin[destSkin++] = rle[pixelStart + 2];
-                    WriteRobe(scan.RobeChannel, robe, ref destRobe, rle, (int)pixelStart);
-                }
+                int o = j * pixelSize;
+                skin[destSkin++] = px[o];
+                skin[destSkin++] = px[o + 1];
+                skin[destSkin++] = px[o + 2];
+                WriteRobe(scan.RobeChannel, robe, ref destRobe, px, o);
             }
         }
 

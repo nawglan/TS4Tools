@@ -80,7 +80,7 @@ namespace TS4Tools.Wrappers.CasPartResource;
 /// (<see cref="ScanLine.OtherFlag"/>).</item>
 /// </list>
 /// </remarks>
-public sealed class DeformerMapResource : TypedResource
+public sealed partial class DeformerMapResource : TypedResource
 {
     /// <summary>Type ID for Deformer Map resources.</summary>
     public const uint TypeId = 0xDB43E069;
