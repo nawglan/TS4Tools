@@ -1748,7 +1748,8 @@ when Blender did not finish within the time limit.
   package that holds the key but cannot give its data is an error: a copy in a later package is an older copy. An
   empty entry is the record with which a delta build removes a resource: the search of the folder stops there with a
   `note:` line, and the resource counts as not found. In a package file that the command line names, an empty entry
-  counts as no entry. Data under the key of a rig that is no rig with bones is an error that names the package.
+  counts as no entry. A file that the command line names and that also lies below a folder of the search is read
+  again there, as a package of that folder. Data under the key of a rig that is no rig with bones is an error that names the package.
 - Stop (CLI). For `blender`, Ctrl+C, Ctrl+\, SIGTERM and SIGHUP cancel the run, and a cancelled run stops Blender.
   A second one of them ends the tool at once. Every other command behaves as in the released versions: Ctrl+C and
   Ctrl+\ cancel the run each time, and SIGTERM or SIGHUP end the tool by the signal. The Blender run of `export`,
@@ -2025,7 +2026,7 @@ Deformer map:
   morph mesh with another number of vertices or faces (the message gives both counts, and the group counts when they
   differ too), a morph that moves no pixel of the map by 0.00005 or more (MorphMaker writes a map with no data and
   a `MinCol` above `MaxCol` then), and a mesh pair in which the difference of a position or a normal is not a finite
-  number or is larger than about 1.7e38, half of the largest float (MorphMaker writes a map with an infinite range
+  number, or gives a delta of the map that is larger than about 1.7e38, half of the largest float (MorphMaker writes a map with an infinite range
   then, of which no byte decodes to a number).
 - The byte of a pixel is the byte whose value `SkintightMinVal + byte * SkintightDelta / 255` is nearest to the delta,
   so a delta reads back within half a step (`SkintightDelta / 255`). A delta of at most 0.0001 is 0x80, the byte of

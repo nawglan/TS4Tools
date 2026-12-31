@@ -372,7 +372,7 @@ public sealed class MorphRigsTests : IDisposable
         string file = Path.Combine(_temp, "Data", "Client", "ClientDeltaBuild0.package");
         string start = string.Create(CultureInfo.InvariantCulture,
             $"{file} holds {data.Length} bytes under the key of the rig auRig that are no rig with bones");
-        const string End = " (a later package holds an older copy, so the search stops; repair or replace the file)";
+        const string End = " (a later package holds an older copy, so the search stops: repair or replace the file)";
 
         var act = () => MorphRigs.FindAsync("auRig", _temp);
 
@@ -432,7 +432,7 @@ public sealed class MorphRigsTests : IDisposable
             {
                 bool named = ex.Message.StartsWith(string.Create(CultureInfo.InvariantCulture,
                         $"/game/x.package holds {data.Length} bytes under the key of the rig auRig that are no rig with bones"), StringComparison.Ordinal)
-                    && ex.Message.EndsWith("so the search stops; repair or replace the file)", StringComparison.Ordinal);
+                    && ex.Message.EndsWith("so the search stops: repair or replace the file)", StringComparison.Ordinal);
                 if (!named)
                     wrong.Add(ex.Message);
                 else if (ex.InnerException is null)
@@ -484,7 +484,7 @@ public sealed class MorphRigsTests : IDisposable
         // The older copy of the full build is not taken.
         (await act.Should().ThrowAsync<InvalidDataException>())
             .Which.Message.Should().Contain("ClientDeltaBuild0.package").And.Contain("holds the rig auRig")
-            .And.Contain("a later package holds an older copy, so the search stops; repair or replace the file");
+            .And.Contain("a later package holds an older copy, so the search stops: repair or replace the file");
     }
 
     [Fact]

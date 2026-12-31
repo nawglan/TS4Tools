@@ -87,7 +87,8 @@ internal static class BlenderCommand
         bones. An empty entry is the record with which a delta build of the game removes a
         resource: the search of a folder stops at it with a note, and the clip, rig or clip header
         counts as not found there. In a package file that you give, an empty entry counts as no
-        entry, and the search goes on. A --rigs or --base path that does not exist is an error. An
+        entry, and the search goes on. A file that you give and that also lies below a folder of
+        the search is read again there, as a package of that folder. A --rigs or --base path that does not exist is an error. An
         armature in rest position is read in pose position, a solo NLA track is read with solo
         turned off, and a scene with time stretching is read without it, each with a warning. A
         pose that differs from the keys of the action (an NLA strip that Blender blends in, a
@@ -237,14 +238,14 @@ internal static class BlenderCommand
             .ConfigureAwait(false);
         var inputs = RigsPackages(args, sources).Prepend(rigFrom);
         CheckNotAnInput(output, clipFrom is null ? inputs : inputs.Prepend(clipFrom));
-        var rigResource = ReadRig(rig, rigFrom, rigData, context);
+        var rigResource = ReadRig(rig, rigFrom, rigData, ofClipPackage: clipPackage is not null && rigFrom == clipPackage, context);
         ClipAnimation animation;
         try
         {
             animation = animate(rigResource);
         }
-        // ClipAnimation throws InvalidDataException and NotSupportedException, and ResourceFormatException for a
-        // rig that it cannot use.
+        // ClipAnimation throws InvalidDataException and NotSupportedException. The clip reader throws
+        // ResourceFormatException for clip data that it cannot read.
         catch (Exception ex) when (ex is NotSupportedException or InvalidDataException or ResourceFormatException)
         {
             throw new CliException($"{what}: {context.Redactor.Redact(ex.Message)}");
@@ -260,14 +261,19 @@ internal static class BlenderCommand
 
     /// <summary>
     /// The rig that the data gives. The RIG reader throws for data that starts as a rig and does not fit, and it
-    /// keeps other data that is no rig as raw Granny data with no bone, so that an editor can open and save it. A
-    /// .blend of such data has no bone, so both kinds, and a rig with no bone, are refused here with one message that
-    /// names the package. No legacy equivalent: s4pe has no such export. MorphRigs.ReadRig has the same rule for the
+    /// keeps other data that is no rig as raw Granny data with no bone, so that an editor can open and save it.
+    /// ClipAnimation refuses raw Granny data with a message that names no package, and it takes a rig with no bone,
+    /// which gives a .blend with no bone. All three kinds are refused here with one message that names the package. No legacy equivalent: s4pe has no such export. MorphRigs.ReadRig has the same rule for the
     /// library.
     /// </summary>
     /// <exception cref="CliException">The data is no rig with bones.</exception>
-    private static RigResource ReadRig(RigRef rig, string package, byte[] data, CliContext context)
+    private static RigResource ReadRig(RigRef rig, string package, byte[] data, bool ofClipPackage, CliContext context)
     {
+        // The next step depends on the place of the data. The package of the clip is read before every --rigs path,
+        // so --rigs cannot help there.
+        string next = ofClipPackage
+            ? "the package of the clip is read first for the rig, before each --rigs path: repair or remove that entry, or export the clip from a package that does not hold the rig"
+            : "the search stops at the first package that holds the key, because a later package of a folder holds an older copy: repair or replace the file, or give a package that holds a good copy before it with --rigs";
         string detail = "";
         try
         {
@@ -280,7 +286,7 @@ internal static class BlenderCommand
             detail = $": {context.Redactor.Redact(ex.Message)}";
         }
         throw new CliException(string.Create(CultureInfo.InvariantCulture,
-            $"rig {rig.Label} ({KeyFormat.Compact(rig.Key)}): {package} holds {data.Length} bytes under that key that are no rig with bones{detail} (a later package holds an older copy, so the search stops; repair or replace the file, or give a package that holds a good copy with --rigs)"));
+            $"rig {rig.Label} ({KeyFormat.Compact(rig.Key)}): {package} holds {data.Length} bytes under that key that are no rig with bones{detail} ({next})"));
     }
 
     private static async Task<int> ExportRigAsync(ParsedArgs args, CliContext context, Sources sources)
@@ -340,7 +346,8 @@ internal static class BlenderCommand
             context.Warn($"no clip header {KeyFormat.Compact(headerKey)} was found for the clip, so the output has none");
         // With --force the output would replace an input: the package of the clip or of its header (a game package
         // when the clip came from the game), or a package of a --base path.
-        var inputs = ListPaths(args.Get("--base")).SelectMany(b => sources.Of(b, "--base")).Prepend(found.Package);
+        var inputs = ListPaths(args.Get("--base")).SelectMany(b => sources.Of(b, "--base")).Select(l => l.File)
+            .Prepend(found.Package);
         if (headerFound is { } h)
             inputs = inputs.Append(h.Package);
         CheckNotAnInput(output, inputs);
@@ -479,7 +486,7 @@ internal static class BlenderCommand
 
     /// <summary>Where the base clip of an import was found, and the packages that can hold its clip header, in the
     /// order to look at them.</summary>
-    private sealed record BaseClip(string Package, byte[] Data, IEnumerable<string> HeaderPackages);
+    private sealed record BaseClip(string Package, byte[] Data, IEnumerable<Listed> HeaderPackages);
 
     /// <summary>
     /// The base clip of an import: from <paramref name="package"/>, else from each <c>--base</c> path in order, else,
@@ -488,10 +495,8 @@ internal static class BlenderCommand
     private static async Task<BaseClip> FindBaseClipAsync(string package, ResourceKey key, ParsedArgs args,
         CliContext context, Sources sources)
     {
-        // <package> is in the list of the search for the clip header too (HeaderPackages).
-        sources.Given(package);
         if (await ReadFromPackageAsync(package, key, context.CancellationToken).ConfigureAwait(false) is { } data)
-            return new BaseClip(package, data, [package]);
+            return new BaseClip(package, data, [Listed.Given(package)]);
 
         string where = $"clip {KeyFormat.Compact(key)}";
         List<string> searched = [package];
@@ -530,19 +535,24 @@ internal static class BlenderCommand
     /// other packages are not searched, so that a clip with no header does not open every package of the game. The
     /// folders are not walked again: the list of each one is the list of the search for the clip.
     /// </summary>
-    private static IEnumerable<string> HeaderPackages(string package, string clipPackage, IReadOnlyList<string> folders,
+    private static IEnumerable<Listed> HeaderPackages(string package, string clipPackage, IReadOnlyList<string> folders,
         Sources sources)
     {
         var clipFull = Path.GetFullPath(clipPackage);
         var headers = folders.SelectMany(sources.Below).Where(GamePackages.IsClipHeaderPackage)
             .Where(f => !string.Equals(Path.GetFullPath(f), clipFull, StringComparison.Ordinal));
-        return GamePackages.InGameOrder([.. headers, clipPackage]).Prepend(package).Distinct(StringComparer.Ordinal);
+        // <package> is a file that the command line names. With no folder, the package of the clip is a file of
+        // --base, which the command line names too. The packages of a folder keep the rule of a folder, also when
+        // one of them is <package>: it is then in the list two times, one time under each rule.
+        bool clipGiven = folders.Count == 0;
+        var rest = GamePackages.InGameOrder([.. headers, clipPackage]).Select(f => new Listed(f, clipGiven));
+        return rest.Prepend(Listed.Given(package)).Distinct();
     }
 
     /// <summary>The first clip header with the key in <paramref name="packages"/>, parsed, and its package, or null when
     /// none has one.</summary>
     private static async Task<(string Package, ClipHeaderResource Resource)?> ReadHeaderAsync(ResourceKey key,
-        IEnumerable<string> packages, CliContext context, Sources sources)
+        IEnumerable<Listed> packages, CliContext context, Sources sources)
     {
         if (await FindInPackagesAsync(packages, key, context, sources).ConfigureAwait(false) is not { } found)
             return null;
@@ -770,7 +780,7 @@ internal static class BlenderCommand
 
     /// <summary>Every package file of each <c>--rigs</c> path.</summary>
     private static IEnumerable<string> RigsPackages(ParsedArgs args, Sources sources) =>
-        ListPaths(args.Get("--rigs")).SelectMany(r => sources.Of(r, "--rigs"));
+        ListPaths(args.Get("--rigs")).SelectMany(r => sources.Of(r, "--rigs")).Select(l => l.File);
 
     private static TimeSpan ParseTimeout(ParsedArgs args)
     {
@@ -875,20 +885,6 @@ internal static class BlenderCommand
 
         private readonly HashSet<string> _warned = new(StringComparer.Ordinal);
 
-        private readonly HashSet<string> _given = new(StringComparer.Ordinal);
-
-        /// <summary>Records a package file that the command line names (<c>&lt;package&gt;</c>, or a file of
-        /// <c>--rigs</c> or <c>--base</c>), and returns it.</summary>
-        public string Given(string file)
-        {
-            _given.Add(Path.GetFullPath(file));
-            return file;
-        }
-
-        /// <summary>True for a package file that the command line names. Such a file is read as it is: it is not
-        /// one of the packages of a folder that the game reads in its order.</summary>
-        public bool IsGiven(string file) => _given.Contains(Path.GetFullPath(file));
-
         /// <summary>The game install, or null when there is none.</summary>
         public GameInstall? Game => _game.Value;
 
@@ -917,18 +913,32 @@ internal static class BlenderCommand
         /// <summary>The packages of one path of a list option (<c>--rigs</c>, <c>--base</c>): the path itself when it
         /// is a file, read as it is, else the packages below the folder (<see cref="Below"/>).</summary>
         /// <exception cref="CliException">The path does not exist.</exception>
-        public IReadOnlyList<string> Of(string path, string option)
+        public IReadOnlyList<Listed> Of(string path, string option)
         {
             if (Directory.Exists(path))
-                return Below(path);
+                return Listed.InFolder(Below(path));
             if (File.Exists(path))
-                return [Given(path)];
+                return [Listed.Given(path)];
             throw new CliException($"{option} path not found: {path}");
         }
 
         /// <summary>The packages below each of <see cref="GameInstall.Roots"/>, in the order of the game.</summary>
-        public IReadOnlyList<string> OfGame(GameInstall install) =>
-            install.Roots.Count == 1 ? Below(install.Roots[0]) : GamePackages.InGameOrder(install.Roots.SelectMany(Below));
+        public IReadOnlyList<Listed> OfGame(GameInstall install) => Listed.InFolder(
+            install.Roots.Count == 1 ? Below(install.Roots[0]) : GamePackages.InGameOrder(install.Roots.SelectMany(Below)));
+    }
+
+    /// <summary>
+    /// One package of a list to search. <paramref name="AsGiven"/> is true for a package file that the command line
+    /// names (<c>&lt;package&gt;</c>, or a file of <c>--rigs</c> or <c>--base</c>): it is read as it is. It is false for
+    /// a package that the tool found below a folder: such a package is one of those that the game reads in its
+    /// order, and an empty entry in it removes the resource. The rule belongs to the place in the list and not to the
+    /// file: a file that is named and that also lies below a folder of the list is searched under each rule in turn.
+    /// </summary>
+    private readonly record struct Listed(string File, bool AsGiven)
+    {
+        public static Listed Given(string file) => new(file, true);
+
+        public static IReadOnlyList<Listed> InFolder(IEnumerable<string> files) => [.. files.Select(f => new Listed(f, false))];
     }
 
     /// <summary>The data of the resource with the key in the package (the package must be valid), or null. An entry
@@ -952,15 +962,15 @@ internal static class BlenderCommand
     /// with which a delta build removes a resource of the game (the compression label 0xFFE0, <c>Compressor.DeletedRecordCompressionType</c>):
     /// the search stops there too and answers null, with a note line, because the game has no such resource and the
     /// copy of a later package is the one that was removed. This holds for the packages of a folder. A package that
-    /// the command line names (<see cref="Sources.IsGiven"/>) is read as it is: an empty entry there counts as no
+    /// the command line names (<see cref="Listed.AsGiven"/>) is read as it is: an empty entry there counts as no
     /// entry, and the search goes on. No legacy equivalent: s4pe reads one package.
     /// </summary>
     /// <exception cref="CliException">A package holds the key, and its data cannot be read.</exception>
-    private static async Task<(string Package, byte[] Data)?> FindInPackagesAsync(IEnumerable<string> packages,
+    private static async Task<(string Package, byte[] Data)?> FindInPackagesAsync(IEnumerable<Listed> packages,
         ResourceKey key, CliContext context, Sources sources)
     {
         var ct = context.CancellationToken;
-        foreach (var file in packages)
+        foreach (var (file, asGiven) in packages)
         {
             ct.ThrowIfCancellationRequested();
             DbpfPackage package;
@@ -992,7 +1002,7 @@ internal static class BlenderCommand
                     {
                         // A package that the command line names is read as it is, as ReadFromPackageAsync reads it:
                         // an empty entry there is no clip, rig or header, and the search goes on.
-                        if (sources.IsGiven(file))
+                        if (asGiven)
                             continue;
                         context.Err.WriteLine(
                             $"note: {file} removes {KeyFormat.Compact(key)} (its entry is empty), so the search of its folder stops there: a later package of the folder can only hold the copy that was removed");
@@ -1004,7 +1014,7 @@ internal static class BlenderCommand
                                                or InvalidDataException)
                 {
                     throw new CliException(
-                        $"{file} holds {KeyFormat.Compact(key)}, but its data cannot be read: {context.Redactor.Redact(ex.Message)} (a later package holds an older copy, so the search stops; repair or replace the file, or give a package that holds a good copy)");
+                        $"{file} holds {KeyFormat.Compact(key)}, but its data cannot be read: {context.Redactor.Redact(ex.Message)} (a later package holds an older copy, so the search stops: repair or replace the file, or give a package that holds a good copy)");
                 }
             }
         }

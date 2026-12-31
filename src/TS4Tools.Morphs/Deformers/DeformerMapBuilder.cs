@@ -83,7 +83,7 @@ public static class DeformerMapBuilder
     /// have another number of vertices or faces (the message gives both counts, and the group counts when they differ
     /// too), or other faces with another number of normals; a face corner of a base mesh has no texture coordinate or
     /// normal, or one of a morph mesh names no normal; the difference of a position or of a normal between a base
-    /// mesh and its morph mesh is not a finite number, or is larger than half of the largest float; or the morph meshes do not differ from the base meshes in the
+    /// mesh and its morph mesh is not a finite number, or gives a delta of the map that is larger than half of the largest float; or the morph meshes do not differ from the base meshes in the
     /// area of the map.
     /// </exception>
     /// <remarks>
@@ -96,8 +96,8 @@ public static class DeformerMapBuilder
     /// morph normal of the same index (MorphMaker mixes the index spaces when the morph has other normal indices).</item>
     /// <item>A face corner at most half a pixel left of the seam (texture coordinate U 0.5) counts as a corner on the
     /// seam, so that the faces at the centre line of a body keep their deltas (MorphMaker drops them, issue #410).</item>
-    /// <item>A difference between a base mesh and its morph mesh that is not a finite number, or that is larger than
-    /// half of the largest float, is refused (MorphMaker writes a map with an infinite range, of which no byte decodes
+    /// <item>A difference between a base mesh and its morph mesh that is not a finite number, or that gives a delta of
+    /// the map larger than half of the largest float (about 1.7e38), is refused (MorphMaker writes a map with an infinite range, of which no byte decodes
     /// to a number).</item>
     /// <item>Of two reference points of a pixel at the same distance the first one counts, the line of a robe is
     /// compared in the columns that the map stores only, and a compressed line replaces a line only when it is

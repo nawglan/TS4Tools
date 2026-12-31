@@ -274,7 +274,7 @@ public static class MorphRigs
                                                or InvalidDataException)
                 {
                     throw new InvalidDataException(MessageText.Format(
-                        $"{file} holds the rig {MessageText.Quote(rigName)}, and its data cannot be read: {ex.Message} (a later package holds an older copy, so the search stops; repair or replace the file)"), ex);
+                        $"{file} holds the rig {MessageText.Quote(rigName)}, and its data cannot be read: {ex.Message} (a later package holds an older copy, so the search stops: repair or replace the file)"), ex);
                 }
                 return ReadRig(file, rigName, key, data);
             }
@@ -286,6 +286,8 @@ public static class MorphRigs
     /// The rig that the data of the first entry for the key gives: null for no data, the rig for data that reads as a
     /// rig with bones, and an error that names the file, the rig and the next step for all other data. This one
     /// method decides it for every kind of data.
+    /// The <c>blender</c> command of the CLI has the same rule (<c>BlenderCommand.ReadRig</c>): the CLI does not
+    /// reference this library, so a change of the rule goes into both.
     /// </summary>
     /// <exception cref="ResourceFormatException">The data is no rig with bones.</exception>
     internal static RigResource? ReadRig(string file, string rigName, ResourceKey key, ReadOnlyMemory<byte> data)
@@ -317,8 +319,8 @@ public static class MorphRigs
         }
 
         string message = detail is null
-            ? MessageText.Format($"{file} holds {data.Length} bytes under the key of the rig {MessageText.Quote(rigName)} that are no rig with bones (a later package holds an older copy, so the search stops; repair or replace the file)")
-            : MessageText.Format($"{file} holds {data.Length} bytes under the key of the rig {MessageText.Quote(rigName)} that are no rig with bones: {detail} (a later package holds an older copy, so the search stops; repair or replace the file)");
+            ? MessageText.Format($"{file} holds {data.Length} bytes under the key of the rig {MessageText.Quote(rigName)} that are no rig with bones (a later package holds an older copy, so the search stops: repair or replace the file)")
+            : MessageText.Format($"{file} holds {data.Length} bytes under the key of the rig {MessageText.Quote(rigName)} that are no rig with bones: {detail} (a later package holds an older copy, so the search stops: repair or replace the file)");
         throw cause is null ? new ResourceFormatException(message) : new ResourceFormatException(message, cause);
     }
 }

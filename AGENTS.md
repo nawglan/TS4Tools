@@ -297,7 +297,8 @@ Where game data comes from:
 - An empty entry for the clip, the rig or the clip header is the record with which a delta build of the game removes
   a resource. The search of a folder stops at it, a `note:` line names the package and the key, and the resource
   counts as not found there. In a package file that you give (`<package>`, or a file of `--rigs` or `--base`), an
-  empty entry counts as "this package does not hold it", with no note, and the search goes on.
+  empty entry counts as "this package does not hold it", with no note, and the search goes on. A file that you give
+  and that also lies below a folder of the search is read again there, as a package of that folder.
 - Data under the key of the rig that is no rig with bones (a damaged rig, or other data) stops the run with an error
   that names the rig, the package and the size of the data.
 - A `--rigs` or `--base` path that does not exist is an error, also when the search does not reach it.
