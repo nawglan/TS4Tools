@@ -93,7 +93,8 @@ public static class BlendGeometryBuilder
     /// <exception cref="MorphBuildException">The input gives no blend geometry (see the remarks).</exception>
     /// <exception cref="OperationCanceledException">The token was cancelled.</exception>
     /// <remarks>
-    /// The input is refused when: the name is empty; the meshes have another number of groups, none, or more than 4
+    /// The input is refused when: the name is empty; the meshes have another number of groups (the message gives both
+    /// counts and says that the morph mesh must hold each LOD group of the base mesh), none, or more than 4
     /// (after the fix of the groups of an OBJ morph mesh); a pair of groups has another number of vertices; a base group
     /// has no vertex; the base mesh has no vertex IDs; the IDs of a group do not fit an int or span more than
     /// <see cref="MaxIdSpan"/>; a vector component is outside -4.096 to 4.0959 or is not a number; an index offset of the
@@ -125,9 +126,12 @@ public static class BlendGeometryBuilder
         var baseGroups = baseMesh.Groups;
         var morphGroups = SortedMorphGroups(baseMesh, morphMesh);
 
-        // Source: MakeBGEO.cs lines 213-218.
+        // Source: MakeBGEO.cs lines 213-218. Planned difference from legacy: the release of MorphMaker has no check
+        // here and fails with an IndexOutOfRangeException, and the check of the later commit (6893e519) does not give
+        // the counts. The message gives both counts and says what the morph mesh must hold. The count is the one of the
+        // file: the fix of the groups drops an empty first group only when it makes the counts equal.
         if (baseGroups.Count != morphGroups.Count)
-            throw Error($"the base mesh has {MessageText.Count(baseGroups.Count, "group", "groups")} and the morph mesh has {MessageText.Count(morphGroups.Count, "group", "groups")}; they must have the same number");
+            throw Error($"the base mesh has {MessageText.Count(baseGroups.Count, "group", "groups")} and the morph mesh has {MessageText.Count(morphGroups.Count, "group", "groups")}; the morph mesh must hold each LOD group of the base mesh, with the same number of groups, so export all of its LODs");
         if (baseGroups.Count == 0)
             throw Error($"the meshes have no group");
         if (baseGroups.Count > LodCount)
@@ -201,7 +205,7 @@ public static class BlendGeometryBuilder
         int number = groupIndex + 1;
         int count = baseGroup.Vertices.Count;
         if (count != morphGroup.Vertices.Count)
-            throw Error($"{MessageText.Group(number, baseGroup.Name)} of the base mesh has {MessageText.Count(count, "vertex", "vertices")} and the morph mesh has {MessageText.Count(morphGroup.Vertices.Count, "vertex", "vertices")} in its group {number}; they must have the same number");
+            throw Error($"{MessageText.Group(number, baseGroup.Name)} of the base mesh has {MessageText.Count(count, "vertex", "vertices")} and {MessageText.Group(number, morphGroup.Name)} of the morph mesh has {MessageText.Count(morphGroup.Vertices.Count, "vertex", "vertices")}; the two groups of one LOD must have the same number of vertices");
 
         // MorphMaker reads vertID[0] in minVertexID (GEOM.cs lines 372-382), which throws for no vertex and for a
         // GEOM with no vertex ID (GEOMsFromOBJ gives it an empty array, line 1160).

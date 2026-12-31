@@ -2028,7 +2028,10 @@ Blend geometry:
 - The base mesh and the morph mesh come from `MorphMeshImporter.FromObj` or `FromMs3d`. Each vertex of the base mesh
   needs a vertex ID (`MorphMesh.HasVertexIds`). Use `GeomVertexIds.AddIdNumbers` to number a GEOM before you export it.
   Each group of a mesh is one LOD, and a blend geometry holds 4 LODs at most. The two meshes need the same number of
-  groups, and each pair of groups the same number of vertices.
+  groups, and each pair of groups the same number of vertices. The error for another number of groups gives both counts
+  of the files, and says that the morph mesh must hold each LOD group of the
+  base mesh: a morph OBJ with only LOD 0 for a base with 4 LODs is the usual cause. The error for a pair of groups names
+  the group in both meshes and gives both vertex counts.
 - `BlendGeometryBuildOptions` takes the morph name. It is not empty. The key of the result is the BGEO type
   (`0x067CAA11`), group 0 and the FNV-64 hash of the lower-case name with the high bit set. `MirrorRightToLeft` takes the
   change of each vertex with X below 0 from its mirror vertex on the positive side. `IgnoreNormals` writes no normal

@@ -396,12 +396,36 @@ public class BlendGeometryBuilderTests
         await Refused(one, one, new BlendGeometryBuildOptions(" \t "), "needs a name");
         await Refused(one, M(), null, "1 group and the morph mesh has 0 groups");
         await Refused(M(), M(), null, "no group");
-        await Refused(M(G("a", V(0, 0, 0, 0)), G("b", V(0, 0, 0, 0))), one, null, "2 groups and the morph mesh has 1 group;");
+        await Refused(M(G("a", V(0, 0, 0, 0)), G("b", V(0, 0, 0, 0))), one, null, "2 groups and the morph mesh has 1 group");
         var five = M(Enumerable.Range(0, 5).Select(i => G("g" + i, V(0, 0, 0, 0))).ToArray());
         await Refused(five, five, null, "5 groups, and a blend geometry holds 4 LODs");
-        await Refused(one, M(G("g", V(0, 0, 0, 0), V(1, 1, 0, 0))), null, "1 vertex and the morph mesh has 2 vertices in its group 1");
+        await Refused(one, M(G("g", V(0, 0, 0, 0), V(1, 1, 0, 0))), null, "1 vertex and group 1 ('g') of the morph mesh has 2 vertices");
         await Refused(M(G("g")), M(G("g")), null, "has no vertex");
         await Refused(M(G("g", V(null, 0, 0, 0))), one, null, "no vertex IDs");
+    }
+
+    [Fact]
+    public async Task Build_MorphMeshWithOneGroupForFour_IsRefusedWithBothCountsBeforeAnyGroupIsRead()
+    {
+        // MorphMaker issues 7 and 11: an OBJ with only LOD 0 for a base with 4 LODs gave an IndexOutOfRangeException.
+        // The morph mesh here has no vertex IDs at all, so a read of a group would throw another exception.
+        MorphMesh Base() => M(Enumerable.Range(0, 4).Select(i => G("lod" + i, V(0, 0, 0, 0))).ToArray());
+        var morph = new MorphMesh();
+        morph.Groups.Add(G("lod0", V(null, 0, 0, 0)));
+
+        var ex = await Assert.ThrowsAsync<MorphBuildException>(() => Build(Base(), morph));
+
+        ex.Message.Should().Contain("the base mesh has 4 groups and the morph mesh has 1 group")
+            .And.Contain("must hold each LOD group of the base mesh");
+    }
+
+    [Fact]
+    public async Task Build_VertexCountMessage_NamesTheGroupAndGivesBothCounts()
+    {
+        var b = M(G("a", V(0, 0, 0, 0)), G("TS4Head_lod1", V(0, 0, 0, 0), V(1, 0, 0, 0)));
+        var m = M(G("a", V(0, 0, 0, 0)), G("TS4Head_lod1", V(0, 0, 0, 0)));
+
+        await Refused(b, m, null, "group 2 ('TS4Head_lod1') of the base mesh has 2 vertices and group 2 ('TS4Head_lod1') of the morph mesh has 1 vertex");
     }
 
     [Fact]
