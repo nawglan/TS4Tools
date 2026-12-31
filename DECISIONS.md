@@ -101,7 +101,7 @@ Decision:
   `TS4Tools.Core` (`FileTable/GamePackages`, internal), so that the command line tool and the library use one rule.
   `TS4Tools.Morphs` compiles that source file into its own assembly, under the namespace
   `TS4Tools.Morphs.FileTable`, as `TS4Tools.Blender` does with `TemporaryFile.cs`. It has no `InternalsVisibleTo` grant of Core: a package dependency gives a lowest version
-  only, so a later `TS4Tools.Core` with another internal class would break an older `TS4Tools.Morphs` at run time.
+  only, so a later `TS4Tools.Core` with another internal class breaks an older `TS4Tools.Morphs` at run time.
 - No DXT encoder is added. The issue asked for a replacement of the native `squishinterface` library. No `.cs`
   file of MorphMaker calls that library (`docs/licensing.md`), and the three builders make no DXT image.
 - The golden values of the tests come from the code of MorphMaker itself. A console program outside the repository

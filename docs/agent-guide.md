@@ -2094,7 +2094,9 @@ Rigs:
   does (the variable `TS4TOOLS_GAME_DIR`, then Steam, the EA app and the default folders). It reads the packages in the
   order of the game (see "Game folders"), opens them read-only and gives the rig of the first package that holds it,
   or null when no package does. `onUnreadable` gets each folder or package that it skips. A skipped package can hold
-  the newer copy of the rig, so give `onUnreadable` when you must know that. It throws
+  the newer copy of the rig, so give `onUnreadable` when you must know that. The search runs on the thread pool, and so
+  does `onUnreadable`. A wrong argument gives its exception before the task starts, and a token that is cancelled
+  gives a cancelled task. The task throws
   `DirectoryNotFoundException` when there is no game folder, and `InvalidDataException` when a package holds the rig
   and its data cannot be read.
 - MorphMaker ships its rigs as files, and TS4Tools ships no game data. The 13 rig files of MorphMaker were compared with
@@ -2247,7 +2249,7 @@ Limits:
   (18 maps), 6 blend geometry builds, 24 conversions of bone values to an adjustment, and 36 conversions back for the
   quaternions where `Balance` changes nothing. They do not show what the Windows program gives on .NET Framework 4.8.
   The deformer map builds use the byte rule of MorphMaker for this comparison (an internal option), because the
-  builder writes the nearest byte; its other fixes give the same bytes for these samples.
+  builder writes the nearest byte. Its other fixes give the same bytes for these samples.
 - The MS3D input of the blend geometry builder has tests with values worked out by hand and no golden value.
 - No morph that a builder made was loaded in the game.
 - A file of MorphMaker that differs from the result of a builder for the same input and options is a reason for a new

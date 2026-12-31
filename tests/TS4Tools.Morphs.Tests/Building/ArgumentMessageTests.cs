@@ -94,15 +94,30 @@ public class ArgumentMessageTests
         ((Action)(() => _ = BlendGeometryBuilder.BuildAsync(good, nullVertex, options)))
             .Should().Throw<ArgumentException>().WithParameterName("morphMesh").WithMessage("Vertex 2 of group 1 ('head') of the morph mesh is null.*");
 
+    }
+
+    [Theory]
+    [InlineData(0, "skin-tight base")]
+    [InlineData(1, "skin-tight morph")]
+    [InlineData(2, "robe base")]
+    [InlineData(3, "robe morph")]
+    public void ANullGroupOfEachMeshOfADeformerMap_IsNamed_BeforeTheTaskStarts(int slot, string what)
+    {
         var skin = DeformerTestMesh.Grid(4, 4, 1);
-        var broken = DeformerTestMesh.Morph(skin);
-        broken.Groups.Add(null!);
-        int last = broken.Groups.Count;
-        var maps = new DeformerMapBuildOptions { ShapeKey = DeformerTestMesh.ShapeKey, NormalsKey = DeformerTestMesh.NormalsKey, SkinBase = skin, SkinMorph = broken };
-        ((Action)(() => _ = DeformerMapBuilder.BuildAsync(maps)))
-            .Should().Throw<ArgumentException>().WithParameterName("options").WithMessage($"Group {last} of the skin-tight morph mesh is null.*");
-        var robe = new DeformerMapBuildOptions { ShapeKey = DeformerTestMesh.ShapeKey, NormalsKey = DeformerTestMesh.NormalsKey, SkinBase = skin, SkinMorph = DeformerTestMesh.Morph(skin), RobeBase = broken, RobeMorph = skin };
-        ((Action)(() => _ = DeformerMapBuilder.BuildAsync(robe)))
-            .Should().Throw<ArgumentException>().WithParameterName("options").WithMessage($"Group {last} of the robe base mesh is null.*");
+        var meshes = new[] { skin, DeformerTestMesh.Morph(skin), DeformerTestMesh.Copy(skin), DeformerTestMesh.Morph(skin) };
+        meshes[slot].Groups.Add(null!);
+        int last = meshes[slot].Groups.Count;
+        var options = new DeformerMapBuildOptions
+        {
+            ShapeKey = DeformerTestMesh.ShapeKey,
+            NormalsKey = DeformerTestMesh.NormalsKey,
+            SkinBase = meshes[0],
+            SkinMorph = meshes[1],
+            RobeBase = meshes[2],
+            RobeMorph = meshes[3],
+        };
+
+        ((Action)(() => _ = DeformerMapBuilder.BuildAsync(options)))
+            .Should().Throw<ArgumentException>().WithParameterName(nameof(options)).WithMessage($"Group {last} of the {what} mesh is null.*");
     }
 }

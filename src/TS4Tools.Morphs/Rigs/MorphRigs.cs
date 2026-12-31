@@ -155,7 +155,7 @@ public static class MorphRigs
     /// <summary>
     /// Loads a game rig by its name from the packages below a game folder, in the order of the game: the copy of a
     /// delta build (<c>*DeltaBuild*.package</c>) wins over the copy of a full build, as for <c>ts4tools blender</c>.
-    /// The packages are opened read-only.
+    /// The packages are opened read-only. The search runs on the thread pool.
     /// </summary>
     /// <param name="rigName">The rig name, for example <c>auRig</c>.</param>
     /// <param name="gameFolder">The game folder, or null to find the game install (<see cref="GameInstallLocator"/>:
@@ -163,8 +163,9 @@ public static class MorphRigs
     /// <param name="onUnreadable">Gets each folder or package that cannot be read and is skipped, with the error; or
     /// null. A package that is not a valid package is skipped too. A skipped package can hold the newer copy of the
     /// rig, and the search then gives the older copy of a later package: give this callback to learn of each skip, as
-    /// <c>ts4tools blender</c> does with its warning lines.</param>
-    /// <param name="cancellationToken">Cancels the search.</param>
+    /// <c>ts4tools blender</c> does with its warning lines. The callback runs on a thread of the thread pool.</param>
+    /// <param name="cancellationToken">Cancels the search: the task is cancelled, also when the token was cancelled
+    /// before the call.</param>
     /// <returns>The rig, or null when no package below the folder holds it.</returns>
     /// <exception cref="ArgumentException"><paramref name="rigName"/> is null, empty or only white space. This check
     /// runs before the task starts. The other exceptions come through the task.</exception>
@@ -173,12 +174,16 @@ public static class MorphRigs
     /// <exception cref="InvalidDataException">A package holds the rig and its data cannot be read. The search stops,
     /// because a later package holds an older copy.</exception>
     /// <exception cref="ResourceFormatException">The rig that was found cannot be read as a rig.</exception>
+    /// <exception cref="OperationCanceledException">The token was cancelled.</exception>
     public static Task<RigResource?> FindAsync(string rigName, string? gameFolder = null,
         Action<string, Exception>? onUnreadable = null, CancellationToken cancellationToken = default)
     {
-        // The argument check runs before the task starts, as in the builders.
+        // The argument check runs before the task starts, as in the builders. The search runs on the thread pool, as
+        // their work does: it looks for the game install and lists every folder below it before the first package
+        // is opened, and a caller on a user interface thread must not wait for that. A token that is cancelled
+        // before the start gives a cancelled task.
         var key = GetRigKey(rigName);
-        return FindAsync(rigName, key, gameFolder, onUnreadable, cancellationToken);
+        return Task.Run(() => FindAsync(rigName, key, gameFolder, onUnreadable, cancellationToken), cancellationToken);
     }
 
     /// <summary>The folders to search: the game folder of the caller, or the roots of the game install.</summary>
@@ -208,6 +213,7 @@ public static class MorphRigs
     private static async Task<RigResource?> FindAsync(string rigName, ResourceKey key, string? gameFolder,
         Action<string, Exception>? onUnreadable, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var roots = GameRoots(gameFolder, GameInstallLocator.Find, Environment.GetEnvironmentVariable);
         var packages = GamePackages.InGameOrder(roots.SelectMany(root => GamePackages.Below(root, onUnreadable)));
         foreach (var file in packages)

@@ -172,14 +172,57 @@ public sealed class MorphRigsTests : IDisposable
     }
 
     [Fact]
-    public void FindAsync_ChecksTheRigNameBeforeTheTaskStarts()
+    public async Task FindAsync_ChecksTheRigNameBeforeTheTaskStarts()
     {
         ((Action)(() => _ = MorphRigs.FindAsync(" ", _temp))).Should().Throw<ArgumentException>();
         ((Action)(() => _ = MorphRigs.FindAsync(null!, _temp))).Should().Throw<ArgumentNullException>();
-        // A folder that does not exist comes through the task.
+        // A folder that does not exist comes through the task: the call gives a task and does not throw.
         var task = MorphRigs.FindAsync("auRig", Path.Combine(_temp, "missing"));
-        task.IsFaulted.Should().BeTrue();
-        task.Exception!.InnerException.Should().BeOfType<DirectoryNotFoundException>();
+        await ((Func<Task>)(() => task)).Should().ThrowAsync<DirectoryNotFoundException>();
+    }
+
+    [Fact]
+    public async Task FindAsync_WithATokenCancelledBeforeTheCall_IsCancelled_AndDoesNotAnswerNotFound()
+    {
+        using var cancel = new CancellationTokenSource();
+        await cancel.CancelAsync();
+
+        // The folder holds no package, so a search that ran would answer null.
+        var task = MorphRigs.FindAsync("auRig", _temp, null, cancel.Token);
+        await ((Func<Task>)(() => task)).Should().ThrowAsync<OperationCanceledException>();
+        task.IsCanceled.Should().BeTrue();
+        // Also for a folder that does not exist: the search does not start.
+        var missing = MorphRigs.FindAsync("auRig", Path.Combine(_temp, "missing"), null, cancel.Token);
+        await ((Func<Task>)(() => missing)).Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    [Fact]
+    public async Task FindAsync_SearchesOnTheThreadPool_NotOnTheThreadOfTheCaller()
+    {
+        // A file that is no package is reported through the callback from the thread that searches.
+        Directory.CreateDirectory(Path.Combine(_temp, "Data", "Client"));
+        await File.WriteAllBytesAsync(Path.Combine(_temp, "Data", "Client", "ClientFullBuild0.package"), [1, 2, 3],
+            TestContext.Current.CancellationToken);
+        int caller = Environment.CurrentManagedThreadId;
+        var threads = new List<(int Id, bool Pool)>();
+        Task<RigResource?> task = null!;
+        // A thread that is no pool thread makes the call, as a user interface thread does.
+        var thread = new Thread(() =>
+        {
+            caller = Environment.CurrentManagedThreadId;
+            task = MorphRigs.FindAsync("auRig", _temp, (_, _) =>
+            {
+                lock (threads)
+                    threads.Add((Environment.CurrentManagedThreadId, Thread.CurrentThread.IsThreadPoolThread));
+            });
+        });
+        thread.Start();
+        thread.Join();
+
+        (await task).Should().BeNull();
+        threads.Should().ContainSingle();
+        threads[0].Pool.Should().BeTrue();
+        threads[0].Id.Should().NotBe(caller);
     }
 
     [Theory]
