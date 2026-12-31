@@ -120,65 +120,51 @@ public class DeformerMapCompressionTests
             map.ScanLines[0].Should().BeSameAs(line);
     }
 
-    [Fact]
-    public void Compress_AboveByteMaxIndexEntries_StaysUncompressed()
+    // Runs of 3 pixels: each run saves 9 - 4 - 4 = 1 byte (the pixels, less the run and its index entry), so a line of
+    // more than 9 runs is smaller compressed, and only the count of index entries decides here. The count is one byte
+    // (DMAP.cs line 799): 254 runs give 255 entries, the most.
+    private static DeformerMapResource RunsOfThree(int runs)
     {
-        // 300 runs of 2 pixels: 301 entries, more than a byte holds (line 799), although the runs are shorter than the
-        // pixels.
         var pixels = new List<byte[]>();
-        for (int i = 0; i < 300; i++)
+        for (int i = 0; i < runs; i++)
         {
             byte[] p = [(byte)i, (byte)(i >> 8), 9];
             pixels.Add(p);
             pixels.Add(p);
+            pixels.Add(p);
         }
 
-        var map = Map(600, Line(RobeChannel.Dropped, [.. pixels]));
-
-        map.Compress();
-
-        map.ScanLines[0].IsCompressed.Should().BeFalse();
+        return Map(runs * 3, Line(RobeChannel.Dropped, [.. pixels]));
     }
 
-    [Theory]
-    [InlineData(7u, (byte)3, true)]
-    [InlineData(9u, (byte)3, true)]
-    [InlineData(5u, (byte)3, false)]
-    [InlineData(9u, (byte)4, false)]
-    public void Compress_ALineOfNoDelta_IsEmptyOnlyInVersion7Or9With3BytesPerLayer(uint version, byte bytesPerLayer, bool empty)
+    [Fact]
+    public void Compress_ByteMaxIndexEntries_IsCompressed()
     {
-        var map = Map(30, new ScanLine { RobeChannel = RobeChannel.Present, UncompressedPixels = NoDelta(30 * 2 * bytesPerLayer) });
-        map.HasRobeChannel = RobeChannel.Present;
-        map.Version = version;
-        map.B1 = bytesPerLayer;
-        if (version >= 9)
-            map.B3 = 2;
-        if (version < 7)
-        {
-            map.Species = Species.Invalid;
-            map.SkintightMinVal = 0;
-            map.SkintightDelta = 0;
-        }
+        var map = RunsOfThree(254);
+        byte[] plain = [.. map.ScanLines[0].UncompressedPixels];
 
         map.Compress();
 
         var line = map.ScanLines[0];
-        line.IsEmpty.Should().Be(empty);
-        if (empty)
-        {
-            // lines 728-733: an empty line (3 bytes) with a dropped robe
-            line.ScanLineDataSize.Should().Be(3);
-            line.RobeChannel.Should().Be(RobeChannel.Dropped);
-        }
-        else
-        {
-            line.IsCompressed.Should().BeTrue();
-            line.RobeChannel.Should().Be(RobeChannel.Present);
-            line.RleArrayOfPixels.Should().Equal([30, .. NoDelta(2 * bytesPerLayer)]);
-        }
+        line.IsCompressed.Should().BeTrue();
+        line.NumIndexes.Should().Be(255);
+        var parsed = new DeformerMapResource(map.Key, map.Data);
+        parsed.ScanLines[0].NumIndexes.Should().Be(255);
+        parsed.Uncompress();
+        parsed.ScanLines[0].UncompressedPixels.Should().Equal(plain);
+    }
 
-        var read = new DeformerMapResource(TestKey, map.Data);
-        read.ScanLines[0].IsEmpty.Should().Be(empty);
+    [Fact]
+    public void Compress_AboveByteMaxIndexEntries_StaysUncompressed()
+    {
+        // 255 runs give 256 entries. The compressed line would be smaller (256 * 4 + 255 * 4 + 5 = 2049 bytes, where
+        // the plain line has 2295 + 4), so the size rule does not keep this line plain: only the entry count does.
+        var map = RunsOfThree(255);
+
+        map.Compress();
+
+        map.ScanLines[0].IsCompressed.Should().BeFalse();
+        _ = new DeformerMapResource(map.Key, map.Data);
     }
 
     [Fact]

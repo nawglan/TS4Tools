@@ -16,7 +16,16 @@ public class DeformerMapInputTests
     private static readonly ResourceKey Key = new(DeformerMapResource.TypeId, 0, 1);
 
     private static DeformerMapBuildOptions Options(ObjMesh skinBase, ObjMesh skinMorph, ObjMesh? robeBase = null, ObjMesh? robeMorph = null) =>
-        new() { SkinBase = skinBase, SkinMorph = skinMorph, RobeBase = robeBase, RobeMorph = robeMorph, Size = DeformerMapSize.Draft };
+        new()
+        {
+            ShapeKey = DeformerTestMesh.ShapeKey,
+            NormalsKey = DeformerTestMesh.NormalsKey,
+            SkinBase = skinBase,
+            SkinMorph = skinMorph,
+            RobeBase = robeBase,
+            RobeMorph = robeMorph,
+            Size = DeformerMapSize.Draft,
+        };
 
     private static Action Building(DeformerMapBuildOptions options) =>
         () => DeformerMapBuilder.Build(options, null, DeformerMapSamplerMode.Fast, CancellationToken.None);
@@ -348,8 +357,8 @@ public class DeformerMapInputTests
     {
         var b = Base();
         Building(null!).Should().Throw<ArgumentNullException>();
-        Building(new DeformerMapBuildOptions { SkinBase = null!, SkinMorph = b }).Should().Throw<ArgumentNullException>();
-        Building(new DeformerMapBuildOptions { SkinBase = b, SkinMorph = null! }).Should().Throw<ArgumentNullException>();
+        Building(new DeformerMapBuildOptions { ShapeKey = DeformerTestMesh.ShapeKey, NormalsKey = DeformerTestMesh.NormalsKey, SkinBase = null!, SkinMorph = b }).Should().Throw<ArgumentNullException>();
+        Building(new DeformerMapBuildOptions { ShapeKey = DeformerTestMesh.ShapeKey, NormalsKey = DeformerTestMesh.NormalsKey, SkinBase = b, SkinMorph = null! }).Should().Throw<ArgumentNullException>();
         // BuildAsync checks the options before it starts the task.
         Action start = () => _ = DeformerMapBuilder.BuildAsync(null!);
         start.Should().Throw<ArgumentNullException>();
@@ -360,16 +369,23 @@ public class DeformerMapInputTests
     {
         var b = Base();
         var m = DeformerTestMesh.Morph(b);
-        Building(new DeformerMapBuildOptions { SkinBase = b, SkinMorph = m, Species = Species.Fox }).Should()
+        Building(new DeformerMapBuildOptions { ShapeKey = DeformerTestMesh.ShapeKey, NormalsKey = DeformerTestMesh.ShapeKey, SkinBase = b, SkinMorph = m }).Should()
+            .Throw<ArgumentException>().WithParameterName("options")
+            .WithMessage("The shape map and the normals map have the same key*Give ShapeKey and NormalsKey different instances.*");
+        Building(new DeformerMapBuildOptions { ShapeKey = DeformerTestMesh.ShapeKey, NormalsKey = DeformerTestMesh.NormalsKey, SkinBase = b, SkinMorph = m, Species = Species.Fox }).Should()
             .Throw<ArgumentOutOfRangeException>().WithMessage("The species 5 is not Human, Dog, Cat, SmallDog or Horse*");
-        Building(new DeformerMapBuildOptions { SkinBase = b, SkinMorph = m, Species = Species.Invalid }).Should()
+        Building(new DeformerMapBuildOptions { ShapeKey = DeformerTestMesh.ShapeKey, NormalsKey = DeformerTestMesh.NormalsKey, SkinBase = b, SkinMorph = m, Species = Species.Invalid }).Should()
             .Throw<ArgumentOutOfRangeException>();
-        Building(new DeformerMapBuildOptions { SkinBase = b, SkinMorph = m, AgeGender = (AgeGenderFlags)0x100 }).Should()
+        Building(new DeformerMapBuildOptions { ShapeKey = DeformerTestMesh.ShapeKey, NormalsKey = DeformerTestMesh.NormalsKey, SkinBase = b, SkinMorph = m, AgeGender = (AgeGenderFlags)0x100 }).Should()
             .Throw<ArgumentOutOfRangeException>().WithMessage("The ages and genders 0x00000100 hold a flag*");
-        Building(new DeformerMapBuildOptions { SkinBase = b, SkinMorph = m, Physique = (Physiques)10 }).Should()
+        Building(new DeformerMapBuildOptions { ShapeKey = DeformerTestMesh.ShapeKey, NormalsKey = DeformerTestMesh.NormalsKey, SkinBase = b, SkinMorph = m, Physique = (Physiques)10 }).Should()
             .Throw<ArgumentOutOfRangeException>().WithMessage("The physique 10 is not 0 to 9 or 100*");
-        Building(new DeformerMapBuildOptions { SkinBase = b, SkinMorph = m, Size = (DeformerMapSize)2 }).Should()
+        Building(new DeformerMapBuildOptions { ShapeKey = DeformerTestMesh.ShapeKey, NormalsKey = DeformerTestMesh.NormalsKey, SkinBase = b, SkinMorph = m, Size = (DeformerMapSize)2 }).Should()
             .Throw<ArgumentOutOfRangeException>().WithMessage("The size 2 is not Draft or Final*");
+        // The message holds the value one time, in the invariant culture: .NET adds no "Actual value" line, which it
+        // formats in the current culture.
+        Building(new DeformerMapBuildOptions { ShapeKey = DeformerTestMesh.ShapeKey, NormalsKey = DeformerTestMesh.NormalsKey, SkinBase = b, SkinMorph = m, Size = (DeformerMapSize)(-5) }).Should()
+            .Throw<ArgumentOutOfRangeException>().Which.ActualValue.Should().BeNull();
     }
 
     [Theory]
@@ -380,7 +396,7 @@ public class DeformerMapInputTests
     {
         var b = Base();
         var result = DeformerMapBuilder.Build(
-            new DeformerMapBuildOptions { SkinBase = b, SkinMorph = DeformerTestMesh.Morph(b), Physique = physique, Size = DeformerMapSize.Draft },
+            new DeformerMapBuildOptions { ShapeKey = DeformerTestMesh.ShapeKey, NormalsKey = DeformerTestMesh.NormalsKey, SkinBase = b, SkinMorph = DeformerTestMesh.Morph(b), Physique = physique, Size = DeformerMapSize.Draft },
             null, DeformerMapSamplerMode.Fast, CancellationToken.None);
 
         result.Shape.Physique.Should().Be(physique);

@@ -65,11 +65,11 @@ public static class MorphRigs
     public static string GetRigName(Species species, AgeGenderFlags ageGender, bool werewolf = false)
     {
         if (species == Species.Invalid || !Enum.IsDefined(species))
-            throw new ArgumentOutOfRangeException(nameof(species), species, "The species has no rig.");
+            throw new ArgumentOutOfRangeException(nameof(species), "The species has no rig.");
         if ((ageGender & ~KnownFlags) != 0)
         {
             uint flags = (uint)ageGender;
-            throw new ArgumentOutOfRangeException(nameof(ageGender), ageGender,
+            throw new ArgumentOutOfRangeException(nameof(ageGender),
                 MessageText.Format($"0x{flags:X8} has flags that are no value of AgeGenderFlags."));
         }
         var age = ageGender & AgeMask;
@@ -146,7 +146,9 @@ public static class MorphRigs
     /// <param name="gameFolder">The game folder, or null to find the game install (<see cref="GameInstallLocator"/>:
     /// the variable <c>TS4TOOLS_GAME_DIR</c>, then Steam, the EA app and the default folders).</param>
     /// <param name="onUnreadable">Gets each folder or package that cannot be read and is skipped, with the error; or
-    /// null. A package that is not a valid package is skipped too.</param>
+    /// null. A package that is not a valid package is skipped too. A skipped package can hold the newer copy of the
+    /// rig, and the search then gives the older copy of a later package: give this callback to learn of each skip, as
+    /// <c>ts4tools blender</c> does with its warning lines.</param>
     /// <param name="cancellationToken">Cancels the search.</param>
     /// <returns>The rig, or null when no package below the folder holds it.</returns>
     /// <exception cref="ArgumentException"><paramref name="rigName"/> is null, empty or only white space.</exception>
@@ -163,7 +165,11 @@ public static class MorphRigs
         if (gameFolder is not null)
         {
             if (!Directory.Exists(gameFolder))
-                throw new DirectoryNotFoundException(MessageText.Format($"The game folder {gameFolder} does not exist."));
+            {
+                throw new DirectoryNotFoundException(File.Exists(gameFolder)
+                    ? MessageText.Format($"The game folder {gameFolder} is a file. Give the folder that holds Data and Delta.")
+                    : MessageText.Format($"The game folder {gameFolder} does not exist."));
+            }
             roots = [gameFolder];
         }
         else
@@ -201,7 +207,7 @@ public static class MorphRigs
                                                or InvalidDataException)
                 {
                     throw new InvalidDataException(MessageText.Format(
-                        $"{file} holds the rig {MessageText.Quote(rigName)}, and its data cannot be read: {ex.Message}"), ex);
+                        $"{file} holds the rig {MessageText.Quote(rigName)}, and its data cannot be read: {ex.Message} (a later package holds an older copy, so the search stops; repair or replace the file)"), ex);
                 }
                 return new RigResource(key, data.ToArray());
             }

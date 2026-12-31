@@ -69,7 +69,7 @@ public class SpeciesValueTests
     {
         // 5 is the Werewolf of MorphMaker and the Fox of the game: the builder takes neither.
         var skin = DeformerTestMesh.Grid(24, 40, seed: 1);
-        var options = new DeformerMapBuildOptions { SkinBase = skin, SkinMorph = DeformerTestMesh.Morph(skin), Species = (Species)value };
+        var options = new DeformerMapBuildOptions { ShapeKey = DeformerTestMesh.ShapeKey, NormalsKey = DeformerTestMesh.NormalsKey, SkinBase = skin, SkinMorph = DeformerTestMesh.Morph(skin), Species = (Species)value };
 
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => DeformerMapBuilder.BuildAsync(options, cancellationToken: TestContext.Current.CancellationToken));
     }

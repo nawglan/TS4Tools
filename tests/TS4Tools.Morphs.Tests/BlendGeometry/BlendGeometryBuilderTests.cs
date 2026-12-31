@@ -388,12 +388,43 @@ public class BlendGeometryBuilderTests
         r.Vectors.Select(v => v.X).Should().Equal(0x803E, 0x80BC, 0x7FC2);
     }
 
+    // Planned difference from legacy (MorphNames): the hash reads a char outside printable ASCII as '?', so two such
+    // names give one instance. The check runs before the task starts, as for a null argument.
+    [Theory]
+    [InlineData("", "empty or only white space")]
+    [InlineData(" \t ", "empty or only white space")]
+    [InlineData("caf\u00e9", "U+00E9 at char index 3")]
+    [InlineData("a\tb", "U+0009 at char index 1")]
+    [InlineData("a\u007fb", "U+007F at char index 1")]
+    public void Build_RefusesANameThatGivesNoUniqueInstance(string name, string containing)
+    {
+        var one = M(G("g", V(0, 0, 0, 0)));
+
+        var act = () => { _ = BlendGeometryBuilder.BuildAsync(one, one, new BlendGeometryBuildOptions(name)); };
+
+        act.Should().Throw<ArgumentException>().WithParameterName("options")
+            .Which.Message.Should().Contain("The name of a blend geometry").And.Contain(containing);
+    }
+
+    [Fact]
+    public async Task Build_TakesEachPrintableAsciiCharInAName()
+    {
+        var one = M(G("g", V(0, 0, 0, 0)));
+        string name = new([.. Enumerable.Range(0x20, 0x7F - 0x20).Select(c => (char)c)]);
+
+        var resource = await Build(one, one, new BlendGeometryBuildOptions(name));
+
+        // The key that the code of MorphMaker gives for the lower-case name: FNV-64 with the high bit.
+        ulong hash = 0xCBF29CE484222325;
+        foreach (char c in name.ToLowerInvariant())
+            hash = (hash * 0x100000001B3) ^ c;
+        resource.Key.Instance.Should().Be(hash | 0x8000000000000000);
+    }
+
     [Fact]
     public async Task Build_Refusals()
     {
         var one = M(G("g", V(0, 0, 0, 0)));
-        await Refused(one, one, new BlendGeometryBuildOptions(""), "needs a name");
-        await Refused(one, one, new BlendGeometryBuildOptions(" \t "), "needs a name");
         await Refused(one, M(), null, "1 group and the morph mesh has 0 groups");
         await Refused(M(), M(), null, "no group");
         await Refused(M(G("a", V(0, 0, 0, 0)), G("b", V(0, 0, 0, 0))), one, null, "2 groups and the morph mesh has 1 group");

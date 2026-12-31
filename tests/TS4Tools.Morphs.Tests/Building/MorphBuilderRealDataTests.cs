@@ -13,6 +13,7 @@ using TS4Tools.Wrappers.CasPartResource;
 using TS4Tools.Wrappers.MeshChunks;
 using TS4Tools.Wrappers.Tests.RealData;
 using Xunit;
+using TS4Tools.Morphs.Tests.Deformers;
 
 namespace TS4Tools.Morphs.Tests.Building;
 
@@ -80,7 +81,7 @@ public class MorphBuilderRealDataTests(ITestOutputHelper output)
             var map = bgeo.GetLodBlendMap(0);
             var indexes = bgeo.ResolveVectorIndexes();
             map.Count.Should().Be((int)(maxId - minId + 1));
-            const float Step = 1f / BlendVector.DeltaScale;
+            float step = 1f / BlendVector.DeltaScale;
             for (uint id = minId; id <= maxId; id++)
             {
                 var entry = map[(int)(id - minId)];
@@ -92,9 +93,9 @@ public class MorphBuilderRealDataTests(ITestOutputHelper output)
 
                 entry.HasPositionDelta.Should().BeTrue($"{key}: the vertex ID {id} moved");
                 var (x, y, z) = bgeo.Vectors[indexes[id - minId]].ToDelta();
-                x.Should().BeApproximately(delta.X, Step, $"{key}, ID {id}, X");
-                y.Should().BeApproximately(delta.Y, Step, $"{key}, ID {id}, Y");
-                z.Should().BeApproximately(delta.Z, Step, $"{key}, ID {id}, Z");
+                x.Should().BeApproximately(delta.X, step, $"{key}, ID {id}, X");
+                y.Should().BeApproximately(delta.Y, step, $"{key}, ID {id}, Y");
+                z.Should().BeApproximately(delta.Z, step, $"{key}, ID {id}, Z");
             }
 
             output.WriteLine($"{key}: {baseGroup.Vertices.Count} vertices, {expected.Count} moved IDs of {maxId - minId + 1}, {bgeo.Vectors.Count} vectors");
@@ -133,6 +134,8 @@ public class MorphBuilderRealDataTests(ITestOutputHelper output)
         {
             var result = await DeformerMapBuilder.BuildAsync(new DeformerMapBuildOptions
             {
+                ShapeKey = DeformerTestMesh.ShapeKey,
+                NormalsKey = DeformerTestMesh.NormalsKey,
                 SkinBase = baseObj,
                 SkinMorph = morphObj,
                 Species = Species.Human,

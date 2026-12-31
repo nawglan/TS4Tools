@@ -60,7 +60,7 @@ jobs:
         run: dotnet build --configuration Release --no-restore -p:Version=${{ steps.version.outputs.version }}
 
       # Only Core, Interfaces, Wrappers, Compatibility and Morphs are packable (UI/Cli/Blender/tests set IsPackable=false).
-      # All of them get one version, the tag: Morphs uses an internal of Core, so the two must be released together.
+      # All of them get one version, the tag.
       - name: Pack
         run: dotnet pack --configuration Release --no-build -p:PackageVersion=${{ steps.version.outputs.version }} --output ./nupkgs
 

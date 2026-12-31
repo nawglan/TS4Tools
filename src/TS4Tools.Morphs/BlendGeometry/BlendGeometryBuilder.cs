@@ -74,7 +74,7 @@ public static class BlendGeometryBuilder
     /// The most entries of one blend map LOD: the highest vertex ID of a group minus the lowest, plus 1. A group of a
     /// game mesh has far fewer.
     /// </summary>
-    public const int MaxIdSpan = 1 << 20;
+    public static int MaxIdSpan => 1 << 20;
 
     // Source: legacy_references/TS4MorphMaker/src/Geometry.cs lines 507-511 (AlmostEquals).
     private const float Epsilon = 0.00005f;
@@ -90,10 +90,13 @@ public static class BlendGeometryBuilder
     /// <param name="progress">Receives the progress, or null.</param>
     /// <param name="cancellationToken">Cancels the build.</param>
     /// <returns>The blend geometry, with the key 0x067CAA11, group 0 and the instance of the name.</returns>
+    /// <exception cref="ArgumentNullException">A mesh, the options or the morph name is null.</exception>
+    /// <exception cref="ArgumentException">The morph name is empty, only white space, or has a char outside printable
+    /// ASCII. The check runs before the task starts.</exception>
     /// <exception cref="MorphBuildException">The input gives no blend geometry (see the remarks).</exception>
     /// <exception cref="OperationCanceledException">The token was cancelled.</exception>
     /// <remarks>
-    /// The input is refused when: the name is empty; the meshes have another number of groups (the message gives both
+    /// The input is refused when: the meshes have another number of groups (the message gives both
     /// counts and says that the morph mesh must hold each LOD group of the base mesh), none, or more than 4
     /// (after the fix of the groups of an OBJ morph mesh); a pair of groups has another number of vertices; a base group
     /// has no vertex; the base mesh has no vertex IDs; the IDs of a group do not fit an int or span more than
@@ -112,6 +115,9 @@ public static class BlendGeometryBuilder
         ArgumentNullException.ThrowIfNull(morphMesh);
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(options.MorphName);
+        // Source: MakeBGEO.cs lines 138-142. The name gives the blend geometry its instance (MorphNames gives the
+        // planned difference from legacy).
+        MorphNames.Check(options.MorphName, "a blend geometry", nameof(options));
         return Task.Run(() => Build(baseMesh, morphMesh, options, progress, cancellationToken), cancellationToken);
     }
 
@@ -119,10 +125,6 @@ public static class BlendGeometryBuilder
         MorphMesh baseMesh, MorphMesh morphMesh, BlendGeometryBuildOptions options,
         IProgress<MorphBuildProgress>? progress, CancellationToken ct)
     {
-        // Source: MakeBGEO.cs lines 138-142.
-        if (string.IsNullOrWhiteSpace(options.MorphName))
-            throw Error($"the morph needs a name, because the name gives the blend geometry its instance");
-
         var baseGroups = baseMesh.Groups;
         var morphGroups = SortedMorphGroups(baseMesh, morphMesh);
 

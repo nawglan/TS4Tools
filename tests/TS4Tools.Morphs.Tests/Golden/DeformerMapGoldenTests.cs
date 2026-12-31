@@ -13,6 +13,7 @@ using TS4Tools.Morphs.Meshes;
 using TS4Tools.Wrappers;
 using TS4Tools.Wrappers.CasPartResource;
 using Xunit;
+using TS4Tools.Morphs.Tests.Deformers;
 
 namespace TS4Tools.Morphs.Tests.Golden;
 
@@ -39,6 +40,8 @@ public class DeformerMapGoldenTests
         };
         return new DeformerMapBuildOptions
         {
+            ShapeKey = DeformerTestMesh.ShapeKey,
+            NormalsKey = DeformerTestMesh.NormalsKey,
             SkinBase = Mesh("skin_base"),
             SkinMorph = Mesh(skinMorph),
             RobeBase = robe ? Mesh("robe_base") : null,

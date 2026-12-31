@@ -1984,11 +1984,14 @@ Rules that hold for all three:
 
 - The two asynchronous builders (deformer map and blend geometry) run on the thread pool. They report a
   `MorphBuildProgress` (`Step`, `Total` and `Stage`, an enum, not a text) to the `IProgress` that you give, from one
-  thread at a time, with the steps in increasing order. The last step is the total. They take a `CancellationToken`
+  thread at a time, with the steps in increasing order. The last step is the total. A `Progress<T>` with no
+  synchronization context (a console program) runs its callback on the thread pool, so two callbacks can run out of
+  order: implement `IProgress<T>` yourself when the order matters. They take a `CancellationToken`
   and throw `OperationCanceledException` when you cancel it. The bone delta methods are synchronous, because they only
   convert a few numbers.
 - Input that gives no morph gives a `MorphBuildException`, with a message that says what is wrong. A null argument gives
-  `ArgumentNullException`, and an option outside its range gives `ArgumentOutOfRangeException`.
+  `ArgumentNullException`, an option outside its range gives `ArgumentOutOfRangeException`, and a name or a pair of
+  keys that the builder refuses gives `ArgumentException`.
 - Each builder checks its input before it makes the resource. Where MorphMaker stops with an exception of the runtime
   (for example an index outside an array) or writes a file that no reader can read, the builder refuses the input.
 
@@ -2006,8 +2009,9 @@ Deformer map:
   form never offers, and the builder leaves it out.
 - `IgnoreNormals` gives the normals map no deltas. `RobeIsCopyOfSkin` marks the robe of a map that has no robe meshes as
   a copy of the skin data (the default marks it as dropped). `Compress` calls `DeformerMapResource.Compress()` on both
-  maps. `ShapeKey` and `NormalsKey` are the keys of the maps. Their default is the DMAP type with group 0 and instance
-  0, because MorphMaker saves a map as a file with no key: set the keys that your package needs. The game names its maps
+  maps. `ShapeKey` and `NormalsKey` are the keys of the maps. They have no default, because MorphMaker saves a map as
+  a file with no key: give the two keys that your package needs. The same key for both maps gives an
+  `ArgumentException`. The game names its maps
   with the FNV-64 hash of the lower-case name (`FnvHash.Fnv64Lower`).
 - The progress has 13 steps without robe meshes and 23 with them, and one more with `Compress`. These are MorphMaker's
   steps of its progress bar.
@@ -2040,7 +2044,9 @@ Blend geometry:
   of the files, and says that the morph mesh must hold each LOD group of the
   base mesh: a morph OBJ with only LOD 0 for a base with 4 LODs is the usual cause. The error for a pair of groups names
   the group in both meshes and gives both vertex counts.
-- `BlendGeometryBuildOptions` takes the morph name. It is not empty. The key of the result is the BGEO type
+- `BlendGeometryBuildOptions` takes the morph name. It is not empty and has only printable ASCII chars: the hash reads
+  any other char as `?`, so two names then give one instance. Another name gives an `ArgumentException`, as
+  `BoneDeltaBuilder.InstanceOf` does (MorphMaker takes such a name). The key of the result is the BGEO type
   (`0x067CAA11`), group 0 and the FNV-64 hash of the lower-case name with the high bit set. `MirrorRightToLeft` takes the
   change of each vertex with X below 0 from its mirror vertex on the positive side. `IgnoreNormals` writes no normal
   deltas.
@@ -2085,7 +2091,8 @@ Rigs:
   game. A second overload takes the rig name. Without `gameFolder` it finds the game install, as `ts4tools blender`
   does (the variable `TS4TOOLS_GAME_DIR`, then Steam, the EA app and the default folders). It reads the packages in the
   order of the game (see "Game folders"), opens them read-only and gives the rig of the first package that holds it,
-  or null when no package does. `onUnreadable` gets each folder or package that it skips. It throws
+  or null when no package does. `onUnreadable` gets each folder or package that it skips. A skipped package can hold
+  the newer copy of the rig, so give `onUnreadable` when you must know that. It throws
   `DirectoryNotFoundException` when there is no game folder, and `InvalidDataException` when a package holds the rig
   and its data cannot be read.
 - MorphMaker ships its rigs as files, and TS4Tools ships no game data. The 13 rig files of MorphMaker were compared with
@@ -2180,7 +2187,8 @@ var options = new DeformerMapBuildOptions
     NormalsKey = new ResourceKey(DeformerMapResource.TypeId, 0, FnvHash.Fnv64Lower("mymod_longneck_normals")),
 };
 
-// A Progress<T> posts each report to the thread that made it, or to the thread pool when there is none.
+// A Progress<T> runs the callback on the thread that made it when that thread has a synchronization context (a
+// user interface). In a console program it uses the thread pool, and two lines can then print out of order.
 var progress = new Progress<MorphBuildProgress>(p => Console.WriteLine($"{p.Stage}: step {p.Step} of {p.Total}"));
 using var cancel = new CancellationTokenSource(TimeSpan.FromMinutes(5));
 DeformerMapBuildResult maps = await DeformerMapBuilder.BuildAsync(options, progress, cancel.Token);
@@ -2233,8 +2241,8 @@ Console.WriteLine($"Added {bond.Key}, rotation about X: {shown.RotationX:F3} deg
 Limits:
 
 - The golden tests compare the builders with the code of MorphMaker itself: 11 source files and the builder methods of
-  the pinned commit run as a console program on .NET 10 on Linux. The port gives the same bytes for 10 deformer map builds
-  (20 maps), 6 blend geometry builds, 24 conversions of bone values to an adjustment, and 36 conversions back for the
+  the pinned commit run as a console program on .NET 10 on Linux. The port gives the same bytes for 9 deformer map builds
+  (18 maps), 6 blend geometry builds, 24 conversions of bone values to an adjustment, and 36 conversions back for the
   quaternions where `Balance` changes nothing. They do not show what the Windows program gives on .NET Framework 4.8.
   The deformer map builds use the byte rule of MorphMaker for this comparison (an internal option), because the
   builder writes the nearest byte; its other fixes give the same bytes for these samples.

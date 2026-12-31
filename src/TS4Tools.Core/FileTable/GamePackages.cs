@@ -3,7 +3,9 @@
 // command that looks for one clip or rig in a game folder must take the copy that the game uses.
 // It is internal: its order is right for the packages of clips, clip headers and rigs only (see InGameOrder), so it is
 // no rule for a library user. It was in the command-line tool; it moved here so that the rig lookup of TS4Tools.Morphs
-// (MorphRigs) takes the same copy as 'blender' without a second copy of the rule.
+// (MorphRigs) takes the same copy as 'blender' without a second copy of the rule. TS4Tools.Morphs compiles this file
+// into its own assembly (a Compile item with a Link in its project file), so this file uses public members of
+// TS4Tools.Core only.
 
 using TS4Tools.Package;
 

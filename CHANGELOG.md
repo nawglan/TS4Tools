@@ -710,7 +710,9 @@ The files of external edits and the commands that open a folder or a page (#377)
   values of a `BoneEdit` to a `SlotAdjustment` (`ToAdjustment`) and back (`ToEdit`), and `Build` makes the BOND.
   `MorphRigs` (`TS4Tools.Morphs.Rigs`) names the game rig of a species and an age, and `FindAsync` loads it from the
   game install. The two asynchronous builders report a `MorphBuildProgress` and take a `CancellationToken`. Input that
-  gives no morph gives a `MorphBuildException`. There is no `ts4tools` command yet (#143).
+  gives no morph gives a `MorphBuildException`. A morph name with a char outside printable ASCII gives an
+  `ArgumentException` (MorphMaker takes it, and two such names give one instance). `DeformerMapBuildOptions.ShapeKey`
+  and `NormalsKey` are required and must differ. There is no `ts4tools` command yet (#143).
   `docs/agent-guide.md`, "Morph builders (deformer map, blend geometry, bone delta)", has samples and the rules,
   including the planned differences from MorphMaker. The builders do not keep the defects of MorphMaker that the
   port found, so a result can differ from a file of MorphMaker for the same input: a deformer map has the nearest

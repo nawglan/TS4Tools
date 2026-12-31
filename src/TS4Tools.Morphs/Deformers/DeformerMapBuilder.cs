@@ -71,6 +71,7 @@ public static class DeformerMapBuilder
     /// <param name="cancellationToken">Stops the build with an <see cref="OperationCanceledException"/>.</param>
     /// <returns>The two maps. Their <see cref="Resources.TypedResource.Data"/> is the bytes of the files.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="options"/>, its skin-tight base mesh or its skin-tight morph mesh is null.</exception>
+    /// <exception cref="ArgumentException">The shape map and the normals map have the same key.</exception>
     /// <exception cref="ArgumentOutOfRangeException">
     /// The species, the ages and genders, the physique or the size is not a value that the builder takes (see
     /// <see cref="DeformerMapBuildOptions"/>).
@@ -233,21 +234,31 @@ public static class DeformerMapBuilder
         ArgumentNullException.ThrowIfNull(options.SkinBase, nameof(options));
         ArgumentNullException.ThrowIfNull(options.SkinMorph, nameof(options));
 
+        // No legacy equivalent: MorphMaker saves each map as a file with no key. Two resources with one key in a
+        // package show as one in the game.
+        if (options.ShapeKey == options.NormalsKey)
+        {
+            var key = options.ShapeKey;
+            throw MessageText.ArgumentError(
+                $"The shape map and the normals map have the same key {key.ResourceType:X8}:{key.ResourceGroup:X8}:{key.Instance:X16}. Give ShapeKey and NormalsKey different instances.",
+                nameof(options));
+        }
+
         // The values of MorphMaker's form (MakeDMAP.cs lines 331-364).
         if (options.Species is not (Species.Human or Species.Dog or Species.Cat or Species.SmallDog or Species.Horse))
-            throw new ArgumentOutOfRangeException(nameof(options), options.Species,
+            throw new ArgumentOutOfRangeException(nameof(options),
                 MessageText.Format($"The species {(uint)options.Species} is not Human, Dog, Cat, SmallDog or Horse, the species of TS4 MorphMaker."));
         const AgeGenderFlags known = AgeGenderFlags.Baby | AgeGenderFlags.Toddler | AgeGenderFlags.Child
             | AgeGenderFlags.Teen | AgeGenderFlags.YoungAdult | AgeGenderFlags.Adult | AgeGenderFlags.Elder
             | AgeGenderFlags.Infant | AgeGenderFlags.Male | AgeGenderFlags.Female;
         if ((options.AgeGender & ~known) != 0)
-            throw new ArgumentOutOfRangeException(nameof(options), options.AgeGender,
+            throw new ArgumentOutOfRangeException(nameof(options),
                 MessageText.Format($"The ages and genders 0x{(uint)options.AgeGender:X8} hold a flag that AgeGenderFlags does not name."));
         if (options.Physique is > Physiques.Ignore and not Physiques.Average)
-            throw new ArgumentOutOfRangeException(nameof(options), options.Physique,
+            throw new ArgumentOutOfRangeException(nameof(options),
                 MessageText.Format($"The physique {(byte)options.Physique} is not 0 to 9 or 100 (Average), the physiques of TS4 MorphMaker."));
         if (options.Size is not (DeformerMapSize.Draft or DeformerMapSize.Final))
-            throw new ArgumentOutOfRangeException(nameof(options), options.Size,
+            throw new ArgumentOutOfRangeException(nameof(options),
                 MessageText.Format($"The size {(int)options.Size} is not Draft or Final."));
     }
 

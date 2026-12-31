@@ -79,11 +79,12 @@ public sealed class DeformerMapBuildOptions
     public bool Compress { get; init; }
 
     /// <summary>
-    /// The key of the shape map. MorphMaker saves a map as a file with no key, so the default is the DMAP type with
-    /// group and instance 0: set the key that the package needs.
+    /// The key of the shape map. MorphMaker saves a map as a file with no key, so there is no default: give the key
+    /// that the package needs, for example with <see cref="DeformerMapResource.TypeId"/> as its type. It must differ
+    /// from <see cref="NormalsKey"/>, because a package shows one resource for each key.
     /// </summary>
-    public ResourceKey ShapeKey { get; init; } = new(DeformerMapResource.TypeId, 0, 0);
+    public required ResourceKey ShapeKey { get; init; }
 
-    /// <summary>The key of the normals map. The default is the DMAP type with group and instance 0, see <see cref="ShapeKey"/>.</summary>
-    public ResourceKey NormalsKey { get; init; } = new(DeformerMapResource.TypeId, 0, 0);
+    /// <summary>The key of the normals map. It has no default and must differ from <see cref="ShapeKey"/>.</summary>
+    public required ResourceKey NormalsKey { get; init; }
 }

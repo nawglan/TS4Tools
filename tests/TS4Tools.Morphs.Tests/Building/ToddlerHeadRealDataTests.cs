@@ -77,7 +77,7 @@ public class ToddlerHeadRealDataTests(ITestOutputHelper output)
             baseGroup.Vertices.Min(v => v.VertexId!.Value).Should().BeGreaterThanOrEqualTo(first);
             baseGroup.Vertices.Max(v => v.VertexId!.Value).Should().BeLessThanOrEqualTo(last);
 
-            const float Step = 1f / BlendVector.DeltaScale;
+            float step = 1f / BlendVector.DeltaScale;
             var map = bgeo.GetLodBlendMap(g);
             map.Count.Should().Be((int)(last - first + 1));
             for (uint id = first; id <= last; id++)
@@ -91,9 +91,9 @@ public class ToddlerHeadRealDataTests(ITestOutputHelper output)
 
                 entry.HasPositionDelta.Should().BeTrue($"LOD {g}: the vertex ID {id} moved");
                 var (x, y, z) = bgeo.Vectors[indexes[blendMapStart + (int)(id - first)]].ToDelta();
-                x.Should().BeApproximately(delta.X, Step, $"LOD {g}, ID {id}, X");
-                y.Should().BeApproximately(delta.Y, Step, $"LOD {g}, ID {id}, Y");
-                z.Should().BeApproximately(delta.Z, Step, $"LOD {g}, ID {id}, Z");
+                x.Should().BeApproximately(delta.X, step, $"LOD {g}, ID {id}, X");
+                y.Should().BeApproximately(delta.Y, step, $"LOD {g}, ID {id}, Y");
+                z.Should().BeApproximately(delta.Z, step, $"LOD {g}, ID {id}, Z");
             }
 
             blendMapStart += (int)(last - first + 1);

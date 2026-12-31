@@ -451,7 +451,7 @@ public readonly record struct BlendVector(ushort X, ushort Y, ushort Z)
     public override string ToString() => $"(0x{X:X4}, 0x{Y:X4}, 0x{Z:X4})";
 
     /// <summary>The number of raw steps for one unit of length: a component is the delta times 8000.</summary>
-    public const float DeltaScale = 8000f;
+    public static float DeltaScale => 8000f;
 
     /// <summary>
     /// The three components as a delta: each raw component with the sign bit flipped, taken as a signed 16-bit number

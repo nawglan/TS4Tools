@@ -148,6 +148,48 @@ public sealed class MorphRigsTests : IDisposable
     }
 
     [Fact]
+    public async Task FindAsync_SaysThatAGameFolderIsAFile()
+    {
+        var file = Path.Combine(_temp, "game.txt");
+        await File.WriteAllTextAsync(file, "x", TestContext.Current.CancellationToken);
+
+        var act = () => MorphRigs.FindAsync("auRig", file);
+
+        (await act.Should().ThrowAsync<DirectoryNotFoundException>())
+            .Which.Message.Should().Contain("is a file").And.Contain("Give the folder that holds Data and Delta");
+    }
+
+    [Fact]
+    public async Task FindAsync_StopsAtAPackageWhoseRigCannotBeRead_AndSaysWhatToDo()
+    {
+        var key = MorphRigs.GetRigKey("auRig");
+        await WritePackageAsync(Path.Combine("Data", "Client", "ClientFullBuild0.package"), (key, RigData("b__Full__")));
+        var delta = Path.Combine("Data", "Client", "ClientDeltaBuild0.package");
+        await WritePackageAsync(delta, (key, RigData("b__Delta__")));
+        // The index entry of the only resource gets an offset far behind the end of the file. The data of the
+        // resource starts at byte 96, behind the header, and the index is behind the data.
+        var path = Path.Combine(_temp, delta);
+        byte[] bytes = await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken);
+        int indexStart = (int)BitConverter.ToUInt32(bytes, 64);
+        int at = -1;
+        for (int i = indexStart; i + 4 <= bytes.Length; i++)
+        {
+            if (BitConverter.ToUInt32(bytes, i) == 96)
+                at = i;
+        }
+        at.Should().BeGreaterThan(0, "the index holds the offset of the data");
+        BitConverter.TryWriteBytes(bytes.AsSpan(at), 0x7FFFFF00u).Should().BeTrue();
+        await File.WriteAllBytesAsync(path, bytes, TestContext.Current.CancellationToken);
+
+        var act = () => MorphRigs.FindAsync("auRig", _temp);
+
+        // The older copy of the full build is not taken.
+        (await act.Should().ThrowAsync<InvalidDataException>())
+            .Which.Message.Should().Contain("ClientDeltaBuild0.package").And.Contain("holds the rig auRig")
+            .And.Contain("a later package holds an older copy, so the search stops; repair or replace the file");
+    }
+
+    [Fact]
     public async Task FindAsync_DoesNotChangeTheGameFolder()
     {
         await WritePackageAsync(Path.Combine("Data", "Client", "ClientFullBuild0.package"),

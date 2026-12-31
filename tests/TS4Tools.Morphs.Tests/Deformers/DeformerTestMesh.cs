@@ -9,6 +9,12 @@ namespace TS4Tools.Morphs.Tests.Deformers;
 /// <summary>Builds base and morph meshes for the tests of <c>DeformerMapBuilder</c>.</summary>
 internal static class DeformerTestMesh
 {
+    /// <summary>The key of the shape map of a test build.</summary>
+    internal static ResourceKey ShapeKey { get; } = new(0xDB43E069, 0, 0x1001);
+
+    /// <summary>The key of the normals map of a test build.</summary>
+    internal static ResourceKey NormalsKey { get; } = new(0xDB43E069, 0, 0x1002);
+
     /// <summary>
     /// A grid of <paramref name="columns"/> x <paramref name="rows"/> vertices with jittered texture coordinates from
     /// U <paramref name="uFrom"/> to 1 and V 0 to 1, in two groups, with some faces left out (holes, so that pixels lie

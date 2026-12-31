@@ -7,7 +7,9 @@ namespace TS4Tools.Morphs.BlendGeometry;
 
 /// <summary>What <see cref="BlendGeometryBuilder"/> needs besides the two meshes.</summary>
 /// <param name="MorphName">The unique name of the morph. The instance of the blend geometry is the FNV-64 hash of the
-/// lower-case name with the high bit set. It must not be empty or only white space.</param>
+/// lower-case name with the high bit set. It must not be empty or only white space, and it has only printable ASCII chars
+/// (U+0020 to U+007E): the hash reads any other char as '?'. <see cref="BlendGeometryBuilder.BuildAsync"/> gives an
+/// <see cref="ArgumentException"/> for another name.</param>
 public sealed record BlendGeometryBuildOptions(string MorphName)
 {
     /// <summary>

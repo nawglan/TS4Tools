@@ -123,7 +123,8 @@ public class DocSamplesTests
                 NormalsKey = new ResourceKey(DeformerMapResource.TypeId, 0, FnvHash.Fnv64Lower("mymod_longneck_normals")),
             };
 
-            // A Progress<T> posts each report to the thread that made it, or to the thread pool when there is none.
+            // A Progress<T> runs the callback on the thread that made it when that thread has a synchronization context (a
+            // user interface). In a console program it uses the thread pool, and two lines can then print out of order.
             var progress = new Progress<MorphBuildProgress>(p => Console.WriteLine($"{p.Stage}: step {p.Step} of {p.Total}"));
             using var cancel = new CancellationTokenSource(TimeSpan.FromMinutes(5));
             DeformerMapBuildResult maps = await DeformerMapBuilder.BuildAsync(options, progress, cancel.Token);

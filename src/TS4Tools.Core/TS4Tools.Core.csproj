@@ -45,8 +45,6 @@
          TS4Tools.FileTable.GamePackages, and no other internals. Its tests use the same members. -->
     <InternalsVisibleTo Include="ts4tools" />
     <InternalsVisibleTo Include="TS4Tools.Cli.Tests" />
-    <!-- The morph library may use TS4Tools.FileTable.GamePackages only (the rig lookup MorphRigs). -->
-    <InternalsVisibleTo Include="TS4Tools.Morphs" />
   </ItemGroup>
 
   <ItemGroup>

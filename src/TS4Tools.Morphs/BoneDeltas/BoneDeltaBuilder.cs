@@ -80,18 +80,7 @@ public static class BoneDeltaBuilder
     public static ulong InstanceOf(string name)
     {
         ArgumentNullException.ThrowIfNull(name);
-        if (string.IsNullOrWhiteSpace(name))
-            throw new ArgumentException("The name of a BOND is empty or only white space. Give a unique name.", nameof(name));
-        for (int i = 0; i < name.Length; i++)
-        {
-            if (name[i] < ' ' || name[i] > '~')
-            {
-                int code = name[i];
-                throw MessageText.ArgumentError(
-                    $"The name of a BOND has the char U+{code:X4} at char index {i}. The hash reads only printable ASCII chars and would take it as '?'.",
-                    nameof(name));
-            }
-        }
+        MorphNames.Check(name, "a BOND", nameof(name));
         return FnvHash.Fnv64(name) | NameInstanceFlag;
     }
 
@@ -360,9 +349,9 @@ public static class BoneDeltaBuilder
     private static void CheckOptions(BoneAngleUnit unit, BoneSpace space)
     {
         if (!Enum.IsDefined(unit))
-            throw new ArgumentOutOfRangeException(nameof(unit), unit, "The unit is not a value of BoneAngleUnit.");
+            throw new ArgumentOutOfRangeException(nameof(unit), "The unit is not a value of BoneAngleUnit.");
         if (!Enum.IsDefined(space))
-            throw new ArgumentOutOfRangeException(nameof(space), space, "The space is not a value of BoneSpace.");
+            throw new ArgumentOutOfRangeException(nameof(space), "The space is not a value of BoneSpace.");
     }
 
     private static void CheckFinite(BoneEdit edit)
@@ -381,7 +370,7 @@ public static class BoneDeltaBuilder
         {
             if (!double.IsFinite(value))
             {
-                throw new ArgumentOutOfRangeException(nameof(edit), value,
+                throw new ArgumentOutOfRangeException(nameof(edit),
                     MessageText.Format($"BoneEdit.{property} is {value}, and the values of a bone delta must be finite."));
             }
         }

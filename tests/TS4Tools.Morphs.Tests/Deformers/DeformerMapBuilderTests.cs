@@ -432,7 +432,7 @@ public class DeformerMapBuilderTests
         var morph = OnExistingNormals(DeformerTestMesh.Morph(baseMesh));
         var before = DeformerTestMesh.Copy(morph);
 
-        DeformerMapBuilder.Build(new DeformerMapBuildOptions { SkinBase = baseMesh, SkinMorph = morph, Size = DeformerMapSize.Draft },
+        DeformerMapBuilder.Build(new DeformerMapBuildOptions { ShapeKey = DeformerTestMesh.ShapeKey, NormalsKey = DeformerTestMesh.NormalsKey, SkinBase = baseMesh, SkinMorph = morph, Size = DeformerMapSize.Draft },
             null, DeformerMapSamplerMode.Fast, CancellationToken.None);
 
         morph.Normals.Should().Equal(before.Normals);
@@ -490,7 +490,7 @@ public class DeformerMapBuilderTests
         var (mesh, _, _) = SeamMesh(centreOffset: 1.01e-6f);
         var morph = Crest(mesh);
 
-        var map = Build(new DeformerMapBuildOptions { SkinBase = mesh, SkinMorph = morph, Size = DeformerMapSize.Draft }).Shape;
+        var map = Build(new DeformerMapBuildOptions { ShapeKey = DeformerTestMesh.ShapeKey, NormalsKey = DeformerTestMesh.NormalsKey, SkinBase = mesh, SkinMorph = morph, Size = DeformerMapSize.Draft }).Shape;
 
         map.MinCol.Should().Be(0, "the centre line is column 0");
         float step = map.SkintightDelta / 255f;
