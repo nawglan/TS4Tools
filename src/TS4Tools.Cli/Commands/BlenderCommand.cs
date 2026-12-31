@@ -5,7 +5,6 @@
 
 using TS4Tools.Blender;
 using TS4Tools.FileTable;
-using TS4Tools.IO;
 using TS4Tools.Package;
 using TS4Tools.Wrappers;
 using TS4Tools.Wrappers.Hashing;
@@ -16,8 +15,6 @@ namespace TS4Tools.Cli.Commands;
 internal static class BlenderCommand
 {
     private const int MaxTimeoutSeconds = 86400;
-
-    private const ushort ZlibCompression = 0x5A42;
 
     public static readonly CommandSpec Spec = new(
         "blender",
@@ -236,7 +233,7 @@ internal static class BlenderCommand
         var (rigFrom, rigData, rigPlace) = await FindRigAsync(rig, clipPackage is null ? [] : [clipPackage], args, context, sources)
             .ConfigureAwait(false);
         var inputs = RigsPackages(args, sources).Prepend(rigFrom);
-        CheckNotAnInput(output, clipFrom is null ? inputs : inputs.Prepend(clipFrom));
+        OutputFiles.CheckNotAnInput(output, clipFrom is null ? inputs : inputs.Prepend(clipFrom));
         var rigResource = ReadRig(rig, rigFrom, rigData, rigPlace, context);
         ClipAnimation animation;
         try
@@ -331,10 +328,10 @@ internal static class BlenderCommand
         CheckListPaths(args, "--base");
         // Two temporary names, one on the other: the copy of <package> beside the output, and the file that the save
         // of that copy writes beside it.
-        CheckOutput(output, args, context, temporaryNames: 2);
+        OutputFiles.CheckOutput(output, args, context, temporaryNames: 2);
         if (!File.Exists(blend))
             throw new CliException($"file not found: {blend}");
-        CheckNotAnInput(output, [blend]);
+        OutputFiles.CheckNotAnInput(output, [blend]);
 
         string compact = KeyFormat.Compact(clipKey);
         var found = await FindBaseClipAsync(package, clipKey, args, context, sources).ConfigureAwait(false);
@@ -352,7 +349,7 @@ internal static class BlenderCommand
             .Prepend(found.Package);
         if (headerFound is { } h)
             inputs = inputs.Append(h.Package);
-        CheckNotAnInput(output, inputs);
+        OutputFiles.CheckNotAnInput(output, inputs);
         // The key of the new clip, and what a new name replaces in <package>. Both are known before Blender starts.
         var newKey = name is null ? clipKey : clipKey with { Instance = ClipInstanceOf(name) };
         var removed = name is null || newKey == clipKey
@@ -410,7 +407,7 @@ internal static class BlenderCommand
         List<(ResourceKey Key, ReadOnlyMemory<byte> Data)> resources = [(newKey, clip.Data)];
         if (header is not null)
             resources.Add((headerKey with { Instance = newKey.Instance }, header.Data));
-        await SaveCopyAsync(package, output, resources, removed, ct).ConfigureAwait(false);
+        await PackageFiles.WriteCopyWithResourcesAsync(package, output, resources, removed, ct).ConfigureAwait(false);
 
         context.Out.WriteLine(string.Create(CultureInfo.InvariantCulture,
             $"Wrote {output}: {KeyFormat.Compact(newKey)}, {content.Animation.TickCount} ticks, {result.BoneChannelsWritten} bone channels"));
@@ -459,32 +456,6 @@ internal static class BlenderCommand
         }
         return removed;
     }
-
-    /// <summary>
-    /// Writes <paramref name="output"/> as a copy of <paramref name="source"/> in which each resource replaces the entry
-    /// with its key, or is added with ZLIB compression (<see cref="PackageFiles.WriteEditedCopyAsync"/>), and the
-    /// entries with the keys of <paramref name="removed"/> are taken out.
-    /// </summary>
-    private static Task SaveCopyAsync(string source, string output,
-        IReadOnlyList<(ResourceKey Key, ReadOnlyMemory<byte> Data)> resources, IReadOnlyList<ResourceKey> removed,
-        CancellationToken ct) =>
-        PackageFiles.WriteEditedCopyAsync(source, output, async (temp, token) =>
-        {
-            await using var package = await DbpfPackage.OpenAsync(temp, readWrite: true, token).ConfigureAwait(false);
-            foreach (var key in removed)
-            {
-                if (package.Find(key) is { } old)
-                    package.DeleteResource(old);
-            }
-            foreach (var (key, data) in resources)
-            {
-                if (package.Find(key) is { } entry)
-                    package.ReplaceResource(entry, data);
-                else
-                    package.SetCompression(package.AddResource(key, data)!, ZlibCompression);
-            }
-            await package.SaveAsync(token).ConfigureAwait(false);
-        }, ct);
 
     /// <summary>Where the base clip of an import was found, and the packages that can hold its clip header, in the
     /// order to look at them.</summary>
@@ -691,70 +662,6 @@ internal static class BlenderCommand
         return key;
     }
 
-    /// <summary>Refuses an output that is a folder, an existing file without <c>--force</c>, or a path whose folder does
-    /// not exist or takes no new file. Runs before Blender starts, so that a run of Blender is not lost to an output
-    /// that cannot be written. <paramref name="temporaryNames"/> is the number of temporary names that the write puts
-    /// one on the other beside the output (TemporaryFile.Beside); the last of them must be a name that the folder
-    /// takes.</summary>
-    private static string CheckOutput(string output, ParsedArgs args, CliContext context, int temporaryNames)
-    {
-        if (Directory.Exists(output))
-            throw new CliException($"the output is a folder: {output}");
-        if (File.Exists(output) && !args.Has("--force"))
-            throw new CliException($"output exists: {output} (use --force to overwrite)");
-        var folder = Path.GetDirectoryName(Path.GetFullPath(output));
-        if (folder is null)
-            return output;
-        if (!Directory.Exists(folder))
-            throw new CliException($"the folder of the output does not exist: {folder}");
-        // A temporary name is cut to fit a file name, so an output name that is too long is refused by its length:
-        // the rename at the end would fail after the run of Blender. The limit is 255 UTF-8 bytes (255 UTF-16 units
-        // on Windows).
-        string name = Path.GetFileName(Path.GetFullPath(output));
-        if ((OperatingSystem.IsWindows() ? name.Length : Encoding.UTF8.GetByteCount(name)) > 255)
-            throw new CliException($"the name of the output is too long: {Path.GetFileName(output)}");
-        // The output is written as a new file beside its final name and renamed, so the folder must take a new file
-        // with the last temporary name. The probe has that name; it is empty and is deleted when it closes.
-        string probe = Path.GetFullPath(output);
-        for (int i = 0; i < temporaryNames; i++)
-            probe = TemporaryFile.Beside(probe);
-        try
-        {
-            using var stream = new FileStream(probe, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1,
-                FileOptions.DeleteOnClose);
-        }
-        catch (PathTooLongException)
-        {
-            throw new CliException($"the path of the output is too long: {output}");
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            throw new CliException($"the folder of the output cannot be written: {folder} ({context.Redactor.Redact(ex.Message)})");
-        }
-        return output;
-    }
-
-    /// <summary>
-    /// Refuses an output that is the same file as one of <paramref name="inputs"/>, or that may be: with --force the
-    /// output would replace that input (a package of the game, of --base or --rigs, or the .blend). Runs before Blender
-    /// starts. The rule of <c>replace --output</c> against its package.
-    /// </summary>
-    private static void CheckNotAnInput(string output, IEnumerable<string> inputs)
-    {
-        // An output that does not exist is no file, so it is no input: each input was read, or is a file that a walk
-        // listed. The inputs are a lazy list, so the folders of --rigs and --base are not walked for this case.
-        if (!File.Exists(output))
-            return;
-        foreach (var input in inputs.Distinct(StringComparer.Ordinal))
-        {
-            var match = FileIdentity.Compare(output, input);
-            if (match == FileMatch.Unknown)
-                throw new UsageException($"cannot tell whether the output is the same file as the input {input}; choose another output file");
-            if (match == FileMatch.Same)
-                throw new UsageException($"the output is the same file as the input {input}; choose another output file");
-        }
-    }
-
     /// <summary>The paths of a list option (<c>--rigs</c>, <c>--base</c>): separated by ',', empty ones left out.</summary>
     private static string[] ListPaths(string? list) =>
         list is null ? [] : list.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
@@ -766,7 +673,7 @@ internal static class BlenderCommand
         var timeout = ParseTimeout(args);
         CheckListPaths(args, "--rigs");
         // One temporary name: the built .blend is copied beside the output and renamed.
-        return (timeout, CheckOutput(output, args, context, temporaryNames: 1));
+        return (timeout, OutputFiles.CheckOutput(output, args, context, temporaryNames: 1));
     }
 
     /// <summary>Refuses a path of a list option (<c>--rigs</c>, <c>--base</c>) that does not exist, before any search:

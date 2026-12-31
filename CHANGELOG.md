@@ -690,13 +690,18 @@ The files of external edits and the commands that open a folder or a page (#377)
   (`SimDataUnreadModuleTuning`), `SimDataUnreadModuleTuning.ErrorOf` and `ShortErrorOf` give the full and the short
   text, and `SimDataUnreadModuleTuningSet` gives each file one time to a caller that shows many results.
 
+- New command `ts4tools morph` for #143, with the actions `export-mesh`, `add-ids`, `bgeo`, `dmap` and `bonedelta`. It
+  makes CAS morphs with `TS4Tools.Morphs`: it writes GEOMs to an OBJ or MS3D file, numbers the vertices of a base mesh,
+  and builds a blend geometry, the two deformer maps and a bone delta into a new package. It never changes its input
+  package. `docs/agent-guide.md`, "morph", has the options, the JSON bone file and the differences from MorphMaker.
+
 - New API for #141. The new library `TS4Tools.Morphs` (namespace `TS4Tools.Morphs.Meshes`)
   ports the mesh file code of TS4 MorphMaker. `ObjReader` and `ObjWriter` read and write OBJ (`ObjMesh`). `Ms3dReader`
   and `Ms3dWriter` read and write MS3D (`Ms3dModel`). `GeomMeshExporter.ToObj` and `ToMs3d` make them from the
   `GeomBlock` meshes of a `GeomMeshGroup`. `MorphMeshImporter.FromObj` and `FromMs3d` make a `MorphMesh` from them for
   the morph builders (#142). `GeomVertexIds.AddIdNumbers` is the vertex-ID tool. A file that cannot be read gives a
   `MeshFileException` with `Line` (OBJ) or `Offset` (MS3D). A mesh or model that cannot be written or imported gives a
-  `MeshFileException` with neither. There is no `ts4tools` command yet (#143).
+  `MeshFileException` with neither. `ts4tools morph` uses it (#143).
   `docs/agent-guide.md`, "Mesh files (OBJ and MS3D)", has a sample and the rules.
 
 - New API for #141. `GeomBlock.GetVertexIdState()` gives what the vertex-ID tool can do with a GEOM, as the new enum
@@ -723,7 +728,7 @@ The files of external edits and the commands that open a folder or a page (#377)
   game install. The two asynchronous builders report a `MorphBuildProgress` and take a `CancellationToken`. Input that
   gives no morph gives a `MorphBuildException`. A morph name with a char outside printable ASCII gives an
   `ArgumentException` (MorphMaker takes it, and two names with a char above U+007F can give one instance). `DeformerMapBuildOptions.ShapeKey`
-  and `NormalsKey` are required and must differ. There is no `ts4tools` command yet (#143).
+  and `NormalsKey` are required and must differ. `ts4tools morph` uses it (#143).
   `docs/agent-guide.md`, "Morph builders (deformer map, blend geometry, bone delta)", has samples and the rules,
   including the planned differences from MorphMaker. The builders do not keep the defects of MorphMaker that the
   port found, so a result can differ from a file of MorphMaker for the same input: a deformer map has the nearest

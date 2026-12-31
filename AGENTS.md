@@ -20,7 +20,7 @@ library plus Avalonia UI 12 app for reading and editing Sims 4 `.package` (DBPF)
   script). It is optional at run time: only `ts4tools blender` starts Blender
 - `src/TS4Tools.Morphs`: the CAS morph library, a port of parts of TS4 MorphMaker. It has the OBJ and MS3D mesh files
   (read, write, export from a GEOM, import), the vertex-ID tool, the three builders (deformer map, blend geometry and
-  bone delta) and the rig lookup (`MorphRigs`). It is a NuGet package. It has no `ts4tools` command yet (issue #143)
+  bone delta) and the rig lookup (`MorphRigs`). It is a NuGet package. `ts4tools morph` uses it
 - `src/TS4Tools.Cli`: headless `ts4tools` command-line tool (inspect, extract/replace, unpack/pack, compare, scan, hash)
 - `src/TS4Tools.UI`: Avalonia MVVM app
 - `tests/`: xUnit v3 + AwesomeAssertions (all test projects are in `TS4Tools.sln`); `tests/TS4Tools.TestLegacyPlugin` is
@@ -119,7 +119,8 @@ contain only the GUI.
 Keep it that way: the CLI must stay publishable as a self-contained single file (`SelfContained` + `PublishSingleFile` in
 `src/TS4Tools.Cli/Properties/PublishProfiles/`). Do not add anything to `TS4Tools.Cli` that needs an installed .NET
 runtime or SDK, a display, or files outside the executable at run time. The one exception is the `blender` command,
-which needs a Blender install (4.5 or later). No other command may depend on Blender.
+which needs a Blender install (4.5 or later). No other command may depend on Blender. The `morph` command needs no
+Blender. It reads the game install only to get a rig (`--rig`), and it finds the rig in the packages of that install.
 
 | Command | Purpose |
 |---|---|
@@ -156,6 +157,11 @@ which needs a Blender install (4.5 or later). No other command may depend on Ble
 | `$T blender export [<package>] <clip> <out.blend> [--rig r] [--rigs p,..]` | write a .blend with the rig and the animation of a clip |
 | `$T blender export-rig <rig> <out.blend> [--rigs p,..]` | write a .blend with a rig and no animation |
 | `$T blender import <in.blend> <package> <clip> --output <new.package> [--base p,..] [--name n] [--keep-ik]` | write a package with the clip replaced by the .blend animation |
+| `$T morph export-mesh <package> <out.obj\|out.ms3d> <group>... [--names n,..] [--uv-set n] [--no-vertex-ids] [--rig r] [--game dir]` | write GEOMs of a package to an OBJ or MS3D mesh file (a group is a GEOM key, or keys joined with `+`). An MS3D file needs `--rig` |
+| `$T morph add-ids <package> <key>... --output <new.package> [--start n]` | give each vertex of the base mesh GEOMs a vertex ID, into a copy of the package |
+| `$T morph bgeo <base mesh> <morph mesh> --name n --output <new.package> [--package p] [--mirror] [--ignore-normals]` | build a blend geometry (BGEO) from a base mesh with vertex IDs and the morph mesh (OBJ or MS3D) |
+| `$T morph dmap <base.obj> <morph.obj> (--name n \| --shape-key k --normals-key k) --output <new.package> [--package p] [--robe-base o --robe-morph o] [--species s] [--age-gender f,..] [--physique p] [--size draft\|final] [--ignore-normals] [--no-robe-copy-of-skin] [--no-compress]` | build the shape and normals deformer maps (DMAP) from a base and a morph OBJ mesh |
+| `$T morph bonedelta <edits.json> --name n --output <new.package> [--package p] [--unit degrees\|radians] [--space local\|global] [--rig r] [--game dir]` | build a bone delta (BOND) from the bone values of a JSON file. The default global space needs `--rig` |
 
 An `asm` edit that adds an error is not written unless you give `--force`. The errors include ASM071 and ASM072 of the tuning files of the folder: for example, `remove-state` is refused for a state that tuning still names. `--no-tuning` reads no tuning file, so those errors do not count and a rename changes no tuning file. When the added errors come from tuning, the refusal names the tuning files and `--no-tuning`.
 
@@ -221,6 +227,7 @@ export can differ from the game in the last digits. The XML of `unpack` keeps ev
 | Check or edit animation state machines | `$T asm check work/ --clips <game folder>`; `$T asm rename-state work/ <old> <new> --asm <name>`; many edits at once: `python3 scripts/asm_batch.py work/ edits.json` (see `docs/agent-guide.md`, "asm") |
 | Edit an animation in Blender | `$T blender export <clip> a.blend`, edit in Blender, `$T blender import a.blend <package> <clip> --output out.package`; see "Animations in Blender" |
 | Move an animation to another rig (for example adult to child) | `$T blender export-rig cuRig child.blend`, copy the movement onto it in Blender, then `import`; see "Animations in Blender" |
+| Make a CAS morph (blend geometry, deformer maps, bone delta) | `$T morph export-mesh`, edit the mesh in a 3D program, then `morph bgeo`, `morph dmap` or `morph bonedelta`. See "CAS morphs" below and `docs/agent-guide.md`, "morph" |
 
 There is no single-resource `add` or `delete` command: use `unpack`/`pack`, or the library. `pack` ignores (with a
 warning) files in `resources/` whose names are not keys. `scan` exits 1 when a package holds any type without a wrapper,
@@ -413,6 +420,52 @@ Limits:
 - No clip that this feature wrote was played in the game.
 - Run the Blender tests as "Build and test" says.
   `docs/agent-guide.md`, "Animations in Blender", describes the exchange file and the library entry points.
+
+### CAS morphs
+
+`ts4tools morph` makes the files of a CAS morph with the code of `TS4Tools.Morphs`, a port of TS4 MorphMaker. It needs no
+display and no Blender. `$T morph --help` is the authority on options and messages. The actions:
+
+- `export-mesh` writes GEOMs of a package to an OBJ or MS3D file that you edit in a 3D program.
+- `add-ids` gives each vertex of the base mesh GEOMs a vertex ID. `bgeo` needs these IDs in the base mesh.
+- `bgeo` builds a blend geometry from a base mesh and the same mesh with the morph (OBJ or MS3D).
+- `dmap` builds the shape map and the normals map from a base and a morph OBJ mesh.
+- `bonedelta` builds a bone delta from the values of the bones in a JSON file.
+
+Rules:
+
+- `--output` is always a new package. `--package` (and the `<package>` of `add-ids`) is never changed. With
+  `--package`, the output is a copy of it with the new resources, and a resource with the same key is replaced (a
+  `note:` line says so). Without it, the output holds the new resources only.
+- The output is written under a temporary name beside it and renamed, so a failed or cancelled run writes no file.
+  Add `--force` to replace an existing output.
+- The rig comes from the game install. `--rig` names it (`auRig` for a human teen to elder). The tool reads the game
+  folder from `--game`, then `TS4TOOLS_GAME_DIR`, then the Steam library, the EA app entry and the default folder, and
+  a `note:` line names the folder. `export-mesh` needs a rig for an MS3D file only, and `bonedelta` for global space.
+- The defaults are the settings of MorphMaker when it starts. Two are not obvious: `bonedelta` reads rotations in
+  radians (`--unit degrees` changes that), and the values are in global space (`--space local` changes that). Global
+  space needs `--rig`, so a call with neither option gives a usage error.
+- A name (`--name`) has only printable ASCII characters. The keys come from it: FNV-64 of the lower-case name with the
+  high bit set. `dmap --name` uses `<name>_Shape` and `<name>_Normals`. `--shape-key` and `--normals-key` give the keys
+  of the maps of a game morph that you replace.
+
+```bash
+K=015A1849:000B79EA:E647B5B6CE7BE6DF                           # a GEOM key of the base mesh (see `$T list`)
+$T morph add-ids base.package $K --output numbered.package     # 1. vertex IDs
+$T morph export-mesh numbered.package base.obj $K              # 2. the base mesh, with #vid lines
+#                                                                 3. copy base.obj to morph.obj and edit the copy
+$T morph bgeo base.obj morph.obj --name my_morph --output bgeo.package   # 4. the blend geometry
+$T morph bonedelta edits.json --name my_morph --output bond.package --space local   # 5. the bone delta
+$T scan bgeo.package --roundtrip                               # 6. the result still parses and round-trips
+```
+
+For a deformer map, export a body mesh with `--uv-set 1` and no vertex IDs, edit a copy, and run `morph dmap`.
+
+Limits:
+
+- Tests compare the builders with the code of MorphMaker on made-up meshes. No morph that this command made was loaded
+  in the game, and no MS3D file that it wrote was opened in MilkShape 3D.
+- `docs/agent-guide.md`, "morph", has every option, message and rule, the bone file and the differences from MorphMaker.
 
 ### Typed edits (library script)
 

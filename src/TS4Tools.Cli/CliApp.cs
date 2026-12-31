@@ -127,6 +127,7 @@ internal static class CliApp
         (AsmCommand.Spec, AsmCommand.RunAsync),
         (SimDataCommand.Spec, SimDataCommand.RunAsync),
         (BlenderCommand.Spec, BlenderCommand.RunAsync),
+        (MorphCommand.Spec, MorphCommand.RunAsync),
     ];
 
     /// <summary>

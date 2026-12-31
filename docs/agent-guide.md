@@ -557,6 +557,11 @@ ts4tools blender check
 ts4tools blender export [<package>] <clip> <out.blend> [--rig <name|key>] [--rigs <path>[,..]] [--force]
 ts4tools blender export-rig <rig> <out.blend> [--rigs <path>[,..]] [--force]
 ts4tools blender import <in.blend> <package> <clip> --output <new.package> [--base <path>[,..]] [--name <clip name>] [--action <name>] [--armature <object>] [--keep-ik] [--force]
+ts4tools morph export-mesh <package> <out.obj|out.ms3d> <group>... [--names <name>[,..]] [--uv-set <n>] [--no-vertex-ids] [--rig <name>] [--game <folder>] [--force]
+ts4tools morph add-ids <package> <key>... --output <new.package> [--start <n>] [--force]
+ts4tools morph bgeo <base mesh> <morph mesh> --name <name> --output <new.package> [--package <package>] [--mirror] [--ignore-normals] [--force]
+ts4tools morph dmap <base.obj> <morph.obj> (--name <name> | --shape-key <key> --normals-key <key>) --output <new.package> [--package <package>] [--robe-base <obj> --robe-morph <obj>] [--species <s>] [--age-gender <f>[,..]] [--physique <p>] [--size draft|final] [--ignore-normals] [--no-robe-copy-of-skin] [--no-compress] [--force]
+ts4tools morph bonedelta <edits.json> --name <name> --output <new.package> [--package <package>] [--unit degrees|radians] [--space local|global] [--rig <name>] [--game <folder>] [--force]
 ```
 
 `<key>` accepts every `ResourceKey.Parse` form (for example `0x220557DA-0x00000000-0x00000000DEADBEEF`). It also
@@ -1822,7 +1827,7 @@ What it does:
 - `GeomVertexIds.AddIdNumbers` is the vertex-ID tool: it gives each vertex of a base GEOM a vertex ID. It uses
   `GeomBlock.AddVertexIds()` to add the vertex ID entry to a GEOM that has none.
 
-What it does not do yet: there is no `ts4tools` command (issue #143) and no user interface. A `MorphMesh` is the
+What it does not do: it has no user interface. `ts4tools morph` uses it (section "morph"). A `MorphMesh` is the
 input of the blend geometry builder (next section). The sample below has no test, because it needs the game: it was run
 once as a script against `ClientFullBuild0.package` of the game, on a copy. The samples of the next section run in
 `tests/TS4Tools.Morphs.Tests/DocSamplesTests.cs`, because `TS4Tools.Core.Tests` does not reference `TS4Tools.Morphs`.
@@ -2264,6 +2269,230 @@ Limits:
 - No morph that a builder made was loaded in the game.
 - A file of MorphMaker that differs from the result of a builder for the same input and options is a reason for a new
   look.
+
+### morph
+
+`ts4tools morph <action>` makes the files of a CAS morph: blend geometry (BGEO), deformer maps (DMAP) and bone delta
+(BOND). It is the command line of `TS4Tools.Morphs`, so the rules of the library apply: see "Mesh files (OBJ and MS3D)"
+and "Morph builders (deformer map, blend geometry, bone delta)" for the file formats and the builders. This section
+gives only what the command adds. `ts4tools morph --help` is the authority on options and messages.
+
+The command needs no display and no Blender. It reads the game install only to get a rig (`--rig`). The defaults are
+the settings that TS4 MorphMaker has when it starts. The header of `src/TS4Tools.Cli/Commands/MorphCommand.cs` gives
+the line of the MorphMaker form for each one.
+
+#### Output rules
+
+- `--output` is always a new package, and a missing `--output` is a usage error. `--package` and the `<package>` of
+  `add-ids` and `export-mesh` are never changed. An output that is the same file as an input is a usage error.
+- With `--package`, the output is a copy of that package with the new resources. A resource with the same key is
+  replaced, and a `note:` line says so:
+  `note: bond.package holds 0355E0A6:00000000:885D8E6A7E5A7430 already; the output holds the new resource in its place`.
+  Without `--package`, the output holds the new resources only.
+- An existing output is an error (`error: output exists: <file> (use --force to overwrite)`, exit 1) unless you give
+  `--force`. The output is written under a temporary name beside it and renamed, so a failed or cancelled run writes no
+  file. The file of `export-mesh` follows the same rule.
+- The last line on stdout is `Wrote <output>: ...`. It names the new keys for a package, and the counts for a mesh file.
+- Exit codes: 0 ok, 1 a file that cannot be read or built, 2 a usage error (a wrong or missing option, a name that the
+  hash cannot keep, a key of the wrong type).
+
+#### Keys and names
+
+- `--name` must not be empty and has only printable ASCII characters, because the hash does not keep another
+  character, so two names can give one key. A name that does not fit is a usage error.
+- BGEO and BOND: type `0x067CAA11` or `0x0355E0A6`, group 0, instance the FNV-64 hash of the lower-case name with the
+  high bit set. `ts4tools hash my_morph --algorithm fnv64 --high-bit` prints the same value.
+- DMAP with `--name`: type `0xDB43E069`, group 0, and the instances are the FNV-64 hashes of the lower-case texts
+  `<name>_Shape` and `<name>_Normals`, with the high bit set. This is the rule of MorphMaker for the maps of a modifier.
+- DMAP with `--shape-key` and `--normals-key`: use them to replace the maps of a game morph with the keys that it has.
+  Both are needed, they must differ, and both must have the DMAP type. `--name` and these two options exclude each
+  other. Any key form of the other commands works.
+
+#### export-mesh
+
+`morph export-mesh <package> <out.obj|out.ms3d> <group>... [--names <name>[,..]] [--uv-set <n>] [--no-vertex-ids]
+[--rig <name>] [--game <folder>]` writes GEOMs of a package to a mesh file. The extension of the output gives the
+format.
+
+- Each `<group>` is one group of the file: a GEOM key, or GEOM keys joined with `+` (a body and a head). The export
+  joins the GEOMs of a group into one mesh, as MorphMaker does.
+- The groups are named `TS4Mesh_lod0` to `TS4Mesh_lod3` in order. `--names` gives other names. More than 4 groups
+  need `--names`. The names carry `lod0` to `lod3` because the reader of a mesh file sorts the groups by the LOD in
+  their names. A mesh with these names comes back in the order of the export. Each group is one LOD of a blend
+  geometry.
+- `--uv-set <n>` writes the texture coordinates of that set (default 0). A body mesh for `dmap` needs `--uv-set 1`.
+- An OBJ file holds the vertex IDs of the GEOMs as `#vid` lines when every GEOM has them. When one does not, a `note:`
+  line says so and the file has none. `--no-vertex-ids` writes none and gives no note.
+- An MS3D file needs `--rig`, the game rig of the mesh, and holds the bones of each vertex. `--rig` with an OBJ file
+  and `--no-vertex-ids` with an MS3D file are usage errors.
+
+```
+$ ts4tools morph export-mesh base.package base.obj 015A1849:000B79EA:E647B5B6CE7BE6DF
+note: group 1 ('TS4Mesh_lod0', GEOM 015A1849:000B79EA:E647B5B6CE7BE6DF) has no vertex IDs, so the OBJ file has no #vid lines; 'morph bgeo' needs them in the base mesh: number the GEOMs with 'morph add-ids' first (--no-vertex-ids leaves out this note)
+Wrote base.obj: 1 groups, 113 vertices, 104 triangles, no vertex IDs
+$ ts4tools morph export-mesh numbered.package h.ms3d 015A1849:000B79EA:E647B5B6CE7BE6DF --rig auRig
+note: rig auRig from the game folder <game> (TS4TOOLS_GAME_DIR)
+Wrote h.ms3d: 1 groups, 113 vertices, 104 triangles, 110 joints
+```
+
+#### add-ids
+
+`morph add-ids <package> <key>... --output <new.package> [--start <n>]` is the vertex-ID tool of MorphMaker. It writes a
+copy of `<package>` with the numbered GEOMs.
+
+- The first GEOM starts at `--start` (default 0). Each next GEOM starts after the last ID of the GEOM before it.
+  Vertices with the same position and normal get the same ID.
+- A GEOM that the tool refuses (a morph mesh, for example, or a key that is not a GEOM) stops the run before it writes
+  anything. A key that you give twice is a usage error.
+- Stdout has one line for each GEOM and then the `Wrote` line.
+
+```
+$ ts4tools morph add-ids base.package 015A1849:000B79EA:E647B5B6CE7BE6DF --output numbered.package
+015A1849:000B79EA:E647B5B6CE7BE6DF: IDs 0 to 89
+Wrote numbered.package: 1 GEOMs numbered, next free ID 90
+```
+
+The IDs go into the package, not into a mesh file. Run `export-mesh` on the numbered package to get an OBJ file with
+`#vid` lines.
+
+#### bgeo
+
+`morph bgeo <base mesh> <morph mesh> --name <name> --output <new.package> [--package <package>] [--mirror]
+[--ignore-normals]` builds a blend geometry.
+
+- Each mesh file is OBJ or MS3D. The command tells them apart by their content (an MS3D file starts with
+  `MS3D000000`), so the extension does not matter.
+- The base mesh needs vertex IDs. The morph mesh must hold each group of the base mesh, with the same number of
+  vertices in each pair. Each group is one LOD, and a blend geometry holds 4 at most.
+- `--mirror` takes the change of each vertex with X below 0 from its mirror vertex on the positive side.
+  `--ignore-normals` writes no normal deltas.
+
+```
+$ ts4tools morph bgeo base.obj morph.obj --name my_morph --output bgeo.package
+Wrote bgeo.package: 067CAA11:00000000:885D8E6A7E5A7430, 1 LODs, 20 vectors
+```
+
+#### dmap
+
+`morph dmap <base.obj> <morph.obj> (--name <name> | --shape-key <key> --normals-key <key>) --output <new.package>`
+builds the shape map and the normals map. It reads OBJ files only: an MS3D file is an error.
+
+- The maps use the first texture coordinates of the OBJ file. Export a body mesh with `export-mesh --uv-set 1`, as
+  MorphMaker exports a body.
+- `--robe-base <obj> --robe-morph <obj>` give the robe meshes. Give both or neither.
+- `--no-robe-copy-of-skin` is for a call without robe meshes. By default the robe of the maps is a copy of the
+  skin-tight data. With the flag, the robe is marked as dropped. With robe meshes the flag is a usage error.
+- `--species`: Human (default), Dog, Cat, SmallDog or Horse. `--age-gender`: a list of Baby, Toddler, Child, Teen,
+  YoungAdult, Adult, Elder, Infant, Male and Female (default `Teen,YoungAdult,Adult,Elder,Female`). `--physique`:
+  Heavy, Fit, Lean, Bony, Pregnant, HipsWide, HipsNarrow, WaistWide, WaistNarrow, Ignore (default) or Average.
+- `--size final` (default) is 512 x 1024 pixels for a human and 512 x 512 for the other species. `--size draft` is
+  256 x 512 and 256 x 256.
+- `--no-compress` keeps the scan lines of the maps plain. By default they are compressed. `--ignore-normals` writes no
+  normal deltas.
+- The values are not case sensitive.
+
+```
+$ ts4tools morph dmap b0.obj m0.obj --name my_morph --output dmap.package --size draft
+Wrote dmap.package: DB43E069:00000000:F39EE78C2A260E2A (shape), DB43E069:00000000:A9115E24772D0A99 (normals), Human, draft size
+```
+
+#### bonedelta
+
+`morph bonedelta <edits.json> --name <name> --output <new.package> [--package <package>] [--unit degrees|radians]
+[--space local|global] [--rig <name>] [--game <folder>]` builds a bone delta from the bones of a JSON file.
+
+- The defaults are radians and global space, as in MorphMaker. Global space turns the values of each bone by the
+  rotation of its parent bone in the rig, so it needs `--rig`. A call with neither `--space local` nor `--rig` is a
+  usage error. `--rig` with `--space local` is a usage error too, because local space reads no rig.
+- A bone that the rig does not hold gets a `warning:` line and no rotation:
+  `warning: bone entry 2 (hash 0x12345678): the rig auRig has no such bone, so the values are not turned (no rotation)`.
+- The rigs are the ones that MorphMaker uses: `iuRig` infant, `puRig` toddler, `cuRig` child, `auRig` teen to elder
+  (also a baby), `suRig` werewolf, `axRig` fox, `ccRig` kitten, `acRig` cat, `cdRig` puppy and small dog child,
+  `adRig` dog, `alRig` small dog, `chRig` foal and `ahRig` horse.
+
+The bone file:
+
+```json
+{
+  "bones": [
+    { "bone": "b__Head__", "offset": [0, 0.02, 0], "scale": [0.1, 0, 0], "rotation": [0.1, 0, 0] },
+    { "hash": "0x12345678", "offset": [0.01, 0, 0] }
+  ]
+}
+```
+
+The rules of the file. The command reads it strictly and every break is an error (exit 1) that names the file and the
+entry, counted from 1:
+
+- The file is one JSON object with the property `bones` and no other property. A UTF-8 byte order mark is allowed.
+- `bones` is an array of objects. It has at least 1 bone and at most 10,000, and the file has at most 16 MiB.
+- Each entry has `bone` (a bone name) or `hash` (the FNV-32 hash of the bone name), exactly one of them. `bone` is a
+  text that is not empty. `hash` is a number from 0 to 4294967295 or a text `0x` with 1 to 8 hex digits.
+- `offset`, `scale` and `rotation` are each an array of exactly 3 finite numbers. A value that is not given is 0.
+- A property that an entry gives twice, and a property that is not one of these, is an error.
+- A file names each bone one time. The same bone by name and by hash is the same bone.
+- A scale of 0 keeps the size, and 0.5 makes the bone 1.5 times as large. The rotation turns about X, then Y, then Z.
+
+```
+$ ts4tools morph bonedelta edits.json --name my_morph --output bond.package --rig auRig
+note: rig auRig from the game folder <game> (TS4TOOLS_GAME_DIR)
+warning: bone entry 2 (hash 0x12345678): the rig auRig has no such bone, so the values are not turned (no rotation)
+Wrote bond.package: 0355E0A6:00000000:885D8E6A7E5A7430, 2 adjustments
+```
+
+#### The rig
+
+`--rig` reads the rig from the packages of the game folder, in the order of the game (the same order as `blender`).
+The folder is `--game <folder>`, else `TS4TOOLS_GAME_DIR`, else the Steam library, the EA app entry or the default
+folder. A `note:` line on stderr names the rig and the folder. `--game` without `--rig` is a usage error. A rig that
+the game does not hold, or a `--game` that is no folder, is an error (exit 1).
+
+#### Workflow
+
+```bash
+export TS4TOOLS_GAME_DIR=<game>
+T=src/TS4Tools.Cli/bin/Release/net10.0/ts4tools
+K=015A1849:000B79EA:E647B5B6CE7BE6DF                       # a GEOM of the base mesh: `$T list <package> --type 0x015A1849`
+mkdir -p in/resources
+$T extract <game>/Data/Client/ClientFullBuild0.package $K in/resources/015A1849_000B79EA_E647B5B6CE7BE6DF.geom
+$T pack in/ base.package                                   # a scratch package with that one GEOM
+$T morph add-ids base.package $K --output numbered.package # 1. vertex IDs
+$T morph export-mesh numbered.package base.obj $K          # 2. the base mesh, with #vid lines
+cp base.obj morph.obj                                      # 3. edit morph.obj in a 3D program (same vertices, same order)
+$T morph bgeo base.obj morph.obj --name my_morph --output bgeo.package               # 4. blend geometry
+$T morph export-mesh numbered.package b0.obj $K --no-vertex-ids                      # 5. a mesh for the maps
+$T morph dmap b0.obj m0.obj --name my_morph --output dmap.package --package bgeo.package   # 6. maps into the same package
+$T morph bonedelta edits.json --name my_morph --output out.package --package dmap.package --rig auRig   # 7. bone delta
+$T scan out.package --roundtrip                            # 8. every resource parses and round-trips
+```
+
+Step 5 uses `--uv-set 0` because the sample GEOM is a head. A body mesh for a real map comes from a body GEOM with
+`--uv-set 1`. Step 3 makes `m0.obj` from `b0.obj` in the same way.
+
+#### Differences from MorphMaker
+
+`src/TS4Tools.Cli/Commands/MorphCommand.cs` and `MorphBoneFile.cs` list each planned difference from legacy in their
+headers. The command differs from the MorphMaker form in these ways:
+
+- MorphMaker writes each result as a loose file (`.bgeo`, `.dmap`, `.bond` or a numbered `.geom`) in a save dialog.
+  The command writes a package, because the game reads a package and the other commands work on one.
+- `export-mesh` reads the GEOMs of a package that you give. MorphMaker exports the meshes that it ships, and TS4Tools
+  ships no game data (`DECISIONS.md` D-0027).
+- `bgeo` tells OBJ from MS3D by the content of each file. MorphMaker looks at the extension of the base file only.
+- `add-ids` writes the numbered GEOMs into a copy of the package and no mesh file. `export-mesh` writes the mesh file.
+- `bonedelta` reads the bones from a JSON file, where MorphMaker has a form that takes one bone at a time. The file
+  names a bone by its name or by its hash.
+
+The builders keep the differences that the library sections list (for example the nearest byte of each map pixel).
+
+#### Limits
+
+- Tests compare the builders with the code of MorphMaker on made-up meshes, and `tests/TS4Tools.Cli.Tests/MorphCommandTests.cs` runs the actions.
+- No morph that this command made was loaded in the game, and no MS3D file that it wrote was opened in MilkShape 3D.
+- The sample commands above ran on a head GEOM of `ClientFullBuild0.package` and on made-up edits. The edits are no
+  real morph.
+- The command writes the morph resources only. It does not change a sculpt or a CAS part to point at them. Use the
+  library for that (`SculptResource`).
 
 ### extract / replace
 

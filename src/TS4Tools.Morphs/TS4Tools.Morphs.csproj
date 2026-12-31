@@ -22,6 +22,9 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="TS4Tools.Morphs.Tests" />
+    <!-- The command-line tool (assembly ts4tools) builds from the same commit through a project reference, so it uses
+         the internal rules of this library (MorphNames, Ms3dRules.Id, MorphRigs.FindInAsync) and does not copy them. -->
+    <InternalsVisibleTo Include="ts4tools" />
   </ItemGroup>
 
   <ItemGroup>

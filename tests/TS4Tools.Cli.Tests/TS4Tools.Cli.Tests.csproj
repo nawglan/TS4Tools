@@ -29,6 +29,7 @@
     <Using Include="System.Buffers.Binary" />
     <Using Include="System.Diagnostics" />
     <Using Include="System.Globalization" />
+    <Using Include="System.Numerics" />
     <Using Include="System.Runtime.InteropServices" />
     <Using Include="System.Runtime.Versioning" />
     <Using Include="System.Security.Cryptography" />
@@ -49,6 +50,12 @@
     <Compile Include="..\Shared\PackedXmlFixture.cs" Link="Shared\PackedXmlFixture.cs" />
     <Compile Include="..\Shared\FileSystemTestSetups.cs" Link="Shared\FileSystemTestSetups.cs" />
     <Using Include="TS4Tools.TestShared" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The made-up GEOMs, rig and deformer meshes of the morph tests (one copy of the code), for MorphCommandTests. -->
+    <Compile Include="..\TS4Tools.Morphs.Tests\Meshes\GeomTestMesh.cs" Link="Morphs\GeomTestMesh.cs" />
+    <Compile Include="..\TS4Tools.Morphs.Tests\Deformers\DeformerTestMesh.cs" Link="Morphs\DeformerTestMesh.cs" />
   </ItemGroup>
 
   <ItemGroup>

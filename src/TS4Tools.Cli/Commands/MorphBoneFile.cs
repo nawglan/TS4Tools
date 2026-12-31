@@ -1,0 +1,234 @@
+// No legacy equivalent. TS4 MorphMaker takes the values of a bone delta in a form, one bone at a time
+// (legacy_references/TS4MorphMaker/src/MakeBoneDelta.cs lines 215-264, SaveBone: the nine values of the offset, the
+// scale and the rotation of a bone, which a new bone has as 0, lines 353-375). A command line has no form, so
+// 'morph bonedelta' reads the same values for each bone from a JSON file. Planned difference from legacy: the file
+// names a bone by its name or by its FNV-32 hash, where MorphMaker picks it from the list of the bones of its rig.
+
+using TS4Tools.Morphs.BoneDeltas;
+using TS4Tools.Wrappers;
+
+namespace TS4Tools.Cli.Commands;
+
+/// <summary>One bone of the file: the values, and the text that names the entry in a message.</summary>
+internal sealed record MorphBoneEntry(BoneEdit Edit, string Label);
+
+/// <summary>
+/// The JSON file of <c>morph bonedelta</c>: <c>{ "bones": [ { "bone": "b__Head__", "offset": [x, y, z], "scale":
+/// [x, y, z], "rotation": [x, y, z] } ] }</c>. A bone is <c>"bone"</c> (a name) or <c>"hash"</c> (a number, or a text
+/// <c>0x...</c>), exactly one of them. The file is read strictly: an unknown or repeated property, a value of the
+/// wrong type, an array with another number of items than 3, a number that is not finite, the same bone twice, no
+/// bone, or more bones than a BOND holds is an error that names the entry (counted from 1) and the property.
+/// </summary>
+internal static class MorphBoneFile
+{
+    /// <summary>The largest file that is read (16 MiB): a BOND of the most bones takes a small part of it.</summary>
+    internal const long MaxFileBytes = 16L * 1024 * 1024;
+
+    /// <summary>Reads the file.</summary>
+    /// <exception cref="CliException">The file is missing, too large, or not a valid bone file.</exception>
+    public static async Task<List<MorphBoneEntry>> ReadAsync(string path, CliContext context)
+    {
+        if (!File.Exists(path))
+            throw new CliException($"file not found: {path}");
+        long length = new FileInfo(path).Length;
+        if (length > MaxFileBytes)
+            throw new CliException(string.Create(CultureInfo.InvariantCulture,
+                $"{path}: {length} bytes is more than the {MaxFileBytes} bytes of a bone file"));
+        byte[] data = await File.ReadAllBytesAsync(path, context.CancellationToken).ConfigureAwait(false);
+        try
+        {
+            return Parse(data);
+        }
+        catch (FormatException ex)
+        {
+            throw new CliException($"{path}: {context.Redactor.Redact(ex.Message)}");
+        }
+        catch (JsonException ex)
+        {
+            throw new CliException($"{path}: not valid JSON: {context.Redactor.Redact(ex.Message)}");
+        }
+    }
+
+    /// <summary>The bones of the file data.</summary>
+    /// <exception cref="FormatException">The data is valid JSON but no valid bone file.</exception>
+    /// <exception cref="JsonException">The data is not valid JSON.</exception>
+    internal static List<MorphBoneEntry> Parse(ReadOnlySpan<byte> data)
+    {
+        // A UTF-8 byte order mark is not JSON, and an editor can write one.
+        if (data.StartsWith((ReadOnlySpan<byte>)[0xEF, 0xBB, 0xBF]))
+            data = data[3..];
+        var reader = new Utf8JsonReader(data, new JsonReaderOptions
+        {
+            CommentHandling = JsonCommentHandling.Disallow,
+            AllowTrailingCommas = false,
+        });
+        Next(ref reader);
+        if (reader.TokenType != JsonTokenType.StartObject)
+            throw new FormatException("the file must hold one JSON object with the property \"bones\"");
+
+        List<MorphBoneEntry>? bones = null;
+        while (true)
+        {
+            Next(ref reader);
+            if (reader.TokenType == JsonTokenType.EndObject)
+                break;
+            string property = reader.GetString()!;
+            if (property != "bones")
+                throw new FormatException($"the file has the property \"{TS4Tools.Morphs.Meshes.MessageText.Quote(property)}\"; the only property is \"bones\"");
+            if (bones is not null)
+                throw new FormatException("the file has the property \"bones\" more than once");
+            Next(ref reader);
+            bones = ReadBones(ref reader);
+        }
+        // Valid JSON has nothing after the object; the reader refuses more data.
+        if (reader.Read())
+            throw new FormatException("the file has data after its object");
+        if (bones is null)
+            throw new FormatException("the file has no property \"bones\"");
+        if (bones.Count == 0)
+            throw new FormatException("\"bones\" has no bone");
+        return bones;
+    }
+
+    private static List<MorphBoneEntry> ReadBones(ref Utf8JsonReader reader)
+    {
+        if (reader.TokenType != JsonTokenType.StartArray)
+            throw new FormatException("\"bones\" must be an array of objects");
+        List<MorphBoneEntry> bones = [];
+        var first = new Dictionary<uint, int>();
+        while (true)
+        {
+            Next(ref reader);
+            if (reader.TokenType == JsonTokenType.EndArray)
+                return bones;
+            int number = bones.Count + 1;
+            if (bones.Count == BondBlock.MaxAdjustmentCount)
+            {
+                throw new FormatException(string.Create(CultureInfo.InvariantCulture,
+                    $"bone entry {number}: \"bones\" has more than {BondBlock.MaxAdjustmentCount} bones, the most that a BOND holds"));
+            }
+            var entry = ReadBone(ref reader, number);
+            if (first.TryGetValue(entry.Edit.BoneHash, out int earlier))
+            {
+                throw new FormatException(string.Create(CultureInfo.InvariantCulture,
+                    $"{entry.Label}: the bone of bone entry {earlier} again (the same hash); name each bone one time"));
+            }
+            first.Add(entry.Edit.BoneHash, number);
+            bones.Add(entry);
+        }
+    }
+
+    private static MorphBoneEntry ReadBone(ref Utf8JsonReader reader, int number)
+    {
+        string at = string.Create(CultureInfo.InvariantCulture, $"bone entry {number}");
+        if (reader.TokenType != JsonTokenType.StartObject)
+            throw new FormatException($"{at}: an entry of \"bones\" must be an object");
+        string? name = null;
+        uint? hash = null;
+        double[]? offset = null, scale = null, rotation = null;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        while (true)
+        {
+            Next(ref reader);
+            if (reader.TokenType == JsonTokenType.EndObject)
+                break;
+            string property = reader.GetString()!;
+            if (!seen.Add(property))
+                throw new FormatException($"{at}: the property \"{TS4Tools.Morphs.Meshes.MessageText.Quote(property)}\" is given more than once");
+            Next(ref reader);
+            switch (property)
+            {
+                case "bone":
+                    if (reader.TokenType != JsonTokenType.String)
+                        throw new FormatException($"{at}: \"bone\" must be a text, the bone name");
+                    name = reader.GetString()!;
+                    if (name.Length == 0)
+                        throw new FormatException($"{at}: \"bone\" is empty");
+                    break;
+                case "hash":
+                    hash = ReadHash(ref reader, at);
+                    break;
+                case "offset":
+                    offset = ReadVector(ref reader, at, property);
+                    break;
+                case "scale":
+                    scale = ReadVector(ref reader, at, property);
+                    break;
+                case "rotation":
+                    rotation = ReadVector(ref reader, at, property);
+                    break;
+                default:
+                    throw new FormatException(
+                        $"{at}: the property \"{TS4Tools.Morphs.Meshes.MessageText.Quote(property)}\" is not known (the properties are \"bone\", \"hash\", \"offset\", \"scale\" and \"rotation\")");
+            }
+        }
+        if ((name is null) == (hash is null))
+            throw new FormatException($"{at}: give \"bone\" (a name) or \"hash\", exactly one of them");
+
+        uint boneHash = hash ?? BoneDeltaBuilder.BoneHash(name!);
+        string label = name is not null
+            ? $"{at} ('{TS4Tools.Morphs.Meshes.MessageText.Quote(name)}')"
+            : string.Create(CultureInfo.InvariantCulture, $"{at} (hash 0x{boneHash:X8})");
+        var edit = new BoneEdit
+        {
+            BoneHash = boneHash,
+            OffsetX = offset?[0] ?? 0,
+            OffsetY = offset?[1] ?? 0,
+            OffsetZ = offset?[2] ?? 0,
+            ScaleX = scale?[0] ?? 0,
+            ScaleY = scale?[1] ?? 0,
+            ScaleZ = scale?[2] ?? 0,
+            RotationX = rotation?[0] ?? 0,
+            RotationY = rotation?[1] ?? 0,
+            RotationZ = rotation?[2] ?? 0,
+        };
+        return new MorphBoneEntry(edit, label);
+    }
+
+    /// <summary>A hash: a number from 0 to 0xFFFFFFFF, or a text "0x" and 1 to 8 hex digits.</summary>
+    private static uint ReadHash(ref Utf8JsonReader reader, string at)
+    {
+        if (reader.TokenType == JsonTokenType.Number && reader.TryGetUInt32(out uint number))
+            return number;
+        if (reader.TokenType == JsonTokenType.String)
+        {
+            string text = reader.GetString()!;
+            if (text.StartsWith("0x", StringComparison.OrdinalIgnoreCase) && text.Length is > 2 and <= 10
+                && uint.TryParse(text.AsSpan(2), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out uint value))
+                return value;
+        }
+        throw new FormatException($"{at}: \"hash\" must be a number from 0 to 4294967295, or a text '0x' and 1 to 8 hex digits");
+    }
+
+    /// <summary>An array of exactly 3 finite numbers.</summary>
+    private static double[] ReadVector(ref Utf8JsonReader reader, string at, string property)
+    {
+        string rule = $"{at}: \"{property}\" must be an array of 3 numbers";
+        if (reader.TokenType != JsonTokenType.StartArray)
+            throw new FormatException(rule);
+        List<double> values = [];
+        while (true)
+        {
+            Next(ref reader);
+            if (reader.TokenType == JsonTokenType.EndArray)
+                break;
+            if (reader.TokenType != JsonTokenType.Number)
+                throw new FormatException(rule);
+            if (!reader.TryGetDouble(out double value) || !double.IsFinite(value))
+                throw new FormatException($"{at}: \"{property}\" has a number that is too large for a double");
+            if (values.Count == 3)
+                throw new FormatException(rule + ", and it has more");
+            values.Add(value);
+        }
+        if (values.Count != 3)
+            throw new FormatException(string.Create(CultureInfo.InvariantCulture, $"{rule}, and it has {values.Count}"));
+        return [.. values];
+    }
+
+    /// <summary>Reads the next token. The end of the data before the end of the object is an error.</summary>
+    private static void Next(ref Utf8JsonReader reader)
+    {
+        if (!reader.Read())
+            throw new FormatException("the file ends before the end of its object");
+    }
+}
