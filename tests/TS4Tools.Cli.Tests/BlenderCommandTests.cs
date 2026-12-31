@@ -500,7 +500,7 @@ public class BlenderCommandTests
 
         run.ExitCode.Should().Be(ExitCodes.Failure);
         run.Err.Should().Be(string.Create(CultureInfo.InvariantCulture,
-            $"error: rig auRig ({KeyFormat.Compact(key)}): {package} holds {data.Length} bytes under that key that are no rig with bones (the search stops at the first package that holds the key, because a later package of a folder holds an older copy: repair or replace the file, or give a package that holds a good copy before it with --rigs)") + Environment.NewLine);
+            $"error: rig auRig ({KeyFormat.Compact(key)}): {package} holds {data.Length} bytes under that key that are no rig with bones (the search stops at the first package that holds the key: repair or replace the file, or give a package that holds a good copy before it with --rigs)") + Environment.NewLine);
         File.Exists(scratch.PathOf("out.blend")).Should().BeFalse();
     }
 
@@ -546,6 +546,41 @@ public class BlenderCommandTests
             $"error: rig auRig ({KeyFormat.Compact(key)}): {package} holds 3 bytes under that key that are no rig with bones (the package of the clip is read first for the rig, before each --rigs path: repair or remove that entry, or export the clip from a package that does not hold the rig)" + Environment.NewLine);
     }
 
+    [Fact]
+    public async Task ExportRig_JunkRigDataInAGamePackage_AdvisesRigs_AndSaysThatTheGameIsThenNotSearched()
+    {
+        using var scratch = new Scratch();
+        string gameDir = scratch.PathOf("game");
+        Directory.CreateDirectory(Path.Combine(gameDir, "Data", "Client"));
+        var key = new ResourceKey(RigResource.TypeId, 0, FnvHash.Fnv64Lower("auRig"));
+        var package = await TestPackages.CreateAsync(Path.Combine(gameDir, "Data", "Client", "ClientFullBuild0.package"), [new(key, [1, 2, 3])]);
+        var install = new GameInstall(gameDir, [gameDir], "test");
+
+        var run = () => RunWithGameAsync(() => install, "export-rig", "auRig", scratch.PathOf("out.blend"),
+            "--blender", "/no/such/blender");
+
+        (await run.Should().ThrowAsync<CliException>()).WithMessage(
+            $"rig auRig ({KeyFormat.Compact(key)}): {package} holds 3 bytes under that key that are no rig with bones (the search stops at the first package that holds the key, because a later package of the game holds an older copy: repair the files of the game, or give a package that holds a good copy with --rigs (the game folder is then not searched))");
+    }
+
+    [Fact]
+    public async Task ExportRig_JunkRigDataInTheFirstRigsFile_AdvisesAGoodCopyBeforeIt_AndThatStepWorks()
+    {
+        using var scratch = new Scratch();
+        var key = new ResourceKey(RigResource.TypeId, 0, FnvHash.Fnv64Lower("auRig"));
+        var junk = await TestPackages.CreateAsync(scratch.PathOf("junk.package"), [new(key, [1, 2, 3])]);
+        var good = await ClipPackageAsync(scratch.PathOf("good.package"), "a_other", withRig: true);
+
+        var run = await CliRunner.RunAsync("blender", "export-rig", "auRig", scratch.PathOf("out.blend"),
+            "--rigs", junk + "," + good, "--blender", "/no/such/blender");
+        run.Err.Should().Be(
+            $"error: rig auRig ({KeyFormat.Compact(key)}): {junk} holds 3 bytes under that key that are no rig with bones (the search stops at the first package that holds the key: repair or replace the file, or give a package that holds a good copy before it with --rigs)" + Environment.NewLine);
+
+        var advised = await CliRunner.RunAsync("blender", "export-rig", "auRig", scratch.PathOf("out.blend"),
+            "--rigs", good + "," + junk, "--blender", "/no/such/blender");
+        advised.Err.Should().NotContain("no rig with bones").And.Contain("/no/such/blender");
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -587,6 +622,26 @@ public class BlenderCommandTests
         run.ExitCode.Should().Be(ExitCodes.Failure);
         run.Err.Should().Contain($"note: {package} removes {KeyFormat.Compact(key)}")
             .And.Contain("not found in ").And.NotContain("/no/such/blender");
+    }
+
+    [Fact]
+    public async Task Import_AClipHeaderPackageNamedAsThePackage_IsInTheHeaderListUnderBothRules()
+    {
+        // <package> is a ClipHeader.package of the --base folder with an empty header entry. As the named package the
+        // entry counts as no entry. As a package of the folder it removes the header, so the header of the package
+        // of the clip, which the game does not use, is not taken.
+        using var scratch = new Scratch();
+        Directory.CreateDirectory(scratch.PathOf("base"));
+        await ClipPackageAsync(scratch.PathOf("base", "ClientFullBuild0.package"), "a_test", withRig: true, headerName: "a_test");
+        var headerKey = new ResourceKey(ClipHeaderResource.TypeId, 0, FnvHash.Fnv64Lower("a_test"));
+        var package = await TestPackages.CreateAsync(scratch.PathOf("base", "ClipHeader.package"), [new(headerKey, [])]);
+        var blend = scratch.PathOf("in.blend");
+        await File.WriteAllBytesAsync(blend, [0], TestContext.Current.CancellationToken);
+
+        var run = await CliRunner.RunAsync("blender", "import", blend, package, "a_test", "--output", scratch.PathOf("out.package"),
+            "--base", scratch.PathOf("base"), "--blender", "/no/such/blender");
+
+        run.Err.Should().Contain($"note: {package} removes {KeyFormat.Compact(headerKey)}").And.Contain("no clip header");
     }
 
     [Fact]

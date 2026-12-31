@@ -88,14 +88,13 @@ internal static class BlenderCommand
         resource: the search of a folder stops at it with a note, and the clip, rig or clip header
         counts as not found there. In a package file that you give, an empty entry counts as no
         entry, and the search goes on. A file that you give and that also lies below a folder of
-        the search is read again there, as a package of that folder. A --rigs or --base path that does not exist is an error. An
-        armature in rest position is read in pose position, a solo NLA track is read with solo
-        turned off, and a scene with time stretching is read without it, each with a warning. A
-        pose that differs from the keys of the action (an NLA strip that Blender blends in, a
-        driver, a muted curve) gets a warning, and so does a value that only an NLA strip moves.
-        The result holds the pose as Blender shows it.
-        Ctrl+C, Ctrl+\, SIGTERM or SIGHUP cancel the run and stop Blender, and a second one ends
-        the tool at once.
+        the search is read again there, as a package of that folder. A --rigs or --base path that does
+        not exist is an error. An armature in rest position is read in pose position, a solo NLA track
+        is read with solo turned off, and a scene with time stretching is read without it, each with a
+        warning. A pose that differs from the keys of the action (an NLA strip that Blender blends in,
+        a driver, a muted curve) gets a warning, and so does a value that only an NLA strip moves. The
+        result holds the pose as Blender shows it. Ctrl+C, Ctrl+\, SIGTERM or SIGHUP cancel the run
+        and stop Blender, and a second one ends the tool at once.
 
         This is the only command that needs Blender. The tool looks for it in this order, and uses the
         first place that is given:
@@ -234,19 +233,19 @@ internal static class BlenderCommand
         Func<RigResource, ClipAnimation> animate, string what, string output, TimeSpan timeout, ParsedArgs args,
         CliContext context, Sources sources)
     {
-        var (rigFrom, rigData) = await FindRigAsync(rig, clipPackage is null ? [] : [clipPackage], args, context, sources)
+        var (rigFrom, rigData, rigPlace) = await FindRigAsync(rig, clipPackage is null ? [] : [clipPackage], args, context, sources)
             .ConfigureAwait(false);
         var inputs = RigsPackages(args, sources).Prepend(rigFrom);
         CheckNotAnInput(output, clipFrom is null ? inputs : inputs.Prepend(clipFrom));
-        var rigResource = ReadRig(rig, rigFrom, rigData, ofClipPackage: clipPackage is not null && rigFrom == clipPackage, context);
+        var rigResource = ReadRig(rig, rigFrom, rigData, rigPlace, context);
         ClipAnimation animation;
         try
         {
             animation = animate(rigResource);
         }
-        // ClipAnimation throws InvalidDataException and NotSupportedException. The clip reader throws
-        // ResourceFormatException for clip data that it cannot read.
-        catch (Exception ex) when (ex is NotSupportedException or InvalidDataException or ResourceFormatException)
+        // ClipAnimation throws InvalidDataException and NotSupportedException. The clip and the rig are read before
+        // this point (the rig in ReadRig), so no reader runs here.
+        catch (Exception ex) when (ex is NotSupportedException or InvalidDataException)
         {
             throw new CliException($"{what}: {context.Redactor.Redact(ex.Message)}");
         }
@@ -267,13 +266,16 @@ internal static class BlenderCommand
     /// library.
     /// </summary>
     /// <exception cref="CliException">The data is no rig with bones.</exception>
-    private static RigResource ReadRig(RigRef rig, string package, byte[] data, bool ofClipPackage, CliContext context)
+    private static RigResource ReadRig(RigRef rig, string package, byte[] data, RigPlace place, CliContext context)
     {
         // The next step depends on the place of the data. The package of the clip is read before every --rigs path,
-        // so --rigs cannot help there.
-        string next = ofClipPackage
-            ? "the package of the clip is read first for the rig, before each --rigs path: repair or remove that entry, or export the clip from a package that does not hold the rig"
-            : "the search stops at the first package that holds the key, because a later package of a folder holds an older copy: repair or replace the file, or give a package that holds a good copy before it with --rigs";
+        // so --rigs cannot help there. With --rigs, the game folder is not searched.
+        string next = place switch
+        {
+            RigPlace.ClipPackage => "the package of the clip is read first for the rig, before each --rigs path: repair or remove that entry, or export the clip from a package that does not hold the rig",
+            RigPlace.RigsPath => "the search stops at the first package that holds the key: repair or replace the file, or give a package that holds a good copy before it with --rigs",
+            _ => "the search stops at the first package that holds the key, because a later package of the game holds an older copy: repair the files of the game, or give a package that holds a good copy with --rigs (the game folder is then not searched)",
+        };
         string detail = "";
         try
         {
@@ -815,11 +817,24 @@ internal static class BlenderCommand
         return (null, found.Package, found.Data);
     }
 
+    /// <summary>Where <see cref="FindRigAsync"/> found the rig. The advice of an error about its data depends on it.</summary>
+    private enum RigPlace
+    {
+        /// <summary>The package of the clip, which is read first.</summary>
+        ClipPackage,
+
+        /// <summary>A file or a package of a folder of <c>--rigs</c>.</summary>
+        RigsPath,
+
+        /// <summary>A package of the game folder.</summary>
+        Game,
+    }
+
     /// <summary>
     /// The rig from <paramref name="first"/> (the package of the clip), then from each <c>--rigs</c> path, or, without
-    /// <c>--rigs</c>, from the game install. Returns the package that holds the rig, and its data.
+    /// <c>--rigs</c>, from the game install. Returns the package that holds the rig, its data, and the place of the package in the search.
     /// </summary>
-    private static async Task<(string Package, byte[] Data)> FindRigAsync(RigRef rig, IReadOnlyList<string> first, ParsedArgs args,
+    private static async Task<(string Package, byte[] Data, RigPlace Place)> FindRigAsync(RigRef rig, IReadOnlyList<string> first, ParsedArgs args,
         CliContext context, Sources sources)
     {
         List<string> searched = [];
@@ -827,7 +842,7 @@ internal static class BlenderCommand
         {
             searched.Add(package);
             if (await ReadFromPackageAsync(package, rig.Key, context.CancellationToken).ConfigureAwait(false) is { } data)
-                return (package, data);
+                return (package, data, RigPlace.ClipPackage);
         }
 
         string where = $"rig {rig.Label} ({KeyFormat.Compact(rig.Key)})";
@@ -839,7 +854,7 @@ internal static class BlenderCommand
                 searched.Add(path);
                 if (await FindInPackagesAsync(sources.Of(path, "--rigs"), rig.Key, context, sources)
                         .ConfigureAwait(false) is { } found)
-                    return found;
+                    return (found.Package, found.Data, RigPlace.RigsPath);
             }
             throw new CliException($"{where} not found in {string.Join(", ", searched)}; {advice}");
         }
@@ -854,7 +869,7 @@ internal static class BlenderCommand
         var fromGame = await FindInPackagesAsync(sources.OfGame(install), rig.Key, context, sources).ConfigureAwait(false)
             ?? throw new CliException($"{where} not found in {string.Join(", ", searched)}; {advice}");
         context.Err.WriteLine($"note: rig {rig.Label} from the game folder {install.Path} ({install.Source})");
-        return fromGame;
+        return (fromGame.Package, fromGame.Data, RigPlace.Game);
     }
 
     private static string NoGameFolderHere() =>
