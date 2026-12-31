@@ -281,20 +281,18 @@ public class MorphBuilderRealDataTests(ITestOutputHelper output)
             float[] decoded = [d.X, d.Y, d.Z];
             for (int k = 0; k < 3; k++)
             {
-                // The byte is the one that MorphMaker's encoder makes for the delta (one byte of tolerance for the
-                // float interpolation of the pixel).
+                // The byte is the one that the encoder makes for the delta (one byte of tolerance for the float
+                // interpolation of the pixel).
                 byte exact = DeformerMapEncoder.Quantize(expected[k], plain.SkintightMinVal, plain.SkintightDelta);
                 Math.Abs(image.Pixels[at + k] - exact).Should().BeLessThanOrEqualTo(1, $"{key}, vertex {i}, pixel {p}, component {k}");
 
-                // FINDING (inherited from MorphMaker, DMAP.cs lines 233-241): the encoder computes
-                // (v + minVal) * 255 / delta, where the decoder (DMAP.cs lines 886-890) inverts (v - minVal) * 255 /
-                // delta. With minVal negative the byte is 255 below the right one, so it wraps (the cast keeps the low
-                // 8 bits) and ends 1 above it, plus the truncation: the decoded value is 1 to 2 steps
-                // (delta / 255) above the delta that went in. Example here: X of -0.01 decodes to -0.00906 (step
-                // 0.000555). The port keeps the bytes of MorphMaker (the golden tests), so the decoded value is
-                // checked against that bias, and not against the exact delta.
-                float bias = (decoded[k] - expected[k]) / step;
-                bias.Should().BeInRange(0.9f, 2.1f, $"{key}, vertex {i}, pixel {p}, component {k}: decoded {decoded[k]}, delta {expected[k]}, step {step}");
+                // The decoded value is within half a step (delta / 255) of the delta that went in (planned difference
+                // from legacy, DeformerMapEncoder.Quantize). MorphMaker's encoder (DMAP.cs lines 233-241) computes
+                // (v + minVal) * 255 / delta, where its decoder (DMAP.cs lines 886-890) inverts (v - minVal) * 255 /
+                // delta, so its bytes read back 1 to 2 steps above the delta: X of -0.01 read back as -0.00906 (step
+                // 0.000555) in this test before the fix.
+                float error = (decoded[k] - expected[k]) / step;
+                Math.Abs(error).Should().BeLessThanOrEqualTo(0.5f + 1e-3f, $"{key}, vertex {i}, pixel {p}, component {k}: decoded {decoded[k]}, delta {expected[k]}, step {step}");
             }
 
             checkedMoved++;

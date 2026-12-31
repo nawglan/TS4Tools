@@ -438,6 +438,138 @@ public class DeformerMapBuilderTests
         morph.Normals.Should().Equal(before.Normals);
     }
 
+    [Fact]
+    public void GetInterpolatedDeltas_PlannedDifference_OfTwoPointsAtTheSameDistanceTheFirstCounts()
+    {
+        // MakeDMAP.cs lines 711-744 sort the points with List.Sort, which is not stable, and weight the first two by
+        // 1 / distance^3. For the distances 1, 1, 0.5, .NET sorts to c, b, a (it swaps a and c, and then not b and a), so
+        // MorphMaker takes b. A stable order takes c and a: the weights 8/9 and 1/9.
+        var point = new Vector2(10, 10);
+        List<DeformerMapSampler.DeltaPoint> points =
+        [
+            new(new Vector2(11, 10), new Vector3(1, 0, 0), new Vector3(0, 0, 1)),   // a, distance 1
+            new(new Vector2(10, 11), new Vector3(0, 1, 0), new Vector3(0, 1, 0)),   // b, distance 1
+            new(new Vector2(10, 9.5f), new Vector3(0, 0, 0), new Vector3(0, 0, 0)), // c, distance 0.5
+        ];
+
+        DeformerMapSampler.GetInterpolatedDeltas(point, points, out var pos, out var norm);
+
+        pos.X.Should().BeApproximately(1f / 9f, 1e-6f);
+        pos.Y.Should().Be(0f);
+        norm.Should().Be(new Vector3(0, 0, pos.X));
+    }
+
+    [Fact]
+    public void TrianglesUV1_PlannedDifference_ACornerAFloatStepLeftOfTheSeamIsOnTheSeam()
+    {
+        // The base mesh of issue #410 (the adult horse): the centre line has a copy of each vertex for each half of
+        // the texture, and the right half uses the copies at U = 0.5 - 1.01E-06 (x = -0.0005 pixels in a map of 256).
+        // MorphMaker leaves out every face with such a corner (OBJ.cs lines 526-531); the builder keeps the faces of
+        // the right half and leaves out those of the left half.
+        var (mesh, rightFaces, leftFaces) = SeamMesh(centreOffset: 1.01e-6f);
+        var delta = DeltaMesh.Create(mesh, Crest(mesh), "skin-tight");
+
+        var faces = delta.TrianglesUV1(256, 512);
+
+        faces.Should().HaveCount(rightFaces);
+        leftFaces.Should().BePositive();
+        faces.Should().OnlyContain(f => f.P1.X >= 0 && f.P2.X >= 0 && f.P3.X >= 0);
+        faces.Select(f => Math.Min(f.P1.X, Math.Min(f.P2.X, f.P3.X))).Min().Should().BeApproximately(0.0005f, 0.0001f, "a corner on the seam is put at its mirror image");
+
+        // More than half a pixel left of the seam (0.0025 in U is 1.28 pixels) is the left half: the 22 faces of the right
+        // half at the centre line (2 in each of the 11 rows of faces) are left out.
+        var (far, farRight, _) = SeamMesh(centreOffset: 0.0025f);
+        DeltaMesh.Create(far, Crest(far), "skin-tight").TrianglesUV1(256, 512).Should().HaveCount(farRight - 22);
+    }
+
+    [Fact]
+    public void Build_PlannedDifference_TheCentreLineOfAMirroredBodyKeepsItsDelta()
+    {
+        // The report of issue #410: a crest along the centre line of the neck. MorphMaker's map of the reporter's horse
+        // starts at column 13, so the vertices of the centre line (column 0) get no delta and the neck shows a dip.
+        var (mesh, _, _) = SeamMesh(centreOffset: 1.01e-6f);
+        var morph = Crest(mesh);
+
+        var map = Build(new DeformerMapBuildOptions { SkinBase = mesh, SkinMorph = morph, Size = DeformerMapSize.Draft }).Shape;
+
+        map.MinCol.Should().Be(0, "the centre line is column 0");
+        float step = map.SkintightDelta / 255f;
+        int checkedPixels = 0;
+        for (int i = 0; i < mesh.Positions.Count; i++)
+        {
+            var uv = mesh.TextureCoordinates[i];
+            if (uv.X >= 0.5f || mesh.Positions[i].X != 0f || mesh.Positions[i].Y == 0f || mesh.Positions[i].Y > 0.5f)
+                continue; // the copies of the centre line that the right half uses, not at the ends of the strip
+            int row = 511 - (int)MathF.Round(uv.Y * 512f) - (int)map.MinRow;
+            if (row < 0 || row >= map.ScanLines.Count)
+                continue;
+            var pixel = map.ScanLines[row].UncompressedPixels;
+            var expected = mesh.Positions[i] - morph.Positions[i];
+            float z = map.SkintightMinVal + (pixel[2] * map.SkintightDelta / 255f);
+            pixel[0].Should().Be(0x80, $"vertex {i}: no X delta");
+            z.Should().BeApproximately(expected.Z, (step / 2f) + 1e-6f, $"vertex {i}: the Z delta of the crest");
+            checkedPixels++;
+        }
+
+        checkedPixels.Should().BeGreaterThan(5);
+    }
+
+    // A strip of a mirrored body, modelled on the base mesh of issue #410: the right half (positions X >= 0) at U 0.5 to
+    // 0.6, the left half (X <= 0) at U 0.4 to 0.5, each with its own copies of the centre line (X = 0). The copies of
+    // the right half lie centreOffset below U 0.5, those of the left half centreOffset above it. Every corner uses the
+    // same index for its position, texture coordinate and normal. Returns the faces of each half.
+    private static (ObjMesh Mesh, int RightFaces, int LeftFaces) SeamMesh(float centreOffset)
+    {
+        const int Columns = 6;
+        const int Rows = 12;
+        var mesh = new ObjMesh();
+        var group = new ObjGroup("body");
+        mesh.Groups.Add(group);
+        int faces = 0;
+        foreach (int side in new[] { 1, -1 })
+        {
+            int first = mesh.Positions.Count + 1;
+            for (int r = 0; r < Rows; r++)
+            {
+                for (int c = 0; c < Columns; c++)
+                {
+                    float u = c == 0 ? 0.5f - (side * centreOffset) : 0.5f + (side * c * 0.02f);
+                    mesh.TextureCoordinates.Add(new Vector2(u, 0.3f + (r * 0.03f)));
+                    mesh.Positions.Add(new Vector3(side * c * 0.05f, r * 0.05f, 0));
+                    mesh.Normals.Add(Vector3.UnitZ);
+                }
+            }
+
+            for (int r = 0; r < Rows - 1; r++)
+            {
+                for (int c = 0; c < Columns - 1; c++)
+                {
+                    int i = first + (r * Columns) + c;
+                    group.Faces.Add(DeformerTestMesh.Face(i, i + 1, i + Columns));
+                    group.Faces.Add(DeformerTestMesh.Face(i + 1, i + Columns + 1, i + Columns));
+                }
+            }
+
+            if (side == 1)
+                faces = group.Faces.Count;
+        }
+
+        return (mesh, faces, group.Faces.Count - faces);
+    }
+
+    // The morph of the report: the top of the neck raised most at the centre line (0.03) and less towards the sides.
+    private static ObjMesh Crest(ObjMesh mesh)
+    {
+        var morph = DeformerTestMesh.Copy(mesh);
+        for (int i = 0; i < morph.Positions.Count; i++)
+        {
+            var p = mesh.Positions[i];
+            morph.Positions[i] = p with { Z = p.Z + (0.03f * MathF.Max(0f, 1f - (MathF.Abs(p.X) / 0.2f))) };
+        }
+
+        return morph;
+    }
+
     // Another normal count (DeltaOBJ then replaces the normal list of the morph mesh, OBJ.cs line 471): the last
     // normal is removed, and each corner is put on a normal that exists.
     private static ObjMesh OnExistingNormals(ObjMesh morph)

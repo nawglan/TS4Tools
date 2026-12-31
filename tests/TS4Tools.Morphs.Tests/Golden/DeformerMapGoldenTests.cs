@@ -1,7 +1,9 @@
 // Source: legacy_references/TS4MorphMaker/src/MakeDMAP.cs (the deformer map builder) and DMAP.cs. The expected values in
 // Data/dmap-expected.tsv (length, SHA-256 and the first 64 bytes of each map) come from that original code, compiled
 // and run on .NET 10 on Linux (commit a229c8a01bcd5fea2dae54a9b8cfca2b41a948d3), on the synthetic meshes of
-// Data/skin_*.obj.gz and Data/robe_*.obj.gz. The maps are not stored: they are up to 1.4 MB. See Data/README.md.
+// Data/skin_*.obj.gz and Data/robe_*.obj.gz. The maps are not stored: they are up to 1.4 MB. See Data/README.md. The
+// builder writes the nearest byte for a pixel (DeformerMapEncoder.Quantize, a planned difference from legacy), so these
+// tests build with DeformerMapRules.MorphMaker, the byte rule of MorphMaker, to compare the rest of the builder.
 
 using System.Security.Cryptography;
 using AwesomeAssertions;
@@ -66,9 +68,9 @@ public class DeformerMapGoldenTests
 
     [Theory]
     [MemberData(nameof(Cases))]
-    public async Task Build_GivesTheMapsOfTheOriginalMorphMakerCode(string name)
+    public void Build_GivesTheMapsOfTheOriginalMorphMakerCode(string name)
     {
-        var result = await DeformerMapBuilder.BuildAsync(Options(name));
+        var result = DeformerMapBuilder.Build(Options(name), null, DeformerMapSamplerMode.Fast, CancellationToken.None, DeformerMapRules.MorphMaker);
 
         Check(name, "shape", result.Shape);
         Check(name, "normals", result.Normals);
@@ -81,13 +83,52 @@ public class DeformerMapGoldenTests
     {
         var options = Options(name);
 
-        var plain = DeformerMapBuilder.Build(options, null, DeformerMapSamplerMode.Plain, CancellationToken.None);
-        var fast = DeformerMapBuilder.Build(options, null, DeformerMapSamplerMode.Fast, CancellationToken.None);
+        var plain = DeformerMapBuilder.Build(options, null, DeformerMapSamplerMode.Plain, CancellationToken.None, DeformerMapRules.MorphMaker);
+        var fast = DeformerMapBuilder.Build(options, null, DeformerMapSamplerMode.Fast, CancellationToken.None, DeformerMapRules.MorphMaker);
 
         plain.Shape.Data.ToArray().Should().Equal(fast.Shape.Data.ToArray());
         plain.Normals.Data.ToArray().Should().Equal(fast.Normals.Data.ToArray());
         Check(name, "shape", plain.Shape);
         Check(name, "normals", plain.Normals);
+    }
+
+    [Theory]
+    [InlineData("dmap_small_human_robe")]
+    [InlineData("dmap_medium_human")]
+    public void Build_PlannedDifference_ThePixelBytesAreOneOrTwoBelowTheBytesOfMorphMaker(string name)
+    {
+        // MorphMaker's byte is the low 8 bits of (int)((v + minVal) * 255 / deltaVal), the nearest byte is
+        // round((v - minVal) * 255 / deltaVal) = round(t + 255) with t = (v + minVal) * 255 / deltaVal in -255 to 0,
+        // because deltaVal = -2 minVal. (int)t + 256 - round(t + 255) = 1 + ceiling(t) - round(t), which is 1 or 2.
+        // Everything else is the same.
+        var options = Options(name);
+        var legacy = DeformerMapBuilder.Build(options, null, DeformerMapSamplerMode.Fast, CancellationToken.None, DeformerMapRules.MorphMaker);
+        var result = DeformerMapBuilder.Build(options, null, DeformerMapSamplerMode.Fast, CancellationToken.None);
+
+        foreach (var (a, b) in new[] { (legacy.Shape, result.Shape), (legacy.Normals, result.Normals) })
+        {
+            b.Data.Length.Should().Be(a.Data.Length);
+            (b.MinCol, b.MaxCol, b.MinRow, b.MaxRow, b.SkintightMinVal, b.SkintightDelta).Should().Be((a.MinCol, a.MaxCol, a.MinRow, a.MaxRow, a.SkintightMinVal, a.SkintightDelta));
+            int changed = 0;
+            for (int line = 0; line < a.ScanLines.Count; line++)
+            {
+                b.ScanLines[line].RobeChannel.Should().Be(a.ScanLines[line].RobeChannel);
+                var pa = a.ScanLines[line].UncompressedPixels;
+                var pb = b.ScanLines[line].UncompressedPixels;
+                pb.Length.Should().Be(pa.Length);
+                for (int i = 0; i < pa.Length; i++)
+                {
+                    // No delta is 0x80 in both. MorphMaker's byte of a delta of about minus one step is 0x80 too.
+                    if (pa[i] == 0x80 && pb[i] == 0x80)
+                        continue;
+
+                    (pa[i] - pb[i]).Should().BeOneOf([1, 2], $"{name} line {line} byte {i}");
+                    changed++;
+                }
+            }
+
+            changed.Should().BePositive();
+        }
     }
 
     [Theory]

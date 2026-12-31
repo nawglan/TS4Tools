@@ -10,8 +10,13 @@
 //   Vector2 "==" (0.00005). That is the comparison that runs, and the port uses it.
 // - ReferencePoint has no Equals, so refPoints.Contains (line 721) compares references and is always false: every
 //   point is added. The port adds every point.
-// - refPoints.Sort() (line 723) is List.Sort, which is not stable. The port sorts a List of the same values with the
-//   same comparison, so the points with equal distances end in the same order as with the same runtime.
+//
+// Planned difference from legacy (the order of reference points at the same distance): refPoints.Sort() (line 723) is
+// List.Sort, which is not stable, and only the first two points count. Of points at the same distance, which ones
+// come first depends on the sort algorithm of the runtime (for three points, .NET swaps the first and the last when
+// the last is nearer, which can put the second before the first). The port takes the two nearest points, and of
+// points at the same distance the one that comes first in the list (the order of the faces), as a stable sort does,
+// so that the result does not depend on the runtime.
 //
 // Planned difference from legacy (speed): MorphMaker tests every face of the mesh for every pixel, on one thread.
 // The fast sampler runs the rows in parallel and tests only the faces that UvFaceGrid gives for the pixel: every face
@@ -226,7 +231,7 @@ internal static class DeformerMapSampler
     }
 
     // Source: legacy_references/TS4MorphMaker/src/MakeDMAP.cs lines 711-744
-    private static void GetInterpolatedDeltas(Vector2 point, List<DeltaPoint> deltaPoints, out Vector3 pos, out Vector3 norm)
+    internal static void GetInterpolatedDeltas(Vector2 point, List<DeltaPoint> deltaPoints, out Vector3 pos, out Vector3 norm)
     {
         if (deltaPoints.Count == 1)
         {
@@ -249,14 +254,29 @@ internal static class DeformerMapSampler
             refPoints.Add(new ReferencePoint(distance, p.DeltaPosition, p.DeltaNormal));
         }
 
-        refPoints.Sort();
+        // The two nearest points, the first in the list of points at the same distance (see the planned difference):
+        // the first two of a stable sort with the comparison of ReferencePoint.
+        int first = 0;
+        for (int i = 1; i < refPoints.Count; i++)
+        {
+            if (refPoints[i].CompareTo(refPoints[first]) < 0)
+                first = i;
+        }
+
+        int second = first == 0 ? 1 : 0;
+        for (int i = second + 1; i < refPoints.Count; i++)
+        {
+            if (i != first && refPoints[i].CompareTo(refPoints[second]) < 0)
+                second = i;
+        }
 
         const int NumRefs = 2;
+        Span<int> nearest = [first, second];
         Span<float> d = stackalloc float[NumRefs];
         float dt = 0;
         for (int i = 0; i < NumRefs; i++)
         {
-            d[i] = 1f / (float)Math.Pow(refPoints[i].Distance, 3d);
+            d[i] = 1f / (float)Math.Pow(refPoints[nearest[i]].Distance, 3d);
             dt += d[i];
         }
 
@@ -265,8 +285,8 @@ internal static class DeformerMapSampler
         for (int i = 0; i < NumRefs; i++)
         {
             float weight = d[i] / dt;
-            pos = MulAdd(pos, refPoints[i].DeltaPosition, weight);
-            norm = MulAdd(norm, refPoints[i].DeltaNormal, weight);
+            pos = MulAdd(pos, refPoints[nearest[i]].DeltaPosition, weight);
+            norm = MulAdd(norm, refPoints[nearest[i]].DeltaNormal, weight);
         }
     }
 
@@ -336,7 +356,7 @@ internal static class DeformerMapSampler
     }
 
     /// <summary>A corner of a face near a pixel (MakeDMAP.cs lines 746-775). The group of legacy is not read.</summary>
-    private readonly record struct DeltaPoint(Vector2 Uv, Vector3 DeltaPosition, Vector3 DeltaNormal);
+    internal readonly record struct DeltaPoint(Vector2 Uv, Vector3 DeltaPosition, Vector3 DeltaNormal);
 
     /// <summary>A corner with its distance from the pixel, ordered by the distance (MakeDMAP.cs lines 777-794).</summary>
     private readonly struct ReferencePoint(float distance, Vector3 deltaPosition, Vector3 deltaNormal)

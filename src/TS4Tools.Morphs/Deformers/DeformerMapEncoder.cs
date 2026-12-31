@@ -3,17 +3,29 @@
 // and 403-426 (ScanLine from pixels: an uncompressed line).
 //
 // Planned differences from legacy:
-// - The byte of a pixel. MorphMaker computes (byte)((v + minVal) * 255.0 / deltaVal) in double. minVal is minus the
-//   largest absolute value minus 0.05, so the double is always negative (-255 to 0), outside the range of a byte.
-//   C# does not define the result of that cast. The x64 runtimes that MorphMaker runs on (.NET Framework 4.8 and
-//   .NET 6: TS4MorphMaker.csproj, TS4MorphMaker.NET.csproj) truncate to an int and keep its low 8 bits: -127.5
-//   gives 129 (0x81). The port states that rule ((byte)(int)), so that its bytes do not depend on the runtime. The
-//   code of MorphMaker, run on .NET 10 for the golden tests, gives the same bytes.
+// - The byte of a pixel. MorphMaker computes (byte)((v + minVal) * 255.0 / deltaVal) in double (lines 233-241), and
+//   its own reader gives back minVal + byte * deltaVal / 255 (ToMorphMap, lines 886-890 and 907-909). minVal is
+//   negative, so the double is 255 below the byte that the reader needs: it is -255 to 0, outside the range of a
+//   byte. C# does not define that cast; the x64 runtimes that MorphMaker runs on (.NET Framework 4.8 and .NET 6) and
+//   .NET 10 truncate to an int and keep its low 8 bits, which adds 256 and cuts the fraction of a negative number. So
+//   each byte is 1 to 2 steps (deltaVal / 255) above the right one: with a range of 0.14, a delta of -0.01 reads back
+//   as -0.009059. The builder writes the byte whose value under that reading is nearest to the delta: round((v -
+//   minVal) * 255 / deltaVal), within 0 to 255, so that each component reads back within half a step. A component
+//   with |v| <= 0.0001 stays 0x80 (no delta), as MorphMaker writes it and as the game writes it: the range of each of
+//   the 1,292 version 7 maps of the game (1.130.87.1020) is symmetric, minVal = -deltaVal / 2, so that the exact byte
+//   of a zero delta is 127.5, and in each of its 1,242 maps with data 0x80 is the most common byte (69.6% of all
+//   skin-tight bytes). 0x80 is the nearest byte to 0 then, half a step above it, and MorphMaker's reader gives exactly 0
+//   for it. DeformerMapRules.MorphMaker keeps MorphMaker's bytes, with the cast of the x64 runtimes ((byte)(int)), so
+//   that the golden tests do not depend on the runtime.
 // - The range in the header. MorphMaker writes the range -0.75 and 1.5 when MinCol is not below MaxCol (lines
 //   187-191), its case of a map with no data (MinCol = width, MaxCol = 0), but it computes the bytes of the pixels
 //   with the range of the data. For a map whose data is one column wide (MinCol = MaxCol) the header then gives the
 //   game another range than the one the pixels were made with. The builder makes no map without data (it refuses
 //   such input), so the port writes the range of the data in every case.
+// - The robe of a line. MorphMaker compares the skin-tight and robe deltas of the whole row (lines 212-227), also
+//   in the columns outside MinCol to MaxCol, which the map does not store. There both are within 0.00005 of 0 but can
+//   still differ by 0.00005 or more, so that a line whose stored pixels are the same gets a robe channel of its own.
+//   The port compares the columns that the line stores.
 
 using TS4Tools.Wrappers.CasPartResource;
 
@@ -35,7 +47,7 @@ internal static class DeformerMapEncoder
     internal static DeformerMapResource Encode(
         ResourceKey key, Species species, AgeGenderFlags ageGender, Physiques physique, RobeChannel robeChannel,
         ShapeOrNormals shapeOrNormals, uint minCol, uint maxCol, uint minRow, uint maxRow,
-        Vector3[][] skinDeltas, Vector3[][]? robeDeltas)
+        Vector3[][] skinDeltas, Vector3[][]? robeDeltas, DeformerMapRules rules = DeformerMapRules.Fixed)
     {
         bool robePresent = robeChannel == RobeChannel.Present;
         var map = new DeformerMapResource(key, ReadOnlyMemory<byte>.Empty)
@@ -84,14 +96,14 @@ internal static class DeformerMapEncoder
             var robeDataLine = robeChannel;
             if (robePresent)
             {
-                // The whole row is compared, with the tolerance of MorphMaker's Vector3 "==" (Enumerable.SequenceEqual
-                // calls IEquatable<Vector3>.Equals, Geometry.cs lines 171-174).
-                var skinRow = skinDeltas[r];
-                var robeRow = robeDeltas![r];
+                // The stored columns are compared (see the planned difference), with the tolerance of MorphMaker's
+                // Vector3 "==" (Enumerable.SequenceEqual calls IEquatable<Vector3>.Equals, Geometry.cs lines 171-174).
+                var skinRow = skinDeltas[r].AsSpan((int)minCol, width);
+                var robeRow = robeDeltas![r].AsSpan((int)minCol, width);
                 if (RowsEqual(skinRow, robeRow))
                 {
                     robeDataLine = RobeChannel.IsCopy;
-                    if (robeRow.All(DeltaMesh.IsAlmostZero))
+                    if (AllAlmostZero(robeRow))
                         robeDataLine = RobeChannel.Dropped;
                 }
             }
@@ -100,9 +112,9 @@ internal static class DeformerMapEncoder
             int o = 0;
             for (uint c = minCol; c < maxCol + 1; c++)
             {
-                o = AddPixel(pixels, o, skinDeltas[r][c], minVal, deltaVal);
+                o = AddPixel(pixels, o, skinDeltas[r][c], minVal, deltaVal, rules);
                 if (robeDataLine == RobeChannel.Present)
-                    o = AddPixel(pixels, o, robeDeltas![r][c], minVal, deltaVal);
+                    o = AddPixel(pixels, o, robeDeltas![r][c], minVal, deltaVal, rules);
             }
 
             lines.Add(new ScanLine { RobeChannel = robeDataLine, UncompressedPixels = pixels });
@@ -117,20 +129,32 @@ internal static class DeformerMapEncoder
         return map;
     }
 
-    /// <summary>The byte of one pixel component (DMAP.cs lines 233-241); see the planned difference above.</summary>
-    internal static byte Quantize(float v, float minVal, float deltaVal)
+    /// <summary>
+    /// The byte of one pixel component (DMAP.cs lines 233-241): with <see cref="DeformerMapRules.Fixed"/> the byte whose
+    /// value minVal + byte * deltaVal / 255 is nearest to <paramref name="v"/>, with
+    /// <see cref="DeformerMapRules.MorphMaker"/> the byte of MorphMaker. See the planned difference above.
+    /// </summary>
+    internal static byte Quantize(float v, float minVal, float deltaVal, DeformerMapRules rules = DeformerMapRules.Fixed)
     {
         if (!(Math.Abs(v) > .0001f))
             return NoDelta;
-        double scaled = (((double)v + minVal) * 255.0d) / deltaVal;
-        return unchecked((byte)(int)scaled);
+        if (rules == DeformerMapRules.MorphMaker)
+        {
+            double scaled = (((double)v + minVal) * 255.0d) / deltaVal;
+            return unchecked((byte)(int)scaled);
+        }
+
+        // The range holds every delta of the map with a margin of 0.05, so the clamp only guards the cast. Of two bytes
+        // at the same distance either is as near; Math.Round takes the even one.
+        double exact = ((double)v - minVal) * 255.0d / deltaVal;
+        return (byte)Math.Clamp(Math.Round(exact), 0d, 255d);
     }
 
-    private static int AddPixel(byte[] pixels, int o, Vector3 v, float minVal, float deltaVal)
+    private static int AddPixel(byte[] pixels, int o, Vector3 v, float minVal, float deltaVal, DeformerMapRules rules)
     {
-        pixels[o] = Quantize(v.X, minVal, deltaVal);
-        pixels[o + 1] = Quantize(v.Y, minVal, deltaVal);
-        pixels[o + 2] = Quantize(v.Z, minVal, deltaVal);
+        pixels[o] = Quantize(v.X, minVal, deltaVal, rules);
+        pixels[o + 1] = Quantize(v.Y, minVal, deltaVal, rules);
+        pixels[o + 2] = Quantize(v.Z, minVal, deltaVal, rules);
         return o + 3;
     }
 
@@ -144,13 +168,24 @@ internal static class DeformerMapEncoder
         if (v.Z > maxVal) maxVal = v.Z;
     }
 
-    private static bool RowsEqual(Vector3[] a, Vector3[] b)
+    private static bool RowsEqual(ReadOnlySpan<Vector3> a, ReadOnlySpan<Vector3> b)
     {
         if (a.Length != b.Length)
             return false;
         for (int i = 0; i < a.Length; i++)
         {
             if (!DeltaMesh.AlmostEqual(a[i], b[i]))
+                return false;
+        }
+
+        return true;
+    }
+
+    private static bool AllAlmostZero(ReadOnlySpan<Vector3> row)
+    {
+        foreach (var v in row)
+        {
+            if (!DeltaMesh.IsAlmostZero(v))
                 return false;
         }
 

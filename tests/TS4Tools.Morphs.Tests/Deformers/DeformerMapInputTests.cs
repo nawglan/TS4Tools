@@ -133,34 +133,165 @@ public class DeformerMapInputTests
     }
 
     [Fact]
-    public void AnotherNormalCount_WithABaseNormalThatNoCornerGives_IsRefused()
+    public void PlannedDifference_ABaseNormalThatNoCornerUses_IsNoError()
     {
+        // MorphMaker throws a NullReferenceException for it with another normal count (OBJ.cs lines 466-477): it puts
+        // the morph normals at the index of their position, and no position 81 exists. No corner reads the normal.
         var b = Base();
-        b.Normals.Add(Vector3.UnitZ); // base normal 81: no position 81 exists
+        b.Normals.Add(Vector3.UnitZ);
         var morph = DeformerTestMesh.Morph(Base());
 
-        Building(Options(b, morph)).Should().Throw<MorphBuildException>()
-            .WithMessage("*no face corner of the morph mesh gives a normal for the base normal 81.");
+        var delta = DeltaMesh.Create(b, morph, "skin-tight");
+
+        delta.Normals.Should().HaveCount(81);
+        delta.Normals[80].Should().Be(Vector3.Zero);
+        delta.Normals[..80].Should().Equal(DeltaMesh.Create(Base(), morph, "skin-tight").Normals);
     }
 
     [Fact]
-    public void AnotherNormalCount_WithAPositionAboveTheBaseNormals_IsRefused()
+    public void PlannedDifference_ABaseWhoseNormalIndicesAreNotItsPositionIndices_GetsTheNormalOfEachCorner()
     {
+        // MorphMaker (OBJ.cs lines 459-478) puts the morph normal of each corner at the index of its POSITION and then
+        // subtracts by the index of the NORMAL, which is right only when base normal i belongs to position i. Here the
+        // base has its normals in reverse order, and the morph has one normal more (another normal count): each base
+        // normal must get the morph normal of the corners that use it.
+        var ordered = Base();
+        var morph = DeformerTestMesh.Morph(ordered);
+        morph.Normals.Add(Vector3.UnitX);
+        var b = WithReversedNormals(ordered);
+
+        var expected = DeltaMesh.Create(ordered, DeformerTestMesh.Morph(ordered), "skin-tight");
+        var delta = DeltaMesh.Create(b, morph, "skin-tight");
+
+        int n = ordered.Normals.Count;
+        for (int i = 0; i < n; i++)
+            delta.Normals[n - 1 - i].Should().Be(expected.Normals[i], $"base normal {n - i} belongs to position {i + 1}");
+
+        // The maps are the maps of the base with the normals in order.
+        var maps = Building2(Options(b, morph));
+        var expectedMaps = Building2(Options(ordered, DeformerTestMesh.Morph(ordered)));
+        maps.Normals.Data.ToArray().Should().Equal(expectedMaps.Normals.Data.ToArray());
+        maps.Shape.Data.ToArray().Should().Equal(expectedMaps.Shape.Data.ToArray());
+    }
+
+    [Fact]
+    public void PlannedDifference_AMorphWithTheSameNormalCountAndOtherNormalIndices_GetsTheNormalOfEachCorner()
+    {
+        // MorphMaker pairs the normals by index when the counts are the same (OBJ.cs lines 473-478), which is wrong for a
+        // morph that numbers its normals in another order (a 3D program that exported it again).
         var b = Base();
-        b.Normals.RemoveAt(b.Normals.Count - 1);
-        foreach (var g in b.Groups)
+        var ordered = DeformerTestMesh.Morph(b);
+        var permuted = WithReversedNormals(ordered);
+
+        DeltaMesh.Create(b, permuted, "skin-tight").Normals.Should().Equal(DeltaMesh.Create(b, ordered, "skin-tight").Normals);
+        Building2(Options(b, permuted)).Normals.Data.ToArray().Should().Equal(Building2(Options(b, ordered)).Normals.Data.ToArray());
+    }
+
+    [Fact]
+    public void ABaseNormalThatCornersWithOtherMorphNormalsUse_GetsTheNormalOfTheLastCorner()
+    {
+        // A morph with split normals: position 12 (used by several faces) gets another normal in each corner. The last
+        // corner in face order wins, as MorphMaker overwrites the normal of a position (OBJ.cs lines 461-470).
+        var b = Base();
+        var morph = DeformerTestMesh.Morph(b);
+        int last = -1;
+        int count = 0;
+        foreach (var g in morph.Groups)
         {
             for (int i = 0; i < g.Faces.Count; i++)
             {
-                var face = g.Faces[i];
-                g.Faces[i] = new ObjFace(Clamp(face.A), Clamp(face.B), Clamp(face.C));
+                var f = g.Faces[i];
+                var corners = new[] { f.A, f.B, f.C };
+                for (int k = 0; k < 3; k++)
+                {
+                    if (corners[k].Position != 12)
+                        continue;
+                    morph.Normals.Add(new Vector3(count, 1, 0));
+                    last = count++;
+                    corners[k] = corners[k] with { Normal = morph.Normals.Count };
+                }
+
+                g.Faces[i] = new ObjFace(corners[0], corners[1], corners[2]);
             }
         }
 
-        Building(Options(b, DeformerTestMesh.Morph(Base()))).Should().Throw<MorphBuildException>()
-            .WithMessage("*the position index 80 of triangle * of group 2 ('other') of the morph mesh is not an index of a base normal.");
+        count.Should().BeGreaterThan(1);
+        var delta = DeltaMesh.Create(b, morph, "skin-tight");
 
-        static ObjCorner Clamp(ObjCorner c) => c with { Normal = Math.Min(c.Normal, 79) };
+        delta.Normals[11].Should().Be(b.Normals[11] - new Vector3(last, 1, 0));
+    }
+
+    [Fact]
+    public void OtherFacesWithTheSameNormalCount_PairTheNormalsByIndex()
+    {
+        // With faces that do not have the same positions no morph corner is known to belong to a base corner: the
+        // normals are paired by index, as MorphMaker does with the same normal count (OBJ.cs lines 473-478).
+        var b = Base();
+        var morph = DeformerTestMesh.Morph(b);
+        var f = morph.Groups[0].Faces[3];
+        morph.Groups[0].Faces[3] = f with { A = f.A with { Position = f.A.Position + 1 } };
+
+        var delta = DeltaMesh.Create(b, morph, "skin-tight");
+
+        for (int i = 0; i < b.Normals.Count; i++)
+            delta.Normals[i].Should().Be(b.Normals[i] - morph.Normals[i]);
+    }
+
+    [Fact]
+    public void AMorphCornerWithANormalIndexOutsideItsList_IsRefused()
+    {
+        var b = Base();
+        var morph = DeformerTestMesh.Morph(b);
+        var f = morph.Groups[1].Faces[2];
+        morph.Groups[1].Faces[2] = f with { B = f.B with { Normal = 0 } };
+
+        Building(Options(b, morph)).Should().Throw<MorphBuildException>()
+            .WithMessage("The normal index 0 of triangle * of group 2 ('other') of the morph skin-tight mesh is not an index of one of its 80 normals.");
+    }
+
+    [Fact]
+    public void AMorphWithFewerGroups_GivesTheSameMaps()
+    {
+        // MorphMaker reads the faces of all groups as one list (OBJ.cs lines 440-443) and the groups of the base only;
+        // a morph that a 3D program exported as one object (the morph of issue #410) gives the same maps.
+        var b = Base();
+        var morph = DeformerTestMesh.Morph(b);
+        var joined = DeformerTestMesh.Copy(morph);
+        joined.Groups[0].Faces.AddRange(joined.Groups[1].Faces);
+        joined.Groups.RemoveAt(1);
+
+        var expected = Building2(Options(b, morph));
+        var result = Building2(Options(b, joined));
+
+        result.Shape.Data.ToArray().Should().Equal(expected.Shape.Data.ToArray());
+        result.Normals.Data.ToArray().Should().Equal(expected.Normals.Data.ToArray());
+    }
+
+    [Fact]
+    public void AMorphWithFewerGroupsAndFaces_IsRefusedWithBothCounts()
+    {
+        // Issue #405: a morph exported with one group of the base (one LOD) gives a MorphBuildException that gives the
+        // counts, and the group counts, and no exception of another type.
+        var b = Base();
+        var morph = DeformerTestMesh.Morph(b);
+        morph.Groups.RemoveAt(1);
+
+        Building(Options(b, morph)).Should().Throw<MorphBuildException>()
+            .WithMessage("The base and morph skin-tight meshes have another number of faces: 126 and 70. The base mesh has 2 groups and the morph mesh 1: the morph mesh must hold every group of the base mesh.");
+        Building(Options(b, DeformerTestMesh.Morph(b), b, morph)).Should().Throw<MorphBuildException>()
+            .WithMessage("The base and morph robe meshes have another number of faces: 126 and 70. The base mesh has 2 groups*");
+    }
+
+    [Fact]
+    public void AMorphWithFewerGroupsAndVertices_IsRefusedWithBothCounts()
+    {
+        var b = Base();
+        var morph = DeformerTestMesh.Morph(b);
+        morph.Groups.RemoveAt(1);
+        morph.Positions.RemoveRange(40, 40);
+
+        Building(Options(b, morph)).Should().Throw<MorphBuildException>()
+            .WithMessage("The base and morph skin-tight meshes have another number of vertices: 80 and 40. The base mesh has 2 groups and the morph mesh 1: the morph mesh must hold every group of the base mesh.");
     }
 
     [Theory]
@@ -257,8 +388,8 @@ public class DeformerMapInputTests
     }
 
     [Theory]
-    // minVal -1.05f, deltaVal 2.1f (the largest value 1, DMAP.cs lines 179-182). (v + minVal) * 255 / deltaVal in
-    // double, truncated to an int, low byte:
+    // minVal -1.05f, deltaVal 2.1f (the largest value 1, DMAP.cs lines 179-182). MorphMaker's rule:
+    // (v + minVal) * 255 / deltaVal in double, truncated to an int, low byte:
     [InlineData(0.5f, 190)]   // (0.5 - 1.05) * 255 / 2.1 = -66.79 -> -66 -> 256 - 66
     [InlineData(-1f, 8)]      // -2.05 * 255 / 2.1 = -248.93 -> -248 -> 8
     [InlineData(1f, 250)]     // -0.05 * 255 / 2.1 = -6.07 -> -6 -> 250
@@ -266,12 +397,55 @@ public class DeformerMapInputTests
     [InlineData(0.0001f, 0x80)]
     [InlineData(-0.0001f, 0x80)]
     [InlineData(0.0002f, 129)] // (0.0002 - 1.05) * 255 / 2.1 = -127.47 -> -127 -> 129
-    public void Quantize_GivesTheByteOfMorphMakerOnNetFramework(float v, int expected)
+    public void Quantize_MorphMakerRule_GivesTheByteOfMorphMakerOnNetFramework(float v, int expected)
+    {
+        float minVal = -(1f + 0.05f);
+        float deltaVal = Math.Abs(minVal) * 2.0f;
+
+        DeformerMapEncoder.Quantize(v, minVal, deltaVal, DeformerMapRules.MorphMaker).Should().Be((byte)expected);
+    }
+
+    [Theory]
+    // minVal -1.05f, deltaVal 2.1f. The byte nearest to the delta: round((v - minVal) * 255 / deltaVal).
+    [InlineData(0.5f, 188)]   // 1.55 * 255 / 2.1 = 188.21
+    [InlineData(-1f, 6)]      // 0.05 * 255 / 2.1 = 6.07
+    [InlineData(1f, 249)]     // 2.05 * 255 / 2.1 = 248.93
+    [InlineData(-1.05f, 0)]
+    [InlineData(1.05f, 255)]
+    [InlineData(0f, 0x80)]    // no delta, as in the game maps
+    [InlineData(0.0001f, 0x80)]
+    [InlineData(-0.0001f, 0x80)]
+    [InlineData(-0.0002f, 127)] // 1.0498 * 255 / 2.1 = 127.48
+    [InlineData(0.0002f, 128)]  // 127.52
+    public void Quantize_PlannedDifference_GivesTheNearestByte(float v, int expected)
     {
         float minVal = -(1f + 0.05f);
         float deltaVal = Math.Abs(minVal) * 2.0f;
 
         DeformerMapEncoder.Quantize(v, minVal, deltaVal).Should().Be((byte)expected);
+    }
+
+    [Fact]
+    public void Quantize_PlannedDifference_EachDeltaReadsBackWithinHalfAStep()
+    {
+        // The reading of MorphMaker and of the game data: minVal + byte * deltaVal / 255 (DMAP.cs lines 886-890).
+        // MorphMaker's rule is 1 to 2 steps above the delta.
+        foreach (float largest in new[] { 0.01f, 0.09f, 0.5f, 1.9f })
+        {
+            float minVal = -(largest + 0.05f);
+            float deltaVal = Math.Abs(minVal) * 2.0f;
+            double step = deltaVal / 255d;
+            for (int i = -1000; i <= 1000; i++)
+            {
+                float v = largest * i / 1000f;
+                if (Math.Abs(v) <= 0.0001f)
+                    continue;
+                double read = minVal + (DeformerMapEncoder.Quantize(v, minVal, deltaVal) * (double)deltaVal / 255d);
+                Math.Abs(read - v).Should().BeLessThanOrEqualTo(step / 2 * (1 + 1e-6), $"v {v}, range {minVal} + {deltaVal}");
+                double legacy = minVal + (DeformerMapEncoder.Quantize(v, minVal, deltaVal, DeformerMapRules.MorphMaker) * (double)deltaVal / 255d);
+                ((legacy - v) / step).Should().BeInRange(0.99, 2.01, $"v {v}: MorphMaker's byte");
+            }
+        }
     }
 
     [Fact]
@@ -294,9 +468,10 @@ public class DeformerMapInputTests
         map.MaxRow.Should().Be(6);
         map.SkintightMinVal.Should().Be(-1.05f);
         map.SkintightDelta.Should().Be(2.1f);
-        // The first line is row 2 of the texture space: pixel (1, 2) no delta, pixel (2, 2) Y = -1 -> 8.
-        map.ScanLines[0].UncompressedPixels.Should().Equal(0x80, 0x80, 0x80, 0x80, 8, 0x80);
-        map.ScanLines[1].UncompressedPixels.Should().Equal(0x80 + 62, 0x80, 0x80, 0x80, 0x80, 0x80);
+        // The first line is row 2 of the texture space: pixel (1, 2) no delta, pixel (2, 2) Y = -1 -> 6 (the nearest
+        // byte, see Quantize).
+        map.ScanLines[0].UncompressedPixels.Should().Equal(0x80, 0x80, 0x80, 0x80, 6, 0x80);
+        map.ScanLines[1].UncompressedPixels.Should().Equal(188, 0x80, 0x80, 0x80, 0x80, 0x80);
         map.ScanLines.Should().OnlyContain(l => l.RobeChannel == RobeChannel.Dropped && !l.IsCompressed);
         new DeformerMapResource(Key, map.Data).ScanLines.Should().HaveCount(2);
     }
@@ -319,7 +494,7 @@ public class DeformerMapInputTests
     public void Encode_TheRobeOfEachLine_IsPresentACopyOrDropped()
     {
         // Row 0: skin and robe differ -> Present (6 bytes a pixel). Row 1: equal within 0.00005 -> IsCopy. Row 2: both
-        // zero -> Dropped. The whole row is compared, also outside the columns with data (lines 212-227).
+        // zero -> Dropped. Row 3 lies outside the rows with data.
         var skin = Deltas(3, 4);
         var robe = Deltas(3, 4);
         skin[0][0] = new Vector3(0.1f, 0, 0);
@@ -341,17 +516,45 @@ public class DeformerMapInputTests
     }
 
     [Fact]
-    public void Encode_AWholeRowOfTheRobeThatDiffersOutsideTheData_IsPresent()
+    public void Encode_PlannedDifference_ARobeRowThatDiffersOnlyOutsideTheStoredColumns_IsACopy()
     {
+        // MorphMaker compares the whole row (DMAP.cs lines 212-227). In the builder the columns outside MinCol to
+        // MaxCol hold deltas within 0.00005 of 0, which can still differ by 0.00005 or more.
         var skin = Deltas(3, 1);
         var robe = Deltas(3, 1);
         skin[0][0] = new Vector3(0.1f, 0, 0);
         robe[0][0] = new Vector3(0.1f, 0, 0);
-        robe[0][2] = new Vector3(0.1f, 0, 0); // column 2 is outside MinCol 0 to MaxCol 1
+        skin[0][2] = new Vector3(0.00004f, 0, 0); // column 2 is outside MinCol 0 to MaxCol 1
+        robe[0][2] = new Vector3(-0.00004f, 0, 0);
 
         var map = DeformerMapEncoder.Encode(Key, Species.Human, 0, 0, RobeChannel.Present, ShapeOrNormals.Shape, 0, 1, 0, 0, skin, robe);
 
-        map.ScanLines[0].RobeChannel.Should().Be(RobeChannel.Present);
+        map.ScanLines[0].RobeChannel.Should().Be(RobeChannel.IsCopy);
+        map.ScanLines[0].UncompressedPixels.Should().HaveCount(6);
+    }
+
+    private static DeformerMapBuildResult Building2(DeformerMapBuildOptions options) =>
+        DeformerMapBuilder.Build(options, null, DeformerMapSamplerMode.Fast, CancellationToken.None);
+
+    // A copy of the mesh with its normals in reverse order and each corner pointing at the same normal as before.
+    private static ObjMesh WithReversedNormals(ObjMesh mesh)
+    {
+        var copy = DeformerTestMesh.Copy(mesh);
+        copy.Normals.Reverse();
+        int n = copy.Normals.Count;
+        foreach (var g in copy.Groups)
+        {
+            for (int i = 0; i < g.Faces.Count; i++)
+            {
+                var face = g.Faces[i];
+                g.Faces[i] = new ObjFace(
+                    face.A with { Normal = n + 1 - face.A.Normal },
+                    face.B with { Normal = n + 1 - face.B.Normal },
+                    face.C with { Normal = n + 1 - face.C.Normal });
+            }
+        }
+
+        return copy;
     }
 
     private static Vector3[][] Deltas(int width, int height) =>

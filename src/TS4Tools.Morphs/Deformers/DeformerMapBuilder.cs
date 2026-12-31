@@ -14,6 +14,16 @@
 //   MinCol = width, MaxCol = 0, MaxRow = 0xFFFFFFFF and no scan lines (MakeMap with no column found, and the flip in
 //   DMAP.cs lines 246-252 wraps around), which no reader can take as a map with data. The builder refuses such input.
 // - Speed: the fast sampler (see DeformerMapSampler.cs).
+// - The defects of MorphMaker that the port found are fixed: the byte of a pixel and the robe of a line
+//   (DeformerMapEncoder.cs), the normal delta of a corner and the faces at the seam (DeltaMesh.cs), the order of two
+//   reference points at the same distance (DeformerMapSampler.cs) and the size rule of a compressed line
+//   (DeformerMapResource.Compression.cs). Only the fix of the pixel byte changes the bytes of the golden samples, so
+//   only that rule has the internal DeformerMapRules.MorphMaker, for the golden tests: they compare the rest of the
+//   builder with the original code byte for byte.
+// - Another number of groups: MorphMaker does not compare the groups of the meshes (DeltaOBJ reads the faces of all
+//   groups as one list, MakeDMAP.cs and OBJ.cs lines 440-443), and neither does the builder, because it reads no group
+//   of the morph mesh: a morph that a 3D program exported as one object (the morph of issue #410 has one group, its base
+//   two) gives the same map. A message about another number of vertices or faces says when the group counts differ too.
 
 using TS4Tools.Morphs.Building;
 using TS4Tools.Morphs.Meshes;
@@ -26,6 +36,19 @@ namespace TS4Tools.Morphs.Deformers;
 /// <param name="Normals">The map of the normal deltas (<see cref="ShapeOrNormals.Normals"/>).</param>
 public sealed record DeformerMapBuildResult(DeformerMapResource Shape, DeformerMapResource Normals);
 
+/// <summary>Which rule gives the byte of a pixel (see DeformerMapEncoder.Quantize).</summary>
+internal enum DeformerMapRules
+{
+    /// <summary>The byte nearest to the delta. <see cref="DeformerMapBuilder.BuildAsync"/> uses it.</summary>
+    Fixed,
+
+    /// <summary>
+    /// The byte of MorphMaker, 1 to 2 steps off: for the golden tests only, which compare the rest of the builder with
+    /// the original code byte for byte. The other fixes of the builder give the same bytes for the golden samples.
+    /// </summary>
+    MorphMaker,
+}
+
 /// <summary>
 /// Makes the two deformer maps (DMAP, a shape map and a normals map) of a CAS morph from a base mesh and a morph mesh,
 /// as TS4 MorphMaker's "Create DMap" does.
@@ -33,7 +56,8 @@ public sealed record DeformerMapBuildResult(DeformerMapResource Shape, DeformerM
 public static class DeformerMapBuilder
 {
     /// <summary>
-    /// Makes the shape map and the normals map of version 7, as TS4 MorphMaker makes them.
+    /// Makes the shape map and the normals map of version 7, as TS4 MorphMaker makes them, with the defects of
+    /// MorphMaker that the port found fixed (see the remarks).
     /// </summary>
     /// <param name="options">The meshes and the values of the maps.</param>
     /// <param name="progress">
@@ -53,9 +77,26 @@ public static class DeformerMapBuilder
     /// </exception>
     /// <exception cref="MorphBuildException">
     /// The meshes give no map: only one robe mesh is given; a morph mesh has no normals; a base mesh and its morph mesh
-    /// have another number of vertices or faces, or other faces; a base mesh has a face corner with no texture
-    /// coordinate or normal; or the morph meshes do not differ from the base meshes in the area of the map.
+    /// have another number of vertices or faces (the message gives both counts, and the group counts when they differ
+    /// too), or other faces with another number of normals; a face corner of a base mesh has no texture coordinate or
+    /// normal, or one of a morph mesh names no normal; or the morph meshes do not differ from the base meshes in the
+    /// area of the map.
     /// </exception>
+    /// <remarks>
+    /// <para>Planned differences from TS4 MorphMaker, each a defect of MorphMaker that gives a map with other values than
+    /// the meshes:</para>
+    /// <list type="bullet">
+    /// <item>The byte of a pixel is the byte whose value is nearest to the delta (MorphMaker's bytes read back 1 to 2
+    /// steps of the range off). No delta stays 0x80, as in the maps of the game.</item>
+    /// <item>The normal delta of a base normal comes from the morph corner of the same face and position, not from the
+    /// morph normal of the same index (MorphMaker mixes the index spaces when the morph has other normal indices).</item>
+    /// <item>A face corner at most half a pixel left of the seam (texture coordinate U 0.5) counts as a corner on the
+    /// seam, so that the faces at the centre line of a body keep their deltas (MorphMaker drops them, issue #410).</item>
+    /// <item>Of two reference points of a pixel at the same distance the first one counts, the line of a robe is
+    /// compared in the columns that the map stores only, and a compressed line replaces a line only when it is
+    /// smaller.</item>
+    /// </list>
+    /// </remarks>
     public static Task<DeformerMapBuildResult> BuildAsync(
         DeformerMapBuildOptions options, IProgress<MorphBuildProgress>? progress = null,
         CancellationToken cancellationToken = default)
@@ -64,10 +105,10 @@ public static class DeformerMapBuilder
         return Task.Run(() => Build(options, progress, DeformerMapSamplerMode.Fast, cancellationToken), cancellationToken);
     }
 
-    /// <summary>The build on the calling thread, with the sampler that a test chooses.</summary>
+    /// <summary>The build on the calling thread, with the sampler and the rules that a test chooses.</summary>
     internal static DeformerMapBuildResult Build(
         DeformerMapBuildOptions options, IProgress<MorphBuildProgress>? progress, DeformerMapSamplerMode mode,
-        CancellationToken ct)
+        CancellationToken ct, DeformerMapRules rules = DeformerMapRules.Fixed)
     {
         CheckOptions(options);
         bool gotRobe = options.RobeBase is not null || options.RobeMorph is not null;
@@ -141,9 +182,9 @@ public static class DeformerMapBuilder
         Report(22);
 
         var shape = DeformerMapEncoder.Encode(options.ShapeKey, options.Species, options.AgeGender, options.Physique,
-            robe, ShapeOrNormals.Shape, minCol, maxCol, minRow, maxRow, deltasSkin, deltasRobe);
+            robe, ShapeOrNormals.Shape, minCol, maxCol, minRow, maxRow, deltasSkin, deltasRobe, rules);
         var normals = DeformerMapEncoder.Encode(options.NormalsKey, options.Species, options.AgeGender,
-            options.Physique, robe, ShapeOrNormals.Normals, minCol, maxCol, minRow, maxRow, normalsSkin, normalsRobe);
+            options.Physique, robe, ShapeOrNormals.Normals, minCol, maxCol, minRow, maxRow, normalsSkin, normalsRobe, rules);
 
         if (options.Compress)
         {
@@ -183,7 +224,7 @@ public static class DeformerMapBuilder
         if (!morphMesh.HasNormals)
             throw Fail($"The {what} morph mesh has no normals. Export it with normals.");
         if (baseMesh.Positions.Count != morphMesh.Positions.Count)
-            throw Fail($"The base and morph {what} meshes have another number of vertices: {baseMesh.Positions.Count} and {morphMesh.Positions.Count}.");
+            throw Fail($"The base and morph {what} meshes have another number of vertices: {baseMesh.Positions.Count} and {morphMesh.Positions.Count}.{DeltaMesh.GroupHint(baseMesh, morphMesh)}");
     }
 
     private static void CheckOptions(DeformerMapBuildOptions options)
