@@ -41,6 +41,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The expected files of the golden tests, made with the original MorphMaker code (Golden/Data/README.md). -->
+    <None Include="Golden\Data\**" Link="Golden\Data\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\TS4Tools.Morphs\TS4Tools.Morphs.csproj" />
   </ItemGroup>
 
