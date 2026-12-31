@@ -1,7 +1,6 @@
 // Source: legacy_references/TS4MorphMaker/src/MakeBGEO.cs and MakeBoneDelta.cs: the golden tests compare the code of
 // this repository with the output of the original MorphMaker code. See Data/README.md for where the files come from.
 
-using System.IO.Compression;
 
 namespace TS4Tools.Morphs.Tests.Golden;
 

@@ -147,8 +147,8 @@ Decision:
     keep their order. The builder takes the first in list order.
   - The comparison of a robe row with the skin row. MorphMaker compares the whole row. The builder compares the
     columns `MinCol` to `MaxCol`, the ones that the map stores.
-  - The name of a blend geometry or a bone delta. The hash of MorphMaker reads a char above U+007F as `?`, so
-    `café` and `cafè` give one instance, and one morph replaces the other in the game. Both builders refuse a name
+  - The name of a blend geometry or a bone delta. The hash of MorphMaker does not keep a char above U+007F
+    (it reads it as `?`, and the Kelvin sign U+212A as `k`), so `café` and `cafè` give one instance, and one morph replaces the other in the game. Both builders refuse a name
     with a char outside printable ASCII with one check (`MorphNames`). That also refuses a control char, which the
     hash keeps and which does not show in a name.
   - `Compress` keeps a compressed line only when it is smaller than the plain line. MorphMaker also keeps one of

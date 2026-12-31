@@ -156,6 +156,32 @@ public sealed class MorphRigsTests : IDisposable
             "No game install was found: TS4TOOLS_GAME_DIR names /games/none, which is no game folder (it has no Data/Client/ClientFullBuild0.package). Correct the variable, or give the game folder.");
     }
 
+    [Fact]
+    public void GameRoots_GivesTheMessageOfTheVariable_WhenNoInstallIsFound()
+    {
+        // FindAsync calls GameRoots with the locator and the environment of the process. Here both come from the test,
+        // so that the test changes no variable of the process.
+        var asked = new List<string>();
+        var act = () => MorphRigs.GameRoots(null, () => null, name => { asked.Add(name); return "/games/none"; });
+
+        act.Should().Throw<DirectoryNotFoundException>().WithMessage(MorphRigs.NoGameInstall("/games/none"));
+        asked.Should().Equal("TS4TOOLS_GAME_DIR");
+        ((Func<IReadOnlyList<string>>)(() => MorphRigs.GameRoots(null, () => null, _ => null)))
+            .Should().Throw<DirectoryNotFoundException>().WithMessage(MorphRigs.NoGameInstall(null));
+        MorphRigs.GameRoots(_temp, () => throw new InvalidOperationException("not asked"), _ => null).Should().Equal(_temp);
+    }
+
+    [Fact]
+    public void FindAsync_ChecksTheRigNameBeforeTheTaskStarts()
+    {
+        ((Action)(() => _ = MorphRigs.FindAsync(" ", _temp))).Should().Throw<ArgumentException>();
+        ((Action)(() => _ = MorphRigs.FindAsync(null!, _temp))).Should().Throw<ArgumentNullException>();
+        // A folder that does not exist comes through the task.
+        var task = MorphRigs.FindAsync("auRig", Path.Combine(_temp, "missing"));
+        task.IsFaulted.Should().BeTrue();
+        task.Exception!.InnerException.Should().BeOfType<DirectoryNotFoundException>();
+    }
+
     [Theory]
     [InlineData(0u)]
     [InlineData(7u)]

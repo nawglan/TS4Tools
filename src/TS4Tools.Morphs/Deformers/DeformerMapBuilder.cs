@@ -71,7 +71,8 @@ public static class DeformerMapBuilder
     /// <param name="cancellationToken">Stops the build with an <see cref="OperationCanceledException"/>.</param>
     /// <returns>The two maps. Their <see cref="Resources.TypedResource.Data"/> is the bytes of the files.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="options"/>, its skin-tight base mesh or its skin-tight morph mesh is null.</exception>
-    /// <exception cref="ArgumentException">The shape map and the normals map have the same key.</exception>
+    /// <exception cref="ArgumentException">The shape map and the normals map have the same key, or a mesh holds a
+    /// group that is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException">
     /// The species, the ages and genders, the physique or the size is not a value that the builder takes (see
     /// <see cref="DeformerMapBuildOptions"/>).
@@ -228,11 +229,28 @@ public static class DeformerMapBuilder
             throw Fail($"The base and morph {what} meshes have another number of vertices: {baseMesh.Positions.Count} and {morphMesh.Positions.Count}.{DeltaMesh.GroupHint(baseMesh, morphMesh)}");
     }
 
+    // No legacy equivalent: MorphMaker reads its meshes from files. A mesh that a caller builds can hold a null group,
+    // and the builder names it, as BoneDeltaBuilder.Build names a null adjustment.
+    private static void CheckGroups(ObjMesh? mesh, string what)
+    {
+        if (mesh is null)
+            return;
+        for (int g = 0; g < mesh.Groups.Count; g++)
+        {
+            if (mesh.Groups[g] is null)
+                throw MessageText.ArgumentError($"Group {g + 1} of the {what} mesh is null.", "options");
+        }
+    }
+
     private static void CheckOptions(DeformerMapBuildOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(options.SkinBase, nameof(options));
         ArgumentNullException.ThrowIfNull(options.SkinMorph, nameof(options));
+        CheckGroups(options.SkinBase, "skin-tight base");
+        CheckGroups(options.SkinMorph, "skin-tight morph");
+        CheckGroups(options.RobeBase, "robe base");
+        CheckGroups(options.RobeMorph, "robe morph");
 
         // No legacy equivalent: MorphMaker saves each map as a file with no key. Two resources with one key in a
         // package show as one in the game.

@@ -133,6 +133,14 @@ public static class MorphRigs
     /// null.</param>
     /// <param name="cancellationToken">Cancels the search.</param>
     /// <returns>The rig, or null when no package of the folder holds it.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="species"/> or <paramref name="ageGender"/> has a
+    /// value that <see cref="GetRigName"/> refuses. This check and the next one run before the task starts.</exception>
+    /// <exception cref="ArgumentException"><paramref name="ageGender"/> or <paramref name="werewolf"/> has a value
+    /// that <see cref="GetRigName"/> refuses.</exception>
+    /// <exception cref="DirectoryNotFoundException">There is no game folder. This exception and the next two come
+    /// through the task, see the other overload.</exception>
+    /// <exception cref="InvalidDataException">A package holds the rig and its data cannot be read.</exception>
+    /// <exception cref="ResourceFormatException">The rig that was found cannot be read as a rig.</exception>
     public static Task<RigResource?> FindAsync(Species species, AgeGenderFlags ageGender, bool werewolf = false,
         string? gameFolder = null, Action<string, Exception>? onUnreadable = null,
         CancellationToken cancellationToken = default) =>
@@ -158,17 +166,29 @@ public static class MorphRigs
     /// <c>ts4tools blender</c> does with its warning lines.</param>
     /// <param name="cancellationToken">Cancels the search.</param>
     /// <returns>The rig, or null when no package below the folder holds it.</returns>
-    /// <exception cref="ArgumentException"><paramref name="rigName"/> is null, empty or only white space.</exception>
+    /// <exception cref="ArgumentException"><paramref name="rigName"/> is null, empty or only white space. This check
+    /// runs before the task starts. The other exceptions come through the task.</exception>
     /// <exception cref="DirectoryNotFoundException"><paramref name="gameFolder"/> is not a folder, or it is null and
     /// no game install was found.</exception>
     /// <exception cref="InvalidDataException">A package holds the rig and its data cannot be read. The search stops,
     /// because a later package holds an older copy.</exception>
     /// <exception cref="ResourceFormatException">The rig that was found cannot be read as a rig.</exception>
-    public static async Task<RigResource?> FindAsync(string rigName, string? gameFolder = null,
+    public static Task<RigResource?> FindAsync(string rigName, string? gameFolder = null,
         Action<string, Exception>? onUnreadable = null, CancellationToken cancellationToken = default)
     {
+        // The argument check runs before the task starts, as in the builders.
         var key = GetRigKey(rigName);
-        IReadOnlyList<string> roots;
+        return FindAsync(rigName, key, gameFolder, onUnreadable, cancellationToken);
+    }
+
+    /// <summary>The folders to search: the game folder of the caller, or the roots of the game install.</summary>
+    /// <param name="gameFolder">The game folder of the caller, or null.</param>
+    /// <param name="locate">Finds the game install (<see cref="GameInstallLocator.Find()"/>).</param>
+    /// <param name="environment">Reads an environment variable, for the message when no install is found.</param>
+    /// <exception cref="DirectoryNotFoundException">There is no game folder.</exception>
+    internal static IReadOnlyList<string> GameRoots(string? gameFolder, Func<GameInstall?> locate,
+        Func<string, string?> environment)
+    {
         if (gameFolder is not null)
         {
             if (!Directory.Exists(gameFolder))
@@ -177,15 +197,18 @@ public static class MorphRigs
                     ? MessageText.Format($"The game folder {gameFolder} is a file. Give the folder that holds Data and Delta.")
                     : MessageText.Format($"The game folder {gameFolder} does not exist."));
             }
-            roots = [gameFolder];
-        }
-        else
-        {
-            var install = GameInstallLocator.Find() ?? throw new DirectoryNotFoundException(NoGameInstall(
-                Environment.GetEnvironmentVariable(GameInstallLocator.EnvironmentVariable)));
-            roots = install.Roots;
+            return [gameFolder];
         }
 
+        var install = locate() ?? throw new DirectoryNotFoundException(NoGameInstall(
+            environment(GameInstallLocator.EnvironmentVariable)));
+        return install.Roots;
+    }
+
+    private static async Task<RigResource?> FindAsync(string rigName, ResourceKey key, string? gameFolder,
+        Action<string, Exception>? onUnreadable, CancellationToken cancellationToken)
+    {
+        var roots = GameRoots(gameFolder, GameInstallLocator.Find, Environment.GetEnvironmentVariable);
         var packages = GamePackages.InGameOrder(roots.SelectMany(root => GamePackages.Below(root, onUnreadable)));
         foreach (var file in packages)
         {

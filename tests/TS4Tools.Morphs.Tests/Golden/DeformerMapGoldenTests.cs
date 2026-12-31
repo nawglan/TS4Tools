@@ -5,7 +5,6 @@
 // builder writes the nearest byte for a pixel (DeformerMapEncoder.Quantize, a planned difference from legacy), so these
 // tests build with DeformerMapRules.MorphMaker, the byte rule of MorphMaker, to compare the rest of the builder.
 
-using System.Security.Cryptography;
 using AwesomeAssertions;
 using TS4Tools.Morphs.Building;
 using TS4Tools.Morphs.Deformers;

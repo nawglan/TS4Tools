@@ -388,13 +388,15 @@ public class BlendGeometryBuilderTests
         r.Vectors.Select(v => v.X).Should().Equal(0x803E, 0x80BC, 0x7FC2);
     }
 
-    // Planned difference from legacy (MorphNames): the hash reads a char outside printable ASCII as '?', so two such
-    // names give one instance. The check runs before the task starts, as for a null argument.
+    // Planned difference from legacy (MorphNames gives the two reasons): the hash does not keep a char above U+007F, so
+    // two such names give one instance, and a control char does not show in a name. The check runs before the task
+    // starts, as for a null argument.
     [Theory]
     [InlineData("", "empty or only white space")]
     [InlineData(" \t ", "empty or only white space")]
-    [InlineData("caf\u00e9", "the char U+00E9 at char index 3. The hash reads each char above U+007F as '?'")]
-    [InlineData("a\u0080", "the char U+0080 at char index 1. The hash reads each char above U+007F as '?'")]
+    [InlineData("caf\u00e9", "the char U+00E9 at char index 3. The hash does not keep a char above U+007F (it reads it as '?', and U+212A as 'k')")]
+    [InlineData("a\u0080", "the char U+0080 at char index 1. The hash does not keep a char above U+007F (it reads it as '?', and U+212A as 'k')")]
+    [InlineData("\u212Aelvin", "the char U+212A at char index 0. The hash does not keep a char above U+007F (it reads it as '?', and U+212A as 'k')")]
     [InlineData("a\tb", "the control char U+0009 at char index 1, which does not show in a name")]
     [InlineData("a\u007fb", "the control char U+007F at char index 1, which does not show in a name")]
     public void Build_RefusesANameThatGivesNoUniqueInstance(string name, string containing)

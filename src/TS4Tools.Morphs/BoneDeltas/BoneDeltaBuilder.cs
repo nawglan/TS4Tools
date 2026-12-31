@@ -18,8 +18,8 @@
 // - The instance of a name is the FNV-64 hash of the name in lower case with the invariant culture
 //   (FnvHash.Fnv64). MorphMaker lowers the name with the culture of the system (FNV.cs line 80), which gives another
 //   hash for a name with an I in Turkish. Build refuses a name that is empty or only white space, as MorphMaker does
-//   (line 273), and a name with a char outside printable ASCII (MorphNames gives the reasons: MorphMaker hashes a
-//   char above U+007F as '?', so that two names give one instance, and a control char does not show).
+//   (line 273), and a name with a char outside printable ASCII (MorphNames gives the reasons: the hash of MorphMaker
+//   does not keep a char above U+007F, so that two names give one instance, and a control char does not show).
 // - The BOND that Build makes stores the W of each quaternion as it is. The MorphMaker writer stores W as 0 when none
 //   of X, Y and Z is above 0 (BOND.cs lines 203-210), so the bytes differ from a file of MorphMaker for such an
 //   adjustment (also for the rotation (0, 0, 0, 1) of an edit with no rotation). BondBlock states the reason (game

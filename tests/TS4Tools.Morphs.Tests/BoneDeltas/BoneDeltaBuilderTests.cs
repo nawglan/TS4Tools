@@ -377,7 +377,7 @@ public class BoneDeltaBuilderTests
         var act = () => BoneDeltaBuilder.InstanceOf("caf\u00e9");
 
         act.Should().Throw<ArgumentException>().WithMessage(
-            "The name of a BOND has the char U+00E9 at char index 3. The hash reads each char above U+007F as '?', so two names would give one instance. Give a name of printable ASCII chars.*");
+            "The name of a BOND has the char U+00E9 at char index 3. The hash does not keep a char above U+007F (it reads it as '?', and U+212A as 'k'), so two names would give one instance. Give a name of printable ASCII chars.*");
     }
 
     [Fact]

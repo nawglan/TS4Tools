@@ -92,7 +92,7 @@ public static class BlendGeometryBuilder
     /// <returns>The blend geometry, with the key 0x067CAA11, group 0 and the instance of the name.</returns>
     /// <exception cref="ArgumentNullException">A mesh, the options or the morph name is null.</exception>
     /// <exception cref="ArgumentException">The morph name is empty, only white space, or has a char outside printable
-    /// ASCII. The check runs before the task starts.</exception>
+    /// ASCII, or a mesh holds a group or a vertex that is null. The checks run before the task starts.</exception>
     /// <exception cref="MorphBuildException">The input gives no blend geometry (see the remarks).</exception>
     /// <exception cref="OperationCanceledException">The token was cancelled.</exception>
     /// <remarks>
@@ -115,10 +115,29 @@ public static class BlendGeometryBuilder
         ArgumentNullException.ThrowIfNull(morphMesh);
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(options.MorphName);
+        CheckItems(baseMesh, "base", nameof(baseMesh));
+        CheckItems(morphMesh, "morph", nameof(morphMesh));
         // Source: MakeBGEO.cs lines 138-142. The name gives the blend geometry its instance (MorphNames gives the
         // planned difference from legacy).
         MorphNames.Check(options.MorphName, "a blend geometry", nameof(options));
         return Task.Run(() => Build(baseMesh, morphMesh, options, progress, cancellationToken), cancellationToken);
+    }
+
+    // No legacy equivalent: MorphMaker reads its meshes from files. A mesh that a caller builds can hold a null item,
+    // and the builder names it, as BoneDeltaBuilder.Build names a null adjustment.
+    private static void CheckItems(MorphMesh mesh, string what, string paramName)
+    {
+        for (int g = 0; g < mesh.Groups.Count; g++)
+        {
+            var group = mesh.Groups[g];
+            if (group is null)
+                throw MessageText.ArgumentError($"Group {g + 1} of the {what} mesh is null.", paramName);
+            for (int v = 0; v < group.Vertices.Count; v++)
+            {
+                if (group.Vertices[v] is null)
+                    throw MessageText.ArgumentError($"Vertex {v + 1} of {MessageText.Group(g + 1, group.Name)} of the {what} mesh is null.", paramName);
+            }
+        }
     }
 
     private static BlendGeometryResource Build(

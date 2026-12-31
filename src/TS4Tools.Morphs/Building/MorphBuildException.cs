@@ -11,8 +11,8 @@ namespace TS4Tools.Morphs.Building;
 /// </summary>
 /// <remarks>
 /// The numbers in the message follow the rule in the remarks of <see cref="Meshes.MeshFileException"/>. A null
-/// argument, a value outside the range of an option or a name that gives no unique instance gives the argument
-/// exception of .NET, not this exception.
+/// argument, a null item of a list, a value outside the range of an option or a name that gives no unique instance
+/// gives the argument exception of .NET, not this exception.
 /// </remarks>
 public sealed class MorphBuildException : Exception
 {
