@@ -18,6 +18,9 @@ small script, no game data). The head has 4 groups with vertex IDs. The files:
 - `head_morph_reordered`: the same shape as `head_morph`, with the vertices of each group in another order.
 - `head_zero_morph`: equal to the base, so every delta is 0.
 
+`skin_*.obj.gz` and `robe_*.obj.gz` are the meshes of the deformer map tests: a skin of 864 vertices and a robe of 864
+vertices, each as a base and a morph (a smooth moved patch with tilted normals). They are synthetic too.
+
 ## The expected files
 
 - `bgeo_*.bgeo`: the output of the BGEO builder, with the name `testmorph`. The cases are `plain` (base and
@@ -30,6 +33,17 @@ small script, no game data). The head has 4 groups with vertex IDs. The files:
 - `to-edit.tsv`: 36 runs of an adjustment back to the values of a user. Each line has the inputs and the 9 double
   results as hex bits. It holds only the cases where the port and MorphMaker must agree to the last bit. See the
   comment in `BoneDeltaGoldenTests.cs` for the cases that are left out and why.
+
+- `dmap-expected.tsv`: the deformer maps (DMAP) of 9 builds, 18 maps in all. The maps are up to 1.4 MB, so they are not
+  stored. Each line has the case, `shape` or `normals`, the length, the SHA-256 and the first 64 bytes as hex. The
+  options of each case, as the oracle got them (all with the skin pair, size Small unless said, Human, age and gender
+  `0x3020`, physique 100 unless said):
+  `dmap_small_human`; `dmap_small_human_robe` (with the robe pair); `dmap_small_dog` (Dog, `0x1020`);
+  `dmap_small_cat_robe` (Cat, `0x2004`, physique 0, robe pair); `dmap_small_human_compress` (compress);
+  `dmap_small_human_robe_compress` (age and gender `0x2020`, physique 1, robe pair, compress);
+  `dmap_small_human_ignorenormals`; `dmap_small_human_robeiscopy` (the robe is a copy of the skin);
+  `dmap_medium_human` (size Medium). A test with a morph that equals the base needs no file: it uses the base mesh.
+  The original code writes a map of 51 bytes for it. The port refuses it (see the test).
 
 In the TSV files, a line that starts with `#` is a comment. The rotation columns are the rotation of the parent bone
 (the field `currentRotation` of MorphMaker), which only the global space uses.
