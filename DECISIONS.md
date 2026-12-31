@@ -115,6 +115,15 @@ Decision:
 - The byte of a deformer map pixel is `(byte)` of a negative double in MorphMaker (`DMAP.cs` lines 233-241). C#
   does not define the result. The port writes `(byte)(int)`, the rule of the x64 runtimes. On .NET 10 the code of
   MorphMaker gives the same bytes with and without that change.
+- A pixel of a built deformer map keeps the bytes of MorphMaker, with their known error. MorphMaker computes the
+  byte from `(v + minVal) * 255 / deltaVal` (`DMAP.cs` lines 233-241), and its own reader computes the value back
+  from `minVal + byte * deltaVal / 255` (`ToMorphMap`). `minVal` is negative, so the byte of the writer is 255 below
+  the byte that the reader expects. The cast keeps the low 8 bits, which adds 256, and it cuts the fraction of a
+  negative number. The stored byte is then 1 to 2 steps above the exact one. A real-data test measured it: with a
+  range of 0.14 (one step is 0.000549) a delta of -0.01 reads back as -0.009059. Every deformer map that
+  MorphMaker made has this error, and those maps are the only evidence that the game shows a map of this builder
+  as intended. No map of this builder was loaded in the game, so the builder does not write other bytes than the
+  tool whose maps are in use. The test `MorphBuilderRealDataTests` states the size of the error.
 - `TS4Tools.Morphs` becomes a NuGet package, as D-0027 planned for this step. Its API is now under the changelog
   rule.
 
@@ -124,6 +133,10 @@ Options that were not taken:
   #144 needs a build that a user can wait for.
 - Put the scan-line compression into `TS4Tools.Morphs`. The decoder of a compressed line is in the wrapper, and a
   second place for the rules of a scan line (D-0026) is a second place to get them wrong.
+- Write the exact byte of a deformer map pixel (`round((v - minVal) * 255 / deltaVal)`). It is the inverse of the
+  reader of MorphMaker, and it removes an error of up to 2 steps of 1/255 of the range. It was not taken in this
+  work, because how the game reads the byte was not measured, and the golden tests then compare no byte of a pixel
+  with MorphMaker. A test in the game, or game maps that show how the game reads a byte, can decide it.
 - Port `Balance` so that `ToEdit` shows what MorphMaker shows. A user who reads wrong angles and saves them
   changes the rotation of the bone.
 - Write the W of a BOND quaternion as MorphMaker does. D-0024 decided that for `BondBlock`, and a built BOND goes
@@ -139,7 +152,8 @@ Options that were not taken:
 Consequences: the golden values show that the port equals the code of MorphMaker on .NET 10 for the samples. They
 do not show what the Windows program gives on .NET Framework 4.8: a difference in the floating-point code of the
 two runtimes is possible, and none was looked for. The MS3D input of the blend geometry builder has tests with
-values worked out by hand and no golden value. No built morph was loaded in the game. A user of MorphMaker who
+values worked out by hand and no golden value. No built morph was loaded in the game. A built deformer map has
+the pixel error of MorphMaker, 1 to 2 steps of 1/255 of its range. A user of MorphMaker who
 moves to TS4Tools gets another result in the cases that the builders refuse, in the angles that `ToEdit` gives,
 and in the W of a BOND quaternion. A file of MorphMaker that differs from the result of a builder for the same
 input and the same options, or a morph that the game does not show as MorphMaker's does, is a reason for a new
