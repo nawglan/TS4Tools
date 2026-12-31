@@ -121,6 +121,17 @@ public static class BoneDeltaBuilder
         ArgumentNullException.ThrowIfNull(edit);
         CheckOptions(unit, space);
         CheckFinite(edit);
+        return ToAdjustmentWith(
+            edit, unit, space, space == BoneSpace.Global ? MorphRotationOf(edit.BoneHash, rig) : MorphQuaternion.Identity);
+    }
+
+    /// <summary>
+    /// <see cref="ToAdjustment"/> with the rotation of the bone
+    /// given: <c>currentRotation</c> of MorphMaker. <see cref="BoneSpace.Local"/> does not read it. The golden tests
+    /// call this, because the values of MorphMaker that they compare with were made from a rotation, not from a rig.
+    /// </summary>
+    internal static SlotAdjustment ToAdjustmentWith(BoneEdit edit, BoneAngleUnit unit, BoneSpace space, MorphQuaternion r)
+    {
 
         double rx = edit.RotationX, ry = edit.RotationY, rz = edit.RotationZ;
         if (unit == BoneAngleUnit.Degrees)
@@ -136,7 +147,6 @@ public static class BoneDeltaBuilder
         float offsetX, offsetY, offsetZ, scaleX, scaleY, scaleZ;
         if (space == BoneSpace.Global)
         {
-            var r = MorphRotationOf(edit.BoneHash, rig);
             // Source: line 244
             if (!(q.IsIdentity || q.IsEmpty))
                 q = r.Conjugate() * q * r;
@@ -198,6 +208,19 @@ public static class BoneDeltaBuilder
     {
         ArgumentNullException.ThrowIfNull(adjustment);
         CheckOptions(unit, space);
+        return ToEditWith(
+            adjustment,
+            unit,
+            space,
+            space == BoneSpace.Global ? MorphRotationOf(adjustment.SlotNameHash, rig) : MorphQuaternion.Identity);
+    }
+
+    /// <summary>
+    /// <see cref="ToEdit"/> with the rotation of the bone
+    /// given: <c>currentRotation</c> of MorphMaker. <see cref="BoneSpace.Local"/> does not read it.
+    /// </summary>
+    internal static BoneEdit ToEditWith(SlotAdjustment adjustment, BoneAngleUnit unit, BoneSpace space, MorphQuaternion r)
+    {
 
         var stored = adjustment.Quaternion;
         var q = new MorphQuaternion(stored.X, stored.Y, stored.Z, stored.W);
@@ -211,7 +234,6 @@ public static class BoneDeltaBuilder
         double offsetX, offsetY, offsetZ, scaleX, scaleY, scaleZ;
         if (space == BoneSpace.Global)
         {
-            var r = MorphRotationOf(adjustment.SlotNameHash, rig);
             // Source: line 319: the offset is a Vector3 of floats, the result a Vector3 whose getters cast to float.
             var v = r.TimesVector(offset.X, offset.Y, offset.Z) * r.Inverse();
             (offsetX, offsetY, offsetZ) = ((float)v.X, (float)v.Y, (float)v.Z);
