@@ -34,6 +34,47 @@ public class MorphMathTests
     }
 
     [Fact]
+    public void MatrixTimesItsInverse_IsTheIdentity_ForARotationWithANonUniformScale()
+    {
+        // The matrix of the bone delta code: the inverse of a rotation times a scale of (2, 0.5, 3). Reference
+        // Geometry.cs lines 1339-1360 gives the true inverse (issue 406 is about Matrix4D only).
+        var m = MorphQuaternion.FromEuler(0.4, -0.7, 1.1).ToMatrix().Inverse() * MorphMatrix3.FromScale(2f, 0.5f, 3f);
+
+        var inverse = m.Inverse();
+
+        foreach (var product in new[] { m * inverse, inverse * m })
+        {
+            for (int r = 0; r < 3; r++)
+            {
+                for (int c = 0; c < 3; c++)
+                    product[r, c].Should().BeApproximately(r == c ? 1d : 0d, 1e-12);
+            }
+        }
+    }
+
+    [Fact]
+    public void Inverse_OfANonUnitQuaternion_IsTheInverseOfItsUnitQuaternion()
+    {
+        // Reference Geometry.cs lines 1081-1094 scales the result to unit length. So q * q^-1 is the identity for a
+        // unit q (the rotations of the builders), and for another q it is the identity times the length of q: here
+        // (1, 2, 2, 4) has length 5.
+        var q = new MorphQuaternion(1, 2, 2, 4);
+
+        var product = q * q.Inverse();
+        var unit = q.Normalize();
+        var unitProduct = unit * unit.Inverse();
+
+        product.X.Should().BeApproximately(0, 1e-15);
+        product.Y.Should().BeApproximately(0, 1e-15);
+        product.Z.Should().BeApproximately(0, 1e-15);
+        product.W.Should().BeApproximately(5, 1e-14);
+        unitProduct.X.Should().BeApproximately(0, 1e-15);
+        unitProduct.Y.Should().BeApproximately(0, 1e-15);
+        unitProduct.Z.Should().BeApproximately(0, 1e-15);
+        unitProduct.W.Should().BeApproximately(1, 1e-15);
+    }
+
+    [Fact]
     public void MatrixProduct_IsRowsTimesColumns()
     {
         var a = new MorphMatrix3(1, 2, 0, 0, 1, 0, 0, 0, 1);
