@@ -43,7 +43,10 @@ vertices, each as a base and a morph (a smooth moved patch with tilted normals).
   `dmap_small_human_robe_compress` (age and gender `0x2020`, physique 1, robe pair, compress);
   `dmap_small_human_ignorenormals`; `dmap_small_human_robeiscopy` (the robe is a copy of the skin);
   `dmap_medium_human` (size Medium). A test with a morph that equals the base needs no file: it uses the base mesh.
-  The original code writes a map of 51 bytes for it. The port refuses it (see the test).
+  The original code writes a map of 51 bytes for it. The port refuses it (see the test). The builder writes other
+  pixel bytes than MorphMaker (the nearest byte, see `DeformerMapEncoder.Quantize`), so the golden tests build with the
+  internal rule `DeformerMapRules.MorphMaker`, which keeps the byte of MorphMaker and nothing else. The other fixes of
+  the builder give the same bytes for these samples.
 
 In the TSV files, a line that starts with `#` is a comment. The rotation columns are the rotation of the parent bone
 (the field `currentRotation` of MorphMaker), which only the global space uses.

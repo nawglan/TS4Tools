@@ -1996,8 +1996,10 @@ Deformer map:
 
 - `DeformerMapBuildOptions` needs `SkinBase` and `SkinMorph`: the meshes have the same vertices and faces, the base mesh
   has a texture coordinate and a normal at each face corner, and the morph mesh has normals. The map uses the first
-  texture coordinates, and U from 0.5 to 1 is the width of the map. Give both robe meshes (`RobeBase` and `RobeMorph`)
-  or neither.
+  texture coordinates, and U from 0.5 to 1 is the width of the map. A face with a corner below U 0.5 is left out
+  (the other half of the body, which the game mirrors), but a corner at most half a pixel below U 0.5 counts as a
+  corner on the center line. Give both robe meshes (`RobeBase` and `RobeMorph`) or neither. The groups of the morph
+  mesh are not read: a morph mesh that a 3D program exported as one object gives the same maps.
 - `Species` is `Human` (the default), `Dog`, `Cat`, `SmallDog` or `Horse`. `AgeGender` is any combination of the flags
   of `AgeGenderFlags`. `Physique` is `Heavy` to `Ignore`, or `Average`. `Size` is `Draft` (256 x 512 pixels for a human,
   256 x 256 for the others) or `Final` (the default: 512 x 1024 and 512 x 512). MorphMaker has a third size that its
@@ -2010,12 +2012,18 @@ Deformer map:
 - The progress has 13 steps without robe meshes and 23 with them, and one more with `Compress`. These are MorphMaker's
   steps of its progress bar.
 - The builder refuses, among others, these cases: only one robe mesh, a morph mesh with no normals, a base mesh and a
-  morph mesh with another number of vertices or faces, and a morph that moves no pixel of the map by 0.00005 or more
-  (MorphMaker writes a map with no data and a `MinCol` above `MaxCol` then).
+  morph mesh with another number of vertices or faces (the message gives both counts, and the group counts when they
+  differ too), and a morph that moves no pixel of the map by 0.00005 or more (MorphMaker writes a map with no data and
+  a `MinCol` above `MaxCol` then).
+- The byte of a pixel is the byte whose value `SkintightMinVal + byte * SkintightDelta / 255` is nearest to the delta,
+  so a delta reads back within half a step (`SkintightDelta / 255`). A delta of at most 0.0001 is 0x80, the byte of
+  no delta in the game maps.
+- The normal delta of a base normal comes from the morph corner of the same face at the same position, so a morph mesh
+  whose normals have other indices than those of the base mesh gives the right normals map.
 - The builder does not test each face for each pixel on one thread as MorphMaker does. It works on the rows in parallel,
   and it skips a face only when the face cannot pass the test of the pixel, so the map is the same. A final human map of
   the sample mesh of the tests takes 0.2 seconds, where the code of MorphMaker takes 6 seconds.
-- `DeformerMapResource.Compress()` compresses each uncompressed scan line whose compressed form is shorter. A line with
+- `DeformerMapResource.Compress()` compresses each uncompressed scan line whose compressed form is smaller. A line with
   no delta (all bytes 0x80) becomes an empty line, only in a map of version 7 or 9 with 3 bytes per layer. A line with
   many changes stays as it is. `Uncompress()` gives each compressed line its pixels and each empty line a line of 0x80.
   `Compress()` and `Uncompress()` check every line before they change one. A line with the wrong size gives
@@ -2088,6 +2096,12 @@ What differs from MorphMaker, as a user of MorphMaker notices:
 
 - The builders refuse the cases above. MorphMaker stops with an exception or writes a map or a blend geometry that
   cannot be read.
+- A deformer map has other bytes than the map of MorphMaker. MorphMaker computes the byte of a pixel from
+  `(v + minVal) * 255 / delta`, where its reader and the game read `minVal + byte * delta / 255`, so each of its pixels
+  reads back 1 to 2 steps above the delta. It also leaves out each face with a corner a float step below U 0.5: on the
+  adult horse, all faces of the right half at the center line of the neck and the back, so that those vertices do not
+  move (issue #410). It pairs the normals of the two meshes by their index, which is wrong for a morph mesh with other
+  normal indices. The builder fixes these.
 - `ToEdit` shows other angles than MorphMaker for an adjustment whose quaternion has a Y or Z that is not 0, a W below 0,
   or a length that is not 1. MorphMaker calls `Quaternion.Balance` there, which computes W from `x*x - y*y - z*z`
   and gives wrong angles. `ToEdit` scales the quaternion to unit length. A user who saves the wrong angles changes
@@ -2222,6 +2236,8 @@ Limits:
   the pinned commit run as a console program on .NET 10 on Linux. The port gives the same bytes for 10 deformer map builds
   (20 maps), 6 blend geometry builds, 24 conversions of bone values to an adjustment, and 36 conversions back for the
   quaternions where `Balance` changes nothing. They do not show what the Windows program gives on .NET Framework 4.8.
+  The deformer map builds use the byte rule of MorphMaker for this comparison (an internal option), because the
+  builder writes the nearest byte; its other fixes give the same bytes for these samples.
 - The MS3D input of the blend geometry builder has tests with values worked out by hand and no golden value.
 - No morph that a builder made was loaded in the game.
 - A file of MorphMaker that differs from the result of a builder for the same input and options is a reason for a new
