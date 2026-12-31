@@ -712,11 +712,15 @@ The files of external edits and the commands that open a folder or a page (#377)
   game install. The two asynchronous builders report a `MorphBuildProgress` and take a `CancellationToken`. Input that
   gives no morph gives a `MorphBuildException`. There is no `ts4tools` command yet (#143).
   `docs/agent-guide.md`, "Morph builders (deformer map, blend geometry, bone delta)", has samples and the rules,
-  including the planned differences from MorphMaker.
+  including the planned differences from MorphMaker. The builders do not keep the defects of MorphMaker that the
+  port found, so a result can differ from a file of MorphMaker for the same input: a deformer map has the nearest
+  byte for each pixel (MorphMaker stores a byte 1 to 2 steps too high), it keeps the faces at the center line of a
+  mesh (MorphMaker issue #4, #410 here), and it pairs the normals by face corner. `DECISIONS.md` D-0028 lists each
+  difference with its reason.
 
 - New API for #142. `DeformerMapResource` is now a `partial` class and has `Compress()` and `Uncompress()`, which
   compress and decompress the scan lines of a map as TS4 MorphMaker does (`DeformerMapBuildOptions.Compress` calls
-  `Compress()`). `BlendVector` has `ToDelta()`, `TryFromDelta` and the constant `DeltaScale`, which give the delta of a
+  `Compress()`). `Compress()` keeps a compressed line only when it is smaller than the plain line. `BlendVector` has `ToDelta()`, `TryFromDelta` and the constant `DeltaScale`, which give the delta of a
   vector of a blend geometry and make a vector from a delta, as MorphMaker does. `TryFromDelta` gives false for a delta
   that the vector cannot hold.
 

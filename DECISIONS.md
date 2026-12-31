@@ -107,23 +107,53 @@ Decision:
   `MakeDMAP.cs`, `MakeBGEO.cs` and `MakeBoneDelta.cs`, with the window controls turned into parameters. It runs on
   .NET 10 on Linux. The inputs are meshes that this project made. The tests hold those inputs and the bytes or the
   SHA-256 of each result (`tests/TS4Tools.Morphs.Tests/Golden`). No file of MorphMaker is in the repository. For
-  each sample the port gives the same bytes as that program: 10 deformer map builds (20 maps: draft and final
+  each sample the port gives the same bytes as that program: 9 deformer map builds (18 maps: draft and final
   size, human, dog and cat, with and without a robe, compressed, with no normals), 6 blend geometry builds (plain,
-  mirror, no normals, vertex IDs in another order, no change), 24 conversions of bone values to an adjustment, and 36 conversions of an adjustment to bone values
+  mirror, no normals, vertex IDs in another order, no change), 24 conversions of bone values to an adjustment, and
+  36 conversions of an adjustment to bone values
   for the quaternions where `Balance` changes nothing ((1, 0, 0, 0), (0, 0, 0, 0) and (0, 0, 0, 1)). The 4 sample
   BOND files differ from the port only in the W values that MorphMaker stores as 0.
+- The deformer map tests run the builder with the internal rule `DeformerMapRules.MorphMaker`, which writes the
+  pixel byte of MorphMaker. That byte is the only thing that the rule changes. The public builder always uses
+  `DeformerMapRules.Fixed`. A test shows that each byte of the fixed rule is 1 or 2 below the byte of MorphMaker on
+  the samples, with the same header and the same robe channels.
 - The byte of a deformer map pixel is `(byte)` of a negative double in MorphMaker (`DMAP.cs` lines 233-241). C#
   does not define the result. The port writes `(byte)(int)`, the rule of the x64 runtimes. On .NET 10 the code of
   MorphMaker gives the same bytes with and without that change.
-- A pixel of a built deformer map keeps the bytes of MorphMaker, with their known error. MorphMaker computes the
-  byte from `(v + minVal) * 255 / deltaVal` (`DMAP.cs` lines 233-241), and its own reader computes the value back
-  from `minVal + byte * deltaVal / 255` (`ToMorphMap`). `minVal` is negative, so the byte of the writer is 255 below
-  the byte that the reader expects. The cast keeps the low 8 bits, which adds 256, and it cuts the fraction of a
-  negative number. The stored byte is then 1 to 2 steps above the exact one. A real-data test measured it: with a
-  range of 0.14 (one step is 0.000549) a delta of -0.01 reads back as -0.009059. Every deformer map that
-  MorphMaker made has this error, and those maps are the only evidence that the game shows a map of this builder
-  as intended. No map of this builder was loaded in the game, so the builder does not write other bytes than the
-  tool whose maps are in use. The test `MorphBuilderRealDataTests` states the size of the error.
+- The builder does not keep a defect of MorphMaker that this work found. Each one is a planned difference from
+  legacy in the comment of its file, with a test:
+  - The byte of a pixel. MorphMaker computes it from `(v + minVal) * 255 / deltaVal` (`DMAP.cs` lines 233-241),
+    and its own reader computes the value back from `minVal + byte * deltaVal / 255`. `minVal` is negative, so the
+    stored byte is 1 to 2 steps above the exact one: with a range of 0.14 a delta of -0.01 reads back as
+    -0.009059. The builder writes the nearest byte, `round((v - minVal) * 255 / deltaVal)`, cut to 0 to 255. A
+    component within 0.0001 of zero stays 0x80, as in MorphMaker. The game data (version 1.130.87.1020) stands
+    behind both rules: all 1,292 maps of version 7 have a range with `minVal = -deltaVal / 2`, as this formula
+    expects, and in each of the 1,242 maps with data 0x80 is the most common byte, also at the border of the data
+    (69.6% of 321,015,234 skin-tight bytes).
+  - The center line of a mesh (issue #410). `TrianglesUV1` drops a face when a corner has U below 0.5. In the horse
+    mesh of that report, the 14 vertices that move on the center line each have a copy at U = 0.5 - 0.000001,
+    which is 0.001 pixel left of the map. MorphMaker drops every face of the right half at the center line, the
+    map starts at column 13, and those vertices get no delta. The builder puts a corner that is at most half a
+    pixel left of the map on the map and keeps the face. For that mesh the map then starts at column 0, and the
+    Y delta of a center vertex reads back with a largest error of 0.00116, where one step is 0.00102.
+  - The delta of a normal. `DeltaOBJ` (`OBJ.cs` lines 459-478) places the morph normals by position index and
+    subtracts them by normal index. The builder pairs each base normal with the morph normal of the same corner
+    of the same face. When the corners of one base normal have different morph normals, the last corner in face
+    order wins, which is the order of MorphMaker. Where MorphMaker is right, the result is the same.
+  - Two points at the same distance in `GetInterpolatedDeltas`. MorphMaker sorts with `List.Sort`, which does not
+    keep their order. The builder takes the first in list order.
+  - The comparison of a robe row with the skin row. MorphMaker compares the whole row. The builder compares the
+    columns `MinCol` to `MaxCol`, the ones that the map stores.
+  - `Compress` keeps a compressed line only when it is smaller than the plain line. MorphMaker also keeps one of
+    the same size. All 198,831 compressed lines of the game maps with 3 bytes per layer are smaller, by at least
+    24 bytes.
+- The deformer map builder does not compare the group counts of the base and the morph mesh. It reads no group of
+  the morph mesh, and the morph mesh of the report of #410 has 1 group where the base mesh has 2. Other face or
+  vertex counts give a `MorphBuildException` with both counts.
+- A scale in global space keeps the conversion of MorphMaker, with its limit. A BOND stores a scale along the
+  axes of the bone only, so a scale along a global axis has no exact form unless the rotation of the bone is a
+  multiple of 90 degrees. On `Neck1` of `ahRig`, a scale of 0.5 on global Y is stored as (0.195, 0.350, 0), and
+  `ToEdit` gives it back as (0, 0.299, 0.250). The remarks of `BoneDeltaBuilder` state the limit.
 - `TS4Tools.Morphs` becomes a NuGet package, as D-0027 planned for this step. Its API is now under the changelog
   rule.
 
@@ -133,10 +163,11 @@ Options that were not taken:
   #144 needs a build that a user can wait for.
 - Put the scan-line compression into `TS4Tools.Morphs`. The decoder of a compressed line is in the wrapper, and a
   second place for the rules of a scan line (D-0026) is a second place to get them wrong.
-- Write the exact byte of a deformer map pixel (`round((v - minVal) * 255 / deltaVal)`). It is the inverse of the
-  reader of MorphMaker, and it removes an error of up to 2 steps of 1/255 of the range. It was not taken in this
-  work, because how the game reads the byte was not measured, and the golden tests then compare no byte of a pixel
-  with MorphMaker. A test in the game, or game maps that show how the game reads a byte, can decide it.
+- Keep the bytes of MorphMaker for a pixel, a normal and the center line, so that a map equals a map of
+  MorphMaker. A first version of this work did that. Each of the three gives a morph that differs from the mesh
+  of the user, and the report of #410 shows that a user sees it.
+- Refuse a scale in global space for a bone whose rotation is not a multiple of 90 degrees. MorphMaker takes it,
+  and the result is close for a small scale.
 - Port `Balance` so that `ToEdit` shows what MorphMaker shows. A user who reads wrong angles and saves them
   changes the rotation of the bone.
 - Write the W of a BOND quaternion as MorphMaker does. D-0024 decided that for `BondBlock`, and a built BOND goes
@@ -152,8 +183,8 @@ Options that were not taken:
 Consequences: the golden values show that the port equals the code of MorphMaker on .NET 10 for the samples. They
 do not show what the Windows program gives on .NET Framework 4.8: a difference in the floating-point code of the
 two runtimes is possible, and none was looked for. The MS3D input of the blend geometry builder has tests with
-values worked out by hand and no golden value. No built morph was loaded in the game. A built deformer map has
-the pixel error of MorphMaker, 1 to 2 steps of 1/255 of its range. A user of MorphMaker who
+values worked out by hand and no golden value. No built morph was loaded in the game. A deformer map of
+the builder differs from a map of MorphMaker for the same input in the bytes of its pixels. A user of MorphMaker who
 moves to TS4Tools gets another result in the cases that the builders refuse, in the angles that `ToEdit` gives,
 and in the W of a BOND quaternion. A file of MorphMaker that differs from the result of a builder for the same
 input and the same options, or a morph that the game does not show as MorphMaker's does, is a reason for a new
