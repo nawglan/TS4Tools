@@ -23,6 +23,7 @@
 //   rig.
 
 using TS4Tools.FileTable;
+using TS4Tools.Morphs.FileTable;
 using TS4Tools.Morphs.Meshes;
 using TS4Tools.Package;
 using TS4Tools.Wrappers;
@@ -65,7 +66,7 @@ public static class MorphRigs
     public static string GetRigName(Species species, AgeGenderFlags ageGender, bool werewolf = false)
     {
         if (species == Species.Invalid || !Enum.IsDefined(species))
-            throw new ArgumentOutOfRangeException(nameof(species), "The species has no rig.");
+            throw new ArgumentOutOfRangeException(nameof(species), MessageText.Format($"The species {(uint)species} has no rig. The species with a rig are Human, Dog, Cat, SmallDog, Fox and Horse."));
         if ((ageGender & ~KnownFlags) != 0)
         {
             uint flags = (uint)ageGender;
@@ -137,6 +138,12 @@ public static class MorphRigs
         CancellationToken cancellationToken = default) =>
         FindAsync(GetRigName(species, ageGender, werewolf), gameFolder, onUnreadable, cancellationToken);
 
+    // No legacy equivalent. GameInstallLocator.Find uses no other folder when the variable names one, so the message
+    // says that the folder of the variable is the problem (as BlenderCommand.NoGameFolder does for the CLI).
+    internal static string NoGameInstall(string? named) => string.IsNullOrWhiteSpace(named)
+        ? MessageText.Format($"No game install was found. Give the game folder, or set {GameInstallLocator.EnvironmentVariable}.")
+        : MessageText.Format($"No game install was found: {GameInstallLocator.EnvironmentVariable} names {named}, which is no game folder (it has no Data/Client/ClientFullBuild0.package). Correct the variable, or give the game folder.");
+
     /// <summary>
     /// Loads a game rig by its name from the packages below a game folder, in the order of the game: the copy of a
     /// delta build (<c>*DeltaBuild*.package</c>) wins over the copy of a full build, as for <c>ts4tools blender</c>.
@@ -174,8 +181,8 @@ public static class MorphRigs
         }
         else
         {
-            var install = GameInstallLocator.Find() ?? throw new DirectoryNotFoundException(MessageText.Format(
-                $"No game install was found. Give the game folder, or set {GameInstallLocator.EnvironmentVariable}."));
+            var install = GameInstallLocator.Find() ?? throw new DirectoryNotFoundException(NoGameInstall(
+                Environment.GetEnvironmentVariable(GameInstallLocator.EnvironmentVariable)));
             roots = install.Roots;
         }
 

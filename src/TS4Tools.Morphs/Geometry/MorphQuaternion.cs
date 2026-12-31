@@ -8,7 +8,7 @@
 // w = sqrt(1 - (x*x - y*y - z*z)): the sign of x*x is wrong, so the result is not of unit length when y or z is not 0
 // (for (0, 0.6, 0, 0.8) it gives w = sqrt(1.36)), and it drops the sign of w, which turns a rotation into another one.
 // Every place that calls Balance calls Normalize here (divide by the length, Geometry.cs lines 1032-1039), as
-// GeomMeshExporter.EulerOf did first. See BoneRotations.LocalRotation and BoneDeltaBuilder.ToEdit for the places.
+// GeomMeshExporter.EulerOf did first. See RigRotations.LocalRotation and BoneDeltaBuilder.ToEdit for the places.
 
 namespace TS4Tools.Morphs.Geometry;
 

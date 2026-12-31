@@ -61,7 +61,7 @@ public static class DeformerMapBuilder
     /// </summary>
     /// <param name="options">The meshes and the values of the maps.</param>
     /// <param name="progress">
-    /// Gets the progress, with MorphMaker's step numbers: step 1 at the start, 2 to 12 for the skin-tight mesh, 13 to
+    /// Gets the progress, with MorphMaker's step numbers: steps 1 and 2 for the setup, 3 to 12 for the skin-tight mesh, 13 to
     /// 22 for the robe meshes when there are any, then one step for the maps and one for the compression. The total is
     /// 13 without robe meshes and 23 with them, one more with <see cref="DeformerMapBuildOptions.Compress"/>: 14 or
     /// 24, the maximum of MorphMaker's progress bar, which it reaches only with compression. The builder calls

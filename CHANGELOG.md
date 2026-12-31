@@ -711,7 +711,7 @@ The files of external edits and the commands that open a folder or a page (#377)
   `MorphRigs` (`TS4Tools.Morphs.Rigs`) names the game rig of a species and an age, and `FindAsync` loads it from the
   game install. The two asynchronous builders report a `MorphBuildProgress` and take a `CancellationToken`. Input that
   gives no morph gives a `MorphBuildException`. A morph name with a char outside printable ASCII gives an
-  `ArgumentException` (MorphMaker takes it, and two such names give one instance). `DeformerMapBuildOptions.ShapeKey`
+  `ArgumentException` (MorphMaker takes it, and two names with a char above U+007F can give one instance). `DeformerMapBuildOptions.ShapeKey`
   and `NormalsKey` are required and must differ. There is no `ts4tools` command yet (#143).
   `docs/agent-guide.md`, "Morph builders (deformer map, blend geometry, bone delta)", has samples and the rules,
   including the planned differences from MorphMaker. The builders do not keep the defects of MorphMaker that the
@@ -722,7 +722,7 @@ The files of external edits and the commands that open a folder or a page (#377)
 
 - New API for #142. `DeformerMapResource` is now a `partial` class and has `Compress()` and `Uncompress()`, which
   compress and decompress the scan lines of a map as TS4 MorphMaker does (`DeformerMapBuildOptions.Compress` calls
-  `Compress()`). `Compress()` keeps a compressed line only when it is smaller than the plain line. `BlendVector` has `ToDelta()`, `TryFromDelta` and the constant `DeltaScale`, which give the delta of a
+  `Compress()`). `Compress()` keeps a compressed line only when it is smaller than the plain line. `BlendVector` has `ToDelta()`, `TryFromDelta` and the static property `DeltaScale`, which give the delta of a
   vector of a blend geometry and make a vector from a delta, as MorphMaker does. `TryFromDelta` gives false for a delta
   that the vector cannot hold.
 

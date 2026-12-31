@@ -28,9 +28,15 @@
     <!-- The order of the game packages (TS4Tools.Core, internal there), compiled into this project for MorphRigs.
          An InternalsVisibleTo grant of Core is not used: this is a NuGet package, and a package dependency gives a
          lowest version only, so a later TS4Tools.Core that changes its internal class would break this assembly at
-         run time. The file uses public members of Core only. -->
+         run time. The file uses public members of Core only. The constant gives this copy the namespace
+         TS4Tools.Morphs.FileTable, so that a project that sees the internals of Core and of this project (the
+         command-line tool, when it gets a morph command) finds no two types with one full name. -->
     <Compile Include="..\TS4Tools.Core\FileTable\GamePackages.cs" Link="FileTable\GamePackages.cs" />
   </ItemGroup>
+
+  <PropertyGroup>
+    <DefineConstants>$(DefineConstants);TS4TOOLS_GAMEPACKAGES_MORPHS</DefineConstants>
+  </PropertyGroup>
 
   <ItemGroup>
     <None Include="../../README.md" Pack="true" PackagePath="/" />

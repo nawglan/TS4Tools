@@ -167,6 +167,47 @@ public class DeformerMapCompressionTests
         _ = new DeformerMapResource(map.Key, map.Data);
     }
 
+    [Theory]
+    [InlineData(7u, (byte)3, true)]
+    [InlineData(9u, (byte)3, true)]
+    [InlineData(5u, (byte)3, false)]
+    [InlineData(9u, (byte)4, false)]
+    public void Compress_ALineOfNoDelta_IsEmptyOnlyInVersion7Or9With3BytesPerLayer(uint version, byte bytesPerLayer, bool empty)
+    {
+        var map = Map(30, new ScanLine { RobeChannel = RobeChannel.Present, UncompressedPixels = NoDelta(30 * 2 * bytesPerLayer) });
+        map.HasRobeChannel = RobeChannel.Present;
+        map.Version = version;
+        map.B1 = bytesPerLayer;
+        if (version >= 9)
+            map.B3 = 2;
+        if (version < 7)
+        {
+            map.Species = Species.Invalid;
+            map.SkintightMinVal = 0;
+            map.SkintightDelta = 0;
+        }
+
+        map.Compress();
+
+        var line = map.ScanLines[0];
+        line.IsEmpty.Should().Be(empty);
+        if (empty)
+        {
+            // lines 728-733: an empty line (3 bytes) with a dropped robe
+            line.ScanLineDataSize.Should().Be(3);
+            line.RobeChannel.Should().Be(RobeChannel.Dropped);
+        }
+        else
+        {
+            line.IsCompressed.Should().BeTrue();
+            line.RobeChannel.Should().Be(RobeChannel.Present);
+            line.RleArrayOfPixels.Should().Equal([30, .. NoDelta(2 * bytesPerLayer)]);
+        }
+
+        var read = new DeformerMapResource(TestKey, map.Data);
+        read.ScanLines[0].IsEmpty.Should().Be(empty);
+    }
+
     [Fact]
     public void Compress_LeavesEmptyCompressedAndOtherFlagLinesAlone()
     {

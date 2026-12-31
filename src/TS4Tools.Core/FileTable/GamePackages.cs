@@ -5,11 +5,16 @@
 // no rule for a library user. It was in the command-line tool; it moved here so that the rig lookup of TS4Tools.Morphs
 // (MorphRigs) takes the same copy as 'blender' without a second copy of the rule. TS4Tools.Morphs compiles this file
 // into its own assembly (a Compile item with a Link in its project file), so this file uses public members of
-// TS4Tools.Core only.
+// TS4Tools.Core only. That copy has a namespace of its own: a project that sees the internals of Core and of Morphs
+// would find two types with one full name (CS0433), as the comment of IO/TemporaryFile.cs says for its copies.
 
 using TS4Tools.Package;
 
+#if TS4TOOLS_GAMEPACKAGES_MORPHS
+namespace TS4Tools.Morphs.FileTable;
+#else
 namespace TS4Tools.FileTable;
+#endif
 
 /// <summary>
 /// The package files of a game folder, and the order in which the game reads the packages that hold clips, clip headers

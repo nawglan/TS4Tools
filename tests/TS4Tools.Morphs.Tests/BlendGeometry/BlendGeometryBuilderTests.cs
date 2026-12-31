@@ -393,9 +393,10 @@ public class BlendGeometryBuilderTests
     [Theory]
     [InlineData("", "empty or only white space")]
     [InlineData(" \t ", "empty or only white space")]
-    [InlineData("caf\u00e9", "U+00E9 at char index 3")]
-    [InlineData("a\tb", "U+0009 at char index 1")]
-    [InlineData("a\u007fb", "U+007F at char index 1")]
+    [InlineData("caf\u00e9", "the char U+00E9 at char index 3. The hash reads each char above U+007F as '?'")]
+    [InlineData("a\u0080", "the char U+0080 at char index 1. The hash reads each char above U+007F as '?'")]
+    [InlineData("a\tb", "the control char U+0009 at char index 1, which does not show in a name")]
+    [InlineData("a\u007fb", "the control char U+007F at char index 1, which does not show in a name")]
     public void Build_RefusesANameThatGivesNoUniqueInstance(string name, string containing)
     {
         var one = M(G("g", V(0, 0, 0, 0)));

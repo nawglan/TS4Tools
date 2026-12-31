@@ -2045,7 +2045,7 @@ Blend geometry:
   base mesh: a morph OBJ with only LOD 0 for a base with 4 LODs is the usual cause. The error for a pair of groups names
   the group in both meshes and gives both vertex counts.
 - `BlendGeometryBuildOptions` takes the morph name. It is not empty and has only printable ASCII chars: the hash reads
-  any other char as `?`, so two names then give one instance. Another name gives an `ArgumentException`, as
+  a char above U+007F as `?`, so two names then give one instance, and a control char does not show in a name. Another name gives an `ArgumentException`, as
   `BoneDeltaBuilder.InstanceOf` does (MorphMaker takes such a name). The key of the result is the BGEO type
   (`0x067CAA11`), group 0 and the FNV-64 hash of the lower-case name with the high bit set. `MirrorRightToLeft` takes the
   change of each vertex with X below 0 from its mirror vertex on the positive side. `IgnoreNormals` writes no normal
@@ -2073,8 +2073,8 @@ Bone delta:
 - `Build(name, adjustments)` makes the BOND (`RcolResource`, type `0x0355E0A6`) with the instance
   `BoneDeltaBuilder.InstanceOf(name)`: the FNV-64 hash of the lower-case name with the high bit set. `Build(instance,
   adjustments)` takes the instance as it is. A BOND holds at most 10,000 adjustments. `InstanceOf` refuses a name that
-  is empty or has a char outside printable ASCII, because the hash reads such a char as `?`, and two names then
-  give one instance.
+  is empty or has a char outside printable ASCII, because the hash reads a char above U+007F as `?`, and two names
+  then give one instance, and because a control char does not show in a name.
 - A value of an edit that is not finite gives `ArgumentOutOfRangeException`, and a result that a float cannot hold gives
   `MorphBuildException`.
 

@@ -377,7 +377,17 @@ public class BoneDeltaBuilderTests
         var act = () => BoneDeltaBuilder.InstanceOf("caf\u00e9");
 
         act.Should().Throw<ArgumentException>().WithMessage(
-            "The name of a BOND has the char U+00E9 at char index 3. The hash reads only printable ASCII chars and would take it as '?'.*");
+            "The name of a BOND has the char U+00E9 at char index 3. The hash reads each char above U+007F as '?', so two names would give one instance. Give a name of printable ASCII chars.*");
+    }
+
+    [Fact]
+    public void InstanceOf_NamesAControlChar_WithItsOwnReason()
+    {
+        // The hash keeps the byte of a control char, so the reason of a char above U+007F does not hold for it.
+        var act = () => BoneDeltaBuilder.InstanceOf("a\tb");
+
+        act.Should().Throw<ArgumentException>().WithMessage(
+            "The name of a BOND has the control char U+0009 at char index 1, which does not show in a name. Give a name of printable ASCII chars.*");
     }
 
     [Fact]
@@ -492,9 +502,11 @@ public class BoneDeltaBuilderTests
         var adjustment = new SlotAdjustment();
 
         ((Action)(() => BoneDeltaBuilder.ToAdjustment(edit, (BoneAngleUnit)2, BoneSpace.Local, null)))
-            .Should().Throw<ArgumentOutOfRangeException>().Which.ParamName.Should().Be("unit");
+            .Should().Throw<ArgumentOutOfRangeException>().WithParameterName("unit")
+            .WithMessage("The unit 2 is not a value of BoneAngleUnit (Degrees or Radians).*");
         ((Action)(() => BoneDeltaBuilder.ToAdjustment(edit, BoneAngleUnit.Degrees, (BoneSpace)2, null)))
-            .Should().Throw<ArgumentOutOfRangeException>().Which.ParamName.Should().Be("space");
+            .Should().Throw<ArgumentOutOfRangeException>().WithParameterName("space")
+            .WithMessage("The space 2 is not a value of BoneSpace (Local or Global).*");
         ((Action)(() => BoneDeltaBuilder.ToEdit(adjustment, (BoneAngleUnit)(-1), BoneSpace.Local, null)))
             .Should().Throw<ArgumentOutOfRangeException>().Which.ParamName.Should().Be("unit");
         ((Action)(() => BoneDeltaBuilder.ToAdjustment(null!, BoneAngleUnit.Degrees, BoneSpace.Local, null)))

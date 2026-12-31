@@ -148,6 +148,26 @@ public sealed class MorphRigsTests : IDisposable
     }
 
     [Fact]
+    public void NoGameInstall_NamesTheFolderOfTheVariable_WhenTheVariableIsSet()
+    {
+        MorphRigs.NoGameInstall(null).Should().Be("No game install was found. Give the game folder, or set TS4TOOLS_GAME_DIR.");
+        MorphRigs.NoGameInstall(" ").Should().Be("No game install was found. Give the game folder, or set TS4TOOLS_GAME_DIR.");
+        MorphRigs.NoGameInstall("/games/none").Should().Be(
+            "No game install was found: TS4TOOLS_GAME_DIR names /games/none, which is no game folder (it has no Data/Client/ClientFullBuild0.package). Correct the variable, or give the game folder.");
+    }
+
+    [Theory]
+    [InlineData(0u)]
+    [InlineData(7u)]
+    public void GetRigName_NamesTheSpeciesThatHasNoRig(uint species)
+    {
+        var act = () => MorphRigs.GetRigName((Species)species, AgeGenderFlags.Adult);
+
+        act.Should().Throw<ArgumentOutOfRangeException>().WithParameterName(nameof(species))
+            .WithMessage($"The species {species} has no rig. The species with a rig are Human, Dog, Cat, SmallDog, Fox and Horse.*");
+    }
+
+    [Fact]
     public async Task FindAsync_SaysThatAGameFolderIsAFile()
     {
         var file = Path.Combine(_temp, "game.txt");

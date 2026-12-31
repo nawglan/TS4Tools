@@ -99,8 +99,8 @@ Decision:
   `ccRig`, `adRig`, `cdRig`, `alRig`, `ahRig`, `chRig`, `axRig` and `suRig` (the werewolf). The builders still take
   the rig from the caller. The rule for the order of the game packages moved from `TS4Tools.Cli` to
   `TS4Tools.Core` (`FileTable/GamePackages`, internal), so that the command line tool and the library use one rule.
-  `TS4Tools.Morphs` compiles that source file into its own assembly, as `TS4Tools.Blender` does with
-  `TemporaryFile.cs`. It has no `InternalsVisibleTo` grant of Core: a package dependency gives a lowest version
+  `TS4Tools.Morphs` compiles that source file into its own assembly, under the namespace
+  `TS4Tools.Morphs.FileTable`, as `TS4Tools.Blender` does with `TemporaryFile.cs`. It has no `InternalsVisibleTo` grant of Core: a package dependency gives a lowest version
   only, so a later `TS4Tools.Core` with another internal class would break an older `TS4Tools.Morphs` at run time.
 - No DXT encoder is added. The issue asked for a replacement of the native `squishinterface` library. No `.cs`
   file of MorphMaker calls that library (`docs/licensing.md`), and the three builders make no DXT image.
@@ -147,9 +147,10 @@ Decision:
     keep their order. The builder takes the first in list order.
   - The comparison of a robe row with the skin row. MorphMaker compares the whole row. The builder compares the
     columns `MinCol` to `MaxCol`, the ones that the map stores.
-  - The name of a blend geometry or a bone delta. The hash of MorphMaker reads a char outside printable ASCII as
-    `?`, so `café` and `cafè` give one instance, and one morph replaces the other in the game. Both builders
-    refuse such a name with one check (`MorphNames`).
+  - The name of a blend geometry or a bone delta. The hash of MorphMaker reads a char above U+007F as `?`, so
+    `café` and `cafè` give one instance, and one morph replaces the other in the game. Both builders refuse a name
+    with a char outside printable ASCII with one check (`MorphNames`). That also refuses a control char, which the
+    hash keeps and which does not show in a name.
   - `Compress` keeps a compressed line only when it is smaller than the plain line. MorphMaker also keeps one of
     the same size. All 198,831 compressed lines of the game maps with 3 bytes per layer are smaller, by at least
     24 bytes.
