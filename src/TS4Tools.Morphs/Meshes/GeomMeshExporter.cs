@@ -46,11 +46,13 @@
 // - The rotation. Legacy Quaternion.Balance (Geometry.cs lines 1041-1052) sets w to sqrt(1 - (x^2 - y^2 - z^2)) for
 //   a quaternion that is not of unit length, which is not a unit quaternion and drops the sign of w. This class
 //   divides by the length (legacy Normalize, lines 1032-1039). No quaternion of a game rig is off unit length by
-//   more than 1e-6 (2,380 rigs of the game of December 2026), so the result for game rigs is the same.
+//   more than 1e-6 (2,380 rigs of the game of December 2026), so the result for game rigs is the same. The rule is
+//   RigRotations.LocalRotation, which the bone delta builder shares.
 // - The bone filter of legacy uses the culture-sensitive string IndexOf; this class compares ordinally. Rig bone
 //   names are ASCII.
 // - The variable "human" of legacy (MS3D.cs lines 428-431) is computed and not used, so it is not ported.
 
+using TS4Tools.Morphs.Rigs;
 using TS4Tools.Wrappers;
 using TS4Tools.Wrappers.MeshChunks;
 
@@ -450,29 +452,7 @@ public static class GeomMeshExporter
     // Source: legacy_references/TS4MorphMaker/src/RIG.cs lines 338-340 and Geometry.cs lines 1014-1039 and 1096-1108
     internal static Vector3 EulerOf(float qx, float qy, float qz, float qw)
     {
-        double x = qx, y = qy, z = qz, w = qw;
-        if (x == 0d && y == 0d && z == 0d && (w == 1d || w == 0d))
-        {
-            (x, y, z, w) = (0d, 0d, 0d, 1d);
-        }
-        else
-        {
-            double magnitude2 = (x * x) + (y * y) + (z * z) + (w * w);
-            if (Math.Abs(magnitude2 - 1d) > .000001d)
-            {
-                double magnitude = Math.Sqrt(magnitude2);
-                (x, y, z, w) = (x / magnitude, y / magnitude, z / magnitude, w / magnitude);
-            }
-        }
-
-        float rx = (float)Math.Atan2(2 * ((y * z) + (w * x)), (w * w) - (x * x) - (y * y) + (z * z));
-        double r21 = -2 * ((x * z) - (w * y));
-        if (r21 < -1d)
-            r21 = -1;
-        if (r21 > 1d)
-            r21 = 1;
-        float ry = (float)Math.Asin(r21);
-        float rz = (float)Math.Atan2(2 * ((x * y) + (w * z)), (w * w) + (x * x) - (y * y) - (z * z));
+        var (rx, ry, rz) = RigRotations.LocalRotation(new MeshVector4(qx, qy, qz, qw)).ToEuler();
         return new Vector3(rx, ry, rz);
     }
 
