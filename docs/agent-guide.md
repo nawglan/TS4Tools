@@ -18,10 +18,10 @@ product (see "Development philosophy" in [AGENTS.md](../AGENTS.md)).
 | `TS4Tools.Wrappers` | typed wrappers: STBL, NameMap, Text, SimData, CASP, catalog (COBJ, ...), RCOL/GEOM, images (DDS/DST/RLE/LRLE), world data (`WorldResource/`), `Hashing/FNV*` | when you need parsed resources or hashes |
 | `TS4Tools.Compatibility` | legacy s4pi API shim (`WrapperDealer`, `s4pi.*` namespaces) | only to run old plugins |
 | `TS4Tools.Blender` | the exchange file, the Blender runner and the Python script of `ts4tools blender` | never from your own code: it serves the command (see "Animations in Blender") |
-| `TS4Tools.Morphs` | OBJ and MS3D mesh files, export of a GEOM to them, import for the morph builders, the vertex-ID tool | you make CAS morphs (see "Mesh files (OBJ and MS3D)") |
+| `TS4Tools.Morphs` | OBJ and MS3D mesh files, export of a GEOM to them, import for the morph builders, the vertex-ID tool, the builders of the deformer map, the blend geometry and the bone delta, the rig lookup | you make CAS morphs (see "Mesh files (OBJ and MS3D)" and "Morph builders") |
 | `TS4Tools.UI` | Avalonia app | never from library code |
 
-Minimum for scripts and tools: reference `TS4Tools.Core` and `TS4Tools.Wrappers` (project references from a checkout; the release workflow also pushes NuGet packages of Interfaces, Core, Wrappers and Compatibility to GitHub Packages on each `v*` tag, but nothing is published to nuget.org).
+Minimum for scripts and tools: reference `TS4Tools.Core` and `TS4Tools.Wrappers` (project references from a checkout; the release workflow also pushes NuGet packages of Interfaces, Core, Wrappers, Compatibility and Morphs to GitHub Packages on each `v*` tag, but nothing is published to nuget.org).
 `TS4Tools.Core` cannot reference `TS4Tools.Wrappers`; the registry finds wrappers at run time (section 5).
 
 ### Namespaces
@@ -46,6 +46,12 @@ using TS4Tools.Wrappers.CasPartResource;      // CasPartResource and friends (na
 using TS4Tools.Wrappers.CatalogResource;      // CobjResource, CatalogTagRegistry, ...
 using TS4Tools.Wrappers.Hashing;              // FnvHash, FNV32, FNV64, FNV24, FNV64CLIP
 using TS4Tools.Wrappers.MediaResource;        // FontResource, CursorResource, VideoResource, ScaleformResource
+using TS4Tools.Morphs.Meshes;                 // ObjReader, ObjWriter, Ms3dReader, Ms3dWriter, MorphMeshImporter, GeomMeshExporter, GeomVertexIds
+using TS4Tools.Morphs.Deformers;              // DeformerMapBuilder, DeformerMapBuildOptions, DeformerMapBuildResult, DeformerMapSize
+using TS4Tools.Morphs.BlendGeometry;          // BlendGeometryBuilder, BlendGeometryBuildOptions
+using TS4Tools.Morphs.BoneDeltas;             // BoneDeltaBuilder, BoneEdit, BoneAngleUnit, BoneSpace
+using TS4Tools.Morphs.Building;               // MorphBuildProgress, MorphBuildStage, MorphBuildException
+using TS4Tools.Morphs.Rigs;                   // MorphRigs
 // TS4Tools (root namespace, no using needed inside it): ResourceKey, IPackage, IResource, exceptions
 ```
 
@@ -761,7 +767,8 @@ path. The walk reports a folder that cannot be read, without a stop. It follows 
 folder one time, so a link that leads back to a parent folder does not repeat the packages. This order is right for
 clips, clip headers and rigs only, which is what `ts4tools blender` reads. The other packages have priorities of their
 own in `Resource.cfg` (for example `thumbnails2.package` -30 and `thumbnails.package` -40), and the tool does not use
-those. The rule is inside the command-line tool (`GamePackages` in `TS4Tools.Cli`); it is no library API.
+those. The rule is `GamePackages` in `TS4Tools.Core` (`src/TS4Tools.Core/FileTable/GamePackages.cs`). It is internal: the
+command-line tool and `TS4Tools.Morphs` (`MorphRigs.FindAsync`) use it, and it is no library API.
 
 ### asm
 
@@ -1809,11 +1816,10 @@ What it does:
 - `GeomVertexIds.AddIdNumbers` is the vertex-ID tool: it gives each vertex of a base GEOM a vertex ID. It uses
   `GeomBlock.AddVertexIds()` to add the vertex ID entry to a GEOM that has none.
 
-What it does not do yet: there is no `ts4tools` command (issue #143) and no user interface. The morph builders
-(BGEO, deformer map, bone delta) are issue #142, so a `MorphMesh` has no use in the library yet. `TS4Tools.Morphs` is
-not a NuGet package, and its entry points can change. Like `TS4Tools.Blender`, it has no "Sample N" block that
-`DocSamplesTests` runs, because `TS4Tools.Core.Tests` does not reference it. The sample below was run once as a script
-against `ClientFullBuild0.package` of the game, on a copy.
+What it does not do yet: there is no `ts4tools` command (issue #143) and no user interface. A `MorphMesh` is the
+input of the blend geometry builder (next section). The sample below has no test, because it needs the game: it was run
+once as a script against `ClientFullBuild0.package` of the game, on a copy. The samples of the next section run in
+`tests/TS4Tools.Morphs.Tests/DocSamplesTests.cs`, because `TS4Tools.Core.Tests` does not reference `TS4Tools.Morphs`.
 
 ```csharp
 #:project /path/to/TS4Tools/src/TS4Tools.Core/TS4Tools.Core.csproj
@@ -1960,6 +1966,263 @@ Limits:
 - A test (`GeomMeshRealDataTests`) exports 20 GEOMs of the game with vertex IDs, writes and reads the files, imports
   them and numbers a copy. It also exports a horse GEOM of Horse Ranch with `ahRig`, whose vertices use joint 128,
   and reads the joint back. It skips when the game is absent. It does not check the result in the game.
+
+### Morph builders (deformer map, blend geometry, bone delta)
+
+`TS4Tools.Morphs` also ports the three builders of TS4 MorphMaker (`MakeDMAP.cs`, `MakeBGEO.cs` and
+`MakeBoneDelta.cs`). A builder takes meshes or values that are in memory and gives a resource of `TS4Tools.Wrappers`.
+It reads and writes no file: you add the resource to a package and save the package. The headers of the source files
+list each planned difference from MorphMaker, and `DECISIONS.md` D-0028 gives the reasons.
+
+| Builder | Takes | Gives |
+|---|---|---|
+| `DeformerMapBuilder.BuildAsync` | `DeformerMapBuildOptions`: a base mesh and a morph mesh (`ObjMesh`), with an optional robe pair | `DeformerMapBuildResult`: the `Shape` map and the `Normals` map (`DeformerMapResource`, version 7) |
+| `BlendGeometryBuilder.BuildAsync` | a base mesh and a morph mesh (`MorphMesh`), `BlendGeometryBuildOptions` | `BlendGeometryResource` (BGEO) |
+| `BoneDeltaBuilder` | `BoneEdit` values, or a `SlotAdjustment` | `ToAdjustment` and `ToEdit` convert, and `Build` makes the BOND (`RcolResource`) |
+
+Rules that hold for all three:
+
+- The two asynchronous builders (deformer map and blend geometry) run on the thread pool. They report a
+  `MorphBuildProgress` (`Step`, `Total` and `Stage`, an enum, not a text) to the `IProgress` that you give, from one
+  thread at a time, with the steps in increasing order. The last step is the total. They take a `CancellationToken`
+  and throw `OperationCanceledException` when you cancel it. The bone delta methods are synchronous, because they only
+  convert a few numbers.
+- Input that gives no morph gives a `MorphBuildException`, with a message that says what is wrong. A null argument gives
+  `ArgumentNullException`, and an option outside its range gives `ArgumentOutOfRangeException`.
+- Each builder checks its input before it makes the resource. Where MorphMaker stops with an exception of the runtime
+  (for example an index outside an array) or writes a file that no reader can read, the builder refuses the input.
+
+Deformer map:
+
+- `DeformerMapBuildOptions` needs `SkinBase` and `SkinMorph`: the meshes have the same vertices and faces, the base mesh
+  has a texture coordinate and a normal at each face corner, and the morph mesh has normals. The map uses the first
+  texture coordinates, and U from 0.5 to 1 is the width of the map. Give both robe meshes (`RobeBase` and `RobeMorph`)
+  or neither.
+- `Species` is `Human` (the default), `Dog`, `Cat`, `SmallDog` or `Horse`. `AgeGender` is any combination of the flags
+  of `AgeGenderFlags`. `Physique` is `Heavy` to `Ignore`, or `Average`. `Size` is `Draft` (256 x 512 pixels for a human,
+  256 x 256 for the others) or `Final` (the default: 512 x 1024 and 512 x 512). MorphMaker has a third size that its
+  form never offers, and the builder leaves it out.
+- `IgnoreNormals` gives the normals map no deltas. `RobeIsCopyOfSkin` marks the robe of a map that has no robe meshes as
+  a copy of the skin data (the default marks it as dropped). `Compress` calls `DeformerMapResource.Compress()` on both
+  maps. `ShapeKey` and `NormalsKey` are the keys of the maps. Their default is the DMAP type with group 0 and instance
+  0, because MorphMaker saves a map as a file with no key: set the keys that your package needs. The game names its maps
+  with the FNV-64 hash of the lower-case name (`FnvHash.Fnv64Lower`).
+- The progress has 13 steps without robe meshes and 23 with them, and one more with `Compress`. These are MorphMaker's
+  steps of its progress bar.
+- The builder refuses, among others, these cases: only one robe mesh, a morph mesh with no normals, a base mesh and a
+  morph mesh with another number of vertices or faces, and a morph that moves no pixel of the map by 0.00005 or more
+  (MorphMaker writes a map with no data and a `MinCol` above `MaxCol` then).
+- The builder does not test each face for each pixel on one thread as MorphMaker does. It works on the rows in parallel,
+  and it skips a face only when the face cannot pass the test of the pixel, so the map is the same. A final human map of
+  the sample mesh of the tests takes 0.2 seconds, where the code of MorphMaker takes 6 seconds.
+- `DeformerMapResource.Compress()` compresses each uncompressed scan line whose compressed form is shorter. A line with
+  no delta (all bytes 0x80) becomes an empty line, only in a map of version 7 or 9 with 3 bytes per layer. A line with
+  many changes stays as it is. `Uncompress()` gives each compressed line its pixels and each empty line a line of 0x80.
+  `Compress()` and `Uncompress()` check every line before they change one. A line with the wrong size gives
+  `InvalidOperationException` (`Compress`), and a damaged compressed line gives `InvalidDataException`
+  (`Uncompress`). The map does not change then. The image export of a map (`DeformerMapImageConverter`) uses the same
+  decoder of a line.
+
+Blend geometry:
+
+- The base mesh and the morph mesh come from `MorphMeshImporter.FromObj` or `FromMs3d`. Each vertex of the base mesh
+  needs a vertex ID (`MorphMesh.HasVertexIds`). Use `GeomVertexIds.AddIdNumbers` to number a GEOM before you export it.
+  Each group of a mesh is one LOD, and a blend geometry holds 4 LODs at most. The two meshes need the same number of
+  groups, and each pair of groups the same number of vertices.
+- `BlendGeometryBuildOptions` takes the morph name. It is not empty. The key of the result is the BGEO type
+  (`0x067CAA11`), group 0 and the FNV-64 hash of the lower-case name with the high bit set. `MirrorRightToLeft` takes the
+  change of each vertex with X below 0 from its mirror vertex on the positive side. `IgnoreNormals` writes no normal
+  deltas.
+- For an OBJ morph mesh the builder does what MorphMaker does for a file from Blender: it drops an empty first group when
+  the morph mesh has one group more than the base mesh, and sorts the groups by their vertex count when they are not in
+  decreasing order. The sort keeps the order of groups of one size (the sort of MorphMaker does not always keep it).
+- The progress has one step for each group and one more, so `Total` is the number of groups plus 1.
+- The builder refuses, among others, these cases: no group or more than 4 groups, a group with no vertex, a base mesh
+  with no vertex IDs, vertex IDs of a group that span more than `BlendGeometryBuilder.MaxIdSpan` (1,048,576) values,
+  and a delta outside -4.096 to 4.0959 on an axis (MorphMaker wraps such a value without a message).
+  `BlendVector.ToDelta()`, `TryFromDelta` and `DeltaScale` (8000) convert one vector, and `TryFromDelta` gives false
+  where the builder refuses.
+
+Bone delta:
+
+- A `BoneEdit` holds the values of the bone delta tab of MorphMaker for one bone: `BoneHash` (the FNV-32 hash of the bone
+  name, `BoneDeltaBuilder.BoneHash`), the offset, the change of the scale (0 keeps the size) and the rotation as Euler
+  angles about X, then Y, then Z. A new `BoneEdit` has every value 0.
+- `ToAdjustment(edit, unit, space, rig)` makes the `SlotAdjustment` that MorphMaker saves. `unit` is
+  `BoneAngleUnit.Degrees` or `Radians`. `space` is `BoneSpace.Local` (the values are stored as they are) or `Global`
+  (the values are turned by the global rotation of the parent bone). Only `Global` reads the rig. A bone that is not in
+  the rig, and every bone when the rig is null, has the identity rotation. `ToEdit(adjustment, unit, space, rig)` is the
+  way back.
+- `Build(name, adjustments)` makes the BOND (`RcolResource`, type `0x0355E0A6`) with the instance
+  `BoneDeltaBuilder.InstanceOf(name)`: the FNV-64 hash of the lower-case name with the high bit set. `Build(instance,
+  adjustments)` takes the instance as it is. A BOND holds at most 10,000 adjustments. `InstanceOf` refuses a name that
+  is empty or has a char outside printable ASCII, because the hash reads such a char as `?`, and two names then
+  give one instance.
+- A value of an edit that is not finite gives `ArgumentOutOfRangeException`, and a result that a float cannot hold gives
+  `MorphBuildException`.
+
+Rigs:
+
+- `MorphRigs.GetRigName(species, ageGender, werewolf)` gives the name of the game rig that MorphMaker uses. `ageGender`
+  has exactly one age flag (gender flags do not matter). Human: `iuRig` (infant), `puRig` (toddler), `cuRig` (child),
+  else `auRig` (also a baby). A human werewolf (teen to elder): `suRig`. Dog: `cdRig` (child), else `adRig`. Small
+  dog: `cdRig` (child), else `alRig`. Cat: `ccRig` (child), else `acRig`. Horse: `chRig` (child), else `ahRig`. Fox:
+  `axRig`.
+- `MorphRigs.GetRigKey(name)` gives the key of a rig: type `0x8EAF13DE`, group 0 and the FNV-64 hash of the lower-case
+  name.
+- `MorphRigs.FindAsync(species, ageGender, werewolf, gameFolder, onUnreadable, cancellationToken)` loads the rig from the
+  game. A second overload takes the rig name. Without `gameFolder` it finds the game install, as `ts4tools blender`
+  does (the variable `TS4TOOLS_GAME_DIR`, then Steam, the EA app and the default folders). It reads the packages in the
+  order of the game (see "Game folders"), opens them read-only and gives the rig of the first package that holds it,
+  or null when no package does. `onUnreadable` gets each folder or package that it skips. It throws
+  `DirectoryNotFoundException` when there is no game folder, and `InvalidDataException` when a package holds the rig
+  and its data cannot be read.
+- MorphMaker ships its rigs as files, and TS4Tools ships no game data. The 13 rig files of MorphMaker were compared with
+  the game data of version 1.130.87.1020 by their bones, and each one has a game rig with the same bones. The builders
+  take the rig from you: they never search the game.
+
+What differs from MorphMaker, as a user of MorphMaker notices:
+
+- The builders refuse the cases above. MorphMaker stops with an exception or writes a map or a blend geometry that
+  cannot be read.
+- `ToEdit` shows other angles than MorphMaker for an adjustment whose quaternion has a Y or Z that is not 0, a W below 0,
+  or a length that is not 1. MorphMaker calls `Quaternion.Balance` there, which computes W from `x*x - y*y - z*z`
+  and gives wrong angles. `ToEdit` scales the quaternion to unit length. A user who saves the wrong angles changes
+  the rotation of the bone. `ToAdjustment` gives the values of MorphMaker.
+- The BOND that `Build` makes keeps the W of each quaternion. The writer of MorphMaker stores W as 0 when none of X, Y
+  and Z is above 0. That also changes the identity (0, 0, 0, 1). The game has about 9,400 adjustments with W 1 and X,
+  Y, Z 0.
+- A name is hashed in lower case with the invariant culture. MorphMaker uses the culture of the system, which gives
+  another hash for a name with the letter I in Turkish.
+
+Sample 24 reads two OBJ files, builds a blend geometry and adds it to a copy of a package. The OBJ files hold `#vid`
+lines for the vertex IDs (see "Mesh files"). Sample 25 builds the two deformer maps with progress and a cancellation
+token. Sample 26 changes a `BoneEdit` to an adjustment in global space with a rig of the game and builds a BOND. Each
+sample runs in `tests/TS4Tools.Morphs.Tests/DocSamplesTests.cs` with made-up meshes in a temporary folder. Sample 26
+skips when the game is absent.
+
+**Sample 24: build a blend geometry from two OBJ files**
+
+```csharp
+#:project /path/to/TS4Tools/src/TS4Tools.Core/TS4Tools.Core.csproj
+#:project /path/to/TS4Tools/src/TS4Tools.Wrappers/TS4Tools.Wrappers.csproj
+#:project /path/to/TS4Tools/src/TS4Tools.Morphs/TS4Tools.Morphs.csproj
+using TS4Tools.Morphs.BlendGeometry;
+using TS4Tools.Morphs.Meshes;
+using TS4Tools.Package;
+using TS4Tools.Wrappers.CasPartResource;
+
+// usage: dotnet run bgeo.cs -- <base.obj> <morph.obj> <copy of a package> <morph name>
+await using var baseFile = File.OpenRead(args[0]);
+await using var morphFile = File.OpenRead(args[1]);
+MorphMesh baseMorphMesh = MorphMeshImporter.FromObj(ObjReader.Read(baseFile));
+MorphMesh morphedMesh = MorphMeshImporter.FromObj(ObjReader.Read(morphFile));
+
+var options = new BlendGeometryBuildOptions(args[3]) { MirrorRightToLeft = false };
+BlendGeometryResource bgeo = await BlendGeometryBuilder.BuildAsync(baseMorphMesh, morphedMesh, options);
+
+await using (var package = await DbpfPackage.OpenAsync(args[2], readWrite: true))
+{
+    package.AddResource(bgeo.Key, bgeo);
+    await package.SaveAsync();
+}
+Console.WriteLine($"Added {bgeo.Key}");
+```
+
+**Sample 25: build the deformer maps with progress and a cancellation token**
+
+```csharp
+#:project /path/to/TS4Tools/src/TS4Tools.Core/TS4Tools.Core.csproj
+#:project /path/to/TS4Tools/src/TS4Tools.Wrappers/TS4Tools.Wrappers.csproj
+#:project /path/to/TS4Tools/src/TS4Tools.Morphs/TS4Tools.Morphs.csproj
+using TS4Tools;
+using TS4Tools.Morphs.Building;
+using TS4Tools.Morphs.Deformers;
+using TS4Tools.Morphs.Meshes;
+using TS4Tools.Package;
+using TS4Tools.Wrappers.CasPartResource;
+using TS4Tools.Wrappers.Hashing;
+
+// usage: dotnet run dmap.cs -- <base.obj> <morph.obj> <copy of a package>
+static ObjMesh ReadObj(string path)
+{
+    using var file = File.OpenRead(path);
+    return ObjReader.Read(file);
+}
+
+var options = new DeformerMapBuildOptions
+{
+    SkinBase = ReadObj(args[0]),
+    SkinMorph = ReadObj(args[1]),
+    Species = Species.Human,
+    AgeGender = AgeGenderFlags.Adult | AgeGenderFlags.Female,
+    Physique = Physiques.Average,
+    Size = DeformerMapSize.Draft,
+    Compress = true,
+    ShapeKey = new ResourceKey(DeformerMapResource.TypeId, 0, FnvHash.Fnv64Lower("mymod_longneck_shape")),
+    NormalsKey = new ResourceKey(DeformerMapResource.TypeId, 0, FnvHash.Fnv64Lower("mymod_longneck_normals")),
+};
+
+// A Progress<T> posts each report to the thread that made it, or to the thread pool when there is none.
+var progress = new Progress<MorphBuildProgress>(p => Console.WriteLine($"{p.Stage}: step {p.Step} of {p.Total}"));
+using var cancel = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+DeformerMapBuildResult maps = await DeformerMapBuilder.BuildAsync(options, progress, cancel.Token);
+
+await using (var package = await DbpfPackage.OpenAsync(args[2], readWrite: true))
+{
+    package.AddResource(options.ShapeKey, maps.Shape);
+    package.AddResource(options.NormalsKey, maps.Normals);
+    await package.SaveAsync();
+}
+```
+
+**Sample 26: change a `BoneEdit` to an adjustment in global space and build a BOND**
+
+```csharp
+#:project /path/to/TS4Tools/src/TS4Tools.Core/TS4Tools.Core.csproj
+#:project /path/to/TS4Tools/src/TS4Tools.Wrappers/TS4Tools.Wrappers.csproj
+#:project /path/to/TS4Tools/src/TS4Tools.Morphs/TS4Tools.Morphs.csproj
+using TS4Tools.Morphs.BoneDeltas;
+using TS4Tools.Morphs.Rigs;
+using TS4Tools.Package;
+using TS4Tools.Wrappers;
+using TS4Tools.Wrappers.CasPartResource;
+using TS4Tools.Wrappers.MeshChunks;
+
+// usage: dotnet run bond.cs -- <copy of a package> <game folder>
+RigResource rig = await MorphRigs.FindAsync(Species.Human, AgeGenderFlags.Adult, gameFolder: args[1])
+    ?? throw new InvalidOperationException("The game has no rig for an adult human.");
+var edit = new BoneEdit
+{
+    BoneHash = BoneDeltaBuilder.BoneHash("b__Head__"),
+    OffsetY = 0.02,
+    ScaleX = 0.1,
+    RotationX = 5,
+};
+SlotAdjustment adjustment = BoneDeltaBuilder.ToAdjustment(edit, BoneAngleUnit.Degrees, BoneSpace.Global, rig);
+RcolResource bond = BoneDeltaBuilder.Build("mymod_longneck", [adjustment]);
+
+// The way back: the values that MorphMaker shows for the adjustment (the angles are in degrees).
+BoneEdit shown = BoneDeltaBuilder.ToEdit(adjustment, BoneAngleUnit.Degrees, BoneSpace.Global, rig);
+
+await using (var package = await DbpfPackage.OpenAsync(args[0], readWrite: true))
+{
+    package.AddResource(bond.Key, bond);
+    await package.SaveAsync();
+}
+Console.WriteLine($"Added {bond.Key}, rotation about X: {shown.RotationX:F3} degrees");
+```
+
+Limits:
+
+- The golden tests compare the builders with the code of MorphMaker itself: 11 source files and the builder methods of
+  the pinned commit run as a console program on .NET 10 on Linux. The port gives the same bytes for 10 deformer map builds
+  (20 maps), 6 blend geometry builds, 24 conversions of bone values to an adjustment, and 36 conversions back for the
+  quaternions where `Balance` changes nothing. They do not show what the Windows program gives on .NET Framework 4.8.
+- The MS3D input of the blend geometry builder has tests with values worked out by hand and no golden value.
+- No morph that a builder made was loaded in the game.
+- A file of MorphMaker that differs from the result of a builder for the same input and options is a reason for a new
+  look.
 
 ### extract / replace
 

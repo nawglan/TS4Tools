@@ -679,7 +679,7 @@ The files of external edits and the commands that open a folder or a page (#377)
   (`SimDataUnreadModuleTuning`), `SimDataUnreadModuleTuning.ErrorOf` and `ShortErrorOf` give the full and the short
   text, and `SimDataUnreadModuleTuningSet` gives each file one time to a caller that shows many results.
 
-- New API for #141. The new library `TS4Tools.Morphs` (namespace `TS4Tools.Morphs.Meshes`, not a NuGet package yet)
+- New API for #141. The new library `TS4Tools.Morphs` (namespace `TS4Tools.Morphs.Meshes`)
   ports the mesh file code of TS4 MorphMaker. `ObjReader` and `ObjWriter` read and write OBJ (`ObjMesh`). `Ms3dReader`
   and `Ms3dWriter` read and write MS3D (`Ms3dModel`). `GeomMeshExporter.ToObj` and `ToMs3d` make them from the
   `GeomBlock` meshes of a `GeomMeshGroup`. `MorphMeshImporter.FromObj` and `FromMs3d` make a `MorphMesh` from them for
@@ -699,6 +699,26 @@ The files of external edits and the commands that open a folder or a page (#377)
   weights entry, at the end, and a vertex ID of 0 to every vertex. It throws `InvalidOperationException` for every
   other state, with the sentence of `DescribeVertexIdState()`. Set the IDs with `VertexIDElement.Id`, or call
   `GeomVertexIds.AddIdNumbers`.
+
+- New API for #142. The NuGet package `TS4Tools.Morphs` is new: the release workflow packs it with the other library
+  packages, with the same version. It depends on the `TS4Tools.Core`, `TS4Tools.Interfaces` and `TS4Tools.Wrappers`
+  packages of that version, so install the packages of one release together. It ports the three morph builders of
+  TS4 MorphMaker, and gives a resource, not a file. `DeformerMapBuilder.BuildAsync` (namespace
+  `TS4Tools.Morphs.Deformers`) makes the shape map and the normals map (`DeformerMapResource`) from a base mesh and a
+  morph mesh (`ObjMesh`). `BlendGeometryBuilder.BuildAsync` (`TS4Tools.Morphs.BlendGeometry`) makes a
+  `BlendGeometryResource` from two `MorphMesh` objects. `BoneDeltaBuilder` (`TS4Tools.Morphs.BoneDeltas`) changes the
+  values of a `BoneEdit` to a `SlotAdjustment` (`ToAdjustment`) and back (`ToEdit`), and `Build` makes the BOND.
+  `MorphRigs` (`TS4Tools.Morphs.Rigs`) names the game rig of a species and an age, and `FindAsync` loads it from the
+  game install. The two asynchronous builders report a `MorphBuildProgress` and take a `CancellationToken`. Input that
+  gives no morph gives a `MorphBuildException`. There is no `ts4tools` command yet (#143).
+  `docs/agent-guide.md`, "Morph builders (deformer map, blend geometry, bone delta)", has samples and the rules,
+  including the planned differences from MorphMaker.
+
+- New API for #142. `DeformerMapResource` is now a `partial` class and has `Compress()` and `Uncompress()`, which
+  compress and decompress the scan lines of a map as TS4 MorphMaker does (`DeformerMapBuildOptions.Compress` calls
+  `Compress()`). `BlendVector` has `ToDelta()`, `TryFromDelta` and the constant `DeltaScale`, which give the delta of a
+  vector of a blend geometry and make a vector from a delta, as MorphMaker does. `TryFromDelta` gives false for a delta
+  that the vector cannot hold.
 
 ## 0.7.0
 
