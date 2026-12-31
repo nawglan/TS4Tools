@@ -92,4 +92,107 @@ public class DeformerMapRealDataTests(ITestOutputHelper output)
             $"; {imaged} robe images, {droppedLines} rows with a dropped robe channel");
         failures.Should().BeEmpty("every game map must give back its bytes, and the list shows at most 5 failures");
     }
+
+    // Source: legacy_references/TS4MorphMaker/src/DMAP.cs lines 629-695 (Uncompress) and 697-802 (Compress).
+    [Fact]
+    public async Task GameMapsWithCompressedLines_GiveThePixelsBack_AfterUncompressCompressAndASave()
+    {
+        var dirs = new[] { RealDataCorpus.GameDir, RealDataCorpus.PacksDir }.Where(Directory.Exists).Distinct().ToList();
+        Assert.SkipWhen(dirs.Count == 0, "game not installed");
+        var files = dirs.SelectMany(d => Directory.EnumerateFiles(d, "*.package", SearchOption.AllDirectories))
+            .Distinct().ToList();
+
+        int maps = 0, lines = 0, recompressed = 0, emptied = 0;
+        var perVersion = new SortedDictionary<uint, int>();
+        var failures = new List<string>();
+        foreach (var file in files)
+        {
+            // The package is opened read-only, and the maps are changed in memory only.
+            await using var package = await DbpfPackage.OpenAsync(file);
+            foreach (var entry in package.FindAll(e => e.Key.ResourceType == DeformerMapResource.TypeId).ToList())
+            {
+                var data = (await package.GetResourceDataAsync(entry)).ToArray();
+                if (data.Length == 0)
+                    continue;
+                try
+                {
+                    var map = new DeformerMapResource(entry.Key, data);
+                    if (!map.ScanLines.Exists(l => l.IsCompressed))
+                        continue;
+                    maps++;
+                    perVersion[map.Version] = perVersion.GetValueOrDefault(map.Version) + 1;
+                    lines += map.ScanLines.Count(l => l.IsCompressed);
+
+                    map.Uncompress();
+                    var expected = Layers(map);
+                    map.Compress();
+                    recompressed += map.ScanLines.Count(l => l.IsCompressed);
+                    emptied += map.ScanLines.Count(l => l.IsEmpty);
+                    var read = new DeformerMapResource(entry.Key, map.Data);
+                    read.Uncompress();
+                    var actual = Layers(read);
+                    for (int row = 0; row < expected.Count; row++)
+                    {
+                        if (!actual[row].SequenceEqual(expected[row]) && failures.Count < 5)
+                            failures.Add($"{Path.GetFileName(file)} {entry.Key} row {row}: other pixels after Compress");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    if (failures.Count < 5)
+                        failures.Add($"{Path.GetFileName(file)} {entry.Key}: {ex.GetType().Name}: {ex.Message}");
+                }
+            }
+        }
+
+        Assert.SkipWhen(maps == 0, "no DMAP with a compressed line found in the game folders");
+        output.WriteLine($"{maps} maps with {lines} compressed lines; versions: " +
+            string.Join(", ", perVersion.Select(p => $"{p.Key}: {p.Value}")) +
+            $"; after Compress {recompressed} compressed and {emptied} empty lines");
+        failures.Should().BeEmpty("every map must give back its pixels, and the list shows at most 5 failures");
+    }
+
+    // The skin-tight and robe layers of each uncompressed line, as bytes: a robe that is a copy gives the skin-tight
+    // layer, a dropped robe and an empty line of a 3-byte map give 0x80 (DeformerMapImageConverter.ToImage). An empty
+    // line of a map with another layer size stays empty after Uncompress and gives no bytes.
+    private static List<byte[]> Layers(DeformerMapResource map)
+    {
+        int layer = map.BytesPerLayer;
+        int width = (int)(map.MaxCol - map.MinCol + 1);
+        var result = new List<byte[]>();
+        foreach (var line in map.ScanLines)
+        {
+            if (line.IsEmpty || line.OtherFlag != 0)
+            {
+                result.Add([]);
+                continue;
+            }
+
+            line.IsCompressed.Should().BeFalse();
+            var bytes = new byte[width * layer * 2];
+            for (int x = 0; x < width; x++)
+            {
+                int pixel = line.RobeChannel == RobeChannel.Present ? 2 * layer : layer;
+                var skin = line.UncompressedPixels.AsSpan(x * pixel, layer);
+                skin.CopyTo(bytes.AsSpan(x * 2 * layer));
+                var robe = bytes.AsSpan((x * 2 * layer) + layer, layer);
+                switch (line.RobeChannel)
+                {
+                    case RobeChannel.Present:
+                        line.UncompressedPixels.AsSpan((x * pixel) + layer, layer).CopyTo(robe);
+                        break;
+                    case RobeChannel.IsCopy:
+                        skin.CopyTo(robe);
+                        break;
+                    default:
+                        robe.Fill(0x80);
+                        break;
+                }
+            }
+
+            result.Add(bytes);
+        }
+
+        return result;
+    }
 }

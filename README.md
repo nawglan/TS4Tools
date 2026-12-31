@@ -83,6 +83,10 @@ The original s4pe (Sims 4 Package Editor), based on the s4pi (Sims 4 Package Int
   view, property grid and commit for resource types no built-in wrapper handles. **Binary compatibility with the original
   s4pi/s4pe DLLs is not provided** (they target .NET Framework and WinForms): plugins must be recompiled against
   `TS4Tools.Compatibility`.
+- `TS4Tools.Morphs`: CAS morph tools, ported from TS4 MorphMaker (a TS4Tools addition). It reads and writes OBJ and MS3D
+  mesh files, and it builds the deformer map, the blend geometry and the bone delta of a morph from a base mesh and a
+  morph mesh. It finds the rig of a species and an age in the game install. It has no `ts4tools` command and no user
+  interface yet (`docs/agent-guide.md`, "Morph builders (deformer map, blend geometry, bone delta)")
 - Legacy FNV hashing (FNV-24/32/64/64CLIP), ExtList type tags, catalog tag names, FileTable/GameFolders
 - Resource versions newer than the legacy s4pi snapshot are parsed where the layout has been verified against game data (for
   example CASP up to version 0x34); versions with no verified layout are shown raw rather than misparsed

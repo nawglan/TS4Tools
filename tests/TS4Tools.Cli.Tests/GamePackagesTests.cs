@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using TS4Tools.FileTable;
 using Xunit;
 
 namespace TS4Tools.Cli.Tests;

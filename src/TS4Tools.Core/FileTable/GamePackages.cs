@@ -1,17 +1,25 @@
 // No legacy equivalent: legacy_references/Sims4Tools/s4pi Extras/Filetable/GameFolders.cs lists Sims 3 packages from
 // GameFolders.xml and has no priority between them. The nearest legacy code is that class. This one is new because a
 // command that looks for one clip or rig in a game folder must take the copy that the game uses.
-// It is in the command-line tool and not in TS4Tools.Core: its order is right for the packages of clips, clip headers
-// and rigs only (see InGameOrder), so it is no rule for a library user, and 'blender' is its one user.
+// It is internal: its order is right for the packages of clips, clip headers and rigs only (see InGameOrder), so it is
+// no rule for a library user. It was in the command-line tool; it moved here so that the rig lookup of TS4Tools.Morphs
+// (MorphRigs) takes the same copy as 'blender' without a second copy of the rule. TS4Tools.Morphs compiles this file
+// into its own assembly (a Compile item with a Link in its project file), so this file uses public members of
+// TS4Tools.Core only. That copy has a namespace of its own: a project that sees the internals of Core and of Morphs
+// would find two types with one full name (CS0433), as the comment of IO/TemporaryFile.cs says for its copies.
 
 using TS4Tools.Package;
 
-namespace TS4Tools.Cli;
+#if TS4TOOLS_GAMEPACKAGES_MORPHS
+namespace TS4Tools.Morphs.FileTable;
+#else
+namespace TS4Tools.FileTable;
+#endif
 
 /// <summary>
 /// The package files of a game folder, and the order in which the game reads the packages that hold clips, clip headers
 /// and rigs. Not public: the order is right for those packages only (see <see cref="InGameOrder"/>), so it is no
-/// general rule for a library user. The <c>blender</c> command uses it.
+/// general rule for a library user. The <c>blender</c> command of the CLI and the rig lookup of TS4Tools.Morphs use it.
 /// </summary>
 internal static class GamePackages
 {

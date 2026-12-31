@@ -1,0 +1,626 @@
+// Source: legacy_references/TS4MorphMaker/src/MakeBoneDelta.cs lines 215-264 (SaveBone), 266-292 (the key of the
+// BOND), 294-351 (ShowBoneInfo) and 194-213 (Setup_Bone), with Geometry.cs lines 893-1360 and RIG.cs lines 297-353.
+// The expected values are worked out by hand from those lines; each test says how.
+
+using AwesomeAssertions;
+using TS4Tools.Morphs.BoneDeltas;
+using TS4Tools.Morphs.Building;
+using TS4Tools.Morphs.Tests.Meshes;
+using TS4Tools.Wrappers;
+using TS4Tools.Wrappers.MeshChunks;
+using Xunit;
+
+namespace TS4Tools.Morphs.Tests.BoneDeltas;
+
+public class BoneDeltaBuilderTests
+{
+    // sqrt(1/2) as a float, the value of a 90-degree turn in a quaternion that a game file stores.
+    private static readonly float S = MathF.Sqrt(0.5f);
+
+    private static readonly uint Root = TestRig.Hash("b__ROOT__");
+    private static readonly uint Spine = TestRig.Hash("b__Spine__");
+    private static readonly uint Head = TestRig.Hash("b__Head__");
+    private static readonly uint Jaw = TestRig.Hash("b__Jaw__");
+
+    /// <summary>
+    /// ROOT (no turn); Spine below ROOT, turned 90 degrees about Z; Head below Spine, turned 90 degrees about X; Jaw
+    /// below Head, no turn. So the parent rotation of Head is Z90, and the one of Jaw is Z90 * X90 = (1/2, 1/2, 1/2,
+    /// 1/2) (the Hamilton product of Geometry.cs lines 1054-1060), the turn of 120 degrees about (1, 1, 1) that takes
+    /// X to Y, Y to Z and Z to X.
+    /// </summary>
+    private static RigResource Rig()
+    {
+        var rig = new RigResource(new ResourceKey(RigResource.TypeId, 0, 1), ReadOnlyMemory<byte>.Empty);
+        rig.AddBone(TestRig.Bone("b__ROOT__", -1));
+        rig.AddBone(TestRig.Bone("b__Spine__", 0, default, new Vector4(0f, 0f, S, S)));
+        rig.AddBone(TestRig.Bone("b__Head__", 1, default, new Vector4(S, 0f, 0f, S)));
+        rig.AddBone(TestRig.Bone("b__Jaw__", 2));
+        return rig;
+    }
+
+    private static void ShouldBe(MeshVector3 v, double x, double y, double z, double precision = 1e-6)
+    {
+        ((double)v.X).Should().BeApproximately(x, precision);
+        ((double)v.Y).Should().BeApproximately(y, precision);
+        ((double)v.Z).Should().BeApproximately(z, precision);
+    }
+
+    private static void ShouldBe(MeshVector4 q, double x, double y, double z, double w, double precision = 1e-6)
+    {
+        ((double)q.X).Should().BeApproximately(x, precision);
+        ((double)q.Y).Should().BeApproximately(y, precision);
+        ((double)q.Z).Should().BeApproximately(z, precision);
+        ((double)q.W).Should().BeApproximately(w, precision);
+    }
+
+    [Fact]
+    public void Local_NoRotation_StoresTheValuesAsFloats_AndTheIdentityQuaternion()
+    {
+        // Lines 235-258 with the Local button: the offset and scale are Vector3s of doubles whose getters cast to
+        // float; Euler (0, 0, 0) gives c = 1 and s = 0 in Geometry.cs lines 925-939, so (0, 0, 0, 1) exactly.
+        var edit = new BoneEdit
+        {
+            BoneHash = Head,
+            OffsetX = 0.1,
+            OffsetY = -2.5,
+            OffsetZ = 3,
+            ScaleX = 0.25,
+            ScaleY = 0,
+            ScaleZ = -0.5,
+        };
+
+        var adjustment = BoneDeltaBuilder.ToAdjustment(edit, BoneAngleUnit.Degrees, BoneSpace.Local, Rig());
+
+        adjustment.SlotNameHash.Should().Be(Head);
+        adjustment.Offset.Should().Be(new MeshVector3(0.1f, -2.5f, 3f));
+        adjustment.Scale.Should().Be(new MeshVector3(0.25f, 0f, -0.5f));
+        adjustment.Quaternion.Should().Be(new MeshVector4(0f, 0f, 0f, 1f));
+    }
+
+    [Fact]
+    public void Degrees_90AboutX_GivesHalfTheAngleInXAndW()
+    {
+        // 90 degrees * (pi / 180) = pi / 2 = bank; heading = attitude = 0, so w = cos(pi / 4), x = sin(pi / 4), and
+        // both round to the float 0.70710677.
+        var edit = new BoneEdit { BoneHash = Head, RotationX = 90 };
+
+        var adjustment = BoneDeltaBuilder.ToAdjustment(edit, BoneAngleUnit.Degrees, BoneSpace.Local, null);
+
+        adjustment.Quaternion.Should().Be(new MeshVector4(0.70710677f, 0f, 0f, 0.70710677f));
+    }
+
+    [Fact]
+    public void Radians_HalfPiAboutZ_UsesTheAngleAsItIs()
+    {
+        // attitude = pi / 2 (Euler.Z): z = c1 * s2 * c3 = sin(pi / 4), w = cos(pi / 4).
+        var edit = new BoneEdit { BoneHash = Head, RotationZ = Math.PI / 2 };
+
+        var adjustment = BoneDeltaBuilder.ToAdjustment(edit, BoneAngleUnit.Radians, BoneSpace.Local, null);
+
+        adjustment.Quaternion.Should().Be(new MeshVector4(0f, 0f, 0.70710677f, 0.70710677f));
+    }
+
+    [Fact]
+    public void Degrees_90AboutXAnd90AboutY_GivesTheProductOfGeometryLines936To939()
+    {
+        // bank = heading = pi / 2, attitude = 0: c1 = s1 = c3 = s3 = sqrt(1/2), c2 = 1, s2 = 0, so w = c1 c3 = 1/2,
+        // x = c1 s3 = 1/2, y = s1 c3 = 1/2, z = -s1 s3 = -1/2.
+        var edit = new BoneEdit { BoneHash = Head, RotationX = 90, RotationY = 90 };
+
+        var adjustment = BoneDeltaBuilder.ToAdjustment(edit, BoneAngleUnit.Degrees, BoneSpace.Local, null);
+
+        adjustment.Quaternion.Should().Be(new MeshVector4(0.5f, 0.5f, -0.5f, 0.5f));
+    }
+
+    [Fact]
+    public void Global_TurnsTheValuesByTheInverseOfTheParentRotation()
+    {
+        // The parent rotation of Head is R = Z90. R* v R turns by R^-1, -90 degrees about Z: (1, 0, 0) -> (0, -1, 0).
+        // R^-1 * diag(1.5, 1, 1) has the rows (0, 1, 0), (-1.5, 0, 0), (0, 0, 1), of length 1, 1.5 and 1, so the
+        // scale (0.5, 0, 0) becomes (0, 0.5, 0). X90 becomes 90 degrees about R^-1 X = -Y: (0, -sqrt(1/2), 0,
+        // sqrt(1/2)).
+        var edit = new BoneEdit { BoneHash = Head, OffsetX = 1, ScaleX = 0.5, RotationX = 90 };
+
+        var adjustment = BoneDeltaBuilder.ToAdjustment(edit, BoneAngleUnit.Degrees, BoneSpace.Global, Rig());
+
+        ShouldBe(adjustment.Offset, 0, -1, 0);
+        ShouldBe(adjustment.Scale, 0, 0.5, 0);
+        ShouldBe(adjustment.Quaternion, 0, -Math.Sqrt(0.5), 0, Math.Sqrt(0.5));
+    }
+
+    [Fact]
+    public void Global_UsesTheGlobalRotationOfTheParent_NotItsLocalRotation()
+    {
+        // The parent rotation of Jaw is the global rotation of Head, R = Z90 * X90 = (1/2, 1/2, 1/2, 1/2), which takes
+        // X to Y, Y to Z and Z to X. R^-1 takes X to Z, Y to X and Z to Y: the offset (1, 2, 3) becomes (2, 3, 1).
+        // The matrix of R is the permutation [[0, 0, 1], [1, 0, 0], [0, 1, 0]]; the rows of R^-1 * diag(1.1, 1.2,
+        // 1.3) have the lengths (1.2, 1.3, 1.1), so the scale (0.1, 0.2, 0.3) becomes (0.2, 0.3, 0.1). X90 becomes 90
+        // degrees about R^-1 X = Z.
+        var edit = new BoneEdit
+        {
+            BoneHash = Jaw,
+            OffsetX = 1,
+            OffsetY = 2,
+            OffsetZ = 3,
+            ScaleX = 0.1,
+            ScaleY = 0.2,
+            ScaleZ = 0.3,
+            RotationX = 90,
+        };
+
+        var adjustment = BoneDeltaBuilder.ToAdjustment(edit, BoneAngleUnit.Degrees, BoneSpace.Global, Rig());
+
+        ShouldBe(adjustment.Offset, 2, 3, 1);
+        ShouldBe(adjustment.Scale, 0.2, 0.3, 0.1);
+        ShouldBe(adjustment.Quaternion, 0, 0, Math.Sqrt(0.5), Math.Sqrt(0.5));
+    }
+
+    [Fact]
+    public void Global_RootBone_AndBoneNotInRig_AndNoRig_UseTheIdentity()
+    {
+        // MorphRotation of a bone with no parent is the identity (RIG.cs line 301), and Setup_Bone takes the identity
+        // for a bone that is not in the rig (MakeBoneDelta.cs lines 201-208). With the identity, the global branch
+        // gives the offset and the rotation unchanged, and the scale (float)s + 1f - 1f: 0.1 + 1 - 1 in float is
+        // 0.100000024, not the float 0.1 of the local branch.
+        var edit = new BoneEdit { OffsetX = 1, OffsetY = 2, OffsetZ = 3, ScaleX = 0.1, RotationZ = 30 };
+        var rig = Rig();
+
+        var root = BoneDeltaBuilder.ToAdjustment(edit with { BoneHash = Root }, BoneAngleUnit.Degrees, BoneSpace.Global, rig);
+        var unknown = BoneDeltaBuilder.ToAdjustment(edit with { BoneHash = 0x12345678 }, BoneAngleUnit.Degrees, BoneSpace.Global, rig);
+        var noRig = BoneDeltaBuilder.ToAdjustment(edit with { BoneHash = Head }, BoneAngleUnit.Degrees, BoneSpace.Global, null);
+        var local = BoneDeltaBuilder.ToAdjustment(edit with { BoneHash = Head }, BoneAngleUnit.Degrees, BoneSpace.Local, null);
+
+        // In float arithmetic at run time, not as a constant that the compiler folds.
+        float tenth = 0.1f;
+        float plusOne = tenth + 1f;
+        float scaleX = plusOne - 1f;
+        foreach (var adjustment in new[] { root, unknown, noRig })
+        {
+            adjustment.Offset.Should().Be(local.Offset);
+            adjustment.Quaternion.Should().Be(local.Quaternion);
+            adjustment.Scale.Should().Be(new MeshVector3(scaleX, 0f, 0f));
+        }
+        local.Scale.X.Should().Be(0.1f);
+        scaleX.Should().Be(0.100000024f);
+    }
+
+    [Fact]
+    public void Global_Spine_TakesTheRotationOfRoot_TheIdentity()
+    {
+        var edit = new BoneEdit { BoneHash = Spine, OffsetX = 1, RotationY = 45 };
+
+        var global = BoneDeltaBuilder.ToAdjustment(edit, BoneAngleUnit.Degrees, BoneSpace.Global, Rig());
+        var local = BoneDeltaBuilder.ToAdjustment(edit, BoneAngleUnit.Degrees, BoneSpace.Local, Rig());
+
+        global.Offset.Should().Be(local.Offset);
+        global.Quaternion.Should().Be(local.Quaternion);
+    }
+
+    [Theory]
+    [InlineData(BoneSpace.Local)]
+    [InlineData(BoneSpace.Global)]
+    public void ToEdit_GivesBackTheEdit(BoneSpace space)
+    {
+        // The rotations of the rig are turns by multiples of 90 degrees, for which the global scale goes back
+        // exactly (see the remarks of BoneDeltaBuilder).
+        var rig = Rig();
+        foreach (var hash in new[] { Root, Spine, Head, Jaw, 0xDEADBEEFu })
+        {
+            var edit = new BoneEdit
+            {
+                BoneHash = hash,
+                OffsetX = 0.01,
+                OffsetY = -0.02,
+                OffsetZ = 0.035,
+                ScaleX = 0.1,
+                ScaleY = -0.2,
+                ScaleZ = 0.3,
+                RotationX = 10,
+                RotationY = -20,
+                RotationZ = 30,
+            };
+
+            var adjustment = BoneDeltaBuilder.ToAdjustment(edit, BoneAngleUnit.Degrees, space, rig);
+            var back = BoneDeltaBuilder.ToEdit(adjustment, BoneAngleUnit.Degrees, space, rig);
+
+            back.BoneHash.Should().Be(hash);
+            back.OffsetX.Should().BeApproximately(0.01, 1e-6);
+            back.OffsetY.Should().BeApproximately(-0.02, 1e-6);
+            back.OffsetZ.Should().BeApproximately(0.035, 1e-6);
+            back.ScaleX.Should().BeApproximately(0.1, 1e-6);
+            back.ScaleY.Should().BeApproximately(-0.2, 1e-6);
+            back.ScaleZ.Should().BeApproximately(0.3, 1e-6);
+            back.RotationX.Should().BeApproximately(10, 1e-4);
+            back.RotationY.Should().BeApproximately(-20, 1e-4);
+            back.RotationZ.Should().BeApproximately(30, 1e-4);
+        }
+    }
+
+    [Fact]
+    public void ToEdit_Local_GivesTheStoredFloats_AndRadiansAsFloats()
+    {
+        // Lines 336-341: PrettyNumber gets the float of the adjustment. toEuler casts each angle to float (Geometry.cs
+        // lines 1099-1106): atan2(2 w x, w^2 - x^2) = atan2(1, 0) = pi / 2 -> 1.5707964f.
+        var adjustment = new SlotAdjustment
+        {
+            SlotNameHash = Head,
+            Offset = new MeshVector3(0.1f, 0.2f, 0.3f),
+            Scale = new MeshVector3(-0.4f, 0.5f, 0.6f),
+            Quaternion = new MeshVector4(S, 0f, 0f, S),
+        };
+
+        var radians = BoneDeltaBuilder.ToEdit(adjustment, BoneAngleUnit.Radians, BoneSpace.Local, null);
+        var degrees = BoneDeltaBuilder.ToEdit(adjustment, BoneAngleUnit.Degrees, BoneSpace.Local, null);
+
+        radians.OffsetX.Should().Be(0.1f);
+        radians.OffsetZ.Should().Be(0.3f);
+        radians.ScaleX.Should().Be(-0.4f);
+        radians.RotationX.Should().Be(1.5707964f);
+        radians.RotationY.Should().Be(0);
+        radians.RotationZ.Should().Be(0);
+        // Line 345: rot * (180f / Math.PI), the float angle times one double factor.
+        degrees.RotationX.Should().Be(1.5707964f * (180.0 / Math.PI));
+    }
+
+    [Theory]
+    [InlineData(0f, 0f, 0f, 0f)]
+    [InlineData(0f, 0f, 0f, 1f)]
+    public void ToEdit_EmptyQuaternion_IsNoRotation_InBothSpaces(float x, float y, float z, float w)
+    {
+        // Line 315: an empty quaternion is the identity; line 331 leaves it as it is in the global space.
+        var adjustment = new SlotAdjustment { SlotNameHash = Jaw, Quaternion = new MeshVector4(x, y, z, w) };
+
+        foreach (var space in new[] { BoneSpace.Local, BoneSpace.Global })
+        {
+            var edit = BoneDeltaBuilder.ToEdit(adjustment, BoneAngleUnit.Degrees, space, Rig());
+
+            edit.RotationX.Should().Be(0);
+            edit.RotationY.Should().Be(0);
+            edit.RotationZ.Should().Be(0);
+        }
+    }
+
+    [Fact]
+    public void ToEdit_NewAdjustment_IsAllZeros()
+    {
+        // A new adjustment of MorphMaker is all zeros (BOND.cs line 174), and it shows as all zeros.
+        var edit = BoneDeltaBuilder.ToEdit(new SlotAdjustment(), BoneAngleUnit.Degrees, BoneSpace.Local, null);
+
+        edit.Should().Be(new BoneEdit());
+    }
+
+    [Fact]
+    public void ToEdit_TurnAboutY_ScalesTheQuaternion_WhereMorphMakerBalanceGivesAnotherAngle()
+    {
+        // (0, 0.6, 0, 0.8) is a turn of 2 asin(0.6) = 1.2870022 radians about Y: asin(-2 (x z - w y)) = asin(0.96).
+        // Planned difference from legacy: Balance (Geometry.cs lines 1041-1052) would set w = sqrt(1 + 0.36) = 1.166,
+        // so that -2 (x z - w y) = 1.4 is clamped to 1 and MorphMaker shows pi / 2.
+        var adjustment = new SlotAdjustment { Quaternion = new MeshVector4(0f, 0.6f, 0f, 0.8f) };
+
+        var edit = BoneDeltaBuilder.ToEdit(adjustment, BoneAngleUnit.Radians, BoneSpace.Local, null);
+
+        edit.RotationY.Should().BeApproximately(2 * Math.Asin(0.6), 1e-6);
+        edit.RotationX.Should().Be(0);
+        edit.RotationZ.Should().Be(0);
+    }
+
+    [Fact]
+    public void ToEdit_NegativeW_KeepsTheTurn_WhereMorphMakerBalanceDropsTheSign()
+    {
+        // (0.6, 0, 0, -0.8) is the same turn as (-0.6, 0, 0, 0.8): atan2(2 w x, w^2 - x^2) = atan2(-0.96, 0.28), a
+        // turn of -1.2870022 radians about X. Balance would make w = +0.8, the turn +1.2870022.
+        var adjustment = new SlotAdjustment { Quaternion = new MeshVector4(0.6f, 0f, 0f, -0.8f) };
+
+        var edit = BoneDeltaBuilder.ToEdit(adjustment, BoneAngleUnit.Radians, BoneSpace.Local, null);
+
+        edit.RotationX.Should().BeApproximately(-2 * Math.Asin(0.6), 1e-6);
+    }
+
+    [Fact]
+    public void ToEdit_Global_TurnsBackWithTheParentRotation()
+    {
+        // The inverse of Global_UsesTheGlobalRotationOfTheParent_NotItsLocalRotation: R v R^-1 takes (2, 3, 1) back to
+        // (1, 2, 3); the rows of R * diag(1.2, 1.3, 1.1) have the lengths (1.1, 1.2, 1.3).
+        var adjustment = new SlotAdjustment
+        {
+            SlotNameHash = Jaw,
+            Offset = new MeshVector3(2f, 3f, 1f),
+            Scale = new MeshVector3(0.2f, 0.3f, 0.1f),
+            Quaternion = new MeshVector4(0f, 0f, S, S),
+        };
+
+        var edit = BoneDeltaBuilder.ToEdit(adjustment, BoneAngleUnit.Degrees, BoneSpace.Global, Rig());
+
+        edit.OffsetX.Should().BeApproximately(1, 1e-6);
+        edit.OffsetY.Should().BeApproximately(2, 1e-6);
+        edit.OffsetZ.Should().BeApproximately(3, 1e-6);
+        edit.ScaleX.Should().BeApproximately(0.1, 1e-6);
+        edit.ScaleY.Should().BeApproximately(0.2, 1e-6);
+        edit.ScaleZ.Should().BeApproximately(0.3, 1e-6);
+        edit.RotationX.Should().BeApproximately(90, 1e-4);
+        edit.RotationY.Should().BeApproximately(0, 1e-4);
+        edit.RotationZ.Should().BeApproximately(0, 1e-4);
+    }
+
+    [Fact]
+    public void BoneHash_IsTheFnv32OfTheNameInLowerCase()
+    {
+        BoneDeltaBuilder.BoneHash("b__Head__").Should().Be(Fnv1_32("b__head__"));
+        BoneDeltaBuilder.BoneHash("B__HEAD__").Should().Be(BoneDeltaBuilder.BoneHash("b__head__"));
+    }
+
+    [Fact]
+    public void InstanceOf_IsTheFnv64OfTheNameInLowerCase_WithTheHighBit()
+    {
+        // Line 279: FNVhash.FNV64(text) | 0x8000000000000000. FNV-1: hash = hash * prime, then hash ^= byte.
+        ulong expected = Fnv1_64("mymod_longneck") | 0x8000000000000000UL;
+
+        BoneDeltaBuilder.InstanceOf("MyMod_LongNeck").Should().Be(expected);
+        BoneDeltaBuilder.InstanceOf("mymod_longneck").Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("caf\u00e9")]
+    [InlineData("tab\there")]
+    public void InstanceOf_RefusesANameThatGivesNoUniqueHash(string name)
+    {
+        var act = () => BoneDeltaBuilder.InstanceOf(name);
+
+        act.Should().Throw<ArgumentException>().Which.ParamName.Should().Be("name");
+    }
+
+    [Fact]
+    public void InstanceOf_NamesTheCharThatIsNotAscii()
+    {
+        var act = () => BoneDeltaBuilder.InstanceOf("caf\u00e9");
+
+        act.Should().Throw<ArgumentException>().WithMessage(
+            "The name of a BOND has the char U+00E9 at char index 3. The hash does not keep a char above U+007F (it reads it as '?', and U+212A as 'k'), so two names would give one instance. Give a name of printable ASCII chars.*");
+    }
+
+    [Fact]
+    public void InstanceOf_NamesAControlChar_WithItsOwnReason()
+    {
+        // The hash keeps the byte of a control char, so the reason of a char above U+007F does not hold for it.
+        var act = () => BoneDeltaBuilder.InstanceOf("a\tb");
+
+        act.Should().Throw<ArgumentException>().WithMessage(
+            "The name of a BOND has the control char U+0009 at char index 1, which does not show in a name. Give a name of printable ASCII chars.*");
+    }
+
+    [Fact]
+    public void Build_WritesTheBondOfMorphMaker_AndItReadsBack()
+    {
+        // BOND.cs lines 96-119: version 3, one public key, no external or delay-load key, one object at 20 + 16 + 8 =
+        // 44 of length 8 + 44, then body version 1, the count and each adjustment (hash, offset, scale, quaternion).
+        var adjustment = new SlotAdjustment
+        {
+            SlotNameHash = Head,
+            Offset = new MeshVector3(0.1f, 0.2f, 0.3f),
+            Scale = new MeshVector3(0.4f, 0.5f, 0.6f),
+            Quaternion = new MeshVector4(0f, 0f, S, S),
+        };
+
+        var resource = BoneDeltaBuilder.Build(0x0123456789ABCDEFUL, [adjustment]);
+
+        resource.Key.Should().Be(new ResourceKey(0x0355E0A6, 0, 0x0123456789ABCDEFUL));
+        using var ms = new MemoryStream();
+        using (var w = new BinaryWriter(ms, Encoding.ASCII, leaveOpen: true))
+        {
+            w.Write(3u); w.Write(1u); w.Write(0u); w.Write(0u); w.Write(1u);
+            w.Write(0x0123456789ABCDEFUL); w.Write(0x0355E0A6u); w.Write(0u); // the public key, ITG
+            w.Write(44u); w.Write(52u);
+            w.Write(1u); w.Write(1);
+            w.Write(Head);
+            w.Write(0.1f); w.Write(0.2f); w.Write(0.3f);
+            w.Write(0.4f); w.Write(0.5f); w.Write(0.6f);
+            w.Write(0f); w.Write(0f); w.Write(S); w.Write(S);
+        }
+        var data = resource.Data.ToArray();
+        data.Should().Equal(ms.ToArray());
+
+        var back = new RcolResource(resource.Key, data);
+        back.HeaderLayout.Should().Be(RcolHeaderLayout.ContextData);
+        back.Data.ToArray().Should().Equal(data);
+        ((BondBlock)back.Chunks[0].Block).Adjustments.Should().Equal(adjustment);
+    }
+
+    [Fact]
+    public void Build_ByName_UsesTheInstanceOfTheName_AndCopiesTheAdjustments()
+    {
+        var adjustment = BoneDeltaBuilder.ToAdjustment(new BoneEdit { BoneHash = Head, OffsetY = 0.01 },
+            BoneAngleUnit.Degrees, BoneSpace.Local, null);
+
+        var resource = BoneDeltaBuilder.Build("mymod_longneck", [adjustment]);
+        adjustment.SlotNameHash = 1;
+
+        resource.Key.Instance.Should().Be(BoneDeltaBuilder.InstanceOf("mymod_longneck"));
+        resource.Key.ResourceType.Should().Be(BondBlock.TypeId);
+        resource.Key.ResourceGroup.Should().Be(0u);
+        var block = (BondBlock)resource.Chunks[0].Block;
+        block.Adjustments.Should().ContainSingle().Which.SlotNameHash.Should().Be(Head);
+        block.Version.Should().Be(1u);
+    }
+
+    [Fact]
+    public void Build_NoAdjustment_IsTheNewBondOfMorphMaker()
+    {
+        var resource = BoneDeltaBuilder.Build(5UL, []);
+
+        new RcolResource(resource.Key, resource.Data).Chunks.Should().ContainSingle();
+        resource.Data.Length.Should().Be(20 + 16 + 8 + 8);
+    }
+
+    [Fact]
+    public void Build_TakesTheMostAdjustmentsThatTheReaderTakes_AndRefusesMore()
+    {
+        var many = Enumerable.Range(0, 10000).Select(i => new SlotAdjustment { SlotNameHash = (uint)i }).ToList();
+
+        var resource = BoneDeltaBuilder.Build(7UL, many);
+        ((BondBlock)new RcolResource(resource.Key, resource.Data).Chunks[0].Block).Adjustments.Should().HaveCount(10000);
+
+        many.Add(new SlotAdjustment());
+        var act = () => BoneDeltaBuilder.Build(7UL, many);
+        act.Should().Throw<ArgumentException>().WithMessage("There are more than 10000 adjustments*");
+    }
+
+    [Fact]
+    public void Build_RefusesANullAdjustment()
+    {
+        var act = () => BoneDeltaBuilder.Build(7UL, [new SlotAdjustment(), null!]);
+
+        act.Should().Throw<ArgumentException>().WithMessage("Adjustment 2 is null.*");
+    }
+
+    [Theory]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    [InlineData(double.NegativeInfinity)]
+    public void ToAdjustment_RefusesAValueThatIsNotFinite(double value)
+    {
+        var act = () => BoneDeltaBuilder.ToAdjustment(new BoneEdit { ScaleY = value }, BoneAngleUnit.Degrees,
+            BoneSpace.Local, null);
+
+        act.Should().Throw<ArgumentOutOfRangeException>().WithMessage("BoneEdit.ScaleY is *");
+    }
+
+    [Fact]
+    public void ToAdjustment_RefusesAResultThatAFloatCannotHold()
+    {
+        var act = () => BoneDeltaBuilder.ToAdjustment(new BoneEdit { OffsetX = 1e300 }, BoneAngleUnit.Degrees,
+            BoneSpace.Local, null);
+
+        act.Should().Throw<MorphBuildException>().WithMessage("*a value that a float cannot hold*");
+    }
+
+    [Fact]
+    public void RefusesAnOptionThatIsNoValueOfItsEnum()
+    {
+        var edit = new BoneEdit();
+        var adjustment = new SlotAdjustment();
+
+        ((Action)(() => BoneDeltaBuilder.ToAdjustment(edit, (BoneAngleUnit)2, BoneSpace.Local, null)))
+            .Should().Throw<ArgumentOutOfRangeException>().WithParameterName("unit")
+            .WithMessage("The unit 2 is not a value of BoneAngleUnit (Degrees or Radians).*");
+        ((Action)(() => BoneDeltaBuilder.ToAdjustment(edit, BoneAngleUnit.Degrees, (BoneSpace)2, null)))
+            .Should().Throw<ArgumentOutOfRangeException>().WithParameterName("space")
+            .WithMessage("The space 2 is not a value of BoneSpace (Local or Global).*");
+        ((Action)(() => BoneDeltaBuilder.ToEdit(adjustment, (BoneAngleUnit)(-1), BoneSpace.Local, null)))
+            .Should().Throw<ArgumentOutOfRangeException>().Which.ParamName.Should().Be("unit");
+        ((Action)(() => BoneDeltaBuilder.ToAdjustment(null!, BoneAngleUnit.Degrees, BoneSpace.Local, null)))
+            .Should().Throw<ArgumentNullException>();
+        ((Action)(() => BoneDeltaBuilder.ToEdit(null!, BoneAngleUnit.Degrees, BoneSpace.Local, null)))
+            .Should().Throw<ArgumentNullException>();
+    }
+
+    [Fact]
+    public void Global_RefusesAParentIndexPastTheLastBone()
+    {
+        // RIG.cs line 301 reads rig.bones[parentBoneIndex] and throws IndexOutOfRangeException.
+        var rig = Rig();
+        rig.Bones[3].ParentBoneIndex = 4;
+
+        var act = () => BoneDeltaBuilder.ToAdjustment(new BoneEdit { BoneHash = Jaw }, BoneAngleUnit.Degrees,
+            BoneSpace.Global, rig);
+
+        act.Should().Throw<ArgumentException>().WithMessage(
+            "The rig bone 4 ('b__Jaw__') has the parent bone index 4, and the rig has 4 bones.*");
+    }
+
+    [Fact]
+    public void Global_RefusesAChainOfParentsThatComesBack()
+    {
+        var rig = Rig();
+        rig.Bones[1].ParentBoneIndex = 2;
+
+        var act = () => BoneDeltaBuilder.ToAdjustment(new BoneEdit { BoneHash = Jaw }, BoneAngleUnit.Degrees,
+            BoneSpace.Global, rig);
+
+        act.Should().Throw<ArgumentException>().WithMessage(
+            "The chain of parents of rig bone 3 ('b__Head__') comes back to rig bone 3 ('b__Head__').*");
+    }
+
+    [Fact]
+    public void Global_ParentOfAParentPastTheLastBone_IsARoot()
+    {
+        // RIG.cs line 344: a parent index outside the bones ends the chain, so Spine is a root here and the parent
+        // rotation of Head is the local rotation of Spine, Z90.
+        var rig = Rig();
+        rig.Bones[1].ParentBoneIndex = 99;
+        var edit = new BoneEdit { BoneHash = Head, OffsetX = 1 };
+
+        var adjustment = BoneDeltaBuilder.ToAdjustment(edit, BoneAngleUnit.Degrees, BoneSpace.Global, rig);
+
+        ShouldBe(adjustment.Offset, 0, -1, 0);
+    }
+
+    [Fact]
+    public void Global_ParentAfterTheBone_TakesTheRotationOfTheParent()
+    {
+        // Planned difference from legacy: MorphMaker computes the global rotations in the order of the bones, so a
+        // parent after its child has the rotation (0, 0, 0, 0) at that time. Here the bones are in another order with
+        // the same tree, and give the same result as Global_UsesTheGlobalRotationOfTheParent_NotItsLocalRotation.
+        var rig = new RigResource(new ResourceKey(RigResource.TypeId, 0, 1), ReadOnlyMemory<byte>.Empty);
+        rig.AddBone(TestRig.Bone("b__Jaw__", 1));
+        rig.AddBone(TestRig.Bone("b__Head__", 2, default, new Vector4(S, 0f, 0f, S)));
+        rig.AddBone(TestRig.Bone("b__Spine__", 3, default, new Vector4(0f, 0f, S, S)));
+        rig.AddBone(TestRig.Bone("b__ROOT__", -1));
+        var edit = new BoneEdit { BoneHash = Jaw, OffsetX = 1, OffsetY = 2, OffsetZ = 3 };
+
+        var adjustment = BoneDeltaBuilder.ToAdjustment(edit, BoneAngleUnit.Degrees, BoneSpace.Global, rig);
+
+        ShouldBe(adjustment.Offset, 2, 3, 1);
+    }
+
+    [Fact]
+    public void Global_RefusesANullBone_AndAnOrientationThatIsNotFinite()
+    {
+        var withNull = Rig();
+        withNull.Bones.Add(null!);
+        var notFinite = Rig();
+        notFinite.Bones[1].Orientation = new MeshVector4(float.NaN, 0f, 0f, 1f);
+        var edit = new BoneEdit { BoneHash = Head };
+
+        ((Action)(() => BoneDeltaBuilder.ToAdjustment(edit, BoneAngleUnit.Degrees, BoneSpace.Global, withNull)))
+            .Should().Throw<ArgumentException>().WithMessage("Rig bone 5 is null.*");
+        ((Action)(() => BoneDeltaBuilder.ToEdit(new SlotAdjustment { SlotNameHash = Head }, BoneAngleUnit.Degrees,
+                BoneSpace.Global, notFinite)))
+            .Should().Throw<ArgumentException>().WithMessage("The rig bone 2 ('b__Spine__') has an orientation that is not finite.*");
+    }
+
+    [Fact]
+    public void Local_DoesNotReadTheRig()
+    {
+        var rig = Rig();
+        rig.Bones.Add(null!);
+
+        var act = () => BoneDeltaBuilder.ToAdjustment(new BoneEdit { BoneHash = Head }, BoneAngleUnit.Degrees,
+            BoneSpace.Local, rig);
+
+        act.Should().NotThrow();
+    }
+
+    private static uint Fnv1_32(string text)
+    {
+        uint hash = 0x811C9DC5;
+        foreach (byte b in Encoding.ASCII.GetBytes(text))
+        {
+            hash *= 0x01000193;
+            hash ^= b;
+        }
+        return hash;
+    }
+
+    private static ulong Fnv1_64(string text)
+    {
+        ulong hash = 0xCBF29CE484222325;
+        foreach (byte b in Encoding.ASCII.GetBytes(text))
+        {
+            hash *= 0x00000100000001B3;
+            hash ^= b;
+        }
+        return hash;
+    }
+}

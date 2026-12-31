@@ -2,11 +2,8 @@
 
   <PropertyGroup>
     <RootNamespace>TS4Tools.Morphs</RootNamespace>
-    <Description>CAS morph tools of TS4Tools: the mesh files (OBJ, MS3D) that a morph is made from</Description>
-    <!-- Not a NuGet package yet: the morph library is not complete before the builders of issue #142, and its
-         entry points can change (DECISIONS.md D-0027). The release workflow packs every project that does not
-         say this. -->
-    <IsPackable>false</IsPackable>
+    <Description>CAS morph tools of TS4Tools: the mesh files (OBJ, MS3D), and the builders of the deformer map, the blend geometry and the bone delta of a morph</Description>
+    <!-- This is a NuGet package (DECISIONS.md D-0027, D-0028). -->
   </PropertyGroup>
 
   <ItemGroup>
@@ -25,6 +22,24 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="TS4Tools.Morphs.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The order of the game packages (TS4Tools.Core, internal there), compiled into this project for MorphRigs.
+         An InternalsVisibleTo grant of Core is not used: this is a NuGet package, and a package dependency gives a
+         lowest version only, so a later TS4Tools.Core that changes its internal class would break this assembly at
+         run time. The file uses public members of Core only. The constant gives this copy the namespace
+         TS4Tools.Morphs.FileTable, so that a project that sees the internals of Core and of this project (the
+         command-line tool, when it gets a morph command) finds no two types with one full name. -->
+    <Compile Include="..\TS4Tools.Core\FileTable\GamePackages.cs" Link="FileTable\GamePackages.cs" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <DefineConstants>$(DefineConstants);TS4TOOLS_GAMEPACKAGES_MORPHS</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="../../README.md" Pack="true" PackagePath="/" />
   </ItemGroup>
 
 </Project>

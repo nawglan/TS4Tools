@@ -14,6 +14,8 @@ namespace TS4Tools.Core.Tests;
 /// <summary>
 /// Every code sample in docs/agent-guide.md lives here, so the guide cannot drift from the API.
 /// Keep the two in sync: when a sample changes, change both. Samples are marked "Sample N" in the guide.
+/// The samples of the morph builders (24 to 26) are in tests/TS4Tools.Morphs.Tests/DocSamplesTests.cs, because this
+/// project does not reference TS4Tools.Morphs.
 /// </summary>
 public class DocSamplesTests
 {

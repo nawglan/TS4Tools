@@ -438,8 +438,9 @@ public readonly record struct BlendMapEntry(ushort Value)
 /// In game data the components cluster tightly around 0x8000 (about 90% in 0x8000-0x8FFF, about 10% in
 /// 0x7000-0x7FFF). TS4 MorphMaker decodes each component as <c>((value ^ 0x8000) &lt;&lt; 16 &gt;&gt; 16) / 8000</c>, that
 /// is the value with the sign bit flipped, taken as a signed 16-bit number and divided by 8000
-/// (legacy_references/TS4MorphMaker/src/BGEO.cs lines 351-365). TS4Tools offers no decoded value yet,
-/// because the factor is not checked against game meshes.
+/// (legacy_references/TS4MorphMaker/src/BGEO.cs lines 351-365). <see cref="ToDelta"/> gives that value and
+/// <see cref="TryFromDelta"/> is its inverse. The factor 8000 is the one of MorphMaker; it is not checked against
+/// game meshes.
 /// </remarks>
 /// <param name="X">Raw X component.</param>
 /// <param name="Y">Raw Y component.</param>
@@ -448,4 +449,60 @@ public readonly record struct BlendVector(ushort X, ushort Y, ushort Z)
 {
     /// <summary>The three raw components in hex, for example <c>(0x8000, 0x8001, 0x7FFF)</c>.</summary>
     public override string ToString() => $"(0x{X:X4}, 0x{Y:X4}, 0x{Z:X4})";
+
+    /// <summary>The number of raw steps for one unit of length: a component is the delta times 8000.</summary>
+    public static float DeltaScale => 8000f;
+
+    /// <summary>
+    /// The three components as a delta: each raw component with the sign bit flipped, taken as a signed 16-bit number
+    /// and divided by <see cref="DeltaScale"/>.
+    /// </summary>
+    /// <remarks>Source: legacy_references/TS4MorphMaker/src/BGEO.cs lines 351-365 (<c>TranslatedVector</c>).</remarks>
+    public (float X, float Y, float Z) ToDelta() => (Decode(X), Decode(Y), Decode(Z));
+
+    /// <summary>
+    /// Makes the vector of a delta: each component is multiplied by <see cref="DeltaScale"/> (in 32-bit float),
+    /// rounded to the nearest integer (a half goes to the even one), and stored as a signed 16-bit number with the
+    /// sign bit flipped.
+    /// </summary>
+    /// <param name="x">The X component of the delta.</param>
+    /// <param name="y">The Y component of the delta.</param>
+    /// <param name="z">The Z component of the delta.</param>
+    /// <param name="vector">The vector, or the default value when the method returns false.</param>
+    /// <returns>True when every component fits: the scaled value rounds to a number from -32768 to 32767, which is a
+    /// delta from -4.096 to 4.0959. False for a larger delta, NaN or infinity.</returns>
+    /// <remarks>
+    /// Source: legacy_references/TS4MorphMaker/src/BGEO.cs lines 394-402 (<c>Vector(float[])</c>).
+    /// Planned difference from legacy: MorphMaker takes the low 16 bits of <c>Convert.ToInt32(v * 8000f) ^ 0x8000</c>
+    /// with no check, so a larger delta wraps to a wrong value without a message, and NaN or a value beyond the range
+    /// of <c>int</c> throws an <see cref="OverflowException"/>. This method gives false for all of them, so that a
+    /// caller can refuse the data. For a delta that fits, the result is the one of MorphMaker.
+    /// </remarks>
+    public static bool TryFromDelta(float x, float y, float z, out BlendVector vector)
+    {
+        if (TryEncode(x, out ushort ex) && TryEncode(y, out ushort ey) && TryEncode(z, out ushort ez))
+        {
+            vector = new BlendVector(ex, ey, ez);
+            return true;
+        }
+
+        vector = default;
+        return false;
+    }
+
+    private static float Decode(ushort raw) => (short)(raw ^ 0x8000) / DeltaScale;
+
+    private static bool TryEncode(float value, out ushort raw)
+    {
+        // float * float is a float, as in MorphMaker; Math.Round with ToEven is what Convert.ToInt32(double) does.
+        double scaled = Math.Round((double)(value * DeltaScale), MidpointRounding.ToEven);
+        if (!(scaled >= short.MinValue && scaled <= short.MaxValue))
+        {
+            raw = 0;
+            return false;
+        }
+
+        raw = (ushort)((ushort)(short)scaled ^ 0x8000);
+        return true;
+    }
 }

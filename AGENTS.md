@@ -19,7 +19,8 @@ library plus Avalonia UI 12 app for reading and editing Sims 4 `.package` (DBPF)
 - `src/TS4Tools.Blender`: the exchange with Blender (the exchange file, the Blender runner and the embedded Python
   script). It is optional at run time: only `ts4tools blender` starts Blender
 - `src/TS4Tools.Morphs`: the CAS morph library, a port of parts of TS4 MorphMaker. It has the OBJ and MS3D mesh files
-  (read, write, export from a GEOM, import) and the vertex-ID tool. It has no `ts4tools` command yet (issue #143)
+  (read, write, export from a GEOM, import), the vertex-ID tool, the three builders (deformer map, blend geometry and
+  bone delta) and the rig lookup (`MorphRigs`). It is a NuGet package. It has no `ts4tools` command yet (issue #143)
 - `src/TS4Tools.Cli`: headless `ts4tools` command-line tool (inspect, extract/replace, unpack/pack, compare, scan, hash)
 - `src/TS4Tools.UI`: Avalonia MVVM app
 - `tests/`: xUnit v3 + AwesomeAssertions (all test projects are in `TS4Tools.sln`); `tests/TS4Tools.TestLegacyPlugin` is
@@ -293,6 +294,13 @@ Where game data comes from:
   followed, and each real folder is read one time, also when a link leads back to a parent folder.
 - A package that holds the clip or the rig, but cannot give its data, stops the run with an error. The tool does not
   take the copy of a later package then, because that copy is an older one.
+- An empty entry for the clip, the rig or the clip header is the record with which a delta build of the game removes
+  a resource. The search of a folder stops at it, a `note:` line names the package and the key, and the resource
+  counts as not found there. In a package file that you give (`<package>`, or a file of `--rigs` or `--base`), an
+  empty entry counts as "this package does not hold it", with no note, and the search goes on. A file that you give
+  and that also lies below a folder of the search is read again there, as a package of that folder.
+- Data under the key of the rig that is no rig with bones (a damaged rig, or other data) stops the run with an error
+  that names the rig, the package and the size of the data.
 - A `--rigs` or `--base` path that does not exist is an error, also when the search does not reach it.
 
 The workflow (each command was run as shown, with the game on Steam):
@@ -757,7 +765,7 @@ Types: feat, fix, docs, style, refactor, perf, test, build, ci, chore
 
 ## Docs
 
-- [docs/agent-guide.md](docs/agent-guide.md): how to use the libraries and the headless `ts4tools` CLI to read and edit packages (samples are verified by `tests/TS4Tools.Core.Tests/DocSamplesTests.cs`)
+- [docs/agent-guide.md](docs/agent-guide.md): how to use the libraries and the headless `ts4tools` CLI to read and edit packages (samples are verified by `tests/TS4Tools.Core.Tests/DocSamplesTests.cs`, and those of the morph builders by `tests/TS4Tools.Morphs.Tests/DocSamplesTests.cs`)
 - [docs/real-data-validation.md](docs/real-data-validation.md): validation against real game and mod packages
 - [docs/unsupported-resources.md](docs/unsupported-resources.md): generated report of resource types and versions the wrappers do not handle (regenerate with `scripts/scan-unsupported.sh`)
 - [docs/licensing.md](docs/licensing.md): licence audit of every dependency and of the code this project derives from
