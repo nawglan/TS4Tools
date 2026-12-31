@@ -587,4 +587,61 @@ public class BlendGeometryResourceTests
         entry.HasPositionDelta.Should().Be(position);
         entry.HasNormalDelta.Should().Be(normal);
     }
+
+    [Theory]
+    // BGEO.cs lines 394-402: Convert.ToInt32(v * 8000f) ^ 0x8000, low 16 bits. A value times 8000 is rounded half to
+    // even. 1/128 * 8000 = 62.5 -> 62 (0x3E), 3/128 * 8000 = 187.5 -> 188 (0xBC), -1/128 * 8000 = -62.5 -> -62, whose
+    // low 16 bits are 0xFFC2 and give 0x7FC2 after the sign bit flips.
+    [InlineData(0f, (ushort)0x8000)]
+    [InlineData(0.0078125f, (ushort)0x803E)]
+    [InlineData(0.0234375f, (ushort)0x80BC)]
+    [InlineData(-0.0078125f, (ushort)0x7FC2)]
+    [InlineData(0.125f, (ushort)0x83E8)]
+    [InlineData(-0.125f, (ushort)0x7C18)]
+    [InlineData(4.0959f, (ushort)0xFFFF)]
+    [InlineData(-4.096f, (ushort)0x0000)]
+    public void BlendVector_TryFromDelta_FollowsMorphMaker(float delta, ushort raw)
+    {
+        BlendVector.TryFromDelta(delta, 0f, delta, out var v).Should().BeTrue();
+
+        v.Should().Be(new BlendVector(raw, 0x8000, raw));
+    }
+
+    [Theory]
+    [InlineData(4.096f)]
+    [InlineData(-4.1f)]
+    [InlineData(float.NaN)]
+    [InlineData(float.PositiveInfinity)]
+    [InlineData(float.NegativeInfinity)]
+    [InlineData(1e30f)]
+    public void BlendVector_TryFromDelta_RefusesWhatMorphMakerWrapsOrThrowsOn(float delta)
+    {
+        // MorphMaker wraps 4.096 (32768) to 0x0000 and throws OverflowException for NaN and 1e30.
+        BlendVector.TryFromDelta(0f, delta, 0f, out var v).Should().BeFalse();
+
+        v.Should().Be(default(BlendVector));
+    }
+
+    [Fact]
+    public void BlendVector_ToDelta_DividesTheSignedValueByTheScale()
+    {
+        // BGEO.cs lines 351-365: (raw ^ 0x8000) as signed 16 bit, divided by 8000.
+        var (x, y, z) = new BlendVector(0x83E8, 0x7C18, 0x8000).ToDelta();
+
+        x.Should().Be(0.125f);
+        y.Should().Be(-0.125f);
+        z.Should().Be(0f);
+        new BlendVector(0xFFFF, 0x0000, 0x8001).ToDelta().Should().Be((32767 / 8000f, -32768 / 8000f, 1 / 8000f));
+    }
+
+    [Fact]
+    public void BlendVector_ToDelta_IsTheInverseForEveryRawValue()
+    {
+        for (int raw = 0; raw <= ushort.MaxValue; raw++)
+        {
+            var (x, _, _) = new BlendVector((ushort)raw, 0x8000, 0x8000).ToDelta();
+            BlendVector.TryFromDelta(x, 0f, 0f, out var v).Should().BeTrue();
+            v.X.Should().Be((ushort)raw);
+        }
+    }
 }
