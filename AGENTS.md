@@ -758,7 +758,7 @@ Types: feat, fix, docs, style, refactor, perf, test, build, ci, chore
 
 ## Docs
 
-- [docs/agent-guide.md](docs/agent-guide.md): how to use the libraries and the headless `ts4tools` CLI to read and edit packages (samples are verified by `tests/TS4Tools.Core.Tests/DocSamplesTests.cs`)
+- [docs/agent-guide.md](docs/agent-guide.md): how to use the libraries and the headless `ts4tools` CLI to read and edit packages (samples are verified by `tests/TS4Tools.Core.Tests/DocSamplesTests.cs`, and those of the morph builders by `tests/TS4Tools.Morphs.Tests/DocSamplesTests.cs`)
 - [docs/real-data-validation.md](docs/real-data-validation.md): validation against real game and mod packages
 - [docs/unsupported-resources.md](docs/unsupported-resources.md): generated report of resource types and versions the wrappers do not handle (regenerate with `scripts/scan-unsupported.sh`)
 - [docs/licensing.md](docs/licensing.md): licence audit of every dependency and of the code this project derives from

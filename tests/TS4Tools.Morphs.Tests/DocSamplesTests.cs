@@ -46,6 +46,62 @@ public class DocSamplesTests
         return path;
     }
 
+    private static string RepositoryRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "TS4Tools.sln")))
+            dir = dir.Parent;
+        return dir?.FullName ?? throw new InvalidOperationException("TS4Tools.sln was not found above the test folder.");
+    }
+
+    private static List<string> TrimBlankEnds(List<string> lines)
+    {
+        while (lines.Count > 0 && lines[0].Length == 0)
+            lines.RemoveAt(0);
+        while (lines.Count > 0 && lines[^1].Length == 0)
+            lines.RemoveAt(lines.Count - 1);
+        return lines;
+    }
+
+    /// <summary>
+    /// The guide holds a copy of each sample, made by hand. This test compares the two texts, so that a change of
+    /// one copy alone fails. The guide has the lines of a script that the test has no use for (the projects, the
+    /// usings and the usage comment), and the test has the indentation of its method.
+    /// </summary>
+    [Theory]
+    [InlineData(24)]
+    [InlineData(25)]
+    [InlineData(26)]
+    public void TheSampleOfTheGuide_IsTheCodeThatTheTestRuns(int number)
+    {
+        string root = RepositoryRoot();
+        string[] guide = File.ReadAllLines(Path.Combine(root, "docs", "agent-guide.md"));
+        string[] test = File.ReadAllLines(Path.Combine(root, "tests", "TS4Tools.Morphs.Tests", "DocSamplesTests.cs"));
+        string heading = string.Create(CultureInfo.InvariantCulture, $"**Sample {number}:");
+        string marker = string.Create(CultureInfo.InvariantCulture, $"// Sample {number}:");
+
+        int at = Array.FindIndex(guide, line => line.StartsWith(heading, StringComparison.Ordinal));
+        at.Should().BeGreaterThanOrEqualTo(0, "the guide has the sample");
+        int open = Array.FindIndex(guide, at, line => line == "```csharp");
+        int close = Array.FindIndex(guide, open + 1, line => line == "```");
+        var inGuide = TrimBlankEnds(guide[(open + 1)..close]
+            .Where(line => !line.StartsWith("#:project ", StringComparison.Ordinal)
+                && !(line.StartsWith("using TS4Tools", StringComparison.Ordinal) && line.EndsWith(';') && line.IndexOf(' ', 6) < 0)
+                && !line.StartsWith("// usage:", StringComparison.Ordinal))
+            .ToList());
+
+        int first = Array.FindIndex(test, line => line.TrimStart().StartsWith(marker, StringComparison.Ordinal));
+        first.Should().BeGreaterThanOrEqualTo(0, "the test has the sample");
+        int last = Array.FindIndex(test, first, line => line.Trim() == "// end sample");
+        int indent = test[first].Length - test[first].TrimStart().Length;
+        var inTest = TrimBlankEnds(test[(first + 1)..last]
+            .Select(line => line.Length >= indent ? line[indent..] : line.TrimStart())
+            .ToList());
+
+        inGuide.Should().NotBeEmpty();
+        inGuide.Should().Equal(inTest);
+    }
+
     [Fact]
     public async Task Sample_BlendGeometryFromTwoObjFiles()
     {
@@ -190,7 +246,7 @@ public class DocSamplesTests
             SlotAdjustment adjustment = BoneDeltaBuilder.ToAdjustment(edit, BoneAngleUnit.Degrees, BoneSpace.Global, rig);
             RcolResource bond = BoneDeltaBuilder.Build("mymod_longneck", [adjustment]);
 
-            // The way back: the values that MorphMaker would show for the adjustment (the angles are in degrees).
+            // The way back: the values that MorphMaker shows for the adjustment (the angles are in degrees).
             BoneEdit shown = BoneDeltaBuilder.ToEdit(adjustment, BoneAngleUnit.Degrees, BoneSpace.Global, rig);
 
             await using (var package = await DbpfPackage.OpenAsync(args[0], readWrite: true))

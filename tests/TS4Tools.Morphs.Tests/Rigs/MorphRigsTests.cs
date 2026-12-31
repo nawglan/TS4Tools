@@ -313,6 +313,54 @@ public sealed class MorphRigsTests : IDisposable
     }
 
     [Fact]
+    public async Task FindAsync_AnEmptyEntryOfADeltaBuild_RemovesTheRig_AndTheOlderCopyIsNotTaken()
+    {
+        // The game removes a resource with an empty entry in a delta build. The real game data has such entries for
+        // rigs (11 in ClientDeltaBuild0.package of version 1.130.87.1020).
+        var key = MorphRigs.GetRigKey("auRig");
+        var other = MorphRigs.GetRigKey("cuRig");
+        await WritePackageAsync(Path.Combine("Data", "Client", "ClientFullBuild0.package"),
+            (key, RigData("b__Full__")), (other, RigData("b__Child__")));
+        await WritePackageAsync(Path.Combine("Data", "Client", "ClientDeltaBuild0.package"), (key, []));
+
+        (await MorphRigs.FindAsync("auRig", _temp)).Should().BeNull();
+        // The rig that the delta build does not touch still comes from the full build.
+        (await MorphRigs.FindAsync("cuRig", _temp))!.Bones.Should().ContainSingle().Which.Name.Should().Be("b__Child__");
+
+        // The removed rig is an answer "the game has no such rig" too, so a cancelled search does not give it.
+        using var cancel = new CancellationTokenSource();
+        var task = MorphRigs.FindInAsync("auRig", () =>
+        {
+            cancel.Cancel();
+            return [_temp];
+        }, null, cancel.Token);
+        await ((Func<Task>)(() => task)).Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    [Theory]
+    [InlineData(3)]
+    [InlineData(16)]
+    [InlineData(64)]
+    public async Task FindAsync_RefusesDataThatIsNoRigWithBones(int length)
+    {
+        // The reader keeps such data as a rig with no bones, so that an editor can open and save it. A bone delta
+        // in global space from such a rig has wrong values and no error.
+        var key = MorphRigs.GetRigKey("auRig");
+        var junk = new byte[length];
+        for (int i = 0; i < length; i++)
+            junk[i] = (byte)(0xA5 + (i * 7));
+        await WritePackageAsync(Path.Combine("Data", "Client", "ClientFullBuild0.package"), (key, RigData("b__Full__")));
+        await WritePackageAsync(Path.Combine("Data", "Client", "ClientDeltaBuild0.package"), (key, junk));
+
+        var act = () => MorphRigs.FindAsync("auRig", _temp);
+
+        (await act.Should().ThrowAsync<ResourceFormatException>())
+            .Which.Message.Should().Contain("ClientDeltaBuild0.package")
+            .And.Contain(string.Create(CultureInfo.InvariantCulture, $"holds {length} bytes under the key of the rig auRig that are no rig with bones"))
+            .And.Contain("a later package holds an older copy, so the search stops; repair or replace the file");
+    }
+
+    [Fact]
     public async Task FindAsync_StopsAtAPackageWhoseRigCannotBeRead_AndSaysWhatToDo()
     {
         var key = MorphRigs.GetRigKey("auRig");

@@ -3,7 +3,9 @@
 How to read and edit Sims 4 `.package` (DBPF) files with the TS4Tools libraries. Written for AI coding agents and humans.
 Every C# block marked "Sample N" is copied from `tests/TS4Tools.Core.Tests/DocSamplesTests.cs`, which compiles and runs
 against in-memory packages, so these samples match the current API. If you change a sample here, change the test too.
-Samples omit the `using` lines. Add the namespaces listed in "Namespaces" below.
+Samples omit the `using` lines. Add the namespaces listed in "Namespaces" below. Samples 24 to 26 (the morph builders)
+are the exception: they are whole scripts with their `using` lines, and their code is in
+`tests/TS4Tools.Morphs.Tests/DocSamplesTests.cs`, where a test compares it with the text of this guide.
 
 Legacy behavior is the default: the code under `legacy_references/Sims4Tools/` (s4pi/s4pe) is the starting point. The
 current game decides what is correct, and the libraries differ from legacy where that is a material benefit to the
@@ -2093,12 +2095,13 @@ Rigs:
   game. A second overload takes the rig name. Without `gameFolder` it finds the game install, as `ts4tools blender`
   does (the variable `TS4TOOLS_GAME_DIR`, then Steam, the EA app and the default folders). It reads the packages in the
   order of the game (see "Game folders"), opens them read-only and gives the rig of the first package that holds it,
-  or null when no package does. `onUnreadable` gets each folder or package that it skips. A skipped package can hold
+  or null when no package does. An empty entry is the record with which a delta build removes a resource of the game:
+  when the first entry for the rig is empty, the answer is null too. `onUnreadable` gets each folder or package that it skips. A skipped package can hold
   the newer copy of the rig, so give `onUnreadable` when you must know that. The search runs on the thread pool, and so
   does `onUnreadable`. A wrong argument gives its exception before the task starts, and a token that is cancelled
   gives a cancelled task, never null. The task throws
-  `DirectoryNotFoundException` when there is no game folder, and `InvalidDataException` when a package holds the rig
-  and its data cannot be read.
+  `DirectoryNotFoundException` when there is no game folder, `InvalidDataException` when a package holds the rig
+  and its data cannot be read, and `ResourceFormatException` when the data is no rig with bones.
 - MorphMaker ships its rigs as files, and TS4Tools ships no game data. The 13 rig files of MorphMaker were compared with
   the game data of version 1.130.87.1020 by their bones, and each one has a game rig with the same bones. The builders
   take the rig from you: they never search the game.

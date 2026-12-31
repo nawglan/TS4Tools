@@ -134,7 +134,7 @@ public static class MorphRigs
     /// null. The callback runs on a thread of the thread pool.</param>
     /// <param name="cancellationToken">Cancels the search: the task is cancelled, also when the token was cancelled
     /// before the call. A search with a cancelled token never answers null.</param>
-    /// <returns>The rig, or null when no package of the folder holds it.</returns>
+    /// <returns>The rig, or null when the game has no such rig (see the other overload).</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="species"/> or <paramref name="ageGender"/> has a
     /// value that <see cref="GetRigName"/> refuses. This check and the next one run before the task starts.</exception>
     /// <exception cref="ArgumentException"><paramref name="ageGender"/> or <paramref name="werewolf"/> has a value
@@ -142,7 +142,7 @@ public static class MorphRigs
     /// <exception cref="DirectoryNotFoundException">There is no game folder. This exception and the next three come
     /// through the task, see the other overload.</exception>
     /// <exception cref="InvalidDataException">A package holds the rig and its data cannot be read.</exception>
-    /// <exception cref="ResourceFormatException">The rig that was found cannot be read as a rig.</exception>
+    /// <exception cref="ResourceFormatException">The data that was found is no rig with bones.</exception>
     /// <exception cref="OperationCanceledException">The token was cancelled.</exception>
     public static Task<RigResource?> FindAsync(Species species, AgeGenderFlags ageGender, bool werewolf = false,
         string? gameFolder = null, Action<string, Exception>? onUnreadable = null,
@@ -170,14 +170,15 @@ public static class MorphRigs
     /// <param name="cancellationToken">Cancels the search: the task is cancelled, also when the token was cancelled
     /// before the call. A search with a cancelled token never answers null: it gives the cancelled task, or the rig
     /// when it read the rig before it saw the token.</param>
-    /// <returns>The rig, or null when no package below the folder holds it.</returns>
+    /// <returns>The rig, or null when no package below the folder holds it, or when the first package that has an
+    /// entry for it has an empty one: a delta build removes a resource of the game with such an entry.</returns>
     /// <exception cref="ArgumentException"><paramref name="rigName"/> is null, empty or only white space. This check
     /// runs before the task starts. The other exceptions come through the task.</exception>
     /// <exception cref="DirectoryNotFoundException"><paramref name="gameFolder"/> is not a folder, or it is null and
     /// no game install was found.</exception>
     /// <exception cref="InvalidDataException">A package holds the rig and its data cannot be read. The search stops,
     /// because a later package holds an older copy.</exception>
-    /// <exception cref="ResourceFormatException">The rig that was found cannot be read as a rig.</exception>
+    /// <exception cref="ResourceFormatException">The data that was found is no rig with bones.</exception>
     /// <exception cref="OperationCanceledException">The token was cancelled.</exception>
     public static Task<RigResource?> FindAsync(string rigName, string? gameFolder = null,
         Action<string, Exception>? onUnreadable = null, CancellationToken cancellationToken = default)
@@ -259,11 +260,29 @@ public static class MorphRigs
                     throw new InvalidDataException(MessageText.Format(
                         $"{file} holds the rig {MessageText.Quote(rigName)}, and its data cannot be read: {ex.Message} (a later package holds an older copy, so the search stops; repair or replace the file)"), ex);
                 }
-                return new RigResource(key, data.ToArray());
+
+                // An entry with no data is the record with which a delta build removes a resource of the game
+                // (Compressor.DeletedRecordCompressionType, see PackageWriter). The newest copy counts, as for the
+                // game, so the rig does not exist, and the older copy of a later package is not the answer. No legacy
+                // equivalent: s4pi and MorphMaker read one package and do not know the order of the game.
+                if (data.IsEmpty)
+                    break;
+
+                // The reader keeps data that is no rig as raw Granny data, so that a package editor can still open
+                // and save it. No game rig has that form (RigFormat), and it has no bones. A bone delta in global
+                // space takes the rotations of the bones from the rig, and with no bone it uses no rotation and
+                // gives no error. So data with no bone is refused here.
+                var rig = new RigResource(key, data.ToArray());
+                if (rig.Format != RigFormat.Clear || rig.Bones.Count == 0)
+                {
+                    throw new ResourceFormatException(MessageText.Format(
+                        $"{file} holds {data.Length} bytes under the key of the rig {MessageText.Quote(rigName)} that are no rig with bones (a later package holds an older copy, so the search stops; repair or replace the file)"));
+                }
+                return rig;
             }
         }
 
-        // This is the one place that answers "no package holds the rig". A search that was cancelled did not read
+        // This is the one place that answers "the game has no such rig". A search that was cancelled did not read
         // every package, so it must not give that answer: the token is checked here, after the list of the folders
         // and after the last package, whatever the place where the cancel came.
         cancellationToken.ThrowIfCancellationRequested();
