@@ -76,6 +76,102 @@ public class DeformerMapInputTests
     }
 
     [Fact]
+    public void NoBuild_GivesAMapWithARangeThatIsNotFinite_WhateverTheSizeAndThePlaceOfTheDifference()
+    {
+        // The encoder is the one place that every delta and the range of a map pass. This test goes over the ways in
+        // which a large or broken value can get there: its size (from 1e30 to more than a float holds, and no
+        // number), the positions or the normals, the pairing of the normals by corner or by index, and the
+        // skin-tight or the robe meshes. Each build must give a refusal or two maps with finite ranges.
+        float[] values = [1e30f, 1e37f, 8e37f, 9e37f, 1e38f, 3e38f, float.PositiveInfinity, float.NaN];
+        int built = 0, refused = 0, cases = 0;
+        var wrong = new List<string>();
+        foreach (float value in values)
+        {
+            foreach (bool normals in new[] { false, true })
+            {
+                foreach (bool byIndex in new[] { false, true })
+                {
+                    foreach (bool robe in new[] { false, true })
+                    {
+                        var b = Base();
+                        var morph = DeformerTestMesh.Morph(b);
+                        var list = normals ? b.Normals : b.Positions;
+                        var morphList = normals ? morph.Normals : morph.Positions;
+                        for (int i = 0; i < list.Count; i++)
+                        {
+                            list[i] = list[i] with { Y = value };
+                            morphList[i] = morphList[i] with { Y = -value };
+                        }
+                        if (byIndex)
+                        {
+                            var f = morph.Groups[0].Faces[3];
+                            morph.Groups[0].Faces[3] = f with { A = f.A with { Position = f.A.Position + 1 } };
+                        }
+                        var plain = Base();
+                        var options = robe ? Options(plain, DeformerTestMesh.Morph(plain), b, morph) : Options(b, morph);
+                        string name = string.Create(CultureInfo.InvariantCulture,
+                            $"{value:R} {(normals ? "normals" : "positions")} {(byIndex ? "by index" : "by corner")} {(robe ? "robe" : "skin-tight")}");
+                        cases++;
+                        // Twice the value is the difference. More than half of the largest float gives no finite range.
+                        bool mustRefuse = !float.IsFinite(value) || value >= 9e37f;
+                        try
+                        {
+                            var result = DeformerMapBuilder.Build(options, null, DeformerMapSamplerMode.Fast, CancellationToken.None);
+                            bool finite = new[] { result.Shape, result.Normals }.All(map =>
+                                float.IsFinite(map.SkintightMinVal) && float.IsFinite(map.SkintightDelta)
+                                && float.IsFinite(map.RobeMinVal) && float.IsFinite(map.RobeDelta));
+                            if (!finite || mustRefuse)
+                                wrong.Add(name + ": a map");
+                            built++;
+                        }
+                        catch (MorphBuildException)
+                        {
+                            if (!mustRefuse)
+                                wrong.Add(name + ": refused");
+                            refused++;
+                        }
+                    }
+                }
+            }
+        }
+
+        wrong.Should().BeEmpty();
+        cases.Should().Be(64);
+        built.Should().Be(24);
+        refused.Should().Be(40);
+    }
+
+    [Fact]
+    public void ADifferenceOfNormalsPairedByIndexThatIsNotFinite_IsRefused_AndTheMessageNamesTheNormal()
+    {
+        var b = Base();
+        var morph = DeformerTestMesh.Morph(b);
+        var f = morph.Groups[0].Faces[3];
+        morph.Groups[0].Faces[3] = f with { A = f.A with { Position = f.A.Position + 1 } };
+        morph.Normals[6] = morph.Normals[6] with { X = float.NaN };
+
+        Building(Options(b, morph)).Should().Throw<MorphBuildException>()
+            .WithMessage("Normal 7 of the base and morph skin-tight meshes: the difference of the two normals is not a finite number. Correct those normals.");
+    }
+
+    [Fact]
+    public void ADifferenceLargerThanHalfOfAFloat_IsRefused_ByTheRangeOfTheMap()
+    {
+        // Each difference is finite (2e38), so the check of the differences passes. The range of the map is twice
+        // the largest difference, which a float does not hold.
+        var b = Base();
+        var morph = DeformerTestMesh.Morph(b);
+        for (int i = 0; i < b.Positions.Count; i++)
+        {
+            b.Positions[i] = b.Positions[i] with { Z = 1e38f };
+            morph.Positions[i] = morph.Positions[i] with { Z = -1e38f };
+        }
+
+        Building(Options(b, morph)).Should().Throw<MorphBuildException>()
+            .WithMessage("The base and morph meshes differ too much in their positions for a map: a difference is not a finite number, or it is larger than 1.7e38, half of the largest value that the map holds. Correct the positions of the meshes.");
+    }
+
+    [Fact]
     public void AMorphWithoutNormals_IsRefused()
     {
         var b = Base();

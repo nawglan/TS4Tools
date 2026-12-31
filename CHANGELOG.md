@@ -11,8 +11,11 @@ pull request of a release.
   (compression label 0xFFE0). The search for a clip, a rig or a clip header in a folder (the game, `--rigs`, `--base`)
   stops at such an entry, writes a `note:` line with the package and the key, and gives "not found". Before, it took
   the empty entry as the data: `export-rig` wrote a `.blend` with no bone for such a rig. An empty entry in a package
-  that you give counts as "this package does not hold it", and the search goes on. The game data of version
-  1.130.87.1020 has such entries for rigs.
+  file that you give (`<package>`, or a file of `--rigs` or `--base`) counts as "this package does not hold it", and
+  the search goes on. The game data of version 1.130.87.1020 has such entries for rigs. `export` and `export-rig`
+  also refuse data under the key of the rig that is no rig with bones, with an error that names the rig, the package
+  and the size of the data. Before, such data gave a `.blend` with no bone, and the message for a damaged rig named
+  the clip and no package.
 
 - Every command of `ts4tools`, the application and `PathRedactor.Default` (`PathRedactor.ForCurrentUser`) also hide
   the path that the profile folder or the Documents folder leads to through a symbolic link or a junction, with the

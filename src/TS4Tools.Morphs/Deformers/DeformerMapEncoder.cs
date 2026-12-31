@@ -27,6 +27,8 @@
 //   still differ by 0.00005 or more, so that a line whose stored pixels are the same gets a robe channel of its own.
 //   The port compares the columns that the line stores.
 
+using TS4Tools.Morphs.Building;
+using TS4Tools.Morphs.Meshes;
 using TS4Tools.Wrappers.CasPartResource;
 
 namespace TS4Tools.Morphs.Deformers;
@@ -68,19 +70,37 @@ internal static class DeformerMapEncoder
 
         float minVal = float.MaxValue;
         float maxVal = float.MinValue;
+        bool finite = true;
         for (uint h = minRow; h <= maxRow; h++)
         {
             for (uint w = minCol; w <= maxCol; w++)
             {
                 Extend(skinDeltas[h][w], ref minVal, ref maxVal);
+                finite &= IsFinite(skinDeltas[h][w]);
                 if (robePresent)
+                {
                     Extend(robeDeltas![h][w], ref minVal, ref maxVal);
+                    finite &= IsFinite(robeDeltas[h][w]);
+                }
             }
         }
 
         float tmp = Math.Max(Math.Abs(minVal), Math.Abs(maxVal)) + 0.05f;
         minVal = -tmp;
         float deltaVal = Math.Abs(minVal) * 2.0f;
+
+        // Planned difference from legacy: MorphMaker writes the map with any range (DMAP.cs lines 207-214). The
+        // range is twice the largest delta, so it is infinite for a delta that is finite and larger than half of
+        // what a float holds, and then no byte of the map decodes to a number. A delta that is no number becomes a
+        // byte like any other. This is the one place that every delta of a map and its range pass, whatever made
+        // them (a difference of the meshes, the pairing of the normals, the weights of the sampler), so the refusal
+        // is here. DeltaMesh refuses a difference that is not finite earlier, with the vertex in the message.
+        if (!finite || !float.IsFinite(deltaVal))
+        {
+            string kind = shapeOrNormals == ShapeOrNormals.Shape ? "positions" : "normals";
+            throw new MorphBuildException(MessageText.Format(
+                $"The base and morph meshes differ too much in their {kind} for a map: a difference is not a finite number, or it is larger than 1.7e38, half of the largest value that the map holds. Correct the {kind} of the meshes."));
+        }
         map.SkintightMinVal = minVal;
         map.SkintightDelta = deltaVal;
         if (robePresent)
@@ -157,6 +177,8 @@ internal static class DeformerMapEncoder
         pixels[o + 2] = Quantize(v.Z, minVal, deltaVal, rules);
         return o + 3;
     }
+
+    private static bool IsFinite(Vector3 v) => float.IsFinite(v.X) && float.IsFinite(v.Y) && float.IsFinite(v.Z);
 
     private static void Extend(Vector3 v, ref float minVal, ref float maxVal)
     {

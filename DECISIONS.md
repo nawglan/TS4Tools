@@ -147,10 +147,14 @@ Decision:
     keep their order. The builder takes the first in list order.
   - The comparison of a robe row with the skin row. MorphMaker compares the whole row. The builder compares the
     columns `MinCol` to `MaxCol`, the ones that the map stores.
-  - A difference that is not a finite number. MorphMaker takes each difference of a base and a morph value
-    (`DeltaOBJ`). Two finite values of opposite sign can differ by more than a float holds, and a mesh that a
-    program makes can hold any value. The range of the map is then infinite, and no byte of the map decodes to a
-    number. The builder refuses such a mesh pair with a `MorphBuildException` that names the vertex or the normal.
+  - A difference that is not a finite number, or a range that is not. MorphMaker takes each difference of a base
+    and a morph value (`DeltaOBJ`) and writes the map with any range. Two finite values of opposite sign can differ
+    by more than a float holds, and a mesh that a program makes can hold any value. The range of a map is twice its
+    largest delta, so a finite difference above half of the largest float (about 1.7e38) gives an infinite range
+    too. No byte of such a map decodes to a number. The encoder of the map (`DeformerMapEncoder`) is the one place
+    that every delta and the range pass, and it refuses a delta or a range that is not finite with a
+    `MorphBuildException`. `DeltaMesh` refuses a difference that is not finite before that, with a message that
+    names the vertex or the normal.
   - The name of a blend geometry or a bone delta. The hash of MorphMaker does not keep a char above U+007F
     (it reads it as `?`, and the Kelvin sign U+212A as `k`), so `café` and `cafè` give one instance, and one morph replaces the other in the game. Both builders refuse a name
     with a char outside printable ASCII with one check (`MorphNames`). That also refuses a control char, which the

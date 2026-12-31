@@ -92,7 +92,8 @@ internal sealed class DeltaMesh
             // Planned difference from legacy: MorphMaker takes each difference (OBJ.cs DeltaOBJ). The readers refuse
             // a number that is not finite, but two finite numbers of opposite sign can differ by more than a float
             // holds, and a mesh that a program makes can hold any value. One such difference makes the range of the
-            // map infinite, and then no byte of the map decodes to a number.
+            // map infinite, and then no byte of the map decodes to a number. DeformerMapEncoder refuses every map
+            // with such a range or delta. This check comes first, so that the message names the vertex.
             if (!IsFinite(positions[i]))
                 throw Fail($"Vertex {i + 1} of the base and morph {what} meshes: the difference of its positions is not a finite number. Correct the coordinates of that vertex in both meshes.");
         }
@@ -134,7 +135,12 @@ internal sealed class DeltaMesh
             // No corner of the morph is known to belong to a base corner: the normals are paired by index, as in
             // MorphMaker (lines 473-478).
             for (int i = 0; i < normalCount; i++)
+            {
                 normals[i] = Subtract(baseMesh.Normals[i], morphMesh.Normals[i]);
+                // Planned difference from legacy, as for the positions above.
+                if (!IsFinite(normals[i]))
+                    throw Fail($"Normal {i + 1} of the base and morph {what} meshes: the difference of the two normals is not a finite number. Correct those normals.");
+            }
         }
         else
         {

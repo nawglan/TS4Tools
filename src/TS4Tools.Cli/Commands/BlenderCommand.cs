@@ -83,7 +83,11 @@ internal static class BlenderCommand
         other clip is taken out of the output when the new clip has no header. A folder or a
         package file that cannot be read gets a warning, and the search goes on with the others.
         A package that holds the clip or the rig but cannot give its data stops the run: a later
-        package holds an older copy. A --rigs or --base path that does not exist is an error. An
+        package holds an older copy. So does data under the key of the rig that is no rig with
+        bones. An empty entry is the record with which a delta build of the game removes a
+        resource: the search of a folder stops at it with a note, and the clip, rig or clip header
+        counts as not found there. In a package file that you give, an empty entry counts as no
+        entry, and the search goes on. A --rigs or --base path that does not exist is an error. An
         armature in rest position is read in pose position, a solo NLA track is read with solo
         turned off, and a scene with time stretching is read without it, each with a warning. A
         pose that differs from the keys of the action (an NLA strip that Blender blends in, a
@@ -233,13 +237,14 @@ internal static class BlenderCommand
             .ConfigureAwait(false);
         var inputs = RigsPackages(args, sources).Prepend(rigFrom);
         CheckNotAnInput(output, clipFrom is null ? inputs : inputs.Prepend(clipFrom));
+        var rigResource = ReadRig(rig, rigFrom, rigData, context);
         ClipAnimation animation;
         try
         {
-            animation = animate(new RigResource(rig.Key, rigData));
+            animation = animate(rigResource);
         }
-        // The RIG reader throws ResourceFormatException for damaged data; ClipAnimation throws InvalidDataException
-        // and NotSupportedException.
+        // ClipAnimation throws InvalidDataException and NotSupportedException, and ResourceFormatException for a
+        // rig that it cannot use.
         catch (Exception ex) when (ex is NotSupportedException or InvalidDataException or ResourceFormatException)
         {
             throw new CliException($"{what}: {context.Redactor.Redact(ex.Message)}");
@@ -251,6 +256,31 @@ internal static class BlenderCommand
                 $"{what}: {animation.KeysAfterEnd} keys lie at or after the end of the clip ({animation.TickCount} ticks); the .blend does not have them (a channel whose keys all lie there keeps the value of its first key)"));
         }
         return await BuildAsync(animation, output, timeout, args, context, what).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The rig that the data gives. The RIG reader throws for data that starts as a rig and does not fit, and it
+    /// keeps other data that is no rig as raw Granny data with no bone, so that an editor can open and save it. A
+    /// .blend of such data has no bone, so both kinds, and a rig with no bone, are refused here with one message that
+    /// names the package. No legacy equivalent: s4pe has no such export. MorphRigs.ReadRig has the same rule for the
+    /// library.
+    /// </summary>
+    /// <exception cref="CliException">The data is no rig with bones.</exception>
+    private static RigResource ReadRig(RigRef rig, string package, byte[] data, CliContext context)
+    {
+        string detail = "";
+        try
+        {
+            var resource = new RigResource(rig.Key, data);
+            if (resource.Format == RigFormat.Clear && resource.Bones.Count > 0)
+                return resource;
+        }
+        catch (ResourceFormatException ex)
+        {
+            detail = $": {context.Redactor.Redact(ex.Message)}";
+        }
+        throw new CliException(string.Create(CultureInfo.InvariantCulture,
+            $"rig {rig.Label} ({KeyFormat.Compact(rig.Key)}): {package} holds {data.Length} bytes under that key that are no rig with bones{detail} (a later package holds an older copy, so the search stops; repair or replace the file, or give a package that holds a good copy with --rigs)"));
     }
 
     private static async Task<int> ExportRigAsync(ParsedArgs args, CliContext context, Sources sources)
@@ -458,6 +488,8 @@ internal static class BlenderCommand
     private static async Task<BaseClip> FindBaseClipAsync(string package, ResourceKey key, ParsedArgs args,
         CliContext context, Sources sources)
     {
+        // <package> is in the list of the search for the clip header too (HeaderPackages).
+        sources.Given(package);
         if (await ReadFromPackageAsync(package, key, context.CancellationToken).ConfigureAwait(false) is { } data)
             return new BaseClip(package, data, [package]);
 
@@ -843,6 +875,20 @@ internal static class BlenderCommand
 
         private readonly HashSet<string> _warned = new(StringComparer.Ordinal);
 
+        private readonly HashSet<string> _given = new(StringComparer.Ordinal);
+
+        /// <summary>Records a package file that the command line names (<c>&lt;package&gt;</c>, or a file of
+        /// <c>--rigs</c> or <c>--base</c>), and returns it.</summary>
+        public string Given(string file)
+        {
+            _given.Add(Path.GetFullPath(file));
+            return file;
+        }
+
+        /// <summary>True for a package file that the command line names. Such a file is read as it is: it is not
+        /// one of the packages of a folder that the game reads in its order.</summary>
+        public bool IsGiven(string file) => _given.Contains(Path.GetFullPath(file));
+
         /// <summary>The game install, or null when there is none.</summary>
         public GameInstall? Game => _game.Value;
 
@@ -876,7 +922,7 @@ internal static class BlenderCommand
             if (Directory.Exists(path))
                 return Below(path);
             if (File.Exists(path))
-                return [path];
+                return [Given(path)];
             throw new CliException($"{option} path not found: {path}");
         }
 
@@ -903,9 +949,11 @@ internal static class BlenderCommand
     /// skipped with one warning in a run, as <c>asm --clips</c> does for a file that is not valid. A package that holds
     /// the key but cannot give its data stops the search with an error: the packages come in the order of the game, so
     /// a copy in a later package is an older copy, which the game does not use. An entry with no data is the record
-    /// with which a delta build removes a resource of the game (<see cref="Compressor.DeletedRecordCompressionType"/>):
+    /// with which a delta build removes a resource of the game (the compression label 0xFFE0, <c>Compressor.DeletedRecordCompressionType</c>):
     /// the search stops there too and answers null, with a note line, because the game has no such resource and the
-    /// copy of a later package is the one that was removed. No legacy equivalent: s4pe reads one package.
+    /// copy of a later package is the one that was removed. This holds for the packages of a folder. A package that
+    /// the command line names (<see cref="Sources.IsGiven"/>) is read as it is: an empty entry there counts as no
+    /// entry, and the search goes on. No legacy equivalent: s4pe reads one package.
     /// </summary>
     /// <exception cref="CliException">A package holds the key, and its data cannot be read.</exception>
     private static async Task<(string Package, byte[] Data)?> FindInPackagesAsync(IEnumerable<string> packages,
@@ -942,8 +990,12 @@ internal static class BlenderCommand
                     var data = await package.GetResourceDataAsync(entry, ct).ConfigureAwait(false);
                     if (data.IsEmpty)
                     {
+                        // A package that the command line names is read as it is, as ReadFromPackageAsync reads it:
+                        // an empty entry there is no clip, rig or header, and the search goes on.
+                        if (sources.IsGiven(file))
+                            continue;
                         context.Err.WriteLine(
-                            $"note: {file} removes {KeyFormat.Compact(key)} (its entry is empty), so the search stops there: a later package holds the copy that was removed");
+                            $"note: {file} removes {KeyFormat.Compact(key)} (its entry is empty), so the search of its folder stops there: a later package of the folder can only hold the copy that was removed");
                         return null;
                     }
                     return (file, data.ToArray());
