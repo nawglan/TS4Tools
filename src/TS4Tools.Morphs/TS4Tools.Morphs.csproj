@@ -2,11 +2,12 @@
 
   <PropertyGroup>
     <RootNamespace>TS4Tools.Morphs</RootNamespace>
-    <Description>CAS morph tools of TS4Tools: the mesh files (OBJ, MS3D) that a morph is made from</Description>
-    <!-- Not a NuGet package yet: the morph library is not complete before the builders of issue #142, and its
-         entry points can change (DECISIONS.md D-0027). The release workflow packs every project that does not
-         say this. -->
-    <IsPackable>false</IsPackable>
+    <Description>CAS morph tools of TS4Tools: the mesh files (OBJ, MS3D), and the builders of the deformer map, the blend geometry and the bone delta of a morph</Description>
+    <!-- This is a NuGet package (DECISIONS.md D-0027, D-0028). TS4Tools.Core gives this assembly access to its
+         internal TS4Tools.FileTable.GamePackages (InternalsVisibleTo in TS4Tools.Core.csproj), which MorphRigs uses.
+         That is safe because the release workflow builds and packs every project with one version, taken from the
+         tag, so a TS4Tools.Morphs package always depends on the TS4Tools.Core package of the same version. Never
+         release one of the two packages alone. -->
   </PropertyGroup>
 
   <ItemGroup>
@@ -25,6 +26,10 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="TS4Tools.Morphs.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="../../README.md" Pack="true" PackagePath="/" />
   </ItemGroup>
 
 </Project>

@@ -7,8 +7,9 @@
 // The caller in MorphMaker is BGEOgo_button_Click (MakeBGEO.cs lines 130-324). After the import of a morph OBJ it
 // drops an empty first group when the morph has one group more than the base mesh, and sorts the groups by vertex
 // count when they are not in decreasing order ("Blender weirdness", lines 183-203). These fix-ups compare the base
-// and the morph mesh, which the import of one file does not know, so they belong to the BGEO builder of issue #142
-// and are not done here. The import keeps a group with no face, so that the builder can find it.
+// and the morph mesh, which the import of one file does not know, so they belong to the BGEO builder
+// (BlendGeometry/BlendGeometryBuilder.cs) and are not done here. The import keeps a group with no face, so that the
+// builder can find it.
 //
 // Planned differences from legacy:
 // - The result is a MorphMesh, not GEOM objects (see MorphMesh.cs). The reference mesh of legacy gives the GEOMs
