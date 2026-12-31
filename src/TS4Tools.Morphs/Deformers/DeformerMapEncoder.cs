@@ -4,11 +4,11 @@
 //
 // Planned differences from legacy:
 // - The byte of a pixel. MorphMaker computes (byte)((v + minVal) * 255.0 / deltaVal) in double. minVal is minus the
-//   largest absolute value plus 0.05, so the double is always negative (-255 to 0). MorphMaker targets .NET
-//   Framework 4.8 and .NET 6 on x64 (TS4MorphMaker.csproj, TS4MorphMaker.NET.csproj), where that cast truncates to
-//   an int and keeps its low 8 bits: -127.5 gives 129 (0x81). Since .NET 9 the cast saturates, and every such pixel
-//   would be 0. The port truncates to an int and keeps the low byte, which gives the bytes of the MorphMaker that
-//   users run.
+//   largest absolute value minus 0.05, so the double is always negative (-255 to 0), outside the range of a byte.
+//   C# does not define the result of that cast. The x64 runtimes that MorphMaker runs on (.NET Framework 4.8 and
+//   .NET 6: TS4MorphMaker.csproj, TS4MorphMaker.NET.csproj) truncate to an int and keep its low 8 bits: -127.5
+//   gives 129 (0x81). The port states that rule ((byte)(int)), so that its bytes do not depend on the runtime. The
+//   code of MorphMaker, run on .NET 10 for the golden tests, gives the same bytes.
 // - The range in the header. MorphMaker writes the range -0.75 and 1.5 when MinCol is not below MaxCol (lines
 //   187-191), its case of a map with no data (MinCol = width, MaxCol = 0), but it computes the bytes of the pixels
 //   with the range of the data. For a map whose data is one column wide (MinCol = MaxCol) the header then gives the
