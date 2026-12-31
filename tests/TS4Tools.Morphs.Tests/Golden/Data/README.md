@@ -30,6 +30,8 @@ vertices, each as a base and a morph (a smooth moved patch with tilted normals).
   `negq`). The inputs are in the test.
 - `to-adjustment.tsv`: 24 runs of the offset, scale and Euler angles to an adjustment (radians and degrees, local and
   global, six value sets). Each line has the inputs and the 10 float results as hex bits.
+  A result below 1e-15 is the rounding noise of a value that is 0 in theory. It differs between platforms, so the
+  test accepts each value below that limit there.
 - `to-edit.tsv`: 36 runs of an adjustment back to the values of a user. Each line has the inputs and the 9 double
   results as hex bits. It holds only the cases where the port and MorphMaker must agree to the last bit. See the
   comment in `BoneDeltaGoldenTests.cs` for the cases that are left out and why.

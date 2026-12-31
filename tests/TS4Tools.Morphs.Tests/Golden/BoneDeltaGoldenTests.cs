@@ -62,9 +62,21 @@ public class BoneDeltaGoldenTests
         for (var i = 0; i < 10; i++)
         {
             var expected = GoldenData.Bits(row[16 + i]);
+            if (IsRoundingNoise(BitConverter.UInt32BitsToSingle(expected)) && IsRoundingNoise(actual[i]))
+                continue;
             BitConverter.SingleToUInt32Bits(actual[i]).Should().Be(expected, $"value {i} is {actual[i]:R} and the oracle has 0x{expected:X8}");
         }
     }
+
+    // A value that is exactly 0 in theory (for example the W of a half turn) comes out of the conversion as what the
+    // rounding of Math.Sin and Math.Cos leaves, and .NET takes those two from the C runtime of the platform. For the
+    // turn by 45, 90 and -135 degrees the oracle run on Linux has 0 and 8.3e-17, and Windows gives 5.6e-17 for both.
+    // Such a value has no bits that the code decides, so the test accepts each value below the limit where the
+    // oracle is below it too. The limit is 1e-15, about four steps of a double near 1, and a part of a unit
+    // quaternion or a product of the inputs of the cases is never that small unless it is 0 in theory.
+    private const float RoundingNoise = 1e-15f;
+
+    private static bool IsRoundingNoise(float value) => Math.Abs(value) <= RoundingNoise;
 
     // ---- ToEdit. MorphMaker calls Quaternion.Balance (Geometry.cs lines 1041-1052, which has a sign error); the port
     // normalizes instead (planned difference from legacy, see the header of BoneDeltaBuilder.cs). The two agree where
