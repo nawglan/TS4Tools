@@ -326,38 +326,135 @@ public sealed class MorphRigsTests : IDisposable
         (await MorphRigs.FindAsync("auRig", _temp)).Should().BeNull();
         // The rig that the delta build does not touch still comes from the full build.
         (await MorphRigs.FindAsync("cuRig", _temp))!.Bones.Should().ContainSingle().Which.Name.Should().Be("b__Child__");
-
-        // The removed rig is an answer "the game has no such rig" too, so a cancelled search does not give it.
-        using var cancel = new CancellationTokenSource();
-        var task = MorphRigs.FindInAsync("auRig", () =>
-        {
-            cancel.Cancel();
-            return [_temp];
-        }, null, cancel.Token);
-        await ((Func<Task>)(() => task)).Should().ThrowAsync<OperationCanceledException>();
     }
 
-    [Theory]
-    [InlineData(3)]
-    [InlineData(16)]
-    [InlineData(64)]
-    public async Task FindAsync_RefusesDataThatIsNoRigWithBones(int length)
+    private static byte[] Junk(int length)
     {
-        // The reader keeps such data as a rig with no bones, so that an editor can open and save it. A bone delta
-        // in global space from such a rig has wrong values and no error.
-        var key = MorphRigs.GetRigKey("auRig");
         var junk = new byte[length];
         for (int i = 0; i < length; i++)
             junk[i] = (byte)(0xA5 + (i * 7));
+        return junk;
+    }
+
+    /// <summary>Data under the key of a rig that is no rig with bones, by the way in which the reader treats it.</summary>
+    public static TheoryData<string, byte[], bool> NoRigData()
+    {
+        byte[] good = RigData("b__Delta__");
+        byte[] plusOne = [.. good, 0];
+        byte[] manyBones = [.. good];
+        BitConverter.TryWriteBytes(manyBones.AsSpan(8), 0x7FFFFFFF);
+        return new TheoryData<string, byte[], bool>
+        {
+            // The reader keeps these as raw Granny data, with no bone and no error.
+            { "3 bytes", Junk(3), false },
+            { "16 bytes of junk", Junk(16), false },
+            { "64 bytes of junk", Junk(64), false },
+            // The reader takes these as a rig of the Clear form with no bone.
+            { "16 zero bytes", new byte[16], false },
+            { "version 3.1 with no bone and no IK chain", [3, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], false },
+            // These start as a rig, and the reader gives an error that names no file.
+            { "a rig cut by one byte", good[..^1], true },
+            { "a rig cut to half", good[..(good.Length / 2)], true },
+            { "a rig with one more byte", plusOne, true },
+            { "a rig with a wrong bone count", manyBones, true },
+        };
+    }
+
+    [Theory]
+    [MemberData(nameof(NoRigData))]
+    public async Task FindAsync_RefusesDataThatIsNoRigWithBones_AndNamesTheFile(string what, byte[] data, bool readerError)
+    {
+        // The reader keeps some such data as a rig with no bones, so that an editor can open and save it. A bone
+        // delta in global space from such a rig has wrong values and no error.
+        var key = MorphRigs.GetRigKey("auRig");
         await WritePackageAsync(Path.Combine("Data", "Client", "ClientFullBuild0.package"), (key, RigData("b__Full__")));
-        await WritePackageAsync(Path.Combine("Data", "Client", "ClientDeltaBuild0.package"), (key, junk));
+        await WritePackageAsync(Path.Combine("Data", "Client", "ClientDeltaBuild0.package"), (key, data));
+        string file = Path.Combine(_temp, "Data", "Client", "ClientDeltaBuild0.package");
+        string start = string.Create(CultureInfo.InvariantCulture,
+            $"{file} holds {data.Length} bytes under the key of the rig auRig that are no rig with bones");
+        const string End = " (a later package holds an older copy, so the search stops; repair or replace the file)";
 
         var act = () => MorphRigs.FindAsync("auRig", _temp);
 
-        (await act.Should().ThrowAsync<ResourceFormatException>())
-            .Which.Message.Should().Contain("ClientDeltaBuild0.package")
-            .And.Contain(string.Create(CultureInfo.InvariantCulture, $"holds {length} bytes under the key of the rig auRig that are no rig with bones"))
-            .And.Contain("a later package holds an older copy, so the search stops; repair or replace the file");
+        var ex = (await act.Should().ThrowAsync<ResourceFormatException>(what)).Which;
+        if (readerError)
+        {
+            // The error of the reader is the detail and the inner exception.
+            ex.InnerException.Should().BeOfType<ResourceFormatException>(what);
+            ex.Message.Should().Be(start + ": " + ex.InnerException!.Message + End, what);
+        }
+        else
+        {
+            ex.InnerException.Should().BeNull(what);
+            ex.Message.Should().Be(start + End, what);
+        }
+    }
+
+    [Fact]
+    public void ReadRig_GivesARigWithBonesOrTheErrorWithTheFile_ForEachDamageOfARig()
+    {
+        // One method decides what the data of an entry gives. This test runs it over each prefix of a good rig, each
+        // byte of the rig set to 0x00 and to 0xFF and with its lowest bit changed, and the rig with 1 to 8 more
+        // bytes. Each result must be a rig with a bone or the one error. Nothing else can come out: no rig with no
+        // bone, no error that names no file, no other exception.
+        var key = MorphRigs.GetRigKey("auRig");
+        byte[] good = RigData("b__ROOT__");
+        var cases = new List<byte[]>();
+        for (int length = 1; length < good.Length; length++)
+            cases.Add(good[..length]);
+        for (int i = 0; i < good.Length; i++)
+        {
+            foreach (byte value in new[] { (byte)0x00, (byte)0xFF, (byte)(good[i] ^ 1) })
+            {
+                if (value == good[i])
+                    continue;
+                byte[] changed = [.. good];
+                changed[i] = value;
+                cases.Add(changed);
+            }
+        }
+        for (int more = 1; more <= 8; more++)
+            cases.Add([.. good, .. new byte[more]]);
+
+        int rigs = 0, refusedByReader = 0, refusedForNoBone = 0;
+        var wrong = new List<string>();
+        foreach (var data in cases)
+        {
+            try
+            {
+                var rig = MorphRigs.ReadRig("/game/x.package", "auRig", key, data);
+                if (rig is { Format: RigFormat.Clear, Bones.Count: > 0 })
+                    rigs++;
+                else
+                    wrong.Add(string.Create(CultureInfo.InvariantCulture, $"{data.Length} bytes: {(rig is null ? "null" : "a rig with no bone")}"));
+            }
+            catch (ResourceFormatException ex)
+            {
+                bool named = ex.Message.StartsWith(string.Create(CultureInfo.InvariantCulture,
+                        $"/game/x.package holds {data.Length} bytes under the key of the rig auRig that are no rig with bones"), StringComparison.Ordinal)
+                    && ex.Message.EndsWith("so the search stops; repair or replace the file)", StringComparison.Ordinal);
+                if (!named)
+                    wrong.Add(ex.Message);
+                else if (ex.InnerException is null)
+                    refusedForNoBone++;
+                else
+                    refusedByReader++;
+            }
+            catch (Exception ex)
+            {
+                wrong.Add(ex.GetType().Name + ": " + ex.Message);
+            }
+        }
+
+        wrong.Should().BeEmpty();
+        (rigs + refusedByReader + refusedForNoBone).Should().Be(cases.Count);
+        // Each kind of result occurs, so the test reaches each branch.
+        rigs.Should().BePositive();
+        refusedByReader.Should().BePositive();
+        refusedForNoBone.Should().BePositive();
+        // No data is the one case that gives null, and the good rig reads.
+        MorphRigs.ReadRig("/game/x.package", "auRig", key, ReadOnlyMemory<byte>.Empty).Should().BeNull();
+        MorphRigs.ReadRig("/game/x.package", "auRig", key, good)!.Bones.Should().ContainSingle();
     }
 
     [Fact]

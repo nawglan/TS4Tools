@@ -43,6 +43,39 @@ public class DeformerMapInputTests
     }
 
     [Fact]
+    public void ADifferenceThatIsNotFinite_IsRefused()
+    {
+        // Each number is finite, so the readers take it. The difference of the two is more than a float holds, and
+        // the map of such a build had an infinite range: no byte of it decoded to a number, and nothing said so.
+        var b = Base();
+        var morph = DeformerTestMesh.Morph(b);
+        b.Positions[4] = b.Positions[4] with { Z = -3e38f };
+        morph.Positions[4] = morph.Positions[4] with { Z = 3e38f };
+        Building(Options(b, morph)).Should().Throw<MorphBuildException>()
+            .WithMessage("Vertex 5 of the base and morph skin-tight meshes: the difference of its positions is not a finite number. Correct the coordinates of that vertex in both meshes.");
+
+        var nan = Base();
+        var nanMorph = DeformerTestMesh.Morph(nan);
+        nanMorph.Positions[0] = nanMorph.Positions[0] with { X = float.NaN };
+        Building(Options(nan, nanMorph)).Should().Throw<MorphBuildException>().WithMessage("Vertex 1 of the base and morph skin-tight meshes:*");
+
+        var n = Base();
+        var normalMorph = DeformerTestMesh.Morph(n);
+        for (int i = 0; i < n.Normals.Count; i++)
+            n.Normals[i] = n.Normals[i] with { Y = -3e38f };
+        for (int i = 0; i < normalMorph.Normals.Count; i++)
+            normalMorph.Normals[i] = normalMorph.Normals[i] with { Y = 3e38f };
+        Building(Options(n, normalMorph)).Should().Throw<MorphBuildException>()
+            .WithMessage("Normal * of the base skin-tight mesh and normal * of the morph skin-tight mesh, at *: their difference is not a finite number. Correct those normals.");
+        // The robe meshes get the same check.
+        var robe = Base();
+        var robeMorph = DeformerTestMesh.Morph(robe);
+        robeMorph.Positions[2] = robeMorph.Positions[2] with { Y = float.PositiveInfinity };
+        Building(Options(Base(), DeformerTestMesh.Morph(Base()), robe, robeMorph)).Should().Throw<MorphBuildException>()
+            .WithMessage("Vertex 3 of the base and morph robe meshes:*");
+    }
+
+    [Fact]
     public void AMorphWithoutNormals_IsRefused()
     {
         var b = Base();

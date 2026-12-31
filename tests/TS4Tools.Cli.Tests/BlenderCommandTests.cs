@@ -478,6 +478,51 @@ public class BlenderCommandTests
         }
     }
 
+    [Fact]
+    public async Task ExportRig_AnEmptyEntryOfADeltaBuild_RemovesTheRig_AndTheOlderCopyIsNotTaken()
+    {
+        // The game removes a resource with an empty entry in a delta build, and the game data has such entries for
+        // rigs. The search read the empty entry as the rig before, and wrote a .blend with no bone.
+        using var scratch = new Scratch();
+        Directory.CreateDirectory(scratch.PathOf("rigs"));
+        await ClipPackageAsync(scratch.PathOf("rigs", "ClientFullBuild0.package"), "a_other", withRig: true);
+        var key = new ResourceKey(RigResource.TypeId, 0, FnvHash.Fnv64Lower("auRig"));
+        var delta = await TestPackages.CreateAsync(scratch.PathOf("rigs", "ClientDeltaBuild0.package"), [new(key, [])]);
+
+        var run = await CliRunner.RunAsync("blender", "export-rig", "auRig", scratch.PathOf("out.blend"),
+            "--rigs", scratch.PathOf("rigs"), "--blender", "/no/such/blender");
+
+        run.ExitCode.Should().Be(ExitCodes.Failure);
+        run.Err.Should().Contain($"note: {delta} removes {KeyFormat.Compact(key)} (its entry is empty), so the search stops there: a later package holds the copy that was removed")
+            .And.Contain($"error: rig auRig ({KeyFormat.Compact(key)}) not found in {scratch.PathOf("rigs")}");
+        run.Err.Should().NotContain("/no/such/blender", "the run stops before the search for Blender");
+
+        // The rig that the delta build does not touch still comes from the full build.
+        var other = await CliRunner.RunAsync("blender", "export-rig", "cuRig", scratch.PathOf("out.blend"),
+            "--rigs", scratch.PathOf("rigs"), "--blender", "/no/such/blender");
+        other.Err.Should().NotContain("removes").And.Contain("/no/such/blender");
+    }
+
+    [Fact]
+    public async Task Export_AnEmptyRigEntryInThePackageOfTheClip_IsNoRig_AndTheSearchGoesOn()
+    {
+        using var scratch = new Scratch();
+        var clip = ClipTestData.BuildClipBytes("a_test", 4, []);
+        var rigKey = new ResourceKey(RigResource.TypeId, 0, FnvHash.Fnv64Lower("auRig"));
+        var package = await TestPackages.CreateAsync(scratch.PathOf("clip.package"),
+        [
+            new(new ResourceKey(ClipResource.TypeId, 0, FnvHash.Fnv64Lower("a_test")), clip),
+            new(rigKey, []),
+        ]);
+        var rigs = await ClipPackageAsync(scratch.PathOf("rigs.package"), "a_other", withRig: true);
+
+        var run = await CliRunner.RunAsync("blender", "export", package, "a_test", scratch.PathOf("out.blend"),
+            "--rigs", rigs, "--blender", "/no/such/blender");
+
+        run.Err.Should().NotContain("not found").And.Contain("/no/such/blender",
+            "the rig comes from the --rigs package, so the run goes on to the search for Blender");
+    }
+
     [Theory]
     [InlineData("--rigs")]
     [InlineData("--base")]

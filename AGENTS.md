@@ -294,6 +294,9 @@ Where game data comes from:
   followed, and each real folder is read one time, also when a link leads back to a parent folder.
 - A package that holds the clip or the rig, but cannot give its data, stops the run with an error. The tool does not
   take the copy of a later package then, because that copy is an older one.
+- An empty entry for the clip, the rig or the clip header is the record with which a delta build of the game removes
+  a resource. The search of a folder stops at it, a `note:` line names the package and the key, and the resource
+  counts as not found there. In a package that you give, an empty entry counts as "this package does not hold it".
 - A `--rigs` or `--base` path that does not exist is an error, also when the search does not reach it.
 
 The workflow (each command was run as shown, with the game on Steam):

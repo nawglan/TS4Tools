@@ -1745,7 +1745,9 @@ when Blender did not finish within the time limit.
   This is a planned difference from legacy, which uses `FNV64CLIP.GetHash`: see "8. Hashing".
 - Folders (CLI). A folder or a package file that cannot be read gets one `warning:` line in a run, and the search
   goes on. Each folder is walked one time in a run. A `--rigs` or `--base` path that does not exist is an error. A
-  package that holds the key but cannot give its data is an error: a copy in a later package is an older copy.
+  package that holds the key but cannot give its data is an error: a copy in a later package is an older copy. An
+  empty entry is the record with which a delta build removes a resource: the search of the folder stops there with a
+  `note:` line, and the resource counts as not found.
 - Stop (CLI). For `blender`, Ctrl+C, Ctrl+\, SIGTERM and SIGHUP cancel the run, and a cancelled run stops Blender.
   A second one of them ends the tool at once. Every other command behaves as in the released versions: Ctrl+C and
   Ctrl+\ cancel the run each time, and SIGTERM or SIGHUP end the tool by the signal. The Blender run of `export`,
@@ -2020,8 +2022,9 @@ Deformer map:
   steps of its progress bar.
 - The builder refuses, among others, these cases: only one robe mesh, a morph mesh with no normals, a base mesh and a
   morph mesh with another number of vertices or faces (the message gives both counts, and the group counts when they
-  differ too), and a morph that moves no pixel of the map by 0.00005 or more (MorphMaker writes a map with no data and
-  a `MinCol` above `MaxCol` then).
+  differ too), a morph that moves no pixel of the map by 0.00005 or more (MorphMaker writes a map with no data and
+  a `MinCol` above `MaxCol` then), and a mesh pair in which the difference of a position or a normal is not a finite
+  number (MorphMaker writes a map with an infinite range then, of which no byte decodes to a number).
 - The byte of a pixel is the byte whose value `SkintightMinVal + byte * SkintightDelta / 255` is nearest to the delta,
   so a delta reads back within half a step (`SkintightDelta / 255`). A delta of at most 0.0001 is 0x80, the byte of
   no delta in the game maps.
@@ -2101,7 +2104,8 @@ Rigs:
   does `onUnreadable`. A wrong argument gives its exception before the task starts, and a token that is cancelled
   gives a cancelled task, never null. The task throws
   `DirectoryNotFoundException` when there is no game folder, `InvalidDataException` when a package holds the rig
-  and its data cannot be read, and `ResourceFormatException` when the data is no rig with bones.
+  and its data cannot be read, and `ResourceFormatException` when the data is no rig with bones. Both messages name
+  the package.
 - MorphMaker ships its rigs as files, and TS4Tools ships no game data. The 13 rig files of MorphMaker were compared with
   the game data of version 1.130.87.1020 by their bones, and each one has a game rig with the same bones. The builders
   take the rig from you: they never search the game.

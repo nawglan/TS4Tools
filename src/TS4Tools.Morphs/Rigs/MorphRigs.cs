@@ -229,6 +229,22 @@ public static class MorphRigs
     private static async Task<RigResource?> SearchAsync(string rigName, ResourceKey key,
         Func<IReadOnlyList<string>> roots, Action<string, Exception>? onUnreadable, CancellationToken cancellationToken)
     {
+        var rig = await FirstCopyAsync(rigName, key, roots, onUnreadable, cancellationToken).ConfigureAwait(false);
+
+        // This is the one place that answers "the game has no such rig", for each way in which the search ends with
+        // no rig. A search that was cancelled did not read every package, so it must not give that answer: the token
+        // is checked here, after the list of the folders and after the last package, whatever the place where the
+        // cancel came.
+        if (rig is null)
+            cancellationToken.ThrowIfCancellationRequested();
+        return rig;
+    }
+
+    /// <summary>The rig of the first package that has an entry for it, or null when no package has one or when that
+    /// entry is empty.</summary>
+    private static async Task<RigResource?> FirstCopyAsync(string rigName, ResourceKey key,
+        Func<IReadOnlyList<string>> roots, Action<string, Exception>? onUnreadable, CancellationToken cancellationToken)
+    {
         cancellationToken.ThrowIfCancellationRequested();
         var packages = GamePackages.InGameOrder(roots().SelectMany(root => GamePackages.Below(root, onUnreadable)));
         foreach (var file in packages)
@@ -260,32 +276,49 @@ public static class MorphRigs
                     throw new InvalidDataException(MessageText.Format(
                         $"{file} holds the rig {MessageText.Quote(rigName)}, and its data cannot be read: {ex.Message} (a later package holds an older copy, so the search stops; repair or replace the file)"), ex);
                 }
-
-                // An entry with no data is the record with which a delta build removes a resource of the game
-                // (Compressor.DeletedRecordCompressionType, see PackageWriter). The newest copy counts, as for the
-                // game, so the rig does not exist, and the older copy of a later package is not the answer. No legacy
-                // equivalent: s4pi and MorphMaker read one package and do not know the order of the game.
-                if (data.IsEmpty)
-                    break;
-
-                // The reader keeps data that is no rig as raw Granny data, so that a package editor can still open
-                // and save it. No game rig has that form (RigFormat), and it has no bones. A bone delta in global
-                // space takes the rotations of the bones from the rig, and with no bone it uses no rotation and
-                // gives no error. So data with no bone is refused here.
-                var rig = new RigResource(key, data.ToArray());
-                if (rig.Format != RigFormat.Clear || rig.Bones.Count == 0)
-                {
-                    throw new ResourceFormatException(MessageText.Format(
-                        $"{file} holds {data.Length} bytes under the key of the rig {MessageText.Quote(rigName)} that are no rig with bones (a later package holds an older copy, so the search stops; repair or replace the file)"));
-                }
-                return rig;
+                return ReadRig(file, rigName, key, data);
             }
         }
-
-        // This is the one place that answers "the game has no such rig". A search that was cancelled did not read
-        // every package, so it must not give that answer: the token is checked here, after the list of the folders
-        // and after the last package, whatever the place where the cancel came.
-        cancellationToken.ThrowIfCancellationRequested();
         return null;
+    }
+
+    /// <summary>
+    /// The rig that the data of the first entry for the key gives: null for no data, the rig for data that reads as a
+    /// rig with bones, and an error that names the file, the rig and the next step for all other data. This one
+    /// method decides it for every kind of data.
+    /// </summary>
+    /// <exception cref="ResourceFormatException">The data is no rig with bones.</exception>
+    internal static RigResource? ReadRig(string file, string rigName, ResourceKey key, ReadOnlyMemory<byte> data)
+    {
+        // An entry with no data is the record with which a delta build removes a resource of the game
+        // (Compressor.DeletedRecordCompressionType, see PackageWriter). The newest copy counts, as for the game, so
+        // the rig does not exist, and the older copy of a later package is not the answer. No legacy equivalent: s4pi
+        // and MorphMaker read one package and do not know the order of the game.
+        if (data.IsEmpty)
+            return null;
+
+        // The reader does one of two things with data that is no rig. Data that starts as the versions of a rig and
+        // then does not fit gives an error of the reader, which names no file. Other data is kept as raw Granny data,
+        // so that a package editor can still open and save it. No game rig has that form (RigFormat), and it has no
+        // bones. A bone delta in global space takes the rotations of the bones from the rig, and with no bone it uses
+        // no rotation and gives no error. So both kinds, and a rig with no bone, are refused here with one message.
+        string? detail = null;
+        Exception? cause = null;
+        try
+        {
+            var rig = new RigResource(key, data.ToArray());
+            if (rig.Format == RigFormat.Clear && rig.Bones.Count > 0)
+                return rig;
+        }
+        catch (ResourceFormatException ex)
+        {
+            detail = ex.Message;
+            cause = ex;
+        }
+
+        string message = detail is null
+            ? MessageText.Format($"{file} holds {data.Length} bytes under the key of the rig {MessageText.Quote(rigName)} that are no rig with bones (a later package holds an older copy, so the search stops; repair or replace the file)")
+            : MessageText.Format($"{file} holds {data.Length} bytes under the key of the rig {MessageText.Quote(rigName)} that are no rig with bones: {detail} (a later package holds an older copy, so the search stops; repair or replace the file)");
+        throw cause is null ? new ResourceFormatException(message) : new ResourceFormatException(message, cause);
     }
 }

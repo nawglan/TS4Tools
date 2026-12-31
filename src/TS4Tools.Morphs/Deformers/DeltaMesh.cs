@@ -89,6 +89,12 @@ internal sealed class DeltaMesh
             var b = baseMesh.Positions[i];
             var m = morphMesh.Positions[i];
             positions[i] = new Vector3(b.X - m.X, b.Y - m.Y, b.Z - m.Z);
+            // Planned difference from legacy: MorphMaker takes each difference (OBJ.cs DeltaOBJ). The readers refuse
+            // a number that is not finite, but two finite numbers of opposite sign can differ by more than a float
+            // holds, and a mesh that a program makes can hold any value. One such difference makes the range of the
+            // map infinite, and then no byte of the map decodes to a number.
+            if (!IsFinite(positions[i]))
+                throw Fail($"Vertex {i + 1} of the base and morph {what} meshes: the difference of its positions is not a finite number. Correct the coordinates of that vertex in both meshes.");
         }
 
         var uvs = baseMesh.TextureCoordinates.ToArray();
@@ -158,6 +164,9 @@ internal sealed class DeltaMesh
                 throw Fail($"The normal index {corner.Normal} of {Triangle(morphMesh, face)} of the morph {what} mesh is not an index of one of its {morphMesh.Normals.Count} normals.");
             int n = baseCorners[k].Normal - 1;
             normals[n] = Subtract(baseMesh.Normals[n], morphMesh.Normals[corner.Normal - 1]);
+            // Planned difference from legacy, as for the positions in Create.
+            if (!IsFinite(normals[n]))
+                throw Fail($"Normal {n + 1} of the base {what} mesh and normal {corner.Normal} of the morph {what} mesh, at {Triangle(morphMesh, face)}: their difference is not a finite number. Correct those normals.");
         }
     }
 
@@ -171,6 +180,8 @@ internal sealed class DeltaMesh
             : MessageText.Format($" The base mesh has {baseMesh.Groups.Count} groups and the morph mesh {morphMesh.Groups.Count}: the morph mesh must hold every group of the base mesh.");
 
     private static Vector3 Subtract(Vector3 b, Vector3 m) => new(b.X - m.X, b.Y - m.Y, b.Z - m.Z);
+
+    private static bool IsFinite(Vector3 v) => float.IsFinite(v.X) && float.IsFinite(v.Y) && float.IsFinite(v.Z);
 
     /// <summary>
     /// The UV1 triangles of the faces on the map, group by group, as <c>OBJ.TrianglesUV1</c> gives them. A face with a

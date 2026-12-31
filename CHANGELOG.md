@@ -7,6 +7,13 @@ pull request of a release.
 
 ### Changes in behavior
 
+- `ts4tools blender` reads an empty entry as the record with which a delta build of the game removes a resource
+  (compression label 0xFFE0). The search for a clip, a rig or a clip header in a folder (the game, `--rigs`, `--base`)
+  stops at such an entry, writes a `note:` line with the package and the key, and gives "not found". Before, it took
+  the empty entry as the data: `export-rig` wrote a `.blend` with no bone for such a rig. An empty entry in a package
+  that you give counts as "this package does not hold it", and the search goes on. The game data of version
+  1.130.87.1020 has such entries for rigs.
+
 - Every command of `ts4tools`, the application and `PathRedactor.Default` (`PathRedactor.ForCurrentUser`) also hide
   the path that the profile folder or the Documents folder leads to through a symbolic link or a junction, with the
   same token (#189). For example, with `/home` a link to `/var/home` (Fedora Silverblue), an error line of `info`

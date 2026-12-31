@@ -885,13 +885,16 @@ internal static class BlenderCommand
             install.Roots.Count == 1 ? Below(install.Roots[0]) : GamePackages.InGameOrder(install.Roots.SelectMany(Below));
     }
 
-    /// <summary>The data of the resource with the key in the package (the package must be valid), or null.</summary>
+    /// <summary>The data of the resource with the key in the package (the package must be valid), or null. An entry
+    /// with no data gives null too: it is the record that removes a resource (see
+    /// <see cref="FindInPackagesAsync"/>), so the package holds no clip or rig under the key.</summary>
     private static async Task<byte[]?> ReadFromPackageAsync(string path, ResourceKey key, CancellationToken ct)
     {
         await using var package = await PackageFiles.OpenReadAsync(path, ct).ConfigureAwait(false);
-        return package.Find(key) is { } entry
-            ? (await package.GetResourceDataAsync(entry, ct).ConfigureAwait(false)).ToArray()
-            : null;
+        if (package.Find(key) is not { } entry)
+            return null;
+        var data = await package.GetResourceDataAsync(entry, ct).ConfigureAwait(false);
+        return data.IsEmpty ? null : data.ToArray();
     }
 
     /// <summary>
@@ -899,7 +902,10 @@ internal static class BlenderCommand
     /// its index is read until the key is found. A file that is not a valid package, or that cannot be opened, is
     /// skipped with one warning in a run, as <c>asm --clips</c> does for a file that is not valid. A package that holds
     /// the key but cannot give its data stops the search with an error: the packages come in the order of the game, so
-    /// a copy in a later package is an older copy, which the game does not use.
+    /// a copy in a later package is an older copy, which the game does not use. An entry with no data is the record
+    /// with which a delta build removes a resource of the game (<see cref="Compressor.DeletedRecordCompressionType"/>):
+    /// the search stops there too and answers null, with a note line, because the game has no such resource and the
+    /// copy of a later package is the one that was removed. No legacy equivalent: s4pe reads one package.
     /// </summary>
     /// <exception cref="CliException">A package holds the key, and its data cannot be read.</exception>
     private static async Task<(string Package, byte[] Data)?> FindInPackagesAsync(IEnumerable<string> packages,
@@ -933,7 +939,14 @@ internal static class BlenderCommand
                     continue;
                 try
                 {
-                    return (file, (await package.GetResourceDataAsync(entry, ct).ConfigureAwait(false)).ToArray());
+                    var data = await package.GetResourceDataAsync(entry, ct).ConfigureAwait(false);
+                    if (data.IsEmpty)
+                    {
+                        context.Err.WriteLine(
+                            $"note: {file} removes {KeyFormat.Compact(key)} (its entry is empty), so the search stops there: a later package holds the copy that was removed");
+                        return null;
+                    }
+                    return (file, data.ToArray());
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PackageFormatException
                                                or InvalidDataException)
