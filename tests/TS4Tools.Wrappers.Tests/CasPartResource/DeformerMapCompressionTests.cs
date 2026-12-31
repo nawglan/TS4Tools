@@ -44,7 +44,7 @@ public class DeformerMapCompressionTests
         // 10 pixels A and 10 pixels B: runs (10, A) and (10, B) at pixels 0 and 10 (lines 746-777). The last entry is
         // repeated: pixels 0, 10, 10, runs 0, 1, 1. step = 20 / 3 = 6; entry 1 starts at pixel 10 > 1 * 6, so it
         // takes entry 0; entry 2 starts at 10, not > 12, and stays (lines 779-790). Size 3 * 4 + 8 + 5 = 25, less
-        // than 60 + 5 (line 799).
+        // than the 4 + 60 of the old line.
         var map = Map(20, Line(RobeChannel.Dropped, [.. Repeat(PixelA, 10), .. Repeat(PixelB, 10)]));
 
         map.Compress();
@@ -92,7 +92,7 @@ public class DeformerMapCompressionTests
     [Fact]
     public void Compress_ALineThatGrows_StaysUncompressed()
     {
-        // 6 pixels A, B, A, B, A, B: 6 runs, 7 entries: 7 * 4 + 24 + 5 = 57, not below 18 + 5.
+        // 6 pixels A, B, A, B, A, B: 6 runs, 7 entries: 7 * 4 + 24 + 5 = 57, not below the 4 + 18 of the old line.
         var line = Line(RobeChannel.Dropped, PixelA, PixelB, PixelA, PixelB, PixelA, PixelB);
         var map = Map(6, line);
 
@@ -100,6 +100,24 @@ public class DeformerMapCompressionTests
 
         map.ScanLines[0].Should().BeSameAs(line);
         map.ScanLines[0].IsCompressed.Should().BeFalse();
+    }
+
+    [Theory]
+    // Two runs give 3 index entries: a stored size of 5 + 3 * 4 + 2 * 4 = 25. The old line stores 4 + 3 * width bytes.
+    [InlineData(7, false)] // 25, the same size: MorphMaker keeps the compressed line (25 < 21 + 5, line 799)
+    [InlineData(8, true)]  // 25 < 28
+    public void Compress_PlannedDifference_ALineOfTheSameSizeStaysUncompressed(int width, bool compressed)
+    {
+        var line = Line(RobeChannel.Dropped, [.. Repeat(PixelA, 4), .. Repeat(PixelB, width - 4)]);
+        var map = Map(width, line);
+
+        map.Compress();
+
+        map.ScanLines[0].IsCompressed.Should().Be(compressed);
+        if (compressed)
+            map.ScanLines[0].ScanLineDataSize.Should().Be(25);
+        else
+            map.ScanLines[0].Should().BeSameAs(line);
     }
 
     [Fact]

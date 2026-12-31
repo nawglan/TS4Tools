@@ -28,8 +28,8 @@ public sealed partial class DeformerMapResource
     /// <item>Any other line becomes a run-length line: a run is a pixel and the number of pixels (1 to 255) that repeat
     /// it, and the index table names the run that holds a pixel for every few pixels, in MorphMaker's layout. The line
     /// keeps its <see cref="ScanLine.RobeChannel"/>. The new line replaces the old one only when it has at most 255
-    /// index entries and its stored size is less than the size of the old line plus 1 (MorphMaker line 799), so a
-    /// line with many changes stays uncompressed.</item>
+    /// index entries and its stored size (<see cref="ScanLine.ScanLineDataSize"/>) is smaller than the stored size of
+    /// the old line, so a line with many changes stays uncompressed.</item>
     /// </list>
     /// <para>
     /// Planned differences from legacy (TS4 MorphMaker, the reference for this method):
@@ -46,6 +46,11 @@ public sealed partial class DeformerMapResource
     /// form that neither the game nor MorphMaker has (DECISIONS.md D-0026).</item>
     /// <item>MorphMaker does nothing when <see cref="MaxCol"/> is 0 (line 699), its test for a map with no data, which is
     /// also true for a map whose only column is 0. This method compresses such a map too.</item>
+    /// <item>MorphMaker keeps the compressed line when its stored size is below the number of pixel bytes plus 5 (line
+    /// 799), that is when it is not larger than the old line (4 bytes and the pixels): a compressed line of the same
+    /// size replaces it, which gains nothing and makes the reader decode the runs. This method keeps it only when it is
+    /// smaller. The game does the same: each of the 198,831 compressed lines of the game maps with 3 bytes per layer
+    /// (version 1.130.87.1020) is at least 24 bytes smaller than its pixels uncompressed would be.</item>
     /// <item>MorphMaker throws an <see cref="IndexOutOfRangeException"/> or reads the wrong bytes when an uncompressed
     /// line does not hold the pixels of the width. This method checks every line before it changes any, and refuses
     /// such a map with an <see cref="InvalidOperationException"/>, so that the map is left as it was.</item>
@@ -231,10 +236,11 @@ public sealed partial class DeformerMapResource
         }
 
         // The index count is one byte, and the stored size of the new line (4 header bytes, the count, 4 bytes for
-        // each entry and the runs) must be below the size of the old line plus 1: MorphMaker compares it with the
-        // pixel count plus 5 (line 799), where the old line stores 4 bytes and the pixels.
+        // each entry and the runs) must be below the stored size of the old line (4 header bytes and the pixels).
+        // MorphMaker compares it with the pixel count plus 5 (line 799), which also keeps a line of the same size (see
+        // the remarks of Compress).
         if (pixelIndexes.Count > byte.MaxValue
-            || (pixelIndexes.Count * 4) + compressed.Count + 5 >= uncompressed.Length + 5)
+            || (pixelIndexes.Count * 4) + compressed.Count + 5 >= uncompressed.Length + 4)
             return null;
 
         return new ScanLine
