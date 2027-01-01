@@ -238,7 +238,8 @@ user profile folder as `~` (on Windows `%USERPROFILE%`, also for the short form 
 them into an issue. The path that the profile folder leads to through a link gets the same token
 (`/var/home/<name>` when `/home` is a link to `/var/home`), and the path that the Documents folder leads to shows as
 `{Documents}` when it is outside the profile. A path through another link to the profile (outside `scan`), another
-Unicode form of a name on macOS, a relative path and the account name outside the profile stay as they are
+Unicode form of a name on macOS, a relative path, the account name outside the profile and a path in the escaped
+form of a JSON file (`\\` for `\`, `\u00E9` for a letter outside ASCII) stay as they are
 (`docs/agent-guide.md`, "scan"). Other output on stdout shows paths as they are, because scripts read it. The application does the
 same for its error text, and for a path in a status line or dialog that reports a failure. When the tool cannot build
 its full list of folders to hide, it writes one `warning:` line on stderr at the start of the run. The line says if that

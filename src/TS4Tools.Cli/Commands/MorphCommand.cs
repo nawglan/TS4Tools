@@ -312,6 +312,11 @@ internal static class MorphCommand
     /// </summary>
     public static async Task<int> RunAsync(ParsedArgs args, CliContext context)
     {
+        // A message of the library and of the bone file quotes at most 40 chars of a name from a file or the command
+        // line (TS4Tools.Morphs.Meshes.MessageText.Quote). The redactor must see the name before that cut, because it
+        // finds a folder only as a whole. The filter holds for both phases.
+        using var quoteFilter = TS4Tools.Morphs.Meshes.MessageText.UseQuoteFilter(context.Redactor.Redact);
+
         // Phase 1: the command line. No file system.
         var request = MorphCommandLine.Parse(args, context);
 

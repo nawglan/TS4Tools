@@ -35,7 +35,10 @@ internal static class JsonErrorText
     /// <remarks>
     /// The redactor runs here, before the cut, and no caller passes the message: a message about a bad literal quotes
     /// the file, which can hold a path of the profile folder (the source path in a manifest of <c>unpack --type</c>),
-    /// and a redactor that runs after the cut does not find a path that the cut left in part. Only the end that the
+    /// and a redactor that runs after the cut does not find a path that the cut left in part. The redactor finds a path
+    /// in its plain form only. A JSON file holds a backslash as <c>\\</c> and, with the default encoder, a letter outside
+    /// ASCII as <c>\uXXXX</c>, and the quote of the reader shows that form as it is in the file, as 0.7.0 did (AGENTS.md
+    /// lists the forms that stay as they are). Only the end that the
     /// reader added is removed, and only when it is there exactly, so a text of the file inside the message is never
     /// taken for it.
     /// </remarks>

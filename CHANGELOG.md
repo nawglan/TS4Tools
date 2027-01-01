@@ -46,7 +46,8 @@ pull request of a release.
 - `ts4tools pack` gives the place of a JSON syntax error in `manifest.json` as a user counts it:
   `error: <dir>/manifest.json: invalid manifest JSON (line 5, byte 4): ...`. Before, the line ended with the place of
   the JSON reader, `Path: $.header | LineNumber: 4 | BytePositionInLine: 3.`, which counts from 0, so an editor showed
-  the fault one line later. The line shows the first 200 characters of the message of the reader, then `...`.
+  the fault one line later. A message of the reader of more than 200 characters is cut after 200 characters
+  and ends with `...`.
 
 - `ts4tools blender` reads an empty entry as the record with which a delta build of the game removes a resource
   (compression label 0xFFE0). The search for a clip, a rig or a clip header in a folder (the game, `--rigs`, `--base`)

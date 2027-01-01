@@ -71,4 +71,46 @@ public class MessageTextTests
     {
         MessageText.Group(2, "TS4Head_lod1").Should().Be("group 2 ('TS4Head_lod1')");
     }
+
+    [Fact]
+    public async Task Quote_WithAFilter_FiltersTheWholeTextBeforeTheCut_UntilTheScopeEnds()
+    {
+        string folder = "/home/a-long-account-name";
+        string text = folder + "/Mods/" + new string('a', 60);
+        string cut = MessageText.Quote(text);
+        cut.Should().StartWith("/home/a-long-account");
+
+        using (MessageText.UseQuoteFilter(t => t.Replace(folder, "~", StringComparison.Ordinal)))
+        {
+            // The filter sees the folder as a whole. A filter after the cut does not find it in the 20 chars above.
+            MessageText.Quote(text).Should().StartWith("~/Mods/aaaaaaaaaaaaa").And.HaveLength(MessageText.MaxQuotedLength);
+            // The filter follows the run across an await, and a short text goes through it too.
+            await Task.Yield();
+            MessageText.Quote(folder).Should().Be("~");
+            MessageText.Group(1, text).Should().StartWith("group 1 ('~/Mods/");
+        }
+
+        MessageText.Quote(text).Should().Be(cut);
+    }
+
+    [Fact]
+    public async Task Quote_AFilterOfOneRun_IsNotSeenByAnotherRun()
+    {
+        using var ready = new SemaphoreSlim(0);
+        using var done = new SemaphoreSlim(0);
+        var first = Task.Run(async () =>
+        {
+            using var scope = MessageText.UseQuoteFilter(_ => "filtered");
+            ready.Release();
+            await done.WaitAsync(TestContext.Current.CancellationToken);
+            return MessageText.Quote("name");
+        }, TestContext.Current.CancellationToken);
+
+        await ready.WaitAsync(TestContext.Current.CancellationToken);
+        string other = await Task.Run(() => MessageText.Quote("name"), TestContext.Current.CancellationToken);
+        done.Release();
+
+        other.Should().Be("name");
+        (await first).Should().Be("filtered");
+    }
 }
