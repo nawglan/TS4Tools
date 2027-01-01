@@ -529,7 +529,7 @@ internal static partial class SimDataCommand
                     }
                     else
                     {
-                        context.Err.WriteLine($"error: {Quote(context.Redactor.Redact(spec.Path))}: {Printable(context.Redactor.Redact(spec.Error))}");
+                        context.Error($"{Quote(context.Redactor.Redact(spec.Path))}: {Printable(context.Redactor.Redact(spec.Error))}");
                     }
 
                     continue;
@@ -628,8 +628,8 @@ internal static partial class SimDataCommand
             return Printable(context.Redactor.Redact(error));
         foreach (var file in written.AddNew(files))
         {
-            context.Err.WriteLine(
-                $"error: {Quote(context.Redactor.Redact(file.Source))}: the module tuning cannot be read, so its classes are not known: {Printable(context.Redactor.Redact(file.Reason))}");
+            context.Error(
+                $"{Quote(context.Redactor.Redact(file.Source))}: the module tuning cannot be read, so its classes are not known: {Printable(context.Redactor.Redact(file.Reason))}");
         }
 
         return Printable(context.Redactor.Redact(SimDataUnreadModuleTuning.ShortErrorOf(files)));
@@ -684,11 +684,11 @@ internal static partial class SimDataCommand
         string source = Quote(result.SimDataSource);
         string errSource = Quote(context.Redactor.Redact(result.SimDataSource));
         if (result.Outcome == SimDataPairOutcome.Error)
-            context.Err.WriteLine($"error: {errSource}: {ErrorLineText(result.Error, result.UnreadModuleTuning, unreadModuleTuning, context)}");
+            context.Error($"{errSource}: {ErrorLineText(result.Error, result.UnreadModuleTuning, unreadModuleTuning, context)}");
         foreach (var warning in result.Warnings)
             context.Warn($"{errSource}: {Printable(context.Redactor.Redact(warning))}");
         if (all && result.Outcome == SimDataPairOutcome.NoTuning)
-            context.Err.WriteLine($"note: {errSource}: no tuning in the input");
+            context.Note($"{errSource}: no tuning in the input");
         foreach (var finding in result.Findings)
         {
             string name = finding.TuningName ?? finding.InstanceName;
@@ -699,10 +699,10 @@ internal static partial class SimDataCommand
                     context.Out.WriteLine($"differ {source} {Quote(name)} {Quote(path)} tuning={Quote(finding.TuningValue)} simdata={Quote(finding.SimDataValue)}");
                     break;
                 case SimDataCellStatus.OrderOnly:
-                    context.Err.WriteLine($"note: {errSource} {Quote(name)} {Quote(path)}: order only ({finding.SimDataValue})");
+                    context.Note($"{errSource} {Quote(name)} {Quote(path)}: order only ({finding.SimDataValue})");
                     break;
                 default:
-                    context.Err.WriteLine($"note: {errSource} {Quote(name)} {Quote(path)}: not judged ({ReasonName(finding.Reason)}) [{finding.Type}] tuning={Quote(finding.TuningValue)} simdata={Quote(finding.SimDataValue)}");
+                    context.Note($"{errSource} {Quote(name)} {Quote(path)}: not judged ({ReasonName(finding.Reason)}) [{finding.Type}] tuning={Quote(finding.TuningValue)} simdata={Quote(finding.SimDataValue)}");
                     break;
             }
         }

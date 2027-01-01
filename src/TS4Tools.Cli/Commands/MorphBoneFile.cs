@@ -67,7 +67,7 @@ internal static class MorphBoneFile
             Next(ref reader);
             if (reader.TokenType == JsonTokenType.EndObject)
                 break;
-            string property = reader.GetString()!;
+            string property = Text(ref reader, "a property name of the file");
             if (property != "bones")
                 throw new FormatException($"the file has the property \"{Name(property)}\"; the only property is \"bones\"");
             if (bones is not null)
@@ -127,7 +127,7 @@ internal static class MorphBoneFile
             Next(ref reader);
             if (reader.TokenType == JsonTokenType.EndObject)
                 break;
-            string property = reader.GetString()!;
+            string property = Text(ref reader, $"{at}: a property name");
             if (!seen.Add(property))
                 throw new FormatException($"{at}: the property \"{Name(property)}\" is given more than once");
             Next(ref reader);
@@ -136,7 +136,7 @@ internal static class MorphBoneFile
                 case "bone":
                     if (reader.TokenType != JsonTokenType.String)
                         throw new FormatException($"{at}: \"bone\" must be a text, the bone name");
-                    name = reader.GetString()!;
+                    name = Text(ref reader, $"{at}: \"bone\"");
                     if (name.Length == 0)
                         throw new FormatException($"{at}: \"bone\" is empty");
                     break;
@@ -183,11 +183,11 @@ internal static class MorphBoneFile
     /// <summary>A hash: a number from 0 to 0xFFFFFFFF, or a text "0x" and 1 to 8 hex digits.</summary>
     private static uint ReadHash(ref Utf8JsonReader reader, string at)
     {
-        if (reader.TokenType == JsonTokenType.Number && reader.TryGetUInt32(out uint number))
+        if (reader.TokenType == JsonTokenType.Number && TryUInt32(ref reader, $"{at}: \"hash\"", out uint number))
             return number;
         if (reader.TokenType == JsonTokenType.String)
         {
-            string text = reader.GetString()!;
+            string text = Text(ref reader, $"{at}: \"hash\"");
             if (text.StartsWith("0x", StringComparison.OrdinalIgnoreCase) && text.Length is > 2 and <= 10
                 && uint.TryParse(text.AsSpan(2), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out uint value))
                 return value;
@@ -209,7 +209,7 @@ internal static class MorphBoneFile
                 break;
             if (reader.TokenType != JsonTokenType.Number)
                 throw new FormatException(rule);
-            if (!reader.TryGetDouble(out double value) || !double.IsFinite(value))
+            if (!TryDouble(ref reader, $"{at}: \"{property}\"", out double value) || !double.IsFinite(value))
                 throw new FormatException($"{at}: \"{property}\" has a number that is too large for a double");
             if (values.Count == 3)
                 throw new FormatException(rule + ", and it has more");
@@ -227,6 +227,54 @@ internal static class MorphBoneFile
     /// a line of stderr or send a terminal sequence.
     /// </summary>
     private static string Name(string text) => MessageText.Printable(TS4Tools.Morphs.Meshes.MessageText.Quote(text));
+
+    // Every value of the file is read through one of the three methods below. The reader throws
+    // InvalidOperationException for a text that is not valid UTF-8 or that holds the escape of half a surrogate pair
+    // (\ud800), and for a read of a token of another type. Each method turns that into the FormatException that names
+    // the place, so that the message names the file (ReadAsync) and the entry, and never only an exception type.
+
+    /// <summary>The text of the current token: a property name or a string value.</summary>
+    /// <param name="reader">The reader, at a property name or a string.</param>
+    /// <param name="place">The place for the message: <c>bone entry 2: "bone"</c>.</param>
+    /// <exception cref="FormatException">The text is not valid.</exception>
+    private static string Text(ref Utf8JsonReader reader, string place)
+    {
+        try
+        {
+            return reader.GetString() ?? throw new FormatException($"{place} is not a text");
+        }
+        catch (InvalidOperationException)
+        {
+            throw new FormatException(
+                $"{place} is not valid text: it has bytes that are not UTF-8, or the escape of half a surrogate pair");
+        }
+    }
+
+    /// <summary><see cref="Utf8JsonReader.TryGetUInt32"/>, with the rule of <see cref="Text"/> for a reader failure.</summary>
+    private static bool TryUInt32(ref Utf8JsonReader reader, string place, out uint value)
+    {
+        try
+        {
+            return reader.TryGetUInt32(out value);
+        }
+        catch (InvalidOperationException)
+        {
+            throw new FormatException($"{place} is not a number");
+        }
+    }
+
+    /// <summary><see cref="Utf8JsonReader.TryGetDouble"/>, with the rule of <see cref="Text"/> for a reader failure.</summary>
+    private static bool TryDouble(ref Utf8JsonReader reader, string place, out double value)
+    {
+        try
+        {
+            return reader.TryGetDouble(out value);
+        }
+        catch (InvalidOperationException)
+        {
+            throw new FormatException($"{place} is not a number");
+        }
+    }
 
     /// <summary>Reads the next token. The end of the data before the end of the object is an error.</summary>
     private static void Next(ref Utf8JsonReader reader)

@@ -16,12 +16,30 @@ internal static class LimitedFile
     /// <param name="limit">The most bytes to read.</param>
     /// <param name="what">The kind of file for the message, with its article: "a bone file".</param>
     /// <param name="cancellationToken">Cancels the read.</param>
-    /// <exception cref="CliException">The file does not exist or is larger than the limit.</exception>
+    /// <exception cref="CliException">The file does not exist, is a folder, or is larger than the limit.</exception>
     public static async Task<byte[]> ReadAsync(string path, long limit, string what, CancellationToken cancellationToken)
     {
+        if (Directory.Exists(path))
+            throw new CliException($"{path} is a folder, not {what}");
         if (!File.Exists(path))
             throw new CliException($"file not found: {path}");
-        var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 1);
+        // The open of a FIFO waits for a writer, and a read of a pipe waits for data, in a call that a cancel does not
+        // stop. So both run on the thread pool, and the run stops waiting at a cancel (Ctrl+C): the thread that waits
+        // stays blocked until the process ends, which is right after the run.
+        var open = Task.Run(() => new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 1),
+            CancellationToken.None);
+        FileStream stream;
+        try
+        {
+            stream = await open.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // An open that ends after the cancel gives a stream that no one reads: close it then.
+            _ = open.ContinueWith(static t => t.Result.Dispose(), CancellationToken.None,
+                TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default);
+            throw;
+        }
         await using (stream.ConfigureAwait(false))
         {
             long known = stream.CanSeek ? stream.Length : 0;
@@ -48,7 +66,8 @@ internal static class LimitedFile
         while (true)
         {
             int want = (int)Math.Min(chunk.Length, limit + 1 - buffer.Length);
-            int read = await stream.ReadAsync(chunk.AsMemory(0, want), cancellationToken).ConfigureAwait(false);
+            int read = await stream.ReadAsync(chunk.AsMemory(0, want), cancellationToken).AsTask()
+                .WaitAsync(cancellationToken).ConfigureAwait(false);
             if (read == 0)
                 return buffer.ToArray();
             buffer.Write(chunk, 0, read);

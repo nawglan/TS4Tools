@@ -657,7 +657,7 @@ public class MorphCommandTests
     }
 
     [Theory]
-    [InlineData("--space global (the default, as in TS4 MorphMaker) needs --rig <name>")]
+    [InlineData("--space global (the default, as in TS4 MorphMaker) needs --rig <name|key>")]
     [InlineData("--rig is for --space global", "--space", "local", "--rig", "auRig")]
     [InlineData("--rigs is read only with --rig", "--space", "local", "--rigs", "/tmp")]
     [InlineData("--unit must be degrees or radians", "--space", "local", "--unit", "grad")]
@@ -859,7 +859,7 @@ public class MorphCommandTests
         var run = await RunWithGameAsync(() => install, "bonedelta", json, "--name", "n", "--rig", "auRig", "--output", rigPackage, "--force");
 
         run.ExitCode.Should().Be(ExitCodes.Usage, run.Err);
-        run.Err.Should().EndWith($"error: the output is the same file as the input {rigPackage}; choose another output file" + Environment.NewLine);
+        run.Err.Should().Contain($"error: the output is the same file as the input {rigPackage}; choose another output file" + Environment.NewLine);
         File.ReadAllBytes(rigPackage).Should().Equal(before);
         NoTemporaryFiles(scratch);
     }
@@ -1325,7 +1325,7 @@ public class MorphCommandTests
         return rcol.Data.ToArray();
     }
 
-    private static Task<string> GeomPackageAsync(string path, params (ResourceKey Key, GeomTestMesh Mesh)[] geoms) =>
+    internal static Task<string> GeomPackageAsync(string path, params (ResourceKey Key, GeomTestMesh Mesh)[] geoms) =>
         TestPackages.CreateAsync(path, geoms.Select(g => new TestResource(g.Key, GeomData(g.Key, g.Mesh))));
 
     private static async Task AddStblAsync(string package)
@@ -1378,7 +1378,7 @@ public class MorphCommandTests
     }
 
     /// <summary>A game folder with a package that holds the test rig under the key of <paramref name="rigName"/>.</summary>
-    private static async Task<GameInstall> GameWithRigAsync(Scratch scratch, string rigName)
+    internal static async Task<GameInstall> GameWithRigAsync(Scratch scratch, string rigName)
     {
         string gameDir = scratch.PathOf("game");
         Directory.CreateDirectory(Path.Combine(gameDir, "Data", "Client"));
@@ -1391,7 +1391,7 @@ public class MorphCommandTests
     /// Exports a base GEOM and the same GEOM with moved vertices to two files of the format (obj or ms3d) with the
     /// command: the input of a blend geometry, made by the command line only.
     /// </summary>
-    private static async Task<(string Base, string Morph)> ExportPairAsync(Scratch scratch, string format)
+    internal static async Task<(string Base, string Morph)> ExportPairAsync(Scratch scratch, string format)
     {
         var morph = GeomTestMesh.Triangle();
         foreach (var vertex in morph.Vertices)
@@ -1410,7 +1410,7 @@ public class MorphCommandTests
     }
 
     /// <summary>A base OBJ and a morph OBJ for a deformer map, written with the OBJ writer.</summary>
-    private static (string Base, string Morph) DmapPair(Scratch scratch)
+    internal static (string Base, string Morph) DmapPair(Scratch scratch)
     {
         var mesh = DeformerTestMesh.Grid(12, 10, seed: 3);
         string baseFile = scratch.PathOf("base.obj");
@@ -1420,7 +1420,7 @@ public class MorphCommandTests
         return (baseFile, morphFile);
     }
 
-    private static string WriteJson(Scratch scratch, string json, string name = "edits.json")
+    internal static string WriteJson(Scratch scratch, string json, string name = "edits.json")
     {
         string path = scratch.PathOf(name);
         File.WriteAllText(path, json);
@@ -1436,17 +1436,14 @@ public class MorphCommandTests
     private static void OneErrorLineAndNoControlCharacters(CliRun run)
     {
         var lines = run.Err.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
-        lines.Count(l => l.StartsWith("error:", StringComparison.Ordinal)).Should().Be(1, run.Err);
+        lines.Count(l => l.StartsWith("error:", StringComparison.Ordinal)).Should().Be(1, ControlText.Shown(run.Err));
         // A usage error has the line of the help after it.
-        lines.Skip(1).Should().OnlyContain(l => l == "Run 'ts4tools --help' for usage.", run.Err);
+        lines.Skip(1).Should().OnlyContain(l => l == "Run 'ts4tools --help' for usage.", ControlText.Shown(run.Err));
         lines[0].Should().StartWith("error:");
         NoControlCharacters(run.Err);
     }
 
-    private static void NoControlCharacters(string text) =>
-        text.Replace(Environment.NewLine, "", StringComparison.Ordinal)
-            .Where(c => char.IsControl(c) || char.IsSurrogate(c) || CharUnicodeInfo.GetUnicodeCategory(c) == UnicodeCategory.Format)
-            .Should().BeEmpty(text);
+    private static void NoControlCharacters(string text) => ControlText.ShouldHaveNone(text);
 
     /// <summary>A stream that reports no length and counts the bytes that were read.</summary>
     private sealed class NoLengthStream(byte[] data) : Stream
@@ -1474,36 +1471,20 @@ public class MorphCommandTests
     }
 
     /// <summary>
-    /// Runs <c>morph</c> with <paramref name="findGame"/> in place of the search for the game install, and maps the
-    /// exceptions to exit codes and error lines as the program does.
+    /// Runs <c>morph</c> through the program (<see cref="CliApp.RunAsync(IReadOnlyList{string}, CliContext)"/>), with
+    /// <paramref name="findGame"/> in place of the search for the game install (<see cref="CliContext.FindGame"/>).
     /// </summary>
-    private static async Task<CliRun> RunWithGameAsync(Func<GameInstall?> findGame, Action<string>? beforeOutputRename,
+    internal static async Task<CliRun> RunWithGameAsync(Func<GameInstall?> findGame, Action<string>? beforeOutputRename,
         string[] args, CancellationToken token)
     {
         using var stdout = new StringWriter();
         using var stderr = new StringWriter();
-        var context = CliApp.CreateContext(stdout, stderr, PathRedactor.None, token) with { BeforeOutputRename = beforeOutputRename };
-        int code;
-        try
+        var context = CliApp.CreateContext(stdout, stderr, PathRedactor.None, token) with
         {
-            code = await MorphCommand.RunAsync(ParsedArgs.Parse(MorphCommand.Spec, args), context, findGame);
-        }
-        catch (UsageException ex)
-        {
-            context.Err.WriteLine("error: " + ex.Message);
-            code = ExitCodes.Usage;
-        }
-        catch (CliException ex)
-        {
-            context.Err.WriteLine("error: " + ex.Message);
-            code = ExitCodes.Failure;
-        }
-        catch (OperationCanceledException) when (token.IsCancellationRequested)
-        {
-            context.Err.WriteLine("error: cancelled");
-            code = ExitCodes.Failure;
-        }
-        context.Err.Flush();
+            BeforeOutputRename = beforeOutputRename,
+            FindGame = findGame,
+        };
+        int code = await CliApp.RunAsync(["morph", .. args], context);
         return new CliRun(code, stdout.ToString(), stderr.ToString());
     }
 }

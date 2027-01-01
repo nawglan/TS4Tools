@@ -17,6 +17,7 @@ internal static class OutputFiles
     /// them must be a name that the folder takes.</summary>
     public static string CheckOutput(string output, ParsedArgs args, CliContext context, int temporaryNames)
     {
+        CheckNotEmpty(output);
         if (Directory.Exists(output))
             throw new CliException($"the output is a folder: {output}");
         if (File.Exists(output) && !args.Has("--force"))
@@ -51,6 +52,15 @@ internal static class OutputFiles
             throw new CliException($"the folder of the output cannot be written: {folder} ({context.Redactor.Redact(ex.Message)})");
         }
         return output;
+    }
+
+    /// <summary>Refuses an empty or white-space output path, which .NET refuses with an argument error that names no
+    /// option. <see cref="CheckOutput"/> runs it first; a command runs it before any other use of the path.</summary>
+    /// <exception cref="UsageException">The path is empty or white space.</exception>
+    public static void CheckNotEmpty(string output)
+    {
+        if (string.IsNullOrWhiteSpace(output))
+            throw new UsageException("the output path is empty");
     }
 
     /// <summary>

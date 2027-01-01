@@ -2424,7 +2424,7 @@ public class BlenderCommandTests
     /// of <paramref name="rotationType"/> on the second bone of a two-bone rig, and, with <paramref name="withRig"/>,
     /// that rig as auRig and as cuRig, and, with <paramref name="headerName"/>, a clip header with that clip name and no channels.
     /// </summary>
-    private static async Task<string> ClipPackageAsync(string path, string clipName, bool withRig,
+    internal static async Task<string> ClipPackageAsync(string path, string clipName, bool withRig,
         ClipChannelType rotationType = ClipChannelType.F4SuperHighPrecisionQuaternion, string? headerName = null)
     {
         TestBone[] bones =

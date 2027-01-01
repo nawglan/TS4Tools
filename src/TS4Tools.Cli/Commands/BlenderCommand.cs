@@ -86,7 +86,11 @@ internal static class BlenderCommand
         counts as not found there. In a package file that you give, an empty entry counts as no
         entry, and the search goes on. A file that you give and that also lies below a folder of
         the search is read again there, as a package of that folder. A --rigs or --base path that does
-        not exist is an error. An armature in rest position is read in pose position, a solo NLA track
+        not exist is an error, and a --rigs or --base value that names no path is a usage error. An
+        output that is a file that the run reads or that its search can read is a usage error, also
+        with --force: the .blend of import, <package>, the package of the clip, the rig or the clip
+        header, a package of --rigs or --base, and a package of the game folder when the run searched
+        it. Another path in the game folder is not refused: give the output a scratch path. An armature in rest position is read in pose position, a solo NLA track
         is read with solo turned off, and a scene with time stretching is read without it, each with a
         warning. A pose that differs from the keys of the action (an NLA strip that Blender blends in,
         a driver, a muted curve) gets a warning, and so does a value that only an NLA strip moves. The
@@ -138,7 +142,7 @@ internal static class BlenderCommand
     };
 
     public static Task<int> RunAsync(ParsedArgs args, CliContext context) =>
-        RunAsync(args, context, GameInstallLocator.Find);
+        RunAsync(args, context, context.FindGame ?? GameInstallLocator.Find);
 
     /// <summary>For tests: <paramref name="findGame"/> replaces the search for the game install.</summary>
     internal static async Task<int> RunAsync(ParsedArgs args, CliContext context, Func<GameInstall?> findGame)
@@ -176,7 +180,7 @@ internal static class BlenderCommand
         }
         catch (BlenderNotFoundException ex)
         {
-            context.Err.WriteLine("error: " + context.Redactor.Redact(ex.Message));
+            context.Error(context.Redactor.Redact(ex.Message));
             return ExitCodes.Failure;
         }
     }
@@ -187,7 +191,7 @@ internal static class BlenderCommand
         if (p.Count is not (3 or 4))
             throw new UsageException("'blender export' needs [<package>] <clip> <out.blend>");
         string? package = p.Count == 4 ? p[1] : null;
-        var clipKey = ParseKeyOrName(p[^2], ClipResource.TypeId, ClipInstanceOf, "clip");
+        var clipKey = PackageSearch.ParseKeyOrName(p[^2], ClipResource.TypeId, ClipInstanceOf, "clip");
         var (timeout, output) = CheckRigOutput(p[^1], args, context);
 
         var (clipPackage, clipFrom, clipData) = await FindClipAsync(package, clipKey, context, sources).ConfigureAwait(false);
@@ -206,14 +210,14 @@ internal static class BlenderCommand
         RigRef rig;
         if (args.Get("--rig") is { } rigText)
         {
-            rig = ParseRig(rigText);
-            context.Err.WriteLine($"note: rig {rig.Label} (--rig)");
+            rig = PackageSearch.ParseRig(rigText);
+            context.Note($"rig {rig.Label} (--rig)");
         }
         else
         {
             var (rule, actor) = RigOfClip(clipName);
             rig = rule;
-            context.Err.WriteLine($"note: rig {rig.Label} (the actor '{actor}' of the clip name)");
+            context.Note($"rig {rig.Label} (the actor '{actor}' of the clip name)");
         }
 
         return await BuildWithRigAsync(rig, clipPackage, clipFrom, r => ClipAnimation.FromClip(clip, r), $"clip {compact}",
@@ -232,8 +236,8 @@ internal static class BlenderCommand
     {
         var (rigFrom, rigData, rigPlace) = await PackageSearch.FindRigAsync(rig, clipPackage is null ? [] : [clipPackage], args, context, sources)
             .ConfigureAwait(false);
-        var inputs = PackageSearch.RigsPackages(args, sources).Prepend(rigFrom);
-        OutputFiles.CheckNotAnInput(output, clipFrom is null ? inputs : inputs.Prepend(clipFrom));
+        // After both searches: with --force the output would replace a package that they read or could read.
+        PackageSearch.CheckOutputNotRead(output, clipFrom is null ? [rigFrom] : [clipFrom, rigFrom], args, sources);
         var rigResource = PackageSearch.ReadRig(rig, rigFrom, rigData, rigPlace, context);
         ClipAnimation animation;
         try
@@ -260,7 +264,7 @@ internal static class BlenderCommand
         var p = args.Positionals;
         if (p.Count != 3)
             throw new UsageException("'blender export-rig' needs <rig> <out.blend>");
-        var rig = ParseRig(p[1]);
+        var rig = PackageSearch.ParseRig(p[1]);
         var (timeout, output) = CheckRigOutput(p[2], args, context);
 
         return await BuildWithRigAsync(rig, null, null, ClipAnimation.FromRig, $"rig {rig.Label}", output, timeout, args,
@@ -280,9 +284,10 @@ internal static class BlenderCommand
             throw new UsageException("'blender import' needs <in.blend> <package> <clip> --output <new.package>");
         string blend = p[1];
         string package = p[2];
-        var clipKey = ParseKeyOrName(p[3], ClipResource.TypeId, ClipInstanceOf, "clip");
+        var clipKey = PackageSearch.ParseKeyOrName(p[3], ClipResource.TypeId, ClipInstanceOf, "clip");
         string output = args.Get("--output")
             ?? throw new UsageException("'blender import' needs --output <new.package>: it never changes <package>");
+        OutputFiles.CheckNotEmpty(output);
         string? name = args.Get("--name");
         if (name is not null && string.IsNullOrWhiteSpace(name))
             throw new UsageException("--name is empty");
@@ -310,13 +315,10 @@ internal static class BlenderCommand
         var header = headerFound?.Resource;
         if (header is null)
             context.Warn($"no clip header {KeyFormat.Compact(headerKey)} was found for the clip, so the output has none");
-        // With --force the output would replace an input: the package of the clip or of its header (a game package
-        // when the clip came from the game), or a package of a --base path.
-        var inputs = PackageSearch.ListPaths(args.Get("--base")).SelectMany(b => sources.Of(b, "--base")).Select(l => l.File)
-            .Prepend(found.Package);
-        if (headerFound is { } h)
-            inputs = inputs.Append(h.Package);
-        OutputFiles.CheckNotAnInput(output, inputs);
+        // With --force the output would replace an input: the package of the clip or of its header, a package of a
+        // --base path, or a package of the game when the search looked there.
+        PackageSearch.CheckOutputNotRead(output, headerFound is { } h ? [found.Package, h.Package] : [found.Package],
+            args, sources);
         // The key of the new clip, and what a new name replaces in <package>. Both are known before Blender starts.
         var newKey = name is null ? clipKey : clipKey with { Instance = ClipInstanceOf(name) };
         var removed = name is null || newKey == clipKey
@@ -379,15 +381,15 @@ internal static class BlenderCommand
         context.Out.WriteLine(string.Create(CultureInfo.InvariantCulture,
             $"Wrote {output}: {KeyFormat.Compact(newKey)}, {content.Animation.TickCount} ticks, {result.BoneChannelsWritten} bone channels"));
         if (result.IkChannelsRemoved > 0)
-            context.Err.WriteLine(string.Create(CultureInfo.InvariantCulture,
-                $"note: removed {result.IkChannelsRemoved} IK channels (use --keep-ik to keep them)"));
+            context.Note(string.Create(CultureInfo.InvariantCulture,
+                $"removed {result.IkChannelsRemoved} IK channels (use --keep-ik to keep them)"));
         if (result.BaseTickCount != content.Animation.TickCount)
         {
             string dropped = result.FramesDroppedAfterEnd > 0
                 ? $"; {result.FramesDroppedAfterEnd} frames after the new end were removed from the channels that import keeps"
                 : "";
-            context.Err.WriteLine(string.Create(CultureInfo.InvariantCulture,
-                $"note: the clip now has {content.Animation.TickCount} ticks; the base clip had {result.BaseTickCount}{dropped}"));
+            context.Note(string.Create(CultureInfo.InvariantCulture,
+                $"the clip now has {content.Animation.TickCount} ticks; the base clip had {result.BaseTickCount}{dropped}"));
         }
         if (result.EventsAfterEnd > 0)
             context.Warn(string.Create(CultureInfo.InvariantCulture,
@@ -460,7 +462,7 @@ internal static class BlenderCommand
             ?? throw new CliException($"{where} not found in {package}, and {PackageSearch.NoGameFolderHere()}; {advice}");
         var fromGame = await PackageSearch.FindInPackagesAsync(sources.OfGame(install), key, context, sources).ConfigureAwait(false)
             ?? throw new CliException($"{where} not found in {package} or in the game folder {install.Path} ({install.Source}); {advice}");
-        context.Err.WriteLine($"note: {where} from {fromGame.Package} in the game folder {install.Path} ({install.Source})");
+        context.Note($"{where} from {fromGame.Package} in the game folder {install.Path} ({install.Source})");
         return new BaseClip(fromGame.Package, fromGame.Data,
             HeaderPackages(package, fromGame.Package, install.Roots, sources));
     }
@@ -549,7 +551,7 @@ internal static class BlenderCommand
         }
         catch (BlenderNotFoundException ex)
         {
-            context.Err.WriteLine("error: " + context.Redactor.Redact(ex.Message));
+            context.Error(context.Redactor.Redact(ex.Message));
             return null;
         }
     }
@@ -558,9 +560,10 @@ internal static class BlenderCommand
     {
         // The first line is the error; the others are the lines of Blender's output that explain it.
         var lines = context.Redactor.Redact(ex.Message).Split('\n');
-        context.Err.WriteLine("error: Blender failed: " + lines[0]);
+        // The lines are split on purpose; each one is escaped as a line of its own (CliContext.OneLine).
+        context.Err.WriteLine("error: Blender failed: " + CliContext.OneLine(lines[0]));
         foreach (var line in lines.Skip(1))
-            context.Err.WriteLine("  " + line);
+            context.Err.WriteLine("  " + CliContext.OneLine(line));
         if (ex.TimedOut)
             context.Err.WriteLine($"  use --timeout <seconds> for a longer limit (1 to {MaxTimeoutSeconds})");
     }
@@ -576,12 +579,6 @@ internal static class BlenderCommand
     /// never played. BlenderCommandTests.ClipNames_HaveTheInstanceOfTheGame keeps this rule against the game.
     /// </summary>
     internal static ulong ClipInstanceOf(string name) => AsmDocument.ClipInstancesOf(name).Hash;
-
-    private static RigRef ParseRig(string text)
-    {
-        var key = ParseKeyOrName(text, RigResource.TypeId, FnvHash.Fnv64Lower, "rig");
-        return new RigRef(KeyFormat.TryParseKey(text, out _) ? KeyFormat.Compact(key) : text, key);
-    }
 
     /// <summary>
     /// The rig of the actor of a clip, and the letters of that actor. The prefix is the text before the first '_'. In a
@@ -611,19 +608,6 @@ internal static class BlenderCommand
             throw new UsageException(
                 $"the rig of clip '{clipName}' is not known from its name (only the actors 'a', 't' and 'c' are); give --rig <name|key>");
         return (new RigRef(rig, new ResourceKey(RigResource.TypeId, 0, FnvHash.Fnv64Lower(rig))), actor);
-    }
-
-    /// <summary>A key in a form that <see cref="KeyFormat.ParseKey"/> accepts, of the type <paramref name="type"/>; any
-    /// other text is a name, with the instance <paramref name="hash"/>(name) and group 0.</summary>
-    private static ResourceKey ParseKeyOrName(string text, uint type, Func<string, ulong> hash, string what)
-    {
-        if (string.IsNullOrWhiteSpace(text))
-            throw new UsageException($"the {what} is empty");
-        if (!KeyFormat.TryParseKey(text, out var key))
-            return new ResourceKey(type, 0, hash(text));
-        if (key.ResourceType != type)
-            throw new UsageException($"'{text}' is not a {what} key (type {KeyFormat.Hex32(type)})");
-        return key;
     }
 
     /// <summary>The checks of <c>export</c> and <c>export-rig</c> that need no package: the time limit, the
@@ -665,7 +649,7 @@ internal static class BlenderCommand
             ?? throw new CliException($"clip {compact}: {PackageSearch.NoGameFolderHere()}; give the package of the clip, or set {GameInstallLocator.EnvironmentVariable}");
         var found = await PackageSearch.FindInPackagesAsync(sources.OfGame(install), key, context, sources).ConfigureAwait(false)
             ?? throw new CliException($"clip {compact} not found in the game folder {install.Path} ({install.Source})");
-        context.Err.WriteLine($"note: clip {compact} from {found.Package}");
+        context.Note($"clip {compact} from {found.Package}");
         return (null, found.Package, found.Data);
     }
 }

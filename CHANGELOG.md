@@ -7,6 +7,22 @@ pull request of a release.
 
 ### Changes in behavior
 
+- `ts4tools blender export`, `export-rig` and `import` refuse, with a usage error (exit 2) and also with `--force`,
+  an output that is any package that a search of the run can read: each package file of `--rigs` and `--base`, each
+  `*.package` below a folder of them, and each `*.package` of the game folder when the run searched it. Before, they
+  refused only the package where a search found the clip, the rig or the clip header, and the packages of `--rigs`
+  or `--base`. For example, `blender export-rig auRig <game>/Data/Client/Other.package --force` replaced that game
+  package when the rig came from the game folder. `morph` uses the same check. A `--rigs` or `--base` value that
+  names no path (`--rigs ,`) is now a usage error: before, it searched no path of the option, skipped the game
+  folder, and ended in a "not found" error. An empty or white-space output (`--output` of `import`, the
+  `<out.blend>` of `export` and `export-rig`) is now a usage error: before, an empty one gave
+  `error: ArgumentException: ...` and exit 1, and a white-space one was taken as a file name.
+- Each `error:`, `warning:` and `note:` line that a command of `ts4tools` writes on stderr shows a control character
+  (a line end, ESC), a format character (for example U+202E) and a lone surrogate as an escape (`\n`, `\u001B`,
+  `\u202E`), so that a file name or a value cannot start a false line or send a sequence to the terminal. So do the
+  `added:` and `replaced:` lines of `pack`, and the lines of Blender's output that `blender` shows after an error. A
+  backslash stays as it is, so a Windows path does not change. Text with no such character is written as before.
+
 - `ts4tools blender` reads an empty entry as the record with which a delta build of the game removes a resource
   (compression label 0xFFE0). The search for a clip, a rig or a clip header in a folder (the game, `--rigs`, `--base`)
   stops at such an entry, writes a `note:` line with the package and the key, and gives "not found". Before, it took
@@ -693,7 +709,8 @@ The files of external edits and the commands that open a folder or a page (#377)
 - New command `ts4tools morph` for #143, with the actions `export-mesh`, `add-ids`, `bgeo`, `dmap` and `bonedelta`. It
   makes CAS morphs with `TS4Tools.Morphs`: it writes GEOMs to an OBJ or MS3D file, numbers the vertices of a base mesh,
   and builds a blend geometry, the two deformer maps and a bone delta into a new package. It never changes its input
-  package, and it refuses an output that is a package of the rig search. `--rig` finds the rig by the search of
+  package, and it refuses an output that is a file that the run reads or that its rig search can read. It does not
+  refuse another path in the game folder or a Mods folder. `--rig` finds the rig by the search of
   `ts4tools blender` (`--rigs <path>[,..]`, else the game install). `bgeo --key` and `bonedelta --key` take the key of
   the result in place of `--name`, to replace a resource of the game for a test. `docs/agent-guide.md`, "morph", has
   the options, the JSON bone file and the differences from MorphMaker.

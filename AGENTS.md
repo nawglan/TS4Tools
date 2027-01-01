@@ -157,11 +157,11 @@ Blender. It reads the game install only to get a rig (`--rig`), and it finds the
 | `$T blender export [<package>] <clip> <out.blend> [--rig r] [--rigs p,..]` | write a .blend with the rig and the animation of a clip |
 | `$T blender export-rig <rig> <out.blend> [--rigs p,..]` | write a .blend with a rig and no animation |
 | `$T blender import <in.blend> <package> <clip> --output <new.package> [--base p,..] [--name n] [--keep-ik]` | write a package with the clip replaced by the .blend animation |
-| `$T morph export-mesh <package> <out.obj\|out.ms3d> <group>... [--names n,..] [--uv-set n] [--no-vertex-ids] [--rig r] [--rigs p,..]` | write GEOMs of a package to an OBJ or MS3D mesh file (a group is a GEOM key, or keys joined with `+`). An MS3D file needs `--rig` |
+| `$T morph export-mesh <package> <out.obj\|out.ms3d> <group>... [--names n,..] [--uv-set n] [--no-vertex-ids] [--rig <name\|key>] [--rigs p,..]` | write GEOMs of a package to an OBJ or MS3D mesh file (a group is a GEOM key, or keys joined with `+`). An MS3D file needs `--rig` |
 | `$T morph add-ids <package> <key>... --output <new.package> [--start n]` | give each vertex of the base mesh GEOMs a vertex ID, into a copy of the package |
 | `$T morph bgeo <base mesh> <morph mesh> (--name n \| --key k) --output <new.package> [--package p] [--mirror] [--ignore-normals]` | build a blend geometry (BGEO) from a base mesh with vertex IDs and the morph mesh (OBJ or MS3D) |
 | `$T morph dmap <base.obj> <morph.obj> (--name n \| --shape-key k --normals-key k) --output <new.package> [--package p] [--robe-base o --robe-morph o] [--species s] [--age-gender f,..] [--physique p] [--size draft\|final] [--ignore-normals] [--no-robe-copy-of-skin] [--no-compress]` | build the shape and normals deformer maps (DMAP) from a base and a morph OBJ mesh |
-| `$T morph bonedelta <edits.json> (--name n \| --key k) --output <new.package> [--package p] [--unit degrees\|radians] [--space local\|global] [--rig r] [--rigs p,..]` | build a bone delta (BOND) from the bone values of a JSON file. The default global space needs `--rig` |
+| `$T morph bonedelta <edits.json> (--name n \| --key k) --output <new.package> [--package p] [--unit degrees\|radians] [--space local\|global] [--rig <name\|key>] [--rigs p,..]` | build a bone delta (BOND) from the bone values of a JSON file. The default global space needs `--rig` |
 
 An `asm` edit that adds an error is not written unless you give `--force`. The errors include ASM071 and ASM072 of the tuning files of the folder: for example, `remove-state` is refused for a state that tuning still names. `--no-tuning` reads no tuning file, so those errors do not count and a rename changes no tuning file. When the added errors come from tuning, the refusal names the tuning files and `--no-tuning`.
 
@@ -351,8 +351,11 @@ How the packages relate:
   empty `<dir>/resources/` folder.
 - `--base` says where the base clip comes from when `<package>` does not hold it. For a mod, that is the game folder.
 - `--output` is required. It is a copy of `<package>` with the new clip. The tool never writes to `<package>`.
-  `import`, `export` and `export-rig` refuse an output that is one of their inputs. Add `--force` to replace an
-  existing output file.
+  `import`, `export` and `export-rig` refuse an output that is a file that the run reads or that its search can read,
+  also with `--force`: the `.blend` of `import`, `<package>`, the package that holds the clip, the rig or the clip
+  header, each package file of `--rigs` and `--base` and each `*.package` below a folder of them, and each
+  `*.package` of the game folder when the run searched it. They do not refuse another path in the game folder or in a
+  Mods folder: give the output a scratch path. Add `--force` to replace an existing output file.
 - `--name <clip name>` stores the clip under that name and under the instance of that name. If `<package>` holds the
   old clip, the output holds the old clip and the new one. A clip that comes from `--base` or the game is not copied.
   Without `--name`, the clip keeps its key.
@@ -434,17 +437,22 @@ display and no Blender. `$T morph --help` is the authority on options and messag
 
 Rules:
 
-- `--output` is always a new package. `--package` (and the `<package>` of `add-ids`) is never changed. With
-  `--package`, the output is a copy of it with the new resources, and a resource with the same key is replaced (a
-  `note:` line says so). Without it, the output holds the new resources only.
+- `--output` is always a new package. With `--package`, the output is a copy of it with the new resources, and a
+  resource with the same key is replaced (a `note:` line says so). Without it, the output holds the new resources
+  only.
+- An output that is a file that the run reads, or that its rig search can read, is a usage error, also with
+  `--force`: `--package`, the `<package>` of `add-ids` and `export-mesh`, a mesh or bone file, each package file of
+  `--rigs` and each `*.package` below a folder of `--rigs`, and each `*.package` of the game folder when the run
+  searched it for a rig. So `--package` and the `<package>` of `add-ids` and `export-mesh` are never changed. The
+  tool does not refuse another path in the game folder or in a Mods folder (a new file, or `Resource.cfg`): give the
+  output a scratch path.
 - The output is written under a temporary name beside it and renamed, so a failed or cancelled run writes no file.
   Add `--force` to replace an existing output.
-- `--rig` names the rig (`auRig` for a human teen to elder). The rig search is the one of `blender`: each `--rigs`
+- `--rig` names the rig by its name (`auRig` for a human teen to elder) or by its key. The rig search is the one of `blender`: each `--rigs`
   path in turn (a package file, or a folder whose packages are read in the order of the game), else the game install
   (`TS4TOOLS_GAME_DIR`, then the Steam library, the EA app entry and the default folder). With `--rigs`, the game
   install is not searched. A `note:` line names the game folder when the rig comes from there. `export-mesh` needs a
-  rig for an MS3D file only, and `bonedelta` for global space. The output must not be a package that the search can
-  read, so the tool never writes into the game install or over a package of `--rigs`.
+  rig for an MS3D file only, and `bonedelta` for global space.
 - The defaults are the settings of MorphMaker when it starts. Two are not obvious: `bonedelta` reads rotations in
   radians (`--unit degrees` changes that), and the values are in global space (`--space local` changes that). Global
   space needs `--rig`, so a call with neither option gives a usage error.

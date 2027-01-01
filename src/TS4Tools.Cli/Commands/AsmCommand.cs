@@ -1042,7 +1042,7 @@ internal static class AsmCommand
             if (machine.Document is not { } document)
             {
                 failed++;
-                context.Err.WriteLine($"error: {machine.Source}: {machine.Error ?? "not readable"}");
+                context.Error($"{machine.Source}: {machine.Error ?? "not readable"}");
                 continue;
             }
             string name = OutputName(machine, null);
@@ -1081,7 +1081,7 @@ internal static class AsmCommand
             if (machine.Document is not { } document)
             {
                 failed++;
-                context.Err.WriteLine($"error: {machine.Source}: {machine.Error ?? "not readable"}");
+                context.Error($"{machine.Source}: {machine.Error ?? "not readable"}");
                 continue;
             }
             bool header = false;
@@ -1258,7 +1258,7 @@ internal static class AsmCommand
             if (machine.Document is not { } document)
             {
                 failed++;
-                context.Err.WriteLine($"error: {machine.Source}: {machine.Error ?? "not readable"}");
+                context.Error($"{machine.Source}: {machine.Error ?? "not readable"}");
                 continue;
             }
             string name = OutputName(machine, ".mmd");
@@ -1469,10 +1469,10 @@ internal static class AsmCommand
             {
                 refused = true;
                 foreach (var error in added.Order(StringComparer.Ordinal))
-                    context.Err.WriteLine($"error: {machine.Source}: the edit adds: {error}");
-                context.Err.WriteLine($"error: {machine.Source}: not written (give --force to write it)");
+                    context.Error($"{machine.Source}: the edit adds: {error}");
+                context.Error($"{machine.Source}: not written (give --force to write it)");
                 if (TuningRefusalLine(machine.Source, added) is { } tuningLine)
-                    context.Err.WriteLine(tuningLine);
+                    context.Err.WriteLine(CliContext.OneLine(tuningLine));
                 continue;
             }
             foreach (var error in added.Order(StringComparer.Ordinal))

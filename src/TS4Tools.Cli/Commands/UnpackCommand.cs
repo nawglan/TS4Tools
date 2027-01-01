@@ -239,7 +239,7 @@ internal static class UnpackCommand
         if (types is not null)
         {
             foreach (uint type in types.Where(t => !entries.Any(e => e.Key.ResourceType == t)).Order())
-                context.Err.WriteLine($"note: the package holds no resource of type {KeyFormat.Hex32(type)}");
+                context.Note($"the package holds no resource of type {KeyFormat.Hex32(type)}");
             context.Out.WriteLine(string.Create(CultureInfo.InvariantCulture,
                 $"Unpacked {selected.Count} of {entries.Count} resources ({totalBytes:N0} bytes) to {outDir} in {sw.Elapsed.TotalSeconds:F1}s; 'pack' copies the other {entries.Count - selected.Count} from {packagePath}"));
         }
@@ -294,8 +294,8 @@ internal static class UnpackCommand
         }
         if (lines.Count == 0) return;
         await File.WriteAllLinesAsync(listPath, lines, ct).ConfigureAwait(false);
-        context.Err.WriteLine(string.Create(CultureInfo.InvariantCulture,
-            $"note: {lines.Count} SimData file(s) keep the data of the package (.SimData.data), because they have no XML form that gives back the same bytes; {listPath} lists each with the reason"));
+        context.Note(string.Create(CultureInfo.InvariantCulture,
+            $"{lines.Count} SimData file(s) keep the data of the package (.SimData.data), because they have no XML form that gives back the same bytes; {listPath} lists each with the reason"));
     }
 
     /// <summary>The most repair warnings one unpack prints by name; the rest are counted in one line.</summary>

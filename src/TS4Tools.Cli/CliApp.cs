@@ -2,6 +2,7 @@
 // each command documents the legacy code its behaviour follows.
 
 using TS4Tools.Cli.Commands;
+using TS4Tools.FileTable;
 using TS4Tools.Privacy;
 using TS4Tools.Wrappers;
 
@@ -69,7 +70,38 @@ internal sealed record CliContext(TextWriter Out, RedactingTextWriter Err, Cance
     /// </summary>
     public Action<string>? BeforeOutputRename { get; init; }
 
-    public void Warn(string message) => Err.WriteLine("warning: " + message);
+    /// <summary>
+    /// Test seam: finds the game install in place of <see cref="GameInstallLocator.Find()"/> for 'blender' and
+    /// 'morph'. Null (the program) uses the locator. A field of the context, not a static, because the tests run in
+    /// parallel.
+    /// </summary>
+    public Func<GameInstall?>? FindGame { get; init; }
+
+    /// <summary>
+    /// Writes a <c>warning: </c> line. The message can hold a path or a name from a file or the command line, so each
+    /// control or format character of it is written as an escape (<see cref="OneLine"/>).
+    /// </summary>
+    public void Warn(string message) => Err.WriteLine("warning: " + OneLine(message));
+
+    /// <summary>Writes an <c>error: </c> line for a command that reports an error and goes on, or ends with its own
+    /// exit code, with the escapes of <see cref="Warn"/>. An exception that ends a command gets its line in
+    /// <c>CliApp</c>, with the same escapes.</summary>
+    public void Error(string message) => Err.WriteLine("error: " + OneLine(message));
+
+    /// <summary>Writes a <c>note: </c> line, with the escapes of <see cref="Warn"/>.</summary>
+    public void Note(string message) => Err.WriteLine("note: " + OneLine(message));
+
+    /// <summary>
+    /// The text of an <c>error:</c>, <c>warning:</c> or <c>note:</c> line: each control character (a line end, ESC),
+    /// format character (U+202E) and lone surrogate is written as an escape (<see cref="MessageText.Printable"/>), so
+    /// that a text from a file or the command line cannot start a line that looks like another message or send a
+    /// sequence to the terminal. A backslash stays as it is, because it is the separator of a Windows path. A name that
+    /// a message quotes is escaped where it goes into the message, backslash included
+    /// (<c>MessageText.Printable(name)</c>), so that the two characters <c>\n</c> of a name differ from a line end;
+    /// that text has no character left that this method changes, so no text is escaped twice. Text with no such
+    /// character comes back as the same string.
+    /// </summary>
+    public static string OneLine(string message) => MessageText.Printable(message, escapeBackslash: false);
 }
 
 /// <summary>Entry point logic: parses the command name, dispatches and maps errors to exit codes.</summary>
@@ -167,6 +199,13 @@ internal static class CliApp
             BeforeSourceCheck = beforeSourceCheck,
             AfterSimDataRead = afterSimDataRead,
         };
+        return await RunAsync(args, context).ConfigureAwait(false);
+    }
+
+    /// <summary>Runs a command in a context that the caller made (<see cref="CreateContext"/>): a test gives the seams
+    /// of the context there, for example <see cref="CliContext.FindGame"/>.</summary>
+    internal static async Task<int> RunAsync(IReadOnlyList<string> args, CliContext context)
+    {
         try
         {
             return await DispatchAsync(args, context).ConfigureAwait(false);
@@ -254,13 +293,13 @@ internal static class CliApp
         catch (Exception ex) when (ex is CliException or IOException or UnauthorizedAccessException
                                        or PackageFormatException or ResourceFormatException)
         {
-            stderr.WriteLine("error: " + redactor.Redact(ex.Message));
+            stderr.WriteLine("error: " + CliContext.OneLine(redactor.Redact(ex.Message)));
             return ExitCodes.Failure;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             // Anything else (e.g. from a wrapper on malformed data) still honours the documented exit codes.
-            stderr.WriteLine("error: " + redactor.Describe(ex));
+            stderr.WriteLine("error: " + CliContext.OneLine(redactor.Describe(ex)));
             return ExitCodes.Failure;
         }
     }
@@ -280,7 +319,7 @@ internal static class CliApp
     /// </summary>
     private static int UsageError(RedactingTextWriter stderr, string message)
     {
-        stderr.WriteLine("error: " + message);
+        stderr.WriteLine("error: " + CliContext.OneLine(message));
         stderr.WriteLine("Run 'ts4tools --help' for usage.");
         return ExitCodes.Usage;
     }

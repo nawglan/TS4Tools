@@ -109,7 +109,7 @@ internal static class ResourceCommands
         if (read.Repair.IsRepaired)
             context.Warn($"{KeyFormat.Compact(key)}: damaged zlib stream, {read.Repair.Describe()}");
         if (binaryReason is not null)
-            context.Err.WriteLine($"note: the SimData keeps the data of the package (.SimData.data): {binaryReason}");
+            context.Note($"the SimData keeps the data of the package (.SimData.data): {binaryReason}");
         // When the data went to the standard output, the line goes to stderr, so that stdout holds the data only.
         var done = NamesStandardOutput(file) ? (TextWriter)context.Err : context.Out;
         done.WriteLine($"Extracted {KeyFormat.Compact(key)} ({data.Length:N0} bytes) to {file}");
@@ -226,7 +226,7 @@ internal static class ResourceCommands
         }
         // After the save: a failed save converted nothing that the user can use.
         if (convertedXml)
-            context.Err.WriteLine("note: converted 1 SimData file from XML");
+            context.Note("converted 1 SimData file from XML");
         context.Out.WriteLine($"Replaced {KeyFormat.Compact(key)} with {data.Length:N0} bytes from {file} in {target}");
         return ExitCodes.Success;
     }

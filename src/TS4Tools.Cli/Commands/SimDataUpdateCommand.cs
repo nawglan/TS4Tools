@@ -372,22 +372,22 @@ internal static partial class SimDataCommand
         else
         {
             foreach (var spec in run.InputErrors)
-                context.Err.WriteLine($"error: {Quote(context.Redactor.Redact(spec.Path))}: {Printable(context.Redactor.Redact(spec.Error))}");
+                context.Error($"{Quote(context.Redactor.Redact(spec.Path))}: {Printable(context.Redactor.Redact(spec.Error))}");
             if (run.KeyWarning is not null)
                 context.Warn("simdata: " + run.KeyWarning);
             var unreadModuleTuning = new SimDataUnreadModuleTuningSet();
             foreach (var item in items)
                 WriteUpdateText(item, unreadModuleTuning, context);
             foreach (var note in run.Notes)
-                context.Err.WriteLine("note: " + note);
+                context.Note(note);
             WriteUpdateSummary(run, written, context);
         }
 
         if (writeError is not null)
         {
-            context.Err.WriteLine($"error: the write failed: {Printable(writeError)}");
+            context.Error($"the write failed: {Printable(writeError)}");
             foreach (var note in writeNotes)
-                context.Err.WriteLine("note: " + note);
+                context.Note(note);
         }
 
         return blocked || writeError is not null ? ExitCodes.Failure : ExitCodes.Success;
@@ -688,9 +688,9 @@ internal static partial class SimDataCommand
         string source = Quote(result.SimDataSource);
         string errSource = Quote(context.Redactor.Redact(result.SimDataSource));
         if (result.Outcome == SimDataUpdateOutcome.Error)
-            context.Err.WriteLine($"error: {errSource}: {ErrorLineText(result.Error, result.UnreadModuleTuning, unreadModuleTuning, context)}");
+            context.Error($"{errSource}: {ErrorLineText(result.Error, result.UnreadModuleTuning, unreadModuleTuning, context)}");
         if (item.Error is not null)
-            context.Err.WriteLine($"error: {errSource}: {Printable(context.Redactor.Redact(item.Error))}");
+            context.Error($"{errSource}: {Printable(context.Redactor.Redact(item.Error))}");
         foreach (var warning in result.Warnings)
             context.Warn($"{errSource}: {Printable(context.Redactor.Redact(warning))}");
         string verb = item.Written ? "updated" : "would-update";

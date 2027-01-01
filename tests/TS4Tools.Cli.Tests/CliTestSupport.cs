@@ -1,3 +1,4 @@
+using AwesomeAssertions;
 using TS4Tools.Cli.Scan;
 using TS4Tools.Package;
 using TS4Tools.Privacy;
@@ -207,4 +208,24 @@ internal static class ChildProcess
                 process.Kill(entireProcessTree: true);
         }
     }
+}
+
+/// <summary>
+/// Checks of output that must hold no control character. The text of a failure shows the output with each control
+/// character, format character and lone surrogate as <c>&lt;U+XXXX&gt;</c>: 'dotnet test' drops the result of a test
+/// whose failure text holds a raw ESC, so a failure with the raw output would not show up at all.
+/// </summary>
+internal static class ControlText
+{
+    private static bool IsHidden(char c) =>
+        char.IsControl(c) || char.IsSurrogate(c) || CharUnicodeInfo.GetUnicodeCategory(c) == UnicodeCategory.Format;
+
+    /// <summary>The text with each character of <see cref="IsHidden"/> but the line end as <c>&lt;U+XXXX&gt;</c>.</summary>
+    public static string Shown(string text) =>
+        string.Concat(text.Select(c => c != '\n' && IsHidden(c) ? $"<U+{(int)c:X4}>" : c.ToString()));
+
+    /// <summary>Fails when the text has such a character outside its line ends.</summary>
+    public static void ShouldHaveNone(string text) =>
+        text.Replace(Environment.NewLine, "", StringComparison.Ordinal).Where(IsHidden)
+            .Select(c => $"U+{(int)c:X4}").Should().BeEmpty(Shown(text));
 }

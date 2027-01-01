@@ -9,6 +9,7 @@ using TS4Tools.FileTable;
 using TS4Tools.Morphs.Rigs;
 using TS4Tools.Package;
 using TS4Tools.Wrappers;
+using TS4Tools.Wrappers.Hashing;
 
 namespace TS4Tools.Cli;
 
@@ -107,10 +108,16 @@ internal static class PackageSearch
     public static string[] ListPaths(string? list) =>
         list is null ? [] : list.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
 
-    /// <summary>Refuses a path of a list option (<c>--rigs</c>, <c>--base</c>) that does not exist, before any search:
-    /// a search stops at the first hit, so it does not reach every path.</summary>
+    /// <summary>Refuses a list option (<c>--rigs</c>, <c>--base</c>) that names no path (an empty value, or only
+    /// commas and white space), and a path of it that does not exist, before any search: a search stops at the first
+    /// hit, so it does not reach every path. Without the first check, an empty list would search nothing, skip the
+    /// game folder, and end in an error that names no path.</summary>
+    /// <exception cref="UsageException">The option names no path.</exception>
+    /// <exception cref="CliException">A path does not exist.</exception>
     public static void CheckListPaths(ParsedArgs args, string option)
     {
+        if (args.Get(option) is { } list && ListPaths(list).Length == 0)
+            throw new UsageException($"{option} names no path");
         foreach (var path in ListPaths(args.Get(option)))
         {
             if (!Directory.Exists(path) && !File.Exists(path))
@@ -118,9 +125,35 @@ internal static class PackageSearch
         }
     }
 
-    /// <summary>Every package file of each <c>--rigs</c> path.</summary>
-    public static IEnumerable<string> RigsPackages(ParsedArgs args, PackageSources sources) =>
-        ListPaths(args.Get("--rigs")).SelectMany(r => sources.Of(r, "--rigs")).Select(l => l.File);
+    /// <summary>The list options whose paths a search reads.</summary>
+    private static readonly string[] ListOptions = ["--rigs", "--base"];
+
+    /// <summary>
+    /// A rig of the command line (<c>--rig</c> of 'blender export' and 'morph', the <c>&lt;rig&gt;</c> of 'blender
+    /// export-rig'): a key of the rig type in a form of <see cref="KeyFormat.ParseKey"/>, or a rig name, whose key is
+    /// the rig type, group 0 and the FNV-64 hash of the lower-case name (the key of <see cref="MorphRigs.GetRigKey"/>).
+    /// The label of a key is its compact form, and the label of a name is the name.
+    /// </summary>
+    /// <exception cref="UsageException">The text is empty, or it is a key of another type.</exception>
+    public static RigRef ParseRig(string text)
+    {
+        var key = ParseKeyOrName(text, RigResource.TypeId, FnvHash.Fnv64Lower, "rig");
+        return new RigRef(KeyFormat.TryParseKey(text, out _) ? KeyFormat.Compact(key) : MessageText.Printable(text), key);
+    }
+
+    /// <summary>A key in a form that <see cref="KeyFormat.ParseKey"/> accepts, of the type <paramref name="type"/>; any
+    /// other text is a name, with the instance <paramref name="hash"/>(name) and group 0.</summary>
+    /// <exception cref="UsageException">The text is empty, or it is a key of another type.</exception>
+    public static ResourceKey ParseKeyOrName(string text, uint type, Func<string, ulong> hash, string what)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            throw new UsageException($"the {what} is empty");
+        if (!KeyFormat.TryParseKey(text, out var key))
+            return new ResourceKey(type, 0, hash(text));
+        if (key.ResourceType != type)
+            throw new UsageException($"'{text}' is not a {what} key (type {KeyFormat.Hex32(type)})");
+        return key;
+    }
 
     /// <summary>
     /// The rig from <paramref name="first"/> (the package of the clip), then from each <c>--rigs</c> path, or, without
@@ -160,26 +193,35 @@ internal static class PackageSearch
         searched.Add($"the game folder {install.Path}");
         var fromGame = await FindInPackagesAsync(sources.OfGame(install), rig.Key, context, sources).ConfigureAwait(false)
             ?? throw new CliException($"{where} not found in {string.Join(", ", searched)}; {advice}");
-        context.Err.WriteLine($"note: rig {rig.Label} from the game folder {install.Path} ({install.Source})");
+        context.Note($"rig {rig.Label} from the game folder {install.Path} ({install.Source})");
         return (fromGame.Package, fromGame.Data, RigPlace.Game);
     }
 
     /// <summary>
-    /// Every package that the rig search of this run could read: the package files of each <c>--rigs</c> path, and, when the search looked in the game install, every package below it. An output that is
-    /// one of them is refused (<see cref="OutputFiles.CheckNotAnInput"/>), so that no run writes into the game install
-    /// or over a package of <c>--rigs</c>. The list is lazy: the check reads it only for an output that exists, and the
-    /// folders are walked one time in a run (<see cref="PackageSources.Below"/>).
+    /// Refuses an output that is a file that the run reads, or that a search of the run can read: with --force the
+    /// output would replace it. The files are <paramref name="files"/> (the files that the command line names and the
+    /// packages where a search found its data), the package files of each path of <c>--rigs</c> and <c>--base</c> (a
+    /// file, or each <c>*.package</c> below a folder), and, when the run looked for the game install, each
+    /// <c>*.package</c> below it. This is the one rule of the output check of 'blender' and 'morph'. It does not refuse
+    /// another path in the game folder or in a Mods folder. Call it after the searches of the run, so that it knows
+    /// whether the game install was searched. The lists are lazy (<see cref="OutputFiles.CheckNotAnInput"/> reads them
+    /// only for an output that exists), and a folder is walked one time in a run (<see cref="PackageSources.Below"/>).
     /// </summary>
-    public static IEnumerable<string> RigSearchPackages(ParsedArgs args, PackageSources sources)
-    {
-        var packages = RigsPackages(args, sources);
-        return args.Get("--rigs") is null
-            ? packages.Concat(GamePackagesIfSearched(sources))
-            : packages;
-    }
+    /// <exception cref="UsageException">The output is one of the files, or the tool cannot tell.</exception>
+    public static void CheckOutputNotRead(string output, IEnumerable<string> files, ParsedArgs args, PackageSources sources) =>
+        OutputFiles.CheckNotAnInput(output, files.Concat(SearchedPackages(args, sources)));
 
-    private static IEnumerable<string> GamePackagesIfSearched(PackageSources sources)
+    /// <summary>The package files that a search of this run can read, as <see cref="CheckOutputNotRead"/> gives them.</summary>
+    private static IEnumerable<string> SearchedPackages(ParsedArgs args, PackageSources sources)
     {
+        foreach (var option in ListOptions)
+        {
+            foreach (var path in ListPaths(args.Get(option)))
+            {
+                foreach (var listed in sources.Of(path, option))
+                    yield return listed.File;
+            }
+        }
         if (sources.GameSearched && sources.Game is { } install)
         {
             foreach (var listed in sources.OfGame(install))
@@ -293,8 +335,8 @@ internal static class PackageSearch
                         // an empty entry there is no clip, rig or header, and the search goes on.
                         if (asGiven)
                             continue;
-                        context.Err.WriteLine(
-                            $"note: {file} removes {KeyFormat.Compact(key)} (its entry is empty), so the search of its folder stops there: a later package of the folder can only hold the copy that was removed");
+                        context.Note(
+                            $"{file} removes {KeyFormat.Compact(key)} (its entry is empty), so the search of its folder stops there: a later package of the folder can only hold the copy that was removed");
                         return null;
                     }
                     return (file, data.ToArray());

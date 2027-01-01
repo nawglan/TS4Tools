@@ -557,11 +557,11 @@ ts4tools blender check
 ts4tools blender export [<package>] <clip> <out.blend> [--rig <name|key>] [--rigs <path>[,..]] [--force]
 ts4tools blender export-rig <rig> <out.blend> [--rigs <path>[,..]] [--force]
 ts4tools blender import <in.blend> <package> <clip> --output <new.package> [--base <path>[,..]] [--name <clip name>] [--action <name>] [--armature <object>] [--keep-ik] [--force]
-ts4tools morph export-mesh <package> <out.obj|out.ms3d> <group>... [--names <name>[,..]] [--uv-set <n>] [--no-vertex-ids] [--rig <name>] [--rigs <path>[,..]] [--force]
+ts4tools morph export-mesh <package> <out.obj|out.ms3d> <group>... [--names <name>[,..]] [--uv-set <n>] [--no-vertex-ids] [--rig <name|key>] [--rigs <path>[,..]] [--force]
 ts4tools morph add-ids <package> <key>... --output <new.package> [--start <n>] [--force]
 ts4tools morph bgeo <base mesh> <morph mesh> (--name <name> | --key <key>) --output <new.package> [--package <package>] [--mirror] [--ignore-normals] [--force]
 ts4tools morph dmap <base.obj> <morph.obj> (--name <name> | --shape-key <key> --normals-key <key>) --output <new.package> [--package <package>] [--robe-base <obj> --robe-morph <obj>] [--species <s>] [--age-gender <f>[,..]] [--physique <p>] [--size draft|final] [--ignore-normals] [--no-robe-copy-of-skin] [--no-compress] [--force]
-ts4tools morph bonedelta <edits.json> (--name <name> | --key <key>) --output <new.package> [--package <package>] [--unit degrees|radians] [--space local|global] [--rig <name>] [--rigs <path>[,..]] [--force]
+ts4tools morph bonedelta <edits.json> (--name <name> | --key <key>) --output <new.package> [--package <package>] [--unit degrees|radians] [--space local|global] [--rig <name|key>] [--rigs <path>[,..]] [--force]
 ```
 
 `<key>` accepts every `ResourceKey.Parse` form (for example `0x220557DA-0x00000000-0x00000000DEADBEEF`). It also
@@ -2290,10 +2290,19 @@ the line of the MorphMaker form for each one.
 
 #### Output rules
 
-- `--output` is always a new package, and a missing `--output` is a usage error. `--package` and the `<package>` of
-  `add-ids` and `export-mesh` are never changed. An output that is the same file as an input is a usage error. The
-  inputs include each package that the rig search can read: the package files of `--rigs`, or, without `--rigs`,
-  every package below the game folder. So the command never writes into the game install, also with `--force`.
+- `--output` is always a new package, and a missing `--output` is a usage error. An output that is the same file
+  (also through a link) as a file that the run reads, or that its rig search can read, is a usage error, also with
+  `--force`. These files are:
+  - `--package`, the `<package>` of `add-ids` and `export-mesh`, and each mesh or bone file of the action
+    (`<base mesh>`, `<morph mesh>`, `--robe-base`, `--robe-morph`, `<edits.json>`),
+  - each package file of `--rigs`, and each `*.package` below a folder of `--rigs`,
+  - each `*.package` below the game folder, when the run searched the game folder for a rig (`--rig` without
+    `--rigs`).
+
+  So `--package` and the `<package>` of `add-ids` and `export-mesh` are never changed.
+- The tool does not refuse an output in the game folder or in a Mods folder that is not one of those files, for
+  example a new file, or `Resource.cfg`. Give `--output` (and the output of `export-mesh`) a path in a scratch folder,
+  as for `pack` and `replace`.
 - `--package` is opened before any mesh or bone file is read. A file that is no valid package stops the run there.
 - With `--package`, the output is a copy of that package with the new resources. A resource with the same key is
   replaced, and a `note:` line says so:
@@ -2307,10 +2316,11 @@ the line of the MorphMaker form for each one.
   - 0: the output was written.
   - 2, a usage error: an unknown action or option, an option that the action does not use, a missing or wrong value,
     a `--name` that the hash cannot keep, a text that is no key, a key of the wrong type (a GEOM key of `export-mesh`
-    and `add-ids`, `--key`, `--shape-key`, `--normals-key`), a GEOM key that `add-ids` gets twice, a `--names` value
-    that the file cannot hold, or an output that is an input or that the tool cannot tell from an input.
-  - 1: every other error. Examples: a file that does not exist (also a `--rigs` path), a file that cannot be read or is
-    too large, a package that is not valid, a GEOM that the package does not hold or cannot give, a mesh or bone file
+    and `add-ids`, `--key`, `--shape-key`, `--normals-key`, `--rig`), a GEOM key that `add-ids` gets twice, a `--names`
+    value that the file cannot hold, an empty or white-space value or argument, a `--rigs` value that names no path
+    (`--rigs ,`), or an output that is an input or that the tool cannot tell from an input.
+  - 1: every other error. Examples: a file that does not exist (also a `--rigs` path), a folder in place of a mesh or
+    bone file, a file that cannot be read or is too large, a package that is not valid, a GEOM that the package does not hold or cannot give, a mesh or bone file
     that does not read, a build that the library refuses, a rig that is not found, an output that exists without
     `--force`, and a run that you cancel.
 
@@ -2333,7 +2343,7 @@ the line of the MorphMaker form for each one.
 #### export-mesh
 
 `morph export-mesh <package> <out.obj|out.ms3d> <group>... [--names <name>[,..]] [--uv-set <n>] [--no-vertex-ids]
-[--rig <name>] [--rigs <path>[,..]]` writes GEOMs of a package to a mesh file. The extension of the output gives the
+[--rig <name|key>] [--rigs <path>[,..]]` writes GEOMs of a package to a mesh file. The extension of the output gives the
 format.
 
 - Each `<group>` is one group of the file: a GEOM key, or GEOM keys joined with `+` (a body and a head). The export
@@ -2425,7 +2435,7 @@ Wrote dmap.package: DB43E069:00000000:F39EE78C2A260E2A (shape), DB43E069:0000000
 #### bonedelta
 
 `morph bonedelta <edits.json> (--name <name> | --key <key>) --output <new.package> [--package <package>]
-[--unit degrees|radians] [--space local|global] [--rig <name>] [--rigs <path>[,..]]` builds a bone delta from the
+[--unit degrees|radians] [--space local|global] [--rig <name|key>] [--rigs <path>[,..]]` builds a bone delta from the
 bones of a JSON file.
 
 - The defaults are radians and global space, as in MorphMaker. Global space turns the values of each bone by the
@@ -2469,7 +2479,9 @@ Wrote bond.package: 0355E0A6:00000000:885D8E6A7E5A7430, 2 adjustments
 
 #### The rig
 
-`--rig` names the rig. The search is the one of `blender export-rig`, with the same notes, warnings and errors:
+`--rig` names the rig, by its name (`auRig`) or by its key (`8EAF13DE:00000000:D057FCC534C1BCBB`), as the `--rig`
+of `blender export`. A key of another type is a usage error. The search is the one of `blender export-rig`, with the
+same notes, warnings and errors:
 
 - The rig is looked for in each `--rigs` path in turn. A package file is read as it is. The packages of a folder are
   read in the order of the game (`ClipHeader.package`, then `*DeltaBuild*.package`, then `*FullBuild*.package`, then
@@ -2477,7 +2489,7 @@ Wrote bond.package: 0355E0A6:00000000:885D8E6A7E5A7430, 2 adjustments
 - Without `--rigs`, the rig comes from the packages of the game folder, in the same order. The folder is
   `TS4TOOLS_GAME_DIR`, else the Steam library, the EA app entry or the default folder. A `note:` line names it:
   `note: rig auRig from the game folder <game> (TS4TOOLS_GAME_DIR)`. With `--rigs`, the game folder is not searched.
-- `--rigs` without `--rig` is a usage error. A `--rigs` path that does not exist is an error (exit 1), and so is a rig
+- `--rigs` without `--rig` is a usage error, and so is a `--rigs` value that names no path. A `--rigs` path that does not exist is an error (exit 1), and so is a rig
   that no searched package holds: `error: rig auRig (8EAF13DE:00000000:D057FCC534C1BCBB) not found in the game folder
   <game>; give --rigs <path> or set TS4TOOLS_GAME_DIR`.
 - A package that cannot be read gets a `warning:` line, and the search goes on. An empty entry in a package of a folder
@@ -2533,6 +2545,7 @@ The builders keep the differences that the library sections list (for example th
 - A mesh file that the command reads has at most 512 MiB, and a bone file at most 16 MiB. The limit holds also for a
   file that reports no length (a pipe): the command reads one byte past the limit at most and then stops with an
   error that names the file.
+- A named pipe (FIFO) with no writer makes the run wait. Ctrl+C ends that wait with `error: cancelled`.
 - `bgeo --key` and `bonedelta --key` were added for a test in the game. No resource that they wrote was loaded in the
   game.
 
