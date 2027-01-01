@@ -774,7 +774,10 @@ Decision:
     case of no rotation. `BoneDeltaBuilder.ToAdjustment` writes (x, y, z, w - 1) with w at or above 0, and `ToEdit`
     adds 1 to W, and reads a quaternion of unit length as it is (10 game adjustments, all with the scale 1, and the
     files of MorphMaker). Through `ToEdit` and `ToAdjustment`, each of the 62 comes back within 1e-6. The BOND
-    writer still stores what an adjustment holds.
+    writer still stores what an adjustment holds. A test in the game agrees (2027-01-01, game 1.130.87.1220): a
+    BOND of the builder that turns the eyes by 38 degrees, under the key of the game file that turns them by 12.7,
+    showed the larger tilt. The same rotation as a unit quaternion showed a smaller tilt, as (x, y, z, w - 1)
+    predicts (about 19 degrees). The screenshots show different Sims, so the angles are estimates.
   - The version of a name map. s4pi refuses a version other than 1, and MorphMaker reads any version with the same
     layout. The reader does the same and keeps the version. All game and sample mod name maps have version 1.
   - A name map with a repeated hash. s4pi refuses it, because it holds a dictionary, and MorphMaker keeps both

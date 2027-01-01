@@ -2280,8 +2280,12 @@ Limits:
 - The MS3D input of the blend geometry builder has tests with values worked out by hand and no golden value.
 - One test in the game (2027-01-01, macOS, game 1.130.87.1220) loaded a file of each kind under the key of a game
   file: a blend geometry (the nose tip moved forward), a pair of deformer maps (wide hips) and a bone delta of scales
-  with no rotation (a wide nose). The game showed each change. No bone delta with a rotation, no map with a robe
-  channel of its own and no file under a new key with a Sim modifier was seen in the game.
+  with no rotation (a wide nose). The game showed each change. A second test that day loaded a bone delta with a
+  rotation under the key of the game file that tilts the eyes: 38 degrees where the game file holds 12.7. The game
+  showed the larger tilt, the same for both eyes. The same rotation as a unit quaternion gave a smaller tilt (the
+  form of the game reads it as about 19 degrees). The three screenshots show three different Sims, so the angles
+  are estimates. No map with a robe channel of its own and no file under a new key with a Sim modifier was seen in
+  the game.
 - A file of MorphMaker that differs from the result of a builder for the same input and options is a reason for a new
   look.
 
@@ -2617,8 +2621,12 @@ The builders keep the differences that the library sections list (for example th
 - Tests compare the builders with the code of MorphMaker on made-up meshes, and `tests/TS4Tools.Cli.Tests/MorphCommandTests.cs` runs the actions.
 - One test in the game (2027-01-01, macOS, game 1.130.87.1220) loaded a file of each kind under the key of a game
   file: a blend geometry (the nose tip moved forward), a pair of deformer maps (wide hips) and a bone delta of scales
-  with no rotation (a wide nose). The game showed each change. No bone delta with a rotation, no map with a robe
-  channel of its own and no file under a new key with a Sim modifier was seen in the game. The files came from this command
+  with no rotation (a wide nose). The game showed each change. A second test that day loaded a bone delta with a
+  rotation under the key of the game file that tilts the eyes: 38 degrees where the game file holds 12.7. The game
+  showed the larger tilt, the same for both eyes. The same rotation as a unit quaternion gave a smaller tilt (the
+  form of the game reads it as about 19 degrees). The three screenshots show three different Sims, so the angles
+  are estimates. No map with a robe channel of its own and no file under a new key with a Sim modifier was seen in
+  the game. The files came from this command
   (`--key`, `--shape-key`, `--normals-key`). No MS3D file that it wrote was opened in MilkShape 3D.
 - The sample commands above ran on a head GEOM of `ClientFullBuild0.package` and on made-up edits. The edits are no
   real morph.

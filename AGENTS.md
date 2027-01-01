@@ -499,8 +499,8 @@ Limits:
 
 - Tests compare the builders with the code of MorphMaker on made-up meshes. One test in the game (2027-01-01, macOS)
   showed the change of a blend geometry, a pair of deformer maps and a bone delta of scales that this command made
-  under keys of game files. A bone delta with a rotation was not seen in the game, and no MS3D file that the command
-  wrote was opened in MilkShape 3D.
+  under keys of game files. A second test that day showed a bone delta with a rotation (the eyes, turned by 38
+  degrees). No MS3D file that the command wrote was opened in MilkShape 3D.
 - `docs/agent-guide.md`, "morph", has every option, message and rule, the bone file and the differences from MorphMaker.
 
 ### Typed edits (library script)
