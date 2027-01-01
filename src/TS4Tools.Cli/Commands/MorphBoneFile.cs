@@ -11,7 +11,7 @@
 //   mistake (a copied entry whose bone was not changed), and one entry holds all the values of a bone. No BOND with
 //   two adjustments for one bone was tried in the game.
 // - A file with no bone is refused. MorphMaker can save a BOND with no adjustment when the user deletes every row
-//   (BOND_dataGridView_CellClick, lines 145-155, and SaveBone, line 217). Reason: a BOND with no adjustment moves no
+//   (BOND_dataGridView_CellClick, lines 145-157, and SaveBone, line 217). Reason: a BOND with no adjustment moves no
 //   bone, so such a file is most likely a mistake.
 // - The file has at most 16 MiB and at most 10,000 bones (the most that the BOND reader takes). MorphMaker has no such
 //   limit. Reason: the tool reads the whole file into memory, and a BOND with more adjustments does not read back.

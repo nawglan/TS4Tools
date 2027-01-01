@@ -16,8 +16,8 @@
 //   not fall (some group has fewer vertices than the next one), the groups are sorted by their vertex count, most
 //   first. MorphMesh holds no file name, so the builder takes a mesh with no texture coordinate on any vertex as an
 //   OBJ mesh (the MS3D import gives each vertex one).
-// - Lines 213-226: the two meshes need the same number of groups, and each pair of groups the same number of vertices.
-// - Lines 227-322: each group becomes one of the four LODs. The blend map has one entry for each vertex ID from the
+// - Lines 215-229: the two meshes need the same number of groups, and each pair of groups the same number of vertices.
+// - Lines 230-312: each group becomes one of the four LODs. The blend map has one entry for each vertex ID from the
 //   lowest ID of the base group to the highest, in ID order; an ID that no vertex has gives an entry with no flag.
 //   For each vertex of the base group (in vertex order, not ID order) the builder looks for the vertex of the morph
 //   group with the same ID (the vertex with the same index when the IDs agree there, else the first vertex that has
@@ -26,7 +26,7 @@
 //   is stored first, then a normal delta, each as a BlendVector. The entry of the vertex gets the flags and the
 //   difference between the index of its first vector and the index of the vector before it (the vector index of the
 //   LOD before, plus the number of vectors of that LOD at the start of each LOD).
-// - Lines 328-336: the key is type 0x067CAA11, group 0 and the instance FNV-64(name) | 0x8000000000000000; the
+// - Lines 315-319: the key is type 0x067CAA11, group 0 and the instance FNV-64(name) | 0x8000000000000000; the
 //   resource is ContexData version 3 with that key as its only public key, BGEO version 0x600 and four LODs. A
 //   LOD that no group fills is written as (0, 0, 0) (BGEO.cs lines 184, 267-272).
 //
@@ -54,7 +54,7 @@
 //   Array.IndexOf, and sorted X values in place of the scan: the same results in less time.
 // - A MorphBuildProgress report and the CancellationToken in place of the wait label and the form thread.
 // - MorphMaker saves the file itself (WriteBgeoFile); the builder returns the resource, and the caller writes it.
-// - The check "the morphed mesh does not have normals" (lines 175-179) is made by the OBJ import, which refuses a
+// - The check "the morphed mesh does not have normals" (lines 176-179) is made by the OBJ import, which refuses a
 //   face corner with no normal.
 
 using TS4Tools.Wrappers.CasPartResource;
@@ -130,7 +130,7 @@ public static class BlendGeometryBuilder
         }
         CheckItems(baseMesh, "base", nameof(baseMesh));
         CheckItems(morphMesh, "morph", nameof(morphMesh));
-        // Source: MakeBGEO.cs lines 138-142. The name gives the blend geometry its instance (MorphNames gives the
+        // Source: MakeBGEO.cs lines 137-141. The name gives the blend geometry its instance (MorphNames gives the
         // planned difference from legacy).
         if (options.Key is null)
             MorphNames.Check(options.MorphName!, "a blend geometry", nameof(options));
@@ -161,7 +161,7 @@ public static class BlendGeometryBuilder
         var baseGroups = baseMesh.Groups;
         var morphGroups = SortedMorphGroups(baseMesh, morphMesh);
 
-        // Source: MakeBGEO.cs lines 213-218. Planned difference from legacy: the release of MorphMaker has no check
+        // Source: MakeBGEO.cs lines 215-221. Planned difference from legacy: the release of MorphMaker has no check
         // here and fails with an IndexOutOfRangeException, and the check of the later commit (6893e519) does not give
         // the counts. The message gives both counts and says what the morph mesh must hold. The count is the one of the
         // file: the fix of the groups drops an empty first group only when it makes the counts equal.
@@ -187,7 +187,7 @@ public static class BlendGeometryBuilder
         while (state.Lods.Count < LodCount)
             state.Lods.Add(new BlendGeometryLod(0, 0, 0));
 
-        // Source: MakeBGEO.cs lines 328-336 and FNV.cs lines 77-88. The size of the object that MakeBGEO.cs line 328
+        // Source: MakeBGEO.cs lines 315-319 and FNV.cs lines 77-88. The size of the object that MakeBGEO.cs line 315
         // computes is the size of the body that BlendGeometryResource writes.
         // A key of the options is taken as it is (BlendGeometryBuildOptions gives the planned difference from legacy).
         var key = options.Key ?? new ResourceKey(BlendGeometryResource.TypeId, 0,
@@ -223,7 +223,7 @@ public static class BlendGeometryBuilder
             }
         }
 
-        // Planned difference from legacy: MakeBGEO.cs line 199 uses List.Sort (GEOM.CompareTo, more vertices first),
+        // Planned difference from legacy: MakeBGEO.cs line 201 uses List.Sort (GEOM.CompareTo, more vertices first),
         // which is not stable for 3 groups or more than 16. A stable sort keeps the order of groups of one size.
         return sort ? [.. groups.OrderByDescending(g => g.Vertices.Count)] : groups;
     }
@@ -232,7 +232,7 @@ public static class BlendGeometryBuilder
     private static bool IsObjMesh(MorphMesh mesh) =>
         mesh.Groups.All(g => g.Vertices.All(v => v.TextureCoordinate is null));
 
-    // Source: MakeBGEO.cs lines 227-322.
+    // Source: MakeBGEO.cs lines 230-312.
     private static void BuildGroup(
         BuildState state, int groupIndex, MorphMesh baseMesh, MorphMeshGroup baseGroup, MorphMesh morphMesh,
         MorphMeshGroup morphGroup, BlendGeometryBuildOptions options, CancellationToken ct)
@@ -244,7 +244,7 @@ public static class BlendGeometryBuilder
             throw Error($"{MessageText.Group(number, baseGroup.Name)} of the base mesh has {MessageText.Count(count, "vertex", "vertices")} and {MessageText.Group(number, morphGroup.Name)} of the morph mesh has {MessageText.Count(morphGroup.Vertices.Count, "vertex", "vertices")}; the two groups of one LOD must have the same number of vertices");
 
         // MorphMaker reads vertID[0] in minVertexID (GEOM.cs lines 372-382), which throws for no vertex and for a
-        // GEOM with no vertex ID (GEOMsFromOBJ gives it an empty array, line 1160).
+        // GEOM with no vertex ID (GEOMsFromOBJ gives it an empty array, line 1162).
         if (count == 0)
             throw Error($"{MessageText.Group(number, baseGroup.Name)} of the base mesh has no vertex");
         if (!baseMesh.HasVertexIds)
@@ -295,7 +295,7 @@ public static class BlendGeometryBuilder
 
             if (mirrorIndex is not null && basePos.X < 0)
             {
-                // The last vertex that matches wins (no break in MakeBGEO.cs lines 260-274). Each match must have a
+                // The last vertex that matches wins (no break in MakeBGEO.cs lines 258-276). Each match must have a
                 // partner: MorphMaker reads getPosition(-1) for none, and the IDs of a morph mesh that has none.
                 mirrorIndex.Find(new Vector3(-basePos.X, basePos.Y, basePos.Z), matches);
                 int last = -1;

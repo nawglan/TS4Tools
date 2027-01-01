@@ -12,7 +12,7 @@ namespace TS4Tools.Morphs.Deformers;
 /// <remarks>
 /// Source: legacy_references/TS4MorphMaker/src/MakeDMAP.cs lines 447-482 and 811-816. MorphMaker also has a size Large
 /// (1024 x 2048 for a human, 1024 x 1024 for a pet) in MakeMap, but its form offers only Small and Medium: the radio
-/// button of Large is commented out (lines 359-363), so MorphMaker never makes such a map. This enum leaves it out,
+/// button of Large is commented out (lines 360-363), so MorphMaker never makes such a map. This enum leaves it out,
 /// so that the builder makes no map of a size that MorphMaker does not make (DECISIONS.md D-0026).
 /// </remarks>
 public enum DeformerMapSize

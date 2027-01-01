@@ -1,9 +1,9 @@
-// Source: legacy_references/TS4MorphMaker/src/MakeBGEO.cs lines 130-160 and 208-209 (the morph name box, the
+// Source: legacy_references/TS4MorphMaker/src/MakeBGEO.cs lines 137-141, 238 and 282 (the morph name box, the
 // mirror check box BGEOmirror_checkBox and the check box NoNormalsBGEO_checkBox of the BGEO page).
 // Planned difference from legacy: MorphMaker reads the three values from controls of the form; a library takes them
 // in this value.
 // Planned difference from legacy: MorphMaker always names the morph and so always gives the key of the name (group 0,
-// MakeBGEO.cs lines 328-336). These options can take the key itself, of any group and instance, so that a new blend
+// MakeBGEO.cs lines 316-317). These options can take the key itself, of any group and instance, so that a new blend
 // geometry can take the place of one of the game (or of a mod) with the key that it has, for a test in the game.
 
 using TS4Tools.Wrappers.CasPartResource;

@@ -1,4 +1,4 @@
-// Source: legacy_references/TS4MorphMaker/src/MakeBGEO.cs lines 138-142 and 328-336, and MakeBoneDelta.cs lines
+// Source: legacy_references/TS4MorphMaker/src/MakeBGEO.cs lines 137-141 and 316-317, and MakeBoneDelta.cs lines
 // 271-281: MorphMaker refuses an empty name only, and hashes the name with FNV.cs lines 77-88.
 // Planned difference from legacy: MorphMaker takes a name with a char outside printable ASCII. The hash lower-cases the
 // name and encodes it as ASCII, and no char above U+007F stays itself there: U+212A (the Kelvin sign) becomes 'k' in

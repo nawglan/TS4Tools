@@ -35,7 +35,7 @@
 //   its key to --rig.
 // - The output follows the rules of the other commands of the tool: --output has no default, an existing output needs
 //   --force, and an output that is an input is refused. MorphMaker proposes a file name in its save dialog (for
-//   example S4_067CAA11_00000000_<instance>_<name>, MakeBGEO.cs line 322 and MakeBoneDelta.cs line 291), and the
+//   example S4_067CAA11_00000000_<instance>_<name>, MakeBGEO.cs line 323 and MakeBoneDelta.cs line 291), and the
 //   dialog asks before it replaces a file (OverwritePrompt, Form1.cs line 420 and the other Write methods).
 // - export-mesh names the groups TS4Mesh_lod0 to TS4Mesh_lod3, where MorphMaker names the head groups TS4Head_lod0 to
 //   TS4Head_lod3 (MakeBGEO.cs lines 109 and 115), because the command exports any GEOM, not only a head. The names
@@ -48,7 +48,7 @@
 //   MorphMaker"). So the tool has no rig of its own to choose, and the user names the rig (--rig) and where to find it
 //   (--rigs, or the game install).
 // - export-mesh --uv-set takes any whole number from 0 (MorphCommandLine.ParseWholeNumber). The form offers UV0 and UV1
-//   only (Form1.Designer.cs lines 1349-1365), and MakeBGEO.cs lines 109 and 114 pass 0 or 1. For a GEOM that has no
+//   only (Form1.Designer.cs lines 1349-1365), and MakeBGEO.cs lines 108 and 114 pass 0 or 1. For a GEOM that has no
 //   such UV set the export stops (exit 1) with a message of the library that names the GEOM and the group and gives
 //   the UV sets that the GEOM has (for example "has no UV set with the index 2: its 2 UV sets have the indices 0 to
 //   1"). MorphMaker tests a set with GEOM.hasUVset (GEOM.cs lines 542-545).
@@ -96,7 +96,7 @@
 // - dmap --species: Human (DmapHuman_RadioButton is checked, Form1.Designer.cs line 879).
 // - dmap --age-gender: teen, young adult, adult, elder and female for Human (Form1.cs lines 182-183 check the boxes
 //   "Adult" and "Female", and the box "Adult" gives the four ages, MakeDMAP.cs line 342). For another species, the
-//   same four ages with male and female: a species button runs Set_DMapSpecies (MakeDMAP.cs lines 200-244), which
+//   same four ages with male and female: a species button runs Set_DMapSpecies (MakeDMAP.cs lines 224-244), which
 //   unchecks and disables Infant and Toddler and checks Male and Female. So for another species than Human,
 //   --age-gender with Infant or Toddler is a usage error (MorphCommandLine.ParseAgeGender).
 // - dmap --physique: Ignore (Form1.cs line 184 selects item 9 of the list of Physiques).
