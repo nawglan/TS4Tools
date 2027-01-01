@@ -8,7 +8,7 @@ namespace TS4Tools.Cli.Tests;
 
 /// <summary>
 /// A usage error of 'morph' is found before the run touches the file system: each action parses all of its command
-/// line first (<c>MorphCommand.Parse...</c>), and only then checks the output and reads a file. The table puts each
+/// line first (<c>MorphCommandLine.Parse...</c>), and only then checks the output and reads a file. The table puts each
 /// usage error of each action that a command line can give (one command line for each usage message of
 /// MorphCommandLine.cs and of the helpers that it calls) together with each run failure that can be there at the same
 /// time: the output exists without --force, the folder of the output does not exist, the input file does not exist,
@@ -89,6 +89,9 @@ public partial class MorphUsageOrderTests
         ("dmap", "B|M|--name|n|--output|O.package|--package|P|--robe-base|B|--robe-morph|M|--no-robe-copy-of-skin", "--no-robe-copy-of-skin is for maps"),
         ("dmap", "B|M|--name|n|--output|O.package|--package|P|--species|Fish", "--species: 'Fish' is not a name"),
         ("dmap", "B|M|--name|n|--output|O.package|--package|P|--age-gender|Adult,Old", "--age-gender: 'Old' is not a name"),
+        ("dmap", "B|M|--name|n|--output|O.package|--package|P|--species|Dog|--age-gender|Infant", "Infant and Toddler are for a Human map, not for --species Dog"),
+        ("dmap", "B|M|--name|n|--output|O.package|--package|P|--species|cat|--age-gender|Adult,Toddler", "Infant and Toddler are for a Human map, not for --species Cat"),
+        ("dmap", "B|M|--name|n|--output|O.package|--package|P|--species|Horse|--age-gender|Infant,Toddler,Male", "Infant and Toddler are for a Human map, not for --species Horse"),
         ("dmap", "B|M|--name|n|--output|O.package|--package|P|--physique|Round", "--physique: 'Round' is not a name"),
         ("dmap", "B|M|--name|n|--output|O.package|--package|P|--size|huge", "--size must be draft or final"),
         ("dmap", "B||--name|n|--output|O.package|--package|P", "argument 2 of 'morph dmap' is empty"),
@@ -163,11 +166,13 @@ public partial class MorphUsageOrderTests
     [GeneratedRegex(@"\b(File|Directory|DriveInfo|FileStream|FileInfo|DirectoryInfo|StreamReader|StreamWriter|OutputFiles|PackageFiles|DbpfPackage|FileIdentity|LimitedFile|TemporaryFile|GameInstallLocator)\s*\.|\bnew\s+(FileStream|FileInfo|DirectoryInfo|DriveInfo|StreamReader|StreamWriter|BinaryReader|BinaryWriter)\b|\bPath\s*\.\s*(GetFullPath|Exists)\b|\bEnvironment\s*\.\s*(CurrentDirectory|GetFolderPath)\b|\b(CheckListPaths|CheckOutputNotRead|PackageSources|GameInstallLocator|FindGame|NoGameFolder\w*)\b|\bawait\b")]
     private static partial Regex FileSystemUse();
 
+    /// <summary>The source of the parse phase, MorphCommandLine.cs.</summary>
+    private static string ParsePhaseFile() => Path.Combine(SourceRoot(), "src", "TS4Tools.Cli", "Commands", "MorphCommandLine.cs");
+
     [Fact]
     public void TheParsePhase_UsesNoFileSystem()
     {
-        string file = Path.Combine(SourceRoot(), "src", "TS4Tools.Cli", "Commands", "MorphCommandLine.cs");
-        var lines = File.ReadAllLines(file);
+        var lines = File.ReadAllLines(ParsePhaseFile());
         lines.Should().Contain(l => l.Contains("internal static Request Parse(ParsedArgs args, CliContext context)", StringComparison.Ordinal));
         List<string> violations = [];
         for (int i = 0; i < lines.Length; i++)
@@ -181,48 +186,391 @@ public partial class MorphUsageOrderTests
         violations.Should().BeEmpty("the first phase of 'morph' (MorphCommandLine.cs) touches no file, so that a usage error comes first");
     }
 
-    /// <summary>A call of the form <c>Class.Method(</c>, with an optional list of type arguments.</summary>
-    [GeneratedRegex(@"\b([A-Z]\w*\.\w+)\s*(?:<[^>()]*>)?\s*\(")]
-    private static partial Regex QualifiedCall();
+    /// <summary>
+    /// The parse phase is a class of its own: the file declares nothing <c>partial</c>, so it cannot add code to
+    /// <c>MorphCommand</c> and it is not nested in it. A member of <c>MorphCommand</c> (<c>CheckRunOutput</c>,
+    /// <c>ReadMeshFileAsync</c>) then cannot be called by its simple name: such a call does not compile, and a call
+    /// with the class name is a qualified call, which <see cref="TheParsePhase_CallsOnlyHelpersThatTouchNoFile"/>
+    /// checks. A <c>using static</c> would bring back simple names of another class, so the file has none.
+    /// </summary>
+    [Fact]
+    public void TheParsePhase_IsAClassOfItsOwn_WithNoUsingStatic()
+    {
+        string code = CodeOnly(File.ReadAllText(ParsePhaseFile()));
+        code.Should().Contain("internal static class MorphCommandLine");
+        PartialOrUsingStatic().Matches(code).Select(m => m.Value).Should().BeEmpty(
+            "MorphCommandLine.cs is not a part of another class and imports no members of another class");
+    }
+
+    /// <summary>The word <c>partial</c>, or a <c>using static</c> directive.</summary>
+    [GeneratedRegex(@"\bpartial\b|\busing\s+static\b")]
+    private static partial Regex PartialOrUsingStatic();
 
     /// <summary>
-    /// The calls of the parse phase to code outside MorphCommandLine.cs. Each one was read and touches no file: it
-    /// works on text, numbers or names only. A new call fails the test until a reader checks the called code and adds
-    /// it here. Calls on a variable that starts with a lower-case letter (<c>args.Get</c>) are not matched: they go to
-    /// <c>ParsedArgs</c>, which holds the text of the command line.
+    /// A call whose name follows a chain of names and dots: <c>Class.Method(</c>, <c>MorphCommand.Spec.Flags.Concat(</c>,
+    /// <c>args.Get(</c>, <c>string.Join(</c>, with an optional list of type arguments. The chain starts after a
+    /// character that is not a letter, a digit, '_' or '.', so the whole chain is captured.
+    /// </summary>
+    [GeneratedRegex(@"(?<![\w.])((?:\w+\s*\.\s*)+\w+)\s*(?:<[^<>()]*(?:<[^<>()]*>[^<>()]*)*>)?\s*\(")]
+    private static partial Regex QualifiedCall();
+
+    /// <summary>A call of a member of the value of an expression: <c>(a ?? b).ToLowerInvariant(</c>,
+    /// <c>p.Skip(3).Select(</c>, <c>x!.Trim(</c>.</summary>
+    [GeneratedRegex(@"[)\]!]\s*\??\.\s*(\w+)\s*(?:<[^<>()]*(?:<[^<>()]*>[^<>()]*)*>)?\s*\(")]
+    private static partial Regex MemberCallOnValue();
+
+    /// <summary>A call by a simple name, <c>Method(</c> or <c>Method&lt;T&gt;(</c>: a name that no '.' comes
+    /// before.</summary>
+    [GeneratedRegex(@"(?<![\w.])([A-Za-z_]\w*)\s*(?:<[^<>()]*(?:<[^<>()]*>[^<>()]*)*>)?\s*\(")]
+    private static partial Regex SimpleCall();
+
+    /// <summary>An object creation with a type name: <c>new UsageException(</c>, <c>new List&lt;string&gt;()</c>,
+    /// <c>new T {</c>. A target-typed <c>new(</c> has no type name and makes the type of its target.</summary>
+    [GeneratedRegex(@"\bnew\s+([A-Za-z_][\w.]*)\s*(?:<[^<>()]*(?:<[^<>()]*>[^<>()]*)*>)?\s*[({\[]")]
+    private static partial Regex Creation();
+
+    /// <summary>A method or record declaration of the file: the name before the list of parameters.</summary>
+    [GeneratedRegex(@"\b(?:static|record|abstract|sealed)\s+(?:[\w<>\[\]?,.() ]+?\s+)?([A-Za-z_]\w*)\s*(?:<[^<>()]*>)?\s*\(")]
+    private static partial Regex Declaration();
+
+    /// <summary>
+    /// The calls of the parse phase to code outside MorphCommandLine.cs, as the whole chain of <see cref="QualifiedCall"/>.
+    /// Each one was read and touches no file: it works on text, numbers or names only. A new call fails the test until
+    /// a reader checks the called code and adds it here. <c>MorphCommand.ActionOptions</c> and
+    /// <c>MorphCommand.Spec</c> are fields (a dictionary and the command spec), read with the class name; no method
+    /// of <c>MorphCommand</c> is on the list. Of <c>args</c> (<c>ParsedArgs</c>, the text of the command line) the
+    /// list holds <c>Get</c> and <c>Has</c>. Of <c>context</c> (<c>CliContext</c>) it holds
+    /// <c>context.Redactor.Redact</c> only: the other members of a context write to stderr or find the game
+    /// (<c>FindGame</c>, which <see cref="FileSystemUse"/> refuses too).
     /// </summary>
     private static readonly string[] AllowedCalls =
     [
-        "ActionOptions.TryGetValue", "BoneDeltaBuilder.InstanceOf", "Enum.GetValues", "Flags.Concat",
-        "GeomMeshExporter.CheckGroupNames", "KeyFormat.Compact", "KeyFormat.Hex32", "KeyFormat.ParseKey",
-        "MessageText.Printable", "MorphNames.Check", "PackageSearch.CheckListNamesPath", "PackageSearch.ParseRig",
-        "Path.GetExtension", "Redactor.Redact",
+        "args.Get", "args.Has", "BoneDeltaBuilder.InstanceOf", "context.Redactor.Redact", "Enum.GetValues",
+        "GeomMeshExporter.CheckGroupNames", "int.TryParse", "KeyFormat.Compact", "KeyFormat.Hex32", "KeyFormat.ParseKey",
+        "MessageText.Printable", "MorphCommand.ActionOptions.TryGetValue", "MorphCommand.Spec.Flags.Concat",
+        "MorphNames.Check", "PackageSearch.CheckListNamesPath", "PackageSearch.ParseRig", "Path.GetExtension",
+        "string.Create", "string.Equals", "string.IsNullOrWhiteSpace", "string.Join",
     ];
 
+    /// <summary>
+    /// The methods of text, lists, keys and enum values that the parse phase calls on a local value (a variable or a
+    /// parameter that is not <c>args</c> or <c>context</c>) or on the value of an expression. They work on the value
+    /// in memory only. The locals of the parse phase hold text, numbers, keys, lists and enum values: a local of
+    /// another type needs a call or a <c>new</c> that makes it, and each of those is checked.
+    /// </summary>
+    private static readonly string[] AllowedValueMethods =
+    [
+        "Any", "Concat", "Contains", "Count", "EndsWith", "FirstOrDefault", "GroupBy", "Select", "Skip", "Split",
+        "ToArray", "ToList", "ToLowerInvariant", "ToString", "Where",
+    ];
+
+    /// <summary>The types that the parse phase makes with <c>new</c>, besides the records of the file: the
+    /// exception of a usage error. A target-typed <c>new(...)</c> has no type name: its type is the declared type of
+    /// the target (a <c>ResourceKey</c>, the return type of MapKey).</summary>
+    private static readonly string[] AllowedCreations = ["UsageException"];
+
+    /// <summary>The keywords that a '(' can follow, which a simple call pattern matches but which are no call
+    /// (<c>var (a, b) = ...</c> is a deconstruction, <c>static (string, int) Name(</c> a tuple type).</summary>
+    private static readonly string[] Keywords =
+    [
+        "if", "switch", "nameof", "typeof", "when", "catch", "using", "lock", "foreach", "while", "for", "return",
+        "throw", "new", "default", "sizeof", "is", "and", "or", "not", "in", "out", "await", "var", "static",
+    ];
+
+    /// <summary>
+    /// Every call of the parse phase is on a list of calls that were read and touch no file. The file (with no
+    /// comment and no text of a string or char literal, <see cref="CodeOnly"/>) has four kinds of call, and each kind
+    /// is checked:
+    /// <list type="bullet">
+    /// <item>A call after a chain of names (<see cref="QualifiedCall"/>): the whole chain is on <see cref="AllowedCalls"/>,
+    /// unless its first name starts with a lower-case letter and is not <c>args</c>, <c>context</c> or a keyword type
+    /// (<c>string</c>, <c>int</c>): that is a local value, and the last name (the method) is on
+    /// <see cref="AllowedValueMethods"/>.</item>
+    /// <item>A call of a member of the value of an expression (<see cref="MemberCallOnValue"/>): the method is on
+    /// <see cref="AllowedValueMethods"/>.</item>
+    /// <item>A call by a simple name (<see cref="SimpleCall"/>): the file declares a method or a record of that name,
+    /// or the name is a keyword. A name that the file does not declare fails, also when it is the name of a method of
+    /// MorphCommand: such a call does not compile anyway, because the file is not a part of MorphCommand
+    /// (<see cref="TheParsePhase_IsAClassOfItsOwn_WithNoUsingStatic"/>).</item>
+    /// <item>An object creation with a type name (<see cref="Creation"/>): the type is a record of the file or on
+    /// <see cref="AllowedCreations"/>.</item>
+    /// </list>
+    /// Not checked: a member access with no call (a field or a property, for example <c>MorphCommand.Spec.ValueOptions</c>
+    /// and <c>args.Positionals</c>; MorphCommand has fields and no property with code), an operator, a conversion, and
+    /// a delegate that is passed as a value (<c>Select(ParseGroup)</c>: the name is a method of the file). A lambda
+    /// body is code of the file and is checked as such.
+    /// </summary>
     [Fact]
     public void TheParsePhase_CallsOnlyHelpersThatTouchNoFile()
     {
-        string file = Path.Combine(SourceRoot(), "src", "TS4Tools.Cli", "Commands", "MorphCommandLine.cs");
+        string code = CodeOnly(File.ReadAllText(ParsePhaseFile()));
+        var declared = Declaration().Matches(code).Select(m => m.Groups[1].Value).ToHashSet(StringComparer.Ordinal);
+        declared.Should().Contain(["Parse", "ParseDeformerMap", "LibraryText", "ExportMeshRequest"]);
+        var records = RecordNames().Matches(code).Select(m => m.Groups[1].Value).ToHashSet(StringComparer.Ordinal);
+        records.Should().Contain("DeformerMapRequest");
+        UnknownCalls(code, declared, records).Should().BeEmpty(
+            "a call of the parse phase must be a method of the file, or on the list of calls that were read and touch no file");
+    }
+
+    /// <summary>The names of the records that the file declares.</summary>
+    [GeneratedRegex(@"\brecord\s+([A-Za-z_]\w*)")]
+    private static partial Regex RecordNames();
+
+    /// <summary>The calls of <paramref name="code"/> that the rules of
+    /// <see cref="TheParsePhase_CallsOnlyHelpersThatTouchNoFile"/> do not allow, each with its line.</summary>
+    internal static List<string> UnknownCalls(string code, IReadOnlySet<string> declared, IReadOnlySet<string> records)
+    {
         List<string> unknown = [];
-        foreach (var (line, index) in File.ReadAllLines(file).Select((l, i) => (l.Trim(), i)))
+        var lines = code.Split('\n');
+        for (int i = 0; i < lines.Length; i++)
         {
-            if (line.StartsWith("//", StringComparison.Ordinal))
-                continue;
+            string line = lines[i];
             foreach (Match call in QualifiedCall().Matches(line))
             {
-                if (!AllowedCalls.Contains(call.Groups[1].Value))
-                    unknown.Add($"{index + 1}: {call.Groups[1].Value}");
+                string chain = Regex.Replace(call.Groups[1].Value, @"\s+", "");
+                string first = chain[..chain.IndexOf('.', StringComparison.Ordinal)];
+                bool local = char.IsLower(first[0]) && first is not ("args" or "context" or "string" or "int");
+                bool allowed = local
+                    ? AllowedValueMethods.Contains(chain[(chain.LastIndexOf('.') + 1)..])
+                    : AllowedCalls.Contains(chain);
+                if (!allowed)
+                    unknown.Add($"{i + 1}: {chain}");
+            }
+            foreach (Match call in MemberCallOnValue().Matches(line))
+            {
+                if (!AllowedValueMethods.Contains(call.Groups[1].Value))
+                    unknown.Add($"{i + 1}: .{call.Groups[1].Value} (on a value)");
+            }
+            foreach (Match creation in Creation().Matches(line))
+            {
+                string type = creation.Groups[1].Value;
+                if (!records.Contains(type) && !AllowedCreations.Contains(type))
+                    unknown.Add($"{i + 1}: new {type}");
+            }
+            foreach (Match call in SimpleCall().Matches(line))
+            {
+                string name = call.Groups[1].Value;
+                // The type of a creation is checked above.
+                bool created = Regex.IsMatch(line[..call.Index], @"\bnew\s+$");
+                if (!created && !Keywords.Contains(name) && !declared.Contains(name) && !records.Contains(name))
+                    unknown.Add($"{i + 1}: {name} (simple name)");
             }
         }
-        unknown.Should().BeEmpty("a call of the parse phase to code of another class must be on the list of calls that were read and touch no file");
+        return unknown;
+    }
+
+    /// <summary>
+    /// <paramref name="source"/> with the text of each comment, string literal and char literal written as spaces
+    /// (line ends stay, so each line keeps its number). The code in a hole of an interpolated string stays, so that
+    /// its calls are checked. A text of a message that looks like a call (<c>"TS4 MorphMaker (Average)"</c>) then
+    /// is not taken for one. A raw string literal (<c>"""</c>) is not read: the test fails on one, so that a reader
+    /// adds the case.
+    /// </summary>
+    internal static string CodeOnly(string source)
+    {
+        var sb = new StringBuilder(source.Length);
+        int i = 0;
+        CodePart(source, ref i, sb, hole: false);
+        return sb.ToString();
+    }
+
+    private static char At(string s, int i) => i < s.Length ? s[i] : '\0';
+
+    private static void Blank(string s, ref int i, StringBuilder sb, int count)
+    {
+        for (int end = i + count; i < end && i < s.Length; i++)
+            sb.Append(s[i] == '\n' ? '\n' : ' ');
+    }
+
+    /// <summary>Code, up to the end of the text, or (in a hole of an interpolated string) up to the '}' that closes
+    /// the hole, which stays for the caller.</summary>
+    private static void CodePart(string s, ref int i, StringBuilder sb, bool hole)
+    {
+        int depth = 0;
+        while (i < s.Length)
+        {
+            char c = s[i];
+            if (c == '/' && At(s, i + 1) == '/')
+            {
+                while (i < s.Length && s[i] != '\n')
+                    Blank(s, ref i, sb, 1);
+            }
+            else if (c == '/' && At(s, i + 1) == '*')
+            {
+                int end = s.IndexOf("*/", i + 2, StringComparison.Ordinal);
+                Blank(s, ref i, sb, (end < 0 ? s.Length : end + 2) - i);
+            }
+            else if (c == '\'')
+            {
+                sb.Append(c);
+                i++;
+                while (i < s.Length && s[i] != '\'')
+                    Blank(s, ref i, sb, s[i] == '\\' ? 2 : 1);
+                if (i < s.Length)
+                {
+                    sb.Append('\'');
+                    i++;
+                }
+            }
+            else if (c == '"' || (c is '$' or '@' && (At(s, i + 1) == '"' || (At(s, i + 1) is '$' or '@' && At(s, i + 2) == '"'))))
+            {
+                StringLiteral(s, ref i, sb);
+            }
+            else
+            {
+                if (hole && c == '{')
+                    depth++;
+                else if (hole && c == '}' && depth-- == 0)
+                    return;
+                sb.Append(c);
+                i++;
+            }
+        }
+    }
+
+    private static void StringLiteral(string s, ref int i, StringBuilder sb)
+    {
+        bool interpolated = false, verbatim = false;
+        while (s[i] != '"')
+        {
+            interpolated |= s[i] == '$';
+            verbatim |= s[i] == '@';
+            sb.Append(s[i++]);
+        }
+        if (s.AsSpan(i).StartsWith("\"\"\""))
+            throw new InvalidOperationException($"a raw string literal at offset {i}: CodeOnly does not read one");
+        sb.Append('"');
+        i++;
+        while (i < s.Length)
+        {
+            char c = s[i];
+            if (!verbatim && c == '\\')
+                Blank(s, ref i, sb, 2);
+            else if (verbatim && c == '"' && At(s, i + 1) == '"')
+                Blank(s, ref i, sb, 2);
+            else if (c == '"')
+            {
+                sb.Append('"');
+                i++;
+                return;
+            }
+            else if (interpolated && c is '{' or '}' && At(s, i + 1) == c)
+                Blank(s, ref i, sb, 2);
+            else if (interpolated && c == '{')
+            {
+                sb.Append('{');
+                i++;
+                CodePart(s, ref i, sb, hole: true);
+                if (i < s.Length)
+                {
+                    sb.Append('}');
+                    i++;
+                }
+            }
+            else
+                Blank(s, ref i, sb, 1);
+        }
     }
 
     [Theory]
     [InlineData("KeyFormat.ParseKey(text)", "KeyFormat.ParseKey")]
     [InlineData("Enum.GetValues<Physiques>()", "Enum.GetValues")]
     [InlineData("var x = Helper.Read (y);", "Helper.Read")]
+    [InlineData("MorphCommand.CheckRunOutput(output, inputs, 1, args, context, sources);", "MorphCommand.CheckRunOutput")]
+    [InlineData("foreach (var o in MorphCommand.Spec.Flags.Concat(x))", "MorphCommand.Spec.Flags.Concat")]
+    [InlineData("if (args.Get(option) is { } value)", "args.Get")]
+    [InlineData("context.Err.WriteLine(text);", "context.Err.WriteLine")]
+    [InlineData("string x = string.Join(\", \", names);", "string.Join")]
+    [InlineData("var m = global::TS4Tools.Cli.OutputFiles.CheckOutput(o);", "TS4Tools.Cli.OutputFiles.CheckOutput")]
     public void QualifiedCall_FindsEachForm(string line, string expected) =>
         QualifiedCall().Match(line).Groups[1].Value.Should().Be(expected);
+
+    [Theory]
+    [InlineData("(args.Get(\"--size\") ?? \"final\").ToLowerInvariant() switch", "ToLowerInvariant")]
+    [InlineData("var keys = p.Skip(2).Select(ParseGeomKey).ToList();", "Select")]
+    [InlineData("var e = list[0].Trim();", "Trim")]
+    [InlineData("var e = x!.Open();", "Open")]
+    [InlineData("var e = (ex as ArgumentException)?.GetBaseException();", "GetBaseException")]
+    public void MemberCallOnValue_FindsEachForm(string line, string expected) =>
+        MemberCallOnValue().Match(line).Groups[1].Value.Should().Be(expected);
+
+    [Theory]
+    [InlineData("CheckRunOutput(output, inputs, 1, args, context, sources);", "CheckRunOutput")]
+    [InlineData("var f = await ReadMeshFileAsync(path, context);", "ReadMeshFileAsync")]
+    [InlineData("var x = ParseName<Physiques>(text, o, a, f);", "ParseName")]
+    [InlineData("CheckOutput (o);", "CheckOutput")]
+    public void SimpleCall_FindsEachForm(string line, string expected) =>
+        SimpleCall().Matches(line).Select(m => m.Groups[1].Value).Should().Contain(expected);
+
+    [Theory]
+    [InlineData("args.Get(option)")]
+    [InlineData("KeyFormat.ParseKey(text)")]
+    [InlineData("p.Skip(3)")]
+    public void SimpleCall_SkipsACallAfterADot(string line) =>
+        SimpleCall().Matches(line).Select(m => m.Groups[1].Value).Should().NotContain(["Get", "ParseKey", "Skip"]);
+
+    [Theory]
+    [InlineData("throw new UsageException(\"x\");", "UsageException")]
+    [InlineData("var s = new FileStream(o, FileMode.Open);", "FileStream")]
+    [InlineData("var l = new List<string> { \"a\" };", "List")]
+    [InlineData("var p = new TS4Tools.Package.DbpfPackage();", "TS4Tools.Package.DbpfPackage")]
+    public void Creation_FindsEachForm(string line, string expected) =>
+        Creation().Match(line).Groups[1].Value.Should().Be(expected);
+
+    [Theory]
+    [InlineData("private static AgeGenderFlags ParseAgeGender(string? text, Species species)", "ParseAgeGender")]
+    [InlineData("private static T ParseName<T>(string? text, string option, IReadOnlyList<T> allowed, T fallback)", "ParseName")]
+    [InlineData("internal sealed record AddIdsRequest(string Package, List<ResourceKey> Keys, string Output, int Start) : Request;", "AddIdsRequest")]
+    [InlineData("private static (ResourceKey Shape, ResourceKey Normals) MapKeys(ParsedArgs args, CliContext context)", "MapKeys")]
+    [InlineData("private static IEnumerable<AgeGenderFlags> AgeGenderNames() =>", "AgeGenderNames")]
+    public void Declaration_FindsEachForm(string line, string expected) =>
+        Declaration().Match(line).Groups[1].Value.Should().Be(expected);
+
+    [Theory]
+    [InlineData("partial class MorphCommand", true)]
+    [InlineData("internal static partial class MorphCommandLine", true)]
+    [InlineData("using static TS4Tools.Cli.OutputFiles;", true)]
+    [InlineData("using  static System.IO.File;", true)]
+    [InlineData("internal static class MorphCommandLine", false)]
+    [InlineData("using TS4Tools.Wrappers;", false)]
+    public void PartialOrUsingStatic_FindsEachForm(string line, bool found) =>
+        PartialOrUsingStatic().IsMatch(line).Should().Be(found);
+
+    /// <summary>Code that each rule of <see cref="UnknownCalls"/> refuses, and code that it allows.</summary>
+    [Theory]
+    [InlineData("MorphCommand.CheckRunOutput(output, inputs, 1, args, context, sources);", "MorphCommand.CheckRunOutput")]
+    [InlineData("CheckOutput(output, args, context, 1);", "CheckOutput (simple name)")]
+    [InlineData("var f = ReadMeshFileAsync(path, context);", "ReadMeshFileAsync (simple name)")]
+    [InlineData("context.Err.WriteLine(text);", "context.Err.WriteLine")]
+    [InlineData("context.Warn(text);", "context.Warn")]
+    [InlineData("var g = context.FindGame!.Invoke();", ".Invoke (on a value)")]
+    [InlineData("args.Positionals.Clear();", "args.Positionals.Clear")]
+    [InlineData("var e = text.Trim().Open();", ".Open (on a value)")]
+    [InlineData("var w = writer.WriteLine(text);", "writer.WriteLine")]
+    [InlineData("var s = new StreamReader(o);", "new StreamReader")]
+    [InlineData("string f = System.IO.File.ReadAllText(o);", "System.IO.File.ReadAllText")]
+    [InlineData("if (PackageSearch.CheckOutputNotRead(o, i, args, s)) {}", "PackageSearch.CheckOutputNotRead")]
+    public void UnknownCalls_RefusesEachForm(string line, string expected) =>
+        UnknownCalls(CodeOnly(line), new HashSet<string>(["Parse"]), new HashSet<string>(["AddIdsRequest"])).Should().Contain(l => l.EndsWith(": " + expected, StringComparison.Ordinal));
+
+    [Theory]
+    [InlineData("var key = KeyFormat.ParseKey(text);")]
+    [InlineData("if (args.Get(option) is { } value && string.IsNullOrWhiteSpace(value))")]
+    [InlineData("var parts = text.Split('+');")]
+    [InlineData("return new AddIdsRequest(p[1], keys, output, start);")]
+    [InlineData("throw new UsageException($\"unknown action '{Parse(action)}' (TS4 MorphMaker (Average))\");")]
+    [InlineData("string x = context.Redactor.Redact(ex.Message);")]
+    [InlineData("var s = (args.Get(\"--size\") ?? \"final\").ToLowerInvariant();")]
+    [InlineData("// MorphCommand.CheckRunOutput(output) in a comment")]
+    public void UnknownCalls_AllowsEachForm(string line) =>
+        UnknownCalls(CodeOnly(line), new HashSet<string>(["Parse"]), new HashSet<string>(["AddIdsRequest"])).Should().BeEmpty();
+
+    [Fact]
+    public void CodeOnly_BlanksTextAndKeepsHoles()
+    {
+        CodeOnly("a(\"b(c)\"); // d(e)\nf($\"g{h(\"i\")}j{{k(}}\", '(', @\"l\"\"m(\");")
+            .Should().Be("a(\"    \");        \nf($\" {h(\" \")}       \", ' ', @\"     \");");
+    }
 
     [Theory]
     [InlineData("if (File.Exists(output))", true)]
@@ -259,9 +607,9 @@ public partial class MorphUsageOrderTests
     [Fact]
     public void TheTable_HasEveryCombination()
     {
-        UsageCases.Length.Should().Be(72);
-        UsageCases.GroupBy(c => c.Action).Select(g => g.Count()).Should().Equal(21, 9, 10, 16, 16);
-        Combinations().Count().Should().Be(393);
+        UsageCases.Length.Should().Be(75);
+        UsageCases.GroupBy(c => c.Action).Select(g => g.Count()).Should().Equal(21, 9, 10, 19, 16);
+        Combinations().Count().Should().Be(411);
     }
 
     [Fact]
@@ -330,7 +678,7 @@ public partial class MorphUsageOrderTests
                 disagreements.Add($"{where} (the output was written)");
         }
 
-        run.Should().Be(393);
+        run.Should().Be(411);
         disagreements.Should().BeEmpty($"{disagreements.Count} of {run} combinations disagree:{Environment.NewLine}{string.Join(Environment.NewLine, disagreements)}");
     }
 }

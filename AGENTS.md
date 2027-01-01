@@ -256,15 +256,19 @@ the path is a symbolic link to it. A hidden folder below a root that is a symbol
 `/tmp/alias` a link to `/home`, `scan /tmp/alias` gives `~/Mods/x.package`. When one root is below another root, a
 package goes to the deepest root that holds it, in any order: `scan /a /a/Mods` shows `/a/Mods/x.package` as
 `Mods/x.package`, in its package path and in its messages.
-The `error:`, `warning:` and `note:` lines of every command, the `added:` and `replaced:` lines of `pack`, the tuning
-line of a refused `asm` edit, the `Extracted` line that `extract` writes to stderr when its file is standard output, and
-the lines of Blender's output that `blender` shows after an error write a control
-character (a line end, ESC), a format character (for example U+202E or U+200B) and a lone surrogate as an escape (`\n`,
-`\t`, `\u001B`, `\u202E`, and `\UXXXXXXXX` above U+FFFF), so that a name cannot start a false line. U+200C, U+200D and a
-backslash stay as they are in these lines. A name that a `morph` or `hash` message puts in quotes, and the paths, values
-and texts of the lines of `simdata check` and `simdata update`, are escaped before that, and there a backslash shows as
-`\\` and the two joiners as `\u200C` and `\u200D`. The help text and the progress line and the summaries of `scan` and `simdata` are written as
-they are.
+No line that a command writes to stderr holds a raw control character (category Cc, for example CR, LF, TAB or
+ESC), a format character (category Cf, for example U+202E or U+200B) other than U+200C and U+200D, U+2028, U+2029 or
+a lone surrogate. A name, a path or a value from a file or the command line shows such a character as an escape:
+`\r`, `\n`, `\t`, `\uXXXX`, or `\UXXXXXXXX` above U+FFFF. So a name cannot start a false line or drive a terminal.
+The lines that can hold such a text are the `error:`, `warning:` and `note:` lines of every command, the `added:` and
+`replaced:` lines of `pack`, the tuning line of a refused `asm` edit, the lines of Blender's output that `blender`
+shows after an error, the `Extracted` line that `extract` writes to stderr when its file is standard output, and the
+`Wrote` line that `simdata update` writes to stderr. The other lines on stderr (for example the help that
+`ts4tools` with no argument writes, the line `Run 'ts4tools --help' for usage.`, the progress line of `scan` and the
+summary lines of `simdata`) hold only text of the tool and numbers. A backslash, U+200C and U+200D in a name stay as they are in most lines. A message that quotes or checks a
+value can show them in escaped form (`\\`, `\u200C`, `\u200D`). Two examples: `error: package not found: a\b`, and
+`error: --size must be draft or final: 'a\\b'`. The form is not part of the contract, so a script must not take a
+name from a line of stderr: it reads stdout, the `--json` output or the file system.
 
 ### Animations in Blender
 
@@ -465,7 +469,9 @@ Rules:
   rig for an MS3D file only, and `bonedelta` for global space.
 - The defaults are the settings of MorphMaker when it starts. Two are not obvious: `bonedelta` reads rotations in
   radians (`--unit degrees` changes that), and the values are in global space (`--space local` changes that). Global
-  space needs `--rig`, so a call with neither option gives a usage error.
+  space needs `--rig`, so a call with neither option gives a usage error. `dmap --age-gender` follows the species, as
+  the form does: a species other than Human gets Male and Female by default, and Infant or Toddler for it is a usage
+  error.
 - A name (`--name`) has only printable ASCII characters. The keys come from it: FNV-64 of the lower-case name with the
   high bit set. `dmap --name` uses `<name>_Shape` and `<name>_Normals`. To replace a resource of the game for a test,
   give its key: `bgeo --key` and `bonedelta --key` in place of `--name`, `dmap --shape-key` and `--normals-key`. The

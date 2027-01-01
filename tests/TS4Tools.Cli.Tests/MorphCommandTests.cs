@@ -1189,6 +1189,86 @@ public class MorphCommandTests
         map.Height.Should().Be(1024);
     }
 
+    /// <summary>
+    /// The default ages and genders follow the species, as the form of TS4 MorphMaker does: Human keeps the initial
+    /// state of the form (Adult and Female), and a species button for another species checks Male and Female
+    /// (MakeDMAP.cs lines 224-244).
+    /// </summary>
+    [Theory]
+    [InlineData("Human", AgeGenderFlags.Teen | AgeGenderFlags.YoungAdult | AgeGenderFlags.Adult | AgeGenderFlags.Elder | AgeGenderFlags.Female)]
+    [InlineData("Dog", AgeGenderFlags.Teen | AgeGenderFlags.YoungAdult | AgeGenderFlags.Adult | AgeGenderFlags.Elder | AgeGenderFlags.Male | AgeGenderFlags.Female)]
+    [InlineData("Cat", AgeGenderFlags.Teen | AgeGenderFlags.YoungAdult | AgeGenderFlags.Adult | AgeGenderFlags.Elder | AgeGenderFlags.Male | AgeGenderFlags.Female)]
+    [InlineData("SmallDog", AgeGenderFlags.Teen | AgeGenderFlags.YoungAdult | AgeGenderFlags.Adult | AgeGenderFlags.Elder | AgeGenderFlags.Male | AgeGenderFlags.Female)]
+    [InlineData("Horse", AgeGenderFlags.Teen | AgeGenderFlags.YoungAdult | AgeGenderFlags.Adult | AgeGenderFlags.Elder | AgeGenderFlags.Male | AgeGenderFlags.Female)]
+    public async Task Dmap_WithoutAgeGender_HasTheDefaultOfTheSpecies(string species, AgeGenderFlags expected)
+    {
+        using var scratch = new Scratch();
+        var (baseObj, morphObj) = DmapPair(scratch);
+        var output = scratch.PathOf("maps.package");
+
+        var run = await CliRunner.RunAsync("morph", "dmap", baseObj, morphObj, "--name", "m", "--output", output,
+            "--species", species, "--size", "draft");
+
+        run.ExitCode.Should().Be(ExitCodes.Success, run.Err);
+        var written = await ReadAllAsync(output);
+        foreach (var text in new[] { "m_shape", "m_normals" })
+        {
+            var key = new ResourceKey(DeformerMapResource.TypeId, 0, FnvHash.Fnv64Lower(text) | 0x8000000000000000UL);
+            var map = new DeformerMapResource(key, written[key]);
+            map.AgeGender.Should().Be(expected, text);
+            map.Species.ToString().Should().Be(species, text);
+        }
+    }
+
+    public static TheoryData<string, string> AnimalInfantOrToddler()
+    {
+        var data = new TheoryData<string, string>();
+        foreach (var species in new[] { "Dog", "Cat", "SmallDog", "Horse" })
+        {
+            foreach (var ages in new[] { "Infant", "Toddler", "Infant,Toddler" })
+                data.Add(species, ages);
+        }
+        return data;
+    }
+
+    /// <summary>The form of TS4 MorphMaker unchecks and disables Infant and Toddler for a species other than Human
+    /// (MakeDMAP.cs lines 224-244), so the command refuses them in the parse phase, before any file is read.</summary>
+    [Theory]
+    [MemberData(nameof(AnimalInfantOrToddler))]
+    public async Task Dmap_AnimalWithInfantOrToddler_IsAUsageError(string species, string ages)
+    {
+        using var scratch = new Scratch();
+        var output = scratch.PathOf("maps.package");
+
+        var run = await CliRunner.RunAsync("morph", "dmap", scratch.PathOf("absent-base.obj"), scratch.PathOf("absent-morph.obj"),
+            "--name", "m", "--output", output, "--species", species, "--age-gender", "Adult,Male," + ages);
+
+        run.ExitCode.Should().Be(ExitCodes.Usage);
+        run.Err.Should().Be(
+            $"error: --age-gender: Infant and Toddler are for a Human map, not for --species {species} (TS4 MorphMaker turns both off for a species other than Human)"
+            + Environment.NewLine + "Run 'ts4tools --help' for usage." + Environment.NewLine);
+        File.Exists(output).Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("Human")]
+    public async Task Dmap_HumanWithInfantAndToddler_IsWritten(string? species)
+    {
+        using var scratch = new Scratch();
+        var (baseObj, morphObj) = DmapPair(scratch);
+        var output = scratch.PathOf("maps.package");
+        string[] speciesOption = species is null ? [] : ["--species", species];
+
+        var run = await CliRunner.RunAsync(["morph", "dmap", baseObj, morphObj, "--name", "m", "--output", output,
+            "--size", "draft", "--age-gender", "Infant,Toddler", .. speciesOption]);
+
+        run.ExitCode.Should().Be(ExitCodes.Success, run.Err);
+        var key = new ResourceKey(DeformerMapResource.TypeId, 0, FnvHash.Fnv64Lower("m_shape") | 0x8000000000000000UL);
+        new DeformerMapResource(key, (await ReadAllAsync(output))[key]).AgeGender
+            .Should().Be(AgeGenderFlags.Infant | AgeGenderFlags.Toddler, "a list with no gender word gives no gender flag");
+    }
+
     [Fact]
     public async Task AddIds_WithoutStart_StartsAt0()
     {

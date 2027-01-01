@@ -29,21 +29,19 @@ pull request of a release.
   the run with no new output. `replace --output` and `blender import` write `error: cancelled` and exit 1.
   `simdata update` writes its summary, then `error: the write failed: cancelled`, and exits 1. Before, the run wrote
   the output. `simdata update` on an unpack folder or on files does not write a copy and does not make this check.
-- Each `error:`, `warning:` and `note:` line that a command of `ts4tools` writes on stderr shows a control character
-  (a line end, ESC), a format character (for example U+202E or U+200B) and a lone surrogate as an escape (`\n`,
-  `\u001B`, `\u202E`), so that a file name or a value cannot start a false line or send a sequence to the terminal. So
-  do the `added:` and `replaced:` lines of `pack`, the tuning line of a refused `asm` edit, and the lines of Blender's
-  output that `blender` shows after an error. Two format characters stay as they are in these lines: U+200C and U+200D
-  (the zero width non-joiner and joiner). They cannot turn text around, start a line or drive a terminal, and a file
-  name can hold them (in an emoji sequence, or in Persian or Indic text), so such a name shows as it is on disk. A
-  backslash stays as it is, so a Windows path does not change. Text with no such character is written as before.
-  The exception is a text that the message escapes before it puts it in: a value that a `morph` or `hash` message puts
-  in quotes, and the paths, values and texts of the lines of `simdata check` and `simdata update`. There a backslash
-  shows as `\\` and the two joiners show as `\u200C` and `\u200D`. So `morph dmap ... --size 'a\b'` writes
-  `error: --size must be draft or final: 'a\\b'`, and `simdata check 'a\b'` writes `error: a\\b: path not found`. The
-  `simdata` lines did this before. The `Extracted` line that `extract` writes to stderr when its file is standard output
-  follows the rule of the `note:` lines. The help text and the progress line and the summaries of `scan` and `simdata`
-  are written as they are.
+- No line that a command of `ts4tools` writes on stderr holds a raw control character (category Cc, for example CR,
+  LF, TAB or ESC), a format character (category Cf, for example U+202E or U+200B) other than U+200C and U+200D,
+  U+2028, U+2029 or a lone surrogate. A name, a path or a value from a file or the command line shows such a character
+  as an escape (`\r`, `\n`, `\t`, `\uXXXX`, or `\UXXXXXXXX` above U+FFFF), so that it cannot start a false line or
+  drive a terminal. The lines that can hold such a text are the `error:`, `warning:` and `note:` lines, the `added:`
+  and `replaced:` lines of `pack`, the tuning line of a refused `asm` edit, the lines of Blender's output that
+  `blender` shows after an error, the `Extracted` line that `extract` writes to stderr when its file is standard
+  output, and the `Wrote` line that `simdata update` writes to stderr. Before, these lines wrote such a character as
+  it is, except in the texts that `hash` and `simdata` escaped already. Text with no such character is written as
+  before. A backslash, U+200C and U+200D in a name stay as they are in most lines. A message that quotes or checks a
+  value can show them in escaped form (`\\`, `\u200C`, `\u200D`). For example, `morph dmap ... --size 'a\b'` writes
+  `error: --size must be draft or final: 'a\\b'`. The form is not part of the contract, so a script must not take a
+  name from a line of stderr: it reads stdout, the `--json` output or the file system.
 
 - `ts4tools blender` reads an empty entry as the record with which a delta build of the game removes a resource
   (compression label 0xFFE0). The search for a clip, a rig or a clip header in a folder (the game, `--rigs`, `--base`)

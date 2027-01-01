@@ -173,6 +173,9 @@ internal static class CliApp
         (MorphCommand.Spec, MorphCommand.RunAsync),
     ];
 
+    /// <summary>The specs of the command table, in its order (for tests that run every command).</summary>
+    internal static IEnumerable<CommandSpec> CommandSpecs => Commands.Select(c => c.Spec);
+
     /// <summary>
     /// Runs a command; <paramref name="redactor"/> hides folders in every line on <paramref name="stderr"/> and in the
     /// scan output. The tool passes <see cref="PathRedactor.Default"/>, the redactor for the user that runs it.
@@ -285,7 +288,7 @@ internal static class CliApp
         }
         catch (UsageException ex)
         {
-            return UsageError(stderr, redactor.Redact(ex.Message));
+            return UsageError(stderr, redactor.Redact(ex.Message), ex.MoreLines);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -319,11 +322,15 @@ internal static class CliApp
     /// <summary>
     /// Writes a usage error to <paramref name="stderr"/>, the redacting writer of the run. The message often repeats an
     /// argument as typed, and that can be a path below the profile (a package dragged onto the executable is the
-    /// command name): the writer hides it.
+    /// command name): the writer hides it. <paramref name="moreLines"/> are the lines of the tool that follow the
+    /// message (the second line of a usage synopsis of two lines): each one gets a line of its own, so that the line
+    /// end between them is not escaped as the line end of a text of the command line is.
     /// </summary>
-    private static int UsageError(RedactingTextWriter stderr, string message)
+    private static int UsageError(RedactingTextWriter stderr, string message, IReadOnlyList<string>? moreLines = null)
     {
         stderr.WriteLine("error: " + CliContext.OneLine(message));
+        foreach (var line in moreLines ?? [])
+            stderr.WriteLine(CliContext.OneLine(line));
         stderr.WriteLine("Run 'ts4tools --help' for usage.");
         return ExitCodes.Usage;
     }

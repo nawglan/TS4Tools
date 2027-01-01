@@ -55,7 +55,9 @@ public sealed class DeformerMapBuildOptions
     /// <summary>
     /// The ages and genders of the maps, any combination of the flags of <see cref="AgeGenderFlags"/>. MorphMaker
     /// starts from <see cref="AgeGenderFlags.None"/> and sets the flags of its check boxes; its "Adult" box sets Teen,
-    /// YoungAdult, Adult and Elder (MakeDMAP.cs lines 338-345).
+    /// YoungAdult, Adult and Elder (MakeDMAP.cs lines 338-345). For a species other than Human, its form turns off
+    /// the boxes Infant and Toddler (MakeDMAP.cs lines 224-244). The builder does not check that combination:
+    /// <c>ts4tools morph dmap</c> refuses it.
     /// </summary>
     public AgeGenderFlags AgeGender { get; init; }
 

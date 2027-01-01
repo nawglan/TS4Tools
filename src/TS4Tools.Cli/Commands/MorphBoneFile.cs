@@ -1,8 +1,20 @@
 // No legacy equivalent. TS4 MorphMaker takes the values of a bone delta in a form, one bone at a time
 // (legacy_references/TS4MorphMaker/src/MakeBoneDelta.cs lines 215-264, SaveBone: the nine values of the offset, the
 // scale and the rotation of a bone, which a new bone has as 0, lines 353-375). A command line has no form, so
-// 'morph bonedelta' reads the same values for each bone from a JSON file. Planned difference from legacy: the file
-// names a bone by its name or by its FNV-32 hash, where MorphMaker picks it from the list of the bones of its rig.
+// 'morph bonedelta' reads the same values for each bone from a JSON file. Planned differences from legacy:
+// - The file names a bone by its name or by its FNV-32 hash, where MorphMaker picks it from the list of the bones of
+//   its rig.
+// - A file that names one bone twice (by name or by hash) is refused. MorphMaker adds a new adjustment each time
+//   (BOND_NewBone_button_Click, MakeBoneDelta.cs lines 169-192) and checks no bone against the others (SaveBone,
+//   lines 215-264), so its BOND can hold two adjustments for one slot hash, and the library builder takes them too
+//   (BoneDeltaBuilder.Build). Reason: in a file that a user writes by hand, a second entry for a bone is most likely a
+//   mistake (a copied entry whose bone was not changed), and one entry holds all the values of a bone. No BOND with
+//   two adjustments for one bone was tried in the game.
+// - A file with no bone is refused. MorphMaker can save a BOND with no adjustment when the user deletes every row
+//   (BOND_dataGridView_CellClick, lines 145-155, and SaveBone, line 217). Reason: a BOND with no adjustment moves no
+//   bone, so such a file is most likely a mistake.
+// - The file has at most 16 MiB and at most 10,000 bones (the most that the BOND reader takes). MorphMaker has no such
+//   limit. Reason: the tool reads the whole file into memory, and a BOND with more adjustments does not read back.
 
 using TS4Tools.Morphs.BoneDeltas;
 using TS4Tools.Wrappers;
@@ -80,6 +92,7 @@ internal static class MorphBoneFile
             throw new FormatException("the file has data after its object");
         if (bones is null)
             throw new FormatException("the file has no property \"bones\"");
+        // Planned difference from legacy (see the file header): MorphMaker can save a BOND with no adjustment.
         if (bones.Count == 0)
             throw new FormatException("\"bones\" has no bone");
         return bones;
@@ -103,6 +116,7 @@ internal static class MorphBoneFile
                     $"bone entry {number}: \"bones\" has more than {BondBlock.MaxAdjustmentCount} bones, the most that a BOND holds"));
             }
             var entry = ReadBone(ref reader, number);
+            // Planned difference from legacy (see the file header): MorphMaker takes two adjustments for one bone.
             if (first.TryGetValue(entry.Edit.BoneHash, out int earlier))
             {
                 throw new FormatException(string.Create(CultureInfo.InvariantCulture,

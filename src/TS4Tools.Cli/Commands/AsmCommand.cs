@@ -220,7 +220,7 @@ internal static class AsmCommand
     {
         // Every action but 'cache' needs a path: the usage error is the one that the parser gave before 'cache'.
         if (args.Positionals.Count < 2 && !(args.Positionals.Count == 1 && args.Positionals[0] == "cache"))
-            throw new UsageException($"'{Spec.Name}' needs at least 2 argument(s); usage: {Spec.Usage}");
+            throw UsageException.UsageText($"'{Spec.Name}' needs at least 2 argument(s); usage: ", Spec);
         string action = args.Positionals[0];
         var rest = args.Positionals.Skip(1).ToList();
         switch (action)

@@ -1,12 +1,16 @@
 // No legacy equivalent: TS4 MorphMaker (legacy_references/TS4MorphMaker/) is a WinForms program with no command line.
-// This is the first phase of 'morph' (see MorphCommand.RunAsync): it parses and checks the whole command line of an
-// action and touches no file, so that a usage error (exit 2) comes before every check of the file system. The file
-// header of MorphCommand.cs gives the MorphMaker source of each default and each planned difference from legacy.
+// This file holds the first phase of 'morph': MorphCommandLine parses and checks the whole command line of an action
+// and touches no file, so that a usage error (exit 2) comes before every check of the file system. The second phase,
+// the run, is MorphCommand in MorphCommand.cs (with the command spec, the option table of each action and the Run
+// methods). The file header of MorphCommand.cs lists each default and each planned difference from legacy with its
+// MorphMaker source. The code of a default or a difference of this phase carries its own citation here.
 //
 // Rule of this file: no code here looks at a file or a folder of the command line (File, Directory, FileStream,
 // OutputFiles, PackageFiles, DbpfPackage, FileIdentity, LimitedFile, PackageSearch.CheckListPaths, an await). The text
 // of a library message goes through the path redactor of the context (LibraryText), as every line of stderr does.
-// MorphUsageOrderTests checks the rule on the text of this file, and checks the order on a table of command lines.
+// MorphCommandLine is a class of its own, not a part of MorphCommand, so that each call into MorphCommand names the
+// class. MorphUsageOrderTests checks the rule on the text of this file (no 'partial', no 'using static', each call on
+// a list of calls that were read), and checks the order on a table of command lines.
 
 using TS4Tools.Morphs.BoneDeltas;
 using TS4Tools.Morphs.Building;
@@ -19,30 +23,54 @@ using MessageText = TS4Tools.Wrappers.MessageText;
 
 namespace TS4Tools.Cli.Commands;
 
-internal static partial class MorphCommand
+/// <summary>The first phase of <c>ts4tools morph</c>: the command line of an action, parsed and checked, with no file
+/// system (see the file header). <see cref="MorphCommand.RunAsync"/> runs the result.</summary>
+internal static class MorphCommandLine
 {
+    /// <summary>The group names of an export with no --names, one for each LOD, in the form that
+    /// <see cref="MorphMeshImporter.FromObj"/> sorts by.</summary>
+    internal static readonly string[] DefaultGroupNames = ["TS4Mesh_lod0", "TS4Mesh_lod1", "TS4Mesh_lod2", "TS4Mesh_lod3"];
+
+    /// <summary>The species of a deformer map: the species that <see cref="DeformerMapBuilder"/> takes.</summary>
+    internal static readonly Species[] MapSpecies = [Species.Human, Species.Dog, Species.Cat, Species.SmallDog, Species.Horse];
+
+    /// <summary>The default ages and genders of a human deformer map: the initial state of the form.</summary>
+    /// <remarks>Source: legacy_references/TS4MorphMaker/src/Form1.cs lines 182-183 check the boxes "Adult" and
+    /// "Female", and MakeDMAP.cs line 342 gives the box "Adult" the four ages Teen, YoungAdult, Adult and
+    /// Elder.</remarks>
+    internal const AgeGenderFlags DefaultAgeGender = AgeGenderFlags.Teen | AgeGenderFlags.YoungAdult | AgeGenderFlags.Adult
+        | AgeGenderFlags.Elder | AgeGenderFlags.Female;
+
+    /// <summary>The default ages and genders of a deformer map of another species than Human.</summary>
+    /// <remarks>Source: legacy_references/TS4MorphMaker/src/MakeDMAP.cs lines 224-244 (Set_DMapSpecies, which each
+    /// species button runs, lines 200-222): for a species other than Human it unchecks Infant and Toddler and checks
+    /// Male and Female. The age boxes keep their initial state (Adult, <see cref="DefaultAgeGender"/>), so the form
+    /// then gives Teen, YoungAdult, Adult, Elder, Male and Female.</remarks>
+    internal const AgeGenderFlags DefaultAnimalAgeGender = AgeGenderFlags.Teen | AgeGenderFlags.YoungAdult
+        | AgeGenderFlags.Adult | AgeGenderFlags.Elder | AgeGenderFlags.Male | AgeGenderFlags.Female;
+
     /// <summary>The command line of one action, parsed and checked. Made by <see cref="Parse"/>, which touches no
     /// file.</summary>
     internal abstract record Request;
 
     /// <summary>export-mesh.</summary>
-    private sealed record ExportMeshRequest(string Package, string Output, bool Ms3d, RigRef? Rig,
+    internal sealed record ExportMeshRequest(string Package, string Output, bool Ms3d, RigRef? Rig,
         List<IReadOnlyList<ResourceKey>> GroupKeys, string[] Names, int UvSet, bool VertexIds) : Request;
 
     /// <summary>add-ids.</summary>
-    private sealed record AddIdsRequest(string Package, List<ResourceKey> Keys, string Output, int Start) : Request;
+    internal sealed record AddIdsRequest(string Package, List<ResourceKey> Keys, string Output, int Start) : Request;
 
     /// <summary>bgeo.</summary>
-    private sealed record BlendGeometryRequest(string BaseMesh, string MorphMesh, string? Name, ResourceKey? Key,
+    internal sealed record BlendGeometryRequest(string BaseMesh, string MorphMesh, string? Name, ResourceKey? Key,
         string Output, string? Package, bool Mirror, bool IgnoreNormals) : Request;
 
     /// <summary>dmap.</summary>
-    private sealed record DeformerMapRequest(string BaseObj, string MorphObj, ResourceKey ShapeKey, ResourceKey NormalsKey,
+    internal sealed record DeformerMapRequest(string BaseObj, string MorphObj, ResourceKey ShapeKey, ResourceKey NormalsKey,
         string Output, string? Package, string? RobeBase, string? RobeMorph, Species Species, AgeGenderFlags AgeGender,
         Physiques Physique, DeformerMapSize Size, bool RobeIsCopyOfSkin, bool IgnoreNormals, bool Compress) : Request;
 
     /// <summary>bonedelta.</summary>
-    private sealed record BoneDeltaRequest(string Edits, string? Name, ResourceKey? Key, string Output, string? Package,
+    internal sealed record BoneDeltaRequest(string Edits, string? Name, ResourceKey? Key, string Output, string? Package,
         BoneAngleUnit Unit, BoneSpace Space, RigRef? Rig) : Request;
 
     /// <summary>
@@ -56,9 +84,9 @@ internal static partial class MorphCommand
     internal static Request Parse(ParsedArgs args, CliContext context)
     {
         string action = args.Positionals[0];
-        if (!ActionOptions.TryGetValue(action, out var allowed))
-            throw new UsageException($"unknown action '{Printable(action)}' for 'morph' ({string.Join(", ", ActionOptions.Keys)})");
-        foreach (var option in Spec.Flags.Concat(Spec.ValueOptions))
+        if (!MorphCommand.ActionOptions.TryGetValue(action, out var allowed))
+            throw new UsageException($"unknown action '{Printable(action)}' for 'morph' ({string.Join(", ", MorphCommand.ActionOptions.Keys)})");
+        foreach (var option in MorphCommand.Spec.Flags.Concat(MorphCommand.Spec.ValueOptions))
         {
             if (!allowed.Contains(option) && (args.Has(option) || args.Get(option) is not null))
                 throw new UsageException($"option {option} is not used by 'morph {action}'");
@@ -83,7 +111,7 @@ internal static partial class MorphCommand
     /// <exception cref="UsageException">A value or an argument is empty.</exception>
     private static void CheckNoEmptyValue(ParsedArgs args)
     {
-        foreach (var option in Spec.ValueOptions)
+        foreach (var option in MorphCommand.Spec.ValueOptions)
         {
             if (args.Get(option) is { } value && string.IsNullOrWhiteSpace(value))
                 throw new UsageException($"{option} is empty");
@@ -101,7 +129,7 @@ internal static partial class MorphCommand
     /// and the backslash, is written as an escape, so that the two characters \n of a name differ from a line end.
     /// A path is not escaped here: the line of stderr escapes the whole message and keeps the backslash
     /// (<see cref="CliContext.OneLine"/>), and that changes nothing in a text that went through this method.</summary>
-    private static string Printable(string text) => MessageText.Printable(text);
+    internal static string Printable(string text) => MessageText.Printable(text);
 
     // ---- export-mesh ----
 
@@ -144,7 +172,7 @@ internal static partial class MorphCommand
 
     /// <summary>A key of the GEOM type, checked when the arguments are parsed, before any file is read.</summary>
     /// <exception cref="UsageException">The text has no key form, or the key is not a GEOM key.</exception>
-    private static ResourceKey ParseGeomKey(string text)
+    internal static ResourceKey ParseGeomKey(string text)
     {
         var key = KeyFormat.ParseKey(text);
         if (key.ResourceType != GeomBlock.TypeId)
@@ -228,7 +256,7 @@ internal static partial class MorphCommand
         if (robeBase is not null && args.Has("--no-robe-copy-of-skin"))
             throw new UsageException("--no-robe-copy-of-skin is for maps with no robe meshes: with --robe-base the robe comes from the robe meshes");
         var species = ParseName(args.Get("--species"), "--species", MapSpecies, Species.Human);
-        var ageGender = ParseAgeGender(args.Get("--age-gender"));
+        var ageGender = ParseAgeGender(args.Get("--age-gender"), species);
         var physique = ParseName(args.Get("--physique"), "--physique", Enum.GetValues<Physiques>(), Physiques.Ignore);
         var size = (args.Get("--size") ?? "final").ToLowerInvariant() switch
         {
@@ -275,13 +303,34 @@ internal static partial class MorphCommand
     private static IEnumerable<AgeGenderFlags> AgeGenderNames() =>
         Enum.GetValues<AgeGenderFlags>().Where(f => f != AgeGenderFlags.None);
 
-    private static AgeGenderFlags ParseAgeGender(string? text)
+    /// <summary>
+    /// The ages and genders of --age-gender, or the default of the species. The flags are the ones that the list
+    /// names, and no other: a list with no gender word gives a map with no gender flag, as the form writes when the
+    /// boxes Male and Female are both unchecked (MakeDMAP.cs lines 343-344). For a species other than Human, the
+    /// default also has Male and Female, and Infant and Toddler are refused.
+    /// </summary>
+    /// <remarks>
+    /// Source: legacy_references/TS4MorphMaker/src/MakeDMAP.cs lines 224-244 (Set_DMapSpecies) unchecks and disables
+    /// the boxes Infant and Toddler for a species other than Human, and checks Male and Female; lines 338-345 make
+    /// the flags from the boxes. So the form cannot give an animal map the age Infant or Toddler. In the form, a user
+    /// who switches back to Human keeps Male and Female checked: that is a state of the form, which a command line
+    /// does not have, so the Human default stays the initial state of the form (<see cref="DefaultAgeGender"/>).
+    /// The check is here and not in <see cref="DeformerMapBuilder"/>: the checks of the library refuse a single value
+    /// that the form does not offer (a species, a physique, a size), and take any combination of the known flags of
+    /// <see cref="AgeGenderFlags"/>, also the ones that the form cannot make (Baby, Teen alone, no gender). A rule
+    /// for a combination is not one of the checks of the library.
+    /// </remarks>
+    /// <exception cref="UsageException">A word is no flag name, or an animal map gets Infant or Toddler.</exception>
+    private static AgeGenderFlags ParseAgeGender(string? text, Species species)
     {
         if (text is null)
-            return DefaultAgeGender;
+            return species == Species.Human ? DefaultAgeGender : DefaultAnimalAgeGender;
         var flags = AgeGenderFlags.None;
         foreach (var part in text.Split(',', StringSplitOptions.TrimEntries))
             flags |= ParseName(part, "--age-gender", AgeGenderNames().ToArray(), AgeGenderFlags.None);
+        if (species != Species.Human && (flags & (AgeGenderFlags.Infant | AgeGenderFlags.Toddler)) != 0)
+            throw new UsageException(
+                $"--age-gender: Infant and Toddler are for a Human map, not for --species {species} (TS4 MorphMaker turns both off for a species other than Human)");
         return flags;
     }
 
@@ -363,7 +412,9 @@ internal static partial class MorphCommand
         return (RequireName(args, action, nameWhat, context), null);
     }
 
-    /// <summary>--name, checked by the rule of a morph name (<see cref="MorphNames.Check"/>).</summary>
+    /// <summary>--name, checked by the rule of a morph name (<see cref="MorphNames.Check"/>). Planned difference from
+    /// legacy: MorphMaker refuses only a name that is empty or a space (MakeBGEO.cs line 137, MakeBoneDelta.cs line
+    /// 273), and MorphNames gives the reason of the rule.</summary>
     private static string RequireName(ParsedArgs args, string action, string what, CliContext context)
     {
         string name = args.Get("--name") ?? throw new UsageException($"'morph {action}' needs --name <name>");
@@ -413,7 +464,7 @@ internal static partial class MorphCommand
     /// <summary>The message of a library exception, redacted, without the "(Parameter 'x')" that .NET adds to the
     /// message of an <see cref="ArgumentException"/>. Its control characters are escaped where the line is written
     /// (<see cref="CliContext.OneLine"/>).</summary>
-    private static string LibraryText(Exception ex, CliContext context) =>
+    internal static string LibraryText(Exception ex, CliContext context) =>
         StripParameter(context.Redactor.Redact(ex.Message), (ex as ArgumentException)?.ParamName);
 
     private static string StripParameter(string text, string? paramName)

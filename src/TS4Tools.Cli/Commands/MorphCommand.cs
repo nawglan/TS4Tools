@@ -29,7 +29,37 @@
 //   MakeBoneDelta.cs lines 271-290), and a morph of a test in the game must take the key of the resource that it
 //   replaces.
 // - The rig comes from --rigs or the game install, by the search of 'blender' (PackageSearch), where MorphMaker reads
-//   the .grannyrig files that it ships (TS4Tools ships no game data, DECISIONS.md D-0027).
+//   the .grannyrig files that it ships (TS4Tools ships no game data, DECISIONS.md D-0027). MorphMaker also reads a
+//   loose RIG file (CustomRig_button_Click, MakeBoneDelta.cs lines 41-71). The command reads a rig from a package
+//   only, because the search of 'blender' reads packages: put a loose rig file into a package with 'pack', and give
+//   its key to --rig.
+// - The output follows the rules of the other commands of the tool: --output has no default, an existing output needs
+//   --force, and an output that is an input is refused. MorphMaker proposes a file name in its save dialog (for
+//   example S4_067CAA11_00000000_<instance>_<name>, MakeBGEO.cs line 322 and MakeBoneDelta.cs line 291), and the
+//   dialog asks before it replaces a file (OverwritePrompt, Form1.cs line 420 and the other Write methods).
+// - export-mesh names the groups TS4Mesh_lod0 to TS4Mesh_lod3, where MorphMaker names the head groups TS4Head_lod0 to
+//   TS4Head_lod3 (MakeBGEO.cs lines 109 and 115), because the command exports any GEOM, not only a head. The names
+//   keep the LOD in them, so that the reader of a mesh file (MorphMeshImporter) sorts the groups by their LOD.
+// - add-ids refuses a negative --start (MorphCommandLine.ParseAddIds gives the reason).
+// - --name has only printable ASCII characters (MorphNames gives the reason: the hash of MorphMaker does not keep a
+//   character above U+007F). MorphMaker refuses only a name that is empty or a space.
+// - A mesh file has at most 512 MiB (MaxMeshFileBytes), and MorphBoneFile states the limits of the bone file.
+//   MorphMaker has no limit. The command reads the whole file into memory.
+// - bgeo offers --mirror. The code of MorphMaker reads its mirror box (MakeBGEO.cs line 238), but the form hides the
+//   box (Form1.Designer.cs line 1150), so a MorphMaker user cannot turn it on. The command offers it because the code
+//   of MorphMaker implements it, and the default is off, as the box is.
+// - dmap --age-gender takes each flag of AgeGenderFlags on its own (Baby, Teen, YoungAdult, Adult, Elder, ...). The
+//   form has the boxes Infant, Toddler, Child, Adult (the four ages Teen to Elder at once), Male and Female
+//   (MakeDMAP.cs lines 338-345), so it cannot make a map for one of the four ages or for Baby. The map stores the
+//   flags, and the command gives them as the library takes them.
+// - bonedelta reads one --unit and one --space for all bones of the file. In MorphMaker the user can switch the radio
+//   buttons between two bones (MakeBoneDelta.cs lines 377-428 show the values again in the new unit or space), and
+//   SaveBone (lines 215-264) reads the buttons when it saves each bone, so one BOND can hold bones that were entered
+//   in two spaces. A file states its values in one unit and one space, as the form shows them at one time.
+// - bonedelta makes a new BOND from the file at each run. MorphMaker can also open a BOND file and change its
+//   adjustments (BOND_File_button_Click, MakeBoneDelta.cs lines 92-130), and it asks before it starts a new BOND or
+//   deletes an adjustment (lines 75-79 and 147). The file holds every value, so a change is an edit of the file and
+//   a new run, and a run asks nothing.
 //
 // The defaults are the initial states of the controls of the MorphMaker form:
 // - dmap --size: final (DMapBodyPart_radioButton, the button "Final, Full Quality" of Form1.Designer.cs line 778, is
@@ -40,8 +70,11 @@
 //   is refused with --robe-base.
 // - dmap --ignore-normals: off (NoNormalsDmap_checkBox is not checked, Form1.Designer.cs lines 732-740).
 // - dmap --species: Human (DmapHuman_RadioButton is checked, Form1.Designer.cs line 879).
-// - dmap --age-gender: teen, young adult, adult, elder and female (Form1.cs lines 182-183 check the boxes "Adult" and
-//   "Female", and the box "Adult" gives the four ages, MakeDMAP.cs line 342).
+// - dmap --age-gender: teen, young adult, adult, elder and female for Human (Form1.cs lines 182-183 check the boxes
+//   "Adult" and "Female", and the box "Adult" gives the four ages, MakeDMAP.cs line 342). For another species, the
+//   same four ages with male and female: a species button runs Set_DMapSpecies (MakeDMAP.cs lines 200-244), which
+//   unchecks and disables Infant and Toddler and checks Male and Female. So for another species than Human,
+//   --age-gender with Infant or Toddler is a usage error (MorphCommandLine.ParseAgeGender).
 // - dmap --physique: Ignore (Form1.cs line 184 selects item 9 of the list of Physiques).
 // - bgeo --mirror and --ignore-normals: off (BGEOmirror_checkBox and NoNormalsBGEO_checkBox are not checked,
 //   Form1.Designer.cs lines 1138-1150 and 1213-1221; the mirror box is also hidden, line 1150).
@@ -62,25 +95,17 @@ using TS4Tools.Package;
 using TS4Tools.Wrappers;
 using TS4Tools.Wrappers.CasPartResource;
 using TS4Tools.Wrappers.MeshChunks;
+using static TS4Tools.Cli.Commands.MorphCommandLine;
 
 namespace TS4Tools.Cli.Commands;
 
-/// <summary><c>ts4tools morph &lt;action&gt; ...</c>: make CAS morphs.</summary>
-internal static partial class MorphCommand
+/// <summary><c>ts4tools morph &lt;action&gt; ...</c>: make CAS morphs. The first phase, which parses the command line,
+/// is <see cref="MorphCommandLine"/> (MorphCommandLine.cs).</summary>
+internal static class MorphCommand
 {
-    /// <summary>The largest mesh file that the command reads (512 MiB). A body mesh of the game is a few MiB.</summary>
+    /// <summary>The largest mesh file that the command reads (512 MiB). A body mesh of the game is a few MiB. Planned
+    /// difference from legacy: MorphMaker reads a mesh file of any size (see the file header).</summary>
     private const long MaxMeshFileBytes = 512L * 1024 * 1024;
-
-    /// <summary>The group names of an export with no --names, one for each LOD, in the form that
-    /// <see cref="MorphMeshImporter.FromObj"/> sorts by.</summary>
-    private static readonly string[] DefaultGroupNames = ["TS4Mesh_lod0", "TS4Mesh_lod1", "TS4Mesh_lod2", "TS4Mesh_lod3"];
-
-    /// <summary>The species of a deformer map: the species that <see cref="DeformerMapBuilder"/> takes.</summary>
-    private static readonly Species[] MapSpecies = [Species.Human, Species.Dog, Species.Cat, Species.SmallDog, Species.Horse];
-
-    /// <summary>The default ages and genders of a deformer map (see the file header).</summary>
-    private const AgeGenderFlags DefaultAgeGender = AgeGenderFlags.Teen | AgeGenderFlags.YoungAdult | AgeGenderFlags.Adult
-        | AgeGenderFlags.Elder | AgeGenderFlags.Female;
 
     public static readonly CommandSpec Spec = new(
         "morph",
@@ -182,7 +207,8 @@ internal static partial class MorphCommand
         or is cancelled writes no file. The last line on stdout is 'Wrote <output>: ...' with the keys of the new
         resources.
 
-        Defaults are the settings of TS4 MorphMaker when it starts.
+        Defaults are the settings of TS4 MorphMaker when it starts. The default of dmap
+        --age-gender follows the species, as the form of TS4 MorphMaker does.
 
         Options:
           --output <path>       The new file (required for add-ids, bgeo, dmap, bonedelta).
@@ -211,7 +237,9 @@ internal static partial class MorphCommand
           --species <species>   dmap: {{string.Join(", ", MapSpecies)}} (default Human).
           --age-gender <f>[,..] dmap: any of Baby, Toddler, Child, Teen, YoungAdult, Adult,
                                 Elder, Infant, Male, Female (default
-                                Teen,YoungAdult,Adult,Elder,Female).
+                                Teen,YoungAdult,Adult,Elder,Female for Human, and
+                                Teen,YoungAdult,Adult,Elder,Male,Female for the others).
+                                Infant and Toddler are for Human only.
           --physique <physique> dmap: Heavy, Fit, Lean, Bony, Pregnant, HipsWide, HipsNarrow,
                                 WaistWide, WaistNarrow, Ignore or Average (default Ignore).
           --size draft|final    dmap: draft is 256 x 512 pixels for a human (256 x 256 for the
@@ -249,7 +277,8 @@ internal static partial class MorphCommand
     };
 
     /// <summary>
-    /// Runs an action in two phases, in this order. The first phase (<see cref="Parse"/>, in MorphCommandLine.cs)
+    /// Runs an action in two phases, in this order. The first phase (<see cref="MorphCommandLine.Parse"/>, in
+    /// MorphCommandLine.cs)
     /// checks the whole command line and touches no file, so that a usage error (exit 2) is never hidden by an output
     /// that exists, a folder that is missing or a file that does not read. The second phase (the Run methods) starts
     /// with the checks of the file system (<see cref="CheckRunOutput"/>) and then reads the files.
@@ -257,7 +286,7 @@ internal static partial class MorphCommand
     public static async Task<int> RunAsync(ParsedArgs args, CliContext context)
     {
         // Phase 1: the command line. No file system.
-        var request = Parse(args, context);
+        var request = MorphCommandLine.Parse(args, context);
 
         // Phase 2: the run. The first use of the file system is here.
         var sources = new PackageSources(context.FindGame ?? GameInstallLocator.Find, context);
