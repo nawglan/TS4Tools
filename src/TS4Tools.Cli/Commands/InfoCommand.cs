@@ -109,7 +109,8 @@ internal static class PackageFiles
     /// Writes <paramref name="output"/> as an edited copy of <paramref name="source"/>: copies the source to a temporary
     /// file next to the output, runs <paramref name="edit"/> on that file, and moves it into place only when the edit
     /// succeeded. A failure or Ctrl-C never leaves a half-written output and keeps an existing one. Used by
-    /// <c>replace --output</c>, <c>blender import</c> and <c>morph</c>.
+    /// <c>replace --output</c>, <c>simdata update</c> (a package with <c>--output</c>), <c>blender import</c> and
+    /// <c>morph</c>.
     /// </summary>
     public static async Task WriteEditedCopyAsync(string source, string output,
         Func<string, CancellationToken, Task> edit, CancellationToken cancellationToken,

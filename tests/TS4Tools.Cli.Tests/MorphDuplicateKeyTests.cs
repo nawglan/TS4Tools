@@ -85,8 +85,22 @@ public class MorphDuplicateKeyTests
     public async Task AddIds_AGeomThatThePackageHoldsTwice_IsNumberedFromTheFirst_AndTheOutputHoldsItOnce()
     {
         using var scratch = new Scratch();
-        var package = await MorphCommandTests.GeomPackageAsync(scratch.PathOf("g.package"),
-            (Geom, GeomTestMesh.Triangle()), (Geom, GeomTestMesh.Triangle()));
+        // The two copies differ: the first has 3 vertices and no vertex IDs, the second has 4 vertices and IDs. The output
+        // tells which copy was numbered: the first gives 3 vertices and new IDs, the second would give 4.
+        var first = GeomTestMesh.Triangle(usages: [1, 2, 3, 3, 7, 4, 5, 6]);
+        var second = GeomTestMesh.Triangle();
+        var last = second.Vertices[2];
+        second.Vertices.Add(new GeomTestVertex
+        {
+            Position = last.Position + Vector3.One,
+            Normal = last.Normal,
+            Uvs = last.Uvs,
+            Bones = last.Bones,
+            Weights = last.Weights,
+            Tag = last.Tag,
+            Id = 999,
+        });
+        var package = await MorphCommandTests.GeomPackageAsync(scratch.PathOf("g.package"), (Geom, first), (Geom, second));
         string output = scratch.PathOf("out.package");
 
         var run = await CliRunner.RunAsync("morph", "add-ids", package, KeyFormat.Compact(Geom), "--output", output);
@@ -97,7 +111,9 @@ public class MorphDuplicateKeyTests
         var written = await EntriesAsync(output);
         written.Select(e => e.Key).Should().Equal([Geom]);
         var geom = (GeomBlock)new RcolResource(Geom, written[0].Data).Chunks[0].Block;
+        geom.VertexCount.Should().Be(3, "the entry is the first copy, which has 3 vertices");
         geom.VertexFormats!.Formats.Should().Contain(f => f.Usage == GeomUsageType.VertexID);
+        run.Out.Should().StartWith($"{KeyFormat.Compact(Geom)}: IDs ");
     }
 
     [Fact]

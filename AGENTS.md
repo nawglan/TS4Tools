@@ -256,6 +256,15 @@ the path is a symbolic link to it. A hidden folder below a root that is a symbol
 `/tmp/alias` a link to `/home`, `scan /tmp/alias` gives `~/Mods/x.package`. When one root is below another root, a
 package goes to the deepest root that holds it, in any order: `scan /a /a/Mods` shows `/a/Mods/x.package` as
 `Mods/x.package`, in its package path and in its messages.
+The `error:`, `warning:` and `note:` lines of every command, the `added:` and `replaced:` lines of `pack`, the tuning
+line of a refused `asm` edit, the `Extracted` line that `extract` writes to stderr when its file is standard output, and
+the lines of Blender's output that `blender` shows after an error write a control
+character (a line end, ESC), a format character (for example U+202E or U+200B) and a lone surrogate as an escape (`\n`,
+`\t`, `\u001B`, `\u202E`, and `\UXXXXXXXX` above U+FFFF), so that a name cannot start a false line. U+200C, U+200D and a
+backslash stay as they are in these lines. A name that a `morph` or `hash` message puts in quotes, and the paths, values
+and texts of the lines of `simdata check` and `simdata update`, are escaped before that, and there a backslash shows as
+`\\` and the two joiners as `\u200C` and `\u200D`. The help text and the progress line and the summaries of `scan` and `simdata` are written as
+they are.
 
 ### Animations in Blender
 

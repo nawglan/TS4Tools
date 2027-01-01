@@ -9,11 +9,15 @@ namespace TS4Tools.Cli.Tests;
 /// <summary>
 /// A usage error of 'morph' is found before the run touches the file system: each action parses all of its command
 /// line first (<c>MorphCommand.Parse...</c>), and only then checks the output and reads a file. The table puts each
-/// usage error of each action (one command line for each usage message of the code) together with each run failure
-/// that can be there at the same time: the output exists without --force, the folder of the output does not exist,
-/// the input file does not exist, --package does not exist, and --package or &lt;package&gt; is no package. Each
-/// combination must give exit code 2 and the same usage message as the usage error alone. No legacy equivalent: TS4
-/// MorphMaker is a WinForms program with no command line.
+/// usage error of each action that a command line can give (one command line for each usage message of
+/// MorphCommandLine.cs and of the helpers that it calls) together with each run failure that can be there at the same
+/// time: the output exists without --force, the folder of the output does not exist, the input file does not exist,
+/// --package does not exist, and --package or &lt;package&gt; is no package. Each combination must give exit code 2 and
+/// the same usage message as the usage error alone. The table leaves out the messages that no command line can give
+/// or that no action belongs to: "unknown action" (no action to pair with, see MorphOptionTests), "--rig is empty" and
+/// "the rig is empty" (the check of empty values comes first), "needs --name" of RequireName (NameOrKey and MapKeys
+/// check it first), a lone surrogate or a NUL in a group name (a command line cannot hold them on Linux and macOS),
+/// and more than 256 MS3D groups. No legacy equivalent: TS4 MorphMaker is a WinForms program with no command line.
 /// </summary>
 public partial class MorphUsageOrderTests
 {
@@ -44,6 +48,10 @@ public partial class MorphUsageOrderTests
         ("export-mesh", "P|O.obj|G|G|G|G|G", "5 groups need --names"),
         ("export-mesh", "P|O.obj|G|--names|a,b", "--names gives 2 names for 1 groups"),
         ("export-mesh", "P|O.obj|G|--names|a b", "--names: "),
+        ("export-mesh", "P|O.obj|", "argument 3 of 'morph export-mesh' is empty"),
+        ("export-mesh", "P|O.obj|G|G|--names|a,", "--names: The name of group 2 is empty"),
+        ("export-mesh", "P|O.obj|G|G|--names|a,a", "need different names"),
+        ("export-mesh", "P|O.ms3d|G|--rig|auRig|--names|" + new string('n', 33), "--names: "),
         ("export-mesh", "P|O.obj|G|--uv-set|x", "--uv-set must be a whole number"),
         ("export-mesh", "P|O.ms3d|G|--rig|auRig|--rigs|,", "--rigs names no path"),
         // add-ids
@@ -55,6 +63,7 @@ public partial class MorphUsageOrderTests
         ("add-ids", "P|G|G|--output|O.package", "is given more than once"),
         ("add-ids", "P|G", "'morph add-ids' needs --output"),
         ("add-ids", "P|G|--output|O.package|--start|-1", "--start must be a whole number"),
+        ("add-ids", "P||--output|O.package", "argument 2 of 'morph add-ids' is empty"),
         // bgeo
         ("bgeo", "B|M|--name|n|--output|O.package|--package|P|--rig|auRig", "option --rig is not used by 'morph bgeo'"),
         ("bgeo", "B|M|--name||--output|O.package|--package|P", "--name is empty"),
@@ -65,6 +74,7 @@ public partial class MorphUsageOrderTests
         ("bgeo", "B|M|--key|nokey|--output|O.package|--package|P", "invalid resource key"),
         ("bgeo", "B|M|--name|\u00e9|--output|O.package|--package|P", "--name: "),
         ("bgeo", "B|M|--name|n|--package|P", "'morph bgeo' needs --output"),
+        ("bgeo", "B||--name|n|--output|O.package|--package|P", "argument 2 of 'morph bgeo' is empty"),
         // dmap
         ("dmap", "B|M|--name|n|--output|O.package|--package|P|--mirror", "option --mirror is not used by 'morph dmap'"),
         ("dmap", "B|M|--name|n|--output|O.package|--package|P|--species|", "--species is empty"),
@@ -81,6 +91,7 @@ public partial class MorphUsageOrderTests
         ("dmap", "B|M|--name|n|--output|O.package|--package|P|--age-gender|Adult,Old", "--age-gender: 'Old' is not a name"),
         ("dmap", "B|M|--name|n|--output|O.package|--package|P|--physique|Round", "--physique: 'Round' is not a name"),
         ("dmap", "B|M|--name|n|--output|O.package|--package|P|--size|huge", "--size must be draft or final"),
+        ("dmap", "B||--name|n|--output|O.package|--package|P", "argument 2 of 'morph dmap' is empty"),
         // bonedelta
         ("bonedelta", "J|--name|n|--output|O.package|--package|P|--rig|auRig|--rigs|R|--mirror", "option --mirror is not used by 'morph bonedelta'"),
         ("bonedelta", "J|--name|n|--output|O.package|--package|P|--rig|auRig|--rigs|R|--unit|", "--unit is empty"),
@@ -97,6 +108,7 @@ public partial class MorphUsageOrderTests
         ("bonedelta", "J|--name|n|--space|local|--rigs|R|--output|O.package|--package|P", "--rigs is read only with --rig"),
         ("bonedelta", "J|--name|n|--output|O.package|--package|P|--rig|" + Stbl, "is not a rig key"),
         ("bonedelta", "J|--name|n|--output|O.package|--package|P|--rig|auRig|--rigs|,", "--rigs names no path"),
+        ("bonedelta", "|--name|n|--output|O.package|--package|P|--rig|auRig|--rigs|R", "argument 1 of 'morph bonedelta' is empty"),
     ];
 
     /// <summary>The run failures that the table puts together with each usage error.</summary>
@@ -140,8 +152,15 @@ public partial class MorphUsageOrderTests
         }
     }
 
-    /// <summary>A call that uses the file system or reads a file, which the first phase must not make.</summary>
-    [GeneratedRegex(@"\b(File|Directory|FileStream|FileInfo|DirectoryInfo|OutputFiles|PackageFiles|DbpfPackage|FileIdentity|LimitedFile|TemporaryFile)\s*\.|\bnew\s+(FileStream|FileInfo|DirectoryInfo)\b|\bCheckListPaths\b|\bawait\b|\bPath\.GetFullPath\b|\bCheckOutputNotRead\b|\bPackageSources\b")]
+    /// <summary>
+    /// A call that uses the file system or reads a file, which the first phase must not make. Decided for each form:
+    /// File, Directory, DriveInfo, FileInfo, DirectoryInfo, the streams and readers and <c>Path.Exists</c> touch the
+    /// file system. The game locator (<c>GameInstallLocator</c>, <c>FindGame</c>, <c>NoGameFolder...</c>) reads the
+    /// environment, the Steam library and folders. <c>Path.GetFullPath</c> and <c>Environment.CurrentDirectory</c> read
+    /// no file but use the working directory, a state of the process: the parse phase must give the same result in
+    /// any folder, so they are listed too. <c>Path.GetExtension</c> only reads the text, so it is allowed.
+    /// </summary>
+    [GeneratedRegex(@"\b(File|Directory|DriveInfo|FileStream|FileInfo|DirectoryInfo|StreamReader|StreamWriter|OutputFiles|PackageFiles|DbpfPackage|FileIdentity|LimitedFile|TemporaryFile|GameInstallLocator)\s*\.|\bnew\s+(FileStream|FileInfo|DirectoryInfo|DriveInfo|StreamReader|StreamWriter|BinaryReader|BinaryWriter)\b|\bPath\s*\.\s*(GetFullPath|Exists)\b|\bEnvironment\s*\.\s*(CurrentDirectory|GetFolderPath)\b|\b(CheckListPaths|CheckOutputNotRead|PackageSources|GameInstallLocator|FindGame|NoGameFolder\w*)\b|\bawait\b")]
     private static partial Regex FileSystemUse();
 
     [Fact]
@@ -162,11 +181,66 @@ public partial class MorphUsageOrderTests
         violations.Should().BeEmpty("the first phase of 'morph' (MorphCommandLine.cs) touches no file, so that a usage error comes first");
     }
 
+    /// <summary>A call of the form <c>Class.Method(</c>, with an optional list of type arguments.</summary>
+    [GeneratedRegex(@"\b([A-Z]\w*\.\w+)\s*(?:<[^>()]*>)?\s*\(")]
+    private static partial Regex QualifiedCall();
+
+    /// <summary>
+    /// The calls of the parse phase to code outside MorphCommandLine.cs. Each one was read and touches no file: it
+    /// works on text, numbers or names only. A new call fails the test until a reader checks the called code and adds
+    /// it here. Calls on a variable that starts with a lower-case letter (<c>args.Get</c>) are not matched: they go to
+    /// <c>ParsedArgs</c>, which holds the text of the command line.
+    /// </summary>
+    private static readonly string[] AllowedCalls =
+    [
+        "ActionOptions.TryGetValue", "BoneDeltaBuilder.InstanceOf", "Enum.GetValues", "Flags.Concat",
+        "GeomMeshExporter.CheckGroupNames", "KeyFormat.Compact", "KeyFormat.Hex32", "KeyFormat.ParseKey",
+        "MessageText.Printable", "MorphNames.Check", "PackageSearch.CheckListNamesPath", "PackageSearch.ParseRig",
+        "Path.GetExtension", "Redactor.Redact",
+    ];
+
+    [Fact]
+    public void TheParsePhase_CallsOnlyHelpersThatTouchNoFile()
+    {
+        string file = Path.Combine(SourceRoot(), "src", "TS4Tools.Cli", "Commands", "MorphCommandLine.cs");
+        List<string> unknown = [];
+        foreach (var (line, index) in File.ReadAllLines(file).Select((l, i) => (l.Trim(), i)))
+        {
+            if (line.StartsWith("//", StringComparison.Ordinal))
+                continue;
+            foreach (Match call in QualifiedCall().Matches(line))
+            {
+                if (!AllowedCalls.Contains(call.Groups[1].Value))
+                    unknown.Add($"{index + 1}: {call.Groups[1].Value}");
+            }
+        }
+        unknown.Should().BeEmpty("a call of the parse phase to code of another class must be on the list of calls that were read and touch no file");
+    }
+
+    [Theory]
+    [InlineData("KeyFormat.ParseKey(text)", "KeyFormat.ParseKey")]
+    [InlineData("Enum.GetValues<Physiques>()", "Enum.GetValues")]
+    [InlineData("var x = Helper.Read (y);", "Helper.Read")]
+    public void QualifiedCall_FindsEachForm(string line, string expected) =>
+        QualifiedCall().Match(line).Groups[1].Value.Should().Be(expected);
+
     [Theory]
     [InlineData("if (File.Exists(output))", true)]
     [InlineData("OutputFiles.CheckOutput(output, args, context, 1);", true)]
     [InlineData("PackageSearch.CheckListPaths(args, \"--rigs\");", true)]
     [InlineData("var x = await ReadAsync();", true)]
+    [InlineData("if (Path.Exists(output))", true)]
+    [InlineData("var game = GameInstallLocator.Find();", true)]
+    [InlineData("var game = context.FindGame?.Invoke();", true)]
+    [InlineData("throw new CliException(PackageSearch.NoGameFolderHere());", true)]
+    [InlineData("var info = new FileInfo(output);", true)]
+    [InlineData("var info = new DirectoryInfo(output);", true)]
+    [InlineData("using var s = new FileStream(output, FileMode.Open);", true)]
+    [InlineData("using var r = new StreamReader(output);", true)]
+    [InlineData("string full = Path.GetFullPath(output);", true)]
+    [InlineData("string here = Environment.CurrentDirectory;", true)]
+    [InlineData("var sources = new PackageSources(find, context);", true)]
+    [InlineData("PackageSearch.CheckOutputNotRead(output, inputs, args, sources);", true)]
     [InlineData("PackageSearch.CheckListNamesPath(args, \"--rigs\");", false)]
     [InlineData("bool ms3d = Path.GetExtension(output).ToLowerInvariant() switch", false)]
     public void FileSystemUse_FindsEachForm(string line, bool found) => FileSystemUse().IsMatch(line).Should().Be(found);
@@ -185,9 +259,9 @@ public partial class MorphUsageOrderTests
     [Fact]
     public void TheTable_HasEveryCombination()
     {
-        UsageCases.Length.Should().Be(64);
-        UsageCases.GroupBy(c => c.Action).Select(g => g.Count()).Should().Equal(17, 8, 9, 15, 15);
-        Combinations().Count().Should().Be(351);
+        UsageCases.Length.Should().Be(72);
+        UsageCases.GroupBy(c => c.Action).Select(g => g.Count()).Should().Equal(21, 9, 10, 16, 16);
+        Combinations().Count().Should().Be(393);
     }
 
     [Fact]
@@ -256,7 +330,7 @@ public partial class MorphUsageOrderTests
                 disagreements.Add($"{where} (the output was written)");
         }
 
-        run.Should().Be(351);
+        run.Should().Be(393);
         disagreements.Should().BeEmpty($"{disagreements.Count} of {run} combinations disagree:{Environment.NewLine}{string.Join(Environment.NewLine, disagreements)}");
     }
 }

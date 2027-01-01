@@ -24,17 +24,26 @@ pull request of a release.
 - `ts4tools blender export` checks `--rig` with the other arguments, before the output and before it reads the
   package of the clip. An empty `--rig` or a key of another type is now a usage error (exit 2) also when the output
   exists or the clip cannot be read. Before, such a run ended with the error of the output or of the clip (exit 1).
-- `ts4tools replace --output` and `blender import` check for a cancel (Ctrl+C) one more time after the edited copy is
-  complete and before it replaces the output. A cancel in that moment now ends the run with `error: cancelled`, exit
-  1, and no new output. Before, the run wrote the output.
+- `ts4tools replace --output`, `blender import` and `simdata update <package> --output` check for a cancel (Ctrl+C)
+  one more time after the edited copy is complete and before it replaces the output. A cancel in that moment now ends
+  the run with no new output. `replace --output` and `blender import` write `error: cancelled` and exit 1.
+  `simdata update` writes its summary, then `error: the write failed: cancelled`, and exits 1. Before, the run wrote
+  the output. `simdata update` on an unpack folder or on files does not write a copy and does not make this check.
 - Each `error:`, `warning:` and `note:` line that a command of `ts4tools` writes on stderr shows a control character
   (a line end, ESC), a format character (for example U+202E or U+200B) and a lone surrogate as an escape (`\n`,
   `\u001B`, `\u202E`), so that a file name or a value cannot start a false line or send a sequence to the terminal. So
-  do the `added:` and `replaced:` lines of `pack`, and the lines of Blender's output that `blender` shows after an
-  error. Two format characters stay as they are: U+200C and U+200D (the zero width non-joiner and joiner). They
-  cannot turn text around, start a line or drive a terminal, and a file name can hold them (in an emoji sequence, or
-  in Persian or Indic text), so such a name shows as it is on disk. A backslash stays as it is, so a Windows path
-  does not change. Text with no such character is written as before.
+  do the `added:` and `replaced:` lines of `pack`, the tuning line of a refused `asm` edit, and the lines of Blender's
+  output that `blender` shows after an error. Two format characters stay as they are in these lines: U+200C and U+200D
+  (the zero width non-joiner and joiner). They cannot turn text around, start a line or drive a terminal, and a file
+  name can hold them (in an emoji sequence, or in Persian or Indic text), so such a name shows as it is on disk. A
+  backslash stays as it is, so a Windows path does not change. Text with no such character is written as before.
+  The exception is a text that the message escapes before it puts it in: a value that a `morph` or `hash` message puts
+  in quotes, and the paths, values and texts of the lines of `simdata check` and `simdata update`. There a backslash
+  shows as `\\` and the two joiners show as `\u200C` and `\u200D`. So `morph dmap ... --size 'a\b'` writes
+  `error: --size must be draft or final: 'a\\b'`, and `simdata check 'a\b'` writes `error: a\\b: path not found`. The
+  `simdata` lines did this before. The `Extracted` line that `extract` writes to stderr when its file is standard output
+  follows the rule of the `note:` lines. The help text and the progress line and the summaries of `scan` and `simdata`
+  are written as they are.
 
 - `ts4tools blender` reads an empty entry as the record with which a delta build of the game removes a resource
   (compression label 0xFFE0). The search for a clip, a rig or a clip header in a folder (the game, `--rigs`, `--base`)
