@@ -9,7 +9,6 @@ using TS4Tools.FileTable;
 using TS4Tools.Morphs.Rigs;
 using TS4Tools.Package;
 using TS4Tools.Wrappers;
-using TS4Tools.Wrappers.Hashing;
 
 namespace TS4Tools.Cli;
 
@@ -116,13 +115,22 @@ internal static class PackageSearch
     /// <exception cref="CliException">A path does not exist.</exception>
     public static void CheckListPaths(ParsedArgs args, string option)
     {
-        if (args.Get(option) is { } list && ListPaths(list).Length == 0)
-            throw new UsageException($"{option} names no path");
+        CheckListNamesPath(args, option);
         foreach (var path in ListPaths(args.Get(option)))
         {
             if (!Directory.Exists(path) && !File.Exists(path))
                 throw new CliException($"{option} path not found: {path}");
         }
+    }
+
+    /// <summary>The first check of <see cref="CheckListPaths"/>, which touches no file: refuses a list option that
+    /// names no path. A command runs it with the other checks of its command line, before it uses the file
+    /// system.</summary>
+    /// <exception cref="UsageException">The option names no path.</exception>
+    public static void CheckListNamesPath(ParsedArgs args, string option)
+    {
+        if (args.Get(option) is { } list && ListPaths(list).Length == 0)
+            throw new UsageException($"{option} names no path");
     }
 
     /// <summary>The list options whose paths a search reads.</summary>
@@ -132,13 +140,16 @@ internal static class PackageSearch
     /// A rig of the command line (<c>--rig</c> of 'blender export' and 'morph', the <c>&lt;rig&gt;</c> of 'blender
     /// export-rig'): a key of the rig type in a form of <see cref="KeyFormat.ParseKey"/>, or a rig name, whose key is
     /// the rig type, group 0 and the FNV-64 hash of the lower-case name (the key of <see cref="MorphRigs.GetRigKey"/>).
-    /// The label of a key is its compact form, and the label of a name is the name.
+    /// The label of a key is its compact form, and the label of a name is the name as it is. The label goes only into
+    /// <c>note:</c>, <c>warning:</c> and <c>error:</c> lines (CliContext.Note, CliContext.Warn, and the message of a
+    /// CliException that CliApp writes), and each of them escapes its control and format characters
+    /// (CliContext.OneLine) and keeps a backslash, as for a path.
     /// </summary>
     /// <exception cref="UsageException">The text is empty, or it is a key of another type.</exception>
     public static RigRef ParseRig(string text)
     {
         var key = ParseKeyOrName(text, RigResource.TypeId, static name => MorphRigs.GetRigKey(name).Instance, "rig");
-        return new RigRef(KeyFormat.TryParseKey(text, out _) ? KeyFormat.Compact(key) : MessageText.Printable(text), key);
+        return new RigRef(KeyFormat.TryParseKey(text, out _) ? KeyFormat.Compact(key) : text, key);
     }
 
     /// <summary>A key in a form that <see cref="KeyFormat.ParseKey"/> accepts, of the type <paramref name="type"/>; any

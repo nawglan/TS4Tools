@@ -149,9 +149,15 @@ internal static class PackageFiles
     /// with its key, or is added with ZLIB compression (<see cref="WriteEditedCopyAsync"/>), and the entries with the
     /// keys of <paramref name="removed"/> are taken out. Used by <c>blender import</c> and <c>morph</c>.
     /// </summary>
+    /// <param name="oneEntryPerKey">
+    /// True (<c>morph</c>): a resource replaces the first entry with its key in index order, and each other entry with
+    /// that key is removed, so that the output holds exactly one entry under the key. False (<c>blender import</c>):
+    /// only the first entry is replaced and the others stay, the behavior of the releases up to 0.7.0, which
+    /// <c>blender import</c> keeps (as <c>replace</c> keeps its own, in <c>ResourceCommands</c>).
+    /// </param>
     public static Task WriteCopyWithResourcesAsync(string source, string output,
         IReadOnlyList<(ResourceKey Key, ReadOnlyMemory<byte> Data)> resources, IReadOnlyList<ResourceKey> removed,
-        CancellationToken ct, Action? beforeMove = null) =>
+        CancellationToken ct, Action? beforeMove = null, bool oneEntryPerKey = false) =>
         WriteEditedCopyAsync(source, output, async (temp, token) =>
         {
             await using var package = await DbpfPackage.OpenAsync(temp, readWrite: true, token).ConfigureAwait(false);
@@ -163,9 +169,18 @@ internal static class PackageFiles
             foreach (var (key, data) in resources)
             {
                 if (package.Find(key) is { } entry)
+                {
                     package.ReplaceResource(entry, data);
+                    if (oneEntryPerKey)
+                    {
+                        foreach (var other in package.FindAll(e => e.Key == key && !ReferenceEquals(e, entry)).ToList())
+                            package.DeleteResource(other);
+                    }
+                }
                 else
+                {
                     package.SetCompression(package.AddResource(key, data)!, ZlibCompression);
+                }
             }
             await package.SaveAsync(token).ConfigureAwait(false);
         }, ct, beforeMove: beforeMove);

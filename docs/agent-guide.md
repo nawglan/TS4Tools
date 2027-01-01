@@ -2304,15 +2304,29 @@ the line of the MorphMaker form for each one.
   example a new file, or `Resource.cfg`. Give `--output` (and the output of `export-mesh`) a path in a scratch folder,
   as for `pack` and `replace`.
 - `--package` is opened before any mesh or bone file is read. A file that is no valid package stops the run there.
-- With `--package`, the output is a copy of that package with the new resources. A resource with the same key is
-  replaced, and a `note:` line says so:
+- With `--package`, the output is a copy of that package with the new resources. A new resource takes the place of
+  the entry with its key, and a `note:` line says so:
   `note: bond.package holds 0355E0A6:00000000:885D8E6A7E5A7430 already; the output holds the new resource in its place`.
-  Without `--package`, the output holds the new resources only.
+  A package can hold more than one entry with one key. Then the new resource takes the place of the first entry in
+  index order, the output holds no other entry with that key, and the note gives the count:
+  `note: bond.package holds 3 entries under 0355E0A6:00000000:885D8E6A7E5A7430; the output holds the new resource in
+  their place, as one entry`. Without `--package`, the output holds the new resources only. (`blender import` and
+  `replace` replace only the first entry and keep the others, as in 0.7.0.)
 - An existing output is an error (`error: output exists: <file> (use --force to overwrite)`, exit 1) unless you give
   `--force`. The output is written under a temporary name beside it and renamed, so a failed or cancelled run writes no
   file. The file of `export-mesh` follows the same rule.
 - The last line on stdout is `Wrote <output>: ...`. It names the new keys for a package, and the counts for a mesh file.
-- Exit codes. The command checks its arguments before it reads a file:
+- Exit codes. The command checks its command line in two steps:
+  - First it checks each rule that needs no file. Each usage error of the list below, except the last one, comes
+    from this step, before the tool looks at a file or a folder that the command line names. So an output that
+    exists, a folder of the output that does not exist, a missing file and a file that is no package do not hide a
+    usage error.
+  - Then it looks at the files, in this order: each `--rigs` path must exist, the output must not be a file that the
+    run reads (the last usage error of the list, which compares files), and the tool must be able to write the
+    output. Only then does it read a package, a mesh file or a bone file. An output that is a package of the rig
+    search is found after the search, when the tool knows which packages the search can read.
+
+  The exit codes:
   - 0: the output was written.
   - 2, a usage error: an unknown action or option, an option that the action does not use, a missing or wrong value,
     a `--name` that the hash cannot keep, a text that is no key, a key of the wrong type (a GEOM key of `export-mesh`
@@ -2379,6 +2393,8 @@ copy of `<package>` with the numbered GEOMs.
   Vertices with the same position and normal get the same ID.
 - A GEOM that the tool refuses (a morph mesh, for example) stops the run before it writes anything. A key that is not
   a GEOM key, and a key that you give twice, are usage errors.
+- When `<package>` holds more than one entry with a GEOM key that you give, the tool numbers the first entry in index
+  order, the output holds only that numbered GEOM under the key, and a `note:` line gives the count.
 - Stdout has one line for each GEOM and then the `Wrote` line.
 
 ```

@@ -1,6 +1,5 @@
 using AwesomeAssertions;
 using TS4Tools.FileTable;
-using TS4Tools.Morphs.BoneDeltas;
 using TS4Tools.Morphs.Rigs;
 using TS4Tools.Morphs.Tests.Meshes;
 using TS4Tools.Privacy;
@@ -41,10 +40,17 @@ public partial class MessageLineTests
         "rigs-folder-package-name", "rigs-folder-unreadable-subfolder", "package-path-holds-key", "rigs-path-missing",
         "rig-name", "names", "key", "unknown-option-morph", "unknown-option-info", "unknown-command", "action",
         "json-bone-name", "json-property-name", "obj-group-name", "game-folder-path", "empty-entry-folder",
+        "joiner-emoji-folder", "non-joiner-folder", "zero-width-space-and-rlo-folder",
     ];
 
     [Fact]
-    public void TheTable_HasEveryPlace() => Cases().Count.Should().Be(16);
+    public void TheTable_HasEveryPlace() => Cases().Count.Should().Be(19);
+
+    /// <summary>A folder name with an emoji sequence: woman, U+200D (zero width joiner), laptop.</summary>
+    private const string JoinerName = "a\U0001F469\u200D\U0001F4BBb";
+
+    /// <summary>A Persian folder name with U+200C (zero width non-joiner) inside it.</summary>
+    private const string NonJoinerName = "\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645";
 
     [Theory]
     [MemberData(nameof(Cases))]
@@ -176,6 +182,24 @@ public partial class MessageLineTests
                 await RigPackageAsync(Path.Combine(client, "ClientFullBuild0.package"));
                 return (RigArgs(json, output), new GameInstall(gameDir, [gameDir], "test"), new Lines(ExitCodes.Success, 0, 0, 1, FileEscape));
             }
+            case "joiner-emoji-folder":
+            case "non-joiner-folder":
+            case "zero-width-space-and-rlo-folder":
+            {
+                // The note of a package that holds the key names the package. U+200C and U+200D stay as they are, so
+                // that the name is the name on disk; U+200B and U+202E are escaped. Windows takes each of these names.
+                string name = place switch
+                {
+                    "joiner-emoji-folder" => JoinerName,
+                    "non-joiner-folder" => NonJoinerName,
+                    _ => "a\u200Bb\u202Ec",
+                };
+                string folder = scratch.PathOf(name);
+                Directory.CreateDirectory(folder);
+                string package = await TestPackages.CreateAsync(Path.Combine(folder, "in.package"), [new(Bond, [1, 2, 3])]);
+                string shown = place == "zero-width-space-and-rlo-folder" ? @"a\u200Bb\u202Ec" : name;
+                return ([.. local, "--package", package], null, new Lines(ExitCodes.Success, 0, 0, 1, shown));
+            }
             default:
             {
                 // A delta build of the folder removes the rig: a note, then the rig is not found.
@@ -207,8 +231,24 @@ public partial class MessageLineTests
     [InlineData("rig auRig (8EAF13DE:00000000:D057FCC534C1BCBB) from the game folder /games/The Sims 4 (Steam)")]
     [InlineData("bone entry 1 ('b\\\\n'): the name as the file has it, with its escape")]
     [InlineData("é, ß, 中文, emoji \U0001F600")]
+    [InlineData("/home/name/Mods/a\U0001F469\u200D\U0001F4BBb.package: not a valid package")]
+    [InlineData("/home/name/Mods/\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645.package: cannot be read")]
     public void OneLine_KeepsOrdinaryText_AsTheSameString(string text) =>
         CliContext.OneLine(text).Should().BeSameAs(text);
+
+    [Theory]
+    [InlineData("a\u200Bb", @"a\u200Bb")]
+    [InlineData("a\u202Eb", @"a\u202Eb")]
+    [InlineData("a\uFEFFb", @"a\uFEFFb")]
+    [InlineData("a\u2066b", @"a\u2066b")]
+    [InlineData("a\u2028b", @"a\u2028b")]
+    [InlineData("a\U000E0001b", @"a\U000E0001b")]
+    [InlineData("a\u200D\u202Eb", "a\u200D" + @"\u202Eb")]
+    public void OneLine_KeepsOnlyTheJoiners_OfTheFormatCharacters(string text, string expected)
+    {
+        // The joiner of the last case stays as it is, and the character after it is escaped as before.
+        CliContext.OneLine(text).Should().Be(expected);
+    }
 
     [Fact]
     public void OneLine_OfTextThatWasEscapedWithItsBackslash_ChangesNothing()

@@ -17,11 +17,24 @@ pull request of a release.
   folder, and ended in a "not found" error. An empty or white-space output (`--output` of `import`, the
   `<out.blend>` of `export` and `export-rig`) is now a usage error: before, an empty one gave
   `error: ArgumentException: ...` and exit 1, and a white-space one was taken as a file name.
+- `ts4tools blender export` and `export-rig` with `--rigs`: the error for a rig that no `--rigs` path holds now ends in
+  `; give a --rigs path that holds the rig`. Before (0.7.0), it ended in `; give --rigs <path> or set
+  TS4TOOLS_GAME_DIR`, but with `--rigs` the game folder is not searched, so the variable does not help. Without
+  `--rigs` the text does not change.
+- `ts4tools blender export` checks `--rig` with the other arguments, before the output and before it reads the
+  package of the clip. An empty `--rig` or a key of another type is now a usage error (exit 2) also when the output
+  exists or the clip cannot be read. Before, such a run ended with the error of the output or of the clip (exit 1).
+- `ts4tools replace --output` and `blender import` check for a cancel (Ctrl+C) one more time after the edited copy is
+  complete and before it replaces the output. A cancel in that moment now ends the run with `error: cancelled`, exit
+  1, and no new output. Before, the run wrote the output.
 - Each `error:`, `warning:` and `note:` line that a command of `ts4tools` writes on stderr shows a control character
-  (a line end, ESC), a format character (for example U+202E) and a lone surrogate as an escape (`\n`, `\u001B`,
-  `\u202E`), so that a file name or a value cannot start a false line or send a sequence to the terminal. So do the
-  `added:` and `replaced:` lines of `pack`, and the lines of Blender's output that `blender` shows after an error. A
-  backslash stays as it is, so a Windows path does not change. Text with no such character is written as before.
+  (a line end, ESC), a format character (for example U+202E or U+200B) and a lone surrogate as an escape (`\n`,
+  `\u001B`, `\u202E`), so that a file name or a value cannot start a false line or send a sequence to the terminal. So
+  do the `added:` and `replaced:` lines of `pack`, and the lines of Blender's output that `blender` shows after an
+  error. Two format characters stay as they are: U+200C and U+200D (the zero width non-joiner and joiner). They
+  cannot turn text around, start a line or drive a terminal, and a file name can hold them (in an emoji sequence, or
+  in Persian or Indic text), so such a name shows as it is on disk. A backslash stays as it is, so a Windows path
+  does not change. Text with no such character is written as before.
 
 - `ts4tools blender` reads an empty entry as the record with which a delta build of the game removes a resource
   (compression label 0xFFE0). The search for a clip, a rig or a clip header in a folder (the game, `--rigs`, `--base`)

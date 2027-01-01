@@ -58,17 +58,15 @@ using TS4Tools.Morphs.BoneDeltas;
 using TS4Tools.Morphs.Building;
 using TS4Tools.Morphs.Deformers;
 using TS4Tools.Morphs.Meshes;
-using TS4Tools.Morphs.Rigs;
 using TS4Tools.Package;
 using TS4Tools.Wrappers;
 using TS4Tools.Wrappers.CasPartResource;
 using TS4Tools.Wrappers.MeshChunks;
-using MessageText = TS4Tools.Wrappers.MessageText;
 
 namespace TS4Tools.Cli.Commands;
 
 /// <summary><c>ts4tools morph &lt;action&gt; ...</c>: make CAS morphs.</summary>
-internal static class MorphCommand
+internal static partial class MorphCommand
 {
     /// <summary>The largest mesh file that the command reads (512 MiB). A body mesh of the game is a few MiB.</summary>
     private const long MaxMeshFileBytes = 512L * 1024 * 1024;
@@ -174,11 +172,14 @@ internal static class MorphCommand
         of add-ids and export-mesh, a mesh or bone file, a package of --rigs, and a package of
         the game folder when the run searched it for a rig. So --package and the <package> of
         add-ids and export-mesh are never changed. Another path in the game folder or in a Mods
-        folder is not refused: give the output a scratch path. With --package, the output is a copy of that package with the new resources
-        added, or put in the place of a resource with the same key (a note says so). Without
-        --package, the output holds the new resources only. The output is written under a
-        temporary name beside it and renamed, so a run that fails or is cancelled writes no
-        file. The last line on stdout is 'Wrote <output>: ...' with the keys of the new
+        folder is not refused: give the output a scratch path. With --package, the output is a
+        copy of that package with the new resources added, or put in the place of the entry
+        with the same key. When the package holds more than one entry with that key, the output
+        holds only the new one. A note says so, with the count of entries when it is more than
+        one. add-ids does the same for a GEOM key that <package> holds more than once: it
+        numbers the first entry. Without --package, the output holds the new resources only.
+        The output is written under a temporary name beside it and renamed, so a run that fails
+        or is cancelled writes no file. The last line on stdout is 'Wrote <output>: ...' with the keys of the new
         resources.
 
         Defaults are the settings of TS4 MorphMaker when it starts.
@@ -247,100 +248,62 @@ internal static class MorphCommand
         ["bonedelta"] = ["--name", "--key", "--output", "--package", "--unit", "--space", "--rig", "--rigs", "--force"],
     };
 
+    /// <summary>
+    /// Runs an action in two phases, in this order. The first phase (<see cref="Parse"/>, in MorphCommandLine.cs)
+    /// checks the whole command line and touches no file, so that a usage error (exit 2) is never hidden by an output
+    /// that exists, a folder that is missing or a file that does not read. The second phase (the Run methods) starts
+    /// with the checks of the file system (<see cref="CheckRunOutput"/>) and then reads the files.
+    /// </summary>
     public static async Task<int> RunAsync(ParsedArgs args, CliContext context)
     {
-        string action = args.Positionals[0];
-        if (!ActionOptions.TryGetValue(action, out var allowed))
-            throw new UsageException($"unknown action '{Printable(action)}' for 'morph' ({string.Join(", ", ActionOptions.Keys)})");
-        foreach (var option in Spec.Flags.Concat(Spec.ValueOptions))
-        {
-            if (!allowed.Contains(option) && (args.Has(option) || args.Get(option) is not null))
-                throw new UsageException($"option {option} is not used by 'morph {action}'");
-        }
-        CheckNoEmptyValue(args);
+        // Phase 1: the command line. No file system.
+        var request = Parse(args, context);
 
+        // Phase 2: the run. The first use of the file system is here.
         var sources = new PackageSources(context.FindGame ?? GameInstallLocator.Find, context);
-        return action switch
+        return request switch
         {
-            "export-mesh" => await ExportMeshAsync(args, context, sources).ConfigureAwait(false),
-            "add-ids" => await AddIdsAsync(args, context, sources).ConfigureAwait(false),
-            "bgeo" => await BlendGeometryAsync(args, context, sources).ConfigureAwait(false),
-            "dmap" => await DeformerMapAsync(args, context, sources).ConfigureAwait(false),
-            _ => await BoneDeltaAsync(args, context, sources).ConfigureAwait(false),
+            ExportMeshRequest r => await RunExportMeshAsync(r, args, context, sources).ConfigureAwait(false),
+            AddIdsRequest r => await RunAddIdsAsync(r, args, context, sources).ConfigureAwait(false),
+            BlendGeometryRequest r => await RunBlendGeometryAsync(r, args, context, sources).ConfigureAwait(false),
+            DeformerMapRequest r => await RunDeformerMapAsync(r, args, context, sources).ConfigureAwait(false),
+            BoneDeltaRequest r => await RunBoneDeltaAsync(r, args, context, sources).ConfigureAwait(false),
+            _ => throw new InvalidOperationException($"no run for {request.GetType().Name}"),
         };
     }
 
     /// <summary>
-    /// Refuses an empty or white-space value of an option, and an empty or white-space argument. Every value of the
-    /// command is a path, a key, a name, a number or a word, and none of them can be empty: an empty path would reach
-    /// .NET as an argument error, with no word of the option. One check for all of them, so that a new option is
-    /// covered too.
+    /// The first checks of the second phase, in this order: each --rigs path exists (exit 1), the output is none of
+    /// the files that the run reads (a usage error, exit 2, also with --force: it needs the file system, because it
+    /// compares the files), and the output can be written (<see cref="OutputFiles.CheckOutput"/>, exit 1).
+    /// <paramref name="temporaryNames"/> is 1 for a new file and 2 for a copy of a package (the copy beside the output,
+    /// and the file that the save of that copy writes beside it).
     /// </summary>
-    /// <exception cref="UsageException">A value or an argument is empty.</exception>
-    private static void CheckNoEmptyValue(ParsedArgs args)
+    private static void CheckRunOutput(string output, IReadOnlyList<string> inputs, int temporaryNames, ParsedArgs args,
+        CliContext context, PackageSources sources)
     {
-        foreach (var option in Spec.ValueOptions)
-        {
-            if (args.Get(option) is { } value && string.IsNullOrWhiteSpace(value))
-                throw new UsageException($"{option} is empty");
-        }
-        for (int i = 1; i < args.Positionals.Count; i++)
-        {
-            if (string.IsNullOrWhiteSpace(args.Positionals[i]))
-                throw new UsageException(string.Create(CultureInfo.InvariantCulture,
-                    $"argument {i} of 'morph {args.Positionals[0]}' is empty"));
-        }
+        PackageSearch.CheckListPaths(args, "--rigs");
+        PackageSearch.CheckOutputNotRead(output, inputs, args, sources);
+        OutputFiles.CheckOutput(output, args, context, temporaryNames);
     }
-
-    /// <summary>A text of the command line or of a file (a name, a key text, an option value) that a message quotes,
-    /// by the rule of the CLI (<see cref="MessageText.Printable"/>): each character that a reader cannot see as it is,
-    /// and the backslash, is written as an escape, so that the two characters \n of a name differ from a line end.
-    /// A path is not escaped here: the line of stderr escapes the whole message and keeps the backslash
-    /// (<see cref="CliContext.OneLine"/>), and that changes nothing in a text that went through this method.</summary>
-    private static string Printable(string text) => MessageText.Printable(text);
 
     // ---- export-mesh ----
 
-    private static async Task<int> ExportMeshAsync(ParsedArgs args, CliContext context, PackageSources sources)
+    private static async Task<int> RunExportMeshAsync(ExportMeshRequest r, ParsedArgs args, CliContext context,
+        PackageSources sources)
     {
-        var p = args.Positionals;
-        if (p.Count < 4)
-            throw new UsageException("'morph export-mesh' needs <package> <out.obj|out.ms3d> <group>...");
-        string package = p[1];
-        string output = p[2];
-        bool ms3d = Path.GetExtension(output).ToLowerInvariant() switch
-        {
-            ".obj" => false,
-            ".ms3d" => true,
-            _ => throw new UsageException($"the output of 'morph export-mesh' must end in .obj or .ms3d: {output}"),
-        };
-        string? rigName = args.Get("--rig");
-        if (ms3d && args.Has("--no-vertex-ids"))
-            throw new UsageException("--no-vertex-ids is for an OBJ file: an MS3D file always stores a vertex ID");
-        if (ms3d && rigName is null)
-            throw new UsageException("an MS3D file needs --rig <name|key>, the game rig of the mesh (for example auRig)");
-        if (!ms3d && rigName is not null)
-            throw new UsageException("--rig is for an MS3D file: an OBJ file has no bones");
-        var rig = CheckRigOptions(args, rigName);
+        CheckRunOutput(r.Output, [r.Package], 1, args, context, sources);
 
-        var groupKeys = p.Skip(3).Select(ParseGroup).ToList();
-        var names = GroupNames(args.Get("--names"), groupKeys.Count, ms3d, context);
-        int uvSet = ParseWholeNumber(args.Get("--uv-set"), "--uv-set", 0);
-
-        OutputFiles.CheckOutput(output, args, context, temporaryNames: 1);
-        PackageSearch.CheckListPaths(args, "--rigs");
-        PackageSearch.CheckOutputNotRead(output, [package], args, sources);
-
-        var groups = await ReadGroupsAsync(package, groupKeys, names, context).ConfigureAwait(false);
+        var groups = await ReadGroupsAsync(r.Package, r.GroupKeys, r.Names, context).ConfigureAwait(false);
         string summary;
         Func<Stream, CancellationToken, Task> write;
-        if (ms3d)
+        if (r.Ms3d)
         {
-            var rigResource = await FindRigAsync(rig!, output, args, context, sources).ConfigureAwait(false);
+            var rigResource = await FindRigAsync(r.Rig!, r.Output, args, context, sources).ConfigureAwait(false);
             Ms3dModel model;
             try
             {
-                model = GeomMeshExporter.ToMs3d(groups, rigResource, uvSet);
+                model = GeomMeshExporter.ToMs3d(groups, rigResource, r.UvSet);
             }
             catch (ArgumentException ex)
             {
@@ -352,14 +315,14 @@ internal static class MorphCommand
         }
         else
         {
-            bool ids = !args.Has("--no-vertex-ids");
-            string? missing = ids ? FirstGroupWithoutIds(groups, groupKeys) : null;
+            bool ids = r.VertexIds;
+            string? missing = ids ? FirstGroupWithoutIds(groups, r.GroupKeys) : null;
             if (missing is not null)
                 ids = false;
             ObjMesh obj;
             try
             {
-                obj = GeomMeshExporter.ToObj(groups, uvSet, ids);
+                obj = GeomMeshExporter.ToObj(groups, r.UvSet, ids);
             }
             catch (ArgumentException ex)
             {
@@ -377,59 +340,9 @@ internal static class MorphCommand
             write = (stream, ct) => ObjWriter.WriteAsync(obj, stream, ct);
         }
 
-        await WriteFileAsync(output, write, context).ConfigureAwait(false);
-        context.Out.WriteLine($"Wrote {output}: {summary}");
+        await WriteFileAsync(r.Output, write, context).ConfigureAwait(false);
+        context.Out.WriteLine($"Wrote {r.Output}: {summary}");
         return ExitCodes.Success;
-    }
-
-    /// <summary>The keys of one group argument: one GEOM key, or GEOM keys joined with '+'.</summary>
-    /// <exception cref="UsageException">A key is empty, has no key form, or is not a GEOM key.</exception>
-    private static IReadOnlyList<ResourceKey> ParseGroup(string text)
-    {
-        var parts = text.Split('+');
-        if (parts.Any(string.IsNullOrWhiteSpace))
-            throw new UsageException($"the group '{Printable(text)}' has an empty key: join GEOM keys with '+'");
-        return [.. parts.Select(ParseGeomKey)];
-    }
-
-    /// <summary>A key of the GEOM type, checked when the arguments are parsed, before any file is read.</summary>
-    /// <exception cref="UsageException">The text has no key form, or the key is not a GEOM key.</exception>
-    private static ResourceKey ParseGeomKey(string text)
-    {
-        var key = KeyFormat.ParseKey(text);
-        if (key.ResourceType != GeomBlock.TypeId)
-            throw new UsageException($"'{Printable(text)}' is not a GEOM key (type {KeyFormat.Hex32(GeomBlock.TypeId)})");
-        return key;
-    }
-
-    /// <summary>
-    /// The names of the groups: the default names, or the names of --names, checked by the rules of the file format
-    /// (<see cref="GeomMeshExporter.CheckGroupNames"/>) before the package is read.
-    /// </summary>
-    /// <exception cref="UsageException">The count does not fit, or a name cannot be written.</exception>
-    private static string[] GroupNames(string? list, int count, bool ms3d, CliContext context)
-    {
-        if (list is null)
-        {
-            if (count > DefaultGroupNames.Length)
-                throw new UsageException(string.Create(CultureInfo.InvariantCulture,
-                    $"{count} groups need --names: the default names are {DefaultGroupNames[0]} to {DefaultGroupNames[^1]}, one for each of 4 LODs"));
-            return DefaultGroupNames[..count];
-        }
-        var names = list.Split(',');
-        if (names.Length != count)
-            throw new UsageException(string.Create(CultureInfo.InvariantCulture,
-                $"--names gives {names.Length} names for {count} groups; give one name for each group"));
-        try
-        {
-            GeomMeshExporter.CheckGroupNames(names, ms3d);
-        }
-        catch (ArgumentException ex)
-        {
-            // The library quotes the name as it is: escape it here, with the backslash, as a name of the command line.
-            throw new UsageException("--names: " + Printable(LibraryText(ex, context)));
-        }
-        return names;
     }
 
     /// <summary>The GEOMs of each group, read from the package.</summary>
@@ -457,7 +370,7 @@ internal static class MorphCommand
     }
 
     /// <summary>The GEOM resource with the key (a GEOM key, checked by <see cref="ParseGeomKey"/>): an RCOL with one
-    /// GEOM chunk.</summary>
+    /// GEOM chunk. It is the first entry with the key in index order (<see cref="DbpfPackage.Find(ResourceKey)"/>).</summary>
     /// <exception cref="CliException">The package does not hold the key, its data cannot be read, or it is no GEOM.</exception>
     private static async Task<RcolResource> ReadGeomAsync(DbpfPackage package, string path, ResourceKey key, CliContext context)
     {
@@ -544,27 +457,18 @@ internal static class MorphCommand
 
     // ---- add-ids ----
 
-    private static async Task<int> AddIdsAsync(ParsedArgs args, CliContext context, PackageSources sources)
+    private static async Task<int> RunAddIdsAsync(AddIdsRequest r, ParsedArgs args, CliContext context, PackageSources sources)
     {
         var ct = context.CancellationToken;
-        var p = args.Positionals;
-        if (p.Count < 3)
-            throw new UsageException("'morph add-ids' needs <package> <key>... --output <new.package>");
-        string package = p[1];
-        var keys = p.Skip(2).Select(ParseGeomKey).ToList();
-        if (keys.GroupBy(k => k).FirstOrDefault(g => g.Count() > 1) is { } twice)
-            throw new UsageException($"the GEOM {KeyFormat.Compact(twice.Key)} is given more than once");
-        string output = RequireOutput(args, "add-ids", "<package>");
-        // Source: GetIDStartNumber.cs lines 21-33 takes any int. Planned difference from legacy: a negative start is
-        // refused, because the vertex-ID tool counts it as 0, so the IDs would not start where the user asked.
-        int start = ParseWholeNumber(args.Get("--start"), "--start", 0);
-        CheckCopyOutput(output, package, [], args, context, sources);
+        CheckRunOutput(r.Output, [r.Package], 2, args, context, sources);
 
         List<(ResourceKey Key, RcolResource Resource)> geoms = [];
-        await using (var opened = await PackageFiles.OpenReadAsync(package, ct).ConfigureAwait(false))
+        Dictionary<ResourceKey, int> entries;
+        await using (var opened = await PackageFiles.OpenReadAsync(r.Package, ct).ConfigureAwait(false))
         {
-            foreach (var key in keys)
-                geoms.Add((key, await ReadGeomAsync(opened, package, key, context).ConfigureAwait(false)));
+            foreach (var key in r.Keys)
+                geoms.Add((key, await ReadGeomAsync(opened, r.Package, key, context).ConfigureAwait(false)));
+            entries = EntryCounts(opened, r.Keys);
         }
         // Every state is checked before the first GEOM is numbered, so that a refused GEOM stops the run with no change.
         foreach (var (key, resource) in geoms)
@@ -574,7 +478,7 @@ internal static class MorphCommand
                 throw new CliException($"GEOM {KeyFormat.Compact(key)}: {geom.DescribeVertexIdState()}");
         }
 
-        int next = start;
+        int next = r.Start;
         List<string> lines = [];
         List<(ResourceKey Key, ReadOnlyMemory<byte> Data)> resources = [];
         foreach (var (key, resource) in geoms)
@@ -596,32 +500,35 @@ internal static class MorphCommand
             resources.Add((key, resource.Data));
         }
 
-        await WriteCopyAsync(package, output, resources, context).ConfigureAwait(false);
+        await WriteCopyAsync(r.Package, r.Output, resources, context).ConfigureAwait(false);
+        // A GEOM key that the package holds more than once: the GEOM that was numbered is the first entry (ReadGeomAsync),
+        // and the output holds it as the one entry under the key (WriteCopyAsync).
+        foreach (var (key, count) in entries.Where(e => e.Value > 1).OrderBy(e => r.Keys.IndexOf(e.Key)))
+        {
+            context.Note(string.Create(CultureInfo.InvariantCulture,
+                $"{r.Package} holds {count} entries under {KeyFormat.Compact(key)}; the numbered GEOM comes from the first of them in index order, and the output holds it in their place, as one entry"));
+        }
         foreach (var line in lines)
             context.Out.WriteLine(line);
         context.Out.WriteLine(string.Create(CultureInfo.InvariantCulture,
-            $"Wrote {output}: {geoms.Count} GEOMs numbered, next free ID {next}"));
+            $"Wrote {r.Output}: {geoms.Count} GEOMs numbered, next free ID {next}"));
         return ExitCodes.Success;
     }
 
     // ---- bgeo ----
 
-    private static async Task<int> BlendGeometryAsync(ParsedArgs args, CliContext context, PackageSources sources)
+    private static async Task<int> RunBlendGeometryAsync(BlendGeometryRequest r, ParsedArgs args, CliContext context,
+        PackageSources sources)
     {
-        var p = args.Positionals;
-        if (p.Count != 3)
-            throw new UsageException("'morph bgeo' needs <base mesh> <morph mesh> (--name <name> | --key <key>) --output <new.package>");
-        var (name, key) = NameOrKey(args, "bgeo", "a blend geometry", BlendGeometryResource.TypeId, "blend geometry", context);
-        string output = RequireOutput(args, "bgeo", "--package");
-        string? package = args.Get("--package");
-        var held = await CheckBuildOutputAsync(output, package, [p[1], p[2]], args, context, sources).ConfigureAwait(false);
+        var held = await CheckBuildOutputAsync(r.Output, r.Package, [r.BaseMesh, r.MorphMesh], args, context, sources)
+            .ConfigureAwait(false);
 
-        var baseMesh = ToMorphMesh(await ReadMeshFileAsync(p[1], context).ConfigureAwait(false), context);
-        var morphMesh = ToMorphMesh(await ReadMeshFileAsync(p[2], context).ConfigureAwait(false), context);
-        var options = (key is { } given ? new BlendGeometryBuildOptions(given) : new BlendGeometryBuildOptions(name!)) with
+        var baseMesh = ToMorphMesh(await ReadMeshFileAsync(r.BaseMesh, context).ConfigureAwait(false), context);
+        var morphMesh = ToMorphMesh(await ReadMeshFileAsync(r.MorphMesh, context).ConfigureAwait(false), context);
+        var options = (r.Key is { } given ? new BlendGeometryBuildOptions(given) : new BlendGeometryBuildOptions(r.Name!)) with
         {
-            MirrorRightToLeft = args.Has("--mirror"),
-            IgnoreNormals = args.Has("--ignore-normals"),
+            MirrorRightToLeft = r.Mirror,
+            IgnoreNormals = r.IgnoreNormals,
         };
         BlendGeometryResource bgeo;
         try
@@ -634,9 +541,9 @@ internal static class MorphCommand
             throw new CliException(LibraryText(ex, context));
         }
 
-        await SaveAsync(package, held, output, [(bgeo.Key, bgeo.Data)], context).ConfigureAwait(false);
+        await SaveAsync(r.Package, held, r.Output, [(bgeo.Key, bgeo.Data)], context).ConfigureAwait(false);
         context.Out.WriteLine(string.Create(CultureInfo.InvariantCulture,
-            $"Wrote {output}: {KeyFormat.Compact(bgeo.Key)}, {baseMesh.Groups.Count} LODs, {bgeo.Vectors.Count} vectors"));
+            $"Wrote {r.Output}: {KeyFormat.Compact(bgeo.Key)}, {baseMesh.Groups.Count} LODs, {bgeo.Vectors.Count} vectors"));
         return ExitCodes.Success;
     }
 
@@ -692,49 +599,29 @@ internal static class MorphCommand
 
     // ---- dmap ----
 
-    private static async Task<int> DeformerMapAsync(ParsedArgs args, CliContext context, PackageSources sources)
+    private static async Task<int> RunDeformerMapAsync(DeformerMapRequest r, ParsedArgs args, CliContext context,
+        PackageSources sources)
     {
-        var p = args.Positionals;
-        if (p.Count != 3)
-            throw new UsageException("'morph dmap' needs <base.obj> <morph.obj> (--name <name> | --shape-key <key> --normals-key <key>) --output <new.package>");
-        var (shapeKey, normalsKey) = MapKeys(args, context);
-        string output = RequireOutput(args, "dmap", "--package");
-        string? package = args.Get("--package");
-        string? robeBase = args.Get("--robe-base");
-        string? robeMorph = args.Get("--robe-morph");
-        if ((robeBase is null) != (robeMorph is null))
-            throw new UsageException("give both --robe-base and --robe-morph, or neither");
-        if (robeBase is not null && args.Has("--no-robe-copy-of-skin"))
-            throw new UsageException("--no-robe-copy-of-skin is for maps with no robe meshes: with --robe-base the robe comes from the robe meshes");
-        var species = ParseSpecies(args.Get("--species"));
-        var ageGender = ParseAgeGender(args.Get("--age-gender"));
-        var physique = ParseName(args.Get("--physique"), "--physique", Enum.GetValues<Physiques>(), Physiques.Ignore);
-        var size = (args.Get("--size") ?? "final").ToLowerInvariant() switch
-        {
-            "final" => DeformerMapSize.Final,
-            "draft" => DeformerMapSize.Draft,
-            _ => throw new UsageException($"--size must be draft or final: '{Printable(args.Get("--size")!)}'"),
-        };
-        List<string> inputs = [p[1], p[2]];
-        if (robeBase is not null)
-            inputs.AddRange([robeBase, robeMorph!]);
-        var held = await CheckBuildOutputAsync(output, package, inputs, args, context, sources).ConfigureAwait(false);
+        List<string> inputs = [r.BaseObj, r.MorphObj];
+        if (r.RobeBase is not null)
+            inputs.AddRange([r.RobeBase, r.RobeMorph!]);
+        var held = await CheckBuildOutputAsync(r.Output, r.Package, inputs, args, context, sources).ConfigureAwait(false);
 
         var options = new DeformerMapBuildOptions
         {
-            SkinBase = await ReadObjAsync(p[1], context).ConfigureAwait(false),
-            SkinMorph = await ReadObjAsync(p[2], context).ConfigureAwait(false),
-            RobeBase = robeBase is null ? null : await ReadObjAsync(robeBase, context).ConfigureAwait(false),
-            RobeMorph = robeMorph is null ? null : await ReadObjAsync(robeMorph, context).ConfigureAwait(false),
-            Species = species,
-            AgeGender = ageGender,
-            Physique = physique,
-            Size = size,
-            RobeIsCopyOfSkin = !args.Has("--no-robe-copy-of-skin"),
-            IgnoreNormals = args.Has("--ignore-normals"),
-            Compress = !args.Has("--no-compress"),
-            ShapeKey = shapeKey,
-            NormalsKey = normalsKey,
+            SkinBase = await ReadObjAsync(r.BaseObj, context).ConfigureAwait(false),
+            SkinMorph = await ReadObjAsync(r.MorphObj, context).ConfigureAwait(false),
+            RobeBase = r.RobeBase is null ? null : await ReadObjAsync(r.RobeBase, context).ConfigureAwait(false),
+            RobeMorph = r.RobeMorph is null ? null : await ReadObjAsync(r.RobeMorph, context).ConfigureAwait(false),
+            Species = r.Species,
+            AgeGender = r.AgeGender,
+            Physique = r.Physique,
+            Size = r.Size,
+            RobeIsCopyOfSkin = r.RobeIsCopyOfSkin,
+            IgnoreNormals = r.IgnoreNormals,
+            Compress = r.Compress,
+            ShapeKey = r.ShapeKey,
+            NormalsKey = r.NormalsKey,
         };
         DeformerMapBuildResult maps;
         try
@@ -746,102 +633,11 @@ internal static class MorphCommand
             throw new CliException(LibraryText(ex, context));
         }
 
-        await SaveAsync(package, held, output, [(shapeKey, maps.Shape.Data), (normalsKey, maps.Normals.Data)], context)
+        await SaveAsync(r.Package, held, r.Output, [(r.ShapeKey, maps.Shape.Data), (r.NormalsKey, maps.Normals.Data)], context)
             .ConfigureAwait(false);
         context.Out.WriteLine(string.Create(CultureInfo.InvariantCulture,
-            $"Wrote {output}: {KeyFormat.Compact(shapeKey)} (shape), {KeyFormat.Compact(normalsKey)} (normals), {species}, {size.ToString().ToLowerInvariant()} size"));
+            $"Wrote {r.Output}: {KeyFormat.Compact(r.ShapeKey)} (shape), {KeyFormat.Compact(r.NormalsKey)} (normals), {r.Species}, {r.Size.ToString().ToLowerInvariant()} size"));
         return ExitCodes.Success;
-    }
-
-    /// <summary>The keys of the two maps: from --name, as MorphMaker names the maps of a modifier, or from
-    /// --shape-key and --normals-key.</summary>
-    private static (ResourceKey Shape, ResourceKey Normals) MapKeys(ParsedArgs args, CliContext context)
-    {
-        string? shapeText = args.Get("--shape-key");
-        string? normalsText = args.Get("--normals-key");
-        if (args.Get("--name") is not null)
-        {
-            if (shapeText is not null || normalsText is not null)
-                throw new UsageException("give --name or --shape-key and --normals-key, not both");
-            string name = RequireName(args, "dmap", "a deformer map", context);
-            return (MapKey(name + "_Shape"), MapKey(name + "_Normals"));
-        }
-        if (shapeText is null || normalsText is null)
-            throw new UsageException("'morph dmap' needs --name <name>, or both --shape-key <key> and --normals-key <key>");
-        var shape = KeyOption(shapeText, "--shape-key", DeformerMapResource.TypeId, "deformer map");
-        var normals = KeyOption(normalsText, "--normals-key", DeformerMapResource.TypeId, "deformer map");
-        if (shape == normals)
-            throw new UsageException($"--shape-key and --normals-key are the same key {KeyFormat.Compact(shape)}: the maps need two keys");
-        return (shape, normals);
-    }
-
-    /// <summary>
-    /// The key that MorphMaker gives a map of a modifier: the deformer map type, group 0, and the FNV-64 hash of the
-    /// lower-case text with the high bit set (EditPackage.cs lines 485-500). It is the instance rule of a BOND, so
-    /// <see cref="BoneDeltaBuilder.InstanceOf"/> gives it.
-    /// </summary>
-    private static ResourceKey MapKey(string text) =>
-        new(DeformerMapResource.TypeId, 0, BoneDeltaBuilder.InstanceOf(text));
-
-    /// <summary>The key of an option (--shape-key, --normals-key, --key), which must have the type
-    /// <paramref name="type"/>. The group and the instance are taken as they are.</summary>
-    /// <exception cref="UsageException">The text has no key form, or the key has another type.</exception>
-    private static ResourceKey KeyOption(string text, string option, uint type, string what)
-    {
-        var key = KeyFormat.ParseKey(text);
-        if (key.ResourceType != type)
-            throw new UsageException($"{option} '{Printable(text)}' is not a {what} key (type {KeyFormat.Hex32(type)})");
-        return key;
-    }
-
-    /// <summary>
-    /// The name (--name) or the key (--key) of the new resource of bgeo and bonedelta: exactly one of them. A key
-    /// must have the type <paramref name="type"/>, and is taken with its group and instance as they are.
-    /// </summary>
-    /// <exception cref="UsageException">Both or neither is given, the name is not valid, or the key does not fit.</exception>
-    private static (string? Name, ResourceKey? Key) NameOrKey(ParsedArgs args, string action, string nameWhat, uint type,
-        string keyWhat, CliContext context)
-    {
-        if (args.Get("--key") is { } text)
-        {
-            if (args.Get("--name") is not null)
-                throw new UsageException("give --name or --key, not both");
-            return (null, KeyOption(text, "--key", type, keyWhat));
-        }
-        if (args.Get("--name") is null)
-            throw new UsageException($"'morph {action}' needs --name <name> or --key <key>");
-        return (RequireName(args, action, nameWhat, context), null);
-    }
-
-    private static Species ParseSpecies(string? text) => ParseName(text, "--species", MapSpecies, Species.Human);
-
-    /// <summary>The names of the flags of <see cref="AgeGenderFlags"/> that --age-gender takes (all but None).</summary>
-    private static IEnumerable<AgeGenderFlags> AgeGenderNames() =>
-        Enum.GetValues<AgeGenderFlags>().Where(f => f != AgeGenderFlags.None);
-
-    private static AgeGenderFlags ParseAgeGender(string? text)
-    {
-        if (text is null)
-            return DefaultAgeGender;
-        var flags = AgeGenderFlags.None;
-        foreach (var part in text.Split(',', StringSplitOptions.TrimEntries))
-            flags |= ParseName(part, "--age-gender", AgeGenderNames().ToArray(), AgeGenderFlags.None);
-        return flags;
-    }
-
-    /// <summary>The value of <paramref name="allowed"/> whose name is <paramref name="text"/> in any letter case, or
-    /// <paramref name="fallback"/> when the option is not given.</summary>
-    private static T ParseName<T>(string? text, string option, IReadOnlyList<T> allowed, T fallback)
-        where T : struct, Enum
-    {
-        if (text is null)
-            return fallback;
-        foreach (var value in allowed)
-        {
-            if (string.Equals(value.ToString(), text, StringComparison.OrdinalIgnoreCase))
-                return value;
-        }
-        throw new UsageException($"{option}: '{Printable(text)}' is not a name of {string.Join(", ", allowed)}");
     }
 
     private static async Task<ObjMesh> ReadObjAsync(string path, CliContext context)
@@ -852,44 +648,19 @@ internal static class MorphCommand
 
     // ---- bonedelta ----
 
-    private static async Task<int> BoneDeltaAsync(ParsedArgs args, CliContext context, PackageSources sources)
+    private static async Task<int> RunBoneDeltaAsync(BoneDeltaRequest r, ParsedArgs args, CliContext context,
+        PackageSources sources)
     {
-        var p = args.Positionals;
-        if (p.Count != 2)
-            throw new UsageException("'morph bonedelta' needs <edits.json> (--name <name> | --key <key>) --output <new.package>");
-        var (name, key) = NameOrKey(args, "bonedelta", "a BOND", BondBlock.TypeId, "BOND", context);
-        string output = RequireOutput(args, "bonedelta", "--package");
-        string? package = args.Get("--package");
-        // The defaults are the ones of MorphMaker: radians and global space (see the file header).
-        var unit = (args.Get("--unit") ?? "radians").ToLowerInvariant() switch
-        {
-            "radians" => BoneAngleUnit.Radians,
-            "degrees" => BoneAngleUnit.Degrees,
-            _ => throw new UsageException($"--unit must be degrees or radians: '{Printable(args.Get("--unit")!)}'"),
-        };
-        var space = (args.Get("--space") ?? "global").ToLowerInvariant() switch
-        {
-            "global" => BoneSpace.Global,
-            "local" => BoneSpace.Local,
-            _ => throw new UsageException($"--space must be local or global: '{Printable(args.Get("--space")!)}'"),
-        };
-        string? rigName = args.Get("--rig");
-        if (space == BoneSpace.Global && rigName is null)
-            throw new UsageException("--space global (the default, as in TS4 MorphMaker) needs --rig <name|key>, the rig whose bone rotations turn the values; or give --space local");
-        if (space == BoneSpace.Local && rigName is not null)
-            throw new UsageException("--rig is for --space global: local space reads no rig");
-        var rigRef = CheckRigOptions(args, rigName);
-        var held = await CheckBuildOutputAsync(output, package, [p[1]], args, context, sources).ConfigureAwait(false);
-        PackageSearch.CheckListPaths(args, "--rigs");
+        var held = await CheckBuildOutputAsync(r.Output, r.Package, [r.Edits], args, context, sources).ConfigureAwait(false);
 
-        var edits = await MorphBoneFile.ReadAsync(p[1], context).ConfigureAwait(false);
+        var edits = await MorphBoneFile.ReadAsync(r.Edits, context).ConfigureAwait(false);
         RigResource? rig = null;
-        if (rigRef is not null)
+        if (r.Rig is not null)
         {
-            rig = await FindRigAsync(rigRef, output, args, context, sources).ConfigureAwait(false);
+            rig = await FindRigAsync(r.Rig, r.Output, args, context, sources).ConfigureAwait(false);
             var hashes = rig.Bones.Select(b => b.Hash).ToHashSet();
             foreach (var edit in edits.Where(e => !hashes.Contains(e.Edit.BoneHash)))
-                context.Warn($"{edit.Label}: the rig {rigRef.Label} has no such bone, so the values are not turned (no rotation)");
+                context.Warn($"{edit.Label}: the rig {r.Rig.Label} has no such bone, so the values are not turned (no rotation)");
         }
 
         List<SlotAdjustment> adjustments = [];
@@ -897,86 +668,67 @@ internal static class MorphCommand
         {
             try
             {
-                adjustments.Add(BoneDeltaBuilder.ToAdjustment(edit.Edit, unit, space, rig));
+                adjustments.Add(BoneDeltaBuilder.ToAdjustment(edit.Edit, r.Unit, r.Space, rig));
             }
             catch (Exception ex) when (ex is MorphBuildException or ArgumentException)
             {
-                throw new CliException($"{p[1]}: {edit.Label}: {LibraryText(ex, context)}");
+                throw new CliException($"{r.Edits}: {edit.Label}: {LibraryText(ex, context)}");
             }
         }
         RcolResource bond;
         try
         {
-            bond = key is { } given ? BoneDeltaBuilder.Build(given, adjustments) : BoneDeltaBuilder.Build(name!, adjustments);
+            bond = r.Key is { } given ? BoneDeltaBuilder.Build(given, adjustments) : BoneDeltaBuilder.Build(r.Name!, adjustments);
         }
         catch (ArgumentException ex)
         {
             throw new CliException(LibraryText(ex, context));
         }
 
-        await SaveAsync(package, held, output, [(bond.Key, bond.Data)], context).ConfigureAwait(false);
+        await SaveAsync(r.Package, held, r.Output, [(bond.Key, bond.Data)], context).ConfigureAwait(false);
         context.Out.WriteLine(string.Create(CultureInfo.InvariantCulture,
-            $"Wrote {output}: {KeyFormat.Compact(bond.Key)}, {adjustments.Count} adjustments"));
+            $"Wrote {r.Output}: {KeyFormat.Compact(bond.Key)}, {adjustments.Count} adjustments"));
         return ExitCodes.Success;
     }
 
     // ---- shared ----
 
-    /// <summary>--name, checked by the rule of a morph name (<see cref="MorphNames.Check"/>).</summary>
-    private static string RequireName(ParsedArgs args, string action, string what, CliContext context)
-    {
-        string name = args.Get("--name") ?? throw new UsageException($"'morph {action}' needs --name <name>");
-        try
-        {
-            MorphNames.Check(name, what, "name");
-        }
-        catch (ArgumentException ex)
-        {
-            throw new UsageException("--name: " + LibraryText(ex, context));
-        }
-        return name;
-    }
-
-    private static string RequireOutput(ParsedArgs args, string action, string source) =>
-        args.Get("--output")
-        ?? throw new UsageException($"'morph {action}' needs --output <new.package>: it never changes {source}");
-
-    /// <summary>The checks of an output package that is a copy of <paramref name="package"/>: it is none of the
-    /// inputs, and it can be written with two temporary names, one on the other (the copy of the package beside the
-    /// output, and the file that the save of that copy writes beside it).</summary>
-    private static void CheckCopyOutput(string output, string package, IReadOnlyList<string> inputs, ParsedArgs args,
-        CliContext context, PackageSources sources)
-    {
-        PackageSearch.CheckOutputNotRead(output, [package, .. inputs], args, sources);
-        OutputFiles.CheckOutput(output, args, context, temporaryNames: 2);
-    }
-
     /// <summary>
-    /// The checks of the output of a builder, before any mesh or bone file is read: the output is none of the input
-    /// files, and it can be written (a copy of <paramref name="package"/>, or a new package with one temporary name).
-    /// <paramref name="package"/> is opened here, so that a file that is no valid package stops the run before the
-    /// build. Returns the keys that it holds, or null without <paramref name="package"/>.
+    /// The checks of the output of a builder, before any mesh or bone file is read (<see cref="CheckRunOutput"/>: a
+    /// copy of <paramref name="package"/>, or a new package). <paramref name="package"/> is opened here, so that a
+    /// file that is no valid package stops the run before the build. Returns the number of entries of the package
+    /// under each key, or null without <paramref name="package"/>.
     /// </summary>
-    private static async Task<HashSet<ResourceKey>?> CheckBuildOutputAsync(string output, string? package,
+    private static async Task<Dictionary<ResourceKey, int>?> CheckBuildOutputAsync(string output, string? package,
         IReadOnlyList<string> inputs, ParsedArgs args, CliContext context, PackageSources sources)
     {
         if (package is null)
         {
-            OutputFiles.CheckOutput(output, args, context, temporaryNames: 1);
-            PackageSearch.CheckOutputNotRead(output, inputs, args, sources);
+            CheckRunOutput(output, inputs, 1, args, context, sources);
             return null;
         }
-        CheckCopyOutput(output, package, inputs, args, context, sources);
+        CheckRunOutput(output, [package, .. inputs], 2, args, context, sources);
         await using var opened = await PackageFiles.OpenReadAsync(package, context.CancellationToken).ConfigureAwait(false);
-        return [.. opened.FindAll(_ => true).Select(e => e.Key)];
+        return EntryCounts(opened, null);
+    }
+
+    /// <summary>The number of entries under each key of <paramref name="package"/> (of <paramref name="keys"/> only,
+    /// when it is not null). A package can hold two entries with one key.</summary>
+    private static Dictionary<ResourceKey, int> EntryCounts(DbpfPackage package, IReadOnlyCollection<ResourceKey>? keys)
+    {
+        var counts = new Dictionary<ResourceKey, int>();
+        foreach (var entry in package.FindAll(e => keys is null || keys.Contains(e.Key)))
+            counts[entry.Key] = counts.GetValueOrDefault(entry.Key) + 1;
+        return counts;
     }
 
     /// <summary>
-    /// Writes the new resources: into a copy of <paramref name="package"/> (a resource with the key of an entry takes
-    /// its place, with a note; <paramref name="held"/> holds the keys of the package), or into a new package that
-    /// holds them only. Each new entry is ZLIB-compressed.
+    /// Writes the new resources: into a copy of <paramref name="package"/>, or into a new package that holds them
+    /// only. In a copy, a resource with the key of an entry takes its place, and the other entries with that key are
+    /// removed, so that the output holds one entry under each new key; a note says so (<paramref name="held"/> holds
+    /// the number of entries of the package under each key). Each new entry is ZLIB-compressed.
     /// </summary>
-    private static async Task SaveAsync(string? package, HashSet<ResourceKey>? held, string output,
+    private static async Task SaveAsync(string? package, Dictionary<ResourceKey, int>? held, string output,
         IReadOnlyList<(ResourceKey Key, ReadOnlyMemory<byte> Data)> resources, CliContext context)
     {
         if (package is null)
@@ -995,29 +747,23 @@ internal static class MorphCommand
         }
 
         await WriteCopyAsync(package, output, resources, context).ConfigureAwait(false);
-        foreach (var key in resources.Select(r => r.Key).Where(held!.Contains))
-            context.Note($"{package} holds {KeyFormat.Compact(key)} already; the output holds the new resource in its place");
+        foreach (var key in resources.Select(r => r.Key))
+        {
+            int count = held!.GetValueOrDefault(key);
+            if (count == 1)
+                context.Note($"{package} holds {KeyFormat.Compact(key)} already; the output holds the new resource in its place");
+            else if (count > 1)
+                context.Note(string.Create(CultureInfo.InvariantCulture,
+                    $"{package} holds {count} entries under {KeyFormat.Compact(key)}; the output holds the new resource in their place, as one entry"));
+        }
     }
 
-    /// <summary>The copy of <paramref name="package"/> with the resources (<see cref="PackageFiles.WriteCopyWithResourcesAsync"/>).</summary>
+    /// <summary>The copy of <paramref name="package"/> with the resources, one entry under each key of them
+    /// (<see cref="PackageFiles.WriteCopyWithResourcesAsync"/> with <c>oneEntryPerKey</c>).</summary>
     private static Task WriteCopyAsync(string package, string output,
         IReadOnlyList<(ResourceKey Key, ReadOnlyMemory<byte> Data)> resources, CliContext context) =>
         PackageFiles.WriteCopyWithResourcesAsync(package, output, resources, [], context.CancellationToken,
-            context.BeforeOutputRename is { } seam ? () => seam(output) : null);
-
-    /// <summary>--rigs is read only with --rig. Returns the rig of --rig (a name or a key,
-    /// <see cref="PackageSearch.ParseRig"/>), or null without it.</summary>
-    /// <exception cref="UsageException">--rigs is given without --rig, or --rig is empty or a key of another type.</exception>
-    private static RigRef? CheckRigOptions(ParsedArgs args, string? rigName)
-    {
-        if (args.Get("--rigs") is not null && rigName is null)
-            throw new UsageException("--rigs is read only with --rig: no rig is read");
-        if (rigName is null)
-            return null;
-        if (string.IsNullOrWhiteSpace(rigName))
-            throw new UsageException("--rig is empty");
-        return PackageSearch.ParseRig(rigName);
-    }
+            context.BeforeOutputRename is { } seam ? () => seam(output) : null, oneEntryPerKey: true);
 
     /// <summary>
     /// The rig: from each --rigs path, else from the game install, by the search that 'blender' uses
@@ -1031,30 +777,5 @@ internal static class MorphCommand
         var (from, data, place) = await PackageSearch.FindRigAsync(rig, [], args, context, sources).ConfigureAwait(false);
         PackageSearch.CheckOutputNotRead(output, [from], args, sources);
         return PackageSearch.ReadRig(rig, from, data, place, context);
-    }
-
-    /// <summary>A whole number from 0 to <see cref="int.MaxValue"/>, or <paramref name="fallback"/> when the option is
-    /// not given.</summary>
-    private static int ParseWholeNumber(string? text, string option, int fallback)
-    {
-        if (text is null)
-            return fallback;
-        if (!int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out int value))
-            throw new UsageException($"{option} must be a whole number from 0 to {int.MaxValue}: '{Printable(text)}'");
-        return value;
-    }
-
-    /// <summary>The message of a library exception, redacted, without the "(Parameter 'x')" that .NET adds to the
-    /// message of an <see cref="ArgumentException"/>. Its control characters are escaped where the line is written
-    /// (<see cref="CliContext.OneLine"/>).</summary>
-    private static string LibraryText(Exception ex, CliContext context) =>
-        StripParameter(context.Redactor.Redact(ex.Message), (ex as ArgumentException)?.ParamName);
-
-    private static string StripParameter(string text, string? paramName)
-    {
-        if (paramName is null)
-            return text;
-        string suffix = $" (Parameter '{paramName}')";
-        return text.EndsWith(suffix, StringComparison.Ordinal) ? text[..^suffix.Length] : text;
     }
 }

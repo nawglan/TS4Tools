@@ -1,10 +1,8 @@
 using AwesomeAssertions;
 using TS4Tools.Cli.Commands;
-using TS4Tools.Morphs.Deformers;
 using TS4Tools.Morphs.Rigs;
 using TS4Tools.Morphs.Tests.Meshes;
 using TS4Tools.Privacy;
-using TS4Tools.Wrappers;
 using TS4Tools.Wrappers.MeshChunks;
 using Xunit;
 
@@ -268,6 +266,52 @@ public class MorphOptionTests
 
         run.ExitCode.Should().Be(ExitCodes.Usage);
         run.Err.Should().StartWith($"error: '{stbl}' is not a rig key (type 0x8EAF13DE)" + Environment.NewLine);
+    }
+
+    /// <summary>
+    /// The label of a rig name is the name as it is: a backslash stays one backslash (as in a path), and a control
+    /// character is escaped by the line that writes the message (CliContext.OneLine), in 'morph' and in 'blender'.
+    /// </summary>
+    [Theory]
+    [InlineData(@"my\rig", @"my\rig")]
+    [InlineData("a\tb", @"a\tb")]
+    [InlineData("a\u001b[31mb\u202e", @"a\u001B[31mb\u202E")]
+    public async Task Rig_NameInAMessage_IsTheNameAsItIs_WithTheEscapesOfTheLine(string name, string shown)
+    {
+        using var scratch = new Scratch();
+        string rigs = await TestPackages.CreateAsync(scratch.PathOf("r.package"), [new(MorphRigs.GetRigKey("auRig"), TestRig.Create().Data.ToArray())]);
+        string json = MorphCommandTests.WriteJson(scratch, """{ "bones": [ { "bone": "b__Head__" } ] }""");
+        string expected = $"error: rig {shown} ({KeyFormat.Compact(MorphRigs.GetRigKey(name))}) not found in {rigs}; give a --rigs path that holds the rig"
+                          + Environment.NewLine;
+
+        var morph = await CliRunner.RunAsync("morph", "bonedelta", json, "--name", "n", "--rig", name, "--rigs", rigs,
+            "--output", scratch.PathOf("o.package"));
+        var blender = await CliRunner.RunAsync("blender", "export-rig", name, scratch.PathOf("o.blend"), "--rigs", rigs,
+            "--blender", "/no/such/blender");
+
+        foreach (var run in new[] { morph, blender })
+        {
+            run.ExitCode.Should().Be(ExitCodes.Failure, ControlText.Shown(run.Err));
+            ControlText.ShouldHaveNone(run.Err);
+            ControlText.Shown(run.Err).Should().Be(expected);
+        }
+    }
+
+    [Theory]
+    [InlineData("220557DA:00000000:0000000000000001", "error: '220557DA:00000000:0000000000000001' is not a rig key (type 0x8EAF13DE)")]
+    [InlineData(" ", "error: the rig is empty")]
+    public async Task Blender_ExportWithABadRig_IsAUsageError_BeforeTheOutputAndTheClip(string rig, string message)
+    {
+        using var scratch = new Scratch();
+        string output = scratch.PathOf("o.blend");
+        File.WriteAllText(output, "an existing output");
+
+        // The output exists (no --force) and the package of the clip does not exist: the usage error comes first.
+        var run = await CliRunner.RunAsync("blender", "export", scratch.PathOf("absent.package"), "a_test", output, "--rig", rig,
+            "--blender", "/no/such/blender");
+
+        run.ExitCode.Should().Be(ExitCodes.Usage, run.Err);
+        run.Err.Should().StartWith(message + Environment.NewLine);
     }
 
     // ---- a mesh or bone path that is a folder or a pipe ----

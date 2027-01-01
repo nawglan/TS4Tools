@@ -93,15 +93,19 @@ internal sealed record CliContext(TextWriter Out, RedactingTextWriter Err, Cance
 
     /// <summary>
     /// The text of an <c>error:</c>, <c>warning:</c> or <c>note:</c> line: each control character (a line end, ESC),
-    /// format character (U+202E) and lone surrogate is written as an escape (<see cref="MessageText.Printable"/>), so
-    /// that a text from a file or the command line cannot start a line that looks like another message or send a
-    /// sequence to the terminal. A backslash stays as it is, because it is the separator of a Windows path. A name that
+    /// format character (U+202E, U+200B) and lone surrogate is written as an escape (<see cref="MessageText.Printable"/>),
+    /// so that a text from a file or the command line cannot start a line that looks like another message or send a
+    /// sequence to the terminal. Two format characters stay as they are: U+200C and U+200D (the zero width non-joiner
+    /// and joiner), which cannot turn text around, start a line or drive a terminal, and which a file name can hold (an
+    /// emoji sequence, Persian text), so that the name shows as it is on disk. A backslash stays as it is, because it
+    /// is the separator of a Windows path. A name that
     /// a message quotes is escaped where it goes into the message, backslash included
     /// (<c>MessageText.Printable(name)</c>), so that the two characters <c>\n</c> of a name differ from a line end;
     /// that text has no character left that this method changes, so no text is escaped twice. Text with no such
     /// character comes back as the same string.
     /// </summary>
-    public static string OneLine(string message) => MessageText.Printable(message, escapeBackslash: false);
+    public static string OneLine(string message) =>
+        MessageText.Printable(message, escapeBackslash: false, keepJoiners: true);
 }
 
 /// <summary>Entry point logic: parses the command name, dispatches and maps errors to exit codes.</summary>

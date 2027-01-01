@@ -24,7 +24,14 @@ internal static class MessageText
     /// False for a text whose escapes are already written by this method (a message that holds quoted names): its
     /// backslashes then stay as they are.
     /// </param>
-    public static string Printable(string text, bool escapeBackslash = true)
+    /// <param name="keepJoiners">
+    /// True to keep U+200C (zero width non-joiner) and U+200D (zero width joiner) as they are. They are format
+    /// characters, but they cannot turn text around, start a line or drive a terminal: U+200D joins the parts of an
+    /// emoji sequence (U+1F469 U+200D U+1F4BB) and U+200C is an ordinary character of Persian and Indic text. The lines
+    /// of stderr of the CLI keep them (CliContext.OneLine), so that a file name with one of them shows as it is on
+    /// disk. The other callers give false, the default, and their text does not change.
+    /// </param>
+    public static string Printable(string text, bool escapeBackslash = true, bool keepJoiners = false)
     {
         StringBuilder? builder = null;
         for (var i = 0; i < text.Length; i++)
@@ -49,7 +56,7 @@ internal static class MessageText
                 continue;
             }
 
-            if (!NeedsEscape(c, escapeBackslash))
+            if (!NeedsEscape(c, escapeBackslash, keepJoiners))
             {
                 builder?.Append(c);
                 continue;
@@ -69,10 +76,10 @@ internal static class MessageText
         return builder?.ToString() ?? text;
     }
 
-    private static bool NeedsEscape(char c, bool escapeBackslash) =>
+    private static bool NeedsEscape(char c, bool escapeBackslash, bool keepJoiners) =>
         (c == '\\' && escapeBackslash)
         || char.IsControl(c)
         || char.IsSurrogate(c)
         || c is '\u2028' or '\u2029'
-        || char.GetUnicodeCategory(c) == UnicodeCategory.Format;
+        || (char.GetUnicodeCategory(c) == UnicodeCategory.Format && !(keepJoiners && c is '\u200C' or '\u200D'));
 }

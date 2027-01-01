@@ -3,7 +3,6 @@ using TS4Tools.FileTable;
 using TS4Tools.Morphs.Rigs;
 using TS4Tools.Morphs.Tests.Meshes;
 using TS4Tools.Privacy;
-using TS4Tools.Wrappers;
 using TS4Tools.Wrappers.MeshChunks;
 using Xunit;
 

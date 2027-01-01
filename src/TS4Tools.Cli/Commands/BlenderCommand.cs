@@ -8,7 +8,6 @@ using TS4Tools.FileTable;
 using TS4Tools.Morphs.Rigs;
 using TS4Tools.Package;
 using TS4Tools.Wrappers;
-using TS4Tools.Wrappers.Hashing;
 
 namespace TS4Tools.Cli.Commands;
 
@@ -189,6 +188,9 @@ internal static class BlenderCommand
             throw new UsageException("'blender export' needs [<package>] <clip> <out.blend>");
         string? package = p.Count == 4 ? p[1] : null;
         var clipKey = PackageSearch.ParseKeyOrName(p[^2], ClipResource.TypeId, ClipInstanceOf, "clip");
+        // --rig is parsed with the other arguments, before the output check and the search for the clip, so that a
+        // usage error in it comes first. Its note comes after the clip note, as before.
+        RigRef? givenRig = args.Get("--rig") is { } rigText ? PackageSearch.ParseRig(rigText) : null;
         var (timeout, output) = CheckRigOutput(p[^1], args, context);
 
         var (clipPackage, clipFrom, clipData) = await FindClipAsync(package, clipKey, context, sources).ConfigureAwait(false);
@@ -205,9 +207,9 @@ internal static class BlenderCommand
         }
         string clipName = clip.ClipName.Length > 0 ? clip.ClipName : clip.CodecData.ClipName;
         RigRef rig;
-        if (args.Get("--rig") is { } rigText)
+        if (givenRig is not null)
         {
-            rig = PackageSearch.ParseRig(rigText);
+            rig = givenRig;
             context.Note($"rig {rig.Label} (--rig)");
         }
         else

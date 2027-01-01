@@ -437,9 +437,10 @@ display and no Blender. `$T morph --help` is the authority on options and messag
 
 Rules:
 
-- `--output` is always a new package. With `--package`, the output is a copy of it with the new resources, and a
-  resource with the same key is replaced (a `note:` line says so). Without it, the output holds the new resources
-  only.
+- `--output` is always a new package. With `--package`, the output is a copy of it with the new resources. A new
+  resource takes the place of the entry with its key, and when the package holds more than one entry with that key,
+  the output holds only the new one. A `note:` line says so, with the count of entries when it is more than one.
+  Without it, the output holds the new resources only.
 - An output that is a file that the run reads, or that its rig search can read, is a usage error, also with
   `--force`: `--package`, the `<package>` of `add-ids` and `export-mesh`, a mesh or bone file, each package file of
   `--rigs` and each `*.package` below a folder of `--rigs`, and each `*.package` of the game folder when the run
