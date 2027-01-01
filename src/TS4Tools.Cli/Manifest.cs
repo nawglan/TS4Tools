@@ -66,7 +66,10 @@ internal sealed class PackageManifest
         }
         catch (JsonException ex)
         {
-            throw new CliException($"{path}: invalid manifest JSON: {ex.Message}");
+            // The place counts from 1, and the text has no place of the reader (JsonErrorText). Up to 0.7.0 the line
+            // held the message of the reader as it is, with its place counted from 0.
+            throw new CliException(
+                $"{path}: invalid manifest JSON{JsonErrorText.Place(ex)}: {JsonErrorText.Text(ex, ex.Message)}");
         }
         if (manifest is null)
             throw new CliException($"{path}: empty manifest");

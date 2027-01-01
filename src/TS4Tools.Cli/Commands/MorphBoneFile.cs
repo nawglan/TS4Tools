@@ -52,32 +52,8 @@ internal static class MorphBoneFile
         }
         catch (JsonException ex)
         {
-            throw new CliException($"{path}: not valid JSON{JsonPlace(ex)}: {JsonText(context.Redactor.Redact(ex.Message))}");
+            throw new CliException($"{path}: not valid JSON{JsonErrorText.Place(ex)}: {JsonErrorText.Text(ex, context.Redactor.Redact(ex.Message))}");
         }
-    }
-
-    /// <summary>
-    /// The place of a JSON error as a user counts it: the line and the byte in the line, both from 1. The reader counts
-    /// both from 0, and its message gives them in that form, so that an editor shows the fault one line later.
-    /// </summary>
-    internal static string JsonPlace(JsonException ex) => ex.LineNumber is long line && ex.BytePositionInLine is long at
-        ? string.Create(CultureInfo.InvariantCulture, $" (line {line + 1}, byte {at + 1})")
-        : "";
-
-    /// <summary>
-    /// The message of the reader without its own place (<see cref="JsonPlace"/> gives the place) and without its advice
-    /// to change the reader options, which a user of the command cannot do. <paramref name="text"/> is the message
-    /// after the redactor.
-    /// </summary>
-    internal static string JsonText(string text)
-    {
-        const string Place = " LineNumber: ";
-        const string Advice = " Change the reader options.";
-        int place = text.IndexOf(Place, StringComparison.Ordinal);
-        if (place >= 0)
-            text = text[..place];
-        text = text.TrimEnd();
-        return text.EndsWith(Advice, StringComparison.Ordinal) ? text[..^Advice.Length] : text;
     }
 
     /// <summary>The bones of the file data.</summary>
