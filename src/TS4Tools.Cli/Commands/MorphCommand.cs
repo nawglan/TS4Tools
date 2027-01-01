@@ -353,6 +353,7 @@ internal static class MorphCommand
         var groups = await ReadGroupsAsync(r.Package, r.GroupKeys, r.Names, context).ConfigureAwait(false);
         string summary;
         Func<Stream, CancellationToken, Task> write;
+        string? note = null;
         if (r.Ms3d)
         {
             var rigResource = await FindRigAsync(r.Rig!, r.Output, args, context, sources).ConfigureAwait(false);
@@ -384,11 +385,10 @@ internal static class MorphCommand
             {
                 throw new CliException(LibraryText(ex, context));
             }
-            // After the export, so that the note never comes before an error that it has nothing to do with.
             if (missing is not null)
             {
-                context.Note(
-                    $"{missing} has no vertex IDs, so the OBJ file has no #vid lines; 'morph bgeo' needs them in the base mesh: number the GEOMs with 'morph add-ids' first (--no-vertex-ids leaves out this note)");
+                note =
+                    $"{missing} has no vertex IDs, so the OBJ file has no #vid lines; 'morph bgeo' needs them in the base mesh: number the GEOMs with 'morph add-ids' first (--no-vertex-ids leaves out this note)";
             }
             int triangles = obj.Groups.Sum(g => g.Faces.Count);
             summary = string.Create(CultureInfo.InvariantCulture,
@@ -397,6 +397,9 @@ internal static class MorphCommand
         }
 
         await WriteFileAsync(r.Output, write, context).ConfigureAwait(false);
+        // After the write, as the other notes of 'morph': the note comes only when the file exists.
+        if (note is not null)
+            context.Note(note);
         context.Out.WriteLine($"Wrote {r.Output}: {summary}");
         return ExitCodes.Success;
     }

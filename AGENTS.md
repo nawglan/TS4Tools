@@ -461,7 +461,8 @@ Rules:
   tool does not refuse another path in the game folder or in a Mods folder (a new file, or `Resource.cfg`): give the
   output a scratch path.
 - The output is written under a temporary name beside it and renamed, so a failed or cancelled run writes no file.
-  Add `--force` to replace an existing output.
+  Add `--force` to replace an existing output. The tool looks for an existing output one time, at the start of the run:
+  do not give two runs the same output at the same time, because the run that ends last replaces the file of the other.
 - `--rig` names the rig by its name (`auRig` for a human teen to elder) or by its key. The rig search is the one of `blender`: each `--rigs`
   path in turn (a package file, or a folder whose packages are read in the order of the game), else the game install
   (`TS4TOOLS_GAME_DIR`, then the Steam library, the EA app entry and the default folder). With `--rigs`, the game

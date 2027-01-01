@@ -718,6 +718,25 @@ public class MorphCommandTests
         File.Exists(output).Should().BeFalse();
     }
 
+    [Theory]
+    // The brace after the trailing comma is the 52nd byte of line 4. The reader of .NET counts both from 0 (3 and 51).
+    [InlineData("{\n  \"bones\": [\n    { \"bone\": \"a\" },\n    { \"bone\": \"b__Neck__\", \"offset\": [0, 0.02, 0], },\n  ]\n}", "(line 4, byte 52)")]
+    [InlineData("{ \"bones\": [ { \"bone\": \"a\" } ] } x", "(line 1, byte 34)")]
+    [InlineData("{ \"bones\": [ { \"bone\": \"a\" } ]\n// c\n}", "(line 2, byte 1)")]
+    public async Task BoneDelta_JsonError_GivesTheLineAsAnEditorCountsIt_AndNoAdviceForAProgrammer(string json, string place)
+    {
+        using var scratch = new Scratch();
+        var file = WriteJson(scratch, json);
+
+        var run = await CliRunner.RunAsync("morph", "bonedelta", file, "--name", "n", "--output",
+            scratch.PathOf("o.package"), "--space", "local");
+
+        run.ExitCode.Should().Be(ExitCodes.Failure, run.Err);
+        run.Err.Should().StartWith($"error: {file}: not valid JSON {place}: ");
+        run.Err.Should().NotContain("LineNumber").And.NotContain("BytePositionInLine").And.NotContain("reader options");
+        run.Err.TrimEnd().Should().EndWith(".");
+    }
+
     [Fact]
     public void BoneHash_OfTheDuplicateCase_IsTheHashOfTheName() =>
         // The duplicate case of the theory above gives the hash of b__Head__ as a number.
@@ -1326,6 +1345,23 @@ public class MorphCommandTests
         run.Out.Should().BeEmpty();
         File.ReadAllText(output).Should().Be("old");
         NoTemporaryFiles(scratch);
+    }
+
+    [Fact]
+    public async Task ExportMesh_FailedWrite_OfAGeomWithoutIds_WritesNoNote()
+    {
+        using var scratch = new Scratch();
+        var package = await GeomPackageAsync(scratch.PathOf("in.package"),
+            (GeomA, GeomTestMesh.Triangle(usages: NoIdFormats)));
+        string output = scratch.PathOf("out.obj");
+
+        var run = await RunWithGameAsync(() => null, _ => throw new IOException("disk full (test)"),
+            ["export-mesh", package, output, KeyFormat.Compact(GeomA)], CancellationToken.None);
+
+        // The note says that the OBJ file has no #vid lines, so it comes only when the file exists.
+        run.ExitCode.Should().Be(ExitCodes.Failure);
+        run.Err.Should().Be("error: disk full (test)" + Environment.NewLine);
+        File.Exists(output).Should().BeFalse();
     }
 
     // ---- --key ----

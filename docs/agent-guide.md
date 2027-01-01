@@ -2316,7 +2316,10 @@ the line of the MorphMaker form for each one.
   `replace` replace only the first entry and keep the others, as in 0.7.0.)
 - An existing output is an error (`error: output exists: <file> (use --force to overwrite)`, exit 1) unless you give
   `--force`. The output is written under a temporary name beside it and renamed, so a failed or cancelled run writes no
-  file. The file of `export-mesh` follows the same rule.
+  file. The file of `export-mesh` follows the same rule. The command looks for an existing output one time, at its
+  start. A file that another program puts at the output path during the run is replaced, also without `--force`, and
+  no line says so. So do not give two runs the same output at the same time. `pack`, `replace`, `blender` and the other
+  commands that write a package follow the same rule.
 - The last line on stdout is `Wrote <output>: ...`. It names the new keys for a package, and the counts for a mesh file.
 - Exit codes. The command checks its command line in two steps:
   - First it checks each rule that needs no file. Each usage error of the list below, except the last one, comes
@@ -2373,7 +2376,7 @@ format.
   than 32 UTF-8 bytes or with a NUL char, or more than 256 groups; in both, half of a surrogate pair.
 - `--uv-set <n>` writes the texture coordinates of that set (default 0). A body mesh for `dmap` needs `--uv-set 1`.
 - An OBJ file holds the vertex IDs of the GEOMs as `#vid` lines when every GEOM has them. When one does not, a `note:`
-  line says so and the file has none. The note comes only when the export succeeds. `--no-vertex-ids` writes none and
+  line says so and the file has none. The note comes after the file is written, so a failed run writes no note. `--no-vertex-ids` writes none and
   gives no note.
 - An MS3D file needs `--rig`, the game rig of the mesh, and holds the bones of each vertex. `--rig` with an OBJ file
   and `--no-vertex-ids` with an MS3D file are usage errors.
