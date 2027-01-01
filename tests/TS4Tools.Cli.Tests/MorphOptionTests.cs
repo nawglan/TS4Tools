@@ -293,7 +293,9 @@ public class MorphOptionTests
         {
             run.ExitCode.Should().Be(ExitCodes.Failure, ControlText.Shown(run.Err));
             ControlText.ShouldHaveNone(run.Err);
-            ControlText.Shown(run.Err).Should().Be(expected);
+            // The text as it is, and not its shown form: on Windows the line end holds a CR, which the shown form
+            // marks as a hidden character. ShouldHaveNone above leaves the line end out.
+            run.Err.Should().Be(expected);
         }
     }
 
