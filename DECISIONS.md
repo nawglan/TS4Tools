@@ -765,8 +765,16 @@ Decision:
     file of MorphMaker holds it. A test in the game decided that (2027-01-01, game 1.130.87.1220, pull request
     #417): a BOND with scale deltas and (0, 0, 0, 1) on bones with no change twisted the chin and the mouth, and
     the same BOND with (0, 0, 0, 0) did not. The builder first kept (0, 0, 0, 1), on the reason of the 9,400
-    adjustments. That reason was wrong for it: all of those have the scale 1, the other form. For a rotation with
-    X, Y and Z all 0 or below and not all 0, the builder keeps W, where MorphMaker stores 0: no test covers it.
+    adjustments. That reason was wrong for it: all of those have the scale 1, the other form.
+  - The quaternion of an adjustment with a delta scale. MorphMaker keeps a unit quaternion (x, y, z, w) and stores
+    it, or W 0 when none of X, Y and Z is above 0, and it reads a stored quaternion with a W that it makes from X, Y
+    and Z. Game data decides against both: the base game (1.130.87.1020) has 63 adjustments with a rotation beside a
+    delta scale, 62 of them fit (x, y, z, sqrt(1 - x*x - y*y - z*z) - 1) within 2e-7, with turns of up to 83 degrees,
+    and none is a unit quaternion. So the game stores the difference from the identity, and the test above is the
+    case of no rotation. `BoneDeltaBuilder.ToAdjustment` writes (x, y, z, w - 1) with w at or above 0, and `ToEdit`
+    adds 1 to W, and reads a quaternion of unit length as it is (10 game adjustments, all with the scale 1, and the
+    files of MorphMaker). Through `ToEdit` and `ToAdjustment`, each of the 62 comes back within 1e-6. The BOND
+    writer still stores what an adjustment holds.
   - The version of a name map. s4pi refuses a version other than 1, and MorphMaker reads any version with the same
     layout. The reader does the same and keeps the version. All game and sample mod name maps have version 1.
   - A name map with a repeated hash. s4pi refuses it, because it holds a dictionary, and MorphMaker keeps both

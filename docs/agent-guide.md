@@ -2135,14 +2135,17 @@ What differs from MorphMaker, as a user of MorphMaker notices:
   adult horse, all faces of the right half at the center line of the neck and the back, so that those vertices do not
   move (issue #410). It pairs the normals of the two meshes by their index, which is wrong for a morph mesh with other
   normal indices. The builder fixes these.
-- `ToEdit` shows other angles than MorphMaker for an adjustment whose quaternion has a Y or Z that is not 0, a W below 0,
-  or a length that is not 1. MorphMaker calls `Quaternion.Balance` there, which computes W from `x*x - y*y - z*z`
-  and gives wrong angles. `ToEdit` scales the quaternion to unit length. A user who saves the wrong angles changes
-  the rotation of the bone. `ToAdjustment` gives the values of MorphMaker.
-- `ToAdjustment` gives the quaternion (0, 0, 0, 0) for an edit with no rotation, as a file of MorphMaker holds it. A
-  test in the game showed that the game turns a bone that has (0, 0, 0, 1) there. For a rotation, it keeps W. The
-  writer of MorphMaker also stores W as 0 for a rotation whose X, Y and Z are all 0 or below, and the builder does not
-  do that. `Build` stores the W of each adjustment as it is. No rotation that the builder made was seen in the game.
+- The quaternion of an adjustment has the form of the game, which is not the form of MorphMaker. The game stores
+  (x, y, z, w - 1) of the unit quaternion (x, y, z, w): no rotation is (0, 0, 0, 0), and a small turn has a small W
+  below 0. 62 of the 63 adjustments of the base game that hold a rotation beside a delta scale fit this rule within
+  2e-7, and a test in the game showed that (0, 0, 0, 1) turns a bone. `ToAdjustment` writes this form. MorphMaker
+  stores the unit quaternion, or W 0 when none of X, Y and Z is above 0.
+- `ToEdit` reads this form: it adds 1 to W and scales to unit length. It reads a quaternion of unit length as it is
+  (the game has such adjustments with the scale 1, and MorphMaker writes them). MorphMaker calls
+  `Quaternion.Balance` there, which makes a W from `x*x - y*y - z*z` and gives wrong angles for a turn about Y or Z.
+  So `ToEdit` shows other angles than MorphMaker for most adjustments with a rotation. The two forms have the same
+  length for a turn by 120 degrees only, which `ToEdit` reads as a unit quaternion.
+- `Build` stores each adjustment as it is given.
 - A name is hashed in lower case with the invariant culture. MorphMaker uses the culture of the system, which gives
   another hash for a name with the letter I in Turkish.
 
@@ -2269,7 +2272,8 @@ Limits:
 
 - The golden tests compare the builders with the code of MorphMaker itself: 11 source files and the builder methods of
   the pinned commit run as a console program on .NET 10 on Linux. The port gives the same bytes for 9 deformer map builds
-  (18 maps), 6 blend geometry builds, 24 conversions of bone values to an adjustment, and 36 conversions back for the
+  (18 maps), 6 blend geometry builds, 24 conversions of bone values to an adjustment (the offset and the scale have
+  the same bits, and the quaternion is the one of MorphMaker in the form of the game), and 36 conversions back for the
   quaternions where `Balance` changes nothing. They do not show what the Windows program gives on .NET Framework 4.8.
   The deformer map builds use the byte rule of MorphMaker for this comparison (an internal option), because the
   builder writes the nearest byte. Its other fixes give the same bytes for these samples.
