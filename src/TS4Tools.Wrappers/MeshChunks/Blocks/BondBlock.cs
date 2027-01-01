@@ -122,7 +122,10 @@ public sealed class SlotAdjustment : IEquatable<SlotAdjustment>
 /// as a delta (scale + 1, MakeBoneDelta.cs line 320) and an empty quaternion as the identity (MakeBoneDelta.cs lines
 /// 314-316). About 9.4 thousand store scale (1, 1, 1) and quaternion (0, 0, 0, 1), which was the default of
 /// <see cref="SlotAdjustment"/> up to TS4Tools 0.7.0. A new <see cref="SlotAdjustment"/> now has the first form, as
-/// a new adjustment of s4pi and of MorphMaker has it. The meaning of the two forms is not verified, so this class keeps the values as stored.
+/// a new adjustment of s4pi and of MorphMaker has it. This class keeps the values as stored. A test in the game
+/// (2027-01-01, game 1.130.87.1220) showed that the two quaternions are not the same to the game: in a BOND of the
+/// first form, (0, 0, 0, 1) on a bone with offset 0 and scale 0 turned the bone, and (0, 0, 0, 0) did not. The
+/// meaning of the second form is not verified.
 /// The MorphMaker writer stores W as 0 when none of X, Y and Z is above 0 (BOND.cs lines 203-210). This class writes W
 /// as stored, a planned difference from MorphMaker that game data decides: about 9,400 game adjustments store
 /// (0, 0, 0, 1), and the MorphMaker rule would change each of them on save.

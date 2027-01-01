@@ -759,8 +759,14 @@ Decision:
   - A new BOND is a complete resource, as MorphMaker makes it: version 3, one public key, one block of version 1
     with no adjustments. The public key is the key of the resource, as all game BOND have it and as MorphMaker sets
     it on save. A new adjustment is all zeros, as in MorphMaker and in s4pi. The two do not disagree here: only
-    TS4Tools 0.7.0 gave the scale 1 and the quaternion (0, 0, 0, 1). The game holds both forms. The MorphMaker writer sets W to 0 for some adjustments: that rule is not
-    ported, because it would change about 9,400 adjustments of the game.
+    TS4Tools 0.7.0 gave the scale 1 and the quaternion (0, 0, 0, 1). The game holds both forms. The MorphMaker writer sets W to 0 for some adjustments: the BOND writer
+    does not do that, because it would change about 9,400 adjustments of the game. The builder of a bone delta
+    (`BoneDeltaBuilder.ToAdjustment`) is another case: for an edit with no rotation it gives (0, 0, 0, 0), as a
+    file of MorphMaker holds it. A test in the game decided that (2027-01-01, game 1.130.87.1220, pull request
+    #417): a BOND with scale deltas and (0, 0, 0, 1) on bones with no change twisted the chin and the mouth, and
+    the same BOND with (0, 0, 0, 0) did not. The builder first kept (0, 0, 0, 1), on the reason of the 9,400
+    adjustments. That reason was wrong for it: all of those have the scale 1, the other form. For a rotation with
+    X, Y and Z all 0 or below and not all 0, the builder keeps W, where MorphMaker stores 0: no test covers it.
   - The version of a name map. s4pi refuses a version other than 1, and MorphMaker reads any version with the same
     layout. The reader does the same and keeps the version. All game and sample mod name maps have version 1.
   - A name map with a repeated hash. s4pi refuses it, because it holds a dictionary, and MorphMaker keeps both

@@ -20,10 +20,17 @@
 //   hash for a name with an I in Turkish. Build refuses a name that is empty or only white space, as MorphMaker does
 //   (line 273), and a name with a char outside printable ASCII (MorphNames gives the reasons: the hash of MorphMaker
 //   does not keep a char above U+007F, so that two names give one instance, and a control char does not show).
-// - The BOND that Build makes stores the W of each quaternion as it is. The MorphMaker writer stores W as 0 when none
-//   of X, Y and Z is above 0 (BOND.cs lines 203-210), so the bytes differ from a file of MorphMaker for such an
-//   adjustment (also for the rotation (0, 0, 0, 1) of an edit with no rotation). BondBlock states the reason (game
-//   data holds about 9,400 adjustments with W 1 and X, Y, Z 0), DECISIONS.md D-0024.
+// - ToAdjustment gives the quaternion (0, 0, 0, 0) for an edit with no rotation (X, Y and Z are 0 as floats), where
+//   SaveBone gives (0, 0, 0, 1) in memory. The MorphMaker writer stores W as 0 when none of X, Y and Z is above 0
+//   (BOND.cs lines 203-210), so a file of MorphMaker holds (0, 0, 0, 0) there too, and so does each game BOND whose
+//   scale is a delta (scale 0 with quaternion 0). A test in the game decided it (2027-01-01, game 1.130.87.1220,
+//   pull request #417): with (0, 0, 0, 1) on bones whose offset and scale are 0, the game turned those bones (the
+//   chin and the mouth twisted), and with (0, 0, 0, 0) it did not. DECISIONS.md D-0024.
+// - For a rotation with X, Y or Z not 0, ToAdjustment keeps W, and Build stores the W of each adjustment as it is.
+//   The MorphMaker writer also stores W as 0 for a rotation whose X, Y and Z are all 0 or below (a turn about
+//   negative axes only). That part of its rule is not ported: the quaternion (x, y, z, 0) is no unit quaternion, ToEdit
+//   could not give its angles back, and no test in the game covers it. So the bytes differ from a file of MorphMaker
+//   for such a rotation. No rotation that ToAdjustment made was seen in the game.
 
 using TS4Tools.Morphs.Building;
 using TS4Tools.Morphs.Geometry;
@@ -157,13 +164,20 @@ public static class BoneDeltaBuilder
             (scaleX, scaleY, scaleZ) = ((float)edit.ScaleX, (float)edit.ScaleY, (float)edit.ScaleZ);
         }
 
+        // No rotation is stored as (0, 0, 0, 0), the form of a MorphMaker file (BOND.cs lines 203-210) and of the game
+        // BOND with a delta scale. The game turns a bone that has (0, 0, 0, 1) here (see the planned differences above).
+        var (qx, qy, qz) = ((float)q.X, (float)q.Y, (float)q.Z);
+        var quaternion = qx == 0f && qy == 0f && qz == 0f
+            ? new MeshVector4(0f, 0f, 0f, 0f)
+            : new MeshVector4(qx, qy, qz, (float)q.W);
+
         // Source: lines 249-258
         var adjustment = new SlotAdjustment
         {
             SlotNameHash = edit.BoneHash,
             Offset = new MeshVector3(offsetX, offsetY, offsetZ),
             Scale = new MeshVector3(scaleX, scaleY, scaleZ),
-            Quaternion = new MeshVector4((float)q.X, (float)q.Y, (float)q.Z, (float)q.W),
+            Quaternion = quaternion,
         };
         CheckResult(adjustment);
         return adjustment;

@@ -59,9 +59,16 @@ public class BoneDeltaGoldenTests
 
         float[] actual = [a.Offset.X, a.Offset.Y, a.Offset.Z, a.Scale.X, a.Scale.Y, a.Scale.Z,
             a.Quaternion.X, a.Quaternion.Y, a.Quaternion.Z, a.Quaternion.W];
+        // The oracle has the adjustment in memory. For no rotation that is (0, 0, 0, 1), which the MorphMaker writer
+        // stores with W 0 (BOND.cs lines 203-210). ToAdjustment gives the stored form there (a planned difference,
+        // see BoneDeltaBuilder), so the W of such a row is 0. The oracle has the W 1 there, or the W 0 for the rows
+        // with a bone rotation of all zeros, and no other value: no other W becomes 0.
+        bool noRotation = GoldenData.Bits(row[22]) == 0 && GoldenData.Bits(row[23]) == 0 && GoldenData.Bits(row[24]) == 0;
+        if (noRotation)
+            GoldenData.Bits(row[25]).Should().BeOneOf([BitConverter.SingleToUInt32Bits(1f), 0u], "a row with no rotation holds W 1 or W 0");
         for (var i = 0; i < 10; i++)
         {
-            var expected = GoldenData.Bits(row[16 + i]);
+            var expected = noRotation && i == 9 ? 0u : GoldenData.Bits(row[16 + i]);
             if (IsRoundingNoise(BitConverter.UInt32BitsToSingle(expected)) && IsRoundingNoise(actual[i]))
                 continue;
             BitConverter.SingleToUInt32Bits(actual[i]).Should().Be(expected, $"value {i} is {actual[i]:R} and the oracle has 0x{expected:X8}");

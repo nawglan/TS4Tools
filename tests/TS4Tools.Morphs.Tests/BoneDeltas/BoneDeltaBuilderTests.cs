@@ -54,10 +54,12 @@ public class BoneDeltaBuilderTests
     }
 
     [Fact]
-    public void Local_NoRotation_StoresTheValuesAsFloats_AndTheIdentityQuaternion()
+    public void Local_NoRotation_StoresTheValuesAsFloats_AndTheEmptyQuaternion()
     {
         // Lines 235-258 with the Local button: the offset and scale are Vector3s of doubles whose getters cast to
-        // float; Euler (0, 0, 0) gives c = 1 and s = 0 in Geometry.cs lines 925-939, so (0, 0, 0, 1) exactly.
+        // float; Euler (0, 0, 0) gives c = 1 and s = 0 in Geometry.cs lines 925-939, so (0, 0, 0, 1) exactly in
+        // memory. The MorphMaker writer stores that as (0, 0, 0, 0) (BOND.cs lines 203-210), and the game turns a
+        // bone that has (0, 0, 0, 1) (test in the game of 2027-01-01, D-0024), so the adjustment holds (0, 0, 0, 0).
         var edit = new BoneEdit
         {
             BoneHash = Head,
@@ -74,7 +76,42 @@ public class BoneDeltaBuilderTests
         adjustment.SlotNameHash.Should().Be(Head);
         adjustment.Offset.Should().Be(new MeshVector3(0.1f, -2.5f, 3f));
         adjustment.Scale.Should().Be(new MeshVector3(0.25f, 0f, -0.5f));
-        adjustment.Quaternion.Should().Be(new MeshVector4(0f, 0f, 0f, 1f));
+        adjustment.Quaternion.Should().Be(new MeshVector4(0f, 0f, 0f, 0f));
+    }
+
+    /// <summary>
+    /// No rotation is (0, 0, 0, 0) in both spaces, in both units and for a zero with a sign, and a rotation keeps its
+    /// W: also one about negative axes only, where the MorphMaker writer stores W as 0 (a planned difference).
+    /// </summary>
+    [Theory]
+    [InlineData(BoneSpace.Local, BoneAngleUnit.Radians, 0d, 0d, 0d)]
+    [InlineData(BoneSpace.Local, BoneAngleUnit.Degrees, 0d, -0d, 0d)]
+    [InlineData(BoneSpace.Global, BoneAngleUnit.Radians, 0d, 0d, 0d)]
+    [InlineData(BoneSpace.Global, BoneAngleUnit.Degrees, -0d, 0d, -0d)]
+    public void NoRotation_IsTheEmptyQuaternion_InEachSpaceAndUnit(BoneSpace space, BoneAngleUnit unit, double x, double y, double z)
+    {
+        var edit = new BoneEdit { BoneHash = Head, ScaleX = 0.5, RotationX = x, RotationY = y, RotationZ = z };
+
+        var q = BoneDeltaBuilder.ToAdjustment(edit, unit, space, Rig()).Quaternion;
+
+        q.Should().Be(new MeshVector4(0f, 0f, 0f, 0f));
+        BitConverter.SingleToInt32Bits(q.X).Should().Be(0, "a zero has no sign");
+        BitConverter.SingleToInt32Bits(q.Y).Should().Be(0);
+        BitConverter.SingleToInt32Bits(q.Z).Should().Be(0);
+    }
+
+    [Theory]
+    [InlineData(0.3, 0d, 0d)]
+    [InlineData(-0.3, 0d, 0d)]
+    [InlineData(-0.1, -0.2, -0.3)]
+    public void ARotation_KeepsItsW(double x, double y, double z)
+    {
+        var edit = new BoneEdit { BoneHash = Head, RotationX = x, RotationY = y, RotationZ = z };
+
+        var q = BoneDeltaBuilder.ToAdjustment(edit, BoneAngleUnit.Radians, BoneSpace.Local, Rig()).Quaternion;
+
+        q.W.Should().BeGreaterThan(0.9f);
+        ((double)(q.X * q.X + q.Y * q.Y + q.Z * q.Z + q.W * q.W)).Should().BeApproximately(1d, 1e-6);
     }
 
     [Fact]

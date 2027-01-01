@@ -2139,9 +2139,10 @@ What differs from MorphMaker, as a user of MorphMaker notices:
   or a length that is not 1. MorphMaker calls `Quaternion.Balance` there, which computes W from `x*x - y*y - z*z`
   and gives wrong angles. `ToEdit` scales the quaternion to unit length. A user who saves the wrong angles changes
   the rotation of the bone. `ToAdjustment` gives the values of MorphMaker.
-- The BOND that `Build` makes keeps the W of each quaternion. The writer of MorphMaker stores W as 0 when none of X, Y
-  and Z is above 0. That also changes the identity (0, 0, 0, 1). The game has about 9,400 adjustments with W 1 and X,
-  Y, Z 0.
+- `ToAdjustment` gives the quaternion (0, 0, 0, 0) for an edit with no rotation, as a file of MorphMaker holds it. A
+  test in the game showed that the game turns a bone that has (0, 0, 0, 1) there. For a rotation, it keeps W. The
+  writer of MorphMaker also stores W as 0 for a rotation whose X, Y and Z are all 0 or below, and the builder does not
+  do that. `Build` stores the W of each adjustment as it is. No rotation that the builder made was seen in the game.
 - A name is hashed in lower case with the invariant culture. MorphMaker uses the culture of the system, which gives
   another hash for a name with the letter I in Turkish.
 
@@ -2273,7 +2274,10 @@ Limits:
   The deformer map builds use the byte rule of MorphMaker for this comparison (an internal option), because the
   builder writes the nearest byte. Its other fixes give the same bytes for these samples.
 - The MS3D input of the blend geometry builder has tests with values worked out by hand and no golden value.
-- No morph that a builder made was loaded in the game.
+- One test in the game (2027-01-01, macOS, game 1.130.87.1220) loaded a file of each kind under the key of a game
+  file: a blend geometry (the nose tip moved forward), a pair of deformer maps (wide hips) and a bone delta of scales
+  with no rotation (a wide nose). The game showed each change. No bone delta with a rotation, no map with a robe
+  channel of its own and no file under a new key with a Sim modifier was seen in the game.
 - A file of MorphMaker that differs from the result of a builder for the same input and options is a reason for a new
   look.
 
@@ -2607,7 +2611,11 @@ The builders keep the differences that the library sections list (for example th
 #### Limits
 
 - Tests compare the builders with the code of MorphMaker on made-up meshes, and `tests/TS4Tools.Cli.Tests/MorphCommandTests.cs` runs the actions.
-- No morph that this command made was loaded in the game, and no MS3D file that it wrote was opened in MilkShape 3D.
+- One test in the game (2027-01-01, macOS, game 1.130.87.1220) loaded a file of each kind under the key of a game
+  file: a blend geometry (the nose tip moved forward), a pair of deformer maps (wide hips) and a bone delta of scales
+  with no rotation (a wide nose). The game showed each change. No bone delta with a rotation, no map with a robe
+  channel of its own and no file under a new key with a Sim modifier was seen in the game. The files came from this command
+  (`--key`, `--shape-key`, `--normals-key`). No MS3D file that it wrote was opened in MilkShape 3D.
 - The sample commands above ran on a head GEOM of `ClientFullBuild0.package` and on made-up edits. The edits are no
   real morph.
 - The command writes the morph resources only. It does not change a sculpt or a CAS part to point at them. Use the
@@ -2618,8 +2626,7 @@ The builders keep the differences that the library sections list (for example th
 - A named pipe (FIFO) with no writer as a mesh file or a bone file makes the run wait. Ctrl+C ends that wait with
   `error: cancelled`. A FIFO given as a package (`<package>`, `--package` or a file of `--rigs`) makes the run wait
   until a writer opens it, as it does for the other commands. Ctrl+C does not end that wait.
-- `bgeo --key` and `bonedelta --key` were added for a test in the game. No resource that they wrote was loaded in the
-  game.
+- `bgeo --key` and `bonedelta --key` were added for a test in the game. That test is the one above.
 
 ### extract / replace
 

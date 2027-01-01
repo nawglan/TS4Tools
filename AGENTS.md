@@ -497,8 +497,10 @@ For a deformer map, export a body mesh with `--uv-set 1` and no vertex IDs, edit
 
 Limits:
 
-- Tests compare the builders with the code of MorphMaker on made-up meshes. No morph that this command made was loaded
-  in the game, and no MS3D file that it wrote was opened in MilkShape 3D.
+- Tests compare the builders with the code of MorphMaker on made-up meshes. One test in the game (2027-01-01, macOS)
+  showed the change of a blend geometry, a pair of deformer maps and a bone delta of scales that this command made
+  under keys of game files. A bone delta with a rotation was not seen in the game, and no MS3D file that the command
+  wrote was opened in MilkShape 3D.
 - `docs/agent-guide.md`, "morph", has every option, message and rule, the bone file and the differences from MorphMaker.
 
 ### Typed edits (library script)
