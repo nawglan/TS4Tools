@@ -40,6 +40,29 @@
 // - export-mesh names the groups TS4Mesh_lod0 to TS4Mesh_lod3, where MorphMaker names the head groups TS4Head_lod0 to
 //   TS4Head_lod3 (MakeBGEO.cs lines 109 and 115), because the command exports any GEOM, not only a head. The names
 //   keep the LOD in them, so that the reader of a mesh file (MorphMeshImporter) sorts the groups by their LOD.
+// - bonedelta has no default rig. The form starts with the adult rig chosen (MakeBoneDelta.cs line 36
+//   "currentRig = GetTS4Rig(Species.Human, AgeGender.Adult)", Form1.cs lines 212-213 select the first item of the list
+//   of rigs and load its bones), so a form user in global space chooses no rig. The command needs --rig for global
+//   space. Reason: the 13 rig files of MorphMaker are game data, which TS4Tools never copies or ships, and the rig of a
+//   species and an age comes from the game install of the user (DECISIONS.md D-0028, docs/licensing.md "TS4
+//   MorphMaker"). So the tool has no rig of its own to choose, and the user names the rig (--rig) and where to find it
+//   (--rigs, or the game install).
+// - export-mesh --uv-set takes any whole number from 0 (MorphCommandLine.ParseWholeNumber). The form offers UV0 and UV1
+//   only (Form1.Designer.cs lines 1349-1365), and MakeBGEO.cs lines 109 and 114 pass 0 or 1. For a GEOM that has no
+//   such UV set the export stops (exit 1) with a message of the library that names the GEOM and the group and gives
+//   the UV sets that the GEOM has (for example "has no UV set with the index 2: its 2 UV sets have the indices 0 to
+//   1"). MorphMaker tests a set with GEOM.hasUVset (GEOM.cs lines 542-545).
+// - export-mesh needs --rig for an MS3D file. The form takes the rig from the age that its list of head meshes gives
+//   (MakeBGEO.cs line 108: SelectRig(age)), from the rigs that it ships. The command exports any GEOM of a package and
+//   ships no rig (the difference about the default rig above), so the user names the rig.
+// - export-mesh writes the vertex IDs of the GEOMs into an OBJ file by default, and --no-vertex-ids leaves them out. The
+//   form has no such choice: its head export always writes them (MakeBGEO.cs line 114, the argument true) and its body
+//   export never (MakeDMAP.cs line 106, the argument false). A GEOM with no vertex IDs gets a note and a file with no
+//   #vid lines.
+// - add-ids reads GEOM resources of a package by their keys. The form reads one loose GEOM file at a time, asks for its
+//   start number, and shows the last ID that it used (NumberGEOM_button_Click, MakeBGEO.cs lines 340-366). With several
+//   keys the command numbers them in the order of the command line, and each GEOM starts after the last ID of the GEOM
+//   before it.
 // - add-ids refuses a negative --start (MorphCommandLine.ParseAddIds gives the reason).
 // - --name has only printable ASCII characters (MorphNames gives the reason: the hash of MorphMaker does not keep a
 //   character above U+007F). MorphMaker refuses only a name that is empty or a space.
@@ -61,7 +84,8 @@
 //   deletes an adjustment (lines 75-79 and 147). The file holds every value, so a change is an edit of the file and
 //   a new run, and a run asks nothing.
 //
-// The defaults are the initial states of the controls of the MorphMaker form:
+// The defaults are the initial states of the controls of the MorphMaker form, with one exception: bonedelta has no
+// default rig (see the difference above). Each default below names the control:
 // - dmap --size: final (DMapBodyPart_radioButton, the button "Final, Full Quality" of Form1.Designer.cs line 778, is
 //   checked, line 771).
 // - dmap --no-compress: compress is the default (CompressDMap_checkBox is checked, Form1.Designer.cs line 795).
@@ -79,8 +103,9 @@
 // - bgeo --mirror and --ignore-normals: off (BGEOmirror_checkBox and NoNormalsBGEO_checkBox are not checked,
 //   Form1.Designer.cs lines 1138-1150 and 1213-1221; the mirror box is also hidden, line 1150).
 // - bonedelta --unit: radians (BONDRadians_radioButton is checked, Form1.Designer.cs line 1622).
-// - bonedelta --space: global (BONDGlobal_radioButton is checked, Form1.Designer.cs line 1656), so --rig is needed
-//   unless --space local is given.
+// - bonedelta --space: global (BONDGlobal_radioButton is checked, Form1.Designer.cs line 1656). The form also has a
+//   default rig, and the command has none, so a run in global space needs --rig (the difference above). --space local
+//   reads no rig.
 // - export-mesh --uv-set: 0 (HeadMeshUV0_radioButton is checked, Form1.Designer.cs line 1349).
 // - add-ids --start: 0 (GetIDStartNumber.Designer.cs line 43).
 
@@ -207,8 +232,10 @@ internal static class MorphCommand
         or is cancelled writes no file. The last line on stdout is 'Wrote <output>: ...' with the keys of the new
         resources.
 
-        Defaults are the settings of TS4 MorphMaker when it starts. The default of dmap
-        --age-gender follows the species, as the form of TS4 MorphMaker does.
+        Defaults are the settings of TS4 MorphMaker when it starts, with one exception: the
+        form starts with a rig chosen and bonedelta has none, so the default global space
+        needs --rig. The default of dmap --age-gender follows the species, as the form of TS4
+        MorphMaker does.
 
         Options:
           --output <path>       The new file (required for add-ids, bgeo, dmap, bonedelta).
@@ -234,7 +261,7 @@ internal static class MorphCommand
           --normals-key <key>   dmap: the key of the normals map (with --shape-key).
           --robe-base <obj>     dmap: the robe base mesh (with --robe-morph).
           --robe-morph <obj>    dmap: the robe mesh with the morph (with --robe-base).
-          --species <species>   dmap: {{string.Join(", ", MapSpecies)}} (default Human).
+          --species <species>   dmap: {{string.Join(", ", DeformerMapBuilder.MapSpecies)}} (default Human).
           --age-gender <f>[,..] dmap: any of Baby, Toddler, Child, Teen, YoungAdult, Adult,
                                 Elder, Infant, Male, Female (default
                                 Teen,YoungAdult,Adult,Elder,Female for Human, and

@@ -3,7 +3,9 @@
 // and touches no file, so that a usage error (exit 2) comes before every check of the file system. The second phase,
 // the run, is MorphCommand in MorphCommand.cs (with the command spec, the option table of each action and the Run
 // methods). The file header of MorphCommand.cs lists each default and each planned difference from legacy with its
-// MorphMaker source. The code of a default or a difference of this phase carries its own citation here.
+// MorphMaker source. The code of a default or a difference of this phase carries a citation here too: the constants of
+// the age and gender defaults, and a "Source:" comment at the place of the default of --species, --physique, --size,
+// --unit, --space, --uv-set and --start.
 //
 // Rule of this file: no code here looks at a file or a folder of the command line (File, Directory, FileStream,
 // OutputFiles, PackageFiles, DbpfPackage, FileIdentity, LimitedFile, PackageSearch.CheckListPaths, an await). The text
@@ -30,9 +32,6 @@ internal static class MorphCommandLine
     /// <summary>The group names of an export with no --names, one for each LOD, in the form that
     /// <see cref="MorphMeshImporter.FromObj"/> sorts by.</summary>
     internal static readonly string[] DefaultGroupNames = ["TS4Mesh_lod0", "TS4Mesh_lod1", "TS4Mesh_lod2", "TS4Mesh_lod3"];
-
-    /// <summary>The species of a deformer map: the species that <see cref="DeformerMapBuilder"/> takes.</summary>
-    internal static readonly Species[] MapSpecies = [Species.Human, Species.Dog, Species.Cat, Species.SmallDog, Species.Horse];
 
     /// <summary>The default ages and genders of a human deformer map: the initial state of the form.</summary>
     /// <remarks>Source: legacy_references/TS4MorphMaker/src/Form1.cs lines 182-183 check the boxes "Adult" and
@@ -156,6 +155,9 @@ internal static class MorphCommandLine
 
         var groupKeys = p.Skip(3).Select(ParseGroup).ToList();
         var names = GroupNames(args.Get("--names"), groupKeys.Count, ms3d, context);
+        // Source (the default of the form): legacy_references/TS4MorphMaker/src/Form1.Designer.cs line 1349
+        // (HeadMeshUV0_radioButton is checked). Planned difference from legacy: the form offers UV0 and UV1 only, the
+        // command takes any whole number (see the file header of MorphCommand.cs).
         int uvSet = ParseWholeNumber(args.Get("--uv-set"), "--uv-set", 0);
         return new ExportMeshRequest(p[1], output, ms3d, rig, groupKeys, names, uvSet, !args.Has("--no-vertex-ids"));
     }
@@ -223,6 +225,7 @@ internal static class MorphCommandLine
         string output = RequireOutput(args, "add-ids", "<package>");
         // Source: GetIDStartNumber.cs lines 21-33 takes any int. Planned difference from legacy: a negative start is
         // refused, because the vertex-ID tool counts it as 0, so the IDs would not start where the user asked.
+        // The default is the text of the box of the form: GetIDStartNumber.Designer.cs line 43 ("0").
         int start = ParseWholeNumber(args.Get("--start"), "--start", 0);
         return new AddIdsRequest(p[1], keys, output, start);
     }
@@ -255,7 +258,10 @@ internal static class MorphCommandLine
             throw new UsageException("give both --robe-base and --robe-morph, or neither");
         if (robeBase is not null && args.Has("--no-robe-copy-of-skin"))
             throw new UsageException("--no-robe-copy-of-skin is for maps with no robe meshes: with --robe-base the robe comes from the robe meshes");
-        var species = ParseName(args.Get("--species"), "--species", MapSpecies, Species.Human);
+        // Source (the defaults of the form): legacy_references/TS4MorphMaker/src/Form1.Designer.cs line 879
+        // (DmapHuman_RadioButton is checked: Human), Form1.cs line 184 (Physiques_comboBox item 9: Ignore) and
+        // Form1.Designer.cs lines 771 and 778 (DMapBodyPart_radioButton, "Final, Full Quality", is checked: final).
+        var species = ParseName(args.Get("--species"), "--species", DeformerMapBuilder.MapSpecies, Species.Human);
         var ageGender = ParseAgeGender(args.Get("--age-gender"), species);
         var physique = ParseName(args.Get("--physique"), "--physique", Enum.GetValues<Physiques>(), Physiques.Ignore);
         var size = (args.Get("--size") ?? "final").ToLowerInvariant() switch
@@ -358,7 +364,9 @@ internal static class MorphCommandLine
             throw new UsageException("'morph bonedelta' needs <edits.json> (--name <name> | --key <key>) --output <new.package>");
         var (name, key) = NameOrKey(args, "bonedelta", "a BOND", BondBlock.TypeId, "BOND", context);
         string output = RequireOutput(args, "bonedelta", "--package");
-        // The defaults are the ones of MorphMaker: radians and global space (see the file header of MorphCommand.cs).
+        // Source (the defaults of the form): legacy_references/TS4MorphMaker/src/Form1.Designer.cs line 1622
+        // (BONDRadians_radioButton is checked) and line 1656 (BONDGlobal_radioButton is checked). The file header of
+        // MorphCommand.cs states the one difference: the form has a default rig, the command needs --rig.
         var unit = (args.Get("--unit") ?? "radians").ToLowerInvariant() switch
         {
             "radians" => BoneAngleUnit.Radians,

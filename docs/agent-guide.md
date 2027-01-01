@@ -2286,8 +2286,8 @@ gives only what the command adds. `ts4tools morph --help` is the authority on op
 
 The command needs no display and no Blender. It reads the game install only to get a rig (`--rig`), and not when you
 give `--rigs`. The defaults are
-the settings that TS4 MorphMaker has when it starts, and the default of `dmap --age-gender` follows the species (see
-"dmap"). The header of `src/TS4Tools.Cli/Commands/MorphCommand.cs` gives
+the settings that TS4 MorphMaker has when it starts, with one exception: `bonedelta` has no default rig (see "Differences
+from MorphMaker"). The default of `dmap --age-gender` follows the species (see "dmap"). The header of `src/TS4Tools.Cli/Commands/MorphCommand.cs` gives
 the line of the MorphMaker form for each one.
 
 #### Output rules
@@ -2331,7 +2331,8 @@ the line of the MorphMaker form for each one.
   The exit codes:
   - 0: the output was written.
   - 2, a usage error: an unknown action or option, an option that the action does not use, a missing or wrong value,
-    a `--name` that the hash cannot keep, a text that is no key, a key of the wrong type (a GEOM key of `export-mesh`
+    a `--name` that the hash cannot keep, a `dmap` species other than Human with `Infant` or `Toddler` in `--age-gender`,
+    a text that is no key, a key of the wrong type (a GEOM key of `export-mesh`
     and `add-ids`, `--key`, `--shape-key`, `--normals-key`, `--rig`), a GEOM key that `add-ids` gets twice, a `--names`
     value that the file cannot hold, an empty or white-space value or argument, a `--rigs` value that names no path
     (`--rigs ,`), or an output that is an input or that the tool cannot tell from an input.
@@ -2580,6 +2581,23 @@ headers. The command differs from the MorphMaker form in these ways:
   MorphMaker user cannot turn it on.
 - `dmap --age-gender` takes each flag on its own (for example `Teen` alone, or `Baby`). The form has one box for the four
   ages Teen to Elder and no box for Baby.
+- `bonedelta` has no default rig. The form starts with the adult rig chosen (`MakeBoneDelta.cs` line 36), so a form user
+  in global space chooses no rig. The command needs `--rig` for global space. The 13 rig files of MorphMaker are game
+  data, which TS4Tools never copies or ships, and the rig of a species and an age comes from the game install of the
+  user (`DECISIONS.md` D-0028, `docs/licensing.md`, "TS4 MorphMaker"). So the user names the rig (`--rig`) and where to
+  find it (`--rigs`, or the game install).
+- `export-mesh --uv-set` takes any whole number from 0. The form offers UV0 and UV1 only. For a GEOM that has no such UV
+  set, the export stops with exit 1 and a message that names the GEOM and the group and gives the UV sets that the GEOM
+  has (for example `GEOM 1 of group 1 ('TS4Mesh_lod0') has no UV set with the index 2: its 2 UV sets have the indices
+  0 to 1.`).
+- `export-mesh` needs `--rig` for an MS3D file. The form takes the rig from the age of the head mesh that the user
+  chose (`MakeBGEO.cs` line 108) and ships the rigs. The command exports any GEOM of a package and ships no rig.
+- `export-mesh` writes the vertex IDs of the GEOMs into an OBJ file by default, and `--no-vertex-ids` leaves them out.
+  The form has no such choice: its head export always writes them (`MakeBGEO.cs` line 114) and its body export never
+  (`MakeDMAP.cs` line 106). A GEOM with no vertex IDs gets a `note:` line, and the file has no `#vid` lines.
+- `add-ids` reads GEOM resources of a package by their keys. The form reads one loose GEOM file at a time, asks for its
+  start number, and shows the last ID that it used (`MakeBGEO.cs` lines 340-366). With several keys the command numbers
+  them in the order of the command line, and each GEOM starts after the last ID of the GEOM before it.
 
 The builders keep the differences that the library sections list (for example the nearest byte of each map pixel).
 

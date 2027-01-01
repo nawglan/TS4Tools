@@ -467,11 +467,13 @@ Rules:
   (`TS4TOOLS_GAME_DIR`, then the Steam library, the EA app entry and the default folder). With `--rigs`, the game
   install is not searched. A `note:` line names the game folder when the rig comes from there. `export-mesh` needs a
   rig for an MS3D file only, and `bonedelta` for global space.
-- The defaults are the settings of MorphMaker when it starts. Two are not obvious: `bonedelta` reads rotations in
-  radians (`--unit degrees` changes that), and the values are in global space (`--space local` changes that). Global
-  space needs `--rig`, so a call with neither option gives a usage error. `dmap --age-gender` follows the species, as
-  the form does: a species other than Human gets Male and Female by default, and Infant or Toddler for it is a usage
-  error.
+- The defaults are the settings of MorphMaker when it starts, with one exception: `bonedelta` has no default rig. The form
+  starts with the adult rig chosen, and the tool carries no rig data, so the rig comes from `--rig`. Two defaults are
+  not obvious: `bonedelta` reads rotations in radians (`--unit degrees` changes that), and the values are in global
+  space (`--space local` changes that). Global space needs `--rig`, so a call with neither option gives a usage error.
+  `dmap --age-gender` follows the species, as the form does. For Human the default is
+  `Teen,YoungAdult,Adult,Elder,Female`. For another species it is `Teen,YoungAdult,Adult,Elder,Male,Female`, and
+  `Infant` or `Toddler` for that species is a usage error (exit 2).
 - A name (`--name`) has only printable ASCII characters. The keys come from it: FNV-64 of the lower-case name with the
   high bit set. `dmap --name` uses `<name>_Shape` and `<name>_Normals`. To replace a resource of the game for a test,
   give its key: `bgeo --key` and `bonedelta --key` in place of `--name`, `dmap --shape-key` and `--normals-key`. The

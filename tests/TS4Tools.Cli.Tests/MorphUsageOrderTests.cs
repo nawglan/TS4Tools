@@ -156,35 +156,60 @@ public partial class MorphUsageOrderTests
     }
 
     /// <summary>
-    /// A call that uses the file system or reads a file, which the first phase must not make. Decided for each form:
-    /// File, Directory, DriveInfo, FileInfo, DirectoryInfo, the streams and readers and <c>Path.Exists</c> touch the
-    /// file system. The game locator (<c>GameInstallLocator</c>, <c>FindGame</c>, <c>NoGameFolder...</c>) reads the
+    /// A use of the file system or of the state of the process, which the first phase must not make. Decided for each
+    /// form: File, Directory, DriveInfo, FileInfo, DirectoryInfo, the streams and readers and <c>Path.Exists</c> touch
+    /// the file system. The game locator (<c>GameInstallLocator</c>, <c>FindGame</c>, <c>NoGameFolder...</c>) reads the
     /// environment, the Steam library and folders. <c>Path.GetFullPath</c> and <c>Environment.CurrentDirectory</c> read
     /// no file but use the working directory, a state of the process: the parse phase must give the same result in
-    /// any folder, so they are listed too. <c>Path.GetExtension</c> only reads the text, so it is allowed.
+    /// any folder, so they are listed too. <c>Path.GetTempFileName</c> creates a file, so it is refused.
+    /// <c>Path.GetTempPath</c> reads the environment (TMPDIR or TEMP), a state of the process, as
+    /// <c>Environment.GetFolderPath</c> does, so it is refused. <c>Path.GetRandomFileName</c> reads no file, but a
+    /// parse phase gives the same result for the same command line, and the only use of a random name is to make a file,
+    /// so it is refused. <c>Path.GetExtension</c> only reads the text, so it is allowed. The pattern runs over the
+    /// whole text of <see cref="CodeOnly"/>, and white space (also a line end) is allowed before and after each
+    /// '.', so a call that is split over two lines is found.
     /// </summary>
-    [GeneratedRegex(@"\b(File|Directory|DriveInfo|FileStream|FileInfo|DirectoryInfo|StreamReader|StreamWriter|OutputFiles|PackageFiles|DbpfPackage|FileIdentity|LimitedFile|TemporaryFile|GameInstallLocator)\s*\.|\bnew\s+(FileStream|FileInfo|DirectoryInfo|DriveInfo|StreamReader|StreamWriter|BinaryReader|BinaryWriter)\b|\bPath\s*\.\s*(GetFullPath|Exists)\b|\bEnvironment\s*\.\s*(CurrentDirectory|GetFolderPath)\b|\b(CheckListPaths|CheckOutputNotRead|PackageSources|GameInstallLocator|FindGame|NoGameFolder\w*)\b|\bawait\b")]
+    [GeneratedRegex(@"\b(File|Directory|DriveInfo|FileStream|FileInfo|DirectoryInfo|StreamReader|StreamWriter|OutputFiles|PackageFiles|DbpfPackage|FileIdentity|LimitedFile|TemporaryFile|GameInstallLocator)\s*\.|\bnew\s+(FileStream|FileInfo|DirectoryInfo|DriveInfo|StreamReader|StreamWriter|BinaryReader|BinaryWriter)\b|\bPath\s*\.\s*(GetFullPath|Exists|GetTempFileName|GetTempPath|GetRandomFileName)\b|\bEnvironment\s*\.\s*(CurrentDirectory|GetFolderPath)\b|\b(CheckListPaths|CheckOutputNotRead|PackageSources|GameInstallLocator|FindGame|NoGameFolder\w*)\b|\bawait\b")]
     private static partial Regex FileSystemUse();
 
     /// <summary>The source of the parse phase, MorphCommandLine.cs.</summary>
     private static string ParsePhaseFile() => Path.Combine(SourceRoot(), "src", "TS4Tools.Cli", "Commands", "MorphCommandLine.cs");
 
+    /// <summary>
+    /// The text check of the parse phase: the tests <see cref="TheParsePhase_UsesNoFileSystem"/>,
+    /// <see cref="TheParsePhase_IsAClassOfItsOwn_WithNoUsingStatic"/> and
+    /// <see cref="TheParsePhase_CallsOnlyHelpersThatTouchNoFile"/> read the text of MorphCommandLine.cs. They catch an
+    /// accidental call to the file system in the parse phase. They are not a proof that the phase touches no file.
+    /// The check of the behavior is the table test <see cref="EveryUsageError_WithEveryRunFailure_GivesExitCode2AndTheUsageMessage"/>:
+    /// it runs each usage error together with each failure of the file system and needs exit code 2 and the message of
+    /// the usage error alone.
+    /// <para>The text check runs over the whole text of the file after <see cref="CodeOnly"/> blanked each comment and
+    /// each string and char literal, so a call that is split over two lines (<c>File</c>, a line end, <c>.ReadAllText(</c>)
+    /// is found. <see cref="CodeOnly"/> fails on a raw string literal and on a preprocessor directive, because it does not
+    /// read them (rows: <see cref="CodeOnly_RefusesWhatItDoesNotRead"/>, <see cref="FileSystemUse_FindsEachForm"/>,
+    /// <see cref="WholeText_FindsACallThatIsSplitOverLines"/>).</para>
+    /// <para>The text check does not see these, and a row of <see cref="TheTextCheck_DoesNotSeeTheseForms"/> shows
+    /// each one: what a call on the list of calls does inside (the list was read once by a person, and the test does not
+    /// read the called code); a call on a local value, which it judges by the name of the method only; a method that is
+    /// passed as a value and not called; a member access that is no call (a property getter). It reads only MorphCommandLine.cs, so code that another file runs for the
+    /// parse phase is out of its reach.</para>
+    /// </summary>
     [Fact]
     public void TheParsePhase_UsesNoFileSystem()
     {
-        var lines = File.ReadAllLines(ParsePhaseFile());
-        lines.Should().Contain(l => l.Contains("internal static Request Parse(ParsedArgs args, CliContext context)", StringComparison.Ordinal));
-        List<string> violations = [];
-        for (int i = 0; i < lines.Length; i++)
-        {
-            string code = lines[i].Trim();
-            if (code.StartsWith("//", StringComparison.Ordinal))
-                continue;
-            if (FileSystemUse().IsMatch(code))
-                violations.Add($"{i + 1}: {code}");
-        }
-        violations.Should().BeEmpty("the first phase of 'morph' (MorphCommandLine.cs) touches no file, so that a usage error comes first");
+        string source = File.ReadAllText(ParsePhaseFile());
+        source.Should().Contain("internal static Request Parse(ParsedArgs args, CliContext context)");
+        string code = CodeOnly(source);
+        FileSystemViolations(code).Should().BeEmpty("the first phase of 'morph' (MorphCommandLine.cs) touches no file, so that a usage error comes first");
     }
+
+    /// <summary>The uses of <see cref="FileSystemUse"/> in <paramref name="code"/> (the result of
+    /// <see cref="CodeOnly"/>), each with its line number and the text of the match.</summary>
+    internal static List<string> FileSystemViolations(string code) =>
+        [.. FileSystemUse().Matches(code).Select(m => $"{LineOf(code, m.Index)}: {Regex.Replace(m.Value, @"\s+", " ")}")];
+
+    /// <summary>The number of the line (counted from 1) of the character at <paramref name="index"/>.</summary>
+    private static int LineOf(string text, int index) => 1 + text.AsSpan(0, index).Count('\n');
 
     /// <summary>
     /// The parse phase is a class of its own: the file declares nothing <c>partial</c>, so it cannot add code to
@@ -211,22 +236,22 @@ public partial class MorphUsageOrderTests
     /// <c>args.Get(</c>, <c>string.Join(</c>, with an optional list of type arguments. The chain starts after a
     /// character that is not a letter, a digit, '_' or '.', so the whole chain is captured.
     /// </summary>
-    [GeneratedRegex(@"(?<![\w.])((?:\w+\s*\.\s*)+\w+)\s*(?:<[^<>()]*(?:<[^<>()]*>[^<>()]*)*>)?\s*\(")]
+    [GeneratedRegex(@"(?<![\w.])(?<!\.\s*)((?:\w+\s*\.\s*)+\w+)\s*(?:<[^<>()]*(?:<[^<>()]*>[^<>()]*)*>)?\s*\(")]
     private static partial Regex QualifiedCall();
 
     /// <summary>A call of a member of the value of an expression: <c>(a ?? b).ToLowerInvariant(</c>,
     /// <c>p.Skip(3).Select(</c>, <c>x!.Trim(</c>.</summary>
-    [GeneratedRegex(@"[)\]!]\s*\??\.\s*(\w+)\s*(?:<[^<>()]*(?:<[^<>()]*>[^<>()]*)*>)?\s*\(")]
+    [GeneratedRegex(@"[)\]!]\s*\??\s*\.\s*(\w+)\s*(?:<[^<>()]*(?:<[^<>()]*>[^<>()]*)*>)?\s*\(")]
     private static partial Regex MemberCallOnValue();
 
     /// <summary>A call by a simple name, <c>Method(</c> or <c>Method&lt;T&gt;(</c>: a name that no '.' comes
     /// before.</summary>
-    [GeneratedRegex(@"(?<![\w.])([A-Za-z_]\w*)\s*(?:<[^<>()]*(?:<[^<>()]*>[^<>()]*)*>)?\s*\(")]
+    [GeneratedRegex(@"(?<![\w.])(?<!\.\s*)([A-Za-z_]\w*)\s*(?:<[^<>()]*(?:<[^<>()]*>[^<>()]*)*>)?\s*\(")]
     private static partial Regex SimpleCall();
 
     /// <summary>An object creation with a type name: <c>new UsageException(</c>, <c>new List&lt;string&gt;()</c>,
     /// <c>new T {</c>. A target-typed <c>new(</c> has no type name and makes the type of its target.</summary>
-    [GeneratedRegex(@"\bnew\s+([A-Za-z_][\w.]*)\s*(?:<[^<>()]*(?:<[^<>()]*>[^<>()]*)*>)?\s*[({\[]")]
+    [GeneratedRegex(@"\bnew\s+([A-Za-z_]\w*(?:\s*\.\s*\w+)*)\s*(?:<[^<>()]*(?:<[^<>()]*>[^<>()]*)*>)?\s*[({\[]")]
     private static partial Regex Creation();
 
     /// <summary>A method or record declaration of the file: the name before the list of parameters.</summary>
@@ -278,7 +303,8 @@ public partial class MorphUsageOrderTests
     ];
 
     /// <summary>
-    /// Every call of the parse phase is on a list of calls that were read and touch no file. The file (with no
+    /// A text check, as <see cref="TheParsePhase_UsesNoFileSystem"/> says: it catches an accidental call, and it is not
+    /// a proof. Every call of the parse phase is on a list of calls that were read and touch no file. The file (with no
     /// comment and no text of a string or char literal, <see cref="CodeOnly"/>) has four kinds of call, and each kind
     /// is checked:
     /// <list type="bullet">
@@ -320,41 +346,38 @@ public partial class MorphUsageOrderTests
     /// <see cref="TheParsePhase_CallsOnlyHelpersThatTouchNoFile"/> do not allow, each with its line.</summary>
     internal static List<string> UnknownCalls(string code, IReadOnlySet<string> declared, IReadOnlySet<string> records)
     {
+        // Each pattern runs over the whole text, so that a call that is split before or after its dot is found. The
+        // line of a match is counted from its offset.
         List<string> unknown = [];
-        var lines = code.Split('\n');
-        for (int i = 0; i < lines.Length; i++)
+        foreach (Match call in QualifiedCall().Matches(code))
         {
-            string line = lines[i];
-            foreach (Match call in QualifiedCall().Matches(line))
-            {
-                string chain = Regex.Replace(call.Groups[1].Value, @"\s+", "");
-                string first = chain[..chain.IndexOf('.', StringComparison.Ordinal)];
-                bool local = char.IsLower(first[0]) && first is not ("args" or "context" or "string" or "int");
-                bool allowed = local
-                    ? AllowedValueMethods.Contains(chain[(chain.LastIndexOf('.') + 1)..])
-                    : AllowedCalls.Contains(chain);
-                if (!allowed)
-                    unknown.Add($"{i + 1}: {chain}");
-            }
-            foreach (Match call in MemberCallOnValue().Matches(line))
-            {
-                if (!AllowedValueMethods.Contains(call.Groups[1].Value))
-                    unknown.Add($"{i + 1}: .{call.Groups[1].Value} (on a value)");
-            }
-            foreach (Match creation in Creation().Matches(line))
-            {
-                string type = creation.Groups[1].Value;
-                if (!records.Contains(type) && !AllowedCreations.Contains(type))
-                    unknown.Add($"{i + 1}: new {type}");
-            }
-            foreach (Match call in SimpleCall().Matches(line))
-            {
-                string name = call.Groups[1].Value;
-                // The type of a creation is checked above.
-                bool created = Regex.IsMatch(line[..call.Index], @"\bnew\s+$");
-                if (!created && !Keywords.Contains(name) && !declared.Contains(name) && !records.Contains(name))
-                    unknown.Add($"{i + 1}: {name} (simple name)");
-            }
+            string chain = Regex.Replace(call.Groups[1].Value, @"\s+", "");
+            string first = chain[..chain.IndexOf('.', StringComparison.Ordinal)];
+            bool local = char.IsLower(first[0]) && first is not ("args" or "context" or "string" or "int");
+            bool allowed = local
+                ? AllowedValueMethods.Contains(chain[(chain.LastIndexOf('.') + 1)..])
+                : AllowedCalls.Contains(chain);
+            if (!allowed)
+                unknown.Add($"{LineOf(code, call.Groups[1].Index)}: {chain}");
+        }
+        foreach (Match call in MemberCallOnValue().Matches(code))
+        {
+            if (!AllowedValueMethods.Contains(call.Groups[1].Value))
+                unknown.Add($"{LineOf(code, call.Groups[1].Index)}: .{call.Groups[1].Value} (on a value)");
+        }
+        foreach (Match creation in Creation().Matches(code))
+        {
+            string type = Regex.Replace(creation.Groups[1].Value, @"\s+", "");
+            if (!records.Contains(type) && !AllowedCreations.Contains(type))
+                unknown.Add($"{LineOf(code, creation.Index)}: new {type}");
+        }
+        foreach (Match call in SimpleCall().Matches(code))
+        {
+            string name = call.Groups[1].Value;
+            // The type of a creation is checked above.
+            bool created = Regex.IsMatch(code[Math.Max(0, call.Index - 16)..call.Index], @"\bnew\s+$");
+            if (!created && !Keywords.Contains(name) && !declared.Contains(name) && !records.Contains(name))
+                unknown.Add($"{LineOf(code, call.Index)}: {name} (simple name)");
         }
         return unknown;
     }
@@ -374,6 +397,17 @@ public partial class MorphUsageOrderTests
         return sb.ToString();
     }
 
+    /// <summary>True when only white space stands before <paramref name="i"/> on its line.</summary>
+    private static bool OnlySpaceBeforeOnLine(string s, int i)
+    {
+        for (int k = i - 1; k >= 0 && s[k] != '\n'; k--)
+        {
+            if (!char.IsWhiteSpace(s[k]))
+                return false;
+        }
+        return true;
+    }
+
     private static char At(string s, int i) => i < s.Length ? s[i] : '\0';
 
     private static void Blank(string s, ref int i, StringBuilder sb, int count)
@@ -390,6 +424,14 @@ public partial class MorphUsageOrderTests
         while (i < s.Length)
         {
             char c = s[i];
+            if (c == '#' && !hole && OnlySpaceBeforeOnLine(s, i))
+            {
+                // A directive (#region, #if, #nullable) can hold a quote that is no literal ("the parse's helpers"),
+                // and the quote would blank the code up to the next one. The file has none, so one fails the test.
+                int end = s.IndexOf('\n', i);
+                throw new InvalidOperationException(
+                    $"a preprocessor directive at line {1 + s.AsSpan(0, i).Count('\n')}: CodeOnly does not read one: {s[i..(end < 0 ? s.Length : end)].TrimEnd()}");
+            }
             if (c == '/' && At(s, i + 1) == '/')
             {
                 while (i < s.Length && s[i] != '\n')
@@ -592,6 +634,67 @@ public partial class MorphUsageOrderTests
     [InlineData("PackageSearch.CheckListNamesPath(args, \"--rigs\");", false)]
     [InlineData("bool ms3d = Path.GetExtension(output).ToLowerInvariant() switch", false)]
     public void FileSystemUse_FindsEachForm(string line, bool found) => FileSystemUse().IsMatch(line).Should().Be(found);
+
+    [Theory]
+    [InlineData("var t = Path.GetTempFileName();", true)]
+    [InlineData("var t = Path.GetTempPath();", true)]
+    [InlineData("var t = Path.GetRandomFileName();", true)]
+    [InlineData("var t = Path\n    .GetTempFileName();", true)]
+    [InlineData("string text = File\n    .ReadAllText(p);", true)]
+    [InlineData("string text = File.\n    ReadAllText(p);", true)]
+    [InlineData("string text = System.IO.File\n\t.ReadAllText(p);", true)]
+    [InlineData("var l = paths.Select(File.ReadAllText);", true)]
+    [InlineData("var d = Environment\n.CurrentDirectory;", true)]
+    [InlineData("var e = Path.GetExtension(output);", false)]
+    [InlineData("var e = Path.GetFileName(output);", false)]
+    public void FileSystemUse_FindsTheFormsThatAreSplitOrNew(string code, bool found) =>
+        (FileSystemViolations(code).Count > 0).Should().Be(found);
+
+    /// <summary>A call that is split before or after its dot is found by each kind of call check, with the number of
+    /// the line where the name of the call is.</summary>
+    [Theory]
+    [InlineData("var a = 1;\nstring text = File\n    .ReadAllText(p);", "2: File.ReadAllText")]
+    [InlineData("var a = 1;\nstring text = File.\n    ReadAllText(p);", "2: File.ReadAllText")]
+    [InlineData("var a = 1;\nvar f = MorphCommand\n    .CheckRunOutput(o, i);", "2: MorphCommand.CheckRunOutput")]
+    [InlineData("var a = 1;\nvar e = text.Trim()\n    .Open();", "3: .Open (on a value)")]
+    [InlineData("var a = 1;\nvar e = text.Trim()?\n    .Open();", "3: .Open (on a value)")]
+    [InlineData("var a = 1;\nvar s = new System\n    .IO.FileStream(o, m);", "2: new System.IO.FileStream")]
+    public void WholeText_FindsACallThatIsSplitOverLines(string line, string expected) =>
+        UnknownCalls(CodeOnly(line), new HashSet<string>(["Parse"]), new HashSet<string>(["AddIdsRequest"])).Should().Contain(expected);
+
+    /// <summary>What <see cref="CodeOnly"/> does not read fails, so that a reader adds the case. A quote in a
+    /// directive (<c>#region the parse's helpers</c>) would otherwise start a char literal that blanks the code up to
+    /// the next quote.</summary>
+    [Theory]
+    [InlineData("#region the parse's helpers\nvar a = File.ReadAllText(p);\nvar b = 'x';\n#endregion", "line 1")]
+    [InlineData("var a = 1;\n    #if DEBUG\nvar b = 2;\n#endif", "line 2")]
+    [InlineData("#nullable enable\nvar a = 1;", "line 1")]
+    [InlineData("var a = \"\"\"x\"\"\";", "raw string literal")]
+    public void CodeOnly_RefusesWhatItDoesNotRead(string source, string expected)
+    {
+        Action read = () => CodeOnly(source);
+        read.Should().Throw<InvalidOperationException>().WithMessage($"*{expected}*");
+    }
+
+    /// <summary>A '#' that is not the first character of its line is no directive: it stays in a literal or a comment
+    /// that <see cref="CodeOnly"/> blanks.</summary>
+    [Fact]
+    public void CodeOnly_ReadsAHashThatIsNoDirective() =>
+        CodeOnly("var a = '#'; var b = \"#x\"; // #region it's\nvar c = 1;").Should().Be("var a = ' '; var b = \"  \"; " + new string(' ', 15) + "\nvar c = 1;");
+
+    /// <summary>Forms that the text check lets through, as <see cref="TheParsePhase_UsesNoFileSystem"/> says. Each row
+    /// is code that the three checks accept although it could touch a file, if the called code did.</summary>
+    [Theory]
+    [InlineData("var x = reader.Select(y);")]
+    [InlineData("var g = MorphCommand.ReadAllBytes;")]
+    [InlineData("Func<string, byte[]> r = MorphCommand.ReadAllBytes;")]
+    [InlineData("var n = info.Length;")]
+    [InlineData("var c = MorphCommand.Spec.ValueOptions;")]
+    public void TheTextCheck_DoesNotSeeTheseForms(string line)
+    {
+        UnknownCalls(CodeOnly(line), new HashSet<string>(["Parse"]), new HashSet<string>(["AddIdsRequest"])).Should().BeEmpty();
+        FileSystemViolations(CodeOnly(line)).Should().BeEmpty();
+    }
 
     private static string SourceRoot()
     {
