@@ -2491,7 +2491,7 @@ same notes, warnings and errors:
   `note: rig auRig from the game folder <game> (TS4TOOLS_GAME_DIR)`. With `--rigs`, the game folder is not searched.
 - `--rigs` without `--rig` is a usage error, and so is a `--rigs` value that names no path. A `--rigs` path that does not exist is an error (exit 1), and so is a rig
   that no searched package holds: `error: rig auRig (8EAF13DE:00000000:D057FCC534C1BCBB) not found in the game folder
-  <game>; give --rigs <path> or set TS4TOOLS_GAME_DIR`.
+  <game>; give --rigs <path> or set TS4TOOLS_GAME_DIR`. With `--rigs`, the text ends in `; give a --rigs path that holds the rig`.
 - A package that cannot be read gets a `warning:` line, and the search goes on. An empty entry in a package of a folder
   removes the rig there (a `note:` line says so). Data under the key of the rig that is no rig with bones stops the
   run with an error that names the package.
@@ -2545,7 +2545,9 @@ The builders keep the differences that the library sections list (for example th
 - A mesh file that the command reads has at most 512 MiB, and a bone file at most 16 MiB. The limit holds also for a
   file that reports no length (a pipe): the command reads one byte past the limit at most and then stops with an
   error that names the file.
-- A named pipe (FIFO) with no writer makes the run wait. Ctrl+C ends that wait with `error: cancelled`.
+- A named pipe (FIFO) with no writer as a mesh file or a bone file makes the run wait. Ctrl+C ends that wait with
+  `error: cancelled`. A FIFO given as a package (`<package>`, `--package` or a file of `--rigs`) makes the run wait
+  until a writer opens it, as it does for the other commands. Ctrl+C does not end that wait.
 - `bgeo --key` and `bonedelta --key` were added for a test in the game. No resource that they wrote was loaded in the
   game.
 

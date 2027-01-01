@@ -23,6 +23,16 @@ public partial class MessageLineTests
     /// <summary>The hostile text: a line end, a forged error line, ESC with a colour sequence and U+202E.</summary>
     private const string Hostile = "x\nerror: forged\u001b[31m\u202e";
 
+    /// <summary>
+    /// The hostile text for a name that becomes a real file or folder. Windows refuses the characters 1 to 31 and ':' in
+    /// a name, so there it is a name that Windows takes and that the escaper changes (U+200B and U+202E, both of
+    /// category Cf, as <c>MessageText.Printable</c> escapes them). Elsewhere it is the full <see cref="Hostile"/>.
+    /// </summary>
+    private static readonly string FileHostile = OperatingSystem.IsWindows() ? "x\u200b\u202e" : Hostile;
+
+    /// <summary>The escape that <see cref="FileHostile"/> shows on stderr.</summary>
+    private static readonly string FileEscape = OperatingSystem.IsWindows() ? @"\u200B\u202E" : @"\u001B[31m\u202E";
+
     private static readonly ResourceKey Geom = new(GeomBlock.TypeId, 0, 0xA);
     private static readonly ResourceKey Bond = new(BondBlock.TypeId, 0, 0x55);
 
@@ -75,10 +85,10 @@ public partial class MessageLineTests
         lines.Count(l => l.StartsWith("warning:", StringComparison.Ordinal)).Should().Be(expected.Warnings, shown);
         lines.Count(l => l.StartsWith("note:", StringComparison.Ordinal)).Should().Be(expected.Notes, shown);
         // The hostile text is there, as escapes.
-        err.Should().Contain(@"\u001B[31m\u202E");
+        err.Should().Contain(expected.Escape);
     }
 
-    private sealed record Lines(int Exit, int Errors, int Warnings, int Notes);
+    private sealed record Lines(int Exit, int Errors, int Warnings, int Notes, string Escape = @"\u001B[31m\u202E");
 
     private static async Task<(string[]? Args, GameInstall? Game, Lines Expected)> ScenarioAsync(Scratch scratch, string place)
     {
@@ -92,9 +102,9 @@ public partial class MessageLineTests
                 // A file that is no package, before the package with the rig: one warning, and the run goes on.
                 string folder = scratch.PathOf("rigs");
                 Directory.CreateDirectory(folder);
-                File.WriteAllText(Path.Combine(folder, "a" + Hostile + ".package"), "no package");
+                File.WriteAllText(Path.Combine(folder, "a" + FileHostile + ".package"), "no package");
                 await RigPackageAsync(Path.Combine(folder, "zz.package"));
-                return ([.. RigArgs(json, output), "--rigs", folder], null, new Lines(ExitCodes.Success, 0, 1, 0));
+                return ([.. RigArgs(json, output), "--rigs", folder], null, new Lines(ExitCodes.Success, 0, 1, 0, FileEscape));
             }
             case "rigs-folder-unreadable-subfolder":
             {
@@ -109,13 +119,13 @@ public partial class MessageLineTests
             }
             case "package-path-holds-key":
             {
-                string folder = scratch.PathOf(Hostile);
+                string folder = scratch.PathOf(FileHostile);
                 Directory.CreateDirectory(folder);
                 string package = await TestPackages.CreateAsync(Path.Combine(folder, "in.package"), [new(Bond, [1, 2, 3])]);
-                return ([.. local, "--package", package], null, new Lines(ExitCodes.Success, 0, 0, 1));
+                return ([.. local, "--package", package], null, new Lines(ExitCodes.Success, 0, 0, 1, FileEscape));
             }
             case "rigs-path-missing":
-                return ([.. RigArgs(json, output), "--rigs", scratch.PathOf(Hostile)], null, new Lines(ExitCodes.Failure, 1, 0, 0));
+                return ([.. RigArgs(json, output), "--rigs", scratch.PathOf(FileHostile)], null, new Lines(ExitCodes.Failure, 1, 0, 0, FileEscape));
             case "rig-name":
                 return (["morph", "bonedelta", json, "--name", "n", "--rig", Hostile, "--rigs", await RigPackageAsync(scratch.PathOf("r.package")),
                     "--output", output], null, new Lines(ExitCodes.Failure, 1, 0, 0));
@@ -160,20 +170,20 @@ public partial class MessageLineTests
             }
             case "game-folder-path":
             {
-                string gameDir = scratch.PathOf(Hostile);
+                string gameDir = scratch.PathOf(FileHostile);
                 string client = Path.Combine(gameDir, "Data", "Client");
                 Directory.CreateDirectory(client);
                 await RigPackageAsync(Path.Combine(client, "ClientFullBuild0.package"));
-                return (RigArgs(json, output), new GameInstall(gameDir, [gameDir], "test"), new Lines(ExitCodes.Success, 0, 0, 1));
+                return (RigArgs(json, output), new GameInstall(gameDir, [gameDir], "test"), new Lines(ExitCodes.Success, 0, 0, 1, FileEscape));
             }
             default:
             {
                 // A delta build of the folder removes the rig: a note, then the rig is not found.
-                string folder = scratch.PathOf(Hostile);
+                string folder = scratch.PathOf(FileHostile);
                 Directory.CreateDirectory(folder);
                 await TestPackages.CreateAsync(Path.Combine(folder, "ClientDeltaBuild0.package"), [new(MorphRigs.GetRigKey("auRig"), [])]);
                 await RigPackageAsync(Path.Combine(folder, "ClientFullBuild0.package"));
-                return ([.. RigArgs(json, output), "--rigs", folder], null, new Lines(ExitCodes.Failure, 1, 0, 1));
+                return ([.. RigArgs(json, output), "--rigs", folder], null, new Lines(ExitCodes.Failure, 1, 0, 1, FileEscape));
             }
         }
     }

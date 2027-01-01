@@ -46,6 +46,8 @@ public class OutputNotReadTests
     [MemberData(nameof(Cases))]
     public async Task AnOutputThatASearchCanRead_IsRefused_WithForce_AndKeepsItsBytes(string command, string source)
     {
+        // The link that the row makes needs a privilege on Windows (the tests of the project skip there).
+        Assert.SkipWhen(command == "morph-export-mesh" && OperatingSystem.IsWindows(), "the test makes a symbolic link");
         using var scratch = new Scratch();
         var (args, target, output, game) = await ScenarioAsync(scratch, command, source);
         byte[] before = File.ReadAllBytes(target);

@@ -137,7 +137,7 @@ internal static class PackageSearch
     /// <exception cref="UsageException">The text is empty, or it is a key of another type.</exception>
     public static RigRef ParseRig(string text)
     {
-        var key = ParseKeyOrName(text, RigResource.TypeId, FnvHash.Fnv64Lower, "rig");
+        var key = ParseKeyOrName(text, RigResource.TypeId, static name => MorphRigs.GetRigKey(name).Instance, "rig");
         return new RigRef(KeyFormat.TryParseKey(text, out _) ? KeyFormat.Compact(key) : MessageText.Printable(text), key);
     }
 
@@ -171,7 +171,6 @@ internal static class PackageSearch
         }
 
         string where = $"rig {rig.Label} ({KeyFormat.Compact(rig.Key)})";
-        string advice = $"give --rigs <path> or set {GameInstallLocator.EnvironmentVariable}";
         if (args.Get("--rigs") is { } list)
         {
             foreach (var path in ListPaths(list))
@@ -181,9 +180,11 @@ internal static class PackageSearch
                         .ConfigureAwait(false) is { } found)
                     return (found.Package, found.Data, RigPlace.RigsPath);
             }
-            throw new CliException($"{where} not found in {string.Join(", ", searched)}; {advice}");
+            // With --rigs the game folder is not searched, so the variable of the game folder does not help here.
+            throw new CliException($"{where} not found in {string.Join(", ", searched)}; give a --rigs path that holds the rig");
         }
 
+        string advice = $"give --rigs <path> or set {GameInstallLocator.EnvironmentVariable}";
         var install = sources.Game;
         if (install is null)
         {

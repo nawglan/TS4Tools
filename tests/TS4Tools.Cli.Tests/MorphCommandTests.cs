@@ -179,9 +179,16 @@ public class MorphCommandTests
         noRig.ExitCode.Should().Be(ExitCodes.Failure);
         noRig.Err.Should().Be(
             $"error: rig auRig ({rigKey}) not found in the game folder {install.Path}; give --rigs <path> or set TS4TOOLS_GAME_DIR" + Environment.NewLine);
+        // With --rigs the game folder is not searched: the advice names --rigs only, not the variable of the game folder.
+        var rigsGiven = await RunWithGameAsync(() => install, "export-mesh", package, scratch.PathOf("c.ms3d"), KeyFormat.Compact(GeomA),
+            "--rig", "auRig", "--rigs", install.Path);
+        rigsGiven.ExitCode.Should().Be(ExitCodes.Failure);
+        rigsGiven.Err.Should().Be(
+            $"error: rig auRig ({rigKey}) not found in {install.Path}; give a --rigs path that holds the rig" + Environment.NewLine);
         File.Exists(scratch.PathOf("a.ms3d")).Should().BeFalse();
         File.Exists(scratch.PathOf("b.ms3d")).Should().BeFalse();
         NoTemporaryFiles(scratch);
+        File.Exists(scratch.PathOf("c.ms3d")).Should().BeFalse();
     }
 
     [Fact]

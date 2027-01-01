@@ -731,7 +731,7 @@ public class BlenderCommandTests
 
         var alone = await CliRunner.RunAsync("blender", "export-rig", "auRig", scratch.PathOf("out.blend"),
             "--rigs", empty, "--blender", "/no/such/blender");
-        alone.Err.Should().Be($"error: rig auRig ({KeyFormat.Compact(key)}) not found in {empty}; give --rigs <path> or set {GameInstallLocator.EnvironmentVariable}" + Environment.NewLine);
+        alone.Err.Should().Be($"error: rig auRig ({KeyFormat.Compact(key)}) not found in {empty}; give a --rigs path that holds the rig" + Environment.NewLine);
     }
 
     [Fact]
@@ -845,7 +845,7 @@ public class BlenderCommandTests
 
         run.ExitCode.Should().Be(ExitCodes.Failure);
         run.Err.Should().Contain("note: rig auRig (the actor 'a' of the clip name)").And.Contain("error: ").And.Contain(package)
-            .And.Contain(scratch.PathOf("rigs")).And.Contain("--rigs").And.Contain("TS4TOOLS_GAME_DIR");
+            .And.Contain(scratch.PathOf("rigs")).And.Contain("give a --rigs path that holds the rig").And.NotContain("TS4TOOLS_GAME_DIR");
         File.Exists(scratch.PathOf("out.blend")).Should().BeFalse();
     }
 
@@ -2414,8 +2414,8 @@ public class BlenderCommandTests
     {
         using var stdout = new StringWriter();
         using var stderr = new StringWriter();
-        var context = CliApp.CreateContext(stdout, stderr, PathRedactor.None, CancellationToken.None);
-        int code = await BlenderCommand.RunAsync(ParsedArgs.Parse(BlenderCommand.Spec, args), context, findGame);
+        var context = CliApp.CreateContext(stdout, stderr, PathRedactor.None, CancellationToken.None) with { FindGame = findGame };
+        int code = await BlenderCommand.RunAsync(ParsedArgs.Parse(BlenderCommand.Spec, args), context);
         return new CliRun(code, stdout.ToString(), stderr.ToString());
     }
 

@@ -5,6 +5,7 @@
 
 using TS4Tools.Blender;
 using TS4Tools.FileTable;
+using TS4Tools.Morphs.Rigs;
 using TS4Tools.Package;
 using TS4Tools.Wrappers;
 using TS4Tools.Wrappers.Hashing;
@@ -141,11 +142,7 @@ internal static class BlenderCommand
         ],
     };
 
-    public static Task<int> RunAsync(ParsedArgs args, CliContext context) =>
-        RunAsync(args, context, context.FindGame ?? GameInstallLocator.Find);
-
-    /// <summary>For tests: <paramref name="findGame"/> replaces the search for the game install.</summary>
-    internal static async Task<int> RunAsync(ParsedArgs args, CliContext context, Func<GameInstall?> findGame)
+    public static async Task<int> RunAsync(ParsedArgs args, CliContext context)
     {
         string action = args.Positionals[0];
         if (!ActionOptions.TryGetValue(action, out var allowed))
@@ -156,7 +153,7 @@ internal static class BlenderCommand
                 throw new UsageException($"option {option} is not used by 'blender {action}'");
         }
 
-        var sources = new PackageSources(findGame, context);
+        var sources = new PackageSources(context.FindGame ?? GameInstallLocator.Find, context);
         return action switch
         {
             "check" => await CheckAsync(args, context).ConfigureAwait(false),
@@ -607,7 +604,7 @@ internal static class BlenderCommand
         if (rig is null)
             throw new UsageException(
                 $"the rig of clip '{clipName}' is not known from its name (only the actors 'a', 't' and 'c' are); give --rig <name|key>");
-        return (new RigRef(rig, new ResourceKey(RigResource.TypeId, 0, FnvHash.Fnv64Lower(rig))), actor);
+        return (new RigRef(rig, MorphRigs.GetRigKey(rig)), actor);
     }
 
     /// <summary>The checks of <c>export</c> and <c>export-rig</c> that need no package: the time limit, the

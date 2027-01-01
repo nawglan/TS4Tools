@@ -119,13 +119,16 @@ public class MorphOptionTests
 
     [Theory]
     [MemberData(nameof(EmptyValueCases))]
-    public async Task AnEmptyValue_IsOneErrorLine_WithNoExceptionText(string action, string where, string value)
+    public async Task AnEmptyValue_IsAUsageError_ThatNamesTheOptionOrTheArgument(string action, string where, string value)
     {
         using var scratch = new Scratch();
         string[] args;
+        string expected;
         if (action == "(action)")
         {
+            // The action is the first positional: it is no value of the table of options, so the action check refuses it.
             args = ["morph", value];
+            expected = $"error: unknown action '{value}' for 'morph' ({string.Join(", ", MorphCommand.ActionOptions.Keys)})";
         }
         else
         {
@@ -134,11 +137,13 @@ public class MorphOptionTests
             string[] line = [.. argument ? lines[0] : lines.First(l => l.Contains(where))];
             line[argument ? index - 1 : Array.IndexOf(line, where) + 1] = value;
             args = ["morph", action, .. line];
+            expected = argument ? $"error: argument {index} of 'morph {action}' is empty" : $"error: {where} is empty";
         }
 
         var run = await CliRunner.RunAsync(args);
 
-        run.ExitCode.Should().BeOneOf(ExitCodes.Failure, ExitCodes.Usage);
+        run.ExitCode.Should().Be(ExitCodes.Usage, run.Err);
+        run.Err.Should().StartWith(expected + Environment.NewLine);
         run.Err.Split(Environment.NewLine).Count(l => l.StartsWith("error:", StringComparison.Ordinal)).Should().Be(1, run.Err);
         run.Err.Should().NotContain("Exception");
         File.Exists(scratch.PathOf("o.package")).Should().BeFalse();

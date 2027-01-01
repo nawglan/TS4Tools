@@ -247,11 +247,7 @@ internal static class MorphCommand
         ["bonedelta"] = ["--name", "--key", "--output", "--package", "--unit", "--space", "--rig", "--rigs", "--force"],
     };
 
-    public static Task<int> RunAsync(ParsedArgs args, CliContext context) =>
-        RunAsync(args, context, context.FindGame ?? GameInstallLocator.Find);
-
-    /// <summary>For tests: <paramref name="findGame"/> replaces the search for the game install.</summary>
-    internal static async Task<int> RunAsync(ParsedArgs args, CliContext context, Func<GameInstall?> findGame)
+    public static async Task<int> RunAsync(ParsedArgs args, CliContext context)
     {
         string action = args.Positionals[0];
         if (!ActionOptions.TryGetValue(action, out var allowed))
@@ -263,7 +259,7 @@ internal static class MorphCommand
         }
         CheckNoEmptyValue(args);
 
-        var sources = new PackageSources(findGame, context);
+        var sources = new PackageSources(context.FindGame ?? GameInstallLocator.Find, context);
         return action switch
         {
             "export-mesh" => await ExportMeshAsync(args, context, sources).ConfigureAwait(false),
