@@ -428,6 +428,36 @@ public class BoneDeltaBuilderTests
     }
 
     [Fact]
+    public void Build_ByKey_StoresTheKeyWithItsGroup_InTheKeyAndInThePublicKeyOfTheData()
+    {
+        var adjustment = BoneDeltaBuilder.ToAdjustment(new BoneEdit { BoneHash = Head, OffsetY = 0.01 },
+            BoneAngleUnit.Degrees, BoneSpace.Local, null);
+        var key = new ResourceKey(BondBlock.TypeId, 0x00ABCDEF, 0x0123456789ABCDEFUL);
+
+        var resource = BoneDeltaBuilder.Build(key, [adjustment]);
+
+        resource.Key.Should().Be(key);
+        var data = resource.Data.ToArray();
+        // The public key (ITG) at offset 20: instance, type, group.
+        BinaryPrimitives.ReadUInt64LittleEndian(data.AsSpan(20)).Should().Be(key.Instance);
+        BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(28)).Should().Be(BondBlock.TypeId);
+        BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(32)).Should().Be(0x00ABCDEFu);
+        var back = new RcolResource(key, data);
+        back.Chunks[0].TgiBlock.ResourceGroup.Should().Be(0x00ABCDEFu);
+        // With group 0, the key gives the bytes of the build by instance.
+        BoneDeltaBuilder.Build(key with { ResourceGroup = 0 }, [adjustment]).Data.ToArray()
+            .Should().Equal(BoneDeltaBuilder.Build(key.Instance, [adjustment]).Data.ToArray());
+    }
+
+    [Fact]
+    public void Build_ByKeyOfAnotherType_IsRefused()
+    {
+        var act = () => BoneDeltaBuilder.Build(new ResourceKey(0x067CAA11, 0, 1), []);
+        act.Should().Throw<ArgumentException>().WithMessage("The key has the type 0x067CAA11, and a BOND has the type 0x0355E0A6.*")
+            .Which.ParamName.Should().Be("key");
+    }
+
+    [Fact]
     public void Build_ByName_UsesTheInstanceOfTheName_AndCopiesTheAdjustments()
     {
         var adjustment = BoneDeltaBuilder.ToAdjustment(new BoneEdit { BoneHash = Head, OffsetY = 0.01 },

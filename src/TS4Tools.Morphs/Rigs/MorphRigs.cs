@@ -150,7 +150,8 @@ public static class MorphRigs
         FindAsync(GetRigName(species, ageGender, werewolf), gameFolder, onUnreadable, cancellationToken);
 
     // No legacy equivalent. GameInstallLocator.Find uses no other folder when the variable names one, so the message
-    // says that the folder of the variable is the problem (as BlenderCommand.NoGameFolder does for the CLI).
+    // says that the folder of the variable is the problem. The CLI does not use this text: its commands say it with
+    // PackageSearch.NoGameFolder, in the form of their other messages.
     internal static string NoGameInstall(string? named) => string.IsNullOrWhiteSpace(named)
         ? MessageText.Format($"No game install was found. Give the game folder, or set {GameInstallLocator.EnvironmentVariable}.")
         : MessageText.Format($"No game install was found: {GameInstallLocator.EnvironmentVariable} names {named}, which is no game folder (it has no Data/Client/ClientFullBuild0.package). Correct the variable, or give the game folder.");
@@ -284,11 +285,8 @@ public static class MorphRigs
 
     /// <summary>
     /// The rig that the data of the first entry for the key gives: null for no data, the rig for data that reads as a
-    /// rig with bones, and an error that names the file, the rig and the next step for all other data. This one
-    /// method decides it for every kind of data.
-    /// The <c>blender</c> command of the CLI has the same rule (<c>BlenderCommand.ReadRig</c>) with its own message,
-    /// which names the place of the package in its search and the next step there, so a change of the rule goes into
-    /// both. The <c>morph</c> command of the CLI uses this method through <see cref="FindInAsync"/>.
+    /// rig with bones (<see cref="TryReadRig"/>), and an error that names the file, the rig and the next step for all
+    /// other data.
     /// </summary>
     /// <exception cref="ResourceFormatException">The data is no rig with bones.</exception>
     internal static RigResource? ReadRig(string file, string rigName, ResourceKey key, ReadOnlyMemory<byte> data)
@@ -300,28 +298,43 @@ public static class MorphRigs
         if (data.IsEmpty)
             return null;
 
-        // The reader does one of two things with data that is no rig. Data that starts as the versions of a rig and
-        // then does not fit gives an error of the reader, which names no file. Other data is kept as raw Granny data,
-        // so that a package editor can still open and save it. No game rig has that form (RigFormat), and it has no
-        // bones. A bone delta in global space takes the rotations of the bones from the rig, and with no bone it uses
-        // no rotation and gives no error. So both kinds, and a rig with no bone, are refused here with one message.
-        string? detail = null;
-        Exception? cause = null;
+        if (TryReadRig(key, data.ToArray(), out var error) is { } rig)
+            return rig;
+        string message = error is null
+            ? MessageText.Format($"{file} holds {data.Length} bytes under the key of the rig {MessageText.Quote(rigName)} that are no rig with bones (a later package holds an older copy, so the search stops: repair or replace the file)")
+            : MessageText.Format($"{file} holds {data.Length} bytes under the key of the rig {MessageText.Quote(rigName)} that are no rig with bones: {error.Message} (a later package holds an older copy, so the search stops: repair or replace the file)");
+        throw error is null ? new ResourceFormatException(message) : new ResourceFormatException(message, error);
+    }
+
+    /// <summary>
+    /// The one rule of "the data is a rig with bones", for this class and for the <c>blender</c> and <c>morph</c>
+    /// commands of the CLI, which give their own messages: the rig, or null with the error of the reader (or null when
+    /// the reader gave none) for every other data.
+    /// </summary>
+    /// <remarks>
+    /// The reader does one of two things with data that is no rig. Data that starts as the versions of a rig and then
+    /// does not fit gives an error of the reader, which names no file. Other data is kept as raw Granny data, so that
+    /// a package editor can still open and save it. No game rig has that form (RigFormat), and it has no bones. A bone
+    /// delta in global space takes the rotations of the bones from the rig, and with no bone it uses no rotation and
+    /// gives no error; an export of a clip with a rig of no bone gives a .blend with no bone. So both kinds, and a rig
+    /// with no bone, are no rig with bones. No legacy equivalent: MorphMaker reads the .grannyrig files that it ships.
+    /// </remarks>
+    /// <param name="key">The key of the rig.</param>
+    /// <param name="data">The data, which the rig keeps.</param>
+    /// <param name="error">The error of the reader, or null.</param>
+    internal static RigResource? TryReadRig(ResourceKey key, byte[] data, out ResourceFormatException? error)
+    {
+        error = null;
         try
         {
-            var rig = new RigResource(key, data.ToArray());
+            var rig = new RigResource(key, data);
             if (rig.Format == RigFormat.Clear && rig.Bones.Count > 0)
                 return rig;
         }
         catch (ResourceFormatException ex)
         {
-            detail = ex.Message;
-            cause = ex;
+            error = ex;
         }
-
-        string message = detail is null
-            ? MessageText.Format($"{file} holds {data.Length} bytes under the key of the rig {MessageText.Quote(rigName)} that are no rig with bones (a later package holds an older copy, so the search stops: repair or replace the file)")
-            : MessageText.Format($"{file} holds {data.Length} bytes under the key of the rig {MessageText.Quote(rigName)} that are no rig with bones: {detail} (a later package holds an older copy, so the search stops: repair or replace the file)");
-        throw cause is null ? new ResourceFormatException(message) : new ResourceFormatException(message, cause);
+        return null;
     }
 }

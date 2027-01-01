@@ -86,13 +86,16 @@ public static class BlendGeometryBuilder
     /// <summary>Builds the blend geometry.</summary>
     /// <param name="baseMesh">The base mesh: the groups in LOD order, each vertex with its vertex ID.</param>
     /// <param name="morphMesh">The morphed mesh, with the same groups and vertices.</param>
-    /// <param name="options">The name of the morph and the options.</param>
+    /// <param name="options">The name of the morph or the key, and the options.</param>
     /// <param name="progress">Receives the progress, or null.</param>
     /// <param name="cancellationToken">Cancels the build.</param>
-    /// <returns>The blend geometry, with the key 0x067CAA11, group 0 and the instance of the name.</returns>
-    /// <exception cref="ArgumentNullException">A mesh, the options or the morph name is null.</exception>
+    /// <returns>The blend geometry, with the key of the options (<see cref="BlendGeometryBuildOptions.Key"/>), else the
+    /// key 0x067CAA11, group 0 and the instance of the name.</returns>
+    /// <exception cref="ArgumentNullException">A mesh or the options is null, or the options have neither a key nor a
+    /// morph name.</exception>
     /// <exception cref="ArgumentException">The morph name is empty, only white space, or has a char outside printable
-    /// ASCII, or a mesh holds a group or a vertex that is null. The checks run before the task starts.</exception>
+    /// ASCII, the key of the options is not of the blend geometry type, or a mesh holds a group or a vertex that is
+    /// null. The checks run before the task starts.</exception>
     /// <exception cref="MorphBuildException">The input gives no blend geometry (see the remarks).</exception>
     /// <exception cref="OperationCanceledException">The token was cancelled.</exception>
     /// <remarks>
@@ -114,12 +117,23 @@ public static class BlendGeometryBuilder
         ArgumentNullException.ThrowIfNull(baseMesh);
         ArgumentNullException.ThrowIfNull(morphMesh);
         ArgumentNullException.ThrowIfNull(options);
-        ArgumentNullException.ThrowIfNull(options.MorphName);
+        if (options.Key is { } key)
+        {
+            if (key.ResourceType != BlendGeometryResource.TypeId)
+                throw MessageText.ArgumentError(
+                    $"The key has the type 0x{key.ResourceType:X8}, and a blend geometry has the type 0x{BlendGeometryResource.TypeId:X8}.",
+                    nameof(options));
+        }
+        else
+        {
+            ArgumentNullException.ThrowIfNull(options.MorphName);
+        }
         CheckItems(baseMesh, "base", nameof(baseMesh));
         CheckItems(morphMesh, "morph", nameof(morphMesh));
         // Source: MakeBGEO.cs lines 138-142. The name gives the blend geometry its instance (MorphNames gives the
         // planned difference from legacy).
-        MorphNames.Check(options.MorphName, "a blend geometry", nameof(options));
+        if (options.Key is null)
+            MorphNames.Check(options.MorphName!, "a blend geometry", nameof(options));
         return Task.Run(() => Build(baseMesh, morphMesh, options, progress, cancellationToken), cancellationToken);
     }
 
@@ -175,8 +189,9 @@ public static class BlendGeometryBuilder
 
         // Source: MakeBGEO.cs lines 328-336 and FNV.cs lines 77-88. The size of the object that MakeBGEO.cs line 328
         // computes is the size of the body that BlendGeometryResource writes.
-        ulong instance = FnvHash.Fnv64Lower(options.MorphName) | 0x8000000000000000UL;
-        var key = new ResourceKey(BlendGeometryResource.TypeId, 0, instance);
+        // A key of the options is taken as it is (BlendGeometryBuildOptions gives the planned difference from legacy).
+        var key = options.Key ?? new ResourceKey(BlendGeometryResource.TypeId, 0,
+            FnvHash.Fnv64Lower(options.MorphName!) | 0x8000000000000000UL);
         var resource = new BlendGeometryResource(key, ReadOnlyMemory<byte>.Empty);
         resource.Lods.AddRange(state.Lods);
         resource.BlendMap.AddRange(state.BlendMap);

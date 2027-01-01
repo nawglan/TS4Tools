@@ -28,13 +28,8 @@ internal static class MorphBoneFile
     /// <exception cref="CliException">The file is missing, too large, or not a valid bone file.</exception>
     public static async Task<List<MorphBoneEntry>> ReadAsync(string path, CliContext context)
     {
-        if (!File.Exists(path))
-            throw new CliException($"file not found: {path}");
-        long length = new FileInfo(path).Length;
-        if (length > MaxFileBytes)
-            throw new CliException(string.Create(CultureInfo.InvariantCulture,
-                $"{path}: {length} bytes is more than the {MaxFileBytes} bytes of a bone file"));
-        byte[] data = await File.ReadAllBytesAsync(path, context.CancellationToken).ConfigureAwait(false);
+        byte[] data = await LimitedFile.ReadAsync(path, MaxFileBytes, "a bone file", context.CancellationToken)
+            .ConfigureAwait(false);
         try
         {
             return Parse(data);
@@ -74,7 +69,7 @@ internal static class MorphBoneFile
                 break;
             string property = reader.GetString()!;
             if (property != "bones")
-                throw new FormatException($"the file has the property \"{TS4Tools.Morphs.Meshes.MessageText.Quote(property)}\"; the only property is \"bones\"");
+                throw new FormatException($"the file has the property \"{Name(property)}\"; the only property is \"bones\"");
             if (bones is not null)
                 throw new FormatException("the file has the property \"bones\" more than once");
             Next(ref reader);
@@ -134,7 +129,7 @@ internal static class MorphBoneFile
                 break;
             string property = reader.GetString()!;
             if (!seen.Add(property))
-                throw new FormatException($"{at}: the property \"{TS4Tools.Morphs.Meshes.MessageText.Quote(property)}\" is given more than once");
+                throw new FormatException($"{at}: the property \"{Name(property)}\" is given more than once");
             Next(ref reader);
             switch (property)
             {
@@ -159,7 +154,7 @@ internal static class MorphBoneFile
                     break;
                 default:
                     throw new FormatException(
-                        $"{at}: the property \"{TS4Tools.Morphs.Meshes.MessageText.Quote(property)}\" is not known (the properties are \"bone\", \"hash\", \"offset\", \"scale\" and \"rotation\")");
+                        $"{at}: the property \"{Name(property)}\" is not known (the properties are \"bone\", \"hash\", \"offset\", \"scale\" and \"rotation\")");
             }
         }
         if ((name is null) == (hash is null))
@@ -167,7 +162,7 @@ internal static class MorphBoneFile
 
         uint boneHash = hash ?? BoneDeltaBuilder.BoneHash(name!);
         string label = name is not null
-            ? $"{at} ('{TS4Tools.Morphs.Meshes.MessageText.Quote(name)}')"
+            ? $"{at} ('{Name(name)}')"
             : string.Create(CultureInfo.InvariantCulture, $"{at} (hash 0x{boneHash:X8})");
         var edit = new BoneEdit
         {
@@ -224,6 +219,14 @@ internal static class MorphBoneFile
             throw new FormatException(string.Create(CultureInfo.InvariantCulture, $"{rule}, and it has {values.Count}"));
         return [.. values];
     }
+
+    /// <summary>
+    /// A text of the file (a property name, a bone name) for a message: at most 40 characters
+    /// (<see cref="TS4Tools.Morphs.Meshes.MessageText.Quote"/>), with each character that a reader cannot see as it is
+    /// written as an escape (<see cref="MessageText.Printable"/>), so that a name with a line end or ESC cannot forge
+    /// a line of stderr or send a terminal sequence.
+    /// </summary>
+    private static string Name(string text) => MessageText.Printable(TS4Tools.Morphs.Meshes.MessageText.Quote(text));
 
     /// <summary>Reads the next token. The end of the data before the end of the object is an error.</summary>
     private static void Next(ref Utf8JsonReader reader)

@@ -151,12 +151,16 @@ public class MorphCommandTests
         File.ReadAllBytes(output).Should().Equal(Ms3dWriter.Write(GeomMeshExporter.ToMs3d(groups, rig, 0)));
         run.Out.Should().StartWith($"Wrote {output}: 1 groups, 3 vertices, 1 triangles, 3 joints");
 
-        // --game names the folder, and the search for the install does not run.
-        var given = await RunWithGameAsync(() => throw new InvalidOperationException("not searched"), "export-mesh", package,
-            scratch.PathOf("given.ms3d"), KeyFormat.Compact(GeomA), "--rig", "AURIG", "--game", install.Path);
-        given.ExitCode.Should().Be(ExitCodes.Success, given.Err);
-        given.Err.Should().Be($"note: rig AURIG from the game folder {install.Path} (--game)" + Environment.NewLine);
-        File.ReadAllBytes(scratch.PathOf("given.ms3d")).Should().Equal(File.ReadAllBytes(output));
+        // --rigs names a folder or a package file, and the search for the install does not run: no note then.
+        var rigPackage = Path.Combine(install.Path, "Data", "Client", "ClientFullBuild0.package");
+        foreach (var (rigs, file) in new[] { (install.Path, "folder.ms3d"), (rigPackage, "file.ms3d") })
+        {
+            var given = await RunWithGameAsync(() => throw new InvalidOperationException("not searched"), "export-mesh", package,
+                scratch.PathOf(file), KeyFormat.Compact(GeomA), "--rig", "AURIG", "--rigs", rigs);
+            given.ExitCode.Should().Be(ExitCodes.Success, given.Err);
+            given.Err.Should().BeEmpty();
+            File.ReadAllBytes(scratch.PathOf(file)).Should().Equal(File.ReadAllBytes(output));
+        }
     }
 
     [Fact]
@@ -169,11 +173,12 @@ public class MorphCommandTests
         var none = await RunWithGameAsync(() => null, "export-mesh", package, scratch.PathOf("a.ms3d"), KeyFormat.Compact(GeomA), "--rig", "auRig");
         var noRig = await RunWithGameAsync(() => install, "export-mesh", package, scratch.PathOf("b.ms3d"), KeyFormat.Compact(GeomA), "--rig", "auRig");
 
+        string rigKey = KeyFormat.Compact(MorphRigs.GetRigKey("auRig"));
         none.ExitCode.Should().Be(ExitCodes.Failure);
-        none.Err.Should().Contain("error: rig auRig: no game folder was found").And.Contain("give --game <folder> or set TS4TOOLS_GAME_DIR");
+        none.Err.Should().StartWith($"error: rig auRig ({rigKey}) not found, and no game folder was found").And.EndWith("; give --rigs <path> or set TS4TOOLS_GAME_DIR" + Environment.NewLine);
         noRig.ExitCode.Should().Be(ExitCodes.Failure);
         noRig.Err.Should().Be(
-            $"error: the game has no rig auRig ({KeyFormat.Compact(MorphRigs.GetRigKey("auRig"))}) in the game folder {install.Path} (test)" + Environment.NewLine);
+            $"error: rig auRig ({rigKey}) not found in the game folder {install.Path}; give --rigs <path> or set TS4TOOLS_GAME_DIR" + Environment.NewLine);
         File.Exists(scratch.PathOf("a.ms3d")).Should().BeFalse();
         File.Exists(scratch.PathOf("b.ms3d")).Should().BeFalse();
         NoTemporaryFiles(scratch);
@@ -202,7 +207,9 @@ public class MorphCommandTests
     [InlineData("out.obj", "--names", "a,b")]
     [InlineData("out.obj", "--uv-set", "-1")]
     [InlineData("out.obj", "--uv-set", "x")]
-    [InlineData("out.obj", "--game", "/tmp")]
+    [InlineData("out.obj", "--rigs", "/tmp")]
+    [InlineData("out.obj", "--names", "a b")]
+    [InlineData("out.ms3d", "--rig", "auRig", "--names", "a-name-that-has-more-than-32-bytes")]
     [InlineData("out.obj", "--output", "x.package")]
     [InlineData("out.obj", "--mirror")]
     public async Task ExportMesh_BadCommandLine_IsAUsageError(params string[] tail)
@@ -247,8 +254,9 @@ public class MorphCommandTests
 
         missing.ExitCode.Should().Be(ExitCodes.Failure);
         missing.Err.Should().Be($"error: GEOM {KeyFormat.Compact(GeomA)} not found in {package}" + Environment.NewLine);
-        wrongType.ExitCode.Should().Be(ExitCodes.Failure);
-        wrongType.Err.Should().Be($"error: {KeyFormat.Compact(Stbl)} is not a GEOM key (type 0x015A1849)" + Environment.NewLine);
+        // A key of the wrong type is a usage error, found when the arguments are parsed.
+        wrongType.ExitCode.Should().Be(ExitCodes.Usage);
+        wrongType.Err.Should().StartWith($"error: '{KeyFormat.Compact(Stbl)}' is not a GEOM key (type 0x015A1849)" + Environment.NewLine);
         junk.ExitCode.Should().Be(ExitCodes.Failure);
         junk.Err.Should().StartWith($"error: GEOM {KeyFormat.Compact(GeomB)} in {package} is not an RCOL with one GEOM chunk");
         File.Exists(scratch.PathOf("a.obj")).Should().BeFalse();
@@ -332,7 +340,7 @@ public class MorphCommandTests
         noOutput.ExitCode.Should().Be(ExitCodes.Usage);
         noOutput.Err.Should().Contain("'morph add-ids' needs --output <new.package>");
         same.ExitCode.Should().Be(ExitCodes.Usage);
-        same.Err.Should().Contain("--output is the same file as");
+        same.Err.Should().Contain($"the output is the same file as the input {package}");
         exists.ExitCode.Should().Be(ExitCodes.Failure);
         exists.Err.Should().Contain("output exists:").And.Contain("--force");
         File.ReadAllText(scratch.PathOf("exists.package")).Should().Be("x");
@@ -403,7 +411,7 @@ public class MorphCommandTests
 
         var into = await CliRunner.RunAsync("morph", "bgeo", baseObj, morphObj, "--name", "m", "--output", package, "--package", package, "--force");
         into.ExitCode.Should().Be(ExitCodes.Usage);
-        into.Err.Should().Contain("--output is the same file as");
+        into.Err.Should().Contain($"the output is the same file as the input {package}");
         var overMesh = await CliRunner.RunAsync("morph", "bgeo", baseObj, morphObj, "--name", "m", "--output", baseObj, "--force");
         overMesh.ExitCode.Should().Be(ExitCodes.Usage);
         overMesh.Err.Should().Contain($"the output is the same file as the input {baseObj}");
@@ -651,7 +659,7 @@ public class MorphCommandTests
     [Theory]
     [InlineData("--space global (the default, as in TS4 MorphMaker) needs --rig <name>")]
     [InlineData("--rig is for --space global", "--space", "local", "--rig", "auRig")]
-    [InlineData("--game is read only with --rig", "--space", "local", "--game", "/tmp")]
+    [InlineData("--rigs is read only with --rig", "--space", "local", "--rigs", "/tmp")]
     [InlineData("--unit must be degrees or radians", "--space", "local", "--unit", "grad")]
     [InlineData("--space must be local or global", "--space", "world")]
     [InlineData("option --start is not used by 'morph bonedelta'", "--space", "local", "--start", "1")]
@@ -837,6 +845,473 @@ public class MorphCommandTests
         (await ReadAllAsync(output))[expected.Key].Should().Equal(expected.Data.ToArray());
     }
 
+    // ---- the output is never a package that the rig search reads (the game install, --rigs) ----
+
+    [Fact]
+    public async Task BoneDelta_OutputThatIsThePackageOfTheRig_IsRefused_AndThePackageKeepsItsBytes()
+    {
+        using var scratch = new Scratch();
+        var install = await GameWithRigAsync(scratch, "auRig");
+        var rigPackage = Path.Combine(install.Path, "Data", "Client", "ClientFullBuild0.package");
+        var before = File.ReadAllBytes(rigPackage);
+        var json = WriteJson(scratch, """{ "bones": [ { "bone": "b__Head__" } ] }""");
+
+        var run = await RunWithGameAsync(() => install, "bonedelta", json, "--name", "n", "--rig", "auRig", "--output", rigPackage, "--force");
+
+        run.ExitCode.Should().Be(ExitCodes.Usage, run.Err);
+        run.Err.Should().EndWith($"error: the output is the same file as the input {rigPackage}; choose another output file" + Environment.NewLine);
+        File.ReadAllBytes(rigPackage).Should().Equal(before);
+        NoTemporaryFiles(scratch);
+    }
+
+    [Fact]
+    public async Task BoneDelta_OutputThatIsAnotherPackageOfTheSearchedFolder_IsRefused()
+    {
+        using var scratch = new Scratch();
+        var install = await GameWithRigAsync(scratch, "auRig");
+        var other = await TestPackages.CreateAsync(Path.Combine(install.Path, "Data", "Client", "Strings.package"),
+            [new(Stbl, TestPackages.ValidStbl())]);
+        var before = File.ReadAllBytes(other);
+        var json = WriteJson(scratch, """{ "bones": [ { "bone": "b__Head__" } ] }""");
+
+        var fromGame = await RunWithGameAsync(() => install, "bonedelta", json, "--name", "n", "--rig", "auRig", "--output", other, "--force");
+        var fromRigs = await RunWithGameAsync(() => null, "bonedelta", json, "--name", "n", "--rig", "auRig", "--rigs", install.Path,
+            "--output", other, "--force");
+
+        foreach (var run in new[] { fromGame, fromRigs })
+        {
+            run.ExitCode.Should().Be(ExitCodes.Usage, run.Err);
+            run.Err.Should().Contain($"error: the output is the same file as the input {other}");
+        }
+        File.ReadAllBytes(other).Should().Equal(before);
+        NoTemporaryFiles(scratch);
+    }
+
+    [Fact]
+    public async Task ExportMesh_OutputThatIsAFileOfRigs_IsRefused()
+    {
+        // A file of --rigs is read as a package whatever its extension, so an MS3D output can be one.
+        using var scratch = new Scratch();
+        var package = await GeomPackageAsync(scratch.PathOf("in.package"), (GeomA, GeomTestMesh.Triangle()));
+        var rigs = await TestPackages.CreateAsync(scratch.PathOf("rig.ms3d"),
+            [new(MorphRigs.GetRigKey("auRig"), TestRig.Create().Data.ToArray())]);
+        var before = File.ReadAllBytes(rigs);
+
+        var run = await RunWithGameAsync(() => null, "export-mesh", package, rigs, KeyFormat.Compact(GeomA), "--rig", "auRig",
+            "--rigs", rigs, "--force");
+
+        run.ExitCode.Should().Be(ExitCodes.Usage, run.Err);
+        run.Err.Should().Contain($"error: the output is the same file as the input {rigs}");
+        File.ReadAllBytes(rigs).Should().Equal(before);
+    }
+
+    [Fact]
+    public async Task Rigs_PathThatDoesNotExist_IsAnError_BeforeAnyRead()
+    {
+        using var scratch = new Scratch();
+        var json = WriteJson(scratch, """{ "bones": [ { "bone": "b__Head__" } ] }""");
+        var missing = scratch.PathOf("none");
+
+        var run = await RunWithGameAsync(() => throw new InvalidOperationException("not searched"), "bonedelta", json, "--name", "n",
+            "--rig", "auRig", "--rigs", missing, "--output", scratch.PathOf("o.package"));
+
+        run.ExitCode.Should().Be(ExitCodes.Failure);
+        run.Err.Should().Be($"error: --rigs path not found: {missing}" + Environment.NewLine);
+    }
+
+    // ---- text of a file or of the command line in a message ----
+
+    [Theory]
+    [InlineData("""{ "bones": [ { "bone": "x\nerror: forged\u001b[31m\u202e" }, { "bone": "x\nerror: forged\u001b[31m\u202e" } ] }""")]
+    [InlineData("""{ "bones": [ { "bone": "a", "x\nerror: forged\u001b[31m\u202e": 1 } ] }""")]
+    [InlineData("""{ "bones": [ { "bone": "a", "x\nerror: forged\u001b[31m\u202e": 1, "x\nerror: forged\u001b[31m\u202e": 1 } ] }""")]
+    [InlineData("""{ "x\nerror: forged\u001b[31m\u202e": [] }""")]
+    public async Task BoneFile_NameWithControlCharacters_GivesOneErrorLine_WithEscapes(string json)
+    {
+        using var scratch = new Scratch();
+        var file = WriteJson(scratch, json);
+
+        var run = await CliRunner.RunAsync("morph", "bonedelta", file, "--name", "n", "--output", scratch.PathOf("o.package"), "--space", "local");
+
+        run.ExitCode.Should().Be(ExitCodes.Failure);
+        OneErrorLineAndNoControlCharacters(run);
+        run.Err.Should().Contain(@"x\nerror: forged\u001B[31m\u202E");
+    }
+
+    [Fact]
+    public async Task BoneDelta_WarningForABoneName_HasNoControlCharacters()
+    {
+        using var scratch = new Scratch();
+        var install = await GameWithRigAsync(scratch, "auRig");
+        var json = WriteJson(scratch, """{ "bones": [ { "bone": "b\nerror: forged\u001b\u202e" } ] }""");
+
+        var run = await RunWithGameAsync(() => install, "bonedelta", json, "--name", "n", "--rig", "auRig", "--output", scratch.PathOf("o.package"));
+
+        run.ExitCode.Should().Be(ExitCodes.Success, run.Err);
+        NoControlCharacters(run.Err);
+        run.Err.Should().Contain(@"warning: bone entry 1 ('b\nerror: forged\u001B\u202E'): the rig auRig has no such bone");
+        run.Err.Split(Environment.NewLine).Should().NotContain(l => l.StartsWith("error:", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Names_WithControlCharacters_GiveOneErrorLine_OrANoteWithEscapes()
+    {
+        using var scratch = new Scratch();
+        var package = await GeomPackageAsync(scratch.PathOf("in.package"), (GeomA, GeomTestMesh.Triangle(usages: NoIdFormats)));
+
+        var refused = await CliRunner.RunAsync("morph", "export-mesh", package, scratch.PathOf("a.obj"), KeyFormat.Compact(GeomA),
+            "--names", "x\nerror: forged \u001b\u202e");
+        var noted = await CliRunner.RunAsync("morph", "export-mesh", package, scratch.PathOf("b.obj"), KeyFormat.Compact(GeomA),
+            "--names", "x\u001b\u202e");
+
+        refused.ExitCode.Should().Be(ExitCodes.Usage);
+        OneErrorLineAndNoControlCharacters(refused);
+        refused.Err.Should().StartWith(@"error: --names: The name of group 1 ('x\nerror: forged \u001B\u202E') has a space");
+        noted.ExitCode.Should().Be(ExitCodes.Success, noted.Err);
+        NoControlCharacters(noted.Err);
+        noted.Err.Should().StartWith(@"note: group 1 ('x\u001B\u202E', GEOM ");
+    }
+
+    [Fact]
+    public async Task ObjGroupNameWithControlCharacters_InALibraryMessage_GivesOneErrorLine()
+    {
+        using var scratch = new Scratch();
+        var (baseObj, morphObj) = await ExportPairAsync(scratch, "obj");
+        const string hostile = "bad\u001b[2J\u202ename";
+        File.WriteAllText(baseObj, File.ReadAllText(baseObj).Replace("TS4Mesh_lod0", hostile, StringComparison.Ordinal));
+        var lines = File.ReadAllLines(morphObj).Select(l => l.Replace("TS4Mesh_lod0", hostile, StringComparison.Ordinal)).ToArray();
+        int first = Array.FindIndex(lines, l => l.StartsWith("v ", StringComparison.Ordinal));
+        lines[first] = "v 100 100 100";
+        File.WriteAllLines(morphObj, lines);
+
+        var run = await CliRunner.RunAsync("morph", "bgeo", baseObj, morphObj, "--name", "m", "--output", scratch.PathOf("o.package"));
+
+        run.ExitCode.Should().Be(ExitCodes.Failure);
+        OneErrorLineAndNoControlCharacters(run);
+        run.Err.Should().Contain(@"('bad\u001B[2J\u202Ename')");
+    }
+
+    [Fact]
+    public async Task OptionValuesWithControlCharacters_InAUsageError_AreEscaped()
+    {
+        using var scratch = new Scratch();
+        var run = await CliRunner.RunAsync("morph", "dmap", "a.obj", "b.obj", "--name", "m", "--output", scratch.PathOf("o.package"),
+            "--species", "x\nerror: forged\u001b");
+        run.ExitCode.Should().Be(ExitCodes.Usage);
+        OneErrorLineAndNoControlCharacters(run);
+    }
+
+    // ---- usage errors before any file is read ----
+
+    [Fact]
+    public async Task KeyOfTheWrongType_IsAUsageError_BeforeThePackageIsRead()
+    {
+        using var scratch = new Scratch();
+        string none = scratch.PathOf("none.package");
+        string stbl = KeyFormat.Compact(Stbl);
+
+        var export = await CliRunner.RunAsync("morph", "export-mesh", none, scratch.PathOf("a.obj"), KeyFormat.Compact(GeomA) + "+" + stbl);
+        var addIds = await CliRunner.RunAsync("morph", "add-ids", none, stbl, "--output", scratch.PathOf("o.package"));
+
+        foreach (var run in new[] { export, addIds })
+        {
+            run.ExitCode.Should().Be(ExitCodes.Usage, run.Err);
+            run.Err.Should().StartWith($"error: '{stbl}' is not a GEOM key (type 0x015A1849)");
+        }
+    }
+
+    [Theory]
+    [InlineData("obj", "a,a", "has the name of group 1")]
+    [InlineData("obj", ",b", "is empty")]
+    [InlineData("ms3d", "a,abcdefghijklmnopqrstuvwxyz0123456789", "more than the 32 bytes")]
+    public async Task Names_ThatTheFileCannotHold_AreAUsageError_ThatNamesTheOption_BeforeThePackageIsRead(string format, string names, string message)
+    {
+        using var scratch = new Scratch();
+        string a = KeyFormat.Compact(GeomA);
+        string[] rig = format == "ms3d" ? ["--rig", "auRig"] : [];
+
+        var run = await CliRunner.RunAsync(["morph", "export-mesh", scratch.PathOf("none.package"), scratch.PathOf("o." + format), a, a,
+            "--names", names, .. rig]);
+
+        run.ExitCode.Should().Be(ExitCodes.Usage, run.Err);
+        run.Err.Should().StartWith("error: --names: ").And.Contain(message);
+    }
+
+    [Fact]
+    public async Task Names_WithHalfASurrogatePair_AreAUsageError_BeforeThePackageIsRead()
+    {
+        // Not a theory case: the data of a theory case cannot hold half of a surrogate pair.
+        using var scratch = new Scratch();
+        string a = KeyFormat.Compact(GeomA);
+        var run = await CliRunner.RunAsync("morph", "export-mesh", scratch.PathOf("none.package"), scratch.PathOf("o.obj"), a, a,
+            "--names", "a\ud800,b");
+        run.ExitCode.Should().Be(ExitCodes.Usage, run.Err);
+        run.Err.Should().StartWith(@"error: --names: The name of group 1 has half of a surrogate pair at char index 1");
+        NoControlCharacters(run.Err);
+    }
+
+    [Fact]
+    public async Task ExportMesh_FailedObjExport_GivesNoVertexIdNote()
+    {
+        // The GEOM has no vertex IDs and no UV set 3: the export fails, and the note about vertex IDs is not printed.
+        using var scratch = new Scratch();
+        var package = await GeomPackageAsync(scratch.PathOf("in.package"), (GeomA, GeomTestMesh.Triangle(usages: NoIdFormats)));
+
+        var run = await CliRunner.RunAsync("morph", "export-mesh", package, scratch.PathOf("a.obj"), KeyFormat.Compact(GeomA), "--uv-set", "3");
+
+        run.ExitCode.Should().Be(ExitCodes.Failure);
+        run.Err.Should().StartWith("error: ").And.NotContain("note:");
+        File.Exists(scratch.PathOf("a.obj")).Should().BeFalse();
+    }
+
+    // ---- inputs that are no package or no mesh ----
+
+    [Fact]
+    public async Task Package_ThatIsNoValidPackage_FailsBeforeTheMeshesAreRead()
+    {
+        using var scratch = new Scratch();
+        var garbage = scratch.PathOf("garbage.package");
+        File.WriteAllBytes(garbage, [1, 2, 3, 4, 5, 6, 7, 8]);
+
+        // The mesh files do not exist: the error is about the package.
+        var run = await CliRunner.RunAsync("morph", "bgeo", scratch.PathOf("none1.obj"), scratch.PathOf("none2.obj"), "--name", "m",
+            "--output", scratch.PathOf("o.package"), "--package", garbage);
+
+        run.ExitCode.Should().Be(ExitCodes.Failure);
+        run.Err.Should().StartWith($"error: {garbage}: not a valid package: ");
+        File.Exists(scratch.PathOf("o.package")).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Geom_WithADamagedZlibStream_NamesTheKeyAndThePackage()
+    {
+        using var scratch = new Scratch();
+        var package = await GeomPackageAsync(scratch.PathOf("in.package"), (GeomA, GeomTestMesh.Triangle()));
+        uint offset;
+        await using (var opened = await DbpfPackage.OpenAsync(package, readWrite: false))
+            offset = opened.Find(GeomA)!.ChunkOffset;
+        var bytes = File.ReadAllBytes(package);
+        bytes[offset + 1] = 0x00; // 78 00 fails the check of a zlib header
+        File.WriteAllBytes(package, bytes);
+
+        var run = await CliRunner.RunAsync("morph", "export-mesh", package, scratch.PathOf("a.obj"), KeyFormat.Compact(GeomA));
+
+        run.ExitCode.Should().Be(ExitCodes.Failure);
+        run.Err.Should().StartWith($"error: GEOM {KeyFormat.Compact(GeomA)} in {package}: its data cannot be read: Corrupt ZLIB data");
+    }
+
+    [Theory]
+    [InlineData("random")]
+    [InlineData("empty")]
+    [InlineData("package")]
+    [InlineData("groups")]
+    public async Task MeshFile_ThatIsNoMesh_NamesThePath(string kind)
+    {
+        using var scratch = new Scratch();
+        var (baseObj, _) = await ExportPairAsync(scratch, "obj");
+        var junk = scratch.PathOf("junk.obj");
+        switch (kind)
+        {
+            case "random": File.WriteAllBytes(junk, TestPackages.Random(4096, 5).Select(b => (byte)(b | 0x80)).ToArray()); break;
+            case "empty": File.WriteAllBytes(junk, []); break;
+            case "package": File.Copy(scratch.PathOf("pair.package"), junk); break;
+            default: File.WriteAllText(junk, "g a\nv 0 0 0\n"); break;
+        }
+
+        var bgeo = await CliRunner.RunAsync("morph", "bgeo", baseObj, junk, "--name", "m", "--output", scratch.PathOf("a.package"));
+        var dmap = await CliRunner.RunAsync("morph", "dmap", junk, baseObj, "--name", "m", "--output", scratch.PathOf("b.package"));
+
+        foreach (var run in new[] { bgeo, dmap })
+        {
+            run.ExitCode.Should().Be(ExitCodes.Failure);
+            run.Err.Should().StartWith($"error: {junk}");
+        }
+        if (kind is "empty" or "groups")
+            bgeo.Err.Should().Be($"error: {junk} is not an OBJ or MS3D mesh: it has no {(kind == "empty" ? "group" : "face")}" + Environment.NewLine);
+    }
+
+    // ---- files of unknown length ----
+
+    [Fact]
+    public async Task BoneFile_OfUnknownLength_KeepsTheLimit()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows() || !File.Exists("/dev/zero"), "needs /dev/zero");
+        using var scratch = new Scratch();
+
+        // /dev/zero reports the length 0 and has no end.
+        var run = await CliRunner.RunAsync("morph", "bonedelta", "/dev/zero", "--name", "n", "--output", scratch.PathOf("o.package"), "--space", "local");
+
+        run.ExitCode.Should().Be(ExitCodes.Failure);
+        run.Err.Should().Be($"error: /dev/zero: more than the {MorphBoneFile.MaxFileBytes} bytes of a bone file" + Environment.NewLine);
+    }
+
+    [Theory]
+    [InlineData(10, 10, true)]
+    [InlineData(11, 10, false)]
+    [InlineData(0, 10, true)]
+    [InlineData(200000, 199999, false)]
+    public async Task LimitedRead_OfAStreamWithNoLength_ReadsAtMostOneBytePastTheLimit(int size, long limit, bool taken)
+    {
+        using var stream = new NoLengthStream(new byte[size]);
+
+        var data = await LimitedFile.ReadAtMostAsync(stream, limit, 0, CancellationToken.None);
+
+        if (taken)
+            data.Should().HaveCount(size);
+        else
+            data.Should().BeNull();
+        stream.BytesRead.Should().BeLessThanOrEqualTo(limit + 1);
+    }
+
+    // ---- defaults ----
+
+    [Fact]
+    public async Task Dmap_WithoutSize_IsFinal_512By1024ForAHuman()
+    {
+        using var scratch = new Scratch();
+        var (baseObj, morphObj) = DmapPair(scratch);
+        var output = scratch.PathOf("maps.package");
+
+        var run = await CliRunner.RunAsync("morph", "dmap", baseObj, morphObj, "--name", "m", "--output", output);
+
+        run.ExitCode.Should().Be(ExitCodes.Success, run.Err);
+        run.Out.Should().EndWith("Human, final size" + Environment.NewLine);
+        var shape = new ResourceKey(DeformerMapResource.TypeId, 0, FnvHash.Fnv64Lower("m_shape") | 0x8000000000000000UL);
+        var map = new DeformerMapResource(shape, (await ReadAllAsync(output))[shape]);
+        (map.DoubledWidth / 2).Should().Be(512);
+        map.Height.Should().Be(1024);
+    }
+
+    [Fact]
+    public async Task AddIds_WithoutStart_StartsAt0()
+    {
+        using var scratch = new Scratch();
+        var package = await GeomPackageAsync(scratch.PathOf("in.package"), (GeomA, GeomTestMesh.Triangle(usages: NoIdFormats)));
+        var output = scratch.PathOf("numbered.package");
+
+        var run = await CliRunner.RunAsync("morph", "add-ids", package, KeyFormat.Compact(GeomA), "--output", output);
+
+        run.ExitCode.Should().Be(ExitCodes.Success, run.Err);
+        run.Out.Should().StartWith($"{KeyFormat.Compact(GeomA)}: IDs 0 to 2" + Environment.NewLine);
+    }
+
+    // ---- a failure or a cancel during the write ----
+
+    public static TheoryData<string, bool> WriteCases => new()
+    {
+        { "export-mesh", false }, { "export-mesh", true },
+        { "new-package", false }, { "new-package", true },
+        { "copy", false }, { "copy", true },
+    };
+
+    [Theory]
+    [MemberData(nameof(WriteCases))]
+    public async Task FailureOrCancel_AfterTheTemporaryFileExists_WritesNothing_AndKeepsAnExistingOutput(string kind, bool cancel)
+    {
+        using var scratch = new Scratch();
+        var package = await GeomPackageAsync(scratch.PathOf("in.package"), (GeomA, GeomTestMesh.Triangle()));
+        var json = WriteJson(scratch, """{ "bones": [ { "hash": 1 } ] }""");
+        string output = scratch.PathOf(kind == "export-mesh" ? "out.obj" : "out.package");
+        File.WriteAllText(output, "old");
+        string[] args = kind switch
+        {
+            "export-mesh" => ["export-mesh", package, output, KeyFormat.Compact(GeomA), "--force"],
+            "new-package" => ["bonedelta", json, "--name", "n", "--space", "local", "--output", output, "--force"],
+            _ => ["bonedelta", json, "--name", "n", "--space", "local", "--package", package, "--output", output, "--force"],
+        };
+        using var source = new CancellationTokenSource();
+        int temporaryFiles = -1;
+        void Seam(string path)
+        {
+            path.Should().Be(output);
+            temporaryFiles = Directory.GetFiles(scratch.Root, "*.tmp-*").Length;
+            if (cancel)
+                source.Cancel();
+            else
+                throw new IOException("disk full (test)");
+        }
+
+        var run = await RunWithGameAsync(() => null, Seam, args, source.Token);
+
+        temporaryFiles.Should().BeGreaterThan(0, "the seam runs when the temporary file exists");
+        run.ExitCode.Should().Be(ExitCodes.Failure);
+        run.Err.Should().Be((cancel ? "error: cancelled" : "error: disk full (test)") + Environment.NewLine);
+        run.Out.Should().BeEmpty();
+        File.ReadAllText(output).Should().Be("old");
+        NoTemporaryFiles(scratch);
+    }
+
+    // ---- --key ----
+
+    [Fact]
+    public async Task Bgeo_WithKey_StoresTheDataUnderThatKey()
+    {
+        using var scratch = new Scratch();
+        var (baseObj, morphObj) = await ExportPairAsync(scratch, "obj");
+        var key = new ResourceKey(BlendGeometryResource.TypeId, 0x0012AB34, 0x0123456789ABCDEF);
+        var output = scratch.PathOf("k.package");
+
+        var run = await CliRunner.RunAsync("morph", "bgeo", baseObj, morphObj, "--key", KeyFormat.Compact(key), "--output", output);
+
+        run.ExitCode.Should().Be(ExitCodes.Success, run.Err);
+        run.Out.Should().StartWith($"Wrote {output}: {KeyFormat.Compact(key)}, 1 LODs, ");
+        var written = await ReadAllAsync(output);
+        written.Keys.Should().Equal(key);
+        var expected = await BlendGeometryBuilder.BuildAsync(Import(baseObj), Import(morphObj), new BlendGeometryBuildOptions(key));
+        written[key].Should().Equal(expected.Data.ToArray());
+        // The data stores its key as its public key; the rest equals the build with a name.
+        var read = new BlendGeometryResource(key, written[key]);
+        read.ContextData.PublicKeys.Should().Equal(key);
+        var named = await BlendGeometryBuilder.BuildAsync(Import(baseObj), Import(morphObj), new BlendGeometryBuildOptions("m"));
+        read.Vectors.Should().BeEquivalentTo(named.Vectors);
+        read.BlendMap.Should().BeEquivalentTo(named.BlendMap);
+        read.Lods.Should().BeEquivalentTo(named.Lods);
+    }
+
+    [Fact]
+    public async Task BoneDelta_WithKey_StoresTheDataUnderThatKey_AndReplacesItInThePackage()
+    {
+        using var scratch = new Scratch();
+        var key = new ResourceKey(BondBlock.TypeId, 0x00000007, 0x1122334455667788);
+        var json = WriteJson(scratch, """{ "bones": [ { "bone": "b__Head__", "offset": [0, 0.5, 0] } ] }""");
+        var package = await TestPackages.CreateAsync(scratch.PathOf("mod.package"), [new(Stbl, TestPackages.ValidStbl()), new(key, [1, 2, 3])]);
+        var output = scratch.PathOf("out.package");
+
+        var run = await CliRunner.RunAsync("morph", "bonedelta", json, "--key", KeyFormat.Compact(key), "--space", "local",
+            "--package", package, "--output", output);
+
+        run.ExitCode.Should().Be(ExitCodes.Success, run.Err);
+        run.Err.Should().Be($"note: {package} holds {KeyFormat.Compact(key)} already; the output holds the new resource in its place" + Environment.NewLine);
+        run.Out.Should().Be($"Wrote {output}: {KeyFormat.Compact(key)}, 1 adjustments" + Environment.NewLine);
+        var adjustment = BoneDeltaBuilder.ToAdjustment(new BoneEdit { BoneHash = BoneDeltaBuilder.BoneHash("b__Head__"), OffsetY = 0.5 },
+            BoneAngleUnit.Radians, BoneSpace.Local, null);
+        var expected = BoneDeltaBuilder.Build(key, [adjustment]);
+        var written = await ReadAllAsync(output);
+        written.Keys.Should().BeEquivalentTo([Stbl, key]);
+        written[key].Should().Equal(expected.Data.ToArray());
+        var rcol = new RcolResource(key, written[key]);
+        rcol.Chunks[0].TgiBlock.ResourceGroup.Should().Be(7u);
+        ((BondBlock)rcol.Chunks[0].Block).Adjustments.Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData("bgeo", "give --name or --key, not both", "--name", "m", "--key", "067CAA11:00000000:0000000000000001")]
+    [InlineData("bgeo", "'morph bgeo' needs --name <name> or --key <key>")]
+    [InlineData("bgeo", "--key '0355E0A6:00000000:0000000000000001' is not a blend geometry key (type 0x067CAA11)", "--key", "0355E0A6:00000000:0000000000000001")]
+    [InlineData("bonedelta", "give --name or --key, not both", "--name", "m", "--key", "0355E0A6:00000000:0000000000000001")]
+    [InlineData("bonedelta", "'morph bonedelta' needs --name <name> or --key <key>")]
+    [InlineData("bonedelta", "--key '067CAA11:00000000:0000000000000001' is not a BOND key (type 0x0355E0A6)", "--key", "067CAA11:00000000:0000000000000001")]
+    [InlineData("bonedelta", "invalid resource key 'x'", "--key", "x")]
+    [InlineData("dmap", "option --key is not used by 'morph dmap'", "--key", "DB43E069:00000000:0000000000000001")]
+    public async Task Key_BadCommandLine_IsAUsageError(string action, string message, params string[] options)
+    {
+        using var scratch = new Scratch();
+        string[] inputs = action == "bonedelta" ? ["e.json", "--space", "local"] : ["a.obj", "b.obj"];
+        var run = await CliRunner.RunAsync(["morph", action, .. inputs, "--output", scratch.PathOf("o.package"), .. options]);
+        run.ExitCode.Should().Be(ExitCodes.Usage, run.Err);
+        run.Err.Should().Contain(message);
+    }
+
     // ---- helpers ----
 
     private static void NoTemporaryFiles(Scratch scratch) =>
@@ -955,15 +1430,59 @@ public class MorphCommandTests
     private static Task<CliRun> RunWithGameAsync(Func<GameInstall?> findGame, params string[] args) =>
         RunWithGameAsync(findGame, CancellationToken.None, args);
 
+    private static Task<CliRun> RunWithGameAsync(Func<GameInstall?> findGame, CancellationToken token, params string[] args) =>
+        RunWithGameAsync(findGame, null, args, token);
+
+    private static void OneErrorLineAndNoControlCharacters(CliRun run)
+    {
+        var lines = run.Err.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+        lines.Count(l => l.StartsWith("error:", StringComparison.Ordinal)).Should().Be(1, run.Err);
+        // A usage error has the line of the help after it.
+        lines.Skip(1).Should().OnlyContain(l => l == "Run 'ts4tools --help' for usage.", run.Err);
+        lines[0].Should().StartWith("error:");
+        NoControlCharacters(run.Err);
+    }
+
+    private static void NoControlCharacters(string text) =>
+        text.Replace(Environment.NewLine, "", StringComparison.Ordinal)
+            .Where(c => char.IsControl(c) || char.IsSurrogate(c) || CharUnicodeInfo.GetUnicodeCategory(c) == UnicodeCategory.Format)
+            .Should().BeEmpty(text);
+
+    /// <summary>A stream that reports no length and counts the bytes that were read.</summary>
+    private sealed class NoLengthStream(byte[] data) : Stream
+    {
+        private int _position;
+
+        public long BytesRead => _position;
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            int n = Math.Min(count, data.Length - _position);
+            Array.Copy(data, _position, buffer, offset, n);
+            _position += n;
+            return n;
+        }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
     /// <summary>
     /// Runs <c>morph</c> with <paramref name="findGame"/> in place of the search for the game install, and maps the
     /// exceptions to exit codes and error lines as the program does.
     /// </summary>
-    private static async Task<CliRun> RunWithGameAsync(Func<GameInstall?> findGame, CancellationToken token, params string[] args)
+    private static async Task<CliRun> RunWithGameAsync(Func<GameInstall?> findGame, Action<string>? beforeOutputRename,
+        string[] args, CancellationToken token)
     {
         using var stdout = new StringWriter();
         using var stderr = new StringWriter();
-        var context = CliApp.CreateContext(stdout, stderr, PathRedactor.None, token);
+        var context = CliApp.CreateContext(stdout, stderr, PathRedactor.None, token) with { BeforeOutputRename = beforeOutputRename };
         int code;
         try
         {

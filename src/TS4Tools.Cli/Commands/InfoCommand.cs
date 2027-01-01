@@ -113,7 +113,7 @@ internal static class PackageFiles
     /// </summary>
     public static async Task WriteEditedCopyAsync(string source, string output,
         Func<string, CancellationToken, Task> edit, CancellationToken cancellationToken,
-        Func<string, CancellationToken, Task>? copy = null)
+        Func<string, CancellationToken, Task>? copy = null, Action? beforeMove = null)
     {
         string fullOutput = Path.GetFullPath(output);
         string temp = TemporaryFile.Beside(fullOutput);
@@ -128,6 +128,10 @@ internal static class PackageFiles
             // The copy inherits a read-only source's attributes; the copy itself must be writable.
             File.SetAttributes(temp, File.GetAttributes(temp) & ~FileAttributes.ReadOnly);
             await edit(temp, cancellationToken).ConfigureAwait(false);
+            // beforeMove: a test seam (CliContext.BeforeOutputRename), which runs when the edited copy is complete.
+            beforeMove?.Invoke();
+            // A cancel that came during the edit stops the run here, before the output is replaced.
+            cancellationToken.ThrowIfCancellationRequested();
             File.Move(temp, fullOutput, overwrite: true);
         }
         finally
@@ -147,7 +151,7 @@ internal static class PackageFiles
     /// </summary>
     public static Task WriteCopyWithResourcesAsync(string source, string output,
         IReadOnlyList<(ResourceKey Key, ReadOnlyMemory<byte> Data)> resources, IReadOnlyList<ResourceKey> removed,
-        CancellationToken ct) =>
+        CancellationToken ct, Action? beforeMove = null) =>
         WriteEditedCopyAsync(source, output, async (temp, token) =>
         {
             await using var package = await DbpfPackage.OpenAsync(temp, readWrite: true, token).ConfigureAwait(false);
@@ -164,7 +168,7 @@ internal static class PackageFiles
                     package.SetCompression(package.AddResource(key, data)!, ZlibCompression);
             }
             await package.SaveAsync(token).ConfigureAwait(false);
-        }, ct);
+        }, ct, beforeMove: beforeMove);
 
     /// <summary>
     /// The packages of one path of a list option (<c>asm --clips</c>): the path itself when it is a file, else every

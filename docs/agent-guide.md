@@ -557,11 +557,11 @@ ts4tools blender check
 ts4tools blender export [<package>] <clip> <out.blend> [--rig <name|key>] [--rigs <path>[,..]] [--force]
 ts4tools blender export-rig <rig> <out.blend> [--rigs <path>[,..]] [--force]
 ts4tools blender import <in.blend> <package> <clip> --output <new.package> [--base <path>[,..]] [--name <clip name>] [--action <name>] [--armature <object>] [--keep-ik] [--force]
-ts4tools morph export-mesh <package> <out.obj|out.ms3d> <group>... [--names <name>[,..]] [--uv-set <n>] [--no-vertex-ids] [--rig <name>] [--game <folder>] [--force]
+ts4tools morph export-mesh <package> <out.obj|out.ms3d> <group>... [--names <name>[,..]] [--uv-set <n>] [--no-vertex-ids] [--rig <name>] [--rigs <path>[,..]] [--force]
 ts4tools morph add-ids <package> <key>... --output <new.package> [--start <n>] [--force]
-ts4tools morph bgeo <base mesh> <morph mesh> --name <name> --output <new.package> [--package <package>] [--mirror] [--ignore-normals] [--force]
+ts4tools morph bgeo <base mesh> <morph mesh> (--name <name> | --key <key>) --output <new.package> [--package <package>] [--mirror] [--ignore-normals] [--force]
 ts4tools morph dmap <base.obj> <morph.obj> (--name <name> | --shape-key <key> --normals-key <key>) --output <new.package> [--package <package>] [--robe-base <obj> --robe-morph <obj>] [--species <s>] [--age-gender <f>[,..]] [--physique <p>] [--size draft|final] [--ignore-normals] [--no-robe-copy-of-skin] [--no-compress] [--force]
-ts4tools morph bonedelta <edits.json> --name <name> --output <new.package> [--package <package>] [--unit degrees|radians] [--space local|global] [--rig <name>] [--game <folder>] [--force]
+ts4tools morph bonedelta <edits.json> (--name <name> | --key <key>) --output <new.package> [--package <package>] [--unit degrees|radians] [--space local|global] [--rig <name>] [--rigs <path>[,..]] [--force]
 ```
 
 `<key>` accepts every `ResourceKey.Parse` form (for example `0x220557DA-0x00000000-0x00000000DEADBEEF`). It also
@@ -2058,10 +2058,13 @@ Blend geometry:
   of the files, and says that the morph mesh must hold each LOD group of the
   base mesh: a morph OBJ with only LOD 0 for a base with 4 LODs is the usual cause. The error for a pair of groups names
   the group in both meshes and gives both vertex counts.
-- `BlendGeometryBuildOptions` takes the morph name. It is not empty, not only white space, and has only printable
-  ASCII chars. The hash does not keep a char above U+007F (it reads it as `?`, and the Kelvin sign U+212A as `k`), so
+- `BlendGeometryBuildOptions` takes the morph name, or the key of the result (`new BlendGeometryBuildOptions(key)`).
+  A key must have the BGEO type (`0x067CAA11`), and its group and instance are taken as they are: use it to replace a
+  blend geometry of the game with the key that it has. Another type gives an `ArgumentException`. The result stores
+  its key as its public key, so the data holds that key too. The name is not empty, not only white space, and has only
+  printable ASCII chars. The hash does not keep a char above U+007F (it reads it as `?`, and the Kelvin sign U+212A as `k`), so
   two names then give one instance, and a control char does not show in a name. Another name gives an
-  `ArgumentException`, as `BoneDeltaBuilder.InstanceOf` does (MorphMaker takes such a name). The key of the result is the BGEO type
+  `ArgumentException`, as `BoneDeltaBuilder.InstanceOf` does (MorphMaker takes such a name). With a name, the key of the result is the BGEO type
   (`0x067CAA11`), group 0 and the FNV-64 hash of the lower-case name with the high bit set. `MirrorRightToLeft` takes the
   change of each vertex with X below 0 from its mirror vertex on the positive side. `IgnoreNormals` writes no normal
   deltas.
@@ -2086,8 +2089,10 @@ Bone delta:
   the rig, and every bone when the rig is null, has the identity rotation. `ToEdit(adjustment, unit, space, rig)` is the
   way back.
 - `Build(name, adjustments)` makes the BOND (`RcolResource`, type `0x0355E0A6`) with the instance
-  `BoneDeltaBuilder.InstanceOf(name)`: the FNV-64 hash of the lower-case name with the high bit set. `Build(instance,
-  adjustments)` takes the instance as it is. A BOND holds at most 10,000 adjustments. `InstanceOf` refuses a name that
+  `BoneDeltaBuilder.InstanceOf(name)`: the FNV-64 hash of the lower-case name with the high bit set, and group 0.
+  `Build(instance, adjustments)` takes the instance as it is, with group 0. `Build(key, adjustments)` takes a whole key
+  of the BOND type (`0x0355E0A6`) with any group and instance, and refuses another type with an `ArgumentException`.
+  The BOND stores its key as its public key and as the key of its block. A BOND holds at most 10,000 adjustments. `InstanceOf` refuses a name that
   is empty, only white space, or has a char outside printable ASCII, by the rule and for the reasons of the blend
   geometry name.
 - A value of an edit that is not finite gives `ArgumentOutOfRangeException`, and a result that a float cannot hold gives
@@ -2113,7 +2118,8 @@ Rigs:
   gives a cancelled task, never null. The task throws
   `DirectoryNotFoundException` when there is no game folder, `InvalidDataException` when a package holds the rig
   and its data cannot be read, and `ResourceFormatException` when the data is no rig with bones. Both messages name
-  the package.
+  the package. The rule of "a rig with bones" has one implementation in the library, which `ts4tools blender` and
+  `ts4tools morph` use too, with their own messages.
 - MorphMaker ships its rigs as files, and TS4Tools ships no game data. The 13 rig files of MorphMaker were compared with
   the game data of version 1.130.87.1020 by their bones, and each one has a game rig with the same bones. The builders
   take the rig from you: they never search the game.
@@ -2277,14 +2283,18 @@ Limits:
 and "Morph builders (deformer map, blend geometry, bone delta)" for the file formats and the builders. This section
 gives only what the command adds. `ts4tools morph --help` is the authority on options and messages.
 
-The command needs no display and no Blender. It reads the game install only to get a rig (`--rig`). The defaults are
+The command needs no display and no Blender. It reads the game install only to get a rig (`--rig`), and not when you
+give `--rigs`. The defaults are
 the settings that TS4 MorphMaker has when it starts. The header of `src/TS4Tools.Cli/Commands/MorphCommand.cs` gives
 the line of the MorphMaker form for each one.
 
 #### Output rules
 
 - `--output` is always a new package, and a missing `--output` is a usage error. `--package` and the `<package>` of
-  `add-ids` and `export-mesh` are never changed. An output that is the same file as an input is a usage error.
+  `add-ids` and `export-mesh` are never changed. An output that is the same file as an input is a usage error. The
+  inputs include each package that the rig search can read: the package files of `--rigs`, or, without `--rigs`,
+  every package below the game folder. So the command never writes into the game install, also with `--force`.
+- `--package` is opened before any mesh or bone file is read. A file that is no valid package stops the run there.
 - With `--package`, the output is a copy of that package with the new resources. A resource with the same key is
   replaced, and a `note:` line says so:
   `note: bond.package holds 0355E0A6:00000000:885D8E6A7E5A7430 already; the output holds the new resource in its place`.
@@ -2293,15 +2303,27 @@ the line of the MorphMaker form for each one.
   `--force`. The output is written under a temporary name beside it and renamed, so a failed or cancelled run writes no
   file. The file of `export-mesh` follows the same rule.
 - The last line on stdout is `Wrote <output>: ...`. It names the new keys for a package, and the counts for a mesh file.
-- Exit codes: 0 ok, 1 a file that cannot be read or built, 2 a usage error (a wrong or missing option, a name that the
-  hash cannot keep, a key of the wrong type).
+- Exit codes. The command checks its arguments before it reads a file:
+  - 0: the output was written.
+  - 2, a usage error: an unknown action or option, an option that the action does not use, a missing or wrong value,
+    a `--name` that the hash cannot keep, a text that is no key, a key of the wrong type (a GEOM key of `export-mesh`
+    and `add-ids`, `--key`, `--shape-key`, `--normals-key`), a GEOM key that `add-ids` gets twice, a `--names` value
+    that the file cannot hold, or an output that is an input or that the tool cannot tell from an input.
+  - 1: every other error. Examples: a file that does not exist (also a `--rigs` path), a file that cannot be read or is
+    too large, a package that is not valid, a GEOM that the package does not hold or cannot give, a mesh or bone file
+    that does not read, a build that the library refuses, a rig that is not found, an output that exists without
+    `--force`, and a run that you cancel.
 
 #### Keys and names
 
 - `--name` must not be empty and has only printable ASCII characters, because the hash does not keep another
   character, so two names can give one key. A name that does not fit is a usage error.
-- BGEO and BOND: type `0x067CAA11` or `0x0355E0A6`, group 0, instance the FNV-64 hash of the lower-case name with the
-  high bit set. `ts4tools hash my_morph --algorithm fnv64 --high-bit` prints the same value.
+- BGEO and BOND with `--name`: type `0x067CAA11` or `0x0355E0A6`, group 0, instance the FNV-64 hash of the lower-case
+  name with the high bit set. `ts4tools hash my_morph --algorithm fnv64 --high-bit` prints the same value.
+- BGEO and BOND with `--key`: the key as you give it, with its group and instance. Use it to replace a blend geometry
+  or a bone delta of the game for a test in the game. Its type must be `0x067CAA11` for `bgeo` and `0x0355E0A6` for
+  `bonedelta`. Give exactly one of `--name` and `--key`: both, or neither, is a usage error. The resource stores its
+  key inside its data too, and the command writes the key that you give there.
 - DMAP with `--name`: type `0xDB43E069`, group 0, and the instances are the FNV-64 hashes of the lower-case texts
   `<name>_Shape` and `<name>_Normals`, with the high bit set. This is the rule of MorphMaker for the maps of a modifier.
 - DMAP with `--shape-key` and `--normals-key`: use them to replace the maps of a game morph with the keys that it has.
@@ -2311,18 +2333,21 @@ the line of the MorphMaker form for each one.
 #### export-mesh
 
 `morph export-mesh <package> <out.obj|out.ms3d> <group>... [--names <name>[,..]] [--uv-set <n>] [--no-vertex-ids]
-[--rig <name>] [--game <folder>]` writes GEOMs of a package to a mesh file. The extension of the output gives the
+[--rig <name>] [--rigs <path>[,..]]` writes GEOMs of a package to a mesh file. The extension of the output gives the
 format.
 
 - Each `<group>` is one group of the file: a GEOM key, or GEOM keys joined with `+` (a body and a head). The export
-  joins the GEOMs of a group into one mesh, as MorphMaker does.
+  joins the GEOMs of a group into one mesh, as MorphMaker does. A key of another type is a usage error.
 - The groups are named `TS4Mesh_lod0` to `TS4Mesh_lod3` in order. `--names` gives other names. More than 4 groups
   need `--names`. The names carry `lod0` to `lod3` because the reader of a mesh file sorts the groups by the LOD in
   their names. A mesh with these names comes back in the order of the export. Each group is one LOD of a blend
-  geometry.
+  geometry. A name that the file cannot hold is a usage error that names `--names`, before the package is read: in
+  OBJ an empty name, a name with a space, a tab or a line break, or a name that two groups have; in MS3D a name of more
+  than 32 UTF-8 bytes or with a NUL char, or more than 256 groups; in both, half of a surrogate pair.
 - `--uv-set <n>` writes the texture coordinates of that set (default 0). A body mesh for `dmap` needs `--uv-set 1`.
 - An OBJ file holds the vertex IDs of the GEOMs as `#vid` lines when every GEOM has them. When one does not, a `note:`
-  line says so and the file has none. `--no-vertex-ids` writes none and gives no note.
+  line says so and the file has none. The note comes only when the export succeeds. `--no-vertex-ids` writes none and
+  gives no note.
 - An MS3D file needs `--rig`, the game rig of the mesh, and holds the bones of each vertex. `--rig` with an OBJ file
   and `--no-vertex-ids` with an MS3D file are usage errors.
 
@@ -2342,8 +2367,8 @@ copy of `<package>` with the numbered GEOMs.
 
 - The first GEOM starts at `--start` (default 0). Each next GEOM starts after the last ID of the GEOM before it.
   Vertices with the same position and normal get the same ID.
-- A GEOM that the tool refuses (a morph mesh, for example, or a key that is not a GEOM) stops the run before it writes
-  anything. A key that you give twice is a usage error.
+- A GEOM that the tool refuses (a morph mesh, for example) stops the run before it writes anything. A key that is not
+  a GEOM key, and a key that you give twice, are usage errors.
 - Stdout has one line for each GEOM and then the `Wrote` line.
 
 ```
@@ -2357,11 +2382,12 @@ The IDs go into the package, not into a mesh file. Run `export-mesh` on the numb
 
 #### bgeo
 
-`morph bgeo <base mesh> <morph mesh> --name <name> --output <new.package> [--package <package>] [--mirror]
-[--ignore-normals]` builds a blend geometry.
+`morph bgeo <base mesh> <morph mesh> (--name <name> | --key <key>) --output <new.package> [--package <package>]
+[--mirror] [--ignore-normals]` builds a blend geometry.
 
 - Each mesh file is OBJ or MS3D. The command tells them apart by their content (an MS3D file starts with
-  `MS3D000000`), so the extension does not matter.
+  `MS3D000000`), so the extension does not matter. A file that has no group or no face is no mesh, and the error
+  names it: `error: <file> is not an OBJ or MS3D mesh: it has no face`.
 - The base mesh needs vertex IDs. The morph mesh must hold each group of the base mesh, with the same number of
   vertices in each pair. Each group is one LOD, and a blend geometry holds 4 at most.
 - `--mirror` takes the change of each vertex with X below 0 from its mirror vertex on the positive side.
@@ -2398,8 +2424,9 @@ Wrote dmap.package: DB43E069:00000000:F39EE78C2A260E2A (shape), DB43E069:0000000
 
 #### bonedelta
 
-`morph bonedelta <edits.json> --name <name> --output <new.package> [--package <package>] [--unit degrees|radians]
-[--space local|global] [--rig <name>] [--game <folder>]` builds a bone delta from the bones of a JSON file.
+`morph bonedelta <edits.json> (--name <name> | --key <key>) --output <new.package> [--package <package>]
+[--unit degrees|radians] [--space local|global] [--rig <name>] [--rigs <path>[,..]]` builds a bone delta from the
+bones of a JSON file.
 
 - The defaults are radians and global space, as in MorphMaker. Global space turns the values of each bone by the
   rotation of its parent bone in the rig, so it needs `--rig`. A call with neither `--space local` nor `--rig` is a
@@ -2442,10 +2469,20 @@ Wrote bond.package: 0355E0A6:00000000:885D8E6A7E5A7430, 2 adjustments
 
 #### The rig
 
-`--rig` reads the rig from the packages of the game folder, in the order of the game (the same order as `blender`).
-The folder is `--game <folder>`, else `TS4TOOLS_GAME_DIR`, else the Steam library, the EA app entry or the default
-folder. A `note:` line on stderr names the rig and the folder. `--game` without `--rig` is a usage error. A rig that
-the game does not hold, or a `--game` that is no folder, is an error (exit 1).
+`--rig` names the rig. The search is the one of `blender export-rig`, with the same notes, warnings and errors:
+
+- The rig is looked for in each `--rigs` path in turn. A package file is read as it is. The packages of a folder are
+  read in the order of the game (`ClipHeader.package`, then `*DeltaBuild*.package`, then `*FullBuild*.package`, then
+  the others).
+- Without `--rigs`, the rig comes from the packages of the game folder, in the same order. The folder is
+  `TS4TOOLS_GAME_DIR`, else the Steam library, the EA app entry or the default folder. A `note:` line names it:
+  `note: rig auRig from the game folder <game> (TS4TOOLS_GAME_DIR)`. With `--rigs`, the game folder is not searched.
+- `--rigs` without `--rig` is a usage error. A `--rigs` path that does not exist is an error (exit 1), and so is a rig
+  that no searched package holds: `error: rig auRig (8EAF13DE:00000000:D057FCC534C1BCBB) not found in the game folder
+  <game>; give --rigs <path> or set TS4TOOLS_GAME_DIR`.
+- A package that cannot be read gets a `warning:` line, and the search goes on. An empty entry in a package of a folder
+  removes the rig there (a `note:` line says so). Data under the key of the rig that is no rig with bones stops the
+  run with an error that names the package.
 
 #### Workflow
 
@@ -2493,6 +2530,11 @@ The builders keep the differences that the library sections list (for example th
   real morph.
 - The command writes the morph resources only. It does not change a sculpt or a CAS part to point at them. Use the
   library for that (`SculptResource`).
+- A mesh file that the command reads has at most 512 MiB, and a bone file at most 16 MiB. The limit holds also for a
+  file that reports no length (a pipe): the command reads one byte past the limit at most and then stops with an
+  error that names the file.
+- `bgeo --key` and `bonedelta --key` were added for a test in the game. No resource that they wrote was loaded in the
+  game.
 
 ### extract / replace
 

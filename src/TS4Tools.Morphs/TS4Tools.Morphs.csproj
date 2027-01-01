@@ -23,7 +23,8 @@
   <ItemGroup>
     <InternalsVisibleTo Include="TS4Tools.Morphs.Tests" />
     <!-- The command-line tool (assembly ts4tools) builds from the same commit through a project reference, so it uses
-         the internal rules of this library (MorphNames, Ms3dRules.Id, MorphRigs.FindInAsync) and does not copy them. -->
+         the internal rules of this library (MorphNames, Ms3dRules.Id, MorphRigs.TryReadRig, GeomMeshExporter.CheckGroupNames)
+         and does not copy them. -->
     <InternalsVisibleTo Include="ts4tools" />
   </ItemGroup>
 
@@ -33,7 +34,7 @@
          lowest version only, so a later TS4Tools.Core that changes its internal class would break this assembly at
          run time. The file uses public members of Core only. The constant gives this copy the namespace
          TS4Tools.Morphs.FileTable, so that a project that sees the internals of Core and of this project (the
-         command-line tool, when it gets a morph command) finds no two types with one full name. -->
+         command-line tool, which has a morph command) finds no two types with one full name. -->
     <Compile Include="..\TS4Tools.Core\FileTable\GamePackages.cs" Link="FileTable\GamePackages.cs" />
   </ItemGroup>
 

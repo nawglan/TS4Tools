@@ -72,8 +72,8 @@ public class BlenderCommandTests
     {
         using var scratch = new Scratch();
 
-        BlenderCommand.NoGameFolder(null).Should().Be("no game folder was found");
-        BlenderCommand.NoGameFolder(scratch.Root).Should().Be(
+        PackageSearch.NoGameFolder(null).Should().Be("no game folder was found");
+        PackageSearch.NoGameFolder(scratch.Root).Should().Be(
             $"no game folder was found: TS4TOOLS_GAME_DIR names {scratch.Root}, which has no Data/Client/ClientFullBuild0.package");
     }
 

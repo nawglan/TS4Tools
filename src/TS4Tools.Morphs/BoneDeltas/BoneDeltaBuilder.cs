@@ -293,8 +293,27 @@ public static class BoneDeltaBuilder
     /// <exception cref="ArgumentException">An adjustment is null, or there are more than 10,000 adjustments, which the
     /// BOND reader refuses.</exception>
     // Source: MakeBoneDelta.cs lines 282-290 and BOND.cs lines 90-94 (a new BOND: one public key, no adjustment)
-    public static RcolResource Build(ulong instance, IEnumerable<SlotAdjustment> adjustments)
+    public static RcolResource Build(ulong instance, IEnumerable<SlotAdjustment> adjustments) =>
+        Build(new ResourceKey(BondBlock.TypeId, 0, instance), adjustments);
+
+    /// <summary>
+    /// A new BOND resource with a key of any group and instance, with the adjustments. Planned difference from legacy:
+    /// MorphMaker gives a new BOND group 0 (MakeBoneDelta.cs lines 282-290). A key of another group lets a new BOND take
+    /// the place of a BOND of the game (or of a mod) with the key that it has, for a test in the game.
+    /// </summary>
+    /// <param name="key">The key. Its type must be 0x0355E0A6 (<see cref="BondBlock.TypeId"/>). The BOND stores the key
+    /// as its one public key and as the key of its block, so the data has this key too.</param>
+    /// <param name="adjustments">The adjustments, in their order. The BOND holds copies of them.</param>
+    /// <returns>The BOND with the key, in the form of <see cref="Build(ulong, IEnumerable{SlotAdjustment})"/>.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="adjustments"/> is null.</exception>
+    /// <exception cref="ArgumentException">The key is not of the BOND type, an adjustment is null, or there are more
+    /// than 10,000 adjustments, which the BOND reader refuses.</exception>
+    // Source: MakeBoneDelta.cs lines 282-290 and BOND.cs lines 90-94 (a new BOND: one public key, no adjustment)
+    public static RcolResource Build(ResourceKey key, IEnumerable<SlotAdjustment> adjustments)
     {
+        if (key.ResourceType != BondBlock.TypeId)
+            throw MessageText.ArgumentError(
+                $"The key has the type 0x{key.ResourceType:X8}, and a BOND has the type 0x{BondBlock.TypeId:X8}.", nameof(key));
         ArgumentNullException.ThrowIfNull(adjustments);
         var copies = new List<SlotAdjustment>();
         foreach (var adjustment in adjustments)
@@ -318,7 +337,7 @@ public static class BoneDeltaBuilder
 
         // A new BOND resource is already complete: the ContexData layout of MorphMaker, version 3, one public key that
         // is the key of the resource, and one empty BondBlock of body version 1 (RcolResource.InitializeDefaults).
-        var resource = new RcolResource(new ResourceKey(BondBlock.TypeId, 0, instance), ReadOnlyMemory<byte>.Empty);
+        var resource = new RcolResource(key, ReadOnlyMemory<byte>.Empty);
         var block = (BondBlock)resource.Chunks[0].Block;
         block.Adjustments.AddRange(copies);
         resource.MarkChanged();

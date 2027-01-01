@@ -62,6 +62,13 @@ internal sealed record CliContext(TextWriter Out, RedactingTextWriter Err, Cance
     /// </summary>
     public Action<string>? AfterSimDataRead { get; init; }
 
+    /// <summary>
+    /// Test seam: runs with the path of the output when <c>morph</c> has written all of it under its temporary name,
+    /// just before the rename to the output. A test throws or cancels the run there, when the temporary file exists.
+    /// Null (the program) runs nothing. A field of the context, not a static, because the tests run in parallel.
+    /// </summary>
+    public Action<string>? BeforeOutputRename { get; init; }
+
     public void Warn(string message) => Err.WriteLine("warning: " + message);
 }
 

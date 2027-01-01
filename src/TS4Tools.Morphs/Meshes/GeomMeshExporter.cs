@@ -94,7 +94,7 @@ public static class GeomMeshExporter
     {
         ArgumentNullException.ThrowIfNull(groups);
         CheckUvSet(uvSet);
-        CheckObjNames(groups);
+        CheckGroupNames(NamesOf(groups), ms3d: false);
 
         var mesh = new ObjMesh();
         int vertexOffset = 1;
@@ -146,7 +146,7 @@ public static class GeomMeshExporter
         ArgumentNullException.ThrowIfNull(groups);
         ArgumentNullException.ThrowIfNull(rig);
         CheckUvSet(uvSet);
-        CheckMs3dNames(groups);
+        CheckGroupNames(NamesOf(groups), ms3d: true);
 
         // Source: legacy_references/TS4MorphMaker/src/MS3D.cs lines 427-437
         // Each kept bone with its number in the rig, counted from 1, for the messages.
@@ -494,48 +494,75 @@ public static class GeomMeshExporter
             throw new ArgumentOutOfRangeException(nameof(uvSet), MessageText.Format($"The UV set index is {uvSet}, but it must be 0 or more (0 is the first set)."));
     }
 
-    private static void CheckObjNames(IReadOnlyList<GeomMeshGroup> groups)
+    /// <summary>The names of the groups, after a check that no group is null.</summary>
+    private static string[] NamesOf(IReadOnlyList<GeomMeshGroup> groups)
+    {
+        var names = new string[groups.Count];
+        for (int g = 0; g < groups.Count; g++)
+            names[g] = (groups[g] ?? throw MessageText.ArgumentError($"Group {g + 1} is null.", nameof(groups))).Name;
+        return names;
+    }
+
+    /// <summary>
+    /// Refuses group names that the file cannot hold: the rules of <see cref="ToObj"/> (<paramref name="ms3d"/> false)
+    /// or of <see cref="ToMs3d"/> (true). The exports call it, and so does a caller that checks names before it reads
+    /// any GEOM (the <c>morph export-mesh</c> command of the CLI checks its option <c>--names</c> with it), so that
+    /// the rules exist one time.
+    /// </summary>
+    /// <param name="names">The names of the groups, in file order.</param>
+    /// <param name="ms3d">True for an MS3D file, false for an OBJ file.</param>
+    /// <exception cref="ArgumentException">A name cannot be written, or (MS3D) there are more than
+    /// <see cref="Ms3dRules.MaxGroups"/> groups. The parameter name is <c>groups</c>.</exception>
+    internal static void CheckGroupNames(IReadOnlyList<string> names, bool ms3d)
+    {
+        if (ms3d)
+            CheckMs3dNames(names);
+        else
+            CheckObjNames(names);
+    }
+
+    private static void CheckObjNames(IReadOnlyList<string> names)
     {
         var numberOf = new Dictionary<string, int>(StringComparer.Ordinal);
-        for (int g = 0; g < groups.Count; g++)
+        for (int g = 0; g < names.Count; g++)
         {
             int number = g + 1;
-            var group = groups[g] ?? throw MessageText.ArgumentError($"Group {number} is null.", nameof(groups));
-            if (group.Name.Length == 0)
-                throw MessageText.ArgumentError($"The name of group {number} is empty, which an OBJ group name cannot be.", nameof(groups));
-            if (group.Name.AsSpan().IndexOfAny(" \t\r\n") >= 0)
+            string name = names[g];
+            if (name.Length == 0)
+                throw MessageText.ArgumentError($"The name of group {number} is empty, which an OBJ group name cannot be.", "groups");
+            if (name.AsSpan().IndexOfAny(" \t\r\n") >= 0)
                 throw MessageText.ArgumentError(
-                    $"The name of {MessageText.Group(number, group.Name)} has a space, a tab or a line break, which an OBJ group name cannot have.",
-                    nameof(groups));
-            int surrogate = MessageText.LoneSurrogateIndex(group.Name);
+                    $"The name of {MessageText.Group(number, name)} has a space, a tab or a line break, which an OBJ group name cannot have.",
+                    "groups");
+            int surrogate = MessageText.LoneSurrogateIndex(name);
             if (surrogate >= 0)
-                throw SurrogateError(surrogate, "an OBJ file", nameof(groups), $"The name of group {number}");
-            if (!numberOf.TryAdd(group.Name, number))
+                throw SurrogateError(surrogate, "an OBJ file", "groups", $"The name of group {number}");
+            if (!numberOf.TryAdd(name, number))
                 throw MessageText.ArgumentError(
-                    $"{Capital(MessageText.Group(number, group.Name))} has the name of group {numberOf[group.Name]}; the groups of an OBJ file need different names.",
-                    nameof(groups));
+                    $"{Capital(MessageText.Group(number, name))} has the name of group {numberOf[name]}; the groups of an OBJ file need different names.",
+                    "groups");
         }
     }
 
-    private static void CheckMs3dNames(IReadOnlyList<GeomMeshGroup> groups)
+    private static void CheckMs3dNames(IReadOnlyList<string> names)
     {
-        if (groups.Count > Ms3dRules.MaxGroups)
+        if (names.Count > Ms3dRules.MaxGroups)
             throw MessageText.ArgumentError(
-                $"There are {groups.Count} groups, but an MS3D triangle names its group in one byte, so at most {Ms3dRules.MaxGroups}.",
-                nameof(groups));
-        for (int g = 0; g < groups.Count; g++)
+                $"There are {names.Count} groups, but an MS3D triangle names its group in one byte, so at most {Ms3dRules.MaxGroups}.",
+                "groups");
+        for (int g = 0; g < names.Count; g++)
         {
             int number = g + 1;
-            var group = groups[g] ?? throw MessageText.ArgumentError($"Group {number} is null.", nameof(groups));
-            int surrogate = MessageText.LoneSurrogateIndex(group.Name);
+            string name = names[g];
+            int surrogate = MessageText.LoneSurrogateIndex(name);
             if (surrogate >= 0)
-                throw SurrogateError(surrogate, "an MS3D group name", nameof(groups), $"The name of group {number}");
-            int nul = group.Name.IndexOf('\0', StringComparison.Ordinal);
+                throw SurrogateError(surrogate, "an MS3D group name", "groups", $"The name of group {number}");
+            int nul = name.IndexOf('\0', StringComparison.Ordinal);
             if (nul >= 0)
-                throw NulError(nul, "an MS3D group", nameof(groups), $"The name of {MessageText.Group(number, group.Name)}");
-            int bytes = Encoding.UTF8.GetByteCount(group.Name);
+                throw NulError(nul, "an MS3D group", "groups", $"The name of {MessageText.Group(number, name)}");
+            int bytes = Encoding.UTF8.GetByteCount(name);
             if (bytes > Ms3dText.NameSize)
-                throw TooLongError(bytes, "an MS3D group", nameof(groups), $"The name of {MessageText.Group(number, group.Name)}");
+                throw TooLongError(bytes, "an MS3D group", "groups", $"The name of {MessageText.Group(number, name)}");
         }
     }
 }
