@@ -52,7 +52,7 @@ internal static class MorphBoneFile
         }
         catch (JsonException ex)
         {
-            throw new CliException($"{path}: not valid JSON{JsonErrorText.Place(ex)}: {JsonErrorText.Text(ex, context.Redactor.Redact(ex.Message))}");
+            throw new CliException($"{path}: not valid JSON{JsonErrorText.Place(ex)}: {JsonErrorText.Text(ex, context.Redactor)}");
         }
     }
 

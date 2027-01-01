@@ -102,7 +102,7 @@ internal static class PackCommand
         string manifestPath = Path.Combine(fullDir, PackageManifest.FileName);
         string resourcesDir = Path.Combine(fullDir, PackageManifest.ResourcesDirectory);
         PackageManifest? manifest = File.Exists(manifestPath)
-            ? await PackageManifest.ReadAsync(manifestPath, ct).ConfigureAwait(false)
+            ? await PackageManifest.ReadAsync(manifestPath, context.Redactor, ct).ConfigureAwait(false)
             : null;
         if (manifest is null && !Directory.Exists(resourcesDir))
             throw new CliException($"{dir} has neither {PackageManifest.FileName} nor a {PackageManifest.ResourcesDirectory}/ directory");

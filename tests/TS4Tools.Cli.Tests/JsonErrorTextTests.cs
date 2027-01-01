@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using TS4Tools.Privacy;
 using Xunit;
 
 namespace TS4Tools.Cli.Tests;
@@ -67,15 +68,55 @@ public class JsonErrorTextTests
         File.Exists(scratch.PathOf("o.package")).Should().BeFalse();
     }
 
+    [Theory]
+    [InlineData("pack")]
+    [InlineData("bonedelta")]
+    public async Task APathOfTheProfileFolder_AcrossTheCut_ShowsNoPartOfTheFolder(string command)
+    {
+        // A bad literal makes the reader quote the file after it. For each pad, the cut at char 200 of the message
+        // falls inside the name of the profile folder, so a redactor that runs after the cut finds no whole folder and
+        // leaves the first chars of its name on stderr. The folder does not have to exist.
+        using var scratch = new Scratch();
+        string profile = Path.Combine(Path.GetPathRoot(scratch.Root)!, "profile-of-a-user-with-a-long-name");
+        var redactor = new PathRedactor(profile, null, PathRules.Current);
+        Directory.CreateDirectory(scratch.PathOf("dir", "resources"));
+        string name = Path.GetFileName(profile);
+        for (int shown = 7; shown < name.Length; shown += 3)
+        {
+            // The message is: ' n u l, the pad, a space, the profile folder. The cut leaves `shown` chars of the name.
+            int pad = JsonErrorText.MaxTextChars - "'nul ".Length - (profile.Length - name.Length) - shown;
+            pad.Should().BePositive();
+            string quoted = "nul" + new string('x', pad) + " " + profile + "/Mods/a.package";
+            string file;
+            string[] args;
+            if (command == "pack")
+            {
+                file = scratch.PathOf("dir", "manifest.json");
+                File.WriteAllText(file, "{ \"formatVersion\": " + quoted + " }");
+                args = ["pack", scratch.PathOf("dir"), scratch.PathOf("o.package")];
+            }
+            else
+            {
+                file = MorphCommandTests.WriteJson(scratch, "{ \"bones\": " + quoted + " }");
+                args = ["morph", "bonedelta", file, "--name", "n", "--space", "local", "--output", scratch.PathOf("o.package")];
+            }
+
+            var run = await CliRunner.RunAsync(redactor, args);
+
+            run.ExitCode.Should().Be(ExitCodes.Failure, run.Err);
+            run.Err.Should().Contain("JSON (line 1, byte ").And.Contain("'nulxxx");
+            run.Err.Should().NotContain(name[..6], $"the cut leaves {shown} chars of the name");
+        }
+    }
+
     [Fact]
     public void Text_CutsALongMessage_NotInsideASurrogatePair()
     {
-        var ex = new System.Text.Json.JsonException("m");
         string message = new string('a', JsonErrorText.MaxTextChars - 1) + "\U0001F600" + "b";
 
-        string text = JsonErrorText.Text(ex, message);
+        string text = JsonErrorText.Text(new System.Text.Json.JsonException(message), PathRedactor.None);
 
         text.Should().Be(new string('a', JsonErrorText.MaxTextChars - 1) + "...");
-        JsonErrorText.Place(ex).Should().BeEmpty("an exception with no place gives none");
+        JsonErrorText.Place(new System.Text.Json.JsonException(message)).Should().BeEmpty("an exception with no place gives none");
     }
 }

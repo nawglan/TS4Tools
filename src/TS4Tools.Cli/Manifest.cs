@@ -2,6 +2,7 @@
 // Source: legacy_references/Sims4Tools/s4pi/Package/ResourceIndexEntry.cs lines 51-130 (index entry fields recorded per resource)
 
 using TS4Tools.Package;
+using TS4Tools.Privacy;
 
 namespace TS4Tools.Cli;
 
@@ -55,7 +56,8 @@ internal sealed class PackageManifest
         AllowTrailingCommas = true,
     };
 
-    public static async Task<PackageManifest> ReadAsync(string path, CancellationToken cancellationToken)
+    public static async Task<PackageManifest> ReadAsync(string path, PathRedactor redactor,
+        CancellationToken cancellationToken)
     {
         await using var stream = File.OpenRead(path);
         PackageManifest? manifest;
@@ -69,7 +71,7 @@ internal sealed class PackageManifest
             // The place counts from 1, and the text has no place of the reader (JsonErrorText). Up to 0.7.0 the line
             // held the message of the reader as it is, with its place counted from 0.
             throw new CliException(
-                $"{path}: invalid manifest JSON{JsonErrorText.Place(ex)}: {JsonErrorText.Text(ex, ex.Message)}");
+                $"{path}: invalid manifest JSON{JsonErrorText.Place(ex)}: {JsonErrorText.Text(ex, redactor)}");
         }
         if (manifest is null)
             throw new CliException($"{path}: empty manifest");

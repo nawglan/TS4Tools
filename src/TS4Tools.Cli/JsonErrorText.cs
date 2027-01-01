@@ -2,6 +2,8 @@
 // that a user writes or edits by hand: the manifest of 'pack' (Manifest.cs) and the bone file of 'morph bonedelta'
 // (MorphBoneFile.cs).
 
+using TS4Tools.Privacy;
+
 namespace TS4Tools.Cli;
 
 /// <summary>
@@ -26,25 +28,29 @@ internal static class JsonErrorText
         : "";
 
     /// <summary>
-    /// <paramref name="message"/> without the place that the reader adds at its end (<see cref="Place"/> gives the
-    /// place), without the advice to change the reader options, and cut after <see cref="MaxTextChars"/> chars.
+    /// The message of <paramref name="ex"/> after <paramref name="redactor"/>, without the place that the reader adds
+    /// at its end (<see cref="Place"/> gives the place), without the advice to change the reader options, and with at
+    /// most its first <see cref="MaxTextChars"/> chars, then <c>...</c>.
     /// </summary>
-    /// <param name="ex">The exception. Its place and its path give the exact text that the reader added.</param>
-    /// <param name="message">
-    /// The message of <paramref name="ex"/>, as it is or after the redactor. Only the end that the reader added is
-    /// removed, and only when it is there exactly, so a text of the file inside the message is never taken for it.
-    /// </param>
-    public static string Text(JsonException ex, string message)
+    /// <remarks>
+    /// The redactor runs here, before the cut, and no caller passes the message: a message about a bad literal quotes
+    /// the file, which can hold a path of the profile folder (the source path in a manifest of <c>unpack --type</c>),
+    /// and a redactor that runs after the cut does not find a path that the cut left in part. Only the end that the
+    /// reader added is removed, and only when it is there exactly, so a text of the file inside the message is never
+    /// taken for it.
+    /// </remarks>
+    public static string Text(JsonException ex, PathRedactor redactor)
     {
-        string text = message;
+        string text = redactor.Redact(ex.Message);
         if (ex.LineNumber is long line && ex.BytePositionInLine is long at)
         {
             // Source of the form: System.Text.Json adds " LineNumber: {n} | BytePositionInLine: {m}." to a message of
             // the reader, and " Path: {path} | LineNumber: {n} | BytePositionInLine: {m}." to one of the serializer.
             text = WithoutEnd(text, string.Create(CultureInfo.InvariantCulture,
                 $" LineNumber: {line} | BytePositionInLine: {at}."));
+            // The path holds property names of the file, so it can be a text that the redactor changed.
             if (ex.Path is not null)
-                text = WithoutEnd(text, $" Path: {ex.Path} |");
+                text = WithoutEnd(WithoutEnd(text, $" Path: {ex.Path} |"), $" Path: {redactor.Redact(ex.Path)} |");
         }
         text = WithoutEnd(text.TrimEnd(), Advice);
         if (text.Length <= MaxTextChars)
