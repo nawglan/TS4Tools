@@ -557,6 +557,11 @@ ts4tools blender check
 ts4tools blender export [<package>] <clip> <out.blend> [--rig <name|key>] [--rigs <path>[,..]] [--force]
 ts4tools blender export-rig <rig> <out.blend> [--rigs <path>[,..]] [--force]
 ts4tools blender import <in.blend> <package> <clip> --output <new.package> [--base <path>[,..]] [--name <clip name>] [--action <name>] [--armature <object>] [--keep-ik] [--force]
+ts4tools morph export-mesh <package> <out.obj|out.ms3d> <group>... [--names <name>[,..]] [--uv-set <n>] [--no-vertex-ids] [--rig <name|key>] [--rigs <path>[,..]] [--force]
+ts4tools morph add-ids <package> <key>... --output <new.package> [--start <n>] [--force]
+ts4tools morph bgeo <base mesh> <morph mesh> (--name <name> | --key <key>) --output <new.package> [--package <package>] [--mirror] [--ignore-normals] [--force]
+ts4tools morph dmap <base.obj> <morph.obj> (--name <name> | --shape-key <key> --normals-key <key>) --output <new.package> [--package <package>] [--robe-base <obj> --robe-morph <obj>] [--species <s>] [--age-gender <f>[,..]] [--physique <p>] [--size draft|final] [--ignore-normals] [--no-robe-copy-of-skin] [--no-compress] [--force]
+ts4tools morph bonedelta <edits.json> (--name <name> | --key <key>) --output <new.package> [--package <package>] [--unit degrees|radians] [--space local|global] [--rig <name|key>] [--rigs <path>[,..]] [--force]
 ```
 
 `<key>` accepts every `ResourceKey.Parse` form (for example `0x220557DA-0x00000000-0x00000000DEADBEEF`). It also
@@ -739,7 +744,7 @@ Classifies every resource in each package (or every `*.package` under a director
 | `repaired-read` | the stored zlib stream had a wrong checksum or was shorter than the index size (the missing bytes are zeros), and the wrapper handled the repaired data. The file is damaged. Replacing the resource, changing its compression label (`SetCompression`), or `unpack` then `pack`, stores the repaired data with a correct checksum; a save that does not touch the entry keeps the damaged stream. Not a problem for the exit code, not counted as `ok`. A resource with a problem keeps its class and gets the note in its detail. Types without a wrapper are not read, so they are not checked |
 
 Exit code is 1 when any resource is `unwrapped`, `unsupported-version`, `parse-error` or `roundtrip-mismatch`, or a package fails to open (`empty`, `legacy-normalized` and `repaired-read` do not count). `--json f` and `--markdown f` write reports. The JSON report has `hasProblems` and `problemResources` at the top level and `problemResources` for each type; read these, and do not work out the problem classes from the class names, because a later version can add a class. `hasProblems` is the exit code: it is true when `problemResources` is above zero or `failedPackages` is not empty, so a gate on `problemResources` alone misses a package that failed to open. The detail of a `legacy-normalized` sample names the field (for example `STBL string data length`). `--parallel N` sets package-level parallelism, `--types 0x..` restricts types.
-The console output and the reports of `scan` do not show the user profile folder: it is shown as `~` (on Windows `%USERPROFILE%`, which Explorer and `cmd` expand), and a Documents folder outside the profile as `{Documents}`. On Windows the short form of the profile folder (`C:\Users\JOHNSM~1` for `C:\Users\John Smith`) is hidden too. On every system the path that the profile folder leads to through a symbolic link or a junction is hidden too, with the same token: with `/home` a link to `/var/home` (Fedora Silverblue), `/var/home/<name>` shows as `~`, and on macOS a folder below `/var` also hides its `/private/var` form. The path that the Documents folder leads to is hidden in the same way: it shows as `{Documents}` when it is outside the profile, so with `~/Documents` a link to `/data/docs`, `/data/docs/x` shows as `{Documents}/x`. The tool does not read the file system for a folder whose path text is a network or device path (one that starts with two separators, or a separator and `?`). It does read a folder on a mounted share with a plain path, and a link that leads to a share, so a share that does not answer can delay the start of a command. When the tool cannot read a link (for example no permission), the path behind it is not hidden, and no warning says so. A combining mark after a folder name is part of the name, so `/home/jose` is not hidden in `/home/jose` followed by U+0301 (the folder `josé` of another account, in decomposed form). These forms stay as they are, because the tool compares text and knows only the profile of the user that runs it: a path through another link to the profile (`/tmp/alias/<name>` with `/tmp/alias` a link to `/home`, outside `scan`), another Unicode form (NFC or NFD) of a name on macOS, a percent-encoded file URI, a relative path, the account name as a folder name outside the profile and Documents folders (`D:\<name>\Mods`), the folder of another account, and the macOS form `/System/Volumes/Data/Users/<name>`. Look at a line before you paste it. A message shows each scanned path as the name that `roots` in the report has. Every line that a command writes to stderr (errors, warnings and progress) does the same, so you can paste it into an issue. The other output on stdout shows paths as they are, because scripts read it. When the tool cannot build its full list of folders to hide, it writes one `warning:` line on stderr at the start of the run, also with `scan --quiet`. The line says if that run hides only the plain form of the profile folder, or no folder. No known input causes this state, and the line asks you to report it. A profile folder that is a file system root (for example `HOME=/`) has nothing to hide, and it gives no warning when the tool can build its list. A tool of your own that uses `PathRedactor.Default` gets no sign of this state. `TS4Tools.Privacy.PathRedactor` (in `TS4Tools.Core`) does this replacement for your own tools: `PathRedactor.Default.Redact(text)` or `PathRedactor.Default.RedactMessage(exception)` gives the text without the profile folder of the user that runs the tool. The application uses it for its error text, and for a path in a status line or dialog that reports a failure. When two `scan` roots have the same name (`scan /a/Mods /b/Mods`), the second one gets the name `Mods#2`, a third one `Mods#3`, and so on, in command-line order. For a root name that ends in `.package`, the number goes before the extension: `scan /a/x.package /b/x.package` gives `x.package` and `x#2.package`. The token that the report uses for a hidden folder stands only for that folder: `~` on Linux and macOS, `%USERPROFILE%` on Windows, and `{Documents}` for a Documents folder outside the profile. A root that is a hidden folder gets its token in any command-line order, and a real folder whose name is the token gets a number: `scan /tmp/~` gives the root name `~#2`. This name is in `roots`, at the start of the package paths and in the messages. The report lists packages in the ordinal order of their paths, so the packages of `Mods#2` come before the packages of `Mods`. The JSON report has `rootDetails` right after `roots`: one object per root, in the same order, for example `{ "name": "Mods#2", "pathArguments": [2], "generatedName": true }`. `pathArguments` holds the positions of the paths that name this root. A position is 1-based among the path arguments, and options do not count. `generatedName` is true when `scan` added a number to the name. When a root has a generated name, the Markdown report states the numbering rule in one sentence. A root that is given two times is scanned once and listed once. Its `pathArguments` holds both positions, and `scan` writes one line on stderr for the path that it does not keep, also with `--quiet` and before the scan starts: `warning: scan: path 2 is the same folder as path 1 (root 'Mods') and is scanned one time` (`the same file` when the root is a package file). The line holds no typed path. `scan` decides from the file system if two arguments name one folder or file. `Mods` and `./Mods`, a symbolic link and its target, two letter cases on a file system that ignores case, and a Windows short name of an existing folder and its long name are one root. Two folders that differ only in letter case on a case-sensitive file system are two roots. The root keeps the first spelling that is a hidden folder, else the first spelling above a hidden folder, else the first spelling. So `scan /tmp/home-link ~` names the root `~`, and `scan /tmp/alias /home` (where `/tmp/alias` is a link to `/home`) keeps `/home`, so a package in the profile folder has a path that starts with `~/`. A root that is a symbolic link keeps its own name in `roots`, in the package paths and in the messages. The exception is a link to a hidden folder, which takes the folder's token. With `/tmp/p` a link to `/home/al`, `scan /tmp/p` names the root `~`. A hidden folder below a root that is a symbolic link shows as its token too: with `/tmp/alias` a link to `/home`, `scan /tmp/alias` gives `~/Mods/x.package`. Limits: a hard link to a package file counts as another file. When `scan` cannot list the parent folder of a root, it does not match another letter case of the root's name. When one root is below another root, a package goes to the deepest root that holds it, in any command-line order. So `scan /a /a/Mods` shows `/a/Mods/x.package` as `Mods/x.package`, in its package path and in its messages. A package file given as a root is the deepest root of that file: `scan /a /a/x.package` shows it as `x.package`.
+The console output and the reports of `scan` do not show the user profile folder: it is shown as `~` (on Windows `%USERPROFILE%`, which Explorer and `cmd` expand), and a Documents folder outside the profile as `{Documents}`. On Windows the short form of the profile folder (`C:\Users\JOHNSM~1` for `C:\Users\John Smith`) is hidden too. On every system the path that the profile folder leads to through a symbolic link or a junction is hidden too, with the same token: with `/home` a link to `/var/home` (Fedora Silverblue), `/var/home/<name>` shows as `~`, and on macOS a folder below `/var` also hides its `/private/var` form. The path that the Documents folder leads to is hidden in the same way: it shows as `{Documents}` when it is outside the profile, so with `~/Documents` a link to `/data/docs`, `/data/docs/x` shows as `{Documents}/x`. The tool does not read the file system for a folder whose path text is a network or device path (one that starts with two separators, or a separator and `?`). It does read a folder on a mounted share with a plain path, and a link that leads to a share, so a share that does not answer can delay the start of a command. When the tool cannot read a link (for example no permission), the path behind it is not hidden, and no warning says so. A combining mark after a folder name is part of the name, so `/home/jose` is not hidden in `/home/jose` followed by U+0301 (the folder `josé` of another account, in decomposed form). These forms stay as they are, because the tool compares text and knows only the profile of the user that runs it: a path through another link to the profile (`/tmp/alias/<name>` with `/tmp/alias` a link to `/home`, outside `scan`), another Unicode form (NFC or NFD) of a name on macOS, a percent-encoded file URI, a path in the escaped form of a JSON file (`\\` for `\`, `\u00E9` for a letter outside ASCII: the error of `pack` for a `manifest.json` that is not valid JSON can quote such a path from the file), a relative path, the account name as a folder name outside the profile and Documents folders (`D:\<name>\Mods`), the folder of another account, and the macOS form `/System/Volumes/Data/Users/<name>`. Look at a line before you paste it. A message shows each scanned path as the name that `roots` in the report has. Every line that a command writes to stderr (errors, warnings and progress) does the same, so you can paste it into an issue. The other output on stdout shows paths as they are, because scripts read it. No line that a command writes to stderr holds a raw control character (category Cc, for example CR, LF, TAB or ESC), a format character (category Cf, for example U+202E or U+200B) other than U+200C and U+200D, U+2028, U+2029 or a lone surrogate. A name, a path or a value from a file or the command line shows such a character as an escape: `\r`, `\n`, `\t`, `\uXXXX`, or `\UXXXXXXXX` above U+FFFF. So a name cannot start a false line or drive a terminal. The lines that can hold such a text are the `error:`, `warning:` and `note:` lines of every command, the `added:` and `replaced:` lines of `pack`, the tuning line of a refused `asm` edit, the lines of Blender's output that `blender` shows after an error, the `Extracted` line that `extract` writes to stderr when its file is standard output, and the `Wrote` line that `simdata update` writes to stderr. The other lines on stderr (for example the help that `ts4tools` with no argument writes, the line `Run 'ts4tools --help' for usage.`, the progress line of `scan` and the summary lines of `simdata`) hold only text of the tool and numbers. A backslash, U+200C and U+200D in a name stay as they are in most lines. A message that quotes or checks a value can show them in escaped form (`\\`, `\u200C`, `\u200D`). Two examples: `error: package not found: a\b`, and `error: --size must be draft or final: 'a\\b'`. The form is not part of the contract, so a script must not take a name from a line of stderr: it reads stdout, the `--json` output or the file system. When the tool cannot build its full list of folders to hide, it writes one `warning:` line on stderr at the start of the run, also with `scan --quiet`. The line says if that run hides only the plain form of the profile folder, or no folder. No known input causes this state, and the line asks you to report it. A profile folder that is a file system root (for example `HOME=/`) has nothing to hide, and it gives no warning when the tool can build its list. A tool of your own that uses `PathRedactor.Default` gets no sign of this state. `TS4Tools.Privacy.PathRedactor` (in `TS4Tools.Core`) does this replacement for your own tools: `PathRedactor.Default.Redact(text)` or `PathRedactor.Default.RedactMessage(exception)` gives the text without the profile folder of the user that runs the tool. The application uses it for its error text, and for a path in a status line or dialog that reports a failure. When two `scan` roots have the same name (`scan /a/Mods /b/Mods`), the second one gets the name `Mods#2`, a third one `Mods#3`, and so on, in command-line order. For a root name that ends in `.package`, the number goes before the extension: `scan /a/x.package /b/x.package` gives `x.package` and `x#2.package`. The token that the report uses for a hidden folder stands only for that folder: `~` on Linux and macOS, `%USERPROFILE%` on Windows, and `{Documents}` for a Documents folder outside the profile. A root that is a hidden folder gets its token in any command-line order, and a real folder whose name is the token gets a number: `scan /tmp/~` gives the root name `~#2`. This name is in `roots`, at the start of the package paths and in the messages. The report lists packages in the ordinal order of their paths, so the packages of `Mods#2` come before the packages of `Mods`. The JSON report has `rootDetails` right after `roots`: one object per root, in the same order, for example `{ "name": "Mods#2", "pathArguments": [2], "generatedName": true }`. `pathArguments` holds the positions of the paths that name this root. A position is 1-based among the path arguments, and options do not count. `generatedName` is true when `scan` added a number to the name. When a root has a generated name, the Markdown report states the numbering rule in one sentence. A root that is given two times is scanned once and listed once. Its `pathArguments` holds both positions, and `scan` writes one line on stderr for the path that it does not keep, also with `--quiet` and before the scan starts: `warning: scan: path 2 is the same folder as path 1 (root 'Mods') and is scanned one time` (`the same file` when the root is a package file). The line holds no typed path. `scan` decides from the file system if two arguments name one folder or file. `Mods` and `./Mods`, a symbolic link and its target, two letter cases on a file system that ignores case, and a Windows short name of an existing folder and its long name are one root. Two folders that differ only in letter case on a case-sensitive file system are two roots. The root keeps the first spelling that is a hidden folder, else the first spelling above a hidden folder, else the first spelling. So `scan /tmp/home-link ~` names the root `~`, and `scan /tmp/alias /home` (where `/tmp/alias` is a link to `/home`) keeps `/home`, so a package in the profile folder has a path that starts with `~/`. A root that is a symbolic link keeps its own name in `roots`, in the package paths and in the messages. The exception is a link to a hidden folder, which takes the folder's token. With `/tmp/p` a link to `/home/al`, `scan /tmp/p` names the root `~`. A hidden folder below a root that is a symbolic link shows as its token too: with `/tmp/alias` a link to `/home`, `scan /tmp/alias` gives `~/Mods/x.package`. Limits: a hard link to a package file counts as another file. When `scan` cannot list the parent folder of a root, it does not match another letter case of the root's name. When one root is below another root, a package goes to the deepest root that holds it, in any command-line order. So `scan /a /a/Mods` shows `/a/Mods/x.package` as `Mods/x.package`, in its package path and in its messages. A package file given as a root is the deepest root of that file: `scan /a /a/x.package` shows it as `x.package`.
 `scripts/scan-unsupported.sh [gameDir]` runs a scan over the game install (read-only) and writes `docs/unsupported-resources.md`.
 
 #### Game folders
@@ -1822,7 +1827,7 @@ What it does:
 - `GeomVertexIds.AddIdNumbers` is the vertex-ID tool: it gives each vertex of a base GEOM a vertex ID. It uses
   `GeomBlock.AddVertexIds()` to add the vertex ID entry to a GEOM that has none.
 
-What it does not do yet: there is no `ts4tools` command (issue #143) and no user interface. A `MorphMesh` is the
+What it does not do: it has no user interface. `ts4tools morph` uses it (section "morph"). A `MorphMesh` is the
 input of the blend geometry builder (next section). The sample below has no test, because it needs the game: it was run
 once as a script against `ClientFullBuild0.package` of the game, on a copy. The samples of the next section run in
 `tests/TS4Tools.Morphs.Tests/DocSamplesTests.cs`, because `TS4Tools.Core.Tests` does not reference `TS4Tools.Morphs`.
@@ -2011,7 +2016,8 @@ Deformer map:
   corner on the center line. Give both robe meshes (`RobeBase` and `RobeMorph`) or neither. The groups of the morph
   mesh are not read: a morph mesh that a 3D program exported as one object gives the same maps.
 - `Species` is `Human` (the default), `Dog`, `Cat`, `SmallDog` or `Horse`. `AgeGender` is any combination of the flags
-  of `AgeGenderFlags`. `Physique` is `Heavy` to `Ignore`, or `Average`. `Size` is `Draft` (256 x 512 pixels for a human,
+  of `AgeGenderFlags`. The form of MorphMaker turns off `Infant` and `Toddler` for a species other than `Human`. The
+  builder does not check that combination, and `ts4tools morph dmap` refuses it. `Physique` is `Heavy` to `Ignore`, or `Average`. `Size` is `Draft` (256 x 512 pixels for a human,
   256 x 256 for the others) or `Final` (the default: 512 x 1024 and 512 x 512). MorphMaker has a third size that its
   form never offers, and the builder leaves it out.
 - `IgnoreNormals` gives the normals map no deltas. `RobeIsCopyOfSkin` marks the robe of a map that has no robe meshes as
@@ -2053,10 +2059,13 @@ Blend geometry:
   of the files, and says that the morph mesh must hold each LOD group of the
   base mesh: a morph OBJ with only LOD 0 for a base with 4 LODs is the usual cause. The error for a pair of groups names
   the group in both meshes and gives both vertex counts.
-- `BlendGeometryBuildOptions` takes the morph name. It is not empty, not only white space, and has only printable
-  ASCII chars. The hash does not keep a char above U+007F (it reads it as `?`, and the Kelvin sign U+212A as `k`), so
+- `BlendGeometryBuildOptions` takes the morph name, or the key of the result (`new BlendGeometryBuildOptions(key)`).
+  A key must have the BGEO type (`0x067CAA11`), and its group and instance are taken as they are: use it to replace a
+  blend geometry of the game with the key that it has. Another type gives an `ArgumentException`. The result stores
+  its key as its public key, so the data holds that key too. The name is not empty, not only white space, and has only
+  printable ASCII chars. The hash does not keep a char above U+007F (it reads it as `?`, and the Kelvin sign U+212A as `k`), so
   two names then give one instance, and a control char does not show in a name. Another name gives an
-  `ArgumentException`, as `BoneDeltaBuilder.InstanceOf` does (MorphMaker takes such a name). The key of the result is the BGEO type
+  `ArgumentException`, as `BoneDeltaBuilder.InstanceOf` does (MorphMaker takes such a name). With a name, the key of the result is the BGEO type
   (`0x067CAA11`), group 0 and the FNV-64 hash of the lower-case name with the high bit set. `MirrorRightToLeft` takes the
   change of each vertex with X below 0 from its mirror vertex on the positive side. `IgnoreNormals` writes no normal
   deltas.
@@ -2075,14 +2084,17 @@ Bone delta:
 - A `BoneEdit` holds the values of the bone delta tab of MorphMaker for one bone: `BoneHash` (the FNV-32 hash of the bone
   name, `BoneDeltaBuilder.BoneHash`), the offset, the change of the scale (0 keeps the size) and the rotation as Euler
   angles about X, then Y, then Z. A new `BoneEdit` has every value 0.
-- `ToAdjustment(edit, unit, space, rig)` makes the `SlotAdjustment` that MorphMaker saves. `unit` is
-  `BoneAngleUnit.Degrees` or `Radians`. `space` is `BoneSpace.Local` (the values are stored as they are) or `Global`
-  (the values are turned by the global rotation of the parent bone). Only `Global` reads the rig. A bone that is not in
+- `ToAdjustment(edit, unit, space, rig)` makes the `SlotAdjustment` for the values: the offset and the scale that
+  MorphMaker saves, and the rotation in the form of the game (see the differences from MorphMaker below). `unit` is
+  `BoneAngleUnit.Degrees` or `Radians`. `space` is `BoneSpace.Local` (the offset and the scale are stored as they
+  are) or `Global` (the values are turned by the global rotation of the parent bone). Only `Global` reads the rig. A bone that is not in
   the rig, and every bone when the rig is null, has the identity rotation. `ToEdit(adjustment, unit, space, rig)` is the
   way back.
 - `Build(name, adjustments)` makes the BOND (`RcolResource`, type `0x0355E0A6`) with the instance
-  `BoneDeltaBuilder.InstanceOf(name)`: the FNV-64 hash of the lower-case name with the high bit set. `Build(instance,
-  adjustments)` takes the instance as it is. A BOND holds at most 10,000 adjustments. `InstanceOf` refuses a name that
+  `BoneDeltaBuilder.InstanceOf(name)`: the FNV-64 hash of the lower-case name with the high bit set, and group 0.
+  `Build(instance, adjustments)` takes the instance as it is, with group 0. `Build(key, adjustments)` takes a whole key
+  of the BOND type (`0x0355E0A6`) with any group and instance, and refuses another type with an `ArgumentException`.
+  The BOND stores its key as its public key and as the key of its block. A BOND holds at most 10,000 adjustments. `InstanceOf` refuses a name that
   is empty, only white space, or has a char outside printable ASCII, by the rule and for the reasons of the blend
   geometry name.
 - A value of an edit that is not finite gives `ArgumentOutOfRangeException`, and a result that a float cannot hold gives
@@ -2108,7 +2120,8 @@ Rigs:
   gives a cancelled task, never null. The task throws
   `DirectoryNotFoundException` when there is no game folder, `InvalidDataException` when a package holds the rig
   and its data cannot be read, and `ResourceFormatException` when the data is no rig with bones. Both messages name
-  the package.
+  the package. The rule of "a rig with bones" has one implementation in the library, which `ts4tools blender` and
+  `ts4tools morph` use too, with their own messages.
 - MorphMaker ships its rigs as files, and TS4Tools ships no game data. The 13 rig files of MorphMaker were compared with
   the game data of version 1.130.87.1020 by their bones, and each one has a game rig with the same bones. The builders
   take the rig from you: they never search the game.
@@ -2123,13 +2136,30 @@ What differs from MorphMaker, as a user of MorphMaker notices:
   adult horse, all faces of the right half at the center line of the neck and the back, so that those vertices do not
   move (issue #410). It pairs the normals of the two meshes by their index, which is wrong for a morph mesh with other
   normal indices. The builder fixes these.
-- `ToEdit` shows other angles than MorphMaker for an adjustment whose quaternion has a Y or Z that is not 0, a W below 0,
-  or a length that is not 1. MorphMaker calls `Quaternion.Balance` there, which computes W from `x*x - y*y - z*z`
-  and gives wrong angles. `ToEdit` scales the quaternion to unit length. A user who saves the wrong angles changes
-  the rotation of the bone. `ToAdjustment` gives the values of MorphMaker.
-- The BOND that `Build` makes keeps the W of each quaternion. The writer of MorphMaker stores W as 0 when none of X, Y
-  and Z is above 0. That also changes the identity (0, 0, 0, 1). The game has about 9,400 adjustments with W 1 and X,
-  Y, Z 0.
+- The quaternion of an adjustment has the form of the game, which is not the form of MorphMaker. The game stores
+  (x, y, z, w - 1) of the unit quaternion (x, y, z, w): no rotation is (0, 0, 0, 0), and a small turn has a small W
+  below 0. 62 of the 63 adjustments of the base game (the BOND of `Data/Client`, game 1.130.87.1020) that hold a
+  rotation beside a delta scale fit this rule within 2e-7, and a test in the game showed that (0, 0, 0, 1) turns a
+  bone. The packs of that install add 275 such adjustments: 160 fit the rule, and 115 (in EP04, EP11 and EP14) fit
+  neither form, 73 of them with a W above 0. None of the 338 is a unit quaternion. `ToAdjustment` writes this
+  form. MorphMaker stores the unit quaternion, or W 0 when none of X, Y and Z is above 0.
+- `ToEdit` reads this form: it adds 1 to W and scales to unit length. It reads a quaternion of unit length as it is
+  (the game has such adjustments with the scale 1, and MorphMaker writes them). The writer of MorphMaker stores W
+  as 0 when none of X, Y and Z is above 0, for example for a turn by -45 degrees about X. For a stored W of exactly 0
+  with no X, Y or Z above 0 and x*x + y*y + z*z at most 1, `ToEdit` takes W = sqrt(1 - x*x - y*y - z*z), which is
+  not below 0, so the file shows -45 degrees. This test comes before the test of the unit length. With x*x + y*y + z*z above 1 the quaternion is not this form: `ToEdit`
+  reads it as a unit quaternion or as the form of the game, by its length. A file whose dropped W was below 0 (for example a turn by -200 degrees about X) comes back as the
+  opposite turn: -160 degrees where the turn is 160. MorphMaker calls
+  `Quaternion.Balance` there, which makes a W from `x*x - y*y - z*z` and gives wrong angles for a turn about Y or Z.
+  So `ToEdit` shows other angles than MorphMaker for most adjustments with a rotation. It reads the 115 adjustments
+  of the packs by the same rule, and no test in the game shows how the game reads them. The form of the game has
+  unit length for a turn by 120 degrees (W -0.5). So `ToEdit` reads a stored W within 2e-4 of -0.5 as the form of the
+  game, which is what `ToAdjustment` writes for such a turn, for example for a quarter turn about X and one about Z.
+  A unit quaternion with that W (a file of MorphMaker for a turn by 240 degrees) comes back as the opposite turn.
+- `ToEdit` shows no rotation for the quaternion (0, 0, 0, 1). A BOND with that quaternion beside a delta scale turns
+  the bone in the game (TS4Tools 0.7.0 gave a new adjustment that quaternion). `ToAdjustment` of the values that
+  `ToEdit` gives stores (0, 0, 0, 0), which the game reads as no rotation.
+- `Build` stores each adjustment as it is given.
 - A name is hashed in lower case with the invariant culture. MorphMaker uses the culture of the system, which gives
   another hash for a name with the letter I in Turkish.
 
@@ -2241,7 +2271,7 @@ var edit = new BoneEdit
 SlotAdjustment adjustment = BoneDeltaBuilder.ToAdjustment(edit, BoneAngleUnit.Degrees, BoneSpace.Global, rig);
 RcolResource bond = BoneDeltaBuilder.Build("mymod_longneck", [adjustment]);
 
-// The way back: the values that MorphMaker shows for the adjustment (the angles are in degrees).
+// The way back: the values of the adjustment (the angles are in degrees).
 BoneEdit shown = BoneDeltaBuilder.ToEdit(adjustment, BoneAngleUnit.Degrees, BoneSpace.Global, rig);
 
 await using (var package = await DbpfPackage.OpenAsync(args[0], readWrite: true))
@@ -2256,14 +2286,383 @@ Limits:
 
 - The golden tests compare the builders with the code of MorphMaker itself: 11 source files and the builder methods of
   the pinned commit run as a console program on .NET 10 on Linux. The port gives the same bytes for 9 deformer map builds
-  (18 maps), 6 blend geometry builds, 24 conversions of bone values to an adjustment, and 36 conversions back for the
+  (18 maps), 6 blend geometry builds, 24 conversions of bone values to an adjustment (the offset and the scale have
+  the same bits, and the quaternion is the one of MorphMaker in the form of the game), and 36 conversions back for the
   quaternions where `Balance` changes nothing. They do not show what the Windows program gives on .NET Framework 4.8.
   The deformer map builds use the byte rule of MorphMaker for this comparison (an internal option), because the
   builder writes the nearest byte. Its other fixes give the same bytes for these samples.
 - The MS3D input of the blend geometry builder has tests with values worked out by hand and no golden value.
-- No morph that a builder made was loaded in the game.
+- One test in the game (2027-01-01, macOS, game 1.130.87.1220) loaded a file of each kind under the key of a game
+  file: a blend geometry (the nose tip moved forward), a pair of deformer maps (wide hips) and a bone delta of scales
+  with no rotation (a wide nose). The game showed each change. A second test that day loaded a bone delta with a
+  rotation under the key of the game file that tilts the eyes: 38 degrees where the game file holds 12.7. The game
+  showed the larger tilt, the same for both eyes. The same rotation as a unit quaternion gave a smaller tilt (the
+  form of the game reads it as about 19 degrees). The three screenshots show three different Sims, so the angles
+  are estimates. A third test that day showed a bone delta that the command made under a new key (`--name`). A Sim
+  modifier under a new key named it, and a copy of the chin slider of the game (a hotspot control, under the key of
+  the game) named that modifier. The bone delta moved the chin bone 3 times as far as the modifier of the game, and
+  the game showed the larger change. No map with a robe channel of its own, and no blend geometry or deformer map
+  under a new key, was seen in the game.
 - A file of MorphMaker that differs from the result of a builder for the same input and options is a reason for a new
   look.
+
+### morph
+
+`ts4tools morph <action>` makes the files of a CAS morph: blend geometry (BGEO), deformer maps (DMAP) and bone delta
+(BOND). It is the command line of `TS4Tools.Morphs`, so the rules of the library apply: see "Mesh files (OBJ and MS3D)"
+and "Morph builders (deformer map, blend geometry, bone delta)" for the file formats and the builders. This section
+gives only what the command adds. `ts4tools morph --help` is the authority on options and messages.
+
+The command needs no display and no Blender. It reads the game install only to get a rig (`--rig`), and not when you
+give `--rigs`. The defaults are
+the settings that TS4 MorphMaker has when it starts, with one exception: `bonedelta` has no default rig (see "Differences
+from MorphMaker"). The default of `dmap --age-gender` follows the species (see "dmap"). The header of `src/TS4Tools.Cli/Commands/MorphCommand.cs` gives
+the line of the MorphMaker form for each one.
+
+#### Output rules
+
+- `--output` is always a new package, and a missing `--output` is a usage error. An output that is the same file
+  (also through a link) as a file that the run reads, or that its rig search can read, is a usage error, also with
+  `--force`. These files are:
+  - `--package`, the `<package>` of `add-ids` and `export-mesh`, and each mesh or bone file of the action
+    (`<base mesh>`, `<morph mesh>`, `--robe-base`, `--robe-morph`, `<edits.json>`),
+  - each package file of `--rigs`, and each `*.package` below a folder of `--rigs`,
+  - each `*.package` below the game folder, when the run searched the game folder for a rig (`--rig` without
+    `--rigs`).
+
+  So `--package` and the `<package>` of `add-ids` and `export-mesh` are never changed.
+- The tool does not refuse an output in the game folder or in a Mods folder that is not one of those files, for
+  example a new file, or `Resource.cfg`. Give `--output` (and the output of `export-mesh`) a path in a scratch folder,
+  as for `pack` and `replace`.
+- `--package` is opened before any mesh or bone file is read. A file that is no valid package stops the run there.
+- With `--package`, the output is a copy of that package with the new resources. A new resource takes the place of
+  the entry with its key, and a `note:` line says so:
+  `note: bond.package holds 0355E0A6:00000000:885D8E6A7E5A7430 already; the output holds the new resource in its place`.
+  A package can hold more than one entry with one key. Then the new resource takes the place of the first entry in
+  index order, the output holds no other entry with that key, and the note gives the count:
+  `note: bond.package holds 3 entries under 0355E0A6:00000000:885D8E6A7E5A7430; the output holds the new resource in
+  their place, as one entry`. Without `--package`, the output holds the new resources only. (`blender import` and
+  `replace` replace only the first entry and keep the others, as in 0.7.0.)
+- An existing output is an error (`error: output exists: <file> (use --force to overwrite)`, exit 1) unless you give
+  `--force`. The output is written under a temporary name beside it and renamed, so a failed or cancelled run writes no
+  file. The file of `export-mesh` follows the same rule. The command looks for an existing output one time, at its
+  start. A file that another program puts at the output path during the run is replaced, also without `--force`, and
+  no line says so. So do not give two runs the same output at the same time. `pack`, `replace`, `blender` and the other
+  commands that write a package follow the same rule.
+- The last line on stdout is `Wrote <output>: ...`. It names the new keys for a package, and the counts for a mesh file.
+- Exit codes. The command checks its command line in two steps:
+  - First it checks each rule that needs no file. Each usage error of the list below, except the last one, comes
+    from this step, before the tool looks at a file or a folder that the command line names. So an output that
+    exists, a folder of the output that does not exist, a missing file and a file that is no package do not hide a
+    usage error.
+  - Then it looks at the files, in this order: each `--rigs` path must exist, the output must not be a file that the
+    run reads (the last usage error of the list, which compares files), and the tool must be able to write the
+    output. Only then does it read a package, a mesh file or a bone file. An output that is a package of the rig
+    search is found after the search, when the tool knows which packages the search can read.
+
+  The exit codes:
+  - 0: the output was written.
+  - 2, a usage error: an unknown action or option, an option that the action does not use, a missing or wrong value,
+    a `--name` that the hash cannot keep, a `dmap` species other than Human with `Infant` or `Toddler` in `--age-gender`,
+    a text that is no key, a key of the wrong type (a GEOM key of `export-mesh`
+    and `add-ids`, `--key`, `--shape-key`, `--normals-key`, `--rig`), a GEOM key that `add-ids` gets twice, a `--names`
+    value that the file cannot hold, an empty or white-space value or argument, a `--rigs` value that names no path
+    (`--rigs ,`), or an output that is an input or that the tool cannot tell from an input.
+  - 1: every other error. Examples: a file that does not exist (also a `--rigs` path), a folder in place of a mesh or
+    bone file, a file that cannot be read or is too large, a package that is not valid, a GEOM that the package does not hold or cannot give, a mesh or bone file
+    that does not read, a build that the library refuses, a rig that is not found, an output that exists without
+    `--force`, and a run that you cancel.
+
+#### Keys and names
+
+- `--name` must not be empty and has only printable ASCII characters, because the hash does not keep another
+  character, so two names can give one key. A name that does not fit is a usage error.
+- BGEO and BOND with `--name`: type `0x067CAA11` or `0x0355E0A6`, group 0, instance the FNV-64 hash of the lower-case
+  name with the high bit set. `ts4tools hash my_morph --algorithm fnv64 --high-bit` prints the same value.
+- BGEO and BOND with `--key`: the key as you give it, with its group and instance. Use it to replace a blend geometry
+  or a bone delta of the game for a test in the game. Its type must be `0x067CAA11` for `bgeo` and `0x0355E0A6` for
+  `bonedelta`. Give exactly one of `--name` and `--key`: both, or neither, is a usage error. The resource stores its
+  key inside its data too, and the command writes the key that you give there.
+- DMAP with `--name`: type `0xDB43E069`, group 0, and the instances are the FNV-64 hashes of the lower-case texts
+  `<name>_Shape` and `<name>_Normals`, with the high bit set. This is the rule of MorphMaker for the maps of a modifier.
+- DMAP with `--shape-key` and `--normals-key`: use them to replace the maps of a game morph with the keys that it has.
+  Both are needed, they must differ, and both must have the DMAP type. `--name` and these two options exclude each
+  other. Any key form of the other commands works.
+
+#### export-mesh
+
+`morph export-mesh <package> <out.obj|out.ms3d> <group>... [--names <name>[,..]] [--uv-set <n>] [--no-vertex-ids]
+[--rig <name|key>] [--rigs <path>[,..]]` writes GEOMs of a package to a mesh file. The extension of the output gives the
+format.
+
+- Each `<group>` is one group of the file: a GEOM key, or GEOM keys joined with `+` (a body and a head). The export
+  joins the GEOMs of a group into one mesh, as MorphMaker does. A key of another type is a usage error.
+- The groups are named `TS4Mesh_lod0` to `TS4Mesh_lod3` in order. `--names` gives other names. More than 4 groups
+  need `--names`. The names carry `lod0` to `lod3` because the reader of a mesh file sorts the groups by the LOD in
+  their names. A mesh with these names comes back in the order of the export. Each group is one LOD of a blend
+  geometry. A name that the file cannot hold is a usage error that names `--names`, before the package is read: in
+  OBJ an empty name, a name with a space, a tab or a line break, or a name that two groups have; in MS3D a name of more
+  than 32 UTF-8 bytes or with a NUL char, or more than 256 groups; in both, half of a surrogate pair.
+- `--uv-set <n>` writes the texture coordinates of that set (default 0). A body mesh for `dmap` needs `--uv-set 1`.
+- An OBJ file holds the vertex IDs of the GEOMs as `#vid` lines when every GEOM has them. When one does not, a `note:`
+  line says so and the file has none. The note comes after the file is written, so a failed run writes no note. `--no-vertex-ids` writes none and
+  gives no note.
+- An MS3D file needs `--rig`, the game rig of the mesh, and holds the bones of each vertex. `--rig` with an OBJ file
+  and `--no-vertex-ids` with an MS3D file are usage errors.
+
+```
+$ ts4tools morph export-mesh base.package base.obj 015A1849:000B79EA:E647B5B6CE7BE6DF
+note: group 1 ('TS4Mesh_lod0', GEOM 015A1849:000B79EA:E647B5B6CE7BE6DF) has no vertex IDs, so the OBJ file has no #vid lines; 'morph bgeo' needs them in the base mesh: number the GEOMs with 'morph add-ids' first (--no-vertex-ids leaves out this note)
+Wrote base.obj: 1 groups, 113 vertices, 104 triangles, no vertex IDs
+$ ts4tools morph export-mesh numbered.package h.ms3d 015A1849:000B79EA:E647B5B6CE7BE6DF --rig auRig
+note: rig auRig from the game folder <game> (TS4TOOLS_GAME_DIR)
+Wrote h.ms3d: 1 groups, 113 vertices, 104 triangles, 110 joints
+```
+
+#### add-ids
+
+`morph add-ids <package> <key>... --output <new.package> [--start <n>]` is the vertex-ID tool of MorphMaker. It writes a
+copy of `<package>` with the numbered GEOMs.
+
+- The first GEOM starts at `--start` (default 0). Each next GEOM starts after the last ID of the GEOM before it.
+  Vertices with the same position and normal get the same ID.
+- A GEOM that the tool refuses (a morph mesh, for example) stops the run before it writes anything. A key that is not
+  a GEOM key, and a key that you give twice, are usage errors.
+- When `<package>` holds more than one entry with a GEOM key that you give, the tool numbers the first entry in index
+  order, the output holds only that numbered GEOM under the key, and a `note:` line gives the count.
+- Stdout has one line for each GEOM and then the `Wrote` line.
+
+```
+$ ts4tools morph add-ids base.package 015A1849:000B79EA:E647B5B6CE7BE6DF --output numbered.package
+015A1849:000B79EA:E647B5B6CE7BE6DF: IDs 0 to 89
+Wrote numbered.package: 1 GEOMs numbered, next free ID 90
+```
+
+The IDs go into the package, not into a mesh file. Run `export-mesh` on the numbered package to get an OBJ file with
+`#vid` lines.
+
+#### bgeo
+
+`morph bgeo <base mesh> <morph mesh> (--name <name> | --key <key>) --output <new.package> [--package <package>]
+[--mirror] [--ignore-normals]` builds a blend geometry.
+
+- Each mesh file is OBJ or MS3D. The command tells them apart by their content (an MS3D file starts with
+  `MS3D000000`), so the extension does not matter. A file that has no group or no face is no mesh, and the error
+  names it: `error: <file> is not an OBJ or MS3D mesh: it has no face`.
+- The base mesh needs vertex IDs. The morph mesh must hold each group of the base mesh, with the same number of
+  vertices in each pair. Each group is one LOD, and a blend geometry holds 4 at most.
+- `--mirror` takes the change of each vertex with X below 0 from its mirror vertex on the positive side.
+  `--ignore-normals` writes no normal deltas.
+
+```
+$ ts4tools morph bgeo base.obj morph.obj --name my_morph --output bgeo.package
+Wrote bgeo.package: 067CAA11:00000000:885D8E6A7E5A7430, 1 LODs, 20 vectors
+```
+
+#### dmap
+
+`morph dmap <base.obj> <morph.obj> (--name <name> | --shape-key <key> --normals-key <key>) --output <new.package>`
+builds the shape map and the normals map. It reads OBJ files only: an MS3D file is an error.
+
+- The maps use the first texture coordinates of the OBJ file. Export a body mesh with `export-mesh --uv-set 1`, as
+  MorphMaker exports a body.
+- `--robe-base <obj> --robe-morph <obj>` give the robe meshes. Give both or neither.
+- `--no-robe-copy-of-skin` is for a call without robe meshes. By default the robe of the maps is a copy of the
+  skin-tight data. With the flag, the robe is marked as dropped. With robe meshes the flag is a usage error.
+- `--species`: Human (default), Dog, Cat, SmallDog or Horse. `--age-gender`: a list of Baby, Toddler, Child, Teen,
+  YoungAdult, Adult, Elder, Infant, Male and Female. `--physique`: Heavy, Fit, Lean, Bony, Pregnant, HipsWide,
+  HipsNarrow, WaistWide, WaistNarrow, Ignore (default) or Average.
+- The default of `--age-gender` follows the species, as the form of MorphMaker does. For Human it is
+  `Teen,YoungAdult,Adult,Elder,Female`, the state of the form when it starts. For the other species it is
+  `Teen,YoungAdult,Adult,Elder,Male,Female`: a species button of the form checks Male and Female. The form also turns
+  off Infant and Toddler for those species, so `--age-gender` with `Infant` or `Toddler` and a species other than
+  Human is a usage error. The map gets the flags of the list and no other: a list with no `Male` or `Female` gives a
+  map with no gender flag, as the form does when both boxes are unchecked.
+- `--size final` (default) is 512 x 1024 pixels for a human and 512 x 512 for the other species. `--size draft` is
+  256 x 512 and 256 x 256.
+- `--no-compress` keeps the scan lines of the maps plain. By default they are compressed. `--ignore-normals` writes no
+  normal deltas.
+- The values are not case sensitive.
+
+```
+$ ts4tools morph dmap b0.obj m0.obj --name my_morph --output dmap.package --size draft
+Wrote dmap.package: DB43E069:00000000:F39EE78C2A260E2A (shape), DB43E069:00000000:A9115E24772D0A99 (normals), Human, draft size
+```
+
+#### bonedelta
+
+`morph bonedelta <edits.json> (--name <name> | --key <key>) --output <new.package> [--package <package>]
+[--unit degrees|radians] [--space local|global] [--rig <name|key>] [--rigs <path>[,..]]` builds a bone delta from the
+bones of a JSON file.
+
+- The defaults are radians and global space, as in MorphMaker. Global space turns the values of each bone by the
+  rotation of its parent bone in the rig, so it needs `--rig`. A call with neither `--space local` nor `--rig` is a
+  usage error. `--rig` with `--space local` is a usage error too, because local space reads no rig.
+- A bone that the rig does not hold gets a `warning:` line and no rotation:
+  `warning: bone entry 2 (hash 0x12345678): the rig auRig has no such bone, so the values are not turned (no rotation)`.
+- The rigs are the ones that MorphMaker uses: `iuRig` infant, `puRig` toddler, `cuRig` child, `auRig` teen to elder
+  (also a baby), `suRig` werewolf, `axRig` fox, `ccRig` kitten, `acRig` cat, `cdRig` puppy and small dog child,
+  `adRig` dog, `alRig` small dog, `chRig` foal and `ahRig` horse.
+
+The bone file:
+
+```json
+{
+  "bones": [
+    { "bone": "b__Head__", "offset": [0, 0.02, 0], "scale": [0.1, 0, 0], "rotation": [0.1, 0, 0] },
+    { "hash": "0x12345678", "offset": [0.01, 0, 0] }
+  ]
+}
+```
+
+The rules of the file. The command reads it strictly and every break is an error (exit 1) that names the file and the
+entry, counted from 1:
+
+- The file is one JSON object with the property `bones` and no other property. A UTF-8 byte order mark is allowed.
+- `bones` is an array of objects. It has at least 1 bone and at most 10,000, and the file has at most 16 MiB.
+- Each entry has `bone` (a bone name) or `hash` (the FNV-32 hash of the bone name), exactly one of them. `bone` is a
+  text that is not empty. `hash` is a number from 0 to 4294967295 or a text `0x` with 1 to 8 hex digits.
+- `offset`, `scale` and `rotation` are each an array of exactly 3 finite numbers. A value that is not given is 0.
+- A property that an entry gives twice, and a property that is not one of these, is an error.
+- A file names each bone one time. The same bone by name and by hash is the same bone.
+- A scale of 0 keeps the size, and 0.5 makes the bone 1.5 times as large. The rotation turns about X, then Y, then Z.
+
+```
+$ ts4tools morph bonedelta edits.json --name my_morph --output bond.package --rig auRig
+note: rig auRig from the game folder <game> (TS4TOOLS_GAME_DIR)
+warning: bone entry 2 (hash 0x12345678): the rig auRig has no such bone, so the values are not turned (no rotation)
+Wrote bond.package: 0355E0A6:00000000:885D8E6A7E5A7430, 2 adjustments
+```
+
+#### The rig
+
+`--rig` names the rig, by its name (`auRig`) or by its key (`8EAF13DE:00000000:D057FCC534C1BCBB`), as the `--rig`
+of `blender export`. A key of another type is a usage error. The search is the one of `blender export-rig`, with the
+same notes, warnings and errors:
+
+- The rig is looked for in each `--rigs` path in turn. A package file is read as it is. The packages of a folder are
+  read in the order of the game (`ClipHeader.package`, then `*DeltaBuild*.package`, then `*FullBuild*.package`, then
+  the others).
+- Without `--rigs`, the rig comes from the packages of the game folder, in the same order. The folder is
+  `TS4TOOLS_GAME_DIR`, else the Steam library, the EA app entry or the default folder. A `note:` line names it:
+  `note: rig auRig from the game folder <game> (TS4TOOLS_GAME_DIR)`. With `--rigs`, the game folder is not searched.
+- `--rigs` without `--rig` is a usage error, and so is a `--rigs` value that names no path. A `--rigs` path that does not exist is an error (exit 1), and so is a rig
+  that no searched package holds: `error: rig auRig (8EAF13DE:00000000:D057FCC534C1BCBB) not found in the game folder
+  <game>; give --rigs <path> or set TS4TOOLS_GAME_DIR`. With `--rigs`, the text ends in `; give a --rigs path that holds the rig`.
+- A package that cannot be read gets a `warning:` line, and the search goes on. An empty entry in a package of a folder
+  removes the rig there (a `note:` line says so). Data under the key of the rig that is no rig with bones stops the
+  run with an error that names the package.
+
+#### Workflow
+
+```bash
+export TS4TOOLS_GAME_DIR=<game>
+T=src/TS4Tools.Cli/bin/Release/net10.0/ts4tools
+K=015A1849:000B79EA:E647B5B6CE7BE6DF                       # a GEOM of the base mesh: `$T list <package> --type 0x015A1849`
+mkdir -p in/resources
+$T extract <game>/Data/Client/ClientFullBuild0.package $K in/resources/015A1849_000B79EA_E647B5B6CE7BE6DF.geom
+$T pack in/ base.package                                   # a scratch package with that one GEOM
+$T morph add-ids base.package $K --output numbered.package # 1. vertex IDs
+$T morph export-mesh numbered.package base.obj $K          # 2. the base mesh, with #vid lines
+cp base.obj morph.obj                                      # 3. edit morph.obj in a 3D program (same vertices, same order)
+$T morph bgeo base.obj morph.obj --name my_morph --output bgeo.package               # 4. blend geometry
+$T morph export-mesh numbered.package b0.obj $K --no-vertex-ids                      # 5. a mesh for the maps
+$T morph dmap b0.obj m0.obj --name my_morph --output dmap.package --package bgeo.package   # 6. maps into the same package
+$T morph bonedelta edits.json --name my_morph --output out.package --package dmap.package --rig auRig   # 7. bone delta
+$T scan out.package --roundtrip                            # 8. every resource parses and round-trips
+```
+
+Step 5 uses `--uv-set 0` because the sample GEOM is a head. A body mesh for a real map comes from a body GEOM with
+`--uv-set 1`. Step 3 makes `m0.obj` from `b0.obj` in the same way.
+
+#### Differences from MorphMaker
+
+`src/TS4Tools.Cli/Commands/MorphCommand.cs` and `MorphBoneFile.cs` list each planned difference from legacy in their
+headers. The command differs from the MorphMaker form in these ways:
+
+- MorphMaker writes each result as a loose file (`.bgeo`, `.dmap`, `.bond` or a numbered `.geom`) in a save dialog.
+  The command writes a package, because the game reads a package and the other commands work on one.
+- `export-mesh` reads the GEOMs of a package that you give. MorphMaker exports the meshes that it ships, and TS4Tools
+  ships no game data (`DECISIONS.md` D-0027).
+- `bgeo` tells OBJ from MS3D by the content of each file. MorphMaker looks at the extension of the base file only.
+- `add-ids` writes the numbered GEOMs into a copy of the package and no mesh file. `export-mesh` writes the mesh file.
+- `bonedelta` reads the bones from a JSON file, where MorphMaker has a form that takes one bone at a time. The file
+  names a bone by its name or by its hash.
+- A bone file that names one bone twice is an error. MorphMaker adds an adjustment each time, so its BOND can hold two
+  adjustments for one bone. In a file that you write by hand, a second entry for a bone is most likely a mistake, and
+  one entry holds all the values of a bone. No BOND with two adjustments for one bone was tried in the game.
+- A bone file with no bone is an error. MorphMaker can save a BOND with no adjustment, which moves no bone.
+- `bonedelta` reads one `--unit` and one `--space` for all bones. In MorphMaker you can switch the unit or the space
+  between two bones, so one BOND can hold bones that were entered in two spaces.
+- `bonedelta` makes a new BOND from the file at each run. MorphMaker can also open a BOND file and change it. To change
+  a BOND, edit the bone file and run the command again.
+- MorphMaker asks before it starts a new BOND or deletes an adjustment, and its save dialog proposes a file name and
+  asks before it replaces a file. The command asks nothing: `--output` has no default, and an existing output needs
+  `--force`.
+- `bgeo --key` and `bonedelta --key` take a key of any group and instance. MorphMaker gives a BGEO and a BOND group 0.
+  The maps of `dmap` have keys, where MorphMaker saves each map as a file with no key.
+- The rig comes from `--rigs` or the game install, and only from a package. MorphMaker ships its rigs and also reads a
+  loose RIG file. To use a loose rig file, put it into a package with `pack` and give its key to `--rig`.
+- `export-mesh` names the groups `TS4Mesh_lod0` to `TS4Mesh_lod3`, where MorphMaker names the head groups
+  `TS4Head_lod0` to `TS4Head_lod3`, because the command exports any GEOM.
+- `add-ids --start` refuses a negative number. MorphMaker takes one, and its vertex-ID tool counts it as 0.
+- `--name` has only printable ASCII characters (see "Keys and names"). MorphMaker refuses only a name that is empty or a
+  space.
+- A mesh file has at most 512 MiB, and a bone file at most 16 MiB and 10,000 bones. MorphMaker has no such limit.
+- `bgeo --mirror` is an option of the command. The code of MorphMaker reads its mirror box, but the form hides it, so a
+  MorphMaker user cannot turn it on.
+- `dmap --age-gender` takes each flag on its own (for example `Teen` alone, or `Baby`). The form has one box for the four
+  ages Teen to Elder and no box for Baby.
+- `bonedelta` has no default rig. The form starts with the adult rig chosen (`MakeBoneDelta.cs` line 36), so a form user
+  in global space chooses no rig. The command needs `--rig` for global space. The 13 rig files of MorphMaker are game
+  data, which TS4Tools never copies or ships, and the rig of a species and an age comes from the game install of the
+  user (`DECISIONS.md` D-0028, `docs/licensing.md`, "TS4 MorphMaker"). So the user names the rig (`--rig`) and where to
+  find it (`--rigs`, or the game install).
+- `export-mesh --uv-set` takes any whole number from 0. The form offers UV0 and UV1 only. For a GEOM that has no such UV
+  set, the export stops with exit 1 and a message that names the GEOM and the group and gives the UV sets that the GEOM
+  has (for example `GEOM 1 of group 1 ('TS4Mesh_lod0') has no UV set with the index 2: its 2 UV sets have the indices
+  0 to 1.`).
+- `export-mesh` needs `--rig` for an MS3D file. The form takes the rig from the age of the head mesh that the user
+  chose (`MakeBGEO.cs` line 108) and ships the rigs. The command exports any GEOM of a package and ships no rig.
+- `export-mesh` writes the vertex IDs of the GEOMs into an OBJ file by default, and `--no-vertex-ids` leaves them out.
+  The form has no such choice: its head export always writes them (`MakeBGEO.cs` line 114) and its body export never
+  (`MakeDMAP.cs` line 106). A GEOM with no vertex IDs gets a `note:` line, and the file has no `#vid` lines.
+- `add-ids` reads GEOM resources of a package by their keys. The form reads one loose GEOM file at a time, asks for its
+  start number, and shows the last ID that it used (`MakeBGEO.cs` lines 340-366). With several keys the command numbers
+  them in the order of the command line, and each GEOM starts after the last ID of the GEOM before it.
+- `bonedelta` stores a rotation in the form of the game files: (x, y, z, w - 1) of the unit quaternion (x, y, z, w)
+  with w at or above 0, and (0, 0, 0, 0) for no rotation. So a small turn has a small W below 0. MorphMaker stores
+  the unit quaternion, or W 0 when none of X, Y and Z is above 0. "Morph builders (deformer map, blend geometry, bone delta)" above gives the game data and
+  the test in the game behind this form, and how `BoneDeltaBuilder.ToEdit` reads both forms.
+
+The builders keep the differences that the library sections list (for example the nearest byte of each map pixel).
+
+#### Limits
+
+- Tests compare the builders with the code of MorphMaker on made-up meshes, and `tests/TS4Tools.Cli.Tests/MorphCommandTests.cs` runs the actions.
+- One test in the game (2027-01-01, macOS, game 1.130.87.1220) loaded a file of each kind under the key of a game
+  file: a blend geometry (the nose tip moved forward), a pair of deformer maps (wide hips) and a bone delta of scales
+  with no rotation (a wide nose). The game showed each change. A second test that day loaded a bone delta with a
+  rotation under the key of the game file that tilts the eyes: 38 degrees where the game file holds 12.7. The game
+  showed the larger tilt, the same for both eyes. The same rotation as a unit quaternion gave a smaller tilt (the
+  form of the game reads it as about 19 degrees). The three screenshots show three different Sims, so the angles
+  are estimates. A third test that day showed a bone delta that the command made under a new key (`--name`). A Sim
+  modifier under a new key named it, and a copy of the chin slider of the game (a hotspot control, under the key of
+  the game) named that modifier. The bone delta moved the chin bone 3 times as far as the modifier of the game, and
+  the game showed the larger change. No map with a robe channel of its own, and no blend geometry or deformer map
+  under a new key, was seen in the game. The files came from this command
+  (`--key`, `--shape-key`, `--normals-key`). No MS3D file that it wrote was opened in MilkShape 3D.
+- The sample commands above ran on a head GEOM of `ClientFullBuild0.package` and on made-up edits. The edits are no
+  real morph.
+- The command writes the morph resources only. It does not change a sculpt or a CAS part to point at them. Use the
+  library for that (`SculptResource`).
+- A mesh file that the command reads has at most 512 MiB, and a bone file at most 16 MiB. The limit holds also for a
+  file that reports no length (a pipe): the command reads one byte past the limit at most and then stops with an
+  error that names the file.
+- A named pipe (FIFO) with no writer as a mesh file or a bone file makes the run wait. Ctrl+C ends that wait with
+  `error: cancelled`. A FIFO given as a package (`<package>`, `--package` or a file of `--rigs`) makes the run wait
+  until a writer opens it, as it does for the other commands. Ctrl+C does not end that wait.
+- `bgeo --key` and `bonedelta --key` were added for a test in the game. That test is the one above.
 
 ### extract / replace
 

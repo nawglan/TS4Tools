@@ -79,7 +79,7 @@ internal static class Program
             // The last line of defence: CliApp reports the errors of a command (also a failed write to stdout in the
             // middle of a command) and returns 1. An I/O error that leaves it anyway must give exit code 1, not an
             // abort of the runtime.
-            stderr.WriteLine("error: " + redactor.RedactMessage(ex));
+            stderr.WriteLine("error: " + CliContext.OneLine(redactor.RedactMessage(ex)));
             exitCode = ExitCodes.Failure;
         }
         finally
@@ -103,7 +103,7 @@ internal static class Program
             : stdoutError is not null ? redactor.RedactMessage(stdoutError) : null;
         if (outputProblem is not null)
         {
-            await stderr.WriteLineAsync("error: writing output: " + outputProblem).ConfigureAwait(false);
+            await stderr.WriteLineAsync("error: writing output: " + CliContext.OneLine(outputProblem)).ConfigureAwait(false);
             exitCode = ExitCodes.Failure;
         }
 

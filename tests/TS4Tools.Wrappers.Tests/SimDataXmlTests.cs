@@ -1836,6 +1836,16 @@ public class SimDataXmlTests
     }
 
     [Fact]
+    public void Printable_EscapesTheJoiners_UnlessTheCallerKeepsThem()
+    {
+        // The default, which every caller but the stderr lines of the CLI (CliContext.OneLine) uses, escapes U+200C and
+        // U+200D as every other format character. keepJoiners keeps those two only.
+        MessageText.Printable("a\u200Cb\u200Dc").Should().Be(@"a\u200Cb\u200Dc");
+        MessageText.Printable("a\u200Cb\u200Dc", escapeBackslash: false).Should().Be(@"a\u200Cb\u200Dc");
+        MessageText.Printable("a\u200Cb\u200Dc\u200B\u202E\\", keepJoiners: true).Should().Be("a\u200Cb\u200Dc" + @"\u200B\u202E\\");
+    }
+
+    [Fact]
     public void Cut_DoesNotSplitAFormatCharacterAboveTheFirstPlane()
     {
         // The cut at 64 units falls inside the pair of U+E0001: the pair goes, as for any pair.

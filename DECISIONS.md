@@ -88,8 +88,10 @@ Decision:
 - The bone delta conversion does not port `Quaternion.Balance` (`Geometry.cs` lines 1041-1052). That method computes
   W from `x*x - y*y - z*z`, where a unit quaternion needs `x*x + y*y + z*z`, and it loses the sign of W. MorphMaker
   calls it before it shows the angles of a stored adjustment, so it shows wrong angles for a rotation with Y or Z
-  not 0. `ToEdit` scales the quaternion to unit length in its place. `ToAdjustment` has no such call in MorphMaker
-  and gives the values of MorphMaker.
+  not 0. `ToEdit` scales the quaternion to unit length in its place. `ToAdjustment` has no such call in MorphMaker.
+  When this decision was made, `ToAdjustment` gave the quaternion of MorphMaker and `ToEdit` read a stored
+  quaternion as a unit quaternion. Game data later decided against that form: both now use the form of the game
+  (D-0024, "The quaternion of an adjustment with a delta scale").
 - A built BOND keeps the W of each quaternion. The writer of MorphMaker stores W as 0 when none of X, Y and Z is
   above 0 (`BOND.cs` lines 203-210), which also changes the identity (0, 0, 0, 1) and a rotation with negative X.
   This is the behavior that `BondBlock` already had (D-0024).
@@ -112,8 +114,9 @@ Decision:
   SHA-256 of each result (`tests/TS4Tools.Morphs.Tests/Golden`). No file of MorphMaker is in the repository. For
   each sample the port gives the same bytes as that program: 9 deformer map builds (18 maps: draft and final
   size, human, dog and cat, with and without a robe, compressed, with no normals), 6 blend geometry builds (plain,
-  mirror, no normals, vertex IDs in another order, no change), 24 conversions of bone values to an adjustment, and
-  36 conversions of an adjustment to bone values
+  mirror, no normals, vertex IDs in another order, no change), 24 conversions of bone values to an adjustment (after
+  D-0024 the offset and the scale have the same bits, and the quaternion is the one of MorphMaker in the form of
+  the game), and 36 conversions of an adjustment to bone values
   for the quaternions where `Balance` changes nothing ((1, 0, 0, 0), (0, 0, 0, 0) and (0, 0, 0, 1)). The 4 sample
   BOND files differ from the port only in the W values that MorphMaker stores as 0.
 - The deformer map tests run the builder with the internal rule `DeformerMapRules.MorphMaker`, which writes the
@@ -198,10 +201,13 @@ Options that were not taken:
 Consequences: the golden values show that the port equals the code of MorphMaker on .NET 10 for the samples. They
 do not show what the Windows program gives on .NET Framework 4.8: a difference in the floating-point code of the
 two runtimes is possible, and none was looked for. The MS3D input of the blend geometry builder has tests with
-values worked out by hand and no golden value. No built morph was loaded in the game. A deformer map of
+values worked out by hand and no golden value. No built morph was loaded in the game when this decision was made.
+Tests in the game on 2027-01-01 loaded a blend geometry, a pair of deformer maps and two bone deltas (D-0024, and
+`docs/agent-guide.md`, "Limits" of the morph builders). A deformer map of
 the builder differs from a map of MorphMaker for the same input in the bytes of its pixels. A user of MorphMaker who
 moves to TS4Tools gets another result in the cases that the builders refuse, in the angles that `ToEdit` gives,
-and in the W of a BOND quaternion. A file of MorphMaker that differs from the result of a builder for the same
+and in the quaternion of a BOND: after D-0024 the builder stores a rotation in the form of the game,
+(x, y, z, w - 1), where MorphMaker stores the unit quaternion (with W 0 when none of X, Y and Z is above 0). A file of MorphMaker that differs from the result of a builder for the same
 input and the same options, or a morph that the game does not show as MorphMaker's does, is a reason for a new
 look.
 
@@ -759,8 +765,38 @@ Decision:
   - A new BOND is a complete resource, as MorphMaker makes it: version 3, one public key, one block of version 1
     with no adjustments. The public key is the key of the resource, as all game BOND have it and as MorphMaker sets
     it on save. A new adjustment is all zeros, as in MorphMaker and in s4pi. The two do not disagree here: only
-    TS4Tools 0.7.0 gave the scale 1 and the quaternion (0, 0, 0, 1). The game holds both forms. The MorphMaker writer sets W to 0 for some adjustments: that rule is not
-    ported, because it would change about 9,400 adjustments of the game.
+    TS4Tools 0.7.0 gave the scale 1 and the quaternion (0, 0, 0, 1). The game holds both forms. The MorphMaker writer sets W to 0 for some adjustments: the BOND writer
+    does not do that, because it would change about 9,400 adjustments of the game. The builder of a bone delta
+    (`BoneDeltaBuilder.ToAdjustment`) is another case: for an edit with no rotation it gives (0, 0, 0, 0), as a
+    file of MorphMaker holds it. A test in the game decided that (2027-01-01, game 1.130.87.1220, pull request
+    #417): a BOND with scale deltas and (0, 0, 0, 1) on bones with no change twisted the chin and the mouth, and
+    the same BOND with (0, 0, 0, 0) did not. The builder first kept (0, 0, 0, 1), on the reason of the 9,400
+    adjustments. That reason was wrong for it: all of those have the scale 1, the other form.
+  - The quaternion of an adjustment with a delta scale. MorphMaker keeps a unit quaternion (x, y, z, w) and stores
+    it, or W 0 when none of X, Y and Z is above 0, and it reads a stored quaternion with a W that it makes from X, Y
+    and Z. Game data decides against both: the base game (the 271 BOND of `Data/Client`, 1.130.87.1020, the newest
+    copy of each key) has 63 adjustments with a rotation beside a
+    delta scale, 62 of them fit (x, y, z, sqrt(1 - x*x - y*y - z*z) - 1) within 2e-7, with turns of up to 83 degrees,
+    and none is a unit quaternion. So the base game stores the difference from the identity, and the test above is
+    the case of no rotation. The packs of that install add 275 such adjustments. 160 fit, and 115 (in EP04, EP11 and
+    EP14) fit neither form, 73 of them with a W above 0, which w - 1 of a unit quaternion cannot be. No data and no
+    test shows how the game reads those. `BoneDeltaBuilder.ToAdjustment` writes (x, y, z, w - 1) with w at or above
+    0, and `ToEdit` adds 1 to W and scales to unit length, also for those 115. It reads a quaternion of unit length
+    as it is (10 game adjustments, all with the scale 1, and the files of MorphMaker). A file of MorphMaker holds
+    such a quaternion with W 0 when none of X, Y and Z is above 0: `ToEdit` reads a stored W of exactly 0 with no X,
+    Y or Z above 0 and x*x + y*y + z*z at most 1 as that form and takes W = sqrt(1 - x*x - y*y - z*z), which is
+    not below 0. This test comes before the test of the unit length. So a turn by -45 degrees of such a file shows
+    as -45 degrees. A file whose dropped W was below 0
+    (for example a turn by -200 degrees about X) comes back as the opposite turn, as with `Balance` of MorphMaker,
+    which also makes a W that is not below 0. No game adjustment has that form with a part larger than 1e-5, where
+    both readings agree. There is one exception to the unit reading: a W
+    within 2e-4 of -0.5 is the form of the game, because a turn by 120 degrees has unit length in that form and
+    `ToAdjustment` writes it. A unit quaternion with that W (a turn by 240 degrees in a file of MorphMaker) so comes
+    back as the opposite turn. Through `ToEdit` and `ToAdjustment`, each of the 62 comes back within 1e-6. The BOND
+    writer still stores what an adjustment holds. A test in the game agrees (2027-01-01, game 1.130.87.1220): a
+    BOND of the builder that turns the eyes by 38 degrees, under the key of the game file that turns them by 12.7,
+    showed the larger tilt. The same rotation as a unit quaternion showed a smaller tilt, as (x, y, z, w - 1)
+    predicts (about 19 degrees). The screenshots show different Sims, so the angles are estimates.
   - The version of a name map. s4pi refuses a version other than 1, and MorphMaker reads any version with the same
     layout. The reader does the same and keeps the version. All game and sample mod name maps have version 1.
   - A name map with a repeated hash. s4pi refuses it, because it holds a dictionary, and MorphMaker keeps both

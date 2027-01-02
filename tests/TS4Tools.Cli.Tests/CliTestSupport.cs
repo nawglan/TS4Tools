@@ -1,3 +1,4 @@
+using AwesomeAssertions;
 using TS4Tools.Cli.Scan;
 using TS4Tools.Package;
 using TS4Tools.Privacy;
@@ -207,4 +208,46 @@ internal static class ChildProcess
                 process.Kill(entireProcessTree: true);
         }
     }
+}
+
+/// <summary>
+/// Checks of output that must hold no control character. The text of a failure shows the output with each control
+/// character, format character and lone surrogate as <c>&lt;U+XXXX&gt;</c>: 'dotnet test' drops the result of a test
+/// whose failure text holds a raw ESC, so a failure with the raw output would not show up at all. The rule is the one
+/// of the lines of stderr (<c>CliContext.OneLine</c>): it goes by code point, so a valid surrogate pair (an emoji) is
+/// no such character unless its code point is a control or format character, and U+200C and U+200D (the zero width
+/// non-joiner and joiner, which the lines keep) are none.
+/// </summary>
+internal static class ControlText
+{
+    private static bool IsHidden(int codePoint) =>
+        codePoint is not (0x200C or 0x200D)
+        && (codePoint is >= 0xD800 and <= 0xDFFF
+            || Rune.GetUnicodeCategory(new Rune(codePoint)) is UnicodeCategory.Control or UnicodeCategory.Format);
+
+    /// <summary>The code points of the text, with a lone surrogate as its own value.</summary>
+    private static IEnumerable<(int CodePoint, string Text)> CodePoints(string text)
+    {
+        for (int i = 0; i < text.Length; i++)
+        {
+            if (char.IsHighSurrogate(text[i]) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]))
+            {
+                yield return (char.ConvertToUtf32(text[i], text[i + 1]), text.Substring(i, 2));
+                i++;
+            }
+            else
+            {
+                yield return (text[i], text[i].ToString());
+            }
+        }
+    }
+
+    /// <summary>The text with each code point of <see cref="IsHidden"/> but the line end as <c>&lt;U+XXXX&gt;</c>.</summary>
+    public static string Shown(string text) =>
+        string.Concat(CodePoints(text).Select(c => c.CodePoint != '\n' && IsHidden(c.CodePoint) ? $"<U+{c.CodePoint:X4}>" : c.Text));
+
+    /// <summary>Fails when the text has such a code point outside its line ends.</summary>
+    public static void ShouldHaveNone(string text) =>
+        CodePoints(text.Replace(Environment.NewLine, "", StringComparison.Ordinal)).Where(c => IsHidden(c.CodePoint))
+            .Select(c => $"U+{c.CodePoint:X4}").Should().BeEmpty(Shown(text));
 }

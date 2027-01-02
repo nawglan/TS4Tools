@@ -3,7 +3,28 @@
 namespace TS4Tools.Cli;
 
 /// <summary>Bad command-line usage; reported with exit code 2.</summary>
-internal sealed class UsageException(string message) : Exception(message);
+/// <param name="message">The first line of the message. It can quote text of the command line.</param>
+/// <param name="moreLines">
+/// The lines that follow the first line: text of the tool only, for example the second line of a usage synopsis
+/// (<see cref="UsageText"/>). CliApp writes each one on its own line, so that the line end between them is not
+/// escaped. Each line still goes through <c>CliContext.OneLine</c>, as the first line does.
+/// </param>
+internal sealed class UsageException(string message, IReadOnlyList<string>? moreLines = null) : Exception(message)
+{
+    /// <summary>The lines after the first line of the message, or none.</summary>
+    public IReadOnlyList<string> MoreLines { get; } = moreLines ?? [];
+
+    /// <summary>
+    /// A usage error whose message ends with the usage synopsis of <paramref name="spec"/>. A synopsis of more than one
+    /// line (<c>simdata</c>) gives its first line to the message and the other lines to <see cref="MoreLines"/>, so
+    /// that each one stands on its own line of stderr, with no escape.
+    /// </summary>
+    public static UsageException UsageText(string start, CommandSpec spec)
+    {
+        var lines = spec.Usage.Split('\n');
+        return new UsageException(start + lines[0], lines[1..]);
+    }
+}
 
 /// <summary>A runtime failure with a message meant for the user; reported with exit code 1.</summary>
 internal sealed class CliException(string message) : Exception(message);
@@ -18,7 +39,7 @@ internal static class ExitCodes
 
 /// <summary>Static description of a command's arguments.</summary>
 /// <param name="Name">Command name.</param>
-/// <param name="Usage">One-line usage synopsis.</param>
+/// <param name="Usage">Usage synopsis: one line, or one line for each action, separated by a line end (\n).</param>
 /// <param name="Summary">One-line description for the command list.</param>
 /// <param name="Help">Full help text (options, examples).</param>
 /// <param name="MinPositionals">Minimum positional arguments.</param>
@@ -114,9 +135,9 @@ internal sealed class ParsedArgs
             return result;
 
         if (result.Positionals.Count < spec.MinPositionals)
-            throw new UsageException($"'{spec.Name}' needs {Describe(spec)}; usage: {spec.Usage}");
+            throw UsageException.UsageText($"'{spec.Name}' needs {Describe(spec)}; usage: ", spec);
         if (result.Positionals.Count > spec.MaxPositionals)
-            throw new UsageException($"too many arguments for '{spec.Name}'; usage: {spec.Usage}");
+            throw UsageException.UsageText($"too many arguments for '{spec.Name}'; usage: ", spec);
         return result;
     }
 

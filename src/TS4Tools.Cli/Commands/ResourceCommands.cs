@@ -109,10 +109,16 @@ internal static class ResourceCommands
         if (read.Repair.IsRepaired)
             context.Warn($"{KeyFormat.Compact(key)}: damaged zlib stream, {read.Repair.Describe()}");
         if (binaryReason is not null)
-            context.Err.WriteLine($"note: the SimData keeps the data of the package (.SimData.data): {binaryReason}");
+            context.Note($"the SimData keeps the data of the package (.SimData.data): {binaryReason}");
         // When the data went to the standard output, the line goes to stderr, so that stdout holds the data only.
-        var done = NamesStandardOutput(file) ? (TextWriter)context.Err : context.Out;
-        done.WriteLine($"Extracted {KeyFormat.Compact(key)} ({data.Length:N0} bytes) to {file}");
+        // On stderr the line follows the rule of the message lines there (CliContext.OneLine): the file can be a
+        // symbolic link to the standard output with any name, and that name must not start a false line. On stdout
+        // the line shows the path as it is, as every result line does.
+        string done = $"Extracted {KeyFormat.Compact(key)} ({data.Length:N0} bytes) to {file}";
+        if (NamesStandardOutput(file))
+            context.Err.WriteLine(CliContext.OneLine(done));
+        else
+            context.Out.WriteLine(done);
         return ExitCodes.Success;
     }
 
@@ -226,7 +232,7 @@ internal static class ResourceCommands
         }
         // After the save: a failed save converted nothing that the user can use.
         if (convertedXml)
-            context.Err.WriteLine("note: converted 1 SimData file from XML");
+            context.Note("converted 1 SimData file from XML");
         context.Out.WriteLine($"Replaced {KeyFormat.Compact(key)} with {data.Length:N0} bytes from {file} in {target}");
         return ExitCodes.Success;
     }

@@ -55,6 +55,13 @@ internal enum DeformerMapRules
 /// </summary>
 public static class DeformerMapBuilder
 {
+    /// <summary>The species of a deformer map, in the order of the form of MorphMaker. The check of the options and the
+    /// command line of <c>ts4tools morph dmap</c> (help, <c>--species</c> words, error text) both use this list.</summary>
+    // Source: legacy_references/TS4MorphMaker/src/MakeDMAP.cs lines 331-336 (the species that the form gives: Human,
+    // Dog, Cat, Horse and LittleDog, which this library calls SmallDog), and Form1.Designer.cs lines 835-883 for the
+    // order (the buttons from top to bottom: Human, Dog, Cat, LittleDog, Horse).
+    internal static readonly Species[] MapSpecies = [Species.Human, Species.Dog, Species.Cat, Species.SmallDog, Species.Horse];
+
     /// <summary>
     /// Makes the shape map and the normals map of version 7, as TS4 MorphMaker makes them, with the defects of
     /// MorphMaker that the port found fixed (see the remarks).
@@ -268,9 +275,9 @@ public static class DeformerMapBuilder
         }
 
         // The values of MorphMaker's form (MakeDMAP.cs lines 331-364).
-        if (options.Species is not (Species.Human or Species.Dog or Species.Cat or Species.SmallDog or Species.Horse))
+        if (Array.IndexOf(MapSpecies, options.Species) < 0)
             throw new ArgumentOutOfRangeException(nameof(options),
-                MessageText.Format($"The species {(uint)options.Species} is not Human, Dog, Cat, SmallDog or Horse, the species of TS4 MorphMaker."));
+                MessageText.Format($"The species {(uint)options.Species} is not {string.Join(", ", MapSpecies[..^1])} or {MapSpecies[^1]}, the species of TS4 MorphMaker."));
         const AgeGenderFlags known = AgeGenderFlags.Baby | AgeGenderFlags.Toddler | AgeGenderFlags.Child
             | AgeGenderFlags.Teen | AgeGenderFlags.YoungAdult | AgeGenderFlags.Adult | AgeGenderFlags.Elder
             | AgeGenderFlags.Infant | AgeGenderFlags.Male | AgeGenderFlags.Female;

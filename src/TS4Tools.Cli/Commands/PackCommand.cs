@@ -102,7 +102,7 @@ internal static class PackCommand
         string manifestPath = Path.Combine(fullDir, PackageManifest.FileName);
         string resourcesDir = Path.Combine(fullDir, PackageManifest.ResourcesDirectory);
         PackageManifest? manifest = File.Exists(manifestPath)
-            ? await PackageManifest.ReadAsync(manifestPath, ct).ConfigureAwait(false)
+            ? await PackageManifest.ReadAsync(manifestPath, context.Redactor, ct).ConfigureAwait(false)
             : null;
         if (manifest is null && !Directory.Exists(resourcesDir))
             throw new CliException($"{dir} has neither {PackageManifest.FileName} nor a {PackageManifest.ResourcesDirectory}/ directory");
@@ -162,7 +162,7 @@ internal static class PackCommand
                 // .n suffix for a duplicate; see FindReplacements): the user extracted it, edited it and put it back.
                 // It takes the place of the copy, with the label and Unknown2 of the entry.
                 edited++;
-                context.Err.WriteLine($"replaced: {file} takes the place of {KeyFormat.Compact(key)} of the source package");
+                context.Err.WriteLine(CliContext.OneLine($"replaced: {file} takes the place of {KeyFormat.Compact(key)} of the source package"));
                 byte[] stored = ToResourceData(key, data, file);
                 if (!ReferenceEquals(stored, data)) converted++;
                 data = stored;
@@ -219,7 +219,7 @@ internal static class PackCommand
                 package.SetCompression(entry, ZlibCompressionType);
             added++;
             if (manifest != null)
-                context.Err.WriteLine($"added: {PackageManifest.ResourcesDirectory}/{name}");
+                context.Err.WriteLine(CliContext.OneLine($"added: {PackageManifest.ResourcesDirectory}/{name}"));
         }
 
         if (package.ResourceCount > PackageLimits.MaxResourceCount)
@@ -230,7 +230,7 @@ internal static class PackCommand
         else
             await SaveFromSourceAsync(package, output, source, context).ConfigureAwait(false);
         if (converted > 0)
-            context.Err.WriteLine(string.Create(CultureInfo.InvariantCulture, $"note: converted {converted} SimData file(s) from XML"));
+            context.Note(string.Create(CultureInfo.InvariantCulture, $"converted {converted} SimData file(s) from XML"));
         return new PackResult(package.ResourceCount, fromManifest, edited, added, dropped, reencoded, copied);
     }
 

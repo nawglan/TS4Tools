@@ -7,6 +7,48 @@ pull request of a release.
 
 ### Changes in behavior
 
+- `ts4tools blender export`, `export-rig` and `import` refuse, with a usage error (exit 2) and also with `--force`,
+  an output that is any package that a search of the run can read: each package file of `--rigs` and `--base`, each
+  `*.package` below a folder of them, and each `*.package` of the game folder when the run searched it. Before, they
+  refused only the package where a search found the clip, the rig or the clip header, and the packages of `--rigs`
+  or `--base`. For example, `blender export-rig auRig <game>/Data/Client/Other.package --force` replaced that game
+  package when the rig came from the game folder. `morph` uses the same check. A `--rigs` or `--base` value that
+  names no path (`--rigs ,`) is now a usage error: before, it searched no path of the option, skipped the game
+  folder, and ended in a "not found" error. An empty or white-space output (`--output` of `import`, the
+  `<out.blend>` of `export` and `export-rig`) is now a usage error: before, an empty one gave
+  `error: ArgumentException: ...` and exit 1, and a white-space one was taken as a file name.
+- `ts4tools blender export` and `export-rig` with `--rigs`: the error for a rig that no `--rigs` path holds now ends in
+  `; give a --rigs path that holds the rig`. Before (0.7.0), it ended in `; give --rigs <path> or set
+  TS4TOOLS_GAME_DIR`, but with `--rigs` the game folder is not searched, so the variable does not help. Without
+  `--rigs` the text does not change.
+- `ts4tools blender export` checks `--rig` with the other arguments, before the output and before it reads the
+  package of the clip. An empty `--rig` or a key of another type is now a usage error (exit 2) also when the output
+  exists or the clip cannot be read. Before, such a run ended with the error of the output or of the clip (exit 1).
+- `ts4tools replace --output`, `blender import` and `simdata update <package> --output` check for a cancel (Ctrl+C)
+  one more time after the edited copy is complete and before it replaces the output. A cancel in that moment now ends
+  the run with no new output. `replace --output` and `blender import` write `error: cancelled` and exit 1.
+  `simdata update` writes its summary, then `error: the write failed: cancelled`, and exits 1. Before, the run wrote
+  the output. `simdata update` on an unpack folder or on files does not write a copy and does not make this check.
+- No line that a command of `ts4tools` writes on stderr holds a raw control character (category Cc, for example CR,
+  LF, TAB or ESC), a format character (category Cf, for example U+202E or U+200B) other than U+200C and U+200D,
+  U+2028, U+2029 or a lone surrogate. A name, a path or a value from a file or the command line shows such a character
+  as an escape (`\r`, `\n`, `\t`, `\uXXXX`, or `\UXXXXXXXX` above U+FFFF), so that it cannot start a false line or
+  drive a terminal. The lines that can hold such a text are the `error:`, `warning:` and `note:` lines, the `added:`
+  and `replaced:` lines of `pack`, the tuning line of a refused `asm` edit, the lines of Blender's output that
+  `blender` shows after an error, the `Extracted` line that `extract` writes to stderr when its file is standard
+  output, and the `Wrote` line that `simdata update` writes to stderr. Before, these lines wrote such a character as
+  it is, except in the texts that `hash` and `simdata` escaped already. Text with no such character is written as
+  before. A backslash, U+200C and U+200D in a name stay as they are in most lines. A message that quotes or checks a
+  value can show them in escaped form (`\\`, `\u200C`, `\u200D`). For example, `morph dmap ... --size 'a\b'` writes
+  `error: --size must be draft or final: 'a\\b'`. The form is not part of the contract, so a script must not take a
+  name from a line of stderr: it reads stdout, the `--json` output or the file system.
+
+- `ts4tools pack` gives the place of a JSON syntax error in `manifest.json` as a user counts it:
+  `error: <dir>/manifest.json: invalid manifest JSON (line 5, byte 4): ...`. Before, the line ended with the place of
+  the JSON reader, `Path: $.header | LineNumber: 4 | BytePositionInLine: 3.`, which counts from 0, so an editor showed
+  the fault one line later. A message of the reader of more than 200 characters is cut after 200 characters
+  and ends with `...`.
+
 - `ts4tools blender` reads an empty entry as the record with which a delta build of the game removes a resource
   (compression label 0xFFE0). The search for a clip, a rig or a clip header in a folder (the game, `--rigs`, `--base`)
   stops at such an entry, writes a `note:` line with the package and the key, and gives "not found". Before, it took
@@ -690,13 +732,22 @@ The files of external edits and the commands that open a folder or a page (#377)
   (`SimDataUnreadModuleTuning`), `SimDataUnreadModuleTuning.ErrorOf` and `ShortErrorOf` give the full and the short
   text, and `SimDataUnreadModuleTuningSet` gives each file one time to a caller that shows many results.
 
+- New command `ts4tools morph` for #143, with the actions `export-mesh`, `add-ids`, `bgeo`, `dmap` and `bonedelta`. It
+  makes CAS morphs with `TS4Tools.Morphs`: it writes GEOMs to an OBJ or MS3D file, numbers the vertices of a base mesh,
+  and builds a blend geometry, the two deformer maps and a bone delta into a new package. It never changes its input
+  package, and it refuses an output that is a file that the run reads or that its rig search can read. It does not
+  refuse another path in the game folder or a Mods folder. `--rig` finds the rig by the search of
+  `ts4tools blender` (`--rigs <path>[,..]`, else the game install). `bgeo --key` and `bonedelta --key` take the key of
+  the result in place of `--name`, to replace a resource of the game for a test. `docs/agent-guide.md`, "morph", has
+  the options, the JSON bone file and the differences from MorphMaker.
+
 - New API for #141. The new library `TS4Tools.Morphs` (namespace `TS4Tools.Morphs.Meshes`)
   ports the mesh file code of TS4 MorphMaker. `ObjReader` and `ObjWriter` read and write OBJ (`ObjMesh`). `Ms3dReader`
   and `Ms3dWriter` read and write MS3D (`Ms3dModel`). `GeomMeshExporter.ToObj` and `ToMs3d` make them from the
   `GeomBlock` meshes of a `GeomMeshGroup`. `MorphMeshImporter.FromObj` and `FromMs3d` make a `MorphMesh` from them for
   the morph builders (#142). `GeomVertexIds.AddIdNumbers` is the vertex-ID tool. A file that cannot be read gives a
   `MeshFileException` with `Line` (OBJ) or `Offset` (MS3D). A mesh or model that cannot be written or imported gives a
-  `MeshFileException` with neither. There is no `ts4tools` command yet (#143).
+  `MeshFileException` with neither. `ts4tools morph` uses it (#143).
   `docs/agent-guide.md`, "Mesh files (OBJ and MS3D)", has a sample and the rules.
 
 - New API for #141. `GeomBlock.GetVertexIdState()` gives what the vertex-ID tool can do with a GEOM, as the new enum
@@ -723,12 +774,17 @@ The files of external edits and the commands that open a folder or a page (#377)
   game install. The two asynchronous builders report a `MorphBuildProgress` and take a `CancellationToken`. Input that
   gives no morph gives a `MorphBuildException`. A morph name with a char outside printable ASCII gives an
   `ArgumentException` (MorphMaker takes it, and two names with a char above U+007F can give one instance). `DeformerMapBuildOptions.ShapeKey`
-  and `NormalsKey` are required and must differ. There is no `ts4tools` command yet (#143).
+  and `NormalsKey` are required and must differ. `BlendGeometryBuildOptions` takes a morph name or a key
+  (`new BlendGeometryBuildOptions(key)`, with `MorphName` and `Key` properties), and `BoneDeltaBuilder.Build(key,
+  adjustments)` takes a whole key: both take any group and instance of their type and refuse another type with an
+  `ArgumentException`. `ts4tools morph` uses it (#143).
   `docs/agent-guide.md`, "Morph builders (deformer map, blend geometry, bone delta)", has samples and the rules,
   including the planned differences from MorphMaker. The builders do not keep the defects of MorphMaker that the
   port found, so a result can differ from a file of MorphMaker for the same input: a deformer map has the nearest
   byte for each pixel (MorphMaker stores a byte 1 to 2 steps too high), it keeps the faces at the center line of a
-  mesh (MorphMaker issue #4, #410 here), and it pairs the normals by face corner. `DECISIONS.md` D-0028 lists each
+  mesh (MorphMaker issue #4, #410 here), and it pairs the normals by face corner. A bone delta stores a rotation in
+  the form of the game, (x, y, z, w - 1) of the unit quaternion, where MorphMaker stores the unit quaternion (with W 0 when none of X, Y and Z is above 0): the
+  game showed a smaller tilt for the same rotation as a unit quaternion, as that form predicts (`DECISIONS.md` D-0024). `DECISIONS.md` D-0028 lists each
   difference with its reason.
 
 - New API for #142. `DeformerMapResource` is now a `partial` class and has `Compress()` and `Uncompress()`, which

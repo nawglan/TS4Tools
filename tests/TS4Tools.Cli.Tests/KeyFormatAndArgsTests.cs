@@ -108,7 +108,7 @@ public class KeyFormatAndArgsTests
     {
         var run = await CliRunner.RunAsync("--help");
         run.ExitCode.Should().Be(0);
-        foreach (var name in new[] { "info", "list", "unpack", "pack", "scan", "extract", "replace", "compare", "asm" })
+        foreach (var name in new[] { "info", "list", "unpack", "pack", "scan", "extract", "replace", "compare", "asm", "morph" })
             run.Out.Should().Contain("  " + name);
     }
 
@@ -121,6 +121,7 @@ public class KeyFormatAndArgsTests
     [InlineData("extract")]
     [InlineData("replace")]
     [InlineData("compare")]
+    [InlineData("morph")]
     public async Task CommandHelp_ExitsZero(string command)
     {
         var run = await CliRunner.RunAsync(command, "--help");

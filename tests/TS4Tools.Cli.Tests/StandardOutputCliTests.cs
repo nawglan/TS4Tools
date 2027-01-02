@@ -28,6 +28,25 @@ public class StandardOutputCliTests
     }
 
     [Fact]
+    public async Task Extract_ToALinkToStdout_WithALineEndInItsName_WritesTheLineToStderrAsOneLine()
+    {
+        // The "Extracted" line names the file. On stderr a name with a line end must not start a second line that
+        // reads as an error of the tool, so the line follows the rule of the note lines there (CliContext.OneLine).
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "/dev/stdout is a path of Linux and macOS");
+        using var scratch = new Scratch();
+        string link = scratch.PathOf("out\nerror: forged\u001b[31m");
+        File.CreateSymbolicLink(link, "/dev/stdout");
+
+        var (exitCode, output, err) = await ChildProcess.RunToolAsync(scratch.Root, "extract", await SamplePackageAsync(scratch), KeyText, link);
+
+        exitCode.Should().Be(0, ControlText.Shown(err));
+        output.Should().StartWith("DATA");
+        string[] lines = err.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        lines.Should().ContainSingle(ControlText.Shown(err));
+        lines[0].Should().StartWith("Extracted ").And.EndWith("out\\nerror: forged\\u001B[31m");
+    }
+
+    [Fact]
     public async Task Extract_ToDevStdout_WritesTheDataToTheStandardOutputStream_AndTheLineToStderr()
     {
         Assert.SkipWhen(OperatingSystem.IsWindows(), "/dev/stdout is a path of Linux and macOS");

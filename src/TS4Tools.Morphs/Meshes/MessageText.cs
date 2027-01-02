@@ -44,15 +44,42 @@ internal static class MessageText
 
     private const string Ellipsis = "...";
 
+    /// <summary>The filter of <see cref="UseQuoteFilter"/> for the current run, or null.</summary>
+    private static readonly AsyncLocal<Func<string, string>?> QuoteFilter = new();
+
+    /// <summary>
+    /// Sets a filter that <see cref="Quote"/> applies to each text before it cuts the text, for the code that runs in
+    /// the current async flow until the result is disposed. The command-line tool sets its path redactor here: a
+    /// redactor finds a folder only as a whole, so it must see a name from a file before the cut, which can leave a
+    /// part of a path that no later step can hide. Without a filter, the library quotes a text as it is.
+    /// </summary>
+    /// <param name="filter">The filter. It gets the whole text and returns the text to quote.</param>
+    /// <returns>An object that puts the filter back that was in use before.</returns>
+    internal static IDisposable UseQuoteFilter(Func<string, string> filter)
+    {
+        ArgumentNullException.ThrowIfNull(filter);
+        var scope = new QuoteFilterScope(QuoteFilter.Value);
+        QuoteFilter.Value = filter;
+        return scope;
+    }
+
+    private sealed class QuoteFilterScope(Func<string, string>? before) : IDisposable
+    {
+        public void Dispose() => QuoteFilter.Value = before;
+    }
+
     /// <summary>
     /// The text, or for a text of more than <see cref="MaxQuotedLength"/> characters its first
     /// <see cref="HeadLength"/> and last <see cref="TailLength"/> characters around "...". A null text gives an empty
-    /// string. Neither cut splits a surrogate pair: the head or the tail is one character shorter then.
+    /// string. Neither cut splits a surrogate pair: the head or the tail is one character shorter then. A filter of
+    /// <see cref="UseQuoteFilter"/> gets the text first.
     /// </summary>
     internal static string Quote(string? text)
     {
         if (text is null)
             return string.Empty;
+        if (QuoteFilter.Value is { } filter)
+            text = filter(text);
         if (text.Length <= MaxQuotedLength)
             return text;
         int head = char.IsHighSurrogate(text[HeadLength - 1]) ? HeadLength - 1 : HeadLength;

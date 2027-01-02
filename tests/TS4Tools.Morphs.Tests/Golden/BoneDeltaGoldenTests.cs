@@ -59,13 +59,38 @@ public class BoneDeltaGoldenTests
 
         float[] actual = [a.Offset.X, a.Offset.Y, a.Offset.Z, a.Scale.X, a.Scale.Y, a.Scale.Z,
             a.Quaternion.X, a.Quaternion.Y, a.Quaternion.Z, a.Quaternion.W];
-        for (var i = 0; i < 10; i++)
+        // The oracle has the adjustment of MorphMaker in memory, with a unit quaternion. ToAdjustment gives the form
+        // of the game (a planned difference, see BoneDeltaBuilder): (x, y, z, w - 1) of the same rotation with w at
+        // or above 0, and (0, 0, 0, 0) for no rotation. So the offset and the scale have the bits of the oracle, X,
+        // Y and Z have them too (with the other sign for an oracle W below 0), and W is the oracle W less 1.
+        float ox = BitConverter.UInt32BitsToSingle(GoldenData.Bits(row[22]));
+        float oy = BitConverter.UInt32BitsToSingle(GoldenData.Bits(row[23]));
+        float oz = BitConverter.UInt32BitsToSingle(GoldenData.Bits(row[24]));
+        float ow = BitConverter.UInt32BitsToSingle(GoldenData.Bits(row[25]));
+        for (var i = 0; i < 6; i++)
         {
             var expected = GoldenData.Bits(row[16 + i]);
             if (IsRoundingNoise(BitConverter.UInt32BitsToSingle(expected)) && IsRoundingNoise(actual[i]))
                 continue;
             BitConverter.SingleToUInt32Bits(actual[i]).Should().Be(expected, $"value {i} is {actual[i]:R} and the oracle has 0x{expected:X8}");
         }
+
+        if (ox == 0f && oy == 0f && oz == 0f)
+        {
+            a.Quaternion.Should().Be(new MeshVector4(0f, 0f, 0f, 0f), "no rotation is the empty quaternion");
+            return;
+        }
+
+        float sign = ow < 0f ? -1f : 1f;
+        float[] xyz = [sign * ox, sign * oy, sign * oz];
+        for (var i = 0; i < 3; i++)
+        {
+            if (IsRoundingNoise(xyz[i]) && IsRoundingNoise(actual[6 + i]))
+                continue;
+            actual[6 + i].Should().Be(xyz[i], $"part {i} of the quaternion has the bits of the oracle");
+        }
+        // W comes from the double W less 1, and the oracle has only the float W: they agree within a step of a float.
+        ((double)actual[9]).Should().BeApproximately((double)(sign * ow) - 1d, 1e-7);
     }
 
     // A value that is exactly 0 in theory (for example the W of a half turn) comes out of the conversion as what the

@@ -309,6 +309,34 @@ public class BlendGeometryBuilderTests
     }
 
     [Fact]
+    public async Task Build_WithAKey_TakesTheKeyAsItIs_AndStoresItAsThePublicKey()
+    {
+        var b = M(G("g", V(0, 0, 0, 0), V(1, 1, 0, 0)));
+        var m = M(G("g", V(0, 0, 0.1f, 0), V(1, 1, 0, 0)));
+        var key = new ResourceKey(0x067CAA11, 0x00001234, 0x0000000000000042UL);
+
+        var withKey = await Build(b, m, new BlendGeometryBuildOptions(key) { IgnoreNormals = true });
+        var named = await Build(b, m, new BlendGeometryBuildOptions("test_morph") { IgnoreNormals = true });
+
+        withKey.Key.Should().Be(key);
+        withKey.ContextData.PublicKeys.Should().Equal(key);
+        var back = new BlendGeometryResource(key, withKey.Data.ToArray());
+        back.ContextData.PublicKeys.Should().Equal(key);
+        back.Vectors.Should().Equal(named.Vectors);
+        back.BlendMap.Should().Equal(named.BlendMap);
+        back.Lods.Should().Equal(named.Lods);
+    }
+
+    [Fact]
+    public void Build_WithAKeyOfAnotherType_IsRefusedBeforeTheTaskStarts()
+    {
+        var b = M(G("g", V(0, 0, 0, 0)));
+        var act = () => { _ = BlendGeometryBuilder.BuildAsync(b, b, new BlendGeometryBuildOptions(new ResourceKey(0x0355E0A6, 0, 1))); };
+        act.Should().Throw<ArgumentException>()
+            .WithMessage("The key has the type 0x0355E0A6, and a blend geometry has the type 0x067CAA11.*");
+    }
+
+    [Fact]
     public async Task Build_Data_ParsesBackToTheSameContentAndBytes()
     {
         var b = M(G("lod0", V(0, 0, 0, 0), V(1, 1, 0, 0)), G("lod1", V(5, 0, 5, 0), V(6, 1, 5, 0)));

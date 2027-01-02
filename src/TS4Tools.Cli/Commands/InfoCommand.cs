@@ -109,11 +109,12 @@ internal static class PackageFiles
     /// Writes <paramref name="output"/> as an edited copy of <paramref name="source"/>: copies the source to a temporary
     /// file next to the output, runs <paramref name="edit"/> on that file, and moves it into place only when the edit
     /// succeeded. A failure or Ctrl-C never leaves a half-written output and keeps an existing one. Used by
-    /// <c>replace --output</c> and <c>blender import</c>.
+    /// <c>replace --output</c>, <c>simdata update</c> (a package with <c>--output</c>), <c>blender import</c> and
+    /// <c>morph</c>.
     /// </summary>
     public static async Task WriteEditedCopyAsync(string source, string output,
         Func<string, CancellationToken, Task> edit, CancellationToken cancellationToken,
-        Func<string, CancellationToken, Task>? copy = null)
+        Func<string, CancellationToken, Task>? copy = null, Action? beforeMove = null)
     {
         string fullOutput = Path.GetFullPath(output);
         string temp = TemporaryFile.Beside(fullOutput);
@@ -128,6 +129,10 @@ internal static class PackageFiles
             // The copy inherits a read-only source's attributes; the copy itself must be writable.
             File.SetAttributes(temp, File.GetAttributes(temp) & ~FileAttributes.ReadOnly);
             await edit(temp, cancellationToken).ConfigureAwait(false);
+            // beforeMove: a test seam (CliContext.BeforeOutputRename), which runs when the edited copy is complete.
+            beforeMove?.Invoke();
+            // A cancel that came during the edit stops the run here, before the output is replaced.
+            cancellationToken.ThrowIfCancellationRequested();
             File.Move(temp, fullOutput, overwrite: true);
         }
         finally
@@ -136,6 +141,50 @@ internal static class PackageFiles
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* best effort */ }
         }
     }
+
+    /// <summary>The compression label of a resource that a command adds to a package: ZLIB.</summary>
+    public const ushort ZlibCompression = 0x5A42;
+
+    /// <summary>
+    /// Writes <paramref name="output"/> as a copy of <paramref name="source"/> in which each resource replaces the entry
+    /// with its key, or is added with ZLIB compression (<see cref="WriteEditedCopyAsync"/>), and the entries with the
+    /// keys of <paramref name="removed"/> are taken out. Used by <c>blender import</c> and <c>morph</c>.
+    /// </summary>
+    /// <param name="oneEntryPerKey">
+    /// True (<c>morph</c>): a resource replaces the first entry with its key in index order, and each other entry with
+    /// that key is removed, so that the output holds exactly one entry under the key. False (<c>blender import</c>):
+    /// only the first entry is replaced and the others stay, the behavior of the releases up to 0.7.0, which
+    /// <c>blender import</c> keeps (as <c>replace</c> keeps its own, in <c>ResourceCommands</c>).
+    /// </param>
+    public static Task WriteCopyWithResourcesAsync(string source, string output,
+        IReadOnlyList<(ResourceKey Key, ReadOnlyMemory<byte> Data)> resources, IReadOnlyList<ResourceKey> removed,
+        CancellationToken ct, Action? beforeMove = null, bool oneEntryPerKey = false) =>
+        WriteEditedCopyAsync(source, output, async (temp, token) =>
+        {
+            await using var package = await DbpfPackage.OpenAsync(temp, readWrite: true, token).ConfigureAwait(false);
+            foreach (var key in removed)
+            {
+                if (package.Find(key) is { } old)
+                    package.DeleteResource(old);
+            }
+            foreach (var (key, data) in resources)
+            {
+                if (package.Find(key) is { } entry)
+                {
+                    package.ReplaceResource(entry, data);
+                    if (oneEntryPerKey)
+                    {
+                        foreach (var other in package.FindAll(e => e.Key == key && !ReferenceEquals(e, entry)).ToList())
+                            package.DeleteResource(other);
+                    }
+                }
+                else
+                {
+                    package.SetCompression(package.AddResource(key, data)!, ZlibCompression);
+                }
+            }
+            await package.SaveAsync(token).ConfigureAwait(false);
+        }, ct, beforeMove: beforeMove);
 
     /// <summary>
     /// The packages of one path of a list option (<c>asm --clips</c>): the path itself when it is a file, else every

@@ -37,6 +37,7 @@
     <ProjectReference Include="..\TS4Tools.Core\TS4Tools.Core.csproj" />
     <ProjectReference Include="..\TS4Tools.Wrappers\TS4Tools.Wrappers.csproj" />
     <ProjectReference Include="..\TS4Tools.Blender\TS4Tools.Blender.csproj" />
+    <ProjectReference Include="..\TS4Tools.Morphs\TS4Tools.Morphs.csproj" />
   </ItemGroup>
 
   <ItemGroup>

@@ -18,6 +18,21 @@ public class GeomMeshExporterTests
     // ---- OBJ ----
 
     [Fact]
+    public void CheckGroupNames_GivesTheErrorsOfTheExports_ForNamesAlone()
+    {
+        // The command line checks --names with this method before it reads a GEOM; the exports call it too.
+        var obj = () => GeomMeshExporter.CheckGroupNames(["a", "a"], ms3d: false);
+        obj.Should().Throw<ArgumentException>().WithMessage("Group 2 ('a') has the name of group 1; the groups of an OBJ file need different names.*")
+            .Which.ParamName.Should().Be("groups");
+        var ms3d = () => GeomMeshExporter.CheckGroupNames(["a", new string('x', 33)], ms3d: true);
+        ms3d.Should().Throw<ArgumentException>().WithMessage("The name of group 2 (*) has 33 UTF-8 bytes, more than the 32 bytes of an MS3D group name.*");
+        GeomMeshExporter.CheckGroupNames(["a", "a"], ms3d: true); // MS3D names need not differ
+        GeomMeshExporter.CheckGroupNames(["TS4Mesh_lod0", "TS4Mesh_lod1"], ms3d: false);
+        var many = () => GeomMeshExporter.CheckGroupNames([.. Enumerable.Repeat("g", 257)], ms3d: true);
+        many.Should().Throw<ArgumentException>().WithMessage("There are 257 groups*");
+    }
+
+    [Fact]
     public void ToObj_HeadMeshWithIds_GivesEveryValue()
     {
         var geom = GeomTestMesh.Triangle();

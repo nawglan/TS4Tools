@@ -20,7 +20,7 @@ library plus Avalonia UI 12 app for reading and editing Sims 4 `.package` (DBPF)
   script). It is optional at run time: only `ts4tools blender` starts Blender
 - `src/TS4Tools.Morphs`: the CAS morph library, a port of parts of TS4 MorphMaker. It has the OBJ and MS3D mesh files
   (read, write, export from a GEOM, import), the vertex-ID tool, the three builders (deformer map, blend geometry and
-  bone delta) and the rig lookup (`MorphRigs`). It is a NuGet package. It has no `ts4tools` command yet (issue #143)
+  bone delta) and the rig lookup (`MorphRigs`). It is a NuGet package. `ts4tools morph` uses it
 - `src/TS4Tools.Cli`: headless `ts4tools` command-line tool (inspect, extract/replace, unpack/pack, compare, scan, hash)
 - `src/TS4Tools.UI`: Avalonia MVVM app
 - `tests/`: xUnit v3 + AwesomeAssertions (all test projects are in `TS4Tools.sln`); `tests/TS4Tools.TestLegacyPlugin` is
@@ -119,7 +119,8 @@ contain only the GUI.
 Keep it that way: the CLI must stay publishable as a self-contained single file (`SelfContained` + `PublishSingleFile` in
 `src/TS4Tools.Cli/Properties/PublishProfiles/`). Do not add anything to `TS4Tools.Cli` that needs an installed .NET
 runtime or SDK, a display, or files outside the executable at run time. The one exception is the `blender` command,
-which needs a Blender install (4.5 or later). No other command may depend on Blender.
+which needs a Blender install (4.5 or later). No other command may depend on Blender. The `morph` command needs no
+Blender. It reads the game install only to get a rig (`--rig`), and it finds the rig in the packages of that install.
 
 | Command | Purpose |
 |---|---|
@@ -156,6 +157,11 @@ which needs a Blender install (4.5 or later). No other command may depend on Ble
 | `$T blender export [<package>] <clip> <out.blend> [--rig r] [--rigs p,..]` | write a .blend with the rig and the animation of a clip |
 | `$T blender export-rig <rig> <out.blend> [--rigs p,..]` | write a .blend with a rig and no animation |
 | `$T blender import <in.blend> <package> <clip> --output <new.package> [--base p,..] [--name n] [--keep-ik]` | write a package with the clip replaced by the .blend animation |
+| `$T morph export-mesh <package> <out.obj\|out.ms3d> <group>... [--names n,..] [--uv-set n] [--no-vertex-ids] [--rig <name\|key>] [--rigs p,..]` | write GEOMs of a package to an OBJ or MS3D mesh file (a group is a GEOM key, or keys joined with `+`). An MS3D file needs `--rig` |
+| `$T morph add-ids <package> <key>... --output <new.package> [--start n]` | give each vertex of the base mesh GEOMs a vertex ID, into a copy of the package |
+| `$T morph bgeo <base mesh> <morph mesh> (--name n \| --key k) --output <new.package> [--package p] [--mirror] [--ignore-normals]` | build a blend geometry (BGEO) from a base mesh with vertex IDs and the morph mesh (OBJ or MS3D) |
+| `$T morph dmap <base.obj> <morph.obj> (--name n \| --shape-key k --normals-key k) --output <new.package> [--package p] [--robe-base o --robe-morph o] [--species s] [--age-gender f,..] [--physique p] [--size draft\|final] [--ignore-normals] [--no-robe-copy-of-skin] [--no-compress]` | build the shape and normals deformer maps (DMAP) from a base and a morph OBJ mesh |
+| `$T morph bonedelta <edits.json> (--name n \| --key k) --output <new.package> [--package p] [--unit degrees\|radians] [--space local\|global] [--rig <name\|key>] [--rigs p,..]` | build a bone delta (BOND) from the bone values of a JSON file. The default global space needs `--rig` |
 
 An `asm` edit that adds an error is not written unless you give `--force`. The errors include ASM071 and ASM072 of the tuning files of the folder: for example, `remove-state` is refused for a state that tuning still names. `--no-tuning` reads no tuning file, so those errors do not count and a rename changes no tuning file. When the added errors come from tuning, the refusal names the tuning files and `--no-tuning`.
 
@@ -221,6 +227,7 @@ export can differ from the game in the last digits. The XML of `unpack` keeps ev
 | Check or edit animation state machines | `$T asm check work/ --clips <game folder>`; `$T asm rename-state work/ <old> <new> --asm <name>`; many edits at once: `python3 scripts/asm_batch.py work/ edits.json` (see `docs/agent-guide.md`, "asm") |
 | Edit an animation in Blender | `$T blender export <clip> a.blend`, edit in Blender, `$T blender import a.blend <package> <clip> --output out.package`; see "Animations in Blender" |
 | Move an animation to another rig (for example adult to child) | `$T blender export-rig cuRig child.blend`, copy the movement onto it in Blender, then `import`; see "Animations in Blender" |
+| Make a CAS morph (blend geometry, deformer maps, bone delta) | `$T morph export-mesh`, edit the mesh in a 3D program, then `morph bgeo`, `morph dmap` or `morph bonedelta`. See "CAS morphs" below and `docs/agent-guide.md`, "morph" |
 
 There is no single-resource `add` or `delete` command: use `unpack`/`pack`, or the library. `pack` ignores (with a
 warning) files in `resources/` whose names are not keys. `scan` exits 1 when a package holds any type without a wrapper,
@@ -231,7 +238,8 @@ user profile folder as `~` (on Windows `%USERPROFILE%`, also for the short form 
 them into an issue. The path that the profile folder leads to through a link gets the same token
 (`/var/home/<name>` when `/home` is a link to `/var/home`), and the path that the Documents folder leads to shows as
 `{Documents}` when it is outside the profile. A path through another link to the profile (outside `scan`), another
-Unicode form of a name on macOS, a relative path and the account name outside the profile stay as they are
+Unicode form of a name on macOS, a relative path, the account name outside the profile and a path in the escaped
+form of a JSON file (`\\` for `\`, `\u00E9` for a letter outside ASCII) stay as they are
 (`docs/agent-guide.md`, "scan"). Other output on stdout shows paths as they are, because scripts read it. The application does the
 same for its error text, and for a path in a status line or dialog that reports a failure. When the tool cannot build
 its full list of folders to hide, it writes one `warning:` line on stderr at the start of the run. The line says if that
@@ -249,6 +257,19 @@ the path is a symbolic link to it. A hidden folder below a root that is a symbol
 `/tmp/alias` a link to `/home`, `scan /tmp/alias` gives `~/Mods/x.package`. When one root is below another root, a
 package goes to the deepest root that holds it, in any order: `scan /a /a/Mods` shows `/a/Mods/x.package` as
 `Mods/x.package`, in its package path and in its messages.
+No line that a command writes to stderr holds a raw control character (category Cc, for example CR, LF, TAB or
+ESC), a format character (category Cf, for example U+202E or U+200B) other than U+200C and U+200D, U+2028, U+2029 or
+a lone surrogate. A name, a path or a value from a file or the command line shows such a character as an escape:
+`\r`, `\n`, `\t`, `\uXXXX`, or `\UXXXXXXXX` above U+FFFF. So a name cannot start a false line or drive a terminal.
+The lines that can hold such a text are the `error:`, `warning:` and `note:` lines of every command, the `added:` and
+`replaced:` lines of `pack`, the tuning line of a refused `asm` edit, the lines of Blender's output that `blender`
+shows after an error, the `Extracted` line that `extract` writes to stderr when its file is standard output, and the
+`Wrote` line that `simdata update` writes to stderr. The other lines on stderr (for example the help that
+`ts4tools` with no argument writes, the line `Run 'ts4tools --help' for usage.`, the progress line of `scan` and the
+summary lines of `simdata`) hold only text of the tool and numbers. A backslash, U+200C and U+200D in a name stay as they are in most lines. A message that quotes or checks a
+value can show them in escaped form (`\\`, `\u200C`, `\u200D`). Two examples: `error: package not found: a\b`, and
+`error: --size must be draft or final: 'a\\b'`. The form is not part of the contract, so a script must not take a
+name from a line of stderr: it reads stdout, the `--json` output or the file system.
 
 ### Animations in Blender
 
@@ -344,8 +365,11 @@ How the packages relate:
   empty `<dir>/resources/` folder.
 - `--base` says where the base clip comes from when `<package>` does not hold it. For a mod, that is the game folder.
 - `--output` is required. It is a copy of `<package>` with the new clip. The tool never writes to `<package>`.
-  `import`, `export` and `export-rig` refuse an output that is one of their inputs. Add `--force` to replace an
-  existing output file.
+  `import`, `export` and `export-rig` refuse an output that is a file that the run reads or that its search can read,
+  also with `--force`: the `.blend` of `import`, `<package>`, the package that holds the clip, the rig or the clip
+  header, each package file of `--rigs` and `--base` and each `*.package` below a folder of them, and each
+  `*.package` of the game folder when the run searched it. They do not refuse another path in the game folder or in a
+  Mods folder: give the output a scratch path. Add `--force` to replace an existing output file.
 - `--name <clip name>` stores the clip under that name and under the instance of that name. If `<package>` holds the
   old clip, the output holds the old clip and the new one. A clip that comes from `--base` or the game is not copied.
   Without `--name`, the clip keeps its key.
@@ -413,6 +437,72 @@ Limits:
 - No clip that this feature wrote was played in the game.
 - Run the Blender tests as "Build and test" says.
   `docs/agent-guide.md`, "Animations in Blender", describes the exchange file and the library entry points.
+
+### CAS morphs
+
+`ts4tools morph` makes the files of a CAS morph with the code of `TS4Tools.Morphs`, a port of TS4 MorphMaker. It needs no
+display and no Blender. `$T morph --help` is the authority on options and messages. The actions:
+
+- `export-mesh` writes GEOMs of a package to an OBJ or MS3D file that you edit in a 3D program.
+- `add-ids` gives each vertex of the base mesh GEOMs a vertex ID. `bgeo` needs these IDs in the base mesh.
+- `bgeo` builds a blend geometry from a base mesh and the same mesh with the morph (OBJ or MS3D).
+- `dmap` builds the shape map and the normals map from a base and a morph OBJ mesh.
+- `bonedelta` builds a bone delta from the values of the bones in a JSON file.
+
+Rules:
+
+- `--output` is always a new package. With `--package`, the output is a copy of it with the new resources. A new
+  resource takes the place of the entry with its key, and when the package holds more than one entry with that key,
+  the output holds only the new one. A `note:` line says so, with the count of entries when it is more than one.
+  Without it, the output holds the new resources only.
+- An output that is a file that the run reads, or that its rig search can read, is a usage error, also with
+  `--force`: `--package`, the `<package>` of `add-ids` and `export-mesh`, a mesh or bone file, each package file of
+  `--rigs` and each `*.package` below a folder of `--rigs`, and each `*.package` of the game folder when the run
+  searched it for a rig. So `--package` and the `<package>` of `add-ids` and `export-mesh` are never changed. The
+  tool does not refuse another path in the game folder or in a Mods folder (a new file, or `Resource.cfg`): give the
+  output a scratch path.
+- The output is written under a temporary name beside it and renamed, so a failed or cancelled run writes no file.
+  Add `--force` to replace an existing output. The tool looks for an existing output one time, at the start of the run:
+  do not give two runs the same output at the same time, because the run that ends last replaces the file of the other.
+- `--rig` names the rig by its name (`auRig` for a human teen to elder) or by its key. The rig search is the one of `blender`: each `--rigs`
+  path in turn (a package file, or a folder whose packages are read in the order of the game), else the game install
+  (`TS4TOOLS_GAME_DIR`, then the Steam library, the EA app entry and the default folder). With `--rigs`, the game
+  install is not searched. A `note:` line names the game folder when the rig comes from there. `export-mesh` needs a
+  rig for an MS3D file only, and `bonedelta` for global space.
+- The defaults are the settings of MorphMaker when it starts, with one exception: `bonedelta` has no default rig. The form
+  starts with the adult rig chosen, and the tool carries no rig data, so the rig comes from `--rig`. Two defaults are
+  not obvious: `bonedelta` reads rotations in radians (`--unit degrees` changes that), and the values are in global
+  space (`--space local` changes that). Global space needs `--rig`, so a call with neither option gives a usage error.
+  `dmap --age-gender` follows the species, as the form does. For Human the default is
+  `Teen,YoungAdult,Adult,Elder,Female`. For another species it is `Teen,YoungAdult,Adult,Elder,Male,Female`, and
+  `Infant` or `Toddler` for that species is a usage error (exit 2).
+- A name (`--name`) has only printable ASCII characters. The keys come from it: FNV-64 of the lower-case name with the
+  high bit set. `dmap --name` uses `<name>_Shape` and `<name>_Normals`. To replace a resource of the game for a test,
+  give its key: `bgeo --key` and `bonedelta --key` in place of `--name`, `dmap --shape-key` and `--normals-key`. The
+  key is taken with its group and instance as they are, and its type must fit the action.
+- A key of the wrong type, and a `--names` value that the file cannot hold, are usage errors (exit 2), found before
+  any file is read.
+
+```bash
+K=015A1849:000B79EA:E647B5B6CE7BE6DF                           # a GEOM key of the base mesh (see `$T list`)
+$T morph add-ids base.package $K --output numbered.package     # 1. vertex IDs
+$T morph export-mesh numbered.package base.obj $K              # 2. the base mesh, with #vid lines
+#                                                                 3. copy base.obj to morph.obj and edit the copy
+$T morph bgeo base.obj morph.obj --name my_morph --output bgeo.package   # 4. the blend geometry
+$T morph bonedelta edits.json --name my_morph --output bond.package --space local   # 5. the bone delta
+$T scan bgeo.package --roundtrip                               # 6. the result still parses and round-trips
+```
+
+For a deformer map, export a body mesh with `--uv-set 1` and no vertex IDs, edit a copy, and run `morph dmap`.
+
+Limits:
+
+- Tests compare the builders with the code of MorphMaker on made-up meshes. One test in the game (2027-01-01, macOS)
+  showed the change of a blend geometry, a pair of deformer maps and a bone delta of scales that this command made
+  under keys of game files. A second test that day showed a bone delta with a rotation (the eyes, turned by 38
+  degrees). A third test showed a bone delta under a new key, through a Sim modifier under a new key that the chin
+  slider of the game names. No MS3D file that the command wrote was opened in MilkShape 3D.
+- `docs/agent-guide.md`, "morph", has every option, message and rule, the bone file and the differences from MorphMaker.
 
 ### Typed edits (library script)
 

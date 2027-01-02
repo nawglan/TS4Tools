@@ -50,6 +50,10 @@ The original s4pe (Sims 4 Package Editor), based on the s4pi (Sims 4 Package Int
   example adult to child). The clip and the rig come from a package or from the game install, which the tool finds.
   These commands need Blender 4.5 or later, and no other command needs Blender. The `.blend` has bones only, and root
   motion is not exchanged (`docs/agent-guide.md`, "Animations in Blender")
+- CAS morphs (a TS4Tools addition): `ts4tools morph` writes GEOMs of a package to an OBJ or MS3D mesh file
+  (`export-mesh`), numbers the vertices of a base mesh (`add-ids`), and builds a blend geometry (`bgeo`), the shape and
+  normals deformer maps (`dmap`) and a bone delta (`bonedelta`) into a new package. It needs no Blender. A rig comes
+  from `--rigs` or from the game install, which the tool finds (`docs/agent-guide.md`, "morph")
 - `ts4tools` command-line tool: inspect, list, extract and replace resources, unpack and pack packages, compare packages and
   scan folders for wrapper coverage, without a display. `ts4tools hash` computes the FNV hash of a name, for the id of new
   tuning, a CAS part or a string (`docs/agent-guide.md`)
@@ -85,8 +89,9 @@ The original s4pe (Sims 4 Package Editor), based on the s4pi (Sims 4 Package Int
   `TS4Tools.Compatibility`.
 - `TS4Tools.Morphs`: CAS morph tools, ported from TS4 MorphMaker (a TS4Tools addition). It reads and writes OBJ and MS3D
   mesh files, and it builds the deformer map, the blend geometry and the bone delta of a morph from a base mesh and a
-  morph mesh. It finds the rig of a species and an age in the game install. It has no `ts4tools` command and no user
-  interface yet (`docs/agent-guide.md`, "Morph builders (deformer map, blend geometry, bone delta)")
+  morph mesh. It finds the rig of a species and an age in the game install. `ts4tools morph` uses it (`export-mesh`,
+  `add-ids`, `bgeo`, `dmap` and `bonedelta`). It has no user interface yet (`docs/agent-guide.md`, "morph", and "Morph
+  builders (deformer map, blend geometry, bone delta)")
 - Legacy FNV hashing (FNV-24/32/64/64CLIP), ExtList type tags, catalog tag names, FileTable/GameFolders
 - Resource versions newer than the legacy s4pi snapshot are parsed where the layout has been verified against game data (for
   example CASP up to version 0x34); versions with no verified layout are shown raw rather than misparsed
