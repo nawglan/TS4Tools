@@ -297,14 +297,41 @@ public class BoneDeltaBuilderTests
     /// <summary>A stored W of 0 beside an X, Y or Z above 0 is not the form of the writer of MorphMaker, which keeps
     /// the W there. It is the form of the game: (0.6, 0, 0, 0) is (0.6, 0, 0, 1) before the scale to unit length, a
     /// turn by 2 * atan(0.6) = 61.927513 degrees.</summary>
-    [Fact]
-    public void ToEdit_WZeroBesideAPartAboveZero_IsTheFormOfTheGame()
+    [Theory]
+    [InlineData(0.6f, 0f, 0f)]
+    [InlineData(0f, 0.6f, 0f)]
+    [InlineData(0f, 0f, 0.6f)]
+    public void ToEdit_WZeroBesideAPartAboveZero_IsTheFormOfTheGame(float x, float y, float z)
     {
-        var adjustment = new SlotAdjustment { SlotNameHash = Head, Quaternion = new MeshVector4(0.6f, 0f, 0f, 0f) };
+        var adjustment = new SlotAdjustment { SlotNameHash = Head, Quaternion = new MeshVector4(x, y, z, 0f) };
 
         var edit = BoneDeltaBuilder.ToEdit(adjustment, BoneAngleUnit.Degrees, BoneSpace.Local, null);
 
-        edit.RotationX.Should().BeApproximately(61.927513, 1e-4);
+        // Read as the form of MorphMaker (W = 0.8), the turn would be 73.739795 degrees.
+        edit.RotationX.Should().BeApproximately(x > 0f ? 61.927513 : 0, 1e-4);
+        edit.RotationY.Should().BeApproximately(y > 0f ? 61.927513 : 0, 1e-4);
+        edit.RotationZ.Should().BeApproximately(z > 0f ? 61.927513 : 0, 1e-4);
+    }
+
+    /// <summary>
+    /// The exception of the unit reading holds only for a W within 2e-4 of -0.5. A unit quaternion of a file of
+    /// MorphMaker with a W just outside it is read as it is: a turn by 240.07 degrees about X,
+    /// (sin 120.035 degrees, 0, 0, cos 120.035 degrees) with W -0.50052893, shows -119.93 degrees, and a turn by
+    /// 239.93 degrees, with W -0.4994709, shows -120.07 degrees. Read as the form of the game, each would show a
+    /// turn by about 120 degrees.
+    /// </summary>
+    [Theory]
+    [InlineData(0.8657198f, -0.50052893f, -119.93)]
+    [InlineData(0.8663307f, -0.4994709f, -120.07)]
+    public void ToEdit_UnitQuaternionWithAWJustOutsideTheWindowOfAThirdTurn_IsReadAsItIs(float x, float w, double expected)
+    {
+        var adjustment = new SlotAdjustment { SlotNameHash = Head, Quaternion = new MeshVector4(x, 0f, 0f, w) };
+
+        var edit = BoneDeltaBuilder.ToEdit(adjustment, BoneAngleUnit.Degrees, BoneSpace.Local, null);
+
+        edit.RotationX.Should().BeApproximately(expected, 1e-2);
+        edit.RotationY.Should().BeApproximately(0, 1e-2);
+        edit.RotationZ.Should().BeApproximately(0, 1e-2);
     }
 
     /// <summary>
