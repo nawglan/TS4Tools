@@ -259,6 +259,26 @@ public class BoneDeltaBuilderTests
         edit.RotationZ.Should().BeApproximately(rz, 1e-4);
     }
 
+    /// <summary>
+    /// ToEdit tests for the zeroed W of MorphMaker before it tests for unit length. A file of MorphMaker for a turn by
+    /// -179 degrees about an axis holds (-sin 89.5 degrees, 0, 0, 0) = (-0.9999619, 0, 0, 0), which also has unit
+    /// length within 1e-4. Read as the form of MorphMaker it shows -179 degrees. Read as a unit quaternion it would
+    /// show 180 degrees.
+    /// </summary>
+    [Theory]
+    [InlineData(-0.9999619f, 0f, -179, 0)]
+    [InlineData(0f, -0.9999619f, 0, -179)]
+    public void ToEdit_ZeroedWOfMorphMakerWithUnitLength_IsReadAsTheFormOfMorphMaker(float x, float z, double rx, double rz)
+    {
+        var adjustment = new SlotAdjustment { SlotNameHash = Head, Quaternion = new MeshVector4(x, 0f, z, 0f) };
+
+        var edit = BoneDeltaBuilder.ToEdit(adjustment, BoneAngleUnit.Degrees, BoneSpace.Local, null);
+
+        edit.RotationX.Should().BeApproximately(rx, 1e-2);
+        edit.RotationY.Should().BeApproximately(0, 1e-2);
+        edit.RotationZ.Should().BeApproximately(rz, 1e-2);
+    }
+
     /// <summary>The documented limit of that reading: the W that ToEdit takes is not below 0. A file of MorphMaker
     /// for a turn by -200 degrees about X had the unit quaternion (-sin 100, 0, 0, cos 100) = (-0.9848077, 0, 0,
     /// -0.17364818), which is a turn by 160 degrees. With the W stored as 0, it comes back as -160 degrees.</summary>
@@ -292,7 +312,7 @@ public class BoneDeltaBuilderTests
     /// MorphMaker (the square root of its W has no value). ToEdit reads it by its length and gives finite angles.
     /// (-0.8, -0.7, 0, 0) has the length 1.063, so it is the form of the game: (-0.8, -0.7, 0, 1) scaled to unit
     /// length by 1 / sqrt(2.13) is (-0.548151, -0.479632, 0, 0.685189). (-0.70710677, -0.7071068, 0, 0) has a sum
-    /// of squares a float step above 1 and unit length: a half turn, stored by ToAdjustment with W -1 and either
+    /// of squares just above 1 (1.00000005) and unit length: a half turn, stored by ToAdjustment with W -1 and either
     /// sign of X and Y.
     /// </summary>
     [Theory]
