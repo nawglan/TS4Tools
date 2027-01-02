@@ -2144,7 +2144,10 @@ What differs from MorphMaker, as a user of MorphMaker notices:
   neither form, 73 of them with a W above 0. None of the 338 is a unit quaternion. `ToAdjustment` writes this
   form. MorphMaker stores the unit quaternion, or W 0 when none of X, Y and Z is above 0.
 - `ToEdit` reads this form: it adds 1 to W and scales to unit length. It reads a quaternion of unit length as it is
-  (the game has such adjustments with the scale 1, and MorphMaker writes them). MorphMaker calls
+  (the game has such adjustments with the scale 1, and MorphMaker writes them). The writer of MorphMaker stores W
+  as 0 when none of X, Y and Z is above 0, for example for a turn by -45 degrees about X. `ToEdit` reads that form as
+  the unit quaternion that it was: for a stored W of exactly 0 with no X, Y or Z above 0, it takes
+  W = sqrt(1 - x*x - y*y - z*z). MorphMaker calls
   `Quaternion.Balance` there, which makes a W from `x*x - y*y - z*z` and gives wrong angles for a turn about Y or Z.
   So `ToEdit` shows other angles than MorphMaker for most adjustments with a rotation. It reads the 115 adjustments
   of the packs by the same rule, and no test in the game shows how the game reads them. The form of the game has

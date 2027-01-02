@@ -206,7 +206,8 @@ Tests in the game on 2027-01-01 loaded a blend geometry, a pair of deformer maps
 `docs/agent-guide.md`, "Limits" of the morph builders). A deformer map of
 the builder differs from a map of MorphMaker for the same input in the bytes of its pixels. A user of MorphMaker who
 moves to TS4Tools gets another result in the cases that the builders refuse, in the angles that `ToEdit` gives,
-and in the W of a BOND quaternion. A file of MorphMaker that differs from the result of a builder for the same
+and in the quaternion of a BOND: after D-0024 the builder stores a rotation in the form of the game,
+(x, y, z, w - 1), where MorphMaker stores the unit quaternion. A file of MorphMaker that differs from the result of a builder for the same
 input and the same options, or a morph that the game does not show as MorphMaker's does, is a reason for a new
 look.
 
@@ -781,7 +782,11 @@ Decision:
     EP14) fit neither form, 73 of them with a W above 0, which w - 1 of a unit quaternion cannot be. No data and no
     test shows how the game reads those. `BoneDeltaBuilder.ToAdjustment` writes (x, y, z, w - 1) with w at or above
     0, and `ToEdit` adds 1 to W and scales to unit length, also for those 115. It reads a quaternion of unit length
-    as it is (10 game adjustments, all with the scale 1, and the files of MorphMaker), with one exception: a W
+    as it is (10 game adjustments, all with the scale 1, and the files of MorphMaker). A file of MorphMaker holds
+    such a quaternion with W 0 when none of X, Y and Z is above 0: `ToEdit` reads a stored W of exactly 0 with no X,
+    Y or Z above 0 as that form and takes W = sqrt(1 - x*x - y*y - z*z), so that a turn by -45 degrees of such a
+    file shows as the turn by 45 degrees does. No game adjustment has that form with a part larger than 1e-5, where
+    both readings agree. There is one exception to the unit reading: a W
     within 2e-4 of -0.5 is the form of the game, because a turn by 120 degrees has unit length in that form and
     `ToAdjustment` writes it. A unit quaternion with that W (a turn by 240 degrees in a file of MorphMaker) so comes
     back as the opposite turn. Through `ToEdit` and `ToAdjustment`, each of the 62 comes back within 1e-6. The BOND

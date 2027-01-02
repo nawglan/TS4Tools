@@ -182,7 +182,9 @@ internal static class MorphCommand
               with the high bit set. --key gives the key as it is (the type 0355E0A6, any group
               and instance). In global space, the values are turned by the rotation of the parent bone
               in the rig, as TS4 MorphMaker does. A bone that the rig does not hold gets a
-              warning and no rotation.
+              warning and no rotation. A rotation is stored in the form of the game files,
+              (x, y, z, w - 1) of the unit quaternion, and not as the unit quaternion that
+              TS4 MorphMaker stores (docs/agent-guide.md, "morph").
 
         The bone file of bonedelta:
           { "bones": [ { "bone": "b__Head__", "offset": [0, 0.02, 0], "scale": [0.1, 0, 0],
