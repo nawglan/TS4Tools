@@ -315,14 +315,14 @@ public class BoneDeltaBuilderTests
 
     /// <summary>
     /// The exception of the unit reading holds only for a W within 2e-4 of -0.5. A unit quaternion of a file of
-    /// MorphMaker with a W just outside it is read as it is: a turn by 240.07 degrees about X,
-    /// (sin 120.035 degrees, 0, 0, cos 120.035 degrees) with W -0.50052893, shows -119.93 degrees, and a turn by
-    /// 239.93 degrees, with W -0.4994709, shows -120.07 degrees. Read as the form of the game, each would show a
-    /// turn by about 120 degrees.
+    /// MorphMaker with a W just outside it (2.3e-4 from -0.5) is read as it is: a turn by 240.03 degrees about X,
+    /// (sin 120.015 degrees, 0, 0, cos 120.015 degrees) with W -0.50022674, shows -119.97 degrees, and a turn by
+    /// 239.97 degrees, with W -0.49977326, shows -120.03 degrees. Read as the form of the game, each would show a
+    /// turn by about 120 degrees. The rows fail for a window of 2.3e-4 or more.
     /// </summary>
     [Theory]
-    [InlineData(0.8657198f, -0.50052893f, -119.93)]
-    [InlineData(0.8663307f, -0.4994709f, -120.07)]
+    [InlineData(0.8658945f, -0.50022674f, -119.97)]
+    [InlineData(0.8661563f, -0.49977326f, -120.03)]
     public void ToEdit_UnitQuaternionWithAWJustOutsideTheWindowOfAThirdTurn_IsReadAsItIs(float x, float w, double expected)
     {
         var adjustment = new SlotAdjustment { SlotNameHash = Head, Quaternion = new MeshVector4(x, 0f, 0f, w) };
