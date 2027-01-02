@@ -2084,9 +2084,10 @@ Bone delta:
 - A `BoneEdit` holds the values of the bone delta tab of MorphMaker for one bone: `BoneHash` (the FNV-32 hash of the bone
   name, `BoneDeltaBuilder.BoneHash`), the offset, the change of the scale (0 keeps the size) and the rotation as Euler
   angles about X, then Y, then Z. A new `BoneEdit` has every value 0.
-- `ToAdjustment(edit, unit, space, rig)` makes the `SlotAdjustment` that MorphMaker saves. `unit` is
-  `BoneAngleUnit.Degrees` or `Radians`. `space` is `BoneSpace.Local` (the values are stored as they are) or `Global`
-  (the values are turned by the global rotation of the parent bone). Only `Global` reads the rig. A bone that is not in
+- `ToAdjustment(edit, unit, space, rig)` makes the `SlotAdjustment` for the values: the offset and the scale that
+  MorphMaker saves, and the rotation in the form of the game (see the differences from MorphMaker below). `unit` is
+  `BoneAngleUnit.Degrees` or `Radians`. `space` is `BoneSpace.Local` (the offset and the scale are stored as they
+  are) or `Global` (the values are turned by the global rotation of the parent bone). Only `Global` reads the rig. A bone that is not in
   the rig, and every bone when the rig is null, has the identity rotation. `ToEdit(adjustment, unit, space, rig)` is the
   way back.
 - `Build(name, adjustments)` makes the BOND (`RcolResource`, type `0x0355E0A6`) with the instance
@@ -2137,14 +2138,22 @@ What differs from MorphMaker, as a user of MorphMaker notices:
   normal indices. The builder fixes these.
 - The quaternion of an adjustment has the form of the game, which is not the form of MorphMaker. The game stores
   (x, y, z, w - 1) of the unit quaternion (x, y, z, w): no rotation is (0, 0, 0, 0), and a small turn has a small W
-  below 0. 62 of the 63 adjustments of the base game that hold a rotation beside a delta scale fit this rule within
-  2e-7, and a test in the game showed that (0, 0, 0, 1) turns a bone. `ToAdjustment` writes this form. MorphMaker
-  stores the unit quaternion, or W 0 when none of X, Y and Z is above 0.
+  below 0. 62 of the 63 adjustments of the base game (the BOND of `Data/Client`, game 1.130.87.1020) that hold a
+  rotation beside a delta scale fit this rule within 2e-7, and a test in the game showed that (0, 0, 0, 1) turns a
+  bone. The packs of that install add 275 such adjustments: 160 fit the rule, and 115 (in EP04, EP11 and EP14) fit
+  neither form, 73 of them with a W above 0. None of the 338 is a unit quaternion. `ToAdjustment` writes this
+  form. MorphMaker stores the unit quaternion, or W 0 when none of X, Y and Z is above 0.
 - `ToEdit` reads this form: it adds 1 to W and scales to unit length. It reads a quaternion of unit length as it is
   (the game has such adjustments with the scale 1, and MorphMaker writes them). MorphMaker calls
   `Quaternion.Balance` there, which makes a W from `x*x - y*y - z*z` and gives wrong angles for a turn about Y or Z.
-  So `ToEdit` shows other angles than MorphMaker for most adjustments with a rotation. The two forms have the same
-  length for a turn by 120 degrees only, which `ToEdit` reads as a unit quaternion.
+  So `ToEdit` shows other angles than MorphMaker for most adjustments with a rotation. It reads the 115 adjustments
+  of the packs by the same rule, and no test in the game shows how the game reads them. The form of the game has
+  unit length for a turn by 120 degrees (W -0.5). So `ToEdit` reads a stored W within 2e-4 of -0.5 as the form of the
+  game, which is what `ToAdjustment` writes for such a turn, for example for a quarter turn about X and one about Z.
+  A unit quaternion with that W (a file of MorphMaker for a turn by 240 degrees) comes back as the opposite turn.
+- `ToEdit` shows no rotation for the quaternion (0, 0, 0, 1). A BOND with that quaternion beside a delta scale turns
+  the bone in the game (TS4Tools 0.7.0 gave a new adjustment that quaternion). `ToAdjustment` of the values that
+  `ToEdit` gives stores (0, 0, 0, 0), which the game reads as no rotation.
 - `Build` stores each adjustment as it is given.
 - A name is hashed in lower case with the invariant culture. MorphMaker uses the culture of the system, which gives
   another hash for a name with the letter I in Turkish.
@@ -2257,7 +2266,7 @@ var edit = new BoneEdit
 SlotAdjustment adjustment = BoneDeltaBuilder.ToAdjustment(edit, BoneAngleUnit.Degrees, BoneSpace.Global, rig);
 RcolResource bond = BoneDeltaBuilder.Build("mymod_longneck", [adjustment]);
 
-// The way back: the values that MorphMaker shows for the adjustment (the angles are in degrees).
+// The way back: the values of the adjustment (the angles are in degrees).
 BoneEdit shown = BoneDeltaBuilder.ToEdit(adjustment, BoneAngleUnit.Degrees, BoneSpace.Global, rig);
 
 await using (var package = await DbpfPackage.OpenAsync(args[0], readWrite: true))

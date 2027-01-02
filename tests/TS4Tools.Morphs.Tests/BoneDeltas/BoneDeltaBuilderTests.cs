@@ -106,7 +106,8 @@ public class BoneDeltaBuilderTests
     /// <summary>
     /// A rotation has the form of the game, (x, y, z, w - 1) with w at or above 0. The rows are adjustments of the
     /// base game (1.130.87.1020) with a turn about one axis: the angle comes from the stored X, Y or Z alone, and the
-    /// test compares the stored W, which the builder must give back within the step of a float.
+    /// test compares the stored W, which the builder must give back within the step of a float. The first row has
+    /// 0 for the X and Z of the file, which are below 1e-15.
     /// </summary>
     [Theory]
     [InlineData(0f, -0.11063076f, 0f, -0.006138444f)]    // yfheadEyes_RotateUp, b__CAS_R_EyeScale__
@@ -160,6 +161,95 @@ public class BoneDeltaBuilderTests
         edit.RotationX.Should().BeApproximately(90, 1e-4);
         edit.RotationY.Should().BeApproximately(0, 1e-4);
         edit.RotationZ.Should().BeApproximately(0, 1e-4);
+    }
+
+    /// <summary>
+    /// A turn by 120 degrees has unit length in the form of the game: (x, y, z, -0.5). ToEdit reads what ToAdjustment
+    /// wrote for such a turn, and for a turn beside it, as the form of the game. The expected values are the
+    /// quaternions of the turns, worked out by hand: sin 60 degrees is 0.8660254, and a quarter turn about X with one
+    /// about Z has four parts of 0.5. No row has 90 degrees about Y, where the Euler angles of ToEdit are not unique.
+    /// </summary>
+    [Theory]
+    [InlineData(120, 0, 0, 0.8660254, 0, 0)]
+    [InlineData(0, 0, 120, 0, 0, 0.8660254)]
+    [InlineData(-120, 0, 0, -0.8660254, 0, 0)]
+    [InlineData(90, 0, 90, 0.5, 0.5, 0.5)]
+    [InlineData(119.99, 0, 0, 0.8659818, 0, 0)]
+    [InlineData(120.01, 0, 0, 0.8660690, 0, 0)]
+    public void ATurnBy120Degrees_GoesBackThroughToEdit(double rx, double ry, double rz, double x, double y, double z)
+    {
+        var edit = new BoneEdit { BoneHash = Head, RotationX = rx, RotationY = ry, RotationZ = rz };
+
+        var made = BoneDeltaBuilder.ToAdjustment(edit, BoneAngleUnit.Degrees, BoneSpace.Local, null);
+        var shown = BoneDeltaBuilder.ToEdit(made, BoneAngleUnit.Degrees, BoneSpace.Local, null);
+        var again = BoneDeltaBuilder.ToAdjustment(shown, BoneAngleUnit.Degrees, BoneSpace.Local, null);
+
+        ShouldBe(made.Quaternion, x, y, z, Math.Sqrt(1 - (x * x) - (y * y) - (z * z)) - 1, 1e-6);
+        ShouldBe(again.Quaternion, x, y, z, made.Quaternion.W, 1e-5);
+    }
+
+    /// <summary>
+    /// Over a table of turns (each 15 degrees about X and Z, five angles about Y away from 90 degrees, and the
+    /// hundredths of a degree around 120), what ToAdjustment writes comes back through ToEdit as the same stored
+    /// rotation. The test has no formula of the form: it compares two results of the builder.
+    /// </summary>
+    [Fact]
+    public void EachTurnOfATable_GoesBackThroughToEdit()
+    {
+        var turns = new List<(double X, double Y, double Z)>();
+        for (int x = -345; x <= 345; x += 15)
+        {
+            for (int z = -345; z <= 345; z += 15)
+            {
+                foreach (int y in new[] { -60, -30, 0, 30, 60 })
+                    turns.Add((x, y, z));
+            }
+        }
+        for (int i = -300; i <= 300; i++)
+        {
+            turns.Add((120 + (i / 10000d), 0, 0));
+            turns.Add((0, 0, -120 + (i / 10000d)));
+        }
+
+        var failures = new List<string>();
+        foreach (var (x, y, z) in turns)
+        {
+            var edit = new BoneEdit { BoneHash = Head, RotationX = x, RotationY = y, RotationZ = z };
+            var made = BoneDeltaBuilder.ToAdjustment(edit, BoneAngleUnit.Degrees, BoneSpace.Local, null).Quaternion;
+            var shown = BoneDeltaBuilder.ToEdit(
+                new SlotAdjustment { SlotNameHash = Head, Quaternion = made }, BoneAngleUnit.Degrees, BoneSpace.Local, null);
+            var again = BoneDeltaBuilder.ToAdjustment(shown, BoneAngleUnit.Degrees, BoneSpace.Local, null).Quaternion;
+            // A half turn has W -1 with either sign of X, Y and Z, so the comparison takes both signs there.
+            double same = Math.Max(
+                Math.Max(Math.Abs(made.X - again.X), Math.Abs(made.Y - again.Y)),
+                Math.Max(Math.Abs(made.Z - again.Z), Math.Abs(made.W - again.W)));
+            double otherSign = Math.Max(
+                Math.Max(Math.Abs(made.X + again.X), Math.Abs(made.Y + again.Y)),
+                Math.Max(Math.Abs(made.Z + again.Z), Math.Abs(made.W - again.W)));
+            double difference = made.W < -0.9999f ? Math.Min(same, otherSign) : same;
+            if (difference > 1e-4)
+                failures.Add($"({x}, {y}, {z}): {made} came back as {again}");
+        }
+
+        turns.Should().HaveCount(12247);
+        failures.Should().BeEmpty();
+    }
+
+    /// <summary>A unit quaternion with W 0.5 (a turn by 120 degrees) is read as it is. One with W -0.5 (a turn by
+    /// 240 degrees in a file of MorphMaker) has the values of a turn by 120 degrees in the form of the game, and
+    /// ToEdit reads it as that: the documented limit of the two forms.</summary>
+    [Theory]
+    [InlineData(0.5f, 120)]
+    [InlineData(-0.5f, 120)]
+    public void ToEdit_UnitQuaternionOfATurnBy120Degrees_WPlusIsReadAsItIs_WMinusAsTheFormOfTheGame(float w, double degrees)
+    {
+        var adjustment = new SlotAdjustment { SlotNameHash = Head, Quaternion = new MeshVector4(0.8660254f, 0f, 0f, w) };
+
+        var edit = BoneDeltaBuilder.ToEdit(adjustment, BoneAngleUnit.Degrees, BoneSpace.Local, null);
+
+        edit.RotationX.Should().BeApproximately(degrees, 1e-3);
+        edit.RotationY.Should().BeApproximately(0, 1e-3);
+        edit.RotationZ.Should().BeApproximately(0, 1e-3);
     }
 
     [Fact]

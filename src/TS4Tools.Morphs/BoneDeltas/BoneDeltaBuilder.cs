@@ -8,9 +8,11 @@
 // Planned differences from legacy:
 // - The quaternion of an adjustment has the form of the game: (x, y, z, w - 1) of the unit quaternion (x, y, z, w) with
 //   w at or above 0. So no rotation is (0, 0, 0, 0), and a small turn has a small W below 0. Game data decides this:
-//   62 of the 63 adjustments of the base game (1.130.87.1020) that hold a rotation beside a delta scale fit
-//   w = sqrt(1 - x*x - y*y - z*z) - 1 within 2e-7 (the other one has W 0), with turns of up to 83 degrees, and
-//   none holds a unit quaternion. A test in the game agrees (2027-01-01, game 1.130.87.1220, pull request #417):
+//   62 of the 63 adjustments of the base game (the BOND of Data/Client, 1.130.87.1020) that hold a rotation beside
+//   a delta scale fit w = sqrt(1 - x*x - y*y - z*z) - 1 within 2e-7 (the other one has W 0), with turns of up to 83
+//   degrees, and none holds a unit quaternion. The packs of that install add 275 such adjustments (the newest copy
+//   of each key): 160 fit, and 115 (in EP04, EP11 and EP14) fit neither form, 73 of them with a W above 0. None is
+//   of unit length. A test in the game agrees (2027-01-01, game 1.130.87.1220, pull request #417):
 //   with (0, 0, 0, 1) on bones whose offset and scale are 0, the game turned those bones, and with (0, 0, 0, 0) it
 //   did not. MorphMaker differs on both sides. SaveBone keeps the unit quaternion (lines 239-258), and its writer
 //   stores that W, or 0 when none of X, Y and Z is above 0 (BOND.cs lines 203-210). ShowBoneInfo drops the stored
@@ -20,9 +22,12 @@
 //   the unit quaternion is below 0 (the same rotation).
 // - ToEdit reads that form: it adds 1 to W and divides by the length. A quaternion of unit length (within 1e-4) is
 //   read as it is: the game has 10 such adjustments, all with the scale (1, 1, 1), and MorphMaker and TS4Tools
-//   before this change wrote a unit quaternion. The two forms have the same length only for a turn by 120 degrees,
-//   which ToEdit reads as a unit quaternion. So ToEdit gives other angles than MorphMaker shows for most
-//   adjustments with a rotation.
+//   before this change wrote a unit quaternion. The 115 adjustments of the packs that fit neither form are read
+//   by the same rule (1 is added to W), and no test in the game shows how the game reads them. The form of the
+//   game has unit length for a turn by 120 degrees (W -0.5), so a stored W within 2e-4 of -0.5 is read as the form
+//   of the game: ToAdjustment writes that for each turn by 120 degrees, for example a quarter turn about X and one
+//   about Z. A unit quaternion with such a W (a file of MorphMaker for a turn by 240 degrees) is so read as the
+//   opposite turn. So ToEdit gives other angles than MorphMaker shows for most adjustments with a rotation.
 // - ToEdit follows ShowBoneInfo, which turns the offset back with currentRotation.Inverse() (line 319). The handlers of
 //   the radio buttons (lines 377-428) use Conjugate() there, which differs in the last bits for a rotation of a rig that
 //   is not exactly of unit length. ShowBoneInfo runs each time a bone is shown, so it is the reference.
@@ -55,7 +60,8 @@ namespace TS4Tools.Morphs.BoneDeltas;
 /// global rotation of the parent bone. A bone that is not in the rig, and every bone when the rig is null, takes the
 /// identity rotation, as in MorphMaker.</para>
 /// <para>The arithmetic is the one of MorphMaker, in double precision, with its order of operations and its casts to
-/// float, so that <see cref="ToAdjustment"/> gives the bits of MorphMaker. A global scale is MorphMaker's estimate:
+/// float, so that the offset and the scale of <see cref="ToAdjustment"/> have the bits of MorphMaker. The quaternion
+/// is the rotation of MorphMaker in the form of the game (see <see cref="ToAdjustment"/>). A global scale is MorphMaker's estimate:
 /// the length of each row of R^-1 * S, where R is the rotation of the parent and S the scale. It does not go back
 /// exactly through <see cref="ToEdit"/> when R is not a turn by a multiple of 90 degrees, in MorphMaker as here.</para>
 /// </remarks>
@@ -95,7 +101,8 @@ public static class BoneDeltaBuilder
     }
 
     /// <summary>
-    /// The adjustment of a BOND for the values of a user, as MorphMaker saves a bone.
+    /// The adjustment of a BOND for the values of a user: the offset and the scale as MorphMaker saves a bone, and
+    /// the rotation in the form of the game.
     /// </summary>
     /// <param name="edit">The values.</param>
     /// <param name="unit">The unit of the rotation angles.</param>
@@ -103,10 +110,13 @@ public static class BoneDeltaBuilder
     /// <param name="rig">The rig whose bone rotations <see cref="BoneSpace.Global"/> uses, or null.</param>
     /// <returns>A new adjustment with the hash of the edit.</returns>
     /// <remarks>
-    /// <para>The angles become a quaternion, scaled to unit length. With <see cref="BoneSpace.Local"/> the offset, the
-    /// scale and the quaternion are stored as they are (rounded to float). With <see cref="BoneSpace.Global"/>, R is
+    /// <para>The angles become a quaternion q, scaled to unit length. With <see cref="BoneSpace.Local"/> the offset
+    /// and the scale are stored as they are (rounded to float). With <see cref="BoneSpace.Global"/>, R is
     /// the global rotation of the parent of the bone in the rig: the quaternion becomes R* q R (unless it is the
     /// identity), the offset R* v R, and the scale the length of each row of R^-1 * (scale + 1), less 1.</para>
+    /// <para>The stored quaternion is not q. It has the form of the game: (x, y, z, w - 1) of q with w at or above 0
+    /// (q with the other sign when its w is below 0), and (0, 0, 0, 0) when X, Y and Z round to 0. So a turn by 5
+    /// degrees about X is stored with W about -0.00095, not 0.99905. MorphMaker stores q.</para>
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="edit"/> is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="unit"/> or <paramref name="space"/> is not a
@@ -189,8 +199,8 @@ public static class BoneDeltaBuilder
     }
 
     /// <summary>
-    /// The values of a user for an adjustment of a BOND, as MorphMaker shows a bone: the inverse of
-    /// <see cref="ToAdjustment"/>.
+    /// The values of a user for an adjustment of a BOND: the inverse of <see cref="ToAdjustment"/>. The offset and
+    /// the scale are the values that MorphMaker shows for a bone. The angles are not, for most rotations.
     /// </summary>
     /// <param name="adjustment">The adjustment.</param>
     /// <param name="unit">The unit of the rotation angles.</param>
@@ -198,9 +208,13 @@ public static class BoneDeltaBuilder
     /// <param name="rig">The rig whose bone rotations <see cref="BoneSpace.Global"/> uses, or null.</param>
     /// <returns>The values, with the hash of the adjustment.</returns>
     /// <remarks>
-    /// <para>An empty quaternion ((0, 0, 0, 0) or (0, 0, 0, 1)) is no rotation. A quaternion of unit length is read
+    /// <para>An empty quaternion ((0, 0, 0, 0) or (0, 0, 0, 1)) is no rotation. So a BOND that holds (0, 0, 0, 1)
+    /// beside a delta scale (TS4Tools 0.7.0 gave a new adjustment that quaternion, and the game turns such a bone)
+    /// shows no rotation, and <see cref="ToAdjustment"/> of the result stores (0, 0, 0, 0). A quaternion of unit
+    /// length (within 1e-4) is read
     /// as it is, and any other one as the form of the game, (x, y, z, w - 1): 1 is added to W and the result is
-    /// scaled to unit length. The rotation is given as Euler angles, each rounded to float before the change of unit. With <see cref="BoneSpace.Global"/>
+    /// scaled to unit length. A W within 2e-4 of -0.5 is always read as the form of the game (a turn by 120 degrees,
+    /// which has unit length in that form), so a unit quaternion with that W comes back as the opposite turn. The rotation is given as Euler angles, each rounded to float before the change of unit. With <see cref="BoneSpace.Global"/>
     /// the quaternion becomes R q R* (unless it is no rotation), the offset R v R^-1, and the scale the length of each
     /// row of R * (scale + 1), less 1. A value that is not finite stays so.</para>
     /// <para>A rotation of more than 90 degrees about Y, or of more than 180 degrees about an axis, comes back as
@@ -228,6 +242,11 @@ public static class BoneDeltaBuilder
     /// unit quaternion and not as the form of the game.</summary>
     private const double UnitLengthTolerance = 1e-4;
 
+    /// <summary>How far a stored W can be from -0.5 for <see cref="ToEdit"/> to read the quaternion as the form of
+    /// the game also when it has unit length. The form of the game has the length sqrt(-2 W), so it has unit length
+    /// within <see cref="UnitLengthTolerance"/> only for a W in this range.</summary>
+    private const double ThirdTurnWTolerance = 2e-4;
+
     /// <summary>
     /// <see cref="ToEdit"/> with the rotation of the bone
     /// given: <c>currentRotation</c> of MorphMaker. <see cref="BoneSpace.Local"/> does not read it.
@@ -240,9 +259,13 @@ public static class BoneDeltaBuilder
         if (q.IsEmpty)
             q = MorphQuaternion.Identity;
         // Source: line 316 calls Balance. This reads the form of the game, (x, y, z, w - 1), and a quaternion of unit
-        // length as it is (see the planned differences above).
-        else if (Math.Abs(Math.Sqrt((q.X * q.X) + (q.Y * q.Y) + (q.Z * q.Z) + (q.W * q.W)) - 1d) > UnitLengthTolerance)
+        // length as it is, unless its W is the one of a turn by 120 degrees in the form of the game (see the planned
+        // differences above).
+        else if (Math.Abs(Math.Sqrt((q.X * q.X) + (q.Y * q.Y) + (q.Z * q.Z) + (q.W * q.W)) - 1d) > UnitLengthTolerance ||
+            Math.Abs(q.W + 0.5d) <= ThirdTurnWTolerance)
+        {
             q = q with { W = q.W + 1d };
+        }
         q = q.Normalize();
 
         var offset = adjustment.Offset;

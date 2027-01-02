@@ -280,8 +280,10 @@ internal static class MorphCommand
         be in any letter case.
 
         Limits. Tests compare the builders with the code of TS4 MorphMaker on made-up meshes.
-        No morph that this command made was loaded in the game, and no MS3D file that it wrote
-        was opened in MilkShape 3D.
+        Tests in the game (2027-01-01, macOS) showed a blend geometry, a pair of deformer maps
+        and two bone deltas (scales, and a rotation) that this command made under keys of game
+        files. No file under a new key with a Sim modifier was seen in the game, and no MS3D
+        file that it wrote was opened in MilkShape 3D.
         """,
         1, int.MaxValue, ["--force", "--no-vertex-ids", "--mirror", "--ignore-normals", "--no-robe-copy-of-skin", "--no-compress"],
         [

@@ -50,6 +50,9 @@ public class MorphCommandTests
         foreach (var rig in new[] { "iuRig", "puRig", "cuRig", "auRig", "suRig", "cdRig", "adRig", "alRig", "ccRig", "acRig", "chRig", "ahRig", "axRig" })
             help.Out.Should().Contain(rig);
         (await CliRunner.RunAsync("help", "morph")).Out.Should().Be(help.Out);
+        // The limits of the help are the ones of AGENTS.md and the guide: the tests in the game are named.
+        help.Out.Should().Contain("Tests in the game (2027-01-01, macOS)");
+        help.Out.Should().NotContain("was loaded in the game");
     }
 
     [Fact]

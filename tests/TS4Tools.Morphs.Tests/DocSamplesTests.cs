@@ -246,7 +246,7 @@ public class DocSamplesTests
             SlotAdjustment adjustment = BoneDeltaBuilder.ToAdjustment(edit, BoneAngleUnit.Degrees, BoneSpace.Global, rig);
             RcolResource bond = BoneDeltaBuilder.Build("mymod_longneck", [adjustment]);
 
-            // The way back: the values that MorphMaker shows for the adjustment (the angles are in degrees).
+            // The way back: the values of the adjustment (the angles are in degrees).
             BoneEdit shown = BoneDeltaBuilder.ToEdit(adjustment, BoneAngleUnit.Degrees, BoneSpace.Global, rig);
 
             await using (var package = await DbpfPackage.OpenAsync(args[0], readWrite: true))
