@@ -2298,8 +2298,11 @@ Limits:
   rotation under the key of the game file that tilts the eyes: 38 degrees where the game file holds 12.7. The game
   showed the larger tilt, the same for both eyes. The same rotation as a unit quaternion gave a smaller tilt (the
   form of the game reads it as about 19 degrees). The three screenshots show three different Sims, so the angles
-  are estimates. No map with a robe channel of its own and no file under a new key with a Sim modifier was seen in
-  the game.
+  are estimates. A third test that day showed a bone delta that the command made under a new key (`--name`). A Sim
+  modifier under a new key named it, and a copy of the chin slider of the game (a hotspot control, under the key of
+  the game) named that modifier. The bone delta moved the chin bone 3 times as far as the modifier of the game, and
+  the game showed the larger change. No map with a robe channel of its own, and no blend geometry or deformer map
+  under a new key, was seen in the game.
 - A file of MorphMaker that differs from the result of a builder for the same input and options is a reason for a new
   look.
 
@@ -2643,8 +2646,11 @@ The builders keep the differences that the library sections list (for example th
   rotation under the key of the game file that tilts the eyes: 38 degrees where the game file holds 12.7. The game
   showed the larger tilt, the same for both eyes. The same rotation as a unit quaternion gave a smaller tilt (the
   form of the game reads it as about 19 degrees). The three screenshots show three different Sims, so the angles
-  are estimates. No map with a robe channel of its own and no file under a new key with a Sim modifier was seen in
-  the game. The files came from this command
+  are estimates. A third test that day showed a bone delta that the command made under a new key (`--name`). A Sim
+  modifier under a new key named it, and a copy of the chin slider of the game (a hotspot control, under the key of
+  the game) named that modifier. The bone delta moved the chin bone 3 times as far as the modifier of the game, and
+  the game showed the larger change. No map with a robe channel of its own, and no blend geometry or deformer map
+  under a new key, was seen in the game. The files came from this command
   (`--key`, `--shape-key`, `--normals-key`). No MS3D file that it wrote was opened in MilkShape 3D.
 - The sample commands above ran on a head GEOM of `ClientFullBuild0.package` and on made-up edits. The edits are no
   real morph.

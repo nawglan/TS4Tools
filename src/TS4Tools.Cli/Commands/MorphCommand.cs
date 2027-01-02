@@ -285,8 +285,10 @@ internal static class MorphCommand
         Limits. Tests compare the builders with the code of TS4 MorphMaker on made-up meshes.
         Tests in the game (2027-01-01, macOS) showed a blend geometry, a pair of deformer maps
         and two bone deltas (scales, and a rotation) that this command made under keys of game
-        files. No file under a new key with a Sim modifier was seen in the game, and no MS3D
-        file that it wrote was opened in MilkShape 3D.
+        files. A third test showed a bone delta under a new key: a Sim modifier under a new
+        key names it, and the chin slider of the game names that modifier. No blend geometry
+        and no deformer map under a new key was seen in the game, and no MS3D file that it
+        wrote was opened in MilkShape 3D.
         """,
         1, int.MaxValue, ["--force", "--no-vertex-ids", "--mirror", "--ignore-normals", "--no-robe-copy-of-skin", "--no-compress"],
         [
