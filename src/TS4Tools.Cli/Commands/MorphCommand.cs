@@ -184,8 +184,8 @@ internal static class MorphCommand
               in the rig, as TS4 MorphMaker does. A bone that the rig does not hold gets a
               warning and no rotation. A rotation is stored in the form of the game files,
               (x, y, z, w - 1) of the unit quaternion, and not as the unit quaternion that
-              TS4 MorphMaker stores (docs/agent-guide.md, "morph", "Differences from
-              MorphMaker").
+              TS4 MorphMaker stores, with W 0 when none of X, Y and Z is above 0
+              (docs/agent-guide.md, "morph", "Differences from MorphMaker").
 
         The bone file of bonedelta:
           { "bones": [ { "bone": "b__Head__", "offset": [0, 0.02, 0], "scale": [0.1, 0, 0],

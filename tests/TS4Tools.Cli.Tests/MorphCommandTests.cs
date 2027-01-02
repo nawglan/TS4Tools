@@ -55,7 +55,7 @@ public class MorphCommandTests
         help.Out.Should().NotContain("was loaded in the game");
         // The stored form of a rotation, with the place in the guide that explains it.
         help.Out.Should().Contain("(x, y, z, w - 1) of the unit quaternion");
-        help.Out.Should().Contain("\"Differences from");
+        help.Out.Should().Contain("\"Differences from MorphMaker\"");
     }
 
     [Fact]

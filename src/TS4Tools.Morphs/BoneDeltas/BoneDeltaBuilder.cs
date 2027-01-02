@@ -123,7 +123,8 @@ public static class BoneDeltaBuilder
     /// identity), the offset R* v R, and the scale the length of each row of R^-1 * (scale + 1), less 1.</para>
     /// <para>The stored quaternion is not q. It has the form of the game: (x, y, z, w - 1) of q with w at or above 0
     /// (q with the other sign when its w is below 0), and (0, 0, 0, 0) when X, Y and Z round to 0. So a turn by 5
-    /// degrees about X is stored with W about -0.00095, not 0.99905. MorphMaker stores q.</para>
+    /// degrees about X is stored with W about -0.00095, not 0.99905. MorphMaker stores q, with W 0
+    /// when none of X, Y and Z is above 0.</para>
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="edit"/> is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="unit"/> or <paramref name="space"/> is not a
@@ -219,7 +220,7 @@ public static class BoneDeltaBuilder
     /// beside a delta scale (TS4Tools 0.7.0 gave a new adjustment that quaternion, and the game turns such a bone)
     /// shows no rotation, and <see cref="ToAdjustment"/> of the result stores (0, 0, 0, 0). A quaternion of unit
     /// length (within 1e-4) is read
-    /// as it is. A W of exactly 0 with no X, Y or Z above 0 is the form in which the writer of MorphMaker stores such
+    /// as it is. A W of exactly 0 with no X, Y or Z above 0 and x*x + y*y + z*z at most 1 is the form in which the writer of MorphMaker stores such
     /// a unit quaternion: its W is taken as sqrt(1 - x*x - y*y - z*z), which is not below 0. So such a file whose
     /// dropped W was below 0 (for example a turn by -200 degrees about X) comes back as the opposite turn. Any other one is read as the form of the game, (x, y, z, w - 1): 1 is added to W and the result is
     /// scaled to unit length. A W within 2e-4 of -0.5 is always read as the form of the game (a turn by 120 degrees,

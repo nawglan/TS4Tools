@@ -783,7 +783,7 @@ The files of external edits and the commands that open a folder or a page (#377)
   port found, so a result can differ from a file of MorphMaker for the same input: a deformer map has the nearest
   byte for each pixel (MorphMaker stores a byte 1 to 2 steps too high), it keeps the faces at the center line of a
   mesh (MorphMaker issue #4, #410 here), and it pairs the normals by face corner. A bone delta stores a rotation in
-  the form of the game, (x, y, z, w - 1) of the unit quaternion, where MorphMaker stores the unit quaternion: the
+  the form of the game, (x, y, z, w - 1) of the unit quaternion, where MorphMaker stores the unit quaternion (with W 0 when none of X, Y and Z is above 0): the
   game showed a smaller tilt for the same rotation as a unit quaternion, as that form predicts (`DECISIONS.md` D-0024). `DECISIONS.md` D-0028 lists each
   difference with its reason.
 
