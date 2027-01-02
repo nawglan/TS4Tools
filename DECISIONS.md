@@ -784,8 +784,10 @@ Decision:
     0, and `ToEdit` adds 1 to W and scales to unit length, also for those 115. It reads a quaternion of unit length
     as it is (10 game adjustments, all with the scale 1, and the files of MorphMaker). A file of MorphMaker holds
     such a quaternion with W 0 when none of X, Y and Z is above 0: `ToEdit` reads a stored W of exactly 0 with no X,
-    Y or Z above 0 as that form and takes W = sqrt(1 - x*x - y*y - z*z), so that a turn by -45 degrees of such a
-    file shows as the turn by 45 degrees does. No game adjustment has that form with a part larger than 1e-5, where
+    Y or Z above 0 as that form and takes W = sqrt(1 - x*x - y*y - z*z), which is not below 0. So a turn by -45
+    degrees of such a file shows as -45 degrees, where it showed -41.9 before. A file whose dropped W was below 0
+    (for example a turn by -200 degrees about X) comes back as the opposite turn, as with `Balance` of MorphMaker,
+    which also makes a W that is not below 0. No game adjustment has that form with a part larger than 1e-5, where
     both readings agree. There is one exception to the unit reading: a W
     within 2e-4 of -0.5 is the form of the game, because a turn by 120 degrees has unit length in that form and
     `ToAdjustment` writes it. A unit quaternion with that W (a turn by 240 degrees in a file of MorphMaker) so comes

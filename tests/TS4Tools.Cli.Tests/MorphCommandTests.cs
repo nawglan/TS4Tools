@@ -53,6 +53,9 @@ public class MorphCommandTests
         // The limits of the help are the ones of AGENTS.md and the guide: the tests in the game are named.
         help.Out.Should().Contain("Tests in the game (2027-01-01, macOS)");
         help.Out.Should().NotContain("was loaded in the game");
+        // The stored form of a rotation, with the place in the guide that explains it.
+        help.Out.Should().Contain("(x, y, z, w - 1) of the unit quaternion");
+        help.Out.Should().Contain("\"Differences from");
     }
 
     [Fact]

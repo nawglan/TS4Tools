@@ -23,9 +23,11 @@
 // - ToEdit reads that form: it adds 1 to W and divides by the length. A quaternion of unit length (within 1e-4) is
 //   read as it is: the game has 10 such adjustments, all with the scale (1, 1, 1), and MorphMaker and TS4Tools
 //   before this change wrote a unit quaternion. The writer of MorphMaker stores such a quaternion with W 0 when none
-//   of X, Y and Z is above 0 (BOND.cs lines 203-210: each turn by an angle below 0 about one axis). ToEdit reads
+//   of X, Y and Z is above 0 (BOND.cs lines 203-210: for example each turn by an angle from -180 to 0 degrees about one axis). ToEdit reads
 //   that form too: for a stored W of exactly 0 with no X, Y or Z above 0 and x*x + y*y + z*z at most 1, it takes
-//   W = sqrt(1 - x*x - y*y - z*z), the W that MorphMaker dropped when it was not below 0. That form cannot be the
+//   W = sqrt(1 - x*x - y*y - z*z), the W that MorphMaker dropped when it was not below 0. A file whose dropped W
+//   was below 0 (for example a turn by -200 degrees about X, stored as (-0.985, 0, 0, 0)) comes back as the opposite
+//   turn, here -160 degrees where the turn is 160. Balance of MorphMaker also makes a W that is not below 0. That form cannot be the
 //   form of the game with a real turn (W 0 there means no turn), and no game adjustment has it with a part larger
 //   than 1e-5. For such small parts both readings give the same turn. The 115 adjustments of the packs that fit neither form are read
 //   by the same rule (1 is added to W), and no test in the game shows how the game reads them. The form of the
@@ -218,7 +220,8 @@ public static class BoneDeltaBuilder
     /// shows no rotation, and <see cref="ToAdjustment"/> of the result stores (0, 0, 0, 0). A quaternion of unit
     /// length (within 1e-4) is read
     /// as it is. A W of exactly 0 with no X, Y or Z above 0 is the form in which the writer of MorphMaker stores such
-    /// a unit quaternion: its W is taken as sqrt(1 - x*x - y*y - z*z). Any other one is read as the form of the game, (x, y, z, w - 1): 1 is added to W and the result is
+    /// a unit quaternion: its W is taken as sqrt(1 - x*x - y*y - z*z), which is not below 0. So such a file whose
+    /// dropped W was below 0 (for example a turn by -200 degrees about X) comes back as the opposite turn. Any other one is read as the form of the game, (x, y, z, w - 1): 1 is added to W and the result is
     /// scaled to unit length. A W within 2e-4 of -0.5 is always read as the form of the game (a turn by 120 degrees,
     /// which has unit length in that form), so a unit quaternion with that W comes back as the opposite turn. The rotation is given as Euler angles, each rounded to float before the change of unit. With <see cref="BoneSpace.Global"/>
     /// the quaternion becomes R q R* (unless it is no rotation), the offset R v R^-1, and the scale the length of each

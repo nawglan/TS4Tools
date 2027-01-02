@@ -237,8 +237,8 @@ public class BoneDeltaBuilderTests
 
     /// <summary>
     /// The writer of MorphMaker stores W as 0 when none of X, Y and Z is above 0 (BOND.cs lines 203-210). ToEdit reads
-    /// such a file as the unit quaternion that it was, so a turn by an angle below 0 shows as the turn by the same
-    /// angle above 0 does. The stored values are sin(22.5 degrees) = 0.38268343 and cos(22.5 degrees) = 0.9238795.
+    /// such a file with W = sqrt(1 - x*x - y*y - z*z), so a turn by -45 degrees shows as -45 degrees, as a turn by
+    /// 45 degrees (whose W the writer keeps) shows as 45. The stored values are sin(22.5 degrees) = 0.38268343 and cos(22.5 degrees) = 0.9238795.
     /// </summary>
     [Theory]
     [InlineData(0.38268343f, 0f, 0f, 0.9238795f, 45, 0, 0)]
@@ -257,6 +257,21 @@ public class BoneDeltaBuilderTests
         edit.RotationX.Should().BeApproximately(rx, 1e-4);
         edit.RotationY.Should().BeApproximately(ry, 1e-4);
         edit.RotationZ.Should().BeApproximately(rz, 1e-4);
+    }
+
+    /// <summary>The documented limit of that reading: the W that ToEdit takes is not below 0. A file of MorphMaker
+    /// for a turn by -200 degrees about X had the unit quaternion (-sin 100, 0, 0, cos 100) = (-0.9848077, 0, 0,
+    /// -0.17364818), which is a turn by 160 degrees. With the W stored as 0, it comes back as -160 degrees.</summary>
+    [Fact]
+    public void ToEdit_FileOfMorphMakerWhoseDroppedWWasBelowZero_ComesBackAsTheOppositeTurn()
+    {
+        var adjustment = new SlotAdjustment { SlotNameHash = Head, Quaternion = new MeshVector4(-0.9848077f, 0f, 0f, 0f) };
+
+        var edit = BoneDeltaBuilder.ToEdit(adjustment, BoneAngleUnit.Degrees, BoneSpace.Local, null);
+
+        edit.RotationX.Should().BeApproximately(-160, 1e-2);
+        edit.RotationY.Should().BeApproximately(0, 1e-2);
+        edit.RotationZ.Should().BeApproximately(0, 1e-2);
     }
 
     /// <summary>A stored W of 0 beside an X, Y or Z above 0 is not the form of the writer of MorphMaker, which keeps

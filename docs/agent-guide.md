@@ -2145,9 +2145,10 @@ What differs from MorphMaker, as a user of MorphMaker notices:
   form. MorphMaker stores the unit quaternion, or W 0 when none of X, Y and Z is above 0.
 - `ToEdit` reads this form: it adds 1 to W and scales to unit length. It reads a quaternion of unit length as it is
   (the game has such adjustments with the scale 1, and MorphMaker writes them). The writer of MorphMaker stores W
-  as 0 when none of X, Y and Z is above 0, for example for a turn by -45 degrees about X. `ToEdit` reads that form as
-  the unit quaternion that it was: for a stored W of exactly 0 with no X, Y or Z above 0, it takes
-  W = sqrt(1 - x*x - y*y - z*z). MorphMaker calls
+  as 0 when none of X, Y and Z is above 0, for example for a turn by -45 degrees about X. For a stored W of exactly 0
+  with no X, Y or Z above 0, `ToEdit` takes W = sqrt(1 - x*x - y*y - z*z), which is not below 0, so the file shows
+  -45 degrees. A file whose dropped W was below 0 (for example a turn by -200 degrees about X) comes back as the
+  opposite turn: -160 degrees where the turn is 160. MorphMaker calls
   `Quaternion.Balance` there, which makes a W from `x*x - y*y - z*z` and gives wrong angles for a turn about Y or Z.
   So `ToEdit` shows other angles than MorphMaker for most adjustments with a rotation. It reads the 115 adjustments
   of the packs by the same rule, and no test in the game shows how the game reads them. The form of the game has
@@ -2625,6 +2626,11 @@ headers. The command differs from the MorphMaker form in these ways:
 - `add-ids` reads GEOM resources of a package by their keys. The form reads one loose GEOM file at a time, asks for its
   start number, and shows the last ID that it used (`MakeBGEO.cs` lines 340-366). With several keys the command numbers
   them in the order of the command line, and each GEOM starts after the last ID of the GEOM before it.
+
+- `bonedelta` stores a rotation in the form of the game files: (x, y, z, w - 1) of the unit quaternion (x, y, z, w)
+  with w at or above 0, and (0, 0, 0, 0) for no rotation. So a small turn has a small W below 0. MorphMaker stores
+  the unit quaternion. "Morph builders (deformer map, blend geometry, bone delta)" above gives the game data and
+  the test in the game behind this form, and how `BoneDeltaBuilder.ToEdit` reads both forms.
 
 The builders keep the differences that the library sections list (for example the nearest byte of each map pixel).
 
