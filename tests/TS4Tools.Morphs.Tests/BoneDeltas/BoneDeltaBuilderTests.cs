@@ -287,6 +287,39 @@ public class BoneDeltaBuilderTests
         edit.RotationX.Should().BeApproximately(61.927513, 1e-4);
     }
 
+    /// <summary>
+    /// A stored W of 0 with no X, Y or Z above 0 and x*x + y*y + z*z above 1 is not the form of the writer of
+    /// MorphMaker (the square root of its W has no value). ToEdit reads it by its length and gives finite angles.
+    /// (-0.8, -0.7, 0, 0) has the length 1.063, so it is the form of the game: (-0.8, -0.7, 0, 1) scaled to unit
+    /// length by 1 / sqrt(2.13) is (-0.548151, -0.479632, 0, 0.685189). (-0.70710677, -0.7071068, 0, 0) has a sum
+    /// of squares a float step above 1 and unit length: a half turn, stored by ToAdjustment with W -1 and either
+    /// sign of X and Y.
+    /// </summary>
+    [Theory]
+    [InlineData(-0.8f, -0.7f, 0.548151, 0.479632, 0.685189 - 1)]
+    [InlineData(-0.70710677f, -0.7071068f, 0.70710677, 0.70710677, -1)]
+    public void ToEdit_WZeroWithASumOfSquaresAboveOne_IsReadByItsLength_AndGivesFiniteAngles(
+        float x, float y, double absX, double absY, double w)
+    {
+        var adjustment = new SlotAdjustment { SlotNameHash = Head, Quaternion = new MeshVector4(x, y, 0f, 0f) };
+
+        var edit = BoneDeltaBuilder.ToEdit(adjustment, BoneAngleUnit.Degrees, BoneSpace.Local, null);
+
+        double.IsFinite(edit.RotationX).Should().BeTrue();
+        double.IsFinite(edit.RotationY).Should().BeTrue();
+        double.IsFinite(edit.RotationZ).Should().BeTrue();
+        var again = BoneDeltaBuilder.ToAdjustment(edit, BoneAngleUnit.Degrees, BoneSpace.Local, null).Quaternion;
+        Math.Abs((double)again.X).Should().BeApproximately(absX, 1e-3);
+        Math.Abs((double)again.Y).Should().BeApproximately(absY, 1e-3);
+        ((double)again.Z).Should().BeApproximately(0, 1e-3);
+        ((double)again.W).Should().BeApproximately(w, 1e-3);
+        if (w > -0.999)
+        {
+            again.X.Should().BeNegative();
+            again.Y.Should().BeNegative();
+        }
+    }
+
     /// <summary>A unit quaternion with W 0.5 (a turn by 120 degrees) is read as it is. One with W -0.5 (a turn by
     /// 240 degrees in a file of MorphMaker) has the values of a turn by 120 degrees in the form of the game, and
     /// ToEdit reads it as that: the documented limit of the two forms.</summary>

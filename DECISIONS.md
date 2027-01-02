@@ -785,7 +785,8 @@ Decision:
     as it is (10 game adjustments, all with the scale 1, and the files of MorphMaker). A file of MorphMaker holds
     such a quaternion with W 0 when none of X, Y and Z is above 0: `ToEdit` reads a stored W of exactly 0 with no X,
     Y or Z above 0 and x*x + y*y + z*z at most 1 as that form and takes W = sqrt(1 - x*x - y*y - z*z), which is
-    not below 0. So a turn by -45 degrees of such a file shows as -45 degrees. A file whose dropped W was below 0
+    not below 0. This test comes before the test of the unit length. So a turn by -45 degrees of such a file shows
+    as -45 degrees. A file whose dropped W was below 0
     (for example a turn by -200 degrees about X) comes back as the opposite turn, as with `Balance` of MorphMaker,
     which also makes a W that is not below 0. No game adjustment has that form with a part larger than 1e-5, where
     both readings agree. There is one exception to the unit reading: a W

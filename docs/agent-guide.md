@@ -2147,7 +2147,7 @@ What differs from MorphMaker, as a user of MorphMaker notices:
   (the game has such adjustments with the scale 1, and MorphMaker writes them). The writer of MorphMaker stores W
   as 0 when none of X, Y and Z is above 0, for example for a turn by -45 degrees about X. For a stored W of exactly 0
   with no X, Y or Z above 0 and x*x + y*y + z*z at most 1, `ToEdit` takes W = sqrt(1 - x*x - y*y - z*z), which is
-  not below 0, so the file shows -45 degrees. With x*x + y*y + z*z above 1 the quaternion is not this form: `ToEdit`
+  not below 0, so the file shows -45 degrees. This test comes before the test of the unit length. With x*x + y*y + z*z above 1 the quaternion is not this form: `ToEdit`
   reads it as a unit quaternion or as the form of the game, by its length. A file whose dropped W was below 0 (for example a turn by -200 degrees about X) comes back as the
   opposite turn: -160 degrees where the turn is 160. MorphMaker calls
   `Quaternion.Balance` there, which makes a W from `x*x - y*y - z*z` and gives wrong angles for a turn about Y or Z.
